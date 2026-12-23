@@ -43,19 +43,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Notice when Go backend is not yet present
-        if: hashFiles('go.mod') == ''
-        run: echo "No go.mod yet — skipping Go lint, build, and tests until backend code lands."
-
       - name: Set up Go
-        if: hashFiles('go.mod') != ''
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Check Go formatting
-        if: hashFiles('go.mod') != ''
         run: |
           unformatted=$(find . -path ./vendor -prune -o -name '*.go' -print | xargs -r gofmt -l)
           if [ -n "$unformatted" ]; then
@@ -65,15 +59,12 @@ jobs:
           fi
 
       - name: Run go vet
-        if: hashFiles('go.mod') != ''
         run: go vet ./...
 
       - name: Build Go packages
-        if: hashFiles('go.mod') != ''
         run: go build ./...
 
       - name: Run Go tests (unit, property, and Godog BDD)
-        if: hashFiles('go.mod') != ''
         run: go test -race -count=1 ./...
 
   frontend-web:
@@ -84,24 +75,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Notice when Web frontend is not yet present
-        if: hashFiles('web/package.json') == ''
-        run: echo "No web/package.json yet — skipping frontend lint, typecheck, build, and tests until web code lands."
-
-      - name: Require pnpm lockfile when web/package.json exists
-        if: hashFiles('web/package.json') != '' && hashFiles('web/pnpm-lock.yaml') == ''
+      - name: Require pnpm lockfile
         run: |
-          echo "ERROR: web/package.json exists without web/pnpm-lock.yaml. Commit the lockfile."
-          exit 1
+          if [ ! -f web/pnpm-lock.yaml ]; then
+            echo "ERROR: web/package.json exists without web/pnpm-lock.yaml. Commit the lockfile."
+            exit 1
+          fi
 
       - name: Set up pnpm
-        if: hashFiles('web/package.json') != ''
         uses: pnpm/action-setup@v4
         with:
           version: 12
 
       - name: Set up Node.js
-        if: hashFiles('web/package.json') != ''
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -109,12 +95,10 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
 
       - name: Install frontend dependencies
-        if: hashFiles('web/package.json') != ''
         working-directory: web
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck TypeScript
-        if: hashFiles('web/package.json') != ''
         working-directory: web
         run: |
           if node -e 'process.exit(require("./package.json").scripts?.typecheck ? 0 : 1)'; then
@@ -126,16 +110,13 @@ jobs:
           fi
 
       - name: Run frontend lint (if configured)
-        if: hashFiles('web/package.json') != ''
         working-directory: web
         run: pnpm run --if-present lint
 
       - name: Run frontend tests (if configured)
-        if: hashFiles('web/package.json') != ''
         working-directory: web
         run: pnpm run --if-present test
 
       - name: Build frontend bundle
-        if: hashFiles('web/package.json') != ''
         working-directory: web
         run: pnpm run build
