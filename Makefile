@@ -1,4 +1,7 @@
-.PHONY: openapi lint test build
+.PHONY: openapi sqlc lint test build
+
+sqlc:
+	sqlc generate
 
 openapi:
 	go run ./cmd/server --export-openapi api/openapi.json

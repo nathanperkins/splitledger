@@ -4,6 +4,174 @@
  */
 
 export interface paths {
+    "/api/auth/dev-switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch active dev user
+         * @description Signs in as an existing user when DEV_AUTH=true and ENV is not production.
+         */
+        post: operations["dev-switch-user"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/dev-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List dev users
+         * @description Lists existing users available for the dev user switcher.
+         */
+        get: operations["list-dev-users"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Log out
+         * @description Clears the session cookie.
+         */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get current user
+         * @description Returns the authenticated user's profile.
+         */
+        get: operations["get-me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update current user profile
+         * @description Updates the authenticated user's display name and/or Venmo handle.
+         */
+        patch: operations["update-me"];
+        trace?: never;
+    };
+    "/api/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List groups
+         * @description Returns all groups the authenticated user belongs to.
+         */
+        get: operations["list-groups"];
+        put?: never;
+        /**
+         * Create group
+         * @description Creates a group with the caller as owner and optional existing members and default split config.
+         */
+        post: operations["create-group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get group details
+         * @description Returns a group and its member list. Non-members receive 403 Forbidden.
+         */
+        get: operations["get-group"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/default-split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update group default split
+         * @description Updates the group's non-retroactive default split rule for future expenses.
+         */
+        patch: operations["update-group-default-split"];
+        trace?: never;
+    };
+    "/api/groups/{groupId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add group member
+         * @description Adds an existing user to the group as a member.
+         */
+        post: operations["add-group-member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -28,6 +196,77 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AddGroupMemberInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AddGroupMemberInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Existing user email to add */
+            email?: string;
+            /** @description Existing user ID to add */
+            user_id?: string;
+        };
+        CreateGroupInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreateGroupInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Default split rule parameters */
+            default_split_config?: components["schemas"]["DefaultSplitConfigDTO"];
+            /**
+             * @description Default split mode: equal, percent, or shares
+             * @enum {string}
+             */
+            default_split_mode?: "equal" | "percent" | "shares";
+            /** @description Optional emoji icon */
+            icon?: string;
+            /** @description Existing user emails to include in addition to the caller */
+            member_emails?: string[] | null;
+            /** @description Existing user IDs to include in addition to the caller */
+            member_ids?: string[] | null;
+            /** @description Group display name */
+            name: string;
+            /** @description Whether Simplify Debts is enabled (defaults to true) */
+            simplify_debts?: boolean;
+        };
+        DefaultSplitConfigDTO: {
+            /** @description Participant user IDs for equal default splits (empty means all members) */
+            participants?: string[] | null;
+            /** @description Percentage allocations per user ID (must sum to 100%) */
+            percents?: {
+                [key: string]: number;
+            };
+            /** @description Positive share weights per user ID */
+            shares?: {
+                [key: string]: number;
+            };
+        };
+        DevSwitchInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DevSwitchInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Existing user email to sign in as */
+            email?: string;
+            /** @description Existing user ID to sign in as */
+            user_id?: string;
+        };
+        DevUsersOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/DevUsersOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Available users for development switching */
+            users: components["schemas"]["UserDTO"][] | null;
+        };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
             location?: string;
@@ -75,6 +314,61 @@ export interface components {
              */
             type: string;
         };
+        GroupDetailDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/GroupDetailDTO.json
+             */
+            readonly $schema?: string;
+            /** @description Creation timestamp (RFC3339) */
+            created_at: string;
+            /** @description Default split rule parameters */
+            default_split_config: components["schemas"]["DefaultSplitConfigDTO"];
+            /**
+             * @description Default split mode (equal, percent, shares)
+             * @enum {string}
+             */
+            default_split_mode: "equal" | "percent" | "shares";
+            /** @description Optional group emoji icon */
+            icon: string;
+            /** @description Unique group identifier */
+            id: string;
+            members: components["schemas"]["GroupMemberDTO"][] | null;
+            /** @description Group name */
+            name: string;
+            /** @description Whether Simplify Debts is enabled */
+            simplify_debts: boolean;
+        };
+        GroupMemberDTO: {
+            avatar_url: string;
+            email: string;
+            id: string;
+            joined_at: string;
+            name: string;
+            /** @enum {string} */
+            role: "owner" | "member";
+            venmo_handle: string;
+        };
+        GroupSummaryDTO: {
+            /** @description Creation timestamp (RFC3339) */
+            created_at: string;
+            /** @description Default split rule parameters */
+            default_split_config: components["schemas"]["DefaultSplitConfigDTO"];
+            /**
+             * @description Default split mode (equal, percent, shares)
+             * @enum {string}
+             */
+            default_split_mode: "equal" | "percent" | "shares";
+            /** @description Optional group emoji icon */
+            icon: string;
+            /** @description Unique group identifier */
+            id: string;
+            /** @description Group name */
+            name: string;
+            /** @description Whether Simplify Debts is enabled */
+            simplify_debts: boolean;
+        };
         HealthResponse: {
             /**
              * Format: uri
@@ -89,6 +383,71 @@ export interface components {
             /** @description Service health status */
             status: string;
         };
+        ListGroupsOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ListGroupsOutputBody.json
+             */
+            readonly $schema?: string;
+            groups: components["schemas"]["GroupSummaryDTO"][] | null;
+        };
+        LogoutOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/LogoutOutputBody.json
+             */
+            readonly $schema?: string;
+            ok: boolean;
+        };
+        UpdateDefaultSplitInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UpdateDefaultSplitInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Default split rule parameters */
+            default_split_config: components["schemas"]["DefaultSplitConfigDTO"];
+            /**
+             * @description Default split mode: equal, percent, or shares
+             * @enum {string}
+             */
+            default_split_mode: "equal" | "percent" | "shares";
+        };
+        UpdateMeInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UpdateMeInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Updated display name */
+            name?: string;
+            /** @description Updated Venmo handle (empty string clears it) */
+            venmo_handle?: string;
+        };
+        UserDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UserDTO.json
+             */
+            readonly $schema?: string;
+            /** @description Profile avatar URL */
+            avatar_url: string;
+            /** @description Creation timestamp (RFC3339) */
+            created_at: string;
+            /** @description User email address */
+            email: string;
+            /** @description Unique user identifier */
+            id: string;
+            /** @description Display name */
+            name: string;
+            /** @description Venmo handle without leading @ */
+            venmo_handle: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -98,6 +457,327 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "dev-switch-user": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevSwitchInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-dev-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevUsersOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoutOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMeInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListGroupsOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGroupInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-group-default-split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDefaultSplitInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "add-group-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddGroupMemberInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-health": {
         parameters: {
             query?: never;

@@ -1,6 +1,182 @@
 {
   "components": {
     "schemas": {
+      "AddGroupMemberInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AddGroupMemberInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "email": {
+            "description": "Existing user email to add",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "user_id": {
+            "description": "Existing user ID to add",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CreateGroupInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateGroupInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "default_split_config": {
+            "$ref": "#/components/schemas/DefaultSplitConfigDTO",
+            "description": "Default split rule parameters"
+          },
+          "default_split_mode": {
+            "description": "Default split mode: equal, percent, or shares",
+            "enum": [
+              "equal",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          },
+          "icon": {
+            "description": "Optional emoji icon",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "member_emails": {
+            "description": "Existing user emails to include in addition to the caller",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "member_ids": {
+            "description": "Existing user IDs to include in addition to the caller",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Group display name",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "simplify_debts": {
+            "description": "Whether Simplify Debts is enabled (defaults to true)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DefaultSplitConfigDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "participants": {
+            "description": "Participant user IDs for equal default splits (empty means all members)",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "percents": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Percentage allocations per user ID (must sum to 100%)",
+            "type": "object"
+          },
+          "shares": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Positive share weights per user ID",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "DevSwitchInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/DevSwitchInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "email": {
+            "description": "Existing user email to sign in as",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "Existing user ID to sign in as",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DevUsersOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/DevUsersOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "users": {
+            "description": "Available users for development switching",
+            "items": {
+              "$ref": "#/components/schemas/UserDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "users"
+        ],
+        "type": "object"
+      },
       "ErrorDetail": {
         "additionalProperties": false,
         "properties": {
@@ -82,6 +258,161 @@
         },
         "type": "object"
       },
+      "GroupDetailDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/GroupDetailDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Creation timestamp (RFC3339)",
+            "type": "string"
+          },
+          "default_split_config": {
+            "$ref": "#/components/schemas/DefaultSplitConfigDTO",
+            "description": "Default split rule parameters"
+          },
+          "default_split_mode": {
+            "description": "Default split mode (equal, percent, shares)",
+            "enum": [
+              "equal",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          },
+          "icon": {
+            "description": "Optional group emoji icon",
+            "type": "string"
+          },
+          "id": {
+            "description": "Unique group identifier",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/GroupMemberDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Group name",
+            "type": "string"
+          },
+          "simplify_debts": {
+            "description": "Whether Simplify Debts is enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "members",
+          "id",
+          "name",
+          "icon",
+          "default_split_mode",
+          "default_split_config",
+          "simplify_debts",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "GroupMemberDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "avatar_url": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "joined_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "member"
+            ],
+            "type": "string"
+          },
+          "venmo_handle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name",
+          "avatar_url",
+          "venmo_handle",
+          "role",
+          "joined_at"
+        ],
+        "type": "object"
+      },
+      "GroupSummaryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "description": "Creation timestamp (RFC3339)",
+            "type": "string"
+          },
+          "default_split_config": {
+            "$ref": "#/components/schemas/DefaultSplitConfigDTO",
+            "description": "Default split rule parameters"
+          },
+          "default_split_mode": {
+            "description": "Default split mode (equal, percent, shares)",
+            "enum": [
+              "equal",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          },
+          "icon": {
+            "description": "Optional group emoji icon",
+            "type": "string"
+          },
+          "id": {
+            "description": "Unique group identifier",
+            "type": "string"
+          },
+          "name": {
+            "description": "Group name",
+            "type": "string"
+          },
+          "simplify_debts": {
+            "description": "Whether Simplify Debts is enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "icon",
+          "default_split_mode",
+          "default_split_config",
+          "simplify_debts",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "HealthResponse": {
         "additionalProperties": false,
         "properties": {
@@ -113,6 +444,158 @@
           "message"
         ],
         "type": "object"
+      },
+      "ListGroupsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListGroupsOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GroupSummaryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "type": "object"
+      },
+      "LogoutOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/LogoutOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "UpdateDefaultSplitInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateDefaultSplitInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "default_split_config": {
+            "$ref": "#/components/schemas/DefaultSplitConfigDTO",
+            "description": "Default split rule parameters"
+          },
+          "default_split_mode": {
+            "description": "Default split mode: equal, percent, or shares",
+            "enum": [
+              "equal",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_split_mode",
+          "default_split_config"
+        ],
+        "type": "object"
+      },
+      "UpdateMeInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateMeInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "Updated display name",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "venmo_handle": {
+            "description": "Updated Venmo handle (empty string clears it)",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UserDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UserDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "avatar_url": {
+            "description": "Profile avatar URL",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Creation timestamp (RFC3339)",
+            "type": "string"
+          },
+          "email": {
+            "description": "User email address",
+            "type": "string"
+          },
+          "id": {
+            "description": "Unique user identifier",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name",
+            "type": "string"
+          },
+          "venmo_handle": {
+            "description": "Venmo handle without leading @",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name",
+          "avatar_url",
+          "venmo_handle",
+          "created_at"
+        ],
+        "type": "object"
       }
     }
   },
@@ -122,6 +605,424 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/auth/dev-switch": {
+      "post": {
+        "description": "Signs in as an existing user when DEV_AUTH=true and ENV is not production.",
+        "operationId": "dev-switch-user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevSwitchInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "Session cookie header",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Switch active dev user",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/dev-users": {
+      "get": {
+        "description": "Lists existing users available for the dev user switcher.",
+        "operationId": "list-dev-users",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevUsersOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List dev users",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "description": "Clears the session cookie.",
+        "operationId": "logout",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "Clearing session cookie header",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Log out",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "description": "Returns the authenticated user's profile.",
+        "operationId": "get-me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get current user",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "patch": {
+        "description": "Updates the authenticated user's display name and/or Venmo handle.",
+        "operationId": "update-me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMeInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update current user profile",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/groups": {
+      "get": {
+        "description": "Returns all groups the authenticated user belongs to.",
+        "operationId": "list-groups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListGroupsOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List groups",
+        "tags": [
+          "Groups"
+        ]
+      },
+      "post": {
+        "description": "Creates a group with the caller as owner and optional existing members and default split config.",
+        "operationId": "create-group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDetailDTO"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create group",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
+    "/api/groups/{groupId}": {
+      "get": {
+        "description": "Returns a group and its member list. Non-members receive 403 Forbidden.",
+        "operationId": "get-group",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get group details",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/default-split": {
+      "patch": {
+        "description": "Updates the group's non-retroactive default split rule for future expenses.",
+        "operationId": "update-group-default-split",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDefaultSplitInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update group default split",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/members": {
+      "post": {
+        "description": "Adds an existing user to the group as a member.",
+        "operationId": "add-group-member",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddGroupMemberInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Add group member",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "description": "Returns service health and greeting metadata.",

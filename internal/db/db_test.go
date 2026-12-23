@@ -1,0 +1,362 @@
+package db_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+)
+
+func openTestDB(t *testing.T) (*sql.DB, *sqlc.Queries) {
+	t.Helper()
+	sqlDB, err := db.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return sqlDB, sqlc.New(sqlDB)
+}
+
+func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "nested", "splitledger.db")
+
+	conn1, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("first open: %v", err)
+	}
+	var journalMode string
+	if err := conn1.QueryRowContext(ctx, "PRAGMA journal_mode;").Scan(&journalMode); err != nil {
+		t.Fatalf("check journal_mode: %v", err)
+	}
+	if journalMode != "wal" {
+		t.Fatalf("journal_mode = %q, want wal", journalMode)
+	}
+	if err := db.Migrate(ctx, conn1); err != nil {
+		t.Fatalf("re-run migrate on open conn: %v", err)
+	}
+	if err := conn1.Close(); err != nil {
+		t.Fatalf("close conn1: %v", err)
+	}
+
+	conn2, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("re-open db: %v", err)
+	}
+	defer func() { _ = conn2.Close() }()
+
+	var count int
+	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("schema_migrations count = %d, want 1", count)
+	}
+}
+
+func TestFileMemoryDSNAndFixedWidthTimestamp(t *testing.T) {
+	ctx := context.Background()
+	conn, err := db.Open(ctx, "file::memory:?cache=private")
+	if err != nil {
+		t.Fatalf("open file::memory: dsn: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	var fk int
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys;").Scan(&fk); err != nil {
+		t.Fatalf("check foreign_keys: %v", err)
+	}
+	if fk != 1 {
+		t.Fatalf("foreign_keys = %d, want 1", fk)
+	}
+
+	ts1 := db.NowRFC3339()
+	if len(ts1) != len(db.FixedWidthRFC3339Layout) {
+		t.Fatalf("NowRFC3339() len = %d (%q), want fixed width %d", len(ts1), ts1, len(db.FixedWidthRFC3339Layout))
+	}
+}
+
+func TestForeignKeyAndCheckConstraints(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, q := openTestDB(t)
+	now := db.NowRFC3339()
+
+	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_alex",
+		Email:     "alex@example.com",
+		Name:      "Alex",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create alex: %v", err)
+	}
+	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_sam",
+		Email:     "sam@example.com",
+		Name:      "Sam",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create sam: %v", err)
+	}
+
+	// Multiple NULL google_sub values are allowed under UNIQUE.
+	if alex.GoogleSub.Valid || sam.GoogleSub.Valid {
+		t.Fatalf("expected NULL google_sub for both users")
+	}
+
+	// Case-insensitive email uniqueness enforced by COLLATE NOCASE.
+	if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_alex_dup",
+		Email:     "ALEX@Example.COM",
+		Name:      "Alex Dup",
+		CreatedAt: now,
+	}); err == nil {
+		t.Fatal("expected COLLATE NOCASE UNIQUE error for duplicate email")
+	}
+
+	// Empty string google_sub rejected by CHECK constraint.
+	if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_empty_sub",
+		Email:     "empty@example.com",
+		Name:      "Empty Sub",
+		GoogleSub: sql.NullString{String: "", Valid: true},
+		CreatedAt: now,
+	}); err == nil {
+		t.Fatal("expected CHECK constraint error for empty google_sub")
+	}
+
+	// Foreign key enforced on group_members.
+	if err := q.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
+		GroupID:  "nonexistent",
+		UserID:   alex.ID,
+		Role:     "owner",
+		JoinedAt: now,
+	}); err == nil {
+		t.Fatal("expected foreign key error for nonexistent group_id")
+	}
+
+	// Invalid default_split_mode rejected by CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO groups (id, name, default_split_mode, created_at)
+		VALUES ('g_bad', 'Bad', 'itemized', ?)
+	`, now); err == nil {
+		t.Fatal("expected CHECK constraint error for default_split_mode='itemized'")
+	}
+
+	group, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_home",
+		Name:                   "Household",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+
+	// expenses.amount_cents > 0 CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, created_by, created_at, updated_at)
+		VALUES ('e_zero', ?, 'Zero', '2026-12-01', 0, ?, 'equal', ?, ?, ?)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for expenses.amount_cents = 0")
+	}
+
+	// settlements.from_user_id <> to_user_id CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at)
+		VALUES ('s_self', ?, ?, ?, 100, 'venmo', '2026-12-01', ?, ?)
+	`, group.ID, alex.ID, alex.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for self-settlement")
+	}
+
+	// Insert valid expense with unique receipt_uri.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		VALUES ('e_1', ?, 'Groceries', '2026-12-01', 10000, ?, 'equal', 'local://rcpt1.jpg', ?, ?, ?)
+	`, group.ID, alex.ID, alex.ID, now, now); err != nil {
+		t.Fatalf("insert valid expense: %v", err)
+	}
+	// Duplicate receipt_uri must fail UNIQUE partial index.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		VALUES ('e_dup_rcpt', ?, 'Groceries Dup', '2026-12-01', 10000, ?, 'equal', 'local://rcpt1.jpg', ?, ?, ?)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected UNIQUE partial index error for duplicate receipt_uri")
+	}
+
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at)
+		VALUES ('s_1', ?, ?, ?, 5000, 'venmo', '2026-12-02', ?, ?)
+	`, group.ID, sam.ID, alex.ID, sam.ID, now); err != nil {
+		t.Fatalf("insert settlement s_1: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at)
+		VALUES ('s_2', ?, ?, ?, 1000, 'venmo', '2026-12-09', ?, ?)
+	`, group.ID, sam.ID, alex.ID, sam.ID, now); err != nil {
+		t.Fatalf("insert settlement s_2: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at)
+		VALUES ('c_1', ?, ?, 's_1', 1, '2026-12-02', ?)
+	`, group.ID, sam.ID, now); err != nil {
+		t.Fatalf("insert checkpoint c_1: %v", err)
+	}
+	// Duplicate (settlement_id, user_id) in user_checkpoints must fail UNIQUE constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at)
+		VALUES ('c_dup_s1', ?, ?, 's_1', 2, '2026-12-09', ?)
+	`, group.ID, sam.ID, now); err == nil {
+		t.Fatal("expected UNIQUE (settlement_id, user_id) error on user_checkpoints")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at)
+		VALUES ('c_2', ?, ?, 's_2', 2, '2026-12-09', ?)
+	`, group.ID, sam.ID, now); err != nil {
+		t.Fatalf("insert checkpoint c_2: %v", err)
+	}
+
+	// UNIQUE (user_checkpoint_id) on settlement_user_checkpoints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_1', ?, 'c_1')
+	`, sam.ID); err != nil {
+		t.Fatalf("insert settlement_user_checkpoints 1: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_2', ?, 'c_1')
+	`, sam.ID); err == nil {
+		t.Fatal("expected UNIQUE (user_checkpoint_id) error on settlement_user_checkpoints")
+	}
+
+	// delta_cents <> 0 CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO adjustments (
+			id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id,
+			baseline_total_cents, baseline_user_net_cents, baseline_splits_json,
+			updated_total_cents, updated_user_net_cents, updated_splits_json,
+			delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at
+		) VALUES (
+			'a_zero', ?, 'e_1', ?, 'edit', 'c_1',
+			10000, -5000, '{}',
+			10000, -5000, '{}',
+			0, 'no-op', NULL, ?, ?, ?
+		)
+	`, group.ID, sam.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for delta_cents = 0")
+	}
+
+	insertAdj := func(id string, settledCP any) error {
+		_, err := sqlDB.ExecContext(ctx, `
+			INSERT INTO adjustments (
+				id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id,
+				baseline_total_cents, baseline_user_net_cents, baseline_splits_json,
+				updated_total_cents, updated_user_net_cents, updated_splits_json,
+				delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at
+			) VALUES (
+				?, ?, 'e_1', ?, 'edit', 'c_1',
+				10000, -5000, '{}',
+				12000, -6000, '{}',
+				-1000, 'edited', ?, ?, ?, ?
+			)
+		`, id, group.ID, sam.ID, settledCP, alex.ID, now, now)
+		return err
+	}
+
+	if err := insertAdj("a_open_1", nil); err != nil {
+		t.Fatalf("insert first open adjustment: %v", err)
+	}
+	if err := insertAdj("a_open_2", nil); err == nil {
+		t.Fatal("expected partial unique index to reject second open adjustment")
+	}
+	if err := insertAdj("a_settled_1", "c_1"); err != nil {
+		t.Fatalf("insert first settled adjustment: %v", err)
+	}
+	if err := insertAdj("a_settled_2", "c_2"); err != nil {
+		t.Fatalf("insert second settled adjustment: %v", err)
+	}
+}
+
+func TestUserAndGroupSQLCCRUD(t *testing.T) {
+	ctx := context.Background()
+	_, q := openTestDB(t)
+	now := db.NowRFC3339()
+
+	u1, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        db.NewID(),
+		Email:     "alex@example.com",
+		Name:      "Alex",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	linked, err := q.UpdateUserGoogleLink(ctx, sqlc.UpdateUserGoogleLinkParams{
+		GoogleSub: sql.NullString{String: "sub-123", Valid: true},
+		Name:      "",
+		AvatarUrl: "https://example.com/a.png",
+		ID:        u1.ID,
+	})
+	if err != nil {
+		t.Fatalf("link google sub: %v", err)
+	}
+	if linked.Name != "Alex" || linked.AvatarUrl != "https://example.com/a.png" {
+		t.Fatalf("unexpected linked user: %+v", linked)
+	}
+
+	// Guarded UpdateUserGoogleLink refuses to overwrite an already-linked different google_sub.
+	if _, err := q.UpdateUserGoogleLink(ctx, sqlc.UpdateUserGoogleLinkParams{
+		GoogleSub: sql.NullString{String: "sub-different", Valid: true},
+		Name:      "Attacker",
+		AvatarUrl: "",
+		ID:        u1.ID,
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows when overwriting different google_sub, got %v", err)
+	}
+
+	gotBySub, err := q.GetUserByGoogleSub(ctx, sql.NullString{String: "sub-123", Valid: true})
+	if err != nil {
+		t.Fatalf("get by google sub: %v", err)
+	}
+	if gotBySub.ID != u1.ID {
+		t.Fatalf("got ID %s, want %s", gotBySub.ID, u1.ID)
+	}
+
+	group, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     db.NewID(),
+		Name:                   "Household",
+		Icon:                   "🏠",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	if err := q.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
+		GroupID:  group.ID,
+		UserID:   u1.ID,
+		Role:     "owner",
+		JoinedAt: now,
+	}); err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+
+	groups, err := q.ListGroupsForUser(ctx, u1.ID)
+	if err != nil {
+		t.Fatalf("list groups: %v", err)
+	}
+	if len(groups) != 1 || groups[0].ID != group.ID {
+		t.Fatalf("unexpected groups: %+v", groups)
+	}
+}

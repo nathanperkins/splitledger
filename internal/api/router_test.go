@@ -10,7 +10,7 @@ import (
 )
 
 func TestHealthEndpoint(t *testing.T) {
-	r, _ := api.NewRouter()
+	r, _ := api.NewRouter(api.Deps{})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 	rec := httptest.NewRecorder()
@@ -36,7 +36,7 @@ func TestHealthEndpoint(t *testing.T) {
 }
 
 func TestOpenAPISpecIncludesHealth(t *testing.T) {
-	r, humaAPI := api.NewRouter()
+	r, humaAPI := api.NewRouter(api.Deps{})
 
 	if humaAPI.OpenAPI().Paths == nil || humaAPI.OpenAPI().Paths["/api/health"] == nil {
 		t.Fatal("expected OpenAPI spec to contain /api/health path")

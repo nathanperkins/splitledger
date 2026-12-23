@@ -1,0 +1,174 @@
+package db
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"embed"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
+
+// FixedWidthRFC3339Layout ensures lexicographical SQLite TEXT ordering matches chronological order.
+const FixedWidthRFC3339Layout = "2006-01-02T15:04:05.000000000Z"
+
+// Open opens a pure-Go SQLite database, applies per-connection pragmas, and runs pending migrations.
+func Open(ctx context.Context, dsn string) (*sql.DB, error) {
+	isMem := isMemoryDSN(dsn)
+	if !isMem && !strings.HasPrefix(dsn, "file:") {
+		dir := filepath.Dir(dsn)
+		if dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				return nil, fmt.Errorf("create database directory: %w", err)
+			}
+		}
+	}
+
+	dsnWithPragmas := appendConnectionPragmas(dsn)
+	sqlDB, err := sql.Open("sqlite", dsnWithPragmas)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+
+	pragmas := []string{
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+	}
+	if !isMem {
+		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;")
+	}
+	for _, stmt := range pragmas {
+		if _, err := sqlDB.ExecContext(ctx, stmt); err != nil {
+			_ = sqlDB.Close()
+			return nil, fmt.Errorf("apply %q: %w", stmt, err)
+		}
+	}
+
+	if err := Migrate(ctx, sqlDB); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+
+	return sqlDB, nil
+}
+
+// Migrate applies all embedded SQL migrations inside a single BEGIN IMMEDIATE write transaction.
+func Migrate(ctx context.Context, sqlDB *sql.DB) error {
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		return fmt.Errorf("read embedded migrations: %w", err)
+	}
+
+	var versions []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sql") {
+			versions = append(versions, entry.Name())
+		}
+	}
+	slices.Sort(versions)
+
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("begin immediate migration tx: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	if _, err := conn.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		return fmt.Errorf("ensure schema_migrations table: %w", err)
+	}
+
+	for _, version := range versions {
+		var exists int
+		err := conn.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, version).Scan(&exists)
+		if err == nil {
+			continue
+		}
+		if err != sql.ErrNoRows {
+			return fmt.Errorf("check migration %s: %w", version, err)
+		}
+
+		sqlBytes, err := fs.ReadFile(migrationsFS, "migrations/"+version)
+		if err != nil {
+			return fmt.Errorf("read migration %s: %w", version, err)
+		}
+		if _, err := conn.ExecContext(ctx, string(sqlBytes)); err != nil {
+			return fmt.Errorf("execute migration %s: %w", version, err)
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, NowRFC3339()); err != nil {
+			return fmt.Errorf("record migration %s: %w", version, err)
+		}
+	}
+
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit migration tx: %w", err)
+	}
+	committed = true
+	return nil
+}
+
+// NewID returns a cryptographically random UUIDv4 string.
+func NewID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(fmt.Sprintf("db.NewID: crypto/rand failed: %v", err))
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
+		b[0:4],
+		b[4:6],
+		b[6:8],
+		b[8:10],
+		b[10:16],
+	)
+}
+
+// NowRFC3339 returns the current UTC timestamp formatted with fixed-width fractional seconds.
+func NowRFC3339() string {
+	return time.Now().UTC().Format(FixedWidthRFC3339Layout)
+}
+
+func isMemoryDSN(dsn string) bool {
+	lower := strings.ToLower(strings.TrimSpace(dsn))
+	return lower == ":memory:" ||
+		strings.HasPrefix(lower, "file::memory:") ||
+		strings.Contains(lower, "mode=memory")
+}
+
+func appendConnectionPragmas(dsn string) string {
+	base := dsn
+	if strings.EqualFold(strings.TrimSpace(dsn), ":memory:") {
+		base = "file::memory:"
+	}
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	return base + sep + "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+}

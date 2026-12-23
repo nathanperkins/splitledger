@@ -2,13 +2,41 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/storage"
 )
+
+// Deps supplies runtime dependencies for the HTTP API router.
+// All fields may be nil when constructing the router solely to export OpenAPI.
+type Deps struct {
+	DB       *sql.DB
+	Queries  *sqlc.Queries
+	Sessions *auth.SessionManager
+	OAuth    auth.OAuthConfig
+	Storage  storage.Adapter
+	Env      string
+	DevAuth  bool
+}
+
+type server struct {
+	deps           Deps
+	devAuthEnabled bool
+	isProd         bool
+}
 
 // HealthResponse describes the JSON payload returned by GET /api/health.
 type HealthResponse struct {
@@ -22,15 +50,91 @@ type HealthOutput struct {
 	Body HealthResponse
 }
 
+// IsDevEnv reports whether normalized env permits explicit DEV_AUTH=true.
+func IsDevEnv(normEnv string) bool {
+	switch normEnv {
+	case "development", "local", "test":
+		return true
+	default:
+		return false
+	}
+}
+
 // NewRouter constructs the Chi router and Huma v2 API with all routes registered.
-func NewRouter() (*chi.Mux, huma.API) {
+func NewRouter(deps Deps) (*chi.Mux, huma.API) {
+	normEnv := strings.ToLower(strings.TrimSpace(deps.Env))
+	isProd := normEnv == "production"
+	s := &server{
+		deps:           deps,
+		devAuthEnabled: deps.DevAuth && IsDevEnv(normEnv),
+		isProd:         isProd,
+	}
+
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
+	r.Use(securityHeadersMiddleware(isProd))
+	r.Use(csrfOriginMiddleware)
+	if deps.Sessions != nil && deps.Queries != nil {
+		r.Use(auth.AuthMiddleware(deps.Sessions, deps.Queries))
+	}
 
 	cfg := huma.DefaultConfig("SplitLedger API", "0.1.0")
-	api := humachi.New(r, cfg)
+	humaAPI := humachi.New(r, cfg)
 
-	huma.Register(api, huma.Operation{
+	s.registerHealthRoutes(humaAPI)
+	s.registerAuthRoutes(r, humaAPI)
+	s.registerGroupRoutes(humaAPI)
+	s.registerAttachmentRoutes(r)
+
+	return r, humaAPI
+}
+
+func securityHeadersMiddleware(isProd bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+			if isProd {
+				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func csrfOriginMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				http.Error(w, "cross-site request forbidden", http.StatusForbidden)
+				return
+			}
+			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+					http.Error(w, "cross-origin request forbidden", http.StatusForbidden)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isSQLiteUniqueConstraintError(err error) bool {
+	var sqErr *sqlite.Error
+	if !errors.As(err, &sqErr) {
+		return false
+	}
+	code := sqErr.Code()
+	return code == sqlite3.SQLITE_CONSTRAINT_UNIQUE || code == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
+}
+
+func (s *server) registerHealthRoutes(humaAPI huma.API) {
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "get-health",
 		Method:      http.MethodGet,
 		Path:        "/api/health",
@@ -46,6 +150,4 @@ func NewRouter() (*chi.Mux, huma.API) {
 			},
 		}, nil
 	})
-
-	return r, api
 }
