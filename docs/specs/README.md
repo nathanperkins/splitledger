@@ -1,0 +1,49 @@
+# SplitLedger Specifications
+
+SplitLedger is a couple-first shared expense ledger designed primarily for two people while cleanly supporting occasional 3+ person friend or trip groups. It runs as a responsive **desktop and mobile installable web app (PWA)** covering iPhone, Android, and desktop browsers from a single codebase.
+
+These documents are **living specifications** describing the target design of the system. Executable acceptance criteria live alongside them in [`specs/`](../../specs/).
+
+---
+
+## Core Invariants & Guiding Principles
+
+1. **Integer minor units (cents):** Monetary amounts are stored and settled in integer minor units (`int64` cents for USD). Every row stores a `currency` code (`"USD"`) so multi-currency support can be introduced later without schema changes. Intermediate division (splits, tax/tip ratios, proportional refunds) runs in exact precision and allocates remainder cents deterministically via largest-remainder rounding so balances never drift by a penny and never block settlement on phantom fractions of a cent.
+2. **Per-User Settlement-Line Invariant:** For every member `U` in a group, the signed balance deltas of all open items displayed **above `U`'s latest settlement line** sum strictly to `U`'s exact lifetime net balance:
+   ```text
+   OpenCycleNet(U) == LifetimeNet(U)
+   ```
+   Across every group, all member balances sum strictly to zero:
+   ```text
+   sum(LifetimeNet(U) for U in group) == 0
+   ```
+3. **Complete Per-Item History:** Selecting an expense from *any* view — open cycle, settlement checkpoint below the line, adjustment card, or linked refund card — opens the unified **Item Detail & History** view containing its complete chronological history (creation, every edit diff, settlement checkpoints crossed, adjustments generated, linked refunds, comments, reactions, soft-deletes, and restores).
+4. **Ephemeral Statement Processing + Private Persistent Drafts:** Raw bank/card statements (CSV or PDF) are parsed strictly in memory within the upload request and discarded immediately before the response returns. Only structured candidate rows are saved to a private per-user draft retained indefinitely until explicitly committed or discarded.
+5. **Spec-Driven + Layered BDD:** Product behavior changes begin as edits to `docs/specs/*.md` and `specs/*.feature`. Implementation is verified by three complementary test tiers:
+   - **Tier 1 — API & Domain BDD (`Godog` in Go):** Executes `@api` scenarios from `specs/*.feature` directly against the HTTP API and SQLite database.
+   - **Tier 2 — UI E2E BDD (`Playwright`):** Executes `@ui` and `@mobile` scenarios on desktop (`1280x800`) and mobile (`390x844`) viewports, asserting zero console errors, zero horizontal overflow, accessible native dialogs, and capturing screenshots for visual review.
+   - **Tier 3 — Property-Based Ledger Invariant Tests:** Runs randomized sequences of expenses, splits, edits, double edits, deletes, restores, pending/confirmed refunds, and partial/full settlements across 2–4 person groups, asserting the zero-sum, cent-conservation, and per-user settlement-line invariants after every step.
+
+---
+
+## Specification Index
+
+| Domain | Spec Document | Feature File(s) |
+|---|---|---|
+| Architecture, Storage, AI Model, Auth & PWA Tradeoffs | [architecture.md](./architecture.md) | [07_auth_groups_and_security.feature](../../specs/07_auth_groups_and_security.feature) |
+| Expenses, Default Splits, Tags, Reactions, Settlement Lines & Venmo | [ledger-and-settlements.md](./ledger-and-settlements.md) | [01_expenses_and_splits.feature](../../specs/01_expenses_and_splits.feature), [02_settlement_lines_and_edits.feature](../../specs/02_settlement_lines_and_edits.feature), [06_venmo_recurring_spending_push.feature](../../specs/06_venmo_recurring_spending_push.feature) |
+| Linked Refunds | [refunds.md](./refunds.md) | [03_refunds.feature](../../specs/03_refunds.feature) |
+| AI Itemized Receipt Scanning | [receipt-scanning.md](./receipt-scanning.md) | [04_receipt_scanning.feature](../../specs/04_receipt_scanning.feature) |
+| Ephemeral Statement Import & Private Drafts | [statement-import.md](./statement-import.md) | [05_statement_import_drafts.feature](../../specs/05_statement_import_drafts.feature) |
+| Net Spending, Recurring Bills, Export & Web Push | [analytics-recurring-notifications.md](./analytics-recurring-notifications.md) | [06_venmo_recurring_spending_push.feature](../../specs/06_venmo_recurring_spending_push.feature) |
+
+---
+
+## Phased Delivery Plan
+
+| Phase | Scope | Feature Files |
+|---|---|---|
+| **Phase 1 — Core Ledger & Settlement Lines** | Expenses, group default splits, all 5 split modes, freeform tags/metadata & auto-tagging, arbitrary emoji reactions, complete per-item history, soft-delete/undo, tag/search filtering, per-user settlement lines, post-settlement adjustment cards, Venmo settle-up, Google OAuth + dev switcher. | `01`, `02`, `06` (Venmo), `07` |
+| **Phase 2 — Linked Refunds & Analytics** | Linked full/proportional/custom refunds, non-payer recipients, pending vs. confirmed refunds, monthly tag-based net spending, recurring monthly bills, Splitwise import, CSV/JSON export. | `03`, `06` (Recurring/Spending/Export) |
+| **Phase 3 — AI Receipt Scanning & Push** | Camera/upload receipt photos via `receipt_uri`, Gemini Flash itemized OCR + offline mock mode, tap-to-assign with proportional tax/tip, AI-suggested tags, PWA Web Push notifications. | `04`, `06` (Web Push) |
+| **Phase 4 — Ephemeral Statement Import & Drafts** | In-memory CSV (USAA, Citi, US Bank, Bilt, Splitwise, generic) and privacy-first PDF parsing, opt-in transient Gemini PDF fallback, duplicate & refund matching, private persistent drafts. | `05` |

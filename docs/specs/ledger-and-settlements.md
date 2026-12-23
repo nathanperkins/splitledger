@@ -1,0 +1,126 @@
+# Ledger, Splits, Tags, Reactions & Settlement Lines
+
+## 1. Monetary Representation & Sign Conventions
+
+### 1.1 Integer Cents (Why Not Subcents)
+- All stored balances, expense totals, split shares, refund credits, and settlements use integer minor units (`int64` cents for USD).
+- Every ledger record includes a `currency` field (`"USD"`) so multi-currency support can be added later.
+- **No subcent storage needed:** Storing subcents creates unpayable fractional balances (e.g., `$3.3333`) that cannot be transferred over Venmo or settled to exact zero. Instead, all intermediate math (percentages, share weights, itemized tax & tip ratios, proportional refunds) runs in full floating/rational precision and rounds to exact cents using **largest-remainder allocation**, guaranteeing `sum(owed_cents) == amount_cents` strictly on every transaction.
+
+### 1.2 Sign Conventions
+Positive `net[U]` means **the group owes `U`**. Negative `net[U]` means **`U` owes the group**.
+
+- **Expense:** `net[U] += paid[U] - owed[U]`
+  - *Example:* Alex pays `$100.00` split `$50.00` / `$50.00` → Alex `+5000¢`, Sam `-5000¢`.
+- **Confirmed Linked Refund:** `net[U] += credited[U] - received[U]` (details in [refunds.md](./refunds.md)).
+- **Pending Refund:** Contributes `0¢` until confirmed.
+- **Settlement (`from` pays `to` amount):** `net[from] += amount`, `net[to] -= amount`.
+- **Post-Settlement Adjustment (per user `U`):** `delta[U] = updatedNet[U] - settledSnapshotNet[U]`.
+
+---
+
+## 2. Expenses, Group Default Split & Split Modes
+
+Every expense records:
+- `expense_date` (`YYYY-MM-DD`, location-agnostic calendar date)
+- `description`
+- `icon` (optional single emoji summarizing the entry, auto-suggested from tags/merchant)
+- `tags[]` (freeform lowercase tags, e.g., `["groceries", "household"]`)
+- `metadata` (optional arbitrary JSON key/value map, e.g., `{"merchant": "Costco", "order_id": "1234"}`)
+- `amount_cents`, `currency` (`"USD"`)
+- `paid_by_user_id`, `split_mode`, `splits`
+- `receipt_uri` (optional; see [architecture.md](./architecture.md))
+- `items[]` (when itemized), `tax_cents`, `tip_cents`
+- `comments[]`
+- `reactions[]` (arbitrary list of `{ emoji, user_id, created_at }` entries on expenses and comments)
+
+### 2.1 Group Default Split (Non-Retroactive)
+- Each group stores a configurable default split rule (`default_split_mode` + `default_split_config`, e.g., `equal` or `percent: { Alex: 60, Sam: 40 }`).
+- All new expenses created in the group (manual entry, receipt scan, recurring bills, and statement imports) pre-apply the group's default split unless overridden for that specific expense.
+- **Changing a group's default split affects only future expenses** — it never modifies any existing open or settled expense.
+
+### 2.2 Split Modes
+1. **`equal`:** Divides evenly across selected participants; remainder cents go deterministically to sorted `user_id`s (e.g., `$10.00` split 3 ways → `$3.34`, `$3.33`, `$3.33`).
+2. **`exact`:** Explicit cent amounts per participant; rejected unless `sum(amounts) == amount_cents`.
+3. **`percent`:** Percentages summing to `100%` (±`0.05%`); largest-remainder allocation to exact cent.
+4. **`shares`:** Positive numeric weights (e.g., `3:2`); largest-remainder allocation to exact cent.
+5. **`itemized`:** Each line item is divided equally among its assigned people; `tax_cents` and `tip_cents` are allocated proportionally to each person's pre-tax subtotal via largest-remainder rounding.
+
+---
+
+## 3. Tags, Auto-Tagging & Arbitrary Reactions
+
+### 3.1 Tags & Metadata (Instead of Rigid Categories)
+- Rather than forcing each expense into one fixed category dropdown, expenses support **multiple freeform `tags[]`** plus optional key/value **`metadata`**.
+- **Auto-tagging pipeline** (applied as editable suggestions on create/scan/import):
+  1. **Merchant history memory:** If a normalized merchant was previously tagged in the group, reuse those tags automatically.
+  2. **Local keyword rules:** Built-in deterministic patterns map common merchants/terms to starter tags (e.g., *Trader Joe's / Costco / Whole Foods* → `#groceries`, *PG&E / Sonic* → `#utilities`, *Ramen / Sushi / Cafe* → `#dining`).
+  3. **AI suggestions:** During receipt scanning or opt-in PDF statement extraction, Gemini suggests 1–3 relevant tags.
+- Filtering the ledger supports free-text search (description, comments, adjustments, refunds) and **tag filtering** (never alters header balance totals).
+
+### 3.2 Icon vs. Arbitrary Emoji Reactions
+- `icon`: Optional single visual emoji next to the expense title for quick scannability (auto-suggested from tags/merchant, user-editable).
+- `reactions[]`: An **arbitrary list** of emoji reactions attached to any expense or comment (multiple members can react with any emoji, add multiple emojis, or toggle their own reaction off).
+
+---
+
+## 4. Per-User Settlement Lines & Post-Settlement Edits
+
+Checkpoints are scoped **per user (`user_checkpoints` + `expense_user_snapshots`)**:
+
+- **2-person groups (Household):** Because `net[A] == -net[B]`, both users hit `$0.00` on the same payment, so both receive a matching settlement line simultaneously.
+- **3+ person groups (e.g., trip groups with Simplify Debts):** The moment Sam pays Sam's net balance and hits `0¢`, SplitLedger stamps a **Settlement Line** on **Sam's** view (`Settled up · Dec 15`) and snapshots Sam's share of every open item. Alex and Jordan continue seeing open items until *their* balances hit `$0.00`.
+- **Partial payments:** Payments that leave `net[U] != 0` never stamp a settlement line; they appear as payment entries inside `U`'s open cycle.
+
+```mermaid
+flowchart TD
+    A["User edits or deletes an expense E"] --> B{"Is E settled beneath user U's latest checkpoint?"}
+    B -- No --> C["Update E in place above U's line; log full diff in item history"]
+    B -- Yes --> D["Compute delta[U] = updatedNet[U] - settledSnapshotNet[U]"]
+    D --> E{"Is delta[U] == 0?"}
+    E -- Yes --> F["Delete any open adjustment for (E, U); U's settlement line stays clean"]
+    E -- No --> G["Keep E's settled snapshot locked below U's line with 'Adjusted' badge"]
+    G --> H["Upsert ONE combined Adjustment card for (E, U) above U's latest line"]
+    H --> I["Show: Already settled -> Updated to -> Will settle next"]
+```
+
+### Rules
+- **Unsettled edits:** Updating an unsettled expense updates its card directly in the main feed and appends a complete before/after diff to the item's activity log.
+- **Locked settled snapshot:** Below `U`'s settlement line, the original settled amount and `U`'s settled share never change. An inline badge indicates e.g. `Adjusted +$20.00 above line` or `Removed above line`.
+- **One combined Adjustment card per settled expense per open cycle:** Editing the *same* settled expense twice before the next settlement updates that single open Adjustment card so **"Already settled"** stays anchored to `U`'s settled snapshot while **"Updated to"** and **"Will settle next"** reflect the latest state. Both individual edits are recorded chronologically inside the item's full activity history.
+- **Live edit preview:** Before saving an edit to a settled expense, the editor previews `Already settled -> Updated to -> Will settle next`.
+- **Reverting to settled baseline:** Editing a settled expense back so `delta[U] == 0` deletes the open adjustment card automatically.
+- **Delete & restore settled expense:** Soft-deleting places a **Reversal** adjustment card (`Already settled -> $0.00 -> Will settle next`) above `U`'s line; restoring removes or recomputes it.
+- **Re-anchoring at next checkpoint:** When `U` next settles to `$0.00` (`C2`), open adjustments settle into `C2` and new `expense_user_snapshots` record the `C2` baseline. Future edits anchor to `C2`, not `C1`.
+- **Backdated expenses:** A newly created expense dated before `U`'s latest settlement line always lands **above** `U`'s settlement line with a `Backdated` badge.
+- **Unaffected members:** In a 3+ person group, edits with `delta[M] == 0` leave member `M`'s settled view undisturbed.
+- **Unified Item Detail & History:** Clicking an expense from *any* location (open cycle, below a settlement line, adjustment card, or linked refund card) opens the exact same complete chronological history view.
+
+---
+
+## 5. Venmo Settlements
+
+- Each user stores an editable `venmo_handle` (`@handle`).
+- **Settle Up (Venmo)** prefills the exact amount owed and recipient handle, offering:
+  - Mobile deep link: `venmo://paycharge?txn=pay&recipients=<handle>&amount=<amt>&note=<note>`
+  - Desktop/web fallback: `https://venmo.com/<handle>?txn=pay&amount=<amt>&note=<note>`
+- Also supports recording `zelle`, `cash`, or `bank` transfers (full or partial).
+- After completing the external transfer, the user clicks **Mark as Settled** to post the settlement entry (and stamp a settlement line when `net[U] == 0`).
+
+---
+
+## 6. Target Core Schema
+
+- `users(id, email UNIQUE, name, avatar_url, venmo_handle, google_sub, created_at)`
+- `groups(id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at)`
+- `group_members(group_id, user_id, role, joined_at)`
+- `expenses(id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at)`
+- `expense_splits(id, expense_id, user_id, owed_cents, share_value)`
+- `expense_items(id, expense_id, name, amount_cents, quantity, assigned_user_ids_json)`
+- `expense_comments(id, expense_id, user_id, body, created_at)`
+- `reactions(id, group_id, entity_type, entity_id, user_id, emoji, created_at)`
+- `settlements(id, group_id, from_user_id, to_user_id, amount_cents, method, note, settled_date, created_by, created_at)`
+- `user_checkpoints(id, group_id, user_id, settlement_id, seq, settled_date, created_at)`
+- `expense_user_snapshots(id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at)`
+- `adjustments(id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_splits_json, updated_total_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at)`
+- `activity_logs(id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at)`
