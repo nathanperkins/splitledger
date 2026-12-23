@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  specs-and-docs:
+    name: Specs & Docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Gherkin specs and Markdown links
+        run: python3 scripts/check_specs.py
+
+      - name: Check workflow YAML syntax
+        run: |
+          ruby -ryaml -e '
+            Dir.glob(".github/workflows/*.{yml,yaml}").sort.each do |f|
+              YAML.safe_load(File.read(f), aliases: true)
+              puts "OK: #{f}"
+            end
+          '
+
+  backend-go:
+    name: Backend (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Notice when Go backend is not yet present
+        if: hashFiles('go.mod') == ''
+        run: echo "No go.mod yet — skipping Go lint, build, and tests until backend code lands."
+
+      - name: Set up Go
+        if: hashFiles('go.mod') != ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check Go formatting
+        if: hashFiles('go.mod') != ''
+        run: |
+          unformatted=$(find . -path ./vendor -prune -o -name '*.go' -print | xargs -r gofmt -l)
+          if [ -n "$unformatted" ]; then
+            echo "Files not formatted with gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Run go vet
+        if: hashFiles('go.mod') != ''
+        run: go vet ./...
+
+      - name: Build Go packages
+        if: hashFiles('go.mod') != ''
+        run: go build ./...
+
+      - name: Run Go tests (unit, property, and Godog BDD)
+        if: hashFiles('go.mod') != ''
+        run: go test -race -count=1 ./...
+
+  frontend-web:
+    name: Frontend (Web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Notice when Web frontend is not yet present
+        if: hashFiles('web/package.json') == ''
+        run: echo "No web/package.json yet — skipping frontend lint, typecheck, build, and tests until web code lands."
+
+      - name: Require pnpm lockfile when web/package.json exists
+        if: hashFiles('web/package.json') != '' && hashFiles('web/pnpm-lock.yaml') == ''
+        run: |
+          echo "ERROR: web/package.json exists without web/pnpm-lock.yaml. Commit the lockfile."
+          exit 1
+
+      - name: Set up pnpm
+        if: hashFiles('web/package.json') != ''
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Set up Node.js
+        if: hashFiles('web/package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        if: hashFiles('web/package.json') != ''
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck TypeScript
+        if: hashFiles('web/package.json') != ''
+        working-directory: web
+        run: |
+          if node -e 'process.exit(require("./package.json").scripts?.typecheck ? 0 : 1)'; then
+            pnpm run typecheck
+          elif node -e 'process.exit(Array.isArray(require("./tsconfig.json").references) ? 0 : 1)' 2>/dev/null; then
+            pnpm exec tsc -b --noEmit
+          else
+            pnpm exec tsc --noEmit
+          fi
+
+      - name: Run frontend lint (if configured)
+        if: hashFiles('web/package.json') != ''
+        working-directory: web
+        run: pnpm run --if-present lint
+
+      - name: Run frontend tests (if configured)
+        if: hashFiles('web/package.json') != ''
+        working-directory: web
+        run: pnpm run --if-present test
+
+      - name: Build frontend bundle
+        if: hashFiles('web/package.json') != ''
+        working-directory: web
+        run: pnpm run build
