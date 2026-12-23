@@ -1,0 +1,17 @@
+{
+  "name": "SplitLedger",
+  "short_name": "SplitLedger",
+  "description": "Couple-first shared expense ledger with per-user settlement lines, linked refunds, and receipt scanning.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf7f2",
+  "theme_color": "#155e4d",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

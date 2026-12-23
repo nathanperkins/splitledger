@@ -1,0 +1,76 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nathanperkins/splitledger/internal/api"
+)
+
+func TestMountSPA(t *testing.T) {
+	distDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(distDir, "index.html"), []byte("<!doctype html><h1>SplitLedger</h1>"), 0o644); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "app.js"), []byte("console.log('ok');"), 0o644); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+
+	r, _ := api.NewRouter()
+	mountSPA(r, distDir)
+
+	cases := []struct {
+		name           string
+		method         string
+		path           string
+		wantStatus     int
+		wantBodySubstr string
+	}{
+		{"root serves index", http.MethodGet, "/", http.StatusOK, "SplitLedger"},
+		{"index.html serves directly without redirect", http.MethodGet, "/index.html", http.StatusOK, "SplitLedger"},
+		{"static asset served", http.MethodGet, "/app.js", http.StatusOK, "console.log('ok')"},
+		{"client route falls back to index", http.MethodGet, "/groups/household", http.StatusOK, "SplitLedger"},
+		{"unknown api route returns 404", http.MethodGet, "/api/does-not-exist", http.StatusNotFound, ""},
+		{"non-GET route returns 404", http.MethodPost, "/groups/household", http.StatusNotFound, ""},
+		{"path traversal cannot escape distDir", http.MethodGet, "/../../etc/passwd", http.StatusOK, "SplitLedger"},
+		{"health endpoint still handled by API", http.MethodGet, "/api/health", http.StatusOK, "Hello from SplitLedger"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if tc.wantBodySubstr != "" && !strings.Contains(rec.Body.String(), tc.wantBodySubstr) {
+				t.Fatalf("body %q does not contain %q", rec.Body.String(), tc.wantBodySubstr)
+			}
+		})
+	}
+}
+
+func TestWriteOpenAPI(t *testing.T) {
+	_, humaAPI := api.NewRouter()
+	outPath := filepath.Join(t.TempDir(), "nested", "openapi.json")
+	if err := writeOpenAPI(outPath, humaAPI.OpenAPI()); err != nil {
+		t.Fatalf("writeOpenAPI: %v", err)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read written openapi: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if _, ok := parsed["openapi"]; !ok {
+		t.Fatalf("missing openapi key in %s", string(raw))
+	}
+}
