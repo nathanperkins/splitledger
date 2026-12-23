@@ -1,0 +1,687 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/nathanperkins/splitledger/internal/api"
+	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/storage"
+)
+
+type testHarness struct {
+	router   *chi.Mux
+	db       *sql.DB
+	queries  *sqlc.Queries
+	sessions *auth.SessionManager
+	store    *storage.LocalStorage
+	alex     sqlc.User
+	sam      sqlc.User
+	jordan   sqlc.User
+}
+
+func newTestHarness(t *testing.T, env string, devAuth bool, oauth auth.OAuthConfig) *testHarness {
+	t.Helper()
+	ctx := context.Background()
+
+	sqlDB, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	store, err := storage.NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("open storage: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	sessions, err := auth.NewSessionManager(secret, env == "production")
+	if err != nil {
+		t.Fatalf("new session manager: %v", err)
+	}
+
+	queries := sqlc.New(sqlDB)
+	now := db.NowRFC3339()
+
+	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
+		ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("seed alex: %v", err)
+	}
+	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
+		ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("seed sam: %v", err)
+	}
+	jordan, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
+		ID: "u_jordan", Email: "jordan@example.com", Name: "Jordan", CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("seed jordan: %v", err)
+	}
+
+	r, _ := api.NewRouter(api.Deps{
+		DB:       sqlDB,
+		Queries:  queries,
+		Sessions: sessions,
+		OAuth:    oauth,
+		Storage:  store,
+		Env:      env,
+		DevAuth:  devAuth,
+	})
+
+	return &testHarness{
+		router:   r,
+		db:       sqlDB,
+		queries:  queries,
+		sessions: sessions,
+		store:    store,
+		alex:     alex,
+		sam:      sam,
+		jordan:   jordan,
+	}
+}
+
+func (h *testHarness) sessionCookie(t *testing.T, userID string) *http.Cookie {
+	t.Helper()
+	token, err := h.sessions.Sign(userID)
+	if err != nil {
+		t.Fatalf("sign session: %v", err)
+	}
+	return h.sessions.BuildCookie(token)
+}
+
+func (h *testHarness) doJSON(t *testing.T, method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader *bytes.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		reader = bytes.NewReader(raw)
+	} else {
+		reader = bytes.NewReader(nil)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestGoogleOAuthCallbackSetsSecureCookieAndLinksVerifiedUser(t *testing.T) {
+	oauthCfg := auth.OAuthConfig{
+		ClientID:     "client-id",
+		ClientSecret: "client-secret",
+		RedirectURL:  "http://localhost:8080/api/auth/google/callback",
+		ExchangeAndVerify: func(_ context.Context, code string) (auth.GoogleIdentity, error) {
+			switch code {
+			case "valid-code":
+				return auth.GoogleIdentity{
+					Sub:           "google-sub-alex",
+					Email:         "Alex@Example.com",
+					Name:          "Alex M",
+					AvatarURL:     "https://example.com/alex.png",
+					EmailVerified: true,
+				}, nil
+			case "unverified-code":
+				return auth.GoogleIdentity{
+					Sub:           "google-sub-evil",
+					Email:         "alex@example.com",
+					EmailVerified: false,
+				}, nil
+			default:
+				return auth.GoogleIdentity{}, auth.ErrOAuthUpstream
+			}
+		},
+	}
+
+	h := newTestHarness(t, "development", true, oauthCfg)
+
+	// Login redirects to Google and sets state cookie.
+	loginRec := h.doJSON(t, http.MethodGet, "/api/auth/google/login", nil, nil)
+	if loginRec.Code != http.StatusFound {
+		t.Fatalf("login status = %d, want 302", loginRec.Code)
+	}
+	var stateCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == auth.OAuthStateCookieName {
+			stateCookie = c
+		}
+	}
+	if stateCookie == nil {
+		t.Fatal("expected OAuth state cookie from login")
+	}
+
+	// Invalid state -> 400.
+	badStateReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state=wrong&code=valid-code", nil)
+	badStateReq.AddCookie(stateCookie)
+	badStateRec := httptest.NewRecorder()
+	h.router.ServeHTTP(badStateRec, badStateReq)
+	if badStateRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid state status = %d, want 400", badStateRec.Code)
+	}
+
+	// Unverified email -> 401 and must NOT link account.
+	unverifiedReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=unverified-code", nil)
+	unverifiedReq.AddCookie(stateCookie)
+	unverifiedRec := httptest.NewRecorder()
+	h.router.ServeHTTP(unverifiedRec, unverifiedReq)
+	if unverifiedRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unverified email status = %d, want 401", unverifiedRec.Code)
+	}
+
+	// Valid state + code -> 302 / + HttpOnly SameSite=Lax session cookie + links existing user.
+	cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=valid-code", nil)
+	cbReq.AddCookie(stateCookie)
+	cbRec := httptest.NewRecorder()
+	h.router.ServeHTTP(cbRec, cbReq)
+	if cbRec.Code != http.StatusFound {
+		t.Fatalf("callback status = %d, want 302 (body=%s)", cbRec.Code, cbRec.Body.String())
+	}
+	if loc := cbRec.Header().Get("Location"); loc != "/" {
+		t.Fatalf("redirect Location = %q, want /", loc)
+	}
+
+	var sessionCookie *http.Cookie
+	for _, c := range cbRec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("expected session cookie on OAuth callback")
+	}
+	if !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("expected HttpOnly + SameSite=Lax cookie, got %+v", sessionCookie)
+	}
+
+	meRec := h.doJSON(t, http.MethodGet, "/api/auth/me", nil, sessionCookie)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/auth/me status = %d, want 200", meRec.Code)
+	}
+	var me api.UserDTO
+	if err := json.NewDecoder(meRec.Body).Decode(&me); err != nil {
+		t.Fatalf("decode me: %v", err)
+	}
+	if me.ID != h.alex.ID {
+		t.Fatalf("expected existing Alex account to be linked, got %+v", me)
+	}
+}
+
+func TestDevSwitchHardDisabledInProduction(t *testing.T) {
+	h := newTestHarness(t, "production", true, auth.OAuthConfig{})
+
+	rec := h.doJSON(t, http.MethodPost, "/api/auth/dev-switch", map[string]string{
+		"email": "alex@example.com",
+	}, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("POST /api/auth/dev-switch in prod = %d, want 403 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	listRec := h.doJSON(t, http.MethodGet, "/api/auth/dev-users", nil, nil)
+	if listRec.Code != http.StatusForbidden {
+		t.Fatalf("GET /api/auth/dev-users in prod = %d, want 403", listRec.Code)
+	}
+}
+
+func TestGroupAuthorizationAndDefaultSplitValidation(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+
+	// Unauthenticated requests return 401.
+	if rec := h.doJSON(t, http.MethodGet, "/api/groups", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth GET /api/groups = %d, want 401", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodGet, "/api/auth/me", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth GET /api/auth/me = %d, want 401", rec.Code)
+	}
+
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+
+	// Invalid default split config rejected.
+	badGroupRec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+		"name":               "Household",
+		"member_ids":         []string{h.sam.ID},
+		"default_split_mode": "percent",
+		"default_split_config": map[string]any{
+			"percents": map[string]float64{
+				h.alex.ID: 70,
+				h.sam.ID:  20,
+			},
+		},
+	}, alexCookie)
+	if badGroupRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid default split create = %d, want 422 (body=%s)", badGroupRec.Code, badGroupRec.Body.String())
+	}
+
+	// Create valid Household group with Alex + Sam.
+	createRec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+		"name":               "Household",
+		"icon":               "🏠",
+		"member_emails":      []string{"SAM@example.com"},
+		"default_split_mode": "equal",
+	}, alexCookie)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/groups = %d, want 201 (body=%s)", createRec.Code, createRec.Body.String())
+	}
+	var created api.GroupDetailDTO
+	if err := json.NewDecoder(createRec.Body).Decode(&created); err != nil {
+		t.Fatalf("decode group: %v", err)
+	}
+	if len(created.Members) != 2 {
+		t.Fatalf("members count = %d, want 2", len(created.Members))
+	}
+
+	// Non-member Jordan gets 403 on all group endpoints.
+	if rec := h.doJSON(t, http.MethodGet, "/api/groups/"+created.ID, nil, jordanCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("Jordan GET group = %d, want 403", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID+"/default-split", map[string]any{
+		"default_split_mode":   "equal",
+		"default_split_config": map[string]any{},
+	}, jordanCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("Jordan PATCH default-split = %d, want 403", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPost, "/api/groups/"+created.ID+"/members", map[string]any{
+		"email": "jordan@example.com",
+	}, jordanCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("Jordan POST members = %d, want 403", rec.Code)
+	}
+
+	// Member Alex can update default split to 60/40 percent.
+	patchRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID+"/default-split", map[string]any{
+		"default_split_mode": "percent",
+		"default_split_config": map[string]any{
+			"percents": map[string]float64{
+				h.alex.ID: 60,
+				h.sam.ID:  40,
+			},
+		},
+	}, alexCookie)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH default-split = %d, want 200 (body=%s)", patchRec.Code, patchRec.Body.String())
+	}
+	var updated api.GroupDetailDTO
+	if err := json.NewDecoder(patchRec.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode updated group: %v", err)
+	}
+	if updated.DefaultSplitMode != "percent" || updated.DefaultSplitConfig.Percents[h.alex.ID] != 60 {
+		t.Fatalf("unexpected updated default split: %+v", updated)
+	}
+
+	// Member Alex can add Jordan; duplicate returns 409.
+	addRec := h.doJSON(t, http.MethodPost, "/api/groups/"+created.ID+"/members", map[string]any{
+		"email": "jordan@example.com",
+	}, alexCookie)
+	if addRec.Code != http.StatusOK {
+		t.Fatalf("POST members = %d, want 200 (body=%s)", addRec.Code, addRec.Body.String())
+	}
+	dupRec := h.doJSON(t, http.MethodPost, "/api/groups/"+created.ID+"/members", map[string]any{
+		"user_id": h.jordan.ID,
+	}, alexCookie)
+	if dupRec.Code != http.StatusConflict {
+		t.Fatalf("duplicate POST members = %d, want 409", dupRec.Code)
+	}
+}
+
+func TestAttachmentSecurityAndDelivery(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	now := db.NowRFC3339()
+
+	// Seed Household with Alex & Sam and attach local://abc123.jpg.
+	group, err := h.queries.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID: "g_house", Name: "Household", DefaultSplitMode: "equal", DefaultSplitConfigJson: "{}", SimplifyDebts: 1, CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	for _, uid := range []string{h.alex.ID, h.sam.ID} {
+		if err := h.queries.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
+			GroupID: group.ID, UserID: uid, Role: "member", JoinedAt: now,
+		}); err != nil {
+			t.Fatalf("add member: %v", err)
+		}
+	}
+
+	imgBytes := []byte("\xff\xd8\xff\xe0fake-jpeg")
+	uri, err := h.store.Put(ctx, "abc123.jpg", imgBytes)
+	if err != nil {
+		t.Fatalf("put attachment: %v", err)
+	}
+	if _, err := h.db.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		VALUES ('e_rcpt', ?, 'Receipt', '2026-12-01', 2500, ?, 'equal', ?, ?, ?, ?)
+	`, group.ID, h.alex.ID, uri, h.alex.ID, now, now); err != nil {
+		t.Fatalf("insert expense with receipt: %v", err)
+	}
+
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+
+	// Path traversal blocked (400 or 404).
+	traversalRec := h.doJSON(t, http.MethodGet, "/api/attachments/..%2F..%2Fetc%2Fpasswd", nil, nil)
+	if traversalRec.Code != http.StatusBadRequest && traversalRec.Code != http.StatusNotFound {
+		t.Fatalf("traversal status = %d, want 400 or 404", traversalRec.Code)
+	}
+	traversalAuthRec := h.doJSON(t, http.MethodGet, "/api/attachments/..%2F..%2Fetc%2Fpasswd", nil, alexCookie)
+	if traversalAuthRec.Code != http.StatusBadRequest && traversalAuthRec.Code != http.StatusNotFound {
+		t.Fatalf("authenticated traversal status = %d, want 400 or 404", traversalAuthRec.Code)
+	}
+
+	// Unauthenticated valid ID -> 401.
+	if rec := h.doJSON(t, http.MethodGet, "/api/attachments/abc123.jpg", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth valid attachment = %d, want 401", rec.Code)
+	}
+
+	// Non-member Jordan -> 403.
+	if rec := h.doJSON(t, http.MethodGet, "/api/attachments/abc123.jpg", nil, jordanCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("Jordan attachment = %d, want 403", rec.Code)
+	}
+
+	// Member Alex -> 200 with nosniff + image/jpeg.
+	okRec := h.doJSON(t, http.MethodGet, "/api/attachments/abc123.jpg", nil, alexCookie)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("Alex attachment = %d, want 200 (body=%s)", okRec.Code, okRec.Body.String())
+	}
+	if ct := okRec.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Fatalf("Content-Type = %q, want image/jpeg", ct)
+	}
+	if nosniff := okRec.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q, want nosniff", nosniff)
+	}
+	if !bytes.Equal(okRec.Body.Bytes(), imgBytes) {
+		t.Fatalf("unexpected attachment body bytes")
+	}
+}
+
+func TestProfileUpdateVenmoValidationAndLogout(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+
+	// Dev switch succeeds in dev.
+	swRec := h.doJSON(t, http.MethodPost, "/api/auth/dev-switch", map[string]string{
+		"email": "alex@example.com",
+	}, nil)
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("dev-switch status = %d, want 200", swRec.Code)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range swRec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("expected session cookie from dev-switch")
+	}
+
+	// Invalid Venmo handle rejected.
+	badVenmo := h.doJSON(t, http.MethodPatch, "/api/auth/me", map[string]string{
+		"venmo_handle": "bad handle!",
+	}, sessionCookie)
+	if badVenmo.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad venmo handle status = %d, want 422", badVenmo.Code)
+	}
+
+	// Valid profile update strips @ and saves name.
+	okPatch := h.doJSON(t, http.MethodPatch, "/api/auth/me", map[string]string{
+		"name":         "Alex Mercer",
+		"venmo_handle": "@alex-mercer",
+	}, sessionCookie)
+	if okPatch.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/auth/me = %d, want 200 (body=%s)", okPatch.Code, okPatch.Body.String())
+	}
+	var me api.UserDTO
+	if err := json.NewDecoder(okPatch.Body).Decode(&me); err != nil {
+		t.Fatalf("decode me: %v", err)
+	}
+	if me.Name != "Alex Mercer" || me.VenmoHandle != "alex-mercer" {
+		t.Fatalf("unexpected updated user: %+v", me)
+	}
+
+	// Empty venmo_handle clears it.
+	clearPatch := h.doJSON(t, http.MethodPatch, "/api/auth/me", map[string]string{
+		"venmo_handle": "",
+	}, sessionCookie)
+	if clearPatch.Code != http.StatusOK {
+		t.Fatalf("clear venmo PATCH = %d, want 200", clearPatch.Code)
+	}
+	if err := json.NewDecoder(clearPatch.Body).Decode(&me); err != nil {
+		t.Fatalf("decode cleared me: %v", err)
+	}
+	if me.VenmoHandle != "" {
+		t.Fatalf("expected cleared venmo_handle, got %q", me.VenmoHandle)
+	}
+
+	// Logout clears session cookie.
+	logoutRec := h.doJSON(t, http.MethodPost, "/api/auth/logout", nil, sessionCookie)
+	if logoutRec.Code != http.StatusOK {
+		t.Fatalf("logout status = %d, want 200", logoutRec.Code)
+	}
+	setCookie := logoutRec.Header().Get("Set-Cookie")
+	if !strings.Contains(setCookie, "Max-Age=0") {
+		t.Fatalf("expected clearing Set-Cookie header, got %q", setCookie)
+	}
+}
+
+func TestDevAuthEnvNormalizationAndFailClosed(t *testing.T) {
+	envs := []struct {
+		name    string
+		env     string
+		devAuth bool
+	}{
+		{"uppercase PRODUCTION", "PRODUCTION", true},
+		{"padded production", " production ", true},
+		{"staging with devAuth true", "staging", true},
+		{"development with devAuth false", "development", false},
+	}
+	for _, tc := range envs {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHarness(t, tc.env, tc.devAuth, auth.OAuthConfig{})
+			sw := h.doJSON(t, http.MethodPost, "/api/auth/dev-switch", map[string]string{"email": "alex@example.com"}, nil)
+			if sw.Code != http.StatusForbidden {
+				t.Fatalf("dev-switch status = %d, want 403", sw.Code)
+			}
+			list := h.doJSON(t, http.MethodGet, "/api/auth/dev-users", nil, nil)
+			if list.Code != http.StatusForbidden {
+				t.Fatalf("dev-users status = %d, want 403", list.Code)
+			}
+		})
+	}
+}
+
+func TestGoogleOAuthLinkConflictReturns409(t *testing.T) {
+	oauthCfg := auth.OAuthConfig{
+		ClientID:     "client-id",
+		ClientSecret: "client-secret",
+		RedirectURL:  "http://localhost:8080/api/auth/google/callback",
+		ExchangeAndVerify: func(_ context.Context, _ string) (auth.GoogleIdentity, error) {
+			return auth.GoogleIdentity{
+				Sub:           "google-sub-other",
+				Email:         "alex@example.com",
+				Name:          "Other Alex",
+				EmailVerified: true,
+			}, nil
+		},
+	}
+	h := newTestHarness(t, "development", true, oauthCfg)
+	if _, err := h.queries.UpdateUserGoogleLink(context.Background(), sqlc.UpdateUserGoogleLinkParams{
+		GoogleSub: sql.NullString{String: "google-sub-original", Valid: true},
+		ID:        h.alex.ID,
+	}); err != nil {
+		t.Fatalf("pre-link alex: %v", err)
+	}
+
+	loginRec := h.doJSON(t, http.MethodGet, "/api/auth/google/login", nil, nil)
+	var stateCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == auth.OAuthStateCookieName {
+			stateCookie = c
+		}
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=any", nil)
+	req.AddCookie(stateCookie)
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("conflict callback status = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDefaultSplitConfigStripsStaleFields(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+
+	createRec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+		"name":               "Sanitized",
+		"member_ids":         []string{h.sam.ID},
+		"default_split_mode": "percent",
+		"default_split_config": map[string]any{
+			"participants": []string{h.alex.ID},
+			"percents": map[string]float64{
+				h.alex.ID: 60,
+				h.sam.ID:  40,
+			},
+			"shares": map[string]float64{
+				h.alex.ID: 3,
+				h.sam.ID:  1,
+			},
+		},
+	}, alexCookie)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create group status = %d, want 201 (body=%s)", createRec.Code, createRec.Body.String())
+	}
+	var created api.GroupDetailDTO
+	if err := json.NewDecoder(createRec.Body).Decode(&created); err != nil {
+		t.Fatalf("decode created group: %v", err)
+	}
+	if len(created.DefaultSplitConfig.Participants) != 0 || len(created.DefaultSplitConfig.Shares) != 0 {
+		t.Fatalf("expected stale fields to be stripped, got %+v", created.DefaultSplitConfig)
+	}
+	if created.DefaultSplitConfig.Percents[h.alex.ID] != 60 || created.DefaultSplitConfig.Percents[h.sam.ID] != 40 {
+		t.Fatalf("expected percents preserved, got %+v", created.DefaultSplitConfig)
+	}
+}
+
+func TestAttachmentPDFHeadersAndSoftDeletedReturns404(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	now := db.NowRFC3339()
+
+	group, err := h.queries.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID: "g_docs", Name: "Docs", DefaultSplitMode: "equal", DefaultSplitConfigJson: "{}", SimplifyDebts: 1, CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	if err := h.queries.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
+		GroupID: group.ID, UserID: h.alex.ID, Role: "owner", JoinedAt: now,
+	}); err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+
+	pdfURI, err := h.store.Put(ctx, "receipt1.pdf", []byte("%PDF-1.4"))
+	if err != nil {
+		t.Fatalf("put pdf: %v", err)
+	}
+	if _, err := h.db.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		VALUES ('e_pdf', ?, 'PDF Receipt', '2026-12-01', 1500, ?, 'equal', ?, ?, ?, ?)
+	`, group.ID, h.alex.ID, pdfURI, h.alex.ID, now, now); err != nil {
+		t.Fatalf("insert pdf expense: %v", err)
+	}
+
+	delURI, err := h.store.Put(ctx, "deleted1.jpg", []byte("deleted"))
+	if err != nil {
+		t.Fatalf("put deleted attachment: %v", err)
+	}
+	if _, err := h.db.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, deleted_at, created_by, created_at, updated_at)
+		VALUES ('e_del', ?, 'Deleted', '2026-12-01', 1500, ?, 'equal', ?, ?, ?, ?, ?)
+	`, group.ID, h.alex.ID, delURI, now, h.alex.ID, now, now); err != nil {
+		t.Fatalf("insert deleted expense: %v", err)
+	}
+
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+
+	pdfRec := h.doJSON(t, http.MethodGet, "/api/attachments/receipt1.pdf", nil, alexCookie)
+	if pdfRec.Code != http.StatusOK {
+		t.Fatalf("PDF attachment status = %d, want 200", pdfRec.Code)
+	}
+	if got := pdfRec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+		t.Fatalf("CSP = %q, want default-src 'none'; sandbox", got)
+	}
+	if got := pdfRec.Header().Get("Content-Disposition"); got != `attachment; filename="receipt1.pdf"` {
+		t.Fatalf("Content-Disposition = %q, want attachment; filename=\"receipt1.pdf\"", got)
+	}
+
+	delRec := h.doJSON(t, http.MethodGet, "/api/attachments/deleted1.jpg", nil, alexCookie)
+	if delRec.Code != http.StatusNotFound {
+		t.Fatalf("soft-deleted attachment status = %d, want 404", delRec.Code)
+	}
+}
+
+func TestCSRFOriginAndSecurityHeadersMiddleware(t *testing.T) {
+	h := newTestHarness(t, "production", false, auth.OAuthConfig{})
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+
+	// Baseline + HSTS headers set in production.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	getRec := httptest.NewRecorder()
+	h.router.ServeHTTP(getRec, getReq)
+	if getRec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("missing X-Content-Type-Options header")
+	}
+	if getRec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("missing X-Frame-Options header")
+	}
+	if getRec.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+		t.Errorf("missing Referrer-Policy header")
+	}
+	if !strings.Contains(getRec.Header().Get("Strict-Transport-Security"), "max-age=") {
+		t.Errorf("missing HSTS header in production")
+	}
+
+	// Cross-origin Origin rejected with 403 on POST/PATCH.
+	postReq := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+	postReq.Host = "splitledger.app"
+	postReq.Header.Set("Origin", "https://evil.example")
+	postReq.AddCookie(alexCookie)
+	postRec := httptest.NewRecorder()
+	h.router.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin POST status = %d, want 403", postRec.Code)
+	}
+
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/auth/me", strings.NewReader(`{"name":"Evil"}`))
+	patchReq.Host = "splitledger.app"
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	patchReq.AddCookie(alexCookie)
+	patchRec := httptest.NewRecorder()
+	h.router.ServeHTTP(patchRec, patchReq)
+	if patchRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site PATCH status = %d, want 403", patchRec.Code)
+	}
+}

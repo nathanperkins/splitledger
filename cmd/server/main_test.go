@@ -21,7 +21,7 @@ func TestMountSPA(t *testing.T) {
 		t.Fatalf("write app.js: %v", err)
 	}
 
-	r, _ := api.NewRouter()
+	r, _ := api.NewRouter(api.Deps{})
 	mountSPA(r, distDir)
 
 	cases := []struct {
@@ -57,7 +57,7 @@ func TestMountSPA(t *testing.T) {
 }
 
 func TestWriteOpenAPI(t *testing.T) {
-	_, humaAPI := api.NewRouter()
+	_, humaAPI := api.NewRouter(api.Deps{})
 	outPath := filepath.Join(t.TempDir(), "nested", "openapi.json")
 	if err := writeOpenAPI(outPath, humaAPI.OpenAPI()); err != nil {
 		t.Fatalf("writeOpenAPI: %v", err)
@@ -72,5 +72,41 @@ func TestWriteOpenAPI(t *testing.T) {
 	}
 	if _, ok := parsed["openapi"]; !ok {
 		t.Fatalf("missing openapi key in %s", string(raw))
+	}
+}
+
+func TestResolveDevAuthAndSessionSecret(t *testing.T) {
+	cases := []struct {
+		raw  string
+		env  string
+		want bool
+	}{
+		{"", "development", false},
+		{"true", "development", true},
+		{"true", "local", true},
+		{"true", "test", true},
+		{"true", "production", false},
+		{"true", "staging", false},
+		{"false", "development", false},
+		{"notabool", "development", false},
+	}
+	for _, tc := range cases {
+		if got := resolveDevAuth(tc.raw, tc.env); got != tc.want {
+			t.Errorf("resolveDevAuth(%q, %q) = %t, want %t", tc.raw, tc.env, got, tc.want)
+		}
+	}
+
+	if _, err := resolveSessionSecret("   short-secret                  ", true); err == nil {
+		t.Fatal("expected padded short prod secret to be rejected")
+	}
+	if _, err := resolveSessionSecret("   ", true); err == nil {
+		t.Fatal("expected whitespace-only prod secret to be rejected")
+	}
+	got, err := resolveSessionSecret("  0123456789abcdef0123456789abcdef  ", true)
+	if err != nil {
+		t.Fatalf("valid prod secret rejected: %v", err)
+	}
+	if len(got) != 32 {
+		t.Fatalf("trimmed secret len = %d, want 32", len(got))
 	}
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -11,46 +13,138 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/nathanperkins/splitledger/internal/api"
+	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 func main() {
 	exportOpenAPI := flag.String("export-openapi", "", "Write formatted OpenAPI JSON to the given path and exit")
 	flag.Parse()
 
-	r, humaAPI := api.NewRouter()
-
 	if *exportOpenAPI != "" {
+		_, humaAPI := api.NewRouter(api.Deps{})
 		if err := writeOpenAPI(*exportOpenAPI, humaAPI.OpenAPI()); err != nil {
 			log.Fatalf("export openapi: %v", err)
 		}
 		return
 	}
 
+	env := strings.ToLower(strings.TrimSpace(envOrDefault("ENV", "development")))
+	isProd := env == "production"
+	devAuth := resolveDevAuth(os.Getenv("DEV_AUTH"), env)
+
+	sessionSecret, err := resolveSessionSecret(os.Getenv("SESSION_SECRET"), isProd)
+	if err != nil {
+		log.Fatalf("session configuration: %v", err)
+	}
+	sessions, err := auth.NewSessionManager(sessionSecret, isProd)
+	if err != nil {
+		log.Fatalf("init session manager: %v", err)
+	}
+
+	dbPath := envOrDefault("DATABASE_PATH", "data/splitledger.db")
+	dbConn, err := db.Open(context.Background(), dbPath)
+	if err != nil {
+		log.Fatalf("open database %q: %v", dbPath, err)
+	}
+	defer func() { _ = dbConn.Close() }()
+
+	attachmentsDir := envOrDefault("ATTACHMENTS_DIR", "data/attachments")
+	localStore, err := storage.NewLocalStorage(attachmentsDir)
+	if err != nil {
+		log.Fatalf("open attachments dir %q: %v", attachmentsDir, err)
+	}
+	defer func() { _ = localStore.Close() }()
+
+	oauthCfg := auth.OAuthConfig{
+		ClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
+		ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
+		RedirectURL:  os.Getenv("GOOGLE_REDIRECT_URL"),
+	}
+
+	r, _ := api.NewRouter(api.Deps{
+		DB:       dbConn,
+		Queries:  sqlc.New(dbConn),
+		Sessions: sessions,
+		OAuth:    oauthCfg,
+		Storage:  localStore,
+		Env:      env,
+		DevAuth:  devAuth,
+	})
+
 	const distDir = "web/dist"
 	if info, err := os.Stat(distDir); err == nil && info.IsDir() {
 		mountSPA(r, distDir)
 	}
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-
+	port := envOrDefault("PORT", "8080")
 	srv := &http.Server{
 		Addr:              ":" + port,
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
-	log.Printf("SplitLedger server listening on http://localhost:%s", port)
+	if devAuth {
+		log.Printf("WARNING: DEV_AUTH is enabled (env=%s); /api/auth/dev-switch is active", env)
+	}
+	log.Printf("SplitLedger server listening on http://localhost:%s (env=%s, dev_auth=%t)", port, env, devAuth)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server failed: %v", err)
 	}
+}
+
+func envOrDefault(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func resolveDevAuth(raw, normEnv string) bool {
+	if !api.IsDevEnv(normEnv) {
+		return false
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	enabled, err := strconv.ParseBool(trimmed)
+	if err != nil {
+		return false
+	}
+	return enabled
+}
+
+func resolveSessionSecret(raw string, isProd bool) ([]byte, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" {
+		secret := []byte(trimmed)
+		if isProd && len(secret) < 32 {
+			return nil, fmt.Errorf("SESSION_SECRET must be at least 32 bytes in production")
+		}
+		return secret, nil
+	}
+	if isProd {
+		return nil, fmt.Errorf("SESSION_SECRET is required in production")
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return nil, fmt.Errorf("generate ephemeral dev session secret: %w", err)
+	}
+	log.Printf("note: SESSION_SECRET unset; generated ephemeral random secret for %s mode", "development")
+	return buf, nil
 }
 
 func writeOpenAPI(targetPath string, spec any) error {
