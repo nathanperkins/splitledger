@@ -1,6 +1,87 @@
 {
   "components": {
     "schemas": {
+      "ActivityLogDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor_name": {
+            "type": "string"
+          },
+          "actor_user_id": {
+            "type": "string"
+          },
+          "after_json": {
+            "type": "string"
+          },
+          "before_json": {
+            "type": "string"
+          },
+          "can_restore": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "entity_type",
+          "entity_id",
+          "action",
+          "actor_user_id",
+          "actor_name",
+          "summary",
+          "can_restore",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ActivityOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ActivityOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "activities": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityLogDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "activities"
+        ],
+        "type": "object"
+      },
       "AddGroupMemberInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -24,6 +105,309 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "AdjustmentDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "affected_user_id": {
+            "type": "string"
+          },
+          "affected_user_name": {
+            "type": "string"
+          },
+          "baseline_checkpoint_id": {
+            "type": "string"
+          },
+          "baseline_checkpoint_label": {
+            "type": "string"
+          },
+          "baseline_checkpoint_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "baseline_settled_date": {
+            "type": "string"
+          },
+          "baseline_splits": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "baseline_total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "baseline_user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "delta_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "edit",
+              "reversal"
+            ],
+            "type": "string"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "settled_checkpoint_id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "updated_splits": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "updated_total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "expense_id",
+          "description",
+          "icon",
+          "affected_user_id",
+          "affected_user_name",
+          "paid_by_user_id",
+          "paid_by_name",
+          "kind",
+          "baseline_checkpoint_id",
+          "baseline_checkpoint_seq",
+          "baseline_checkpoint_label",
+          "baseline_settled_date",
+          "baseline_total_cents",
+          "baseline_user_net_cents",
+          "baseline_splits",
+          "updated_total_cents",
+          "updated_user_net_cents",
+          "updated_splits",
+          "delta_cents",
+          "summary",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "CreateCommentInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateCommentInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "body": {
+            "description": "Comment text",
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "type": "object"
+      },
+      "CreateExpenseInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateExpenseInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "description": "Total amount in cents (optional only for itemized mode)",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "comment": {
+            "description": "Optional initial comment",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "currency": {
+            "description": "ISO currency code (defaults to USD; only USD supported)",
+            "maxLength": 8,
+            "type": "string"
+          },
+          "description": {
+            "description": "Expense description",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "exact_cents": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Exact cent amounts per user ID",
+            "type": "object"
+          },
+          "expense_date": {
+            "description": "ISO date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "icon": {
+            "description": "Optional emoji icon (auto-suggested if omitted)",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "items": {
+            "description": "Line items for itemized splits",
+            "items": {
+              "$ref": "#/components/schemas/ExpenseItemDTO"
+            },
+            "maxItems": 200,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional arbitrary key/value metadata (max 30 entries)",
+            "type": "object"
+          },
+          "paid_by_user_id": {
+            "description": "User ID of the payer",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "participants": {
+            "description": "Participant IDs for equal splits",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "percents": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Percentages per user ID (summing to 100)",
+            "type": "object"
+          },
+          "receipt_uri": {
+            "description": "Optional local:// receipt attachment URI",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "shares": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Positive share weights per user ID",
+            "type": "object"
+          },
+          "split_mode": {
+            "description": "Split mode (omit to apply group default)",
+            "enum": [
+              "equal",
+              "exact",
+              "percent",
+              "shares",
+              "itemized"
+            ],
+            "type": "string"
+          },
+          "tags": {
+            "description": "Optional freeform tags (max 20, \u003c= 64 bytes each)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tax_cents": {
+            "description": "Tax amount in cents for itemized splits",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tip_cents": {
+            "description": "Tip amount in cents for itemized splits",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "description",
+          "expense_date",
+          "paid_by_user_id"
+        ],
         "type": "object"
       },
       "CreateGroupInputBody": {
@@ -91,6 +475,117 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "CreateSettlementInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateSettlementInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "description": "Settlement amount in cents",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "from_user_id": {
+            "description": "Sender user ID",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "method": {
+            "description": "Payment method",
+            "enum": [
+              "venmo",
+              "zelle",
+              "cash",
+              "bank"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "description": "Optional note",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "settled_date": {
+            "description": "ISO date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "to_user_id": {
+            "description": "Recipient user ID",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_user_id",
+          "to_user_id",
+          "amount_cents",
+          "method",
+          "settled_date"
+        ],
+        "type": "object"
+      },
+      "CreateSettlementOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateSettlementOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "balances": {
+            "items": {
+              "$ref": "#/components/schemas/MemberBalanceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "new_checkpoints": {
+            "items": {
+              "$ref": "#/components/schemas/UserCheckpointDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settlement": {
+            "$ref": "#/components/schemas/SettlementDTO"
+          },
+          "simplified_transfers": {
+            "items": {
+              "$ref": "#/components/schemas/TransferSuggestionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "settlement",
+          "new_checkpoints",
+          "balances",
+          "simplified_transfers"
         ],
         "type": "object"
       },
@@ -177,6 +672,112 @@
         ],
         "type": "object"
       },
+      "EditPreviewDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "affected_user_id": {
+            "type": "string"
+          },
+          "affected_user_name": {
+            "type": "string"
+          },
+          "already_settled_total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "already_settled_user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "baseline_checkpoint_id": {
+            "type": "string"
+          },
+          "baseline_checkpoint_label": {
+            "type": "string"
+          },
+          "baseline_settled_date": {
+            "type": "string"
+          },
+          "creates_or_updates_adjustment": {
+            "type": "boolean"
+          },
+          "removes_existing_adjustment": {
+            "type": "boolean"
+          },
+          "updated_total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "will_settle_next_delta_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "affected_user_id",
+          "affected_user_name",
+          "baseline_checkpoint_id",
+          "baseline_checkpoint_label",
+          "baseline_settled_date",
+          "already_settled_total_cents",
+          "already_settled_user_net_cents",
+          "updated_total_cents",
+          "updated_user_net_cents",
+          "will_settle_next_delta_cents",
+          "creates_or_updates_adjustment",
+          "removes_existing_adjustment"
+        ],
+        "type": "object"
+      },
+      "EditPreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/EditPreviewResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "caller_preview": {
+            "$ref": "#/components/schemas/EditPreviewDTO"
+          },
+          "previews": {
+            "items": {
+              "$ref": "#/components/schemas/EditPreviewDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updated_amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_splits": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseSplitDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "updated_amount_cents",
+          "updated_splits",
+          "previews"
+        ],
+        "type": "object"
+      },
       "ErrorDetail": {
         "additionalProperties": false,
         "properties": {
@@ -256,6 +857,511 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ExpenseCommentDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ExpenseCommentDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reactions": {
+            "items": {
+              "$ref": "#/components/schemas/ReactionGroupDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "user_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "expense_id",
+          "user_id",
+          "user_name",
+          "body",
+          "created_at",
+          "reactions"
+        ],
+        "type": "object"
+      },
+      "ExpenseDetailDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ExpenseDetailDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/AdjustmentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseCommentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "deleted_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "latest_snapshot": {
+            "$ref": "#/components/schemas/ExpenseSnapshotDTO"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "open_adjustment": {
+            "$ref": "#/components/schemas/AdjustmentDTO"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "reactions": {
+            "items": {
+              "$ref": "#/components/schemas/ReactionGroupDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "receipt_uri": {
+            "type": "string"
+          },
+          "split_mode": {
+            "enum": [
+              "equal",
+              "exact",
+              "percent",
+              "shares",
+              "itemized"
+            ],
+            "type": "string"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseSplitDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tax_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tip_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "description",
+          "icon",
+          "tags",
+          "metadata",
+          "expense_date",
+          "amount_cents",
+          "currency",
+          "paid_by_user_id",
+          "paid_by_name",
+          "split_mode",
+          "tax_cents",
+          "tip_cents",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "user_net_cents",
+          "splits",
+          "items",
+          "comments",
+          "reactions",
+          "adjustments",
+          "history"
+        ],
+        "type": "object"
+      },
+      "ExpenseEditFieldsBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ExpenseEditFieldsBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "currency": {
+            "maxLength": 8,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "exact_cents": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "expense_date": {
+            "maxLength": 10,
+            "type": "string"
+          },
+          "icon": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseItemDTO"
+            },
+            "maxItems": 200,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "paid_by_user_id": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "participants": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "percents": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "receipt_uri": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "shares": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "split_mode": {
+            "enum": [
+              "equal",
+              "exact",
+              "percent",
+              "shares",
+              "itemized"
+            ],
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tax_cents": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tip_cents": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ExpenseItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "assigned_user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "quantity": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "amount_cents",
+          "quantity",
+          "assigned_user_ids"
+        ],
+        "type": "object"
+      },
+      "ExpenseSnapshotDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "checkpoint_label": {
+            "type": "string"
+          },
+          "checkpoint_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checkpoint_settled_date": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "owed_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "splits": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "user_checkpoint_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "expense_id",
+          "user_checkpoint_id",
+          "checkpoint_seq",
+          "checkpoint_label",
+          "checkpoint_settled_date",
+          "user_id",
+          "description",
+          "icon",
+          "expense_date",
+          "total_cents",
+          "paid_by_user_id",
+          "paid_by_name",
+          "owed_cents",
+          "user_net_cents",
+          "splits",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ExpenseSplitDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "owed_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "share_value": {
+            "format": "double",
+            "type": "number"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "user_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "user_name",
+          "owed_cents",
+          "share_value"
+        ],
         "type": "object"
       },
       "GroupDetailDTO": {
@@ -445,6 +1551,164 @@
         ],
         "type": "object"
       },
+      "HistoryEntryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_name": {
+            "type": "string"
+          },
+          "actor_user_id": {
+            "type": "string"
+          },
+          "after_json": {
+            "type": "string"
+          },
+          "before_json": {
+            "type": "string"
+          },
+          "checkpoint_label": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "event",
+          "summary",
+          "detail",
+          "actor_user_id",
+          "actor_name",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "LedgerResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/LedgerResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "balances": {
+            "items": {
+              "$ref": "#/components/schemas/MemberBalanceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "checkpoints": {
+            "items": {
+              "$ref": "#/components/schemas/UserCheckpointDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "latest_checkpoint": {
+            "$ref": "#/components/schemas/UserCheckpointDTO"
+          },
+          "open_adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/AdjustmentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "open_cycle_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "open_expenses": {
+            "items": {
+              "$ref": "#/components/schemas/OpenExpenseSummaryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "open_settlements": {
+            "items": {
+              "$ref": "#/components/schemas/SettlementDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settled_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settled_items": {
+            "items": {
+              "$ref": "#/components/schemas/SettledItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "simplified_transfers": {
+            "items": {
+              "$ref": "#/components/schemas/TransferSuggestionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "simplify_debts": {
+            "type": "boolean"
+          },
+          "your_balance_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "your_balance_cents",
+          "open_cycle_net_cents",
+          "simplify_debts",
+          "balances",
+          "simplified_transfers",
+          "open_expenses",
+          "open_adjustments",
+          "open_settlements",
+          "checkpoints",
+          "settled_count",
+          "settled_items"
+        ],
+        "type": "object"
+      },
       "ListGroupsOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -490,6 +1754,500 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "MemberBalanceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "balance_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "venmo_handle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "email",
+          "venmo_handle",
+          "balance_cents"
+        ],
+        "type": "object"
+      },
+      "OpenExpenseSummaryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "comment_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_backdated": {
+            "type": "boolean"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "reactions": {
+            "items": {
+              "$ref": "#/components/schemas/ReactionGroupDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "split_mode": {
+            "type": "string"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseSplitDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "description",
+          "icon",
+          "tags",
+          "metadata",
+          "expense_date",
+          "amount_cents",
+          "currency",
+          "paid_by_user_id",
+          "paid_by_name",
+          "split_mode",
+          "user_net_cents",
+          "is_backdated",
+          "comment_count",
+          "reactions",
+          "splits",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "ReactionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ReactionBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "emoji": {
+            "description": "Arbitrary emoji string",
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
+          "entity_id": {
+            "description": "Target expense or comment ID",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "entity_type": {
+            "description": "Target entity type",
+            "enum": [
+              "expense",
+              "comment"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_type",
+          "entity_id",
+          "emoji"
+        ],
+        "type": "object"
+      },
+      "ReactionGroupDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "reacted_by_me": {
+            "type": "boolean"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "user_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "emoji",
+          "count",
+          "user_ids",
+          "user_names",
+          "reacted_by_me"
+        ],
+        "type": "object"
+      },
+      "ReactionOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ReactionOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "reactions": {
+            "items": {
+              "$ref": "#/components/schemas/ReactionGroupDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entity_type",
+          "entity_id",
+          "reactions"
+        ],
+        "type": "object"
+      },
+      "SettledItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "adjusted_delta_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "adjusted_total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checkpoint_id": {
+            "type": "string"
+          },
+          "checkpoint_label": {
+            "type": "string"
+          },
+          "checkpoint_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "comment_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "open_adjustment_id": {
+            "type": "string"
+          },
+          "owed_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "reactions": {
+            "items": {
+              "$ref": "#/components/schemas/ReactionGroupDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "removed_above_line": {
+            "type": "boolean"
+          },
+          "settled_date": {
+            "type": "string"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "splits": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "expense_id",
+          "checkpoint_id",
+          "checkpoint_seq",
+          "checkpoint_label",
+          "settled_date",
+          "description",
+          "icon",
+          "tags",
+          "expense_date",
+          "total_cents",
+          "paid_by_user_id",
+          "paid_by_name",
+          "owed_cents",
+          "user_net_cents",
+          "adjusted_delta_cents",
+          "adjusted_total_cents",
+          "removed_above_line",
+          "comment_count",
+          "reactions",
+          "splits"
+        ],
+        "type": "object"
+      },
+      "SettlementDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "from_name": {
+            "type": "string"
+          },
+          "from_user_id": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "venmo",
+              "zelle",
+              "cash",
+              "bank"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "settled_date": {
+            "type": "string"
+          },
+          "to_name": {
+            "type": "string"
+          },
+          "to_user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "from_user_id",
+          "from_name",
+          "to_user_id",
+          "to_name",
+          "amount_cents",
+          "method",
+          "note",
+          "settled_date",
+          "created_by",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TagSuggestOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/TagSuggestOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tags",
+          "icon"
+        ],
+        "type": "object"
+      },
+      "TransferSuggestionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "from_name": {
+            "type": "string"
+          },
+          "from_user_id": {
+            "type": "string"
+          },
+          "to_name": {
+            "type": "string"
+          },
+          "to_user_id": {
+            "type": "string"
+          },
+          "to_venmo_handle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_user_id",
+          "from_name",
+          "to_user_id",
+          "to_name",
+          "to_venmo_handle",
+          "amount_cents"
         ],
         "type": "object"
       },
@@ -550,6 +2308,43 @@
         },
         "type": "object"
       },
+      "UserCheckpointDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settled_date": {
+            "type": "string"
+          },
+          "settlement_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "settlement_id",
+          "seq",
+          "label",
+          "settled_date",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "UserDTO": {
         "additionalProperties": false,
         "properties": {
@@ -594,6 +2389,52 @@
           "avatar_url",
           "venmo_handle",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "VenmoLinkOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/VenmoLinkOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "amount_formatted": {
+            "type": "string"
+          },
+          "desktop_url": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "mobile_deep_link": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "recipient_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle",
+          "recipient_name",
+          "amount_cents",
+          "amount_formatted",
+          "note",
+          "mobile_deep_link",
+          "desktop_url"
         ],
         "type": "object"
       }
@@ -915,6 +2756,50 @@
         ]
       }
     },
+    "/api/groups/{groupId}/activity": {
+      "get": {
+        "description": "Returns the group's newest-first activity log with undo/restore availability metadata.",
+        "operationId": "get-group-activity",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get group activity log",
+        "tags": [
+          "Ledger"
+        ]
+      }
+    },
     "/api/groups/{groupId}/default-split": {
       "patch": {
         "description": "Updates the group's non-retroactive default split rule for future expenses.",
@@ -969,6 +2854,486 @@
         ]
       }
     },
+    "/api/groups/{groupId}/expenses": {
+      "post": {
+        "description": "Creates a shared expense with flexible splits, optional itemized tax/tip allocation, tags, metadata, and initial comment.",
+        "operationId": "create-expense",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateExpenseInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseDetailDTO"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create expense",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/{expenseId}": {
+      "delete": {
+        "description": "Soft-deletes an expense and creates reversal adjustments for any settled members.",
+        "operationId": "delete-expense",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Expense identifier",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Expense identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Soft-delete expense",
+        "tags": [
+          "Expenses"
+        ]
+      },
+      "get": {
+        "description": "Returns the unified Item Detail \u0026 History view for an expense.",
+        "operationId": "get-expense",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Expense identifier",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Expense identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get expense detail and history",
+        "tags": [
+          "Expenses"
+        ]
+      },
+      "patch": {
+        "description": "Updates an expense in place and reconciles any post-settlement adjustments anchored to each user's latest snapshot.",
+        "operationId": "update-expense",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Expense identifier",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Expense identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseEditFieldsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update expense",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/{expenseId}/comments": {
+      "post": {
+        "description": "Adds a comment to an expense and records it in the activity log.",
+        "operationId": "create-expense-comment",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Expense identifier",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Expense identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCommentInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseCommentDTO"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Add expense comment",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/{expenseId}/preview-edit": {
+      "post": {
+        "description": "Non-mutating preview showing recalculated splits and post-settlement adjustment deltas per affected member.",
+        "operationId": "preview-edit-expense",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Expense identifier",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Expense identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseEditFieldsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditPreviewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Preview expense edit",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/{expenseId}/restore": {
+      "post": {
+        "description": "Restores a soft-deleted expense and removes or recomputes post-settlement adjustments.",
+        "operationId": "restore-expense",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Expense identifier",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Expense identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Restore expense",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/ledger": {
+      "get": {
+        "description": "Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Search and tag filters never alter balance totals.",
+        "operationId": "get-group-ledger",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Case-insensitive search query",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Case-insensitive search query",
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact tag filter",
+            "explode": false,
+            "in": "query",
+            "name": "tag",
+            "schema": {
+              "description": "Exact tag filter",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Include settled items beneath checkpoints",
+            "explode": false,
+            "in": "query",
+            "name": "include_settled",
+            "schema": {
+              "description": "Include settled items beneath checkpoints",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get group ledger feed",
+        "tags": [
+          "Ledger"
+        ]
+      }
+    },
     "/api/groups/{groupId}/members": {
       "post": {
         "description": "Adds an existing user to the group as a member.",
@@ -1020,6 +3385,299 @@
         "summary": "Add group member",
         "tags": [
           "Groups"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/reactions": {
+      "delete": {
+        "description": "Removes the authenticated user's emoji reaction from an expense or comment in the group.",
+        "operationId": "delete-reaction",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReactionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Remove emoji reaction",
+        "tags": [
+          "Expenses"
+        ]
+      },
+      "post": {
+        "description": "Adds an arbitrary emoji reaction to an expense or comment in the group.",
+        "operationId": "add-reaction",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReactionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Add emoji reaction",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/settlements": {
+      "post": {
+        "description": "Records a payment between two group members and stamps personal Settlement Line checkpoints only for involved members whose balance hits $0.00.",
+        "operationId": "create-settlement",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSettlementInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSettlementOutputBody"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Record settlement",
+        "tags": [
+          "Ledger"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/tags/suggest": {
+      "get": {
+        "description": "Suggests normalized tags and an emoji icon from group merchant history and deterministic rules.",
+        "operationId": "suggest-tags",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Expense description or merchant name",
+            "explode": false,
+            "in": "query",
+            "name": "description",
+            "schema": {
+              "description": "Expense description or merchant name",
+              "maxLength": 200,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagSuggestOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Suggest tags and icon",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/venmo-link": {
+      "get": {
+        "description": "Builds a prefilled Venmo mobile deep link and desktop web fallback URL for settling up with a group member.",
+        "operationId": "get-venmo-link",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recipient group member user ID",
+            "explode": false,
+            "in": "query",
+            "name": "to_user_id",
+            "schema": {
+              "description": "Recipient group member user ID",
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional explicit payment amount in cents",
+            "explode": false,
+            "in": "query",
+            "name": "amount_cents",
+            "schema": {
+              "description": "Optional explicit payment amount in cents",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional Venmo payment note",
+            "explode": false,
+            "in": "query",
+            "name": "note",
+            "schema": {
+              "description": "Optional Venmo payment note",
+              "maxLength": 200,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VenmoLinkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Generate Venmo settle-up links",
+        "tags": [
+          "Ledger"
         ]
       }
     },

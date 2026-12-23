@@ -84,6 +84,8 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerHealthRoutes(humaAPI)
 	s.registerAuthRoutes(r, humaAPI)
 	s.registerGroupRoutes(humaAPI)
+	s.registerExpenseRoutes(humaAPI)
+	s.registerSettlementRoutes(humaAPI)
 	s.registerAttachmentRoutes(r)
 
 	return r, humaAPI
