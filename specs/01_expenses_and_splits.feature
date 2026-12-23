@@ -1,0 +1,105 @@
+@phase1 @api
+Feature: Expenses, Default Splits, Split Modes, Tags, Reactions, and Filtering
+  As a couple or small group sharing expenses
+  We want flexible split modes, group default splits, freeform tags, auto-tagging, arbitrary emoji reactions, and complete per-item history
+  So that every shared expense is transparent and never drifts by a penny
+
+  Background:
+    Given a group "Household" with members:
+      | id        | name | email            | venmo_handle |
+      | user-alex | Alex | alex@example.com | @alex-demo   |
+      | user-sam  | Sam  | sam@example.com  | @sam-demo    |
+    And I am signed in as "Alex"
+
+  Scenario: Equal split on an amount indivisible by participant count conserves every cent
+    Given a group "Tahoe Trip" with members "Alex", "Sam", and "Jordan"
+    When "Alex" adds an expense:
+      | description | date       | icon | tags          | amount | paid_by | split_mode | participants      |
+      | Coffee Run  | 2026-12-18 | ☕   | dining,coffee | $10.00 | Alex    | equal      | Alex, Sam, Jordan |
+    Then the expense splits total exactly "$10.00"
+    And member owed amounts are deterministic:
+      | member | owed  |
+      | Alex   | $3.34 |
+      | Jordan | $3.33 |
+      | Sam    | $3.33 |
+    And all group net balances sum to "$0.00"
+
+  Scenario: Group default split applies to new expenses and never retroactively alters existing ones
+    Given "Household" default split is "percent" with "Alex=60%, Sam=40%"
+    When "Alex" adds an expense "Rent" for "$100.00" paid by "Alex" without overriding the split
+    Then "Alex" owes "$60.00" and "Sam" owes "$40.00"
+    When "Alex" changes "Household" default split to "equal" (50/50)
+    Then "Rent" remains split "Alex=$60.00, Sam=$40.00"
+    When "Alex" adds a new expense "Electric Bill" for "$100.00" paid by "Alex" without overriding the split
+    Then "Electric Bill" is split "Alex=$50.00, Sam=$50.00"
+
+  Scenario Outline: Exact, percent, and share splits compute accurate balances
+    When "Alex" adds an expense "Groceries" for "$100.00" paid by "Alex" using "<mode>" with "<config>"
+    Then "Sam" owes "$<sam_owes>" and "Alex" has net balance "+$<alex_net>"
+
+    Examples:
+      | mode    | config                  | sam_owes | alex_net |
+      | exact   | Alex=$60.00, Sam=$40.00 | 40.00    | 40.00    |
+      | percent | Alex=60%, Sam=40%       | 40.00    | 40.00    |
+      | shares  | Alex=3, Sam=2           | 40.00    | 40.00    |
+
+  Scenario: Exact split mismatch is rejected cleanly
+    When "Alex" attempts to add an expense "Target" for "$50.00" with exact splits "Alex=$30.00, Sam=$19.99"
+    Then the request is rejected with a validation error explaining exact splits must sum to "$50.00"
+    And no expense is created
+
+  Scenario: Itemized split allocates tax and tip proportionally to pre-tax subtotals
+    When "Alex" adds an itemized expense "Sushi Dinner" on "2026-12-20" paid by "Alex":
+      | item    | qty | amount | assigned_to |
+      | Ramen   | 1   | $20.00 | Alex        |
+      | Sushi   | 1   | $40.00 | Sam         |
+      | Edamame | 1   | $10.00 | Alex, Sam   |
+    And tax is "$7.00" and tip is "$14.00"
+    Then the computed grand total is "$91.00"
+    And "Alex" owes "$32.50" and "Sam" owes "$58.50"
+    And "Sam" owes "Alex" "$58.50"
+
+  Scenario: Auto-tagging reuses merchant history and supports arbitrary tags and metadata
+    Given "Alex" adds "Trader Joe's" for "$80.00" tagged "groceries,weekly" with metadata '{"store":"SOMA"}'
+    When "Alex" starts a new expense for "Trader Joe's"
+    Then SplitLedger auto-suggests tags "groceries,weekly" from group merchant history
+    And "Alex" can edit tags or add arbitrary metadata keys before saving
+
+  Scenario: Members can attach and toggle an arbitrary list of emoji reactions on expenses and comments
+    Given "Alex" adds an expense "Concert Tickets" for "$120.00" split equally with comment "Front row!"
+    When "Sam" adds reactions "🎉" and "🔥" to "Concert Tickets"
+    And "Alex" adds reaction "🎉" to "Concert Tickets"
+    And "Sam" adds reaction "❤️" to the comment "Front row!"
+    Then "Concert Tickets" displays reactions "🎉" (Alex, Sam) and "🔥" (Sam)
+    And the comment displays reaction "❤️" (Sam)
+    When "Sam" toggles off reaction "🔥" on "Concert Tickets"
+    Then only "🎉" (Alex, Sam) remains on "Concert Tickets"
+
+  Scenario: Editing an unsettled expense updates the main card in place and preserves full item history
+    Given "Alex" adds an expense "Trader Joe's" for "$80.00" split equally with "Sam" and comment "Weekly groceries"
+    When "Alex" edits "Trader Joe's" from "$80.00" to "$92.00"
+    Then "Household" displays one expense card for "Trader Joe's" showing "$92.00"
+    And no adjustment card is created because the expense is unsettled
+    And opening "Trader Joe's" item history shows:
+      | event   | summary                                    |
+      | created | Alex added Trader Joe's ($80.00)           |
+      | comment | Weekly groceries                           |
+      | updated | Alex edited Trader Joe's ($80.00 → $92.00) |
+    And "Sam" owes "Alex" "$46.00"
+
+  @ui
+  Scenario: Soft-deleting and restoring an unsettled expense updates balances and history
+    Given "Alex" adds an expense "Wrong Entry" for "$30.00" split equally with "Sam"
+    When "Alex" deletes "Wrong Entry"
+    Then "Wrong Entry" no longer appears in the open cycle
+    And "Household" net balances are all "$0.00"
+    When "Alex" clicks "Undo" on the delete entry in the Activity Log
+    Then "Wrong Entry" reappears in the open cycle
+    And "Sam" owes "Alex" "$15.00"
+
+  Scenario: Search and tag filters narrow the feed without mutating balance totals
+    Given "Alex" adds an expense "Trader Joe's" for "$60.00" tagged "groceries,household" split equally
+    And "Alex" adds an expense "Pizza Night" for "$40.00" tagged "dining,date-night" split equally
+    When "Alex" filters the ledger by tag "dining" and searches "Pizza"
+    Then only "Pizza Night" is visible in the feed
+    And the header balance still reflects the full unfiltered group balance of "+$50.00"

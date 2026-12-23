@@ -1,2 +1,25 @@
-# splitledger
-Couple-first shared expense ledger with per-user settlement lines, linked refunds, AI receipt scanning, and ephemeral statement imports
+# SplitLedger
+
+A couple-first shared expense ledger with **per-user settlement lines**, **linked full-order and itemized refunds**, **AI itemized receipt scanning**, **ephemeral statement imports with private drafts**, **Venmo settle-up**, **recurring monthly bills**, **tag-based net spending**, and **Web Push PWA notifications**.
+
+Designed as a responsive desktop and mobile installable web app (PWA) powered by a Go + SQLite backend and a React + TypeScript frontend.
+
+## Living Specifications & BDD Suite
+
+Product behavior is developed spec-first: changes begin as diffs to [`docs/specs/`](./docs/specs/README.md) and [`specs/`](./specs/) before implementation.
+
+- **Specifications:** [`docs/specs/README.md`](./docs/specs/README.md)
+  - [Architecture, Security & Platform](./docs/specs/architecture.md)
+  - [Ledger, Splits, Tags, Reactions & Settlement Lines](./docs/specs/ledger-and-settlements.md)
+  - [Linked Refunds](./docs/specs/refunds.md)
+  - [AI Itemized Receipt Scanning](./docs/specs/receipt-scanning.md)
+  - [Ephemeral Statement Import & Private Drafts](./docs/specs/statement-import.md)
+  - [Net Spending, Recurring Bills, Export & Web Push](./docs/specs/analytics-recurring-notifications.md)
+- **Executable BDD Scenarios (`specs/`):**
+  - [`01_expenses_and_splits.feature`](./specs/01_expenses_and_splits.feature)
+  - [`02_settlement_lines_and_edits.feature`](./specs/02_settlement_lines_and_edits.feature)
+  - [`03_refunds.feature`](./specs/03_refunds.feature)
+  - [`04_receipt_scanning.feature`](./specs/04_receipt_scanning.feature)
+  - [`05_statement_import_drafts.feature`](./specs/05_statement_import_drafts.feature)
+  - [`06_venmo_recurring_spending_push.feature`](./specs/06_venmo_recurring_spending_push.feature)
+  - [`07_auth_groups_and_security.feature`](./specs/07_auth_groups_and_security.feature)
