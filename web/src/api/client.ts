@@ -77,6 +77,7 @@ export type CreateExpenseInput = components['schemas']['CreateExpenseInputBody']
 export type ExpenseEditFields = components['schemas']['ExpenseEditFieldsBody'];
 export type CreateSettlementInput = components['schemas']['CreateSettlementInputBody'];
 export type CreateGroupInput = components['schemas']['CreateGroupInputBody'];
+export type UpdateGroupInput = components['schemas']['UpdateGroupInputBody'];
 export type UpdateDefaultSplitInput = components['schemas']['UpdateDefaultSplitInputBody'];
 export type CreateRefundInput = components['schemas']['CreateRefundInputBody'];
 export type PatchRefundInput = components['schemas']['PatchRefundInputBody'];
@@ -420,6 +421,14 @@ export const api = {
     normGroupDetail(
       await request<RawGroupDetailDTO>(`/api/groups/${encodeURIComponent(groupId)}`, {
         signal,
+      }),
+    ),
+
+  updateGroup: async (groupId: string, body: UpdateGroupInput) =>
+    normGroupDetail(
+      await request<RawGroupDetailDTO>(`/api/groups/${encodeURIComponent(groupId)}`, {
+        method: 'PATCH',
+        body,
       }),
     ),
 

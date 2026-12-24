@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -82,6 +84,15 @@ type groupPathInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 }
 
+type updateGroupInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	Body    struct {
+		Name          *string `json:"name,omitempty" maxLength:"120" doc:"Updated group display name"`
+		Icon          *string `json:"icon,omitempty" maxLength:"32" doc:"Updated optional emoji icon (empty string clears it)"`
+		SimplifyDebts *bool   `json:"simplify_debts,omitempty" doc:"Whether Simplify Debts is enabled"`
+	}
+}
+
 type updateDefaultSplitInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
@@ -126,6 +137,15 @@ func (s *server) registerGroupRoutes(humaAPI huma.API) {
 		Description: "Returns a group and its member list. Non-members receive 403 Forbidden.",
 		Tags:        []string{"Groups"},
 	}, s.handleGetGroup)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "update-group",
+		Method:      http.MethodPatch,
+		Path:        "/api/groups/{groupId}",
+		Summary:     "Update group settings",
+		Description: "Updates the group's name, optional emoji icon, or Simplify Debts setting. Non-members receive 403 Forbidden.",
+		Tags:        []string{"Groups"},
+	}, s.handleUpdateGroup)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "update-group-default-split",
@@ -250,9 +270,13 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		return nil, huma.Error503ServiceUnavailable("database unavailable")
 	}
 
-	name := strings.TrimSpace(in.Body.Name)
-	if name == "" {
-		return nil, huma.Error422UnprocessableEntity("group name must not be empty")
+	name, err := validateGroupName(in.Body.Name)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	icon, err := validateGroupIcon(in.Body.Icon)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 
 	// Collect unique member IDs starting with caller (owner).
@@ -322,7 +346,7 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 	group, err := qtx.CreateGroup(ctx, sqlc.CreateGroupParams{
 		ID:                     db.NewID(),
 		Name:                   name,
-		Icon:                   strings.TrimSpace(in.Body.Icon),
+		Icon:                   icon,
 		DefaultSplitMode:       mode,
 		DefaultSplitConfigJson: cfgJSON,
 		SimplifyDebts:          simplify,
@@ -373,6 +397,162 @@ func (s *server) handleGetGroup(ctx context.Context, in *groupPathInput) (*group
 	if err != nil {
 		log.Printf("load group detail failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to load group")
+	}
+	return &groupDetailOutput{Body: detail}, nil
+}
+
+type groupDetailsAuditState struct {
+	Name          string `json:"name"`
+	Icon          string `json:"icon"`
+	SimplifyDebts bool   `json:"simplify_debts"`
+}
+
+func containsControlChar(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateGroupName(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("group name must not be empty")
+	}
+	if containsControlChar(trimmed) {
+		return "", errors.New("group name must not contain control characters")
+	}
+	if utf8.RuneCountInString(trimmed) > 120 {
+		return "", errors.New("group name must be at most 120 characters")
+	}
+	return trimmed, nil
+}
+
+func validateGroupIcon(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if containsControlChar(trimmed) {
+		return "", errors.New("group icon must not contain control characters")
+	}
+	if utf8.RuneCountInString(trimmed) > 32 {
+		return "", errors.New("group icon must be at most 32 characters")
+	}
+	return trimmed, nil
+}
+
+func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*groupDetailOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	var validatedName *string
+	if in.Body.Name != nil {
+		trimmed, err := validateGroupName(*in.Body.Name)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		validatedName = &trimmed
+	}
+	var validatedIcon *string
+	if in.Body.Icon != nil {
+		trimmed, err := validateGroupIcon(*in.Body.Icon)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		validatedIcon = &trimmed
+	}
+
+	var detail GroupDetailDTO
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+
+		newName := group.Name
+		if validatedName != nil {
+			newName = *validatedName
+		}
+
+		newIcon := group.Icon
+		if validatedIcon != nil {
+			newIcon = *validatedIcon
+		}
+
+		oldSimplify := group.SimplifyDebts == 1
+		newSimplify := oldSimplify
+		if in.Body.SimplifyDebts != nil {
+			newSimplify = *in.Body.SimplifyDebts
+		}
+
+		var changedFields []string
+		if newName != group.Name {
+			changedFields = append(changedFields, "name")
+		}
+		if newIcon != group.Icon {
+			changedFields = append(changedFields, "icon")
+		}
+		if newSimplify != oldSimplify {
+			changedFields = append(changedFields, "simplify debts")
+		}
+
+		if len(changedFields) == 0 {
+			detail, err = loadGroupDetailTx(ctx, q, group)
+			return err
+		}
+
+		simplifyInt := int64(0)
+		if newSimplify {
+			simplifyInt = 1
+		}
+		updated, err := q.UpdateGroupDetails(ctx, sqlc.UpdateGroupDetailsParams{
+			Name:          newName,
+			Icon:          newIcon,
+			SimplifyDebts: simplifyInt,
+			ID:            group.ID,
+		})
+		if err != nil {
+			return err
+		}
+
+		beforeState := groupDetailsAuditState{
+			Name:          group.Name,
+			Icon:          group.Icon,
+			SimplifyDebts: oldSimplify,
+		}
+		afterState := groupDetailsAuditState{
+			Name:          updated.Name,
+			Icon:          updated.Icon,
+			SimplifyDebts: updated.SimplifyDebts == 1,
+		}
+		summary := fmt.Sprintf("%s updated group settings (%s)", caller.Name, strings.Join(changedFields, ", "))
+
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "group",
+			EntityID:    group.ID,
+			Action:      "group_updated",
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+			CreatedAt:   db.NowRFC3339(),
+		}); err != nil {
+			return err
+		}
+
+		detail, err = loadGroupDetailTx(ctx, q, updated)
+		return err
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("update group failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to update group settings")
 	}
 	return &groupDetailOutput{Body: detail}, nil
 }

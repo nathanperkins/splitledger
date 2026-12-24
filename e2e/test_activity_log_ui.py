@@ -82,18 +82,19 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("button", name="Alex", exact=False).first.click()
             expect(page.get_by_role("button", name="Add Expense")).to_be_visible()
 
-            # Change group default split via Default Split dialog: equal -> percent (60/40)
-            page.get_by_role("button", name="Default Split").click()
-            ds_dialog = page.locator("dialog[open]")
-            expect(ds_dialog.get_by_role("heading", name="Group Default Split")).to_be_visible()
-            ds_dialog.get_by_role("button", name="Percent (%)").click()
-            percent_inputs = ds_dialog.locator('input[type="number"], input[inputmode="decimal"]')
+            # Change group default split via Settings tab inline form: equal -> percent (60/40)
+            page.get_by_role("tab", name="Settings").click()
+            settings_panel = page.locator("#panel-settings")
+            expect(settings_panel.get_by_role("heading", name="Default Split")).to_be_visible()
+            settings_panel.get_by_role("button", name="Percent (%)").click()
+            percent_inputs = settings_panel.locator('input[type="number"], input[inputmode="decimal"]')
             expect(percent_inputs.first).to_be_visible()
             percent_inputs.first.fill("60")
-            ds_dialog.get_by_role("button", name="Save Default").click()
-            expect(ds_dialog).to_have_count(0)
+            settings_panel.get_by_role("button", name="Save Default").click()
+            expect(settings_panel.get_by_role("status").filter(has_text="Default split saved.")).to_be_visible()
 
-            # Add a monthly recurring expense
+            # Add a monthly recurring expense from Ledger tab
+            page.get_by_role("tab", name="Ledger").click()
             page.get_by_role("button", name="Add Expense").click()
             exp_dialog = page.locator("dialog[open]")
             expect(exp_dialog.locator("#add-exp-desc")).to_be_visible()
@@ -149,7 +150,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(rec_panel).to_contain_text("Follows group default")
             assert "Group default · Follows group default" not in rec_panel.inner_text()
             expect(rec_panel.get_by_role("button", name=re.compile(r"^View Expense for "))).to_be_visible()
-            expect(rec_panel.get_by_role("button", name=re.compile(r"^View in Spending for "))).to_be_visible()
+            expect(rec_panel.get_by_role("button", name=re.compile(r"^View Recurring Bills for "))).to_be_visible()
             assert_no_raw_json(rec_panel.inner_text(), "recurring_created detail")
 
             # 1c. Verify expense row Details toggle expands cleanly (no raw JSON)
@@ -218,7 +219,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("main")).to_contain_text("$45.00")
             page.get_by_role("button", name="← Back to Activity").click()
 
-            # Re-open Activity tab and click "View in Spending" -> jumps to and focuses Recurring Bills in viewport
+            # Re-open Activity tab and click "View Recurring Bills" -> jumps to Settings and focuses Recurring Bills in viewport
             page.get_by_role("tab", name="Activity").click()
             expect(page.locator("#panel-activity")).to_be_visible()
             rec_row = page.locator(".activity-row").filter(
@@ -226,9 +227,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             rec_row.get_by_role("button", name=re.compile(r"^View details for ")).click()
             rec_row.locator(".activity-detail-panel").get_by_role(
-                "button", name=re.compile(r"^View in Spending for ")
+                "button", name=re.compile(r"^View Recurring Bills for ")
             ).click()
-            expect(page.locator("#panel-spending")).to_be_visible()
+            expect(page.locator("#panel-settings")).to_be_visible()
             recurring_sec = page.locator("#recurring-bills-section")
             expect(recurring_sec).to_be_visible()
             expect(recurring_sec).to_contain_text("Trash Service")

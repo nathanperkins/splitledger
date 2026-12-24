@@ -705,11 +705,12 @@ func TestRecurringConcurrentDoubleConfirmAndSkipRace(t *testing.T) {
 }
 
 func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
-	ts, sessions, _, alex, sam, _, _, _ := setupRefundAPITest(t)
+	ts, sessions, queries, alex, sam, _, _, _ := setupRefundAPITest(t)
 
-	// Create a group whose name contains quotes, CRLF, and non-ASCII to verify safe Content-Disposition slugifying.
+	// Create a valid group via API, then inject quotes/CRLF directly in SQLite to simulate a
+	// legacy row and keep defense-in-depth Content-Disposition slugifying covered.
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
-		"name":       "Café \"Home\"\r\nLedger",
+		"name":       "Café \"Home\" Ledger",
 		"member_ids": []string{sam.ID},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -720,6 +721,14 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 		t.Fatalf("decode grp: %v", err)
 	}
 	gA := grp.ID
+	if _, err := queries.UpdateGroupDetails(context.Background(), sqlc.UpdateGroupDetailsParams{
+		Name:          "Café \"Home\"\r\nLedger",
+		Icon:          grp.Icon,
+		SimplifyDebts: 1,
+		ID:            gA,
+	}); err != nil {
+		t.Fatalf("seed legacy CRLF group name: %v", err)
+	}
 
 	// 1. Formula-payload expense with tags, metadata, initial comment, and repeat_monthly.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{

@@ -20,6 +20,14 @@ SET default_split_mode = ?,
 WHERE id = ?
 RETURNING *;
 
+-- name: UpdateGroupDetails :one
+UPDATE groups
+SET name = ?,
+    icon = ?,
+    simplify_debts = ?
+WHERE id = ?
+RETURNING *;
+
 -- name: AddGroupMember :exec
 INSERT INTO group_members (group_id, user_id, role, joined_at)
 VALUES (?, ?, ?, ?);

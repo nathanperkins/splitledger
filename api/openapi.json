@@ -4288,6 +4288,35 @@
         ],
         "type": "object"
       },
+      "UpdateGroupInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateGroupInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "icon": {
+            "description": "Updated optional emoji icon (empty string clears it)",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "name": {
+            "description": "Updated group display name",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "simplify_debts": {
+            "description": "Whether Simplify Debts is enabled",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "UpdateMeInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -4791,6 +4820,58 @@
           }
         },
         "summary": "Get group details",
+        "tags": [
+          "Groups"
+        ]
+      },
+      "patch": {
+        "description": "Updates the group's name, optional emoji icon, or Simplify Debts setting. Non-members receive 403 Forbidden.",
+        "operationId": "update-group",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGroupInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update group settings",
         "tags": [
           "Groups"
         ]

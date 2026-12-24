@@ -224,3 +224,39 @@ func (q *Queries) UpdateGroupDefaultSplit(ctx context.Context, arg UpdateGroupDe
 	)
 	return i, err
 }
+
+const updateGroupDetails = `-- name: UpdateGroupDetails :one
+UPDATE groups
+SET name = ?,
+    icon = ?,
+    simplify_debts = ?
+WHERE id = ?
+RETURNING id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at
+`
+
+type UpdateGroupDetailsParams struct {
+	Name          string `json:"name"`
+	Icon          string `json:"icon"`
+	SimplifyDebts int64  `json:"simplify_debts"`
+	ID            string `json:"id"`
+}
+
+func (q *Queries) UpdateGroupDetails(ctx context.Context, arg UpdateGroupDetailsParams) (Group, error) {
+	row := q.db.QueryRowContext(ctx, updateGroupDetails,
+		arg.Name,
+		arg.Icon,
+		arg.SimplifyDebts,
+		arg.ID,
+	)
+	var i Group
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Icon,
+		&i.DefaultSplitMode,
+		&i.DefaultSplitConfigJson,
+		&i.SimplifyDebts,
+		&i.CreatedAt,
+	)
+	return i, err
+}

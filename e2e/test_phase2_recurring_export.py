@@ -151,14 +151,19 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert_no_horizontal_overflow(mpage, "mobile-recurring-suggestion")
             maybe_shot(mpage, shot_dir, "mobile-recurring-suggestion.png", full_page=True)
 
-            # Mobile Spending view check (Export buttons + Recurring Bills card)
+            # Mobile Spending view check (Export buttons only; Recurring Bills moved to Settings)
             mpage.get_by_role("tab", name="Spending").click()
             expect(mpage.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             navigate_spending_to_month(mpage, "2026-12")
             expect(mpage.get_by_role("button", name="Export CSV")).to_be_visible()
             expect(mpage.get_by_role("button", name="Export JSON")).to_be_visible()
+            expect(mpage.locator("#recurring-bills-section")).to_have_count(0)
+            assert_no_horizontal_overflow(mpage, "mobile-spending-export")
+
+            mpage.get_by_role("tab", name="Settings").click()
+            expect(mpage.locator("#recurring-bills-section")).to_be_visible()
             expect(mpage.locator(".recurring-row").filter(has_text="Sonic Fiber Internet")).to_be_visible()
-            assert_no_horizontal_overflow(mpage, "mobile-spending-export-recurring")
+            assert_no_horizontal_overflow(mpage, "mobile-settings-recurring")
             maybe_shot(mpage, shot_dir, "mobile-spending-export-recurring.png", full_page=True)
             mctx.close()
 
@@ -298,29 +303,18 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(spotify_card.locator(".card-amount")).to_have_text("$16.99")
             expect(page.locator(".ledger-card-recurring")).to_have_count(0)
 
-            # --- 4. Spending tab: Export CSV & Export JSON (real downloads) + Recurring Bills ---
+            # --- 4. Spending tab: Export CSV & Export JSON (real downloads) ---
             page.get_by_role("tab", name="Spending").click()
             expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             navigate_spending_to_month(page, today_ym)
-
-            # Active recurring rules appear in Recurring Bills card with full year dates
-            expect(page.get_by_role("heading", name="Recurring Bills")).to_be_visible()
-            sonic_row = page.locator(".recurring-row").filter(has_text="Sonic Fiber Internet")
-            water_row = page.locator(".recurring-row").filter(has_text="Water Bill")
-            spotify_row = page.locator(".recurring-row").filter(has_text="Spotify Duo")
-            expect(sonic_row).to_be_visible()
-            expect(water_row).to_be_visible()
-            expect(spotify_row).to_be_visible()
-            expect(sonic_row).to_contain_text("Jan 1, 2027")
-            expect(water_row).to_contain_text("Jan 5, 2027")
-            expect(spotify_row).to_contain_text(spotify_next_label)
+            expect(page.locator("#recurring-bills-section")).to_have_count(0)
 
             csv_btn = page.get_by_role("button", name="Export CSV")
             json_btn = page.get_by_role("button", name="Export JSON")
             expect(csv_btn).to_be_visible()
             expect(json_btn).to_be_visible()
 
-            assert_no_horizontal_overflow(page, "desktop-spending-export-recurring")
+            assert_no_horizontal_overflow(page, "desktop-spending-export")
             maybe_shot(page, shot_dir, "desktop-spending-export-recurring.png", full_page=True)
 
             # Trigger real browser CSV download via Export CSV button + assert response headers
@@ -415,7 +409,20 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 f"Expected >= 3 recurring_rules in backup, got {len(backup['recurring_rules'])}"
             )
 
-            # --- 5. "Stop repeating" confirmation modal: Cancel keeps rule, Confirm removes it ---
+            # --- 5. Settings tab: Recurring Bills list & "Stop repeating" confirmation modal ---
+            page.get_by_role("tab", name="Settings").click()
+            expect(page.locator("#panel-settings")).to_be_visible()
+            expect(page.get_by_role("heading", name="Recurring Bills")).to_be_visible()
+            sonic_row = page.locator(".recurring-row").filter(has_text="Sonic Fiber Internet")
+            water_row = page.locator(".recurring-row").filter(has_text="Water Bill")
+            spotify_row = page.locator(".recurring-row").filter(has_text="Spotify Duo")
+            expect(sonic_row).to_be_visible()
+            expect(water_row).to_be_visible()
+            expect(spotify_row).to_be_visible()
+            expect(sonic_row).to_contain_text("Jan 1, 2027")
+            expect(water_row).to_contain_text("Jan 5, 2027")
+            expect(spotify_row).to_contain_text(spotify_next_label)
+
             spotify_row.get_by_role("button", name="Stop repeating").click()
             stop_dialog = page.locator("dialog[open]")
             expect(stop_dialog).to_be_visible()

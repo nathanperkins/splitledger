@@ -149,7 +149,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update group settings
+         * @description Updates the group's name, optional emoji icon, or Simplify Debts setting. Non-members receive 403 Forbidden.
+         */
+        patch: operations["update-group"];
         trace?: never;
     };
     "/api/groups/{groupId}/activity": {
@@ -2235,6 +2239,20 @@ export interface components {
              */
             default_split_mode: "equal" | "percent" | "shares";
         };
+        UpdateGroupInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UpdateGroupInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Updated optional emoji icon (empty string clears it) */
+            icon?: string;
+            /** @description Updated group display name */
+            name?: string;
+            /** @description Whether Simplify Debts is enabled */
+            simplify_debts?: boolean;
+        };
         UpdateMeInputBody: {
             /**
              * Format: uri
@@ -2560,6 +2578,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGroupInputBody"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

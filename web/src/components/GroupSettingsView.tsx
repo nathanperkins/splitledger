@@ -1,0 +1,632 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import {
+  api,
+  type GroupDetailDTO,
+  type RecurringRuleDTO,
+} from '../api/client';
+import { formatDateWithYear } from '../lib/dates';
+import { formatCents, formatNum } from '../lib/money';
+import {
+  createInitialSplitDraft,
+  SplitEditor,
+  type SplitDraftState,
+  type SplitMode,
+} from './SplitEditor';
+
+const ICON_PRESETS = ['🏡', '🏠', '🏔️', '✈️', '🍽️', '🛒', '🎉', '🚗'];
+
+interface GroupSettingsViewProps {
+  group: GroupDetailDTO;
+  currentUserId: string;
+  onGroupUpdated: (group: GroupDetailDTO) => void;
+  onOpenInvite: () => void;
+  onOpenAddMember: () => void;
+  recurringRules: RecurringRuleDTO[];
+  recurringLoading: boolean;
+  recurringError: string;
+  onStopRecurring: (rule: RecurringRuleDTO) => void;
+  busyRecurringIds: ReadonlySet<string>;
+}
+
+function canonicalSplitSignature(group: GroupDetailDTO): string {
+  const memberIds = [...group.members].map((m) => m.id).sort();
+  const participants = [...(group.default_split_config.participants ?? [])].sort();
+  const percents = Object.entries(group.default_split_config.percents ?? {}).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  const shares = Object.entries(group.default_split_config.shares ?? {}).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  return JSON.stringify({
+    id: group.id,
+    mode: group.default_split_mode,
+    memberIds,
+    participants,
+    percents,
+    shares,
+  });
+}
+
+function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
+  return createInitialSplitDraft(group.members, group.default_split_mode as SplitMode, {
+    participants: group.default_split_config.participants,
+    percents: group.default_split_config.percents,
+    shares: group.default_split_config.shares,
+  });
+}
+
+export function GroupSettingsView({
+  group,
+  currentUserId,
+  onGroupUpdated,
+  onOpenInvite,
+  onOpenAddMember,
+  recurringRules,
+  recurringLoading,
+  recurringError,
+  onStopRecurring,
+  busyRecurringIds,
+}: GroupSettingsViewProps) {
+  const activeRecurring = recurringRules.filter((r) => r.active);
+
+  return (
+    <section className="stack-md" aria-label="Group settings">
+      <GeneralSettingsCard
+        key={group.id}
+        group={group}
+        onGroupUpdated={onGroupUpdated}
+      />
+
+      <DefaultSplitSettingsCard
+        key={group.id}
+        group={group}
+        onGroupUpdated={onGroupUpdated}
+      />
+
+      <section className="card stack-md" aria-labelledby="settings-members-heading">
+        <div className="settings-card-header">
+          <div>
+            <h2 id="settings-members-heading" className="settings-heading">
+              Members &amp; Invite
+            </h2>
+            <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+              {group.members.length} {group.members.length === 1 ? 'member' : 'members'} in {group.name}
+            </p>
+          </div>
+          <div className="flex-wrap">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpenInvite}
+            >
+              Invite
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onOpenAddMember}
+            >
+              + Add Member
+            </button>
+          </div>
+        </div>
+
+        <ul className="settings-member-list">
+          {group.members.map((m) => (
+            <li key={m.id} className="settings-member-row">
+              <div className="settings-member-main">
+                <div className="settings-member-name">
+                  <span>{m.name}</span>
+                  {m.id === currentUserId && (
+                    <span className="muted" style={{ fontWeight: 500 }}>
+                      {' '}
+                      (You)
+                    </span>
+                  )}
+                </div>
+                <div className="card-meta">
+                  {m.email}
+                  {m.venmo_handle ? ` · @${m.venmo_handle}` : ''}
+                </div>
+              </div>
+              <span
+                className={`badge ${m.role === 'owner' ? 'badge-accent' : ''}`}
+              >
+                {m.role === 'owner' ? 'Owner' : 'Member'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section
+        id="recurring-bills-section"
+        className="card stack-sm"
+        aria-labelledby="recurring-bills-heading"
+        tabIndex={-1}
+      >
+        <div className="flex-between">
+          <h2 id="recurring-bills-heading" className="settings-heading">
+            Recurring Bills
+          </h2>
+          <span className="hint tabular">
+            {activeRecurring.length} active
+          </span>
+        </div>
+
+        {recurringError && (
+          <div className="alert alert-danger" role="alert">
+            {recurringError}
+          </div>
+        )}
+
+        {recurringLoading && recurringRules.length === 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+            Loading recurring bills…
+          </p>
+        ) : activeRecurring.length === 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+            No active monthly bills yet. Check &ldquo;Repeat monthly&rdquo; when adding an expense to schedule one.
+          </p>
+        ) : (
+          <div className="recurring-list">
+            {activeRecurring.map((rule) => {
+              const busy = busyRecurringIds.has(rule.id);
+              return (
+                <div key={rule.id} className="recurring-row">
+                  <div className="recurring-row-main">
+                    <div className="card-title-row">
+                      <span>
+                        <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
+                        {rule.description}
+                      </span>
+                      {rule.is_due && (
+                        <span className="badge badge-accent">Due now</span>
+                      )}
+                      {rule.tags.map((t) => (
+                        <span key={t} className="badge">
+                          #{t}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="card-meta">
+                      {formatCents(rule.amount_cents)} · Paid by {rule.paid_by_name} · Day{' '}
+                      {rule.day_of_month} · Next: {formatDateWithYear(rule.next_run_date)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={busy}
+                    onClick={() => onStopRecurring(rule)}
+                  >
+                    {busy ? 'Stopping…' : 'Stop repeating'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function GeneralSettingsCard({
+  group,
+  onGroupUpdated,
+}: {
+  group: GroupDetailDTO;
+  onGroupUpdated: (group: GroupDetailDTO) => void;
+}) {
+  const nameId = useId();
+  const iconId = useId();
+  const iconHintId = useId();
+  const simplifyId = useId();
+  const simplifyHintId = useId();
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const [baseline, setBaseline] = useState(() => ({
+    name: group.name,
+    icon: group.icon,
+    simplifyDebts: group.simplify_debts,
+  }));
+  const [name, setName] = useState(group.name);
+  const [icon, setIcon] = useState(group.icon);
+  const [simplifyDebts, setSimplifyDebts] = useState(group.simplify_debts);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [savedMsg, setSavedMsg] = useState('');
+  const [nameInvalid, setNameInvalid] = useState(false);
+
+  const isDirty =
+    name !== baseline.name ||
+    icon !== baseline.icon ||
+    simplifyDebts !== baseline.simplifyDebts;
+
+  // Sync external updates only when the user does not have unsaved local edits.
+  useEffect(() => {
+    const serverChanged =
+      group.name !== baseline.name ||
+      group.icon !== baseline.icon ||
+      group.simplify_debts !== baseline.simplifyDebts;
+    if (!serverChanged) {
+      return;
+    }
+    const next = {
+      name: group.name,
+      icon: group.icon,
+      simplifyDebts: group.simplify_debts,
+    };
+    if (!isDirty) {
+      setBaseline(next);
+      setName(next.name);
+      setIcon(next.icon);
+      setSimplifyDebts(next.simplifyDebts);
+    }
+  }, [group.name, group.icon, group.simplify_debts, baseline, isDirty]);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (savingRef.current) {
+      return;
+    }
+    setError('');
+    setSavedMsg('');
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setNameInvalid(true);
+      setError('Group name is required.');
+      nameInputRef.current?.focus();
+      return;
+    }
+    setNameInvalid(false);
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const updated = await api.updateGroup(group.id, {
+        name: trimmedName,
+        icon: icon.trim(),
+        simplify_debts: simplifyDebts,
+      });
+      if (!mountedRef.current) {
+        return;
+      }
+      const next = {
+        name: updated.name,
+        icon: updated.icon,
+        simplifyDebts: updated.simplify_debts,
+      };
+      setBaseline(next);
+      setName(next.name);
+      setIcon(next.icon);
+      setSimplifyDebts(next.simplifyDebts);
+      setSavedMsg('Changes saved.');
+      onGroupUpdated(updated);
+    } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'Failed to save group settings.');
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) {
+        setSaving(false);
+      }
+    }
+  };
+
+  return (
+    <section className="card stack-md" aria-labelledby="settings-general-heading">
+      <div>
+        <h2 id="settings-general-heading" className="settings-heading">
+          General
+        </h2>
+        <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+          Update your group&apos;s name, icon, and debt simplification rule.
+        </p>
+      </div>
+
+      <form
+        className="form-stack"
+        aria-labelledby="settings-general-heading"
+        noValidate
+        onSubmit={handleSubmit}
+      >
+        {error && (
+          <div className="alert alert-danger" role="alert">
+            {error}
+          </div>
+        )}
+
+        <div className="form-row-2 settings-general-grid">
+          <div className="field">
+            <label htmlFor={nameId}>Group name</label>
+            <input
+              ref={nameInputRef}
+              id={nameId}
+              name="name"
+              type="text"
+              className="input"
+              maxLength={120}
+              required
+              aria-invalid={nameInvalid}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameInvalid(false);
+                setError('');
+                setSavedMsg('');
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor={iconId}>Icon (emoji)</label>
+            <input
+              id={iconId}
+              name="icon"
+              type="text"
+              className="input"
+              maxLength={32}
+              placeholder="Optional"
+              aria-describedby={iconHintId}
+              value={icon}
+              onChange={(e) => {
+                setIcon(e.target.value);
+                setSavedMsg('');
+              }}
+            />
+            <span id={iconHintId} className="hint">
+              Leave blank to remove the icon.
+            </span>
+          </div>
+        </div>
+
+        <div className="emoji-preset-row" role="group" aria-label="Quick icon presets">
+          {ICON_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className="chip emoji-preset-btn"
+              aria-label={`Use icon ${preset}`}
+              aria-pressed={icon.trim() === preset}
+              onClick={() => {
+                setIcon(preset);
+                setSavedMsg('');
+              }}
+            >
+              <span aria-hidden="true">{preset}</span>
+            </button>
+          ))}
+          {icon.trim() !== '' && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setIcon('');
+                setSavedMsg('');
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        <label className="settings-toggle-row" htmlFor={simplifyId}>
+          <input
+            id={simplifyId}
+            name="simplify_debts"
+            type="checkbox"
+            checked={simplifyDebts}
+            aria-describedby={simplifyHintId}
+            onChange={(e) => {
+              setSimplifyDebts(e.target.checked);
+              setSavedMsg('');
+            }}
+          />
+          <span className="settings-toggle-copy">
+            <strong>Simplify Debts</strong>
+            <span id={simplifyHintId} className="hint">
+              Minimizes the number of settlement transfers when 3+ members split expenses.
+            </span>
+          </span>
+        </label>
+
+        <div className="settings-status-row">
+          <div className="settings-saved-status" role="status" aria-live="polite">
+            {savedMsg}
+          </div>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save Changes'}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function DefaultSplitSettingsCard({
+  group,
+  onGroupUpdated,
+}: {
+  group: GroupDetailDTO;
+  onGroupUpdated: (group: GroupDetailDTO) => void;
+}) {
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const serverSig = canonicalSplitSignature(group);
+  const [baselineSig, setBaselineSig] = useState(serverSig);
+  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<SplitDraftState>(() => buildDefaultSplitDraft(group));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [savedMsg, setSavedMsg] = useState('');
+
+  // Re-initialize draft when server config or member list changes and user has no unsaved edits.
+  useEffect(() => {
+    if (serverSig !== baselineSig && !dirty) {
+      setBaselineSig(serverSig);
+      setDraft(buildDefaultSplitDraft(group));
+    }
+  }, [serverSig, baselineSig, dirty, group]);
+
+  const handleDraftChange = (next: SplitDraftState) => {
+    setDraft(next);
+    setDirty(true);
+    setError('');
+    setSavedMsg('');
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (savingRef.current) {
+      return;
+    }
+    setError('');
+    setSavedMsg('');
+
+    const mode = draft.mode as 'equal' | 'percent' | 'shares';
+    const config: {
+      participants?: string[];
+      percents?: Record<string, number>;
+      shares?: Record<string, number>;
+    } = {};
+
+    if (mode === 'equal') {
+      if (draft.participants.length === 0) {
+        setError('Select at least one participant.');
+        return;
+      }
+      config.participants = draft.participants;
+    } else if (mode === 'percent') {
+      const percents: Record<string, number> = {};
+      let sum = 0;
+      for (const m of group.members) {
+        const v = Number(draft.percents[m.id] ?? '0');
+        if (!Number.isFinite(v) || v < 0) {
+          setError('Percentages must be non-negative.');
+          return;
+        }
+        percents[m.id] = v;
+        sum += v;
+      }
+      if (Math.abs(sum - 100) > 0.05) {
+        setError(`Percentages must sum to 100% (currently ${formatNum(sum)}%).`);
+        return;
+      }
+      config.percents = percents;
+    } else {
+      const shares: Record<string, number> = {};
+      let sum = 0;
+      for (const m of group.members) {
+        const v = Number(draft.shares[m.id] ?? '0');
+        if (!Number.isFinite(v) || v < 0) {
+          setError('Share weights must be non-negative numbers.');
+          return;
+        }
+        if (v > 0) {
+          shares[m.id] = v;
+          sum += v;
+        }
+      }
+      if (sum <= 0) {
+        setError('Enter at least one positive share weight.');
+        return;
+      }
+      config.shares = shares;
+    }
+
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const updated = await api.updateDefaultSplit(group.id, {
+        default_split_mode: mode,
+        default_split_config: config,
+      });
+      if (!mountedRef.current) {
+        return;
+      }
+      setBaselineSig(canonicalSplitSignature(updated));
+      setDraft(buildDefaultSplitDraft(updated));
+      setDirty(false);
+      setSavedMsg('Default split saved.');
+      onGroupUpdated(updated);
+    } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'Failed to save default split.');
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) {
+        setSaving(false);
+      }
+    }
+  };
+
+  return (
+    <section className="card stack-md" aria-labelledby="settings-default-split-heading">
+      <div>
+        <h2 id="settings-default-split-heading" className="settings-heading">
+          Default Split
+        </h2>
+        <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+          Pre-applied when adding new expenses, scanning receipts, or importing statements.
+        </p>
+      </div>
+
+      <form
+        className="form-stack"
+        aria-labelledby="settings-default-split-heading"
+        noValidate
+        onSubmit={handleSubmit}
+      >
+        {error && (
+          <div className="alert alert-danger" role="alert">
+            {error}
+          </div>
+        )}
+
+        <div className="alert alert-warn" style={{ margin: 0 }}>
+          Non-retroactive rule: updating the default split affects only future expenses — existing open and settled expenses are never altered.
+        </div>
+
+        <SplitEditor
+          members={group.members}
+          draft={draft}
+          onChange={handleDraftChange}
+          amountCents={10000}
+          allowedModes={['equal', 'percent', 'shares']}
+          idPrefix="settings-default-split"
+        />
+
+        <div className="settings-status-row">
+          <div className="settings-saved-status" role="status" aria-live="polite">
+            {savedMsg}
+          </div>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save Default'}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}

@@ -325,6 +325,18 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
             page.goto(f"{base_url}/groups/{household_id}/settings", wait_until="networkidle")
+            expect(page).to_have_url(f"{base_url}/groups/{household_id}/settings")
+            expect(page.get_by_role("tab", name="Settings")).to_have_attribute("aria-selected", "true")
+            expect(page).to_have_title("Settings · Household · SplitLedger")
+            page.get_by_role("tab", name="Ledger").click()
+            expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
+            page.go_back(wait_until="networkidle")
+            expect(page).to_have_url(f"{base_url}/groups/{household_id}/settings")
+            expect(page.get_by_role("tab", name="Settings")).to_have_attribute("aria-selected", "true")
+            page.reload(wait_until="networkidle")
+            expect(page).to_have_url(f"{base_url}/groups/{household_id}/settings")
+            expect(page.get_by_role("tab", name="Settings")).to_have_attribute("aria-selected", "true")
+            page.go_forward(wait_until="networkidle")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
             page.goto(f"{base_url}/groups/{household_id}/settlements/cp1", wait_until="networkidle")

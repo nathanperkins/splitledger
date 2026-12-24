@@ -228,11 +228,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
             f"Expected permanently clipped sr-only file input, got bounding box {box}"
         )
 
-        # Verify keyboard arrow-key navigation moves from Import back/forward.
+        # Verify keyboard arrow-key navigation moves from Import -> Settings -> Ledger and back.
         import_tab = page.get_by_role("tab", name="Import")
         import_tab.focus()
         page.keyboard.press("ArrowRight")
+        expect(page.get_by_role("tab", name="Settings")).to_have_attribute("aria-selected", "true")
+        page.keyboard.press("ArrowRight")
         expect(page.get_by_role("tab", name="Ledger")).to_have_attribute("aria-selected", "true")
+        page.keyboard.press("ArrowLeft")
+        expect(page.get_by_role("tab", name="Settings")).to_have_attribute("aria-selected", "true")
         page.keyboard.press("ArrowLeft")
         expect(import_tab).to_have_attribute("aria-selected", "true")
 

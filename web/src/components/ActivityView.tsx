@@ -24,7 +24,7 @@ interface ActivityViewProps {
   onRestore: (activity: ActivityLogDTO) => Promise<void>;
   onOpenExpense: (expenseId: string) => void;
   onViewLedger: () => void;
-  onViewSpendingRecurring: () => void;
+  onViewRecurring: () => void;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -47,6 +47,7 @@ function actionBadgeClass(action: string): string {
     case 'refund_updated':
     case 'recurring_skipped':
     case 'default_split_updated':
+    case 'group_updated':
       return 'badge-warn';
     case 'invite_created':
       return 'badge-accent';
@@ -178,6 +179,9 @@ function formatHumanLabel(key: string): string {
     percents: 'Percentages',
     shares: 'Shares',
     exact_cents: 'Exact amounts',
+    name: 'Name',
+    icon: 'Icon',
+    simplify_debts: 'Simplify Debts',
   };
   if (known[key]) {
     return known[key];
@@ -554,7 +558,7 @@ function ActivityDetailPanel({
   checkpointsBySettlementId,
   onOpenExpense,
   onViewLedger,
-  onViewSpendingRecurring,
+  onViewRecurring,
 }: {
   activity: ActivityLogDTO;
   panelId: string;
@@ -564,7 +568,7 @@ function ActivityDetailPanel({
   checkpointsBySettlementId: Map<string, CheckpointItem[]>;
   onOpenExpense: (expenseId: string) => void;
   onViewLedger: () => void;
-  onViewSpendingRecurring: () => void;
+  onViewRecurring: () => void;
 }) {
   const before = parseJsonRecord(activity.before_json);
   const after = parseJsonRecord(activity.after_json);
@@ -572,6 +576,7 @@ function ActivityDetailPanel({
   const isRecurring = isRecurringActivity(activity);
   const isSettlement = isSettlementActivity(activity);
   const isDefaultSplit = activity.action === 'default_split_updated';
+  const isGroupUpdated = activity.action === 'group_updated';
   const sourceExpenseId = isRecurring
     ? extractParentExpenseId(activity, before, after)
     : null;
@@ -580,7 +585,43 @@ function ActivityDetailPanel({
   let rows: DetailRow[] = [];
   let diffs: DiffRow[] = [];
 
-  if (isDefaultSplit && (before || after)) {
+  if (isGroupUpdated && (before || after)) {
+    heading = 'Group Settings Change';
+    const beforeName = nonEmptyString(before?.name) ?? '—';
+    const afterName = nonEmptyString(after?.name) ?? '—';
+    const beforeIcon = nonEmptyString(before?.icon) ?? 'None';
+    const afterIcon = nonEmptyString(after?.icon) ?? 'None';
+    const beforeSimplify =
+      typeof before?.simplify_debts === 'boolean'
+        ? before.simplify_debts
+          ? 'On'
+          : 'Off'
+        : '—';
+    const afterSimplify =
+      typeof after?.simplify_debts === 'boolean'
+        ? after.simplify_debts
+          ? 'On'
+          : 'Off'
+        : '—';
+    const candidateDiffs: DiffRow[] = [
+      { key: 'name', label: 'Name', before: beforeName, after: afterName },
+      { key: 'icon', label: 'Icon', before: beforeIcon, after: afterIcon },
+      {
+        key: 'simplify_debts',
+        label: 'Simplify Debts',
+        before: beforeSimplify,
+        after: afterSimplify,
+      },
+    ];
+    diffs = candidateDiffs.filter((d) => d.before !== d.after);
+    if (diffs.length === 0) {
+      rows = [
+        { key: 'name', label: 'Name', value: afterName },
+        { key: 'icon', label: 'Icon', value: afterIcon },
+        { key: 'simplify_debts', label: 'Simplify Debts', value: afterSimplify },
+      ];
+    }
+  } else if (isDefaultSplit && (before || after)) {
     heading = 'Default Split Change';
     const beforeMode = nonEmptyString(before?.default_split_mode);
     const afterMode = nonEmptyString(after?.default_split_mode);
@@ -836,10 +877,10 @@ function ActivityDetailPanel({
             <button
               type="button"
               className="btn btn-sm"
-              aria-label={`View in Spending for ${activity.summary}`}
-              onClick={onViewSpendingRecurring}
+              aria-label={`View Recurring Bills for ${activity.summary}`}
+              onClick={onViewRecurring}
             >
-              View in Spending
+              View Recurring Bills
             </button>
           )}
           {isSettlement && (
@@ -868,7 +909,7 @@ export function ActivityView({
   onRestore,
   onOpenExpense,
   onViewLedger,
-  onViewSpendingRecurring,
+  onViewRecurring,
 }: ActivityViewProps) {
   const [restoringIds, setRestoringIds] = useState<Set<string>>(() => new Set());
   const restoringIdsRef = useRef<Set<string>>(new Set());
@@ -1085,7 +1126,7 @@ export function ActivityView({
                 checkpointsBySettlementId={checkpointsBySettlementId}
                 onOpenExpense={onOpenExpense}
                 onViewLedger={onViewLedger}
-                onViewSpendingRecurring={onViewSpendingRecurring}
+                onViewRecurring={onViewRecurring}
               />
             )}
           </article>
