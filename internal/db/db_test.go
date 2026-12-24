@@ -56,8 +56,8 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 9 {
-		t.Fatalf("schema_migrations count = %d, want 9", count)
+	if count != 10 {
+		t.Fatalf("schema_migrations count = %d, want 10", count)
 	}
 }
 
@@ -155,8 +155,8 @@ func TestMigration006To007UpgradePreservesRowsAndFKs(t *testing.T) {
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 9 {
-		t.Fatalf("schema_migrations count = %d, want 9", migCount)
+	if migCount != 10 {
+		t.Fatalf("schema_migrations count = %d, want 10", migCount)
 	}
 
 	// Confirm both pre-007 rows survived intact.
@@ -307,8 +307,8 @@ func TestMigration007To008UpgradeBackfillsCategoriesAndPreservesFKs(t *testing.T
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 9 {
-		t.Fatalf("schema_migrations count = %d, want 9", migCount)
+	if migCount != 10 {
+		t.Fatalf("schema_migrations count = %d, want 10", migCount)
 	}
 
 	var groupCats string
@@ -459,8 +459,8 @@ func TestMigration008To009UpgradeAddsPayeeAndPreservesFKs(t *testing.T) {
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 9 {
-		t.Fatalf("schema_migrations count = %d, want 9", migCount)
+	if migCount != 10 {
+		t.Fatalf("schema_migrations count = %d, want 10", migCount)
 	}
 
 	for _, tc := range []struct {
@@ -488,6 +488,122 @@ func TestMigration008To009UpgradeAddsPayeeAndPreservesFKs(t *testing.T) {
 	if fkRows.Next() {
 		_ = fkRows.Close()
 		t.Fatal("expected 0 foreign_key_check violations after migration 009")
+	}
+	_ = fkRows.Close()
+}
+
+func TestMigration009To010UpgradeAddsReplaceColumnsAndPreservesFKs(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_010.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-010 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "010_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if len(preVersions) != 9 {
+		_ = preDB.Close()
+		t.Fatalf("expected 9 pre-010 migrations, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, payee, description, category, tags_json, expense_date, amount_cents, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Trader Joes', 'Weekly groceries', 'Groceries', '["groceries"]', '2026-12-01', 10000, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at) VALUES ('d_1', 'u_alex', 'g_1', 'generic', 'local_csv', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, payee, description, amount_cents, category, tags_json, paid_by_user_id, fingerprint, duplicate_of_expense_id, duplicate_reason) VALUES ('dr_1', 'd_1', 0, '2026-12-01', 'Trader Joes', 'Groceries', 10000, 'Groceries', '["groceries"]', 'u_alex', 'fp_1', 'e_1', 'exact_fingerprint')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-010 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-010 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 010 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var migCount int
+	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	if migCount != 10 {
+		t.Fatalf("schema_migrations count = %d, want 10", migCount)
+	}
+
+	var replaceExisting int
+	var replaceExpID sql.NullString
+	if err := upgraded.QueryRowContext(ctx, `SELECT replace_existing, replace_expense_id FROM import_draft_rows WHERE id = 'dr_1'`).Scan(&replaceExisting, &replaceExpID); err != nil {
+		t.Fatalf("query upgraded row: %v", err)
+	}
+	if replaceExisting != 0 || replaceExpID.Valid {
+		t.Fatalf("expected replace_existing=0 and replace_expense_id=NULL, got %d / %v", replaceExisting, replaceExpID)
+	}
+
+	// CHECK constraint rejects values other than 0/1.
+	if _, err := upgraded.ExecContext(ctx, `UPDATE import_draft_rows SET replace_existing = 2 WHERE id = 'dr_1'`); err == nil {
+		t.Fatal("expected CHECK constraint failure for replace_existing = 2")
+	}
+	// FK rejects missing replace_expense_id.
+	if _, err := upgraded.ExecContext(ctx, `UPDATE import_draft_rows SET replace_expense_id = 'e_missing' WHERE id = 'dr_1'`); err == nil {
+		t.Fatal("expected FK failure for missing replace_expense_id")
+	}
+	// Valid FK succeeds.
+	if _, err := upgraded.ExecContext(ctx, `UPDATE import_draft_rows SET replace_existing = 1, replace_expense_id = 'e_1' WHERE id = 'dr_1'`); err != nil {
+		t.Fatalf("expected valid replace_expense_id update to succeed: %v", err)
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 010")
 	}
 	_ = fkRows.Close()
 }

@@ -56,10 +56,11 @@ export type ImportDraftDTO = Omit<RawImportDraftDTO, 'warnings' | 'rows'> & {
 };
 export type CommitImportDraftResponse = Omit<
   RawCommitImportDraftResponse,
-  'draft' | 'committed_expenses' | 'committed_refunds'
+  'draft' | 'committed_expenses' | 'replaced_expenses' | 'committed_refunds'
 > & {
   draft: ImportDraftDTO;
   committed_expenses: ExpenseDetailDTO[];
+  replaced_expenses: ExpenseDetailDTO[];
   committed_refunds: RefundDTO[];
 };
 
@@ -1067,6 +1068,7 @@ export const api = {
       ...raw,
       draft: normImportDraft(raw.draft),
       committed_expenses: (raw.committed_expenses ?? []).map(normExpenseDetail),
+      replaced_expenses: (raw.replaced_expenses ?? []).map(normExpenseDetail),
       committed_refunds: (raw.committed_refunds ?? []).map(normRefund),
     };
   },

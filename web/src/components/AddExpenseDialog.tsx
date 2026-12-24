@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type GroupDetailDTO } from '../api/client';
+import {
+  api,
+  type DuplicateMatchDTO,
+  type EditPreviewResponse,
+  type ExpenseDetailDTO,
+  type ExpenseEditFields,
+  type GroupDetailDTO,
+} from '../api/client';
 import { todayPlainDate } from '../lib/dates';
 import { centsToInputValue, parseDollarsToCents } from '../lib/money';
 import { defaultSplitRatioLabel } from './BalanceCard';
-import { DuplicateWarningBanner, useDuplicateCheck } from './DuplicateWarningBanner';
+import {
+  DuplicateWarningBanner,
+  ReplaceExpenseConfirmPanel,
+  useDuplicateCheck,
+  type ReplacePreviewValues,
+} from './DuplicateWarningBanner';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
@@ -38,10 +50,26 @@ export function AddExpenseDialog({
   currentUserId,
   onCreated,
 }: AddExpenseDialogProps) {
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setSubmitting(false);
+    }
+  }, [open, group.id]);
+
   return (
     <ModalDialog
       open={open}
-      onClose={onClose}
+      dirty={submitting}
+      onCloseRequest={() => {
+        // Ignore Esc / backdrop / Close while create or replace mutation is in flight.
+      }}
+      onClose={() => {
+        if (!submitting) {
+          onClose();
+        }
+      }}
       title="Add Expense"
       subtitle={`Group default: ${defaultSplitRatioLabel(group)} (can override below)`}
       wide
@@ -50,7 +78,12 @@ export function AddExpenseDialog({
         key={group.id}
         group={group}
         currentUserId={currentUserId}
-        onCancel={onClose}
+        onSubmittingChange={setSubmitting}
+        onCancel={() => {
+          if (!submitting) {
+            onClose();
+          }
+        }}
         onCreated={onCreated}
       />
     </ModalDialog>
@@ -60,11 +93,13 @@ export function AddExpenseDialog({
 function AddExpenseForm({
   group,
   currentUserId,
+  onSubmittingChange,
   onCancel,
   onCreated,
 }: {
   group: GroupDetailDTO;
   currentUserId: string;
+  onSubmittingChange: (submitting: boolean) => void;
   onCancel: () => void;
   onCreated: () => void;
 }) {
@@ -89,17 +124,36 @@ function AddExpenseForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [missingNameError, setMissingNameError] = useState(false);
+  const [replacingId, setReplacingId] = useState<string | null>(null);
+  const [replaceState, setReplaceState] = useState<{
+    existing: ExpenseDetailDTO;
+    patchBody: ExpenseEditFields;
+    incoming: ReplacePreviewValues;
+    preview: EditPreviewResponse | null;
+    previewError: string;
+    submitError: string;
+  } | null>(null);
 
   const submittingRef = useRef(false);
+  const replacingRef = useRef(false);
+  const replaceSeqRef = useRef(0);
+  const replaceAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const payeeInputRef = useRef<HTMLInputElement>(null);
   const activeGroupIdRef = useRef(group.id);
   activeGroupIdRef.current = group.id;
 
   useEffect(() => {
+    onSubmittingChange(submitting);
+  }, [submitting, onSubmittingChange]);
+
+  useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      replaceSeqRef.current += 1;
+      replaceAbortRef.current?.abort();
+      replaceAbortRef.current = null;
     };
   }, []);
 
@@ -161,7 +215,7 @@ function AddExpenseForm({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submittingRef.current) {
+    if (submittingRef.current || replacingRef.current) {
       return;
     }
     setError('');
@@ -280,6 +334,253 @@ function AddExpenseForm({
       }
     }
   };
+
+  const handleRequestReplace = async (match: DuplicateMatchDTO) => {
+    if (submittingRef.current || replacingId !== null) {
+      return;
+    }
+    setError('');
+    setMissingNameError(false);
+    const trimmedPayee = payee.trim();
+    const desc = description.trim();
+    if (!trimmedPayee && !desc) {
+      setMissingNameError(true);
+      setError('Enter a payee, a description, or both.');
+      payeeInputRef.current?.focus();
+      return;
+    }
+    const itemized = overrideSplit && splitDraft.mode === 'itemized';
+    const rawAmountCents = itemized ? null : parseDollarsToCents(amountDollars);
+    if (!overrideSplit && (rawAmountCents === null || rawAmountCents <= 0)) {
+      setError('Please enter an amount greater than $0.00.');
+      return;
+    }
+
+    let compiledPayload: ReturnType<typeof compileSplitDraft>['payload'] | null = null;
+    if (overrideSplit) {
+      const compiled = compileSplitDraft(splitDraft, group.members, rawAmountCents);
+      if (compiled.error || !compiled.payload) {
+        setError(compiled.error ?? 'Invalid split configuration.');
+        return;
+      }
+      compiledPayload = compiled.payload;
+    }
+
+    const finalAmountCents =
+      compiledPayload?.amount_cents ?? (itemized ? (itemizedTotal ?? 0) : rawAmountCents!);
+    const tags = tagsText
+      .split(',')
+      .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
+      .filter(Boolean);
+    const targetGroupId = group.id;
+
+    replaceAbortRef.current?.abort();
+    const controller = new AbortController();
+    replaceAbortRef.current = controller;
+    const seq = ++replaceSeqRef.current;
+    replacingRef.current = true;
+    setReplacingId(match.expense_id);
+    try {
+      const existing = await api.getExpense(targetGroupId, match.expense_id, controller.signal);
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        activeGroupIdRef.current !== targetGroupId ||
+        replaceSeqRef.current !== seq
+      ) {
+        return;
+      }
+
+      const patchBody: ExpenseEditFields = {
+        expense_date: expenseDate,
+        amount_cents: finalAmountCents,
+        paid_by_user_id: paidBy,
+      };
+      if (trimmedPayee) {
+        patchBody.payee = trimmedPayee;
+      } else if (!existing.payee) {
+        patchBody.payee = '';
+      }
+      if (desc) {
+        patchBody.description = desc;
+      } else if (!existing.description) {
+        patchBody.description = '';
+      }
+      if (category) {
+        patchBody.category = category;
+      }
+      if (iconTouched && icon.trim()) {
+        patchBody.icon = icon.trim();
+      }
+      if (tagsTouched) {
+        patchBody.tags = tags;
+      }
+      if (metaNote.trim()) {
+        patchBody.metadata = { ...(existing.metadata ?? {}), note: metaNote.trim() };
+      }
+
+      let splitLabel = existing.split_mode;
+      if (compiledPayload) {
+        patchBody.split_mode = compiledPayload.split_mode;
+        patchBody.participants = compiledPayload.participants;
+        patchBody.percents = compiledPayload.percents;
+        patchBody.exact_cents = compiledPayload.exact_cents;
+        patchBody.shares = compiledPayload.shares;
+        patchBody.items = compiledPayload.items;
+        patchBody.tax_cents = compiledPayload.tax_cents;
+        patchBody.tip_cents = compiledPayload.tip_cents;
+        splitLabel = compiledPayload.split_mode;
+      } else if (
+        existing.split_mode === 'itemized' &&
+        existing.amount_cents !== finalAmountCents
+      ) {
+        const defMode = (group.default_split_mode || 'equal') as ExpenseEditFields['split_mode'];
+        patchBody.split_mode = defMode;
+        if (defMode === 'equal' && group.default_split_config.participants) {
+          patchBody.participants = group.default_split_config.participants;
+        } else if (defMode === 'percent' && group.default_split_config.percents) {
+          patchBody.percents = group.default_split_config.percents;
+        } else if (defMode === 'shares' && group.default_split_config.shares) {
+          patchBody.shares = group.default_split_config.shares;
+        }
+        splitLabel = defMode ?? 'equal';
+      }
+
+      const paidByName =
+        group.members.find((m) => m.id === paidBy)?.name ?? match.paid_by_name;
+      const incoming: ReplacePreviewValues = {
+        payee: patchBody.payee ?? existing.payee,
+        description: patchBody.description ?? existing.description,
+        expenseDate,
+        amountCents: finalAmountCents,
+        paidByName,
+        categoryLabel: category || `${existing.category || 'Other'} (preserved)`,
+        splitLabel,
+        preservesMetadata: !metaNote.trim(),
+      };
+
+      let preview: EditPreviewResponse | null = null;
+      let previewError = '';
+      try {
+        preview = await api.previewEditExpense(
+          targetGroupId,
+          existing.id,
+          patchBody,
+          controller.signal,
+        );
+      } catch (err) {
+        if (controller.signal.aborted || replaceSeqRef.current !== seq) {
+          return;
+        }
+        previewError =
+          err instanceof Error
+            ? err.message
+            : 'Cannot preview replacing this expense.';
+      }
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        activeGroupIdRef.current !== targetGroupId ||
+        replaceSeqRef.current !== seq
+      ) {
+        return;
+      }
+      setReplaceState({
+        existing,
+        patchBody,
+        incoming,
+        preview,
+        previewError,
+        submitError: '',
+      });
+    } catch (err) {
+      if (
+        !controller.signal.aborted &&
+        mountedRef.current &&
+        activeGroupIdRef.current === targetGroupId &&
+        replaceSeqRef.current === seq
+      ) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load existing expense details.',
+        );
+      }
+    } finally {
+      if (replaceAbortRef.current === controller) {
+        replaceAbortRef.current = null;
+      }
+      if (replaceSeqRef.current === seq) {
+        replacingRef.current = false;
+        if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+          setReplacingId(null);
+        }
+      }
+    }
+  };
+
+  const handleConfirmReplace = async () => {
+    if (!replaceState || submittingRef.current) {
+      return;
+    }
+    const targetGroupId = group.id;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setReplaceState((prev) => (prev ? { ...prev, submitError: '' } : prev));
+    try {
+      await api.updateExpense(
+        targetGroupId,
+        replaceState.existing.id,
+        replaceState.patchBody,
+      );
+      if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
+        return;
+      }
+      onCreated();
+    } catch (err) {
+      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+        setReplaceState((prev) =>
+          prev
+            ? {
+                ...prev,
+                submitError:
+                  err instanceof Error
+                    ? err.message
+                    : 'Failed to replace expense.',
+              }
+            : prev,
+        );
+      }
+    } finally {
+      submittingRef.current = false;
+      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+        setSubmitting(false);
+      }
+    }
+  };
+
+  if (replaceState) {
+    return (
+      <ReplaceExpenseConfirmPanel
+        existing={replaceState.existing}
+        incoming={replaceState.incoming}
+        preview={replaceState.preview}
+        previewError={replaceState.previewError}
+        submitError={replaceState.submitError}
+        submitting={submitting}
+        draftCommentSkipped={comment.trim().length > 0}
+        onBack={() => {
+          replaceSeqRef.current += 1;
+          replaceAbortRef.current?.abort();
+          replaceAbortRef.current = null;
+          replacingRef.current = false;
+          setReplacingId(null);
+          setReplaceState(null);
+        }}
+        onConfirm={() => void handleConfirmReplace()}
+      />
+    );
+  }
 
   return (
     <form className="form-stack" onSubmit={handleSubmit}>
@@ -545,13 +846,20 @@ function AddExpenseForm({
         matches={dupCheck.matches}
         confirmLabel="Add Anyway"
         blockedOnSubmit={dupCheck.blockedOnSubmit}
+        onReplace={(match) => void handleRequestReplace(match)}
+        replacingId={replacingId}
+        disabled={submitting}
       />
 
       <div className="form-actions">
-        <button type="button" className="btn" onClick={onCancel}>
+        <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="btn btn-primary" disabled={submitting}>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={submitting || replacingId !== null}
+        >
           {submitting
             ? dupCheck.checking
               ? 'Checking…'

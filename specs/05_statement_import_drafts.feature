@@ -65,3 +65,13 @@ Feature: Ephemeral Statement Import and Private Drafts
     Then "Blue Bottle Morning Latte" ($14.75) is added above the settlement line tagged "coffee,dining"
     And a confirmed "$18.00" linked refund on "Trader Joe's Groceries" is added above the settlement line
     And draft "D1" marks those rows committed (or clears when all rows are committed or discarded)
+
+  Scenario: Committing a duplicate import row with replace_existing updates the matched expense in place
+    Given "Sam" adds a comment "Imported note stays" on "Costco Wholesale Run"
+    When "Alex" uploads a Citi CSV containing:
+      | date       | description       | debit  | credit |
+      | 2026-12-21 | COSTCO WHSE #0421 | 150.00 |        |
+    And "Alex" enables replace_existing on "COSTCO WHSE #0421" targeting "Costco Wholesale Run" and selects it
+    And clicks "Commit Selected"
+    Then the import commit creates 0 new expenses and 1 replacement
+    And "Costco Wholesale Run" keeps its original expense ID with updated amount "$150.00" and comment "Imported note stays"

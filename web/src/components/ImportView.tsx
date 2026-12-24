@@ -69,6 +69,8 @@ interface RowFormState {
   tagsText: string;
   paidByUserId: string;
   isRefund: boolean;
+  replaceExisting: boolean;
+  replaceExpenseId: string;
   suggestedParentExpenseId: string;
   splitMode: ImportRowSplitMode;
   participants: string[];
@@ -213,6 +215,8 @@ function buildRowFormState(
     tagsText: row.tags.join(', '),
     paidByUserId: row.paid_by_user_id,
     isRefund: row.is_refund,
+    replaceExisting: Boolean(row.replace_existing),
+    replaceExpenseId: row.replace_expense_id ?? '',
     suggestedParentExpenseId: row.suggested_parent_expense_id ?? '',
     splitMode: row.split_mode,
     participants: participants.length > 0 ? participants : memberIds.slice(),
@@ -378,8 +382,12 @@ function compileRowPatch(
   };
 
   if (state.isRefund) {
-    // Refund rows ignore custom split overrides so a prior split never blocks saving.
+    // Refund rows ignore custom split overrides and replacement flags so they never block saving.
     payload.split_mode = 'default';
+    if (serverRow.replace_existing || serverRow.replace_expense_id) {
+      payload.replace_existing = false;
+      payload.replace_expense_id = '';
+    }
     const trimmedParent = state.suggestedParentExpenseId.trim();
     if (trimmedParent) {
       payload.suggested_parent_expense_id = trimmedParent;
@@ -396,6 +404,12 @@ function compileRowPatch(
     payload.split_mode = state.splitMode;
     if (state.splitMode !== 'default' && splitCompiled.splitConfig) {
       payload.split_config = splitCompiled.splitConfig;
+    }
+    if (state.replaceExisting !== Boolean(serverRow.replace_existing) || state.replaceExpenseId !== (serverRow.replace_expense_id ?? '')) {
+      payload.replace_existing = state.replaceExisting;
+      payload.replace_expense_id = state.replaceExisting
+        ? state.replaceExpenseId || serverRow.duplicate_of_expense_id || ''
+        : '';
     }
   }
   return { payload };
@@ -418,6 +432,8 @@ function isRowDirty(
     local.category !== baseline.category ||
     local.paidByUserId !== baseline.paidByUserId ||
     local.isRefund !== baseline.isRefund ||
+    local.replaceExisting !== baseline.replaceExisting ||
+    local.replaceExpenseId !== baseline.replaceExpenseId ||
     local.suggestedParentExpenseId !== baseline.suggestedParentExpenseId ||
     local.splitMode !== baseline.splitMode
   ) {
@@ -478,9 +494,11 @@ export function ImportView({
   const [statusMessage, setStatusMessage] = useState('');
   const [commitSuccess, setCommitSuccess] = useState<{
     expenses: number;
+    replaced: number;
     refunds: number;
     cleared: boolean;
   } | null>(null);
+  const [confirmCommitOpen, setConfirmCommitOpen] = useState(false);
 
   const [rowForms, setRowForms] = useState<Record<string, RowFormState>>({});
   const [savingRowIds, setSavingRowIds] = useState<Set<string>>(() => new Set());
@@ -548,6 +566,7 @@ export function ImportView({
     setDraftError('');
     setStatusMessage('');
     setCommitSuccess(null);
+    setConfirmCommitOpen(false);
     setRowForms({});
     setSavingRowIds(new Set());
     setDeletingRowIds(new Set());
@@ -926,6 +945,137 @@ export function ImportView({
     }
   };
 
+  const handleToggleRowReplace = async (
+    row: ImportDraftRowDTO,
+    nextReplace: boolean,
+  ) => {
+    if (
+      !activeDraft ||
+      row.committed_at ||
+      busyRowIdsRef.current.has(row.id) ||
+      busyCommitRef.current ||
+      busyDiscardRef.current ||
+      busyDiscardRowRef.current ||
+      busyParseRef.current
+    ) {
+      return;
+    }
+    const targetGroupId = group.id;
+    const seq = switchSeqRef.current;
+    const draftId = activeDraft.id;
+    const draftSeq = draftSeqRef.current;
+    const targetExpenseId = nextReplace
+      ? row.replace_expense_id || row.duplicate_of_expense_id || ''
+      : '';
+    const prevLocal = rowFormsRef.current[row.id];
+    const nextSelected = nextReplace ? true : (prevLocal?.selected ?? row.selected);
+
+    setRowForms((prev) => {
+      const cur = prev[row.id];
+      if (!cur) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [row.id]: {
+          ...cur,
+          replaceExisting: nextReplace,
+          replaceExpenseId: targetExpenseId,
+          selected: nextSelected,
+        },
+      };
+    });
+    setRowErrors((prev) => {
+      if (!prev[row.id]) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[row.id];
+      return next;
+    });
+
+    busyRowIdsRef.current.add(row.id);
+    setSavingRowIds(new Set(busyRowIdsRef.current));
+    try {
+      const updated = await api.updateImportDraftRow(
+        draftId,
+        row.id,
+        {
+          replace_existing: nextReplace,
+          replace_expense_id: targetExpenseId,
+          selected: nextSelected,
+        },
+        mutationAbortRef.current?.signal,
+      );
+      if (
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== seq ||
+        activeDraftIdRef.current !== draftId ||
+        draftSeqRef.current !== draftSeq
+      ) {
+        return;
+      }
+      setActiveDraft((prev) => (prev && prev.id === draftId ? updated : prev));
+      const refreshedRow = updated.rows.find((r) => r.id === row.id);
+      setRowForms((prev) => {
+        const cur = prev[row.id];
+        if (!cur) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [row.id]: {
+            ...cur,
+            replaceExisting: refreshedRow ? Boolean(refreshedRow.replace_existing) : nextReplace,
+            replaceExpenseId: refreshedRow ? (refreshedRow.replace_expense_id ?? '') : targetExpenseId,
+            selected: refreshedRow ? refreshedRow.selected : nextSelected,
+          },
+        };
+      });
+      onDraftsChanged();
+    } catch (err) {
+      if (
+        mutationAbortRef.current?.signal.aborted ||
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== seq ||
+        activeDraftIdRef.current !== draftId ||
+        draftSeqRef.current !== draftSeq
+      ) {
+        return;
+      }
+      setRowForms((prev) => {
+        const cur = prev[row.id];
+        if (!cur) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [row.id]: {
+            ...cur,
+            replaceExisting: Boolean(row.replace_existing),
+            replaceExpenseId: row.replace_expense_id ?? '',
+            selected: prevLocal ? prevLocal.selected : row.selected,
+          },
+        };
+      });
+      setRowErrors((prev) => ({
+        ...prev,
+        [row.id]:
+          err instanceof Error
+            ? err.message
+            : 'Failed to update replace option.',
+      }));
+    } finally {
+      busyRowIdsRef.current.delete(row.id);
+      if (
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === seq
+      ) {
+        setSavingRowIds(new Set(busyRowIdsRef.current));
+      }
+    }
+  };
+
   const handleSaveRow = async (
     row: ImportDraftRowDTO,
     draftIdOverride?: string,
@@ -1107,7 +1257,7 @@ export function ImportView({
     }
   };
 
-  const handleCommitSelected = async () => {
+  const handleCommitSelected = async (skipConfirm = false) => {
     if (
       !activeDraft ||
       busyCommitRef.current ||
@@ -1130,15 +1280,37 @@ export function ImportView({
     // Validate selected rows locally first (including linked refund parent requirement).
     const rowsToFlush: ImportDraftRowDTO[] = [];
     let selectedCount = 0;
+    let selectedReplacements = 0;
     for (const row of activeDraft.rows) {
       if (row.committed_at) {
         continue;
       }
       const local = rowFormsRef.current[row.id];
       const isSelected = local ? local.selected : row.selected;
+      const isRefund = local ? local.isRefund : row.is_refund;
+      const isReplace = !isRefund && (local ? local.replaceExisting : Boolean(row.replace_existing));
       const dirty = isRowDirty(row, local, group.members);
       if (isSelected) {
         selectedCount += 1;
+        if (isReplace) {
+          selectedReplacements += 1;
+          const targetMissing =
+            !row.replace_expense_description && Boolean(row.replace_expense_id);
+          if (targetMissing) {
+            const label =
+              (local ? formatExpenseTitle(local.payee, local.description) : '') ||
+              formatExpenseTitle(row.payee, row.description);
+            setRowErrors((prev) => ({
+              ...prev,
+              [row.id]:
+                'Replacement target expense is no longer active. Uncheck "Replace existing" before committing.',
+            }));
+            setDraftError(
+              `Row "${label}" targets a deleted or missing expense. Uncheck "Replace existing" before committing.`,
+            );
+            return;
+          }
+        }
         if (local) {
           const localTitle =
             formatExpenseTitle(local.payee, local.description) ||
@@ -1185,6 +1357,12 @@ export function ImportView({
       return;
     }
 
+    if (!skipConfirm && selectedReplacements > 0) {
+      setConfirmCommitOpen(true);
+      return;
+    }
+
+    setConfirmCommitOpen(false);
     busyCommitRef.current = true;
     setCommitting(true);
     try {
@@ -1223,15 +1401,19 @@ export function ImportView({
         return;
       }
 
+      const replacedCount = res.replaced_expenses.length;
       setActiveDraft((prev) => (prev && prev.id === draftId ? res.draft : prev));
       syncRowFormsFromDraft(res.draft, { preserveDirty: true });
       setCommitSuccess({
         expenses: res.committed_expenses.length,
+        replaced: replacedCount,
         refunds: res.committed_refunds.length,
         cleared: res.cleared,
       });
       setStatusMessage(
-        `Committed ${res.committed_expenses.length} ${res.committed_expenses.length === 1 ? 'expense' : 'expenses'} and ${res.committed_refunds.length} linked ${res.committed_refunds.length === 1 ? 'refund' : 'refunds'} to ${group.name}.`,
+        replacedCount > 0
+          ? `Committed ${res.committed_expenses.length} new ${res.committed_expenses.length === 1 ? 'expense' : 'expenses'}, ${replacedCount} ${replacedCount === 1 ? 'replacement' : 'replacements'}, and ${res.committed_refunds.length} linked ${res.committed_refunds.length === 1 ? 'refund' : 'refunds'} to ${group.name}.`
+          : `Committed ${res.committed_expenses.length} ${res.committed_expenses.length === 1 ? 'expense' : 'expenses'} and ${res.committed_refunds.length} linked ${res.committed_refunds.length === 1 ? 'refund' : 'refunds'} to ${group.name}.`,
       );
       onCommitted();
       refreshParentOptions();
@@ -1351,12 +1533,14 @@ export function ImportView({
     if (!activeDraft) {
       return null;
     }
-    let selectedExpenses = 0;
+    let selectedNewExpenses = 0;
+    let selectedReplacements = 0;
     let selectedRefunds = 0;
     let refundsTotal = 0;
     let duplicates = 0;
     let committed = 0;
     let dirtyCount = 0;
+    const replacementTargets: Array<{ rowTitle: string; targetTitle: string }> = [];
     for (const row of activeDraft.rows) {
       if (row.committed_at) {
         committed += 1;
@@ -1365,6 +1549,7 @@ export function ImportView({
       const local = rowForms[row.id];
       const isSelected = local ? local.selected : row.selected;
       const isRefund = local ? local.isRefund : row.is_refund;
+      const isReplace = !isRefund && (local ? local.replaceExisting : Boolean(row.replace_existing));
       if (isRefund) {
         refundsTotal += 1;
       }
@@ -1374,8 +1559,19 @@ export function ImportView({
       if (isSelected) {
         if (isRefund) {
           selectedRefunds += 1;
+        } else if (isReplace) {
+          selectedReplacements += 1;
+          replacementTargets.push({
+            rowTitle:
+              (local ? formatExpenseTitle(local.payee, local.description) : '') ||
+              formatExpenseTitle(row.payee, row.description),
+            targetTitle:
+              row.replace_expense_description ||
+              row.duplicate_of_description ||
+              'existing expense',
+          });
         } else {
-          selectedExpenses += 1;
+          selectedNewExpenses += 1;
         }
       }
       if (isRowDirty(row, local, group.members)) {
@@ -1384,9 +1580,11 @@ export function ImportView({
     }
     return {
       total: activeDraft.rows.length,
-      selectedExpenses,
+      selectedExpenses: selectedNewExpenses,
+      selectedReplacements,
       selectedRefunds,
-      selectedTotal: selectedExpenses + selectedRefunds,
+      selectedTotal: selectedNewExpenses + selectedReplacements + selectedRefunds,
+      replacementTargets,
       refundsTotal,
       duplicates,
       committed,
@@ -1400,15 +1598,29 @@ export function ImportView({
           return 'Committing…';
         }
         const parts: string[] = [];
-        if (draftStats.selectedExpenses > 0) {
+        if (draftStats.selectedReplacements > 0) {
+          if (draftStats.selectedExpenses > 0) {
+            parts.push(`${draftStats.selectedExpenses} new`);
+          }
           parts.push(
-            `${draftStats.selectedExpenses} ${draftStats.selectedExpenses === 1 ? 'expense' : 'expenses'}`,
+            `${draftStats.selectedReplacements} ${draftStats.selectedReplacements === 1 ? 'replacement' : 'replacements'}`,
           );
-        }
-        if (draftStats.selectedRefunds > 0) {
-          parts.push(
-            `${draftStats.selectedRefunds} ${draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}`,
-          );
+          if (draftStats.selectedRefunds > 0) {
+            parts.push(
+              `${draftStats.selectedRefunds} ${draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}`,
+            );
+          }
+        } else {
+          if (draftStats.selectedExpenses > 0) {
+            parts.push(
+              `${draftStats.selectedExpenses} ${draftStats.selectedExpenses === 1 ? 'expense' : 'expenses'}`,
+            );
+          }
+          if (draftStats.selectedRefunds > 0) {
+            parts.push(
+              `${draftStats.selectedRefunds} ${draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}`,
+            );
+          }
         }
         return parts.length > 0
           ? `Commit Selected (${draftStats.selectedTotal}: ${parts.join(', ')})`
@@ -1803,17 +2015,40 @@ export function ImportView({
       {commitSuccess && (
         <div className="alert alert-ok import-commit-banner" role="status">
           <span>
-            Committed{' '}
-            <strong>
-              {commitSuccess.expenses}{' '}
-              {commitSuccess.expenses === 1 ? 'expense' : 'expenses'}
-            </strong>{' '}
-            and{' '}
-            <strong>
-              {commitSuccess.refunds}{' '}
-              {commitSuccess.refunds === 1 ? 'linked refund' : 'linked refunds'}
-            </strong>{' '}
-            to {group.name}.
+            {commitSuccess.replaced > 0 ? (
+              <>
+                Committed{' '}
+                <strong>
+                  {commitSuccess.expenses} new{' '}
+                  {commitSuccess.expenses === 1 ? 'expense' : 'expenses'}
+                </strong>
+                ,{' '}
+                <strong>
+                  {commitSuccess.replaced}{' '}
+                  {commitSuccess.replaced === 1 ? 'replacement' : 'replacements'}
+                </strong>
+                , and{' '}
+                <strong>
+                  {commitSuccess.refunds}{' '}
+                  {commitSuccess.refunds === 1 ? 'linked refund' : 'linked refunds'}
+                </strong>{' '}
+                to {group.name}.
+              </>
+            ) : (
+              <>
+                Committed{' '}
+                <strong>
+                  {commitSuccess.expenses}{' '}
+                  {commitSuccess.expenses === 1 ? 'expense' : 'expenses'}
+                </strong>{' '}
+                and{' '}
+                <strong>
+                  {commitSuccess.refunds}{' '}
+                  {commitSuccess.refunds === 1 ? 'linked refund' : 'linked refunds'}
+                </strong>{' '}
+                to {group.name}.
+              </>
+            )}
             {commitSuccess.cleared ? ' Draft is now fully committed.' : ''}
           </span>
           <button
@@ -1938,6 +2173,9 @@ export function ImportView({
                 const isSaved = savedRowIds.has(row.id) && !dirty;
                 const rowError = rowErrors[row.id];
                 const isDup = !isCommitted && Boolean(row.duplicate_of_expense_id);
+                const isReplace = !isCommitted && !local.isRefund && local.replaceExisting;
+                const replaceTargetMissing =
+                  isReplace && !row.replace_expense_description && Boolean(row.replace_expense_id);
                 const isUnlinkedRefund =
                   !isCommitted &&
                   local.isRefund &&
@@ -1957,6 +2195,7 @@ export function ImportView({
 
                 const rowIdPrefix = `import-row-${row.id}`;
                 const checkId = `${rowIdPrefix}-selected`;
+                const replaceCheckId = `${rowIdPrefix}-replace`;
                 const descId = `${rowIdPrefix}-desc`;
                 const dateId = `${rowIdPrefix}-date`;
                 const amtId = `${rowIdPrefix}-amount`;
@@ -1999,6 +2238,9 @@ export function ImportView({
                             Possible Duplicate
                           </span>
                         )}
+                        {isReplace && (
+                          <span className="badge badge-accent">Will replace</span>
+                        )}
                         {(isCommitted ? row.is_refund : local.isRefund) && (
                           <span className="badge badge-accent">Refund</span>
                         )}
@@ -2019,12 +2261,42 @@ export function ImportView({
                       </div>
                     </div>
 
-                    {isDup && (
+                    {(isDup || isReplace) && !local.isRefund && (
                       <div className="import-dup-note">
-                        <strong>{row.duplicate_reason_label || 'Possible duplicate'}:</strong>{' '}
-                        Matches existing expense{' '}
-                        <strong>{row.duplicate_of_description || 'in this group'}</strong>.
-                        Unchecked by default — check the box above to import anyway.
+                        <div>
+                          {replaceTargetMissing ? (
+                            <>
+                              <strong>Replacement target missing:</strong> The selected existing expense is no longer active. Uncheck <strong>Replace existing</strong> below before committing.
+                            </>
+                          ) : isReplace ? (
+                            <>
+                              <strong>Will replace:</strong> Updates existing expense{' '}
+                              <strong>{row.replace_expense_description || row.duplicate_of_description || 'in this group'}</strong>{' '}
+                              in place — preserving its ID, history, comments, reactions, metadata, receipt photo, and linked refunds.
+                            </>
+                          ) : (
+                            <>
+                              <strong>{row.duplicate_reason_label || 'Possible duplicate'}:</strong>{' '}
+                              Matches existing expense{' '}
+                              <strong>{row.duplicate_of_description || 'in this group'}</strong>.
+                              Unchecked by default — check the box above to import as a separate expense, or check <strong>Replace existing</strong> below to update it in place.
+                            </>
+                          )}
+                        </div>
+                        <div className="import-dup-actions">
+                          <label htmlFor={replaceCheckId} className="import-replace-toggle">
+                            <input
+                              id={replaceCheckId}
+                              type="checkbox"
+                              checked={local.replaceExisting}
+                              disabled={controlsDisabled}
+                              onChange={(e) =>
+                                void handleToggleRowReplace(row, e.target.checked)
+                              }
+                            />
+                            <span>Replace existing</span>
+                          </label>
+                        </div>
                       </div>
                     )}
 
@@ -2240,6 +2512,8 @@ export function ImportView({
                                 updateRowField(row.id, (prev) => ({
                                   ...prev,
                                   isRefund: checked,
+                                  replaceExisting: checked ? false : prev.replaceExisting,
+                                  replaceExpenseId: checked ? '' : prev.replaceExpenseId,
                                   suggestedParentExpenseId: checked
                                     ? prev.suggestedParentExpenseId
                                     : '',
@@ -2416,6 +2690,80 @@ export function ImportView({
                 onClick={() => void handleConfirmDiscardRow()}
               >
                 {discardingRow ? 'Removing…' : 'Discard Row'}
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+
+      {/* Commit Confirmation Modal (shown when one or more rows replace existing expenses) */}
+      <ModalDialog
+        open={confirmCommitOpen}
+        dirty={committing}
+        onCloseRequest={() => {
+          // Ignore Esc / backdrop / Close while commit transaction is in flight.
+        }}
+        onClose={() => {
+          if (!committing) {
+            setConfirmCommitOpen(false);
+          }
+        }}
+        title="Confirm import & replacements"
+        subtitle={
+          draftStats
+            ? `${draftStats.selectedExpenses} new ${draftStats.selectedExpenses === 1 ? 'expense' : 'expenses'}, ${draftStats.selectedReplacements} ${draftStats.selectedReplacements === 1 ? 'replacement' : 'replacements'}, ${draftStats.selectedRefunds} ${draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}`
+            : undefined
+        }
+      >
+        {draftStats && (
+          <div className="form-stack">
+            <p style={{ margin: 0, fontSize: '0.9rem' }}>
+              Committing will apply{' '}
+              <strong>
+                {draftStats.selectedExpenses} new{' '}
+                {draftStats.selectedExpenses === 1 ? 'expense' : 'expenses'}
+              </strong>
+              ,{' '}
+              <strong>
+                {draftStats.selectedReplacements}{' '}
+                {draftStats.selectedReplacements === 1 ? 'replacement' : 'replacements'}
+              </strong>
+              , and{' '}
+              <strong>
+                {draftStats.selectedRefunds}{' '}
+                {draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}
+              </strong>{' '}
+              to <strong>{group.name}</strong>.
+            </p>
+            {draftStats.replacementTargets.length > 0 && (
+              <div className="import-info-note">
+                <strong>In-place replacements</strong> (preserves ID, history, comments, reactions, metadata, receipt photo, and linked refunds):
+                <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.15rem' }}>
+                  {draftStats.replacementTargets.map((t, idx) => (
+                    <li key={`${idx}-${t.targetTitle}`}>
+                      <strong>{t.rowTitle}</strong> → updates <strong>{t.targetTitle}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn"
+                data-initial-focus="true"
+                disabled={committing}
+                onClick={() => setConfirmCommitOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={committing}
+                onClick={() => void handleCommitSelected(true)}
+              >
+                {committing ? 'Committing…' : 'Confirm Commit'}
               </button>
             </div>
           </div>

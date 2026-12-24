@@ -85,6 +85,9 @@ type ImportDraftRowDTO struct {
 	DuplicateOfDescription   string            `json:"duplicate_of_description,omitempty"`
 	DuplicateReason          string            `json:"duplicate_reason,omitempty"`
 	DuplicateReasonLabel     string            `json:"duplicate_reason_label,omitempty"`
+	ReplaceExisting          bool              `json:"replace_existing"`
+	ReplaceExpenseID         string            `json:"replace_expense_id,omitempty"`
+	ReplaceExpenseDesc       string            `json:"replace_expense_description,omitempty"`
 	SuggestedParentExpenseID string            `json:"suggested_parent_expense_id,omitempty"`
 	SuggestedParentDesc      string            `json:"suggested_parent_description,omitempty"`
 	Selected                 bool              `json:"selected"`
@@ -134,6 +137,7 @@ type ImportDraftDTO struct {
 type CommitImportDraftResponse struct {
 	Draft                ImportDraftDTO     `json:"draft"`
 	CommittedExpenses    []ExpenseDetailDTO `json:"committed_expenses"`
+	ReplacedExpenses     []ExpenseDetailDTO `json:"replaced_expenses"`
 	CommittedRefunds     []RefundDTO        `json:"committed_refunds"`
 	RemainingUncommitted int                `json:"remaining_uncommitted_count"`
 	Cleared              bool               `json:"cleared"`
@@ -173,6 +177,8 @@ type patchImportDraftRowInput struct {
 		PaidByUserID             *string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Group member user ID paying (or receiving refund)"`
 		SplitMode                *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Split mode override or 'default' to inherit group default"`
 		SplitConfig              *ImportSplitConfig `json:"split_config,omitempty" doc:"Per-row split configuration when split_mode is not 'default'"`
+		ReplaceExisting          *bool              `json:"replace_existing,omitempty" doc:"When true, committing this expense row updates replace_expense_id in place instead of creating a new expense"`
+		ReplaceExpenseID         *string            `json:"replace_expense_id,omitempty" maxLength:"128" doc:"Target existing expense ID to replace on commit (empty string clears)"`
 		SuggestedParentExpenseID *string            `json:"suggested_parent_expense_id,omitempty" maxLength:"128" doc:"Linked parent expense ID for refund rows (empty string clears)"`
 		Selected                 *bool              `json:"selected,omitempty" doc:"Whether row is selected for commit"`
 	}
@@ -586,6 +592,8 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				Fingerprint:              fp,
 				DuplicateOfExpenseID:     dupExpID,
 				DuplicateReason:          dupReason,
+				ReplaceExisting:          0,
+				ReplaceExpenseID:         sql.NullString{},
 				SuggestedParentExpenseID: suggestedParent,
 				Selected:                 selectedInt,
 				CommittedAt:              sql.NullString{},
@@ -932,6 +940,75 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			}
 		}
 
+		replaceExisting := row.ReplaceExisting == 1
+		replaceExpenseID := row.ReplaceExpenseID
+		clearedExplicitly := false
+		validatedReplaceID := ""
+		if in.Body.ReplaceExpenseID != nil {
+			targetID := strings.TrimSpace(*in.Body.ReplaceExpenseID)
+			if targetID == "" {
+				replaceExpenseID = sql.NullString{}
+				clearedExplicitly = true
+			} else {
+				if isRefund {
+					return huma.Error422UnprocessableEntity("replace_expense_id can only be set on non-refund rows")
+				}
+				targetExp, tErr := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+					ID:      targetID,
+					GroupID: draft.TargetGroupID,
+				})
+				if tErr != nil {
+					if errors.Is(tErr, sql.ErrNoRows) {
+						return huma.Error422UnprocessableEntity("replace_expense_id not found in target group")
+					}
+					return tErr
+				}
+				if targetExp.DeletedAt.Valid {
+					return huma.Error422UnprocessableEntity("replace_expense_id refers to a deleted expense")
+				}
+				replaceExpenseID = sql.NullString{String: targetExp.ID, Valid: true}
+				validatedReplaceID = targetExp.ID
+			}
+		}
+		if in.Body.ReplaceExisting != nil {
+			if *in.Body.ReplaceExisting && isRefund {
+				return huma.Error422UnprocessableEntity("replace_existing cannot be enabled on refund rows")
+			}
+			replaceExisting = *in.Body.ReplaceExisting
+		}
+		if isRefund || !replaceExisting {
+			replaceExisting = false
+			replaceExpenseID = sql.NullString{}
+		} else {
+			if !replaceExpenseID.Valid && !clearedExplicitly && dupExpID.Valid {
+				replaceExpenseID = dupExpID
+			}
+			if !replaceExpenseID.Valid {
+				return huma.Error422UnprocessableEntity("replace_expense_id is required when replace_existing is true")
+			}
+			if ((in.Body.ReplaceExisting != nil && *in.Body.ReplaceExisting) || in.Body.ReplaceExpenseID != nil) &&
+				replaceExpenseID.String != validatedReplaceID {
+				targetExp, tErr := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+					ID:      replaceExpenseID.String,
+					GroupID: draft.TargetGroupID,
+				})
+				if tErr != nil {
+					if errors.Is(tErr, sql.ErrNoRows) {
+						return huma.Error422UnprocessableEntity("replace_expense_id not found in target group")
+					}
+					return tErr
+				}
+				if targetExp.DeletedAt.Valid {
+					return huma.Error422UnprocessableEntity("replace_expense_id refers to a deleted expense")
+				}
+			}
+		}
+
+		replaceExistingInt := int64(0)
+		if replaceExisting {
+			replaceExistingInt = 1
+		}
+
 		if _, txErr := q.UpdateImportDraftRow(ctx, sqlc.UpdateImportDraftRowParams{
 			RowDate:                  rowDate,
 			Payee:                    payee,
@@ -946,6 +1023,8 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			Fingerprint:              fp,
 			DuplicateOfExpenseID:     dupExpID,
 			DuplicateReason:          dupReason,
+			ReplaceExisting:          replaceExistingInt,
+			ReplaceExpenseID:         replaceExpenseID,
 			SuggestedParentExpenseID: suggestedParent,
 			Selected:                 selectedInt,
 			ID:                       row.ID,
@@ -1117,9 +1196,45 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 
 		now := db.NowRFC3339()
 		committedExpenses := make([]ExpenseDetailDTO, 0)
+		replacedExpenses := make([]ExpenseDetailDTO, 0)
 		committedRefunds := make([]RefundDTO, 0)
+		seenReplaceTargets := make(map[string]bool)
 
+		// Reject multiple selected rows targeting the exact same expense for replacement.
 		for _, row := range selected {
+			if row.IsRefund == 1 || row.ReplaceExisting != 1 {
+				continue
+			}
+			targetID := strings.TrimSpace(row.ReplaceExpenseID.String)
+			if targetID == "" {
+				continue
+			}
+			if seenReplaceTargets[targetID] {
+				return huma.Error422UnprocessableEntity("multiple selected rows cannot replace the same expense in one commit")
+			}
+			seenReplaceTargets[targetID] = true
+		}
+
+		// Commit replacements first, then new expenses, then refunds so linked refunds
+		// always validate against post-replace parent totals and splits.
+		orderedSelected := make([]sqlc.ImportDraftRow, 0, len(selected))
+		for _, row := range selected {
+			if row.IsRefund == 0 && row.ReplaceExisting == 1 {
+				orderedSelected = append(orderedSelected, row)
+			}
+		}
+		for _, row := range selected {
+			if row.IsRefund == 0 && row.ReplaceExisting != 1 {
+				orderedSelected = append(orderedSelected, row)
+			}
+		}
+		for _, row := range selected {
+			if row.IsRefund == 1 {
+				orderedSelected = append(orderedSelected, row)
+			}
+		}
+
+		for _, row := range orderedSelected {
 			if row.IsRefund == 1 {
 				refDTO, txErr := s.commitImportRefundRowTx(ctx, q, draft, row, txCaller, group, members, latestCP, now)
 				if txErr != nil {
@@ -1127,11 +1242,15 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 				}
 				committedRefunds = append(committedRefunds, refDTO)
 			} else {
-				expDTO, txErr := s.commitImportExpenseRowTx(ctx, q, draft, row, txCaller, group, members, merchantHistory, now)
+				expDTO, replaced, txErr := s.commitImportExpenseRowTx(ctx, q, draft, row, txCaller, group, members, merchantHistory, now)
 				if txErr != nil {
 					return txErr
 				}
-				committedExpenses = append(committedExpenses, expDTO)
+				if replaced {
+					replacedExpenses = append(replacedExpenses, expDTO)
+				} else {
+					committedExpenses = append(committedExpenses, expDTO)
+				}
 			}
 		}
 
@@ -1143,6 +1262,13 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 		}
 		draft.UpdatedAt = now
 
+		if len(replacedExpenses) > 0 {
+			activeExps, txErr = q.ListGroupActiveExpenses(ctx, group.ID)
+			if txErr != nil {
+				return txErr
+			}
+		}
+
 		updatedRows, txErr := q.ListImportDraftRows(ctx, draft.ID)
 		if txErr != nil {
 			return txErr
@@ -1153,10 +1279,11 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 			return txErr
 		}
 
-		pushBody = formatImportCommitPushBody(txCaller.Name, len(committedExpenses), len(committedRefunds))
+		pushBody = formatImportCommitPushBody(txCaller.Name, len(committedExpenses), len(replacedExpenses), len(committedRefunds))
 		resp = CommitImportDraftResponse{
 			Draft:                updatedDraftDTO,
 			CommittedExpenses:    committedExpenses,
+			ReplacedExpenses:     replacedExpenses,
 			CommittedRefunds:     committedRefunds,
 			RemainingUncommitted: int(remaining),
 			Cleared:              remaining == 0,
@@ -1195,10 +1322,14 @@ func (s *server) commitImportExpenseRowTx(
 	members groupMembersData,
 	merchantHistory map[string][]string,
 	now string,
-) (ExpenseDetailDTO, error) {
+) (ExpenseDetailDTO, bool, error) {
 	rowTitle := expenseDisplayTitle(row.Payee, row.Description)
 	if _, ok := members.Set[row.PaidByUserID]; !ok {
-		return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q paid_by_user_id must be a group member", rowTitle))
+		return ExpenseDetailDTO{}, false, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q paid_by_user_id must be a group member", rowTitle))
+	}
+	if row.ReplaceExisting == 1 {
+		expDTO, err := s.replaceImportExpenseRowTx(ctx, q, draft, row, caller, group, rowTitle, now)
+		return expDTO, true, err
 	}
 	splitModeArg := row.SplitMode
 	if splitModeArg == "default" {
@@ -1212,7 +1343,7 @@ func (s *server) commitImportExpenseRowTx(
 		nil, 0, 0,
 	)
 	if err != nil {
-		return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q: %s", rowTitle, err.Error()))
+		return ExpenseDetailDTO{}, false, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q: %s", rowTitle, err.Error()))
 	}
 
 	normTags := parseStringSliceJSON(row.TagsJson)
@@ -1266,7 +1397,7 @@ func (s *server) commitImportExpenseRowTx(
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}); err != nil {
-		return ExpenseDetailDTO{}, err
+		return ExpenseDetailDTO{}, false, err
 	}
 
 	for _, sh := range splitRes.Shares {
@@ -1277,7 +1408,7 @@ func (s *server) commitImportExpenseRowTx(
 			OwedCents:  sh.OwedCents,
 			ShareValue: sh.ShareValue,
 		}); err != nil {
-			return ExpenseDetailDTO{}, err
+			return ExpenseDetailDTO{}, false, err
 		}
 	}
 
@@ -1305,7 +1436,7 @@ func (s *server) commitImportExpenseRowTx(
 		AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
 		CreatedAt:   now,
 	}); err != nil {
-		return ExpenseDetailDTO{}, err
+		return ExpenseDetailDTO{}, false, err
 	}
 
 	if _, err := q.MarkImportDraftRowCommitted(ctx, sqlc.MarkImportDraftRowCommittedParams{
@@ -1315,10 +1446,140 @@ func (s *server) commitImportExpenseRowTx(
 		ID:                 row.ID,
 		DraftID:            draft.ID,
 	}); err != nil {
+		return ExpenseDetailDTO{}, false, err
+	}
+
+	detail, err := s.loadExpenseDetailTx(ctx, q, group.ID, expID, caller.ID)
+	return detail, false, err
+}
+
+func (s *server) replaceImportExpenseRowTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	draft sqlc.ImportDraft,
+	row sqlc.ImportDraftRow,
+	caller *sqlc.User,
+	group sqlc.Group,
+	rowTitle string,
+	now string,
+) (ExpenseDetailDTO, error) {
+	if !row.ReplaceExpenseID.Valid || strings.TrimSpace(row.ReplaceExpenseID.String) == "" {
+		return ExpenseDetailDTO{}, huma.Error409Conflict(fmt.Sprintf("expense row %q: replacement target expense is missing", rowTitle))
+	}
+	targetID := strings.TrimSpace(row.ReplaceExpenseID.String)
+	existing, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+		ID:      targetID,
+		GroupID: group.ID,
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ExpenseDetailDTO{}, huma.Error409Conflict(fmt.Sprintf("expense row %q: target expense was not found in group", rowTitle))
+		}
+		return ExpenseDetailDTO{}, err
+	}
+	if existing.DeletedAt.Valid {
+		return ExpenseDetailDTO{}, huma.Error409Conflict(fmt.Sprintf("expense row %q: cannot replace deleted expense %q", rowTitle, expenseDisplayTitle(existing.Payee, existing.Description)))
+	}
+
+	expDate := row.RowDate
+	amountCents := row.AmountCents
+	paidBy := row.PaidByUserID
+
+	fields := expenseEditFieldsBody{
+		ExpenseDate:  &expDate,
+		AmountCents:  &amountCents,
+		PaidByUserID: &paidBy,
+		// Preserve existing metadata, receipt_uri, and icon unconditionally on import replace.
+	}
+
+	// Preserve existing payee/description when the imported row omits that field.
+	if m := strings.TrimSpace(row.Payee); m != "" {
+		fields.Payee = &m
+	} else if strings.TrimSpace(existing.Payee) == "" {
+		empty := ""
+		fields.Payee = &empty
+	}
+	if d := strings.TrimSpace(row.Description); d != "" {
+		fields.Description = &d
+	} else if strings.TrimSpace(existing.Description) == "" {
+		empty := ""
+		fields.Description = &empty
+	}
+
+	// Preserve a curated existing category when the imported row only has fallback "Other".
+	rowCat := strings.TrimSpace(row.Category)
+	existingCat := strings.TrimSpace(existing.Category)
+	if rowCat != "" && (rowCat != ledger.DefaultFallbackCategory || existingCat == "" || existingCat == ledger.DefaultFallbackCategory) {
+		fields.Category = &rowCat
+	}
+
+	// Merge non-empty imported tags with existing tags so manual tags are never wiped.
+	rowTags := parseStringSliceJSON(row.TagsJson)
+	if len(rowTags) > 0 {
+		merged := append(parseTagsJSON(existing.TagsJson), rowTags...)
+		normMerged := ledger.NormalizeTags(merged)
+		if len(normMerged) > 20 {
+			normMerged = normMerged[:20]
+		}
+		fields.Tags = normMerged
+	}
+
+	if row.SplitMode != "default" {
+		mode := row.SplitMode
+		cfg := parseImportSplitConfig(row.SplitConfigJson)
+		fields.SplitMode = &mode
+		switch mode {
+		case "equal":
+			fields.Participants = cfg.Participants
+		case "exact":
+			fields.ExactCents = cfg.ExactCents
+		case "percent":
+			fields.Percents = cfg.Percents
+		case "shares":
+			fields.Shares = cfg.Shares
+		}
+	} else if existing.SplitMode == string(ledger.SplitItemized) && existing.AmountCents != row.AmountCents {
+		// Itemized items can only be kept when the total is unchanged; otherwise apply group default
+		// (active item refunds remain strictly protected by applyExpenseUpdateTx with 409 Conflict).
+		defMode := group.DefaultSplitMode
+		var defCfg DefaultSplitConfigDTO
+		_ = json.Unmarshal([]byte(group.DefaultSplitConfigJson), &defCfg)
+		fields.SplitMode = &defMode
+		switch defMode {
+		case "equal":
+			fields.Participants = defCfg.Participants
+		case "percent":
+			fields.Percents = defCfg.Percents
+		case "shares":
+			fields.Shares = defCfg.Shares
+		}
+	}
+
+	res, err := s.applyExpenseUpdateTx(ctx, q, caller, group, existing, fields, " (via statement import)")
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			if statusErr.GetStatus() == http.StatusUnprocessableEntity {
+				return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q: %s", rowTitle, statusErr.Error()))
+			}
+			if statusErr.GetStatus() == http.StatusConflict {
+				return ExpenseDetailDTO{}, huma.Error409Conflict(fmt.Sprintf("expense row %q: %s", rowTitle, statusErr.Error()))
+			}
+		}
 		return ExpenseDetailDTO{}, err
 	}
 
-	return s.loadExpenseDetailTx(ctx, q, group.ID, expID, caller.ID)
+	if _, err := q.MarkImportDraftRowCommitted(ctx, sqlc.MarkImportDraftRowCommittedParams{
+		CommittedAt:        sql.NullString{String: now, Valid: true},
+		CommittedExpenseID: sql.NullString{String: res.Updated.ID, Valid: true},
+		CommittedRefundID:  sql.NullString{},
+		ID:                 row.ID,
+		DraftID:            draft.ID,
+	}); err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+
+	return res.Detail, nil
 }
 
 func (s *server) commitImportRefundRowTx(
@@ -1553,6 +1814,15 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 			}
 		}
 
+		replaceID := ""
+		replaceDesc := ""
+		if expByID != nil && rm.ReplaceExpenseID.Valid {
+			replaceID = rm.ReplaceExpenseID.String
+			if ex, ok := expByID[replaceID]; ok {
+				replaceDesc = expenseDisplayTitle(ex.Payee, ex.Description)
+			}
+		}
+
 		parentID := ""
 		parentDesc := ""
 		if expByID != nil && rm.SuggestedParentExpenseID.Valid {
@@ -1602,6 +1872,9 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 			DuplicateOfDescription:   dupDesc,
 			DuplicateReason:          dupReason,
 			DuplicateReasonLabel:     dupLabel,
+			ReplaceExisting:          rm.ReplaceExisting == 1,
+			ReplaceExpenseID:         replaceID,
+			ReplaceExpenseDesc:       replaceDesc,
 			SuggestedParentExpenseID: parentID,
 			SuggestedParentDesc:      parentDesc,
 			Selected:                 rm.Selected == 1,
@@ -1713,20 +1986,46 @@ func writeProblemErrorWithCode(w http.ResponseWriter, status int, code, detail s
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-func formatImportCommitPushBody(actorName string, expenseCount, refundCount int) string {
+func formatImportCommitPushBody(actorName string, expenseCount, replacedCount, refundCount int) string {
+	if replacedCount == 0 {
+		var parts []string
+		if expenseCount == 1 {
+			parts = append(parts, "1 expense")
+		} else if expenseCount > 1 {
+			parts = append(parts, fmt.Sprintf("%d expenses", expenseCount))
+		}
+		if refundCount == 1 {
+			parts = append(parts, "1 refund")
+		} else if refundCount > 1 {
+			parts = append(parts, fmt.Sprintf("%d refunds", refundCount))
+		}
+		if len(parts) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%s imported %s from statement", actorName, strings.Join(parts, " and "))
+	}
+	if expenseCount == 0 && refundCount == 0 {
+		noun := "expense"
+		if replacedCount > 1 {
+			noun = "expenses"
+		}
+		return fmt.Sprintf("%s updated %d %s from statement", actorName, replacedCount, noun)
+	}
 	var parts []string
 	if expenseCount == 1 {
-		parts = append(parts, "1 expense")
+		parts = append(parts, "1 new expense")
 	} else if expenseCount > 1 {
-		parts = append(parts, fmt.Sprintf("%d expenses", expenseCount))
+		parts = append(parts, fmt.Sprintf("%d new expenses", expenseCount))
+	}
+	if replacedCount == 1 {
+		parts = append(parts, "1 updated expense")
+	} else if replacedCount > 1 {
+		parts = append(parts, fmt.Sprintf("%d updated expenses", replacedCount))
 	}
 	if refundCount == 1 {
 		parts = append(parts, "1 refund")
 	} else if refundCount > 1 {
 		parts = append(parts, fmt.Sprintf("%d refunds", refundCount))
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("%s imported %s from statement", actorName, strings.Join(parts, " and "))
+	return fmt.Sprintf("%s imported %s from statement", actorName, strings.Join(parts, ", "))
 }

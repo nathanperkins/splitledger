@@ -1010,6 +1010,7 @@ export interface components {
             draft: components["schemas"]["ImportDraftDTO"];
             /** Format: int64 */
             remaining_uncommitted_count: number;
+            replaced_expenses: components["schemas"]["ExpenseDetailDTO"][] | null;
         };
         ConfirmRecurringInputBody: {
             /**
@@ -1700,6 +1701,9 @@ export interface components {
             is_refund: boolean;
             paid_by_user_id: string;
             payee: string;
+            replace_existing: boolean;
+            replace_expense_description?: string;
+            replace_expense_id?: string;
             row_date: string;
             /** Format: int64 */
             row_index: number;
@@ -1893,6 +1897,10 @@ export interface components {
             paid_by_user_id?: string;
             /** @description Optional payee name (payee or description is required) */
             payee?: string;
+            /** @description When true, committing this expense row updates replace_expense_id in place instead of creating a new expense */
+            replace_existing?: boolean;
+            /** @description Target existing expense ID to replace on commit (empty string clears) */
+            replace_expense_id?: string;
             /** @description ISO transaction date (YYYY-MM-DD) */
             row_date?: string;
             /** @description Whether row is selected for commit */
