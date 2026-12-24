@@ -344,7 +344,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
 def main() -> None:
     if not BINARY.exists():
-        raise SystemExit(f"Missing server binary at {BINARY}; run `make build` first.")
+        raise SystemExit(f"Missing server binary at {BINARY}; run `task build` first.")
 
     shot_env = os.environ.get("SPLITLEDGER_SCREENSHOT_DIR", "").strip()
     shot_dir = pathlib.Path(shot_env) if shot_env else None

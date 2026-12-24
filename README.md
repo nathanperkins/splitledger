@@ -23,3 +23,14 @@ Product behavior is developed spec-first: changes begin as diffs to [`docs/specs
   - [`05_statement_import_drafts.feature`](./specs/05_statement_import_drafts.feature)
   - [`06_venmo_recurring_spending_push.feature`](./specs/06_venmo_recurring_spending_push.feature)
   - [`07_auth_groups_and_security.feature`](./specs/07_auth_groups_and_security.feature)
+
+## Task Runner (`Taskfile.yml`)
+
+This repository uses [go-task](https://taskfile.dev/) via [`Taskfile.yml`](./Taskfile.yml). Run `task --list` to see all available tasks:
+
+- **Setup & Codegen:** `task setup`, `task sqlc`, `task openapi`
+- **Local Dev & Build:** `task dev` (`dev:api` + `dev:web`), `task build`, `task run`, `task clean`
+- **Lint & Tests:** `task lint`, `task test`, `task test:e2e`, `task check`
+- **Database (`SQLite`):** `task db:backup`, `task db:restore`, `task db:check`, `task db:shell`, `task db:reset` (override path with `DB_PATH=...`)
+- **Secrets:** `task secrets:session`, `task secrets:vapid`
+

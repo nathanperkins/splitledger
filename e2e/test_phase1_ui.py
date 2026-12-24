@@ -285,7 +285,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
 def main() -> int:
     if not BINARY.exists():
-        raise FileNotFoundError(f"Binary not found at {BINARY}; run `make build` first.")
+        raise FileNotFoundError(f"Binary not found at {BINARY}; run `task build` first.")
 
     shot_env = os.environ.get("SCREENSHOT_DIR", "").strip()
     shot_dir = pathlib.Path(shot_env) if shot_env else None

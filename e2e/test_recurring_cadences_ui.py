@@ -252,7 +252,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
 
 def main() -> None:
-    assert BINARY.exists(), f"Server binary not found at {BINARY}; run make build first"
+    assert BINARY.exists(), f"Server binary not found at {BINARY}; run task build first"
     shot_env = os.environ.get("SPLITLEDGER_SCREENSHOT_DIR", "").strip()
     shot_dir = pathlib.Path(shot_env) if shot_env else None
     port = find_free_port()

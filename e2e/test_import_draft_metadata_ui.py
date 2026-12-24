@@ -261,7 +261,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
 def main() -> None:
     if not BINARY.exists():
-        raise SystemExit(f"Missing binary at {BINARY}; run `make build` first.")
+        raise SystemExit(f"Missing binary at {BINARY}; run `task build` first.")
     shot_dir_raw = os.environ.get("SPLITLEDGER_SCREENSHOT_DIR", "").strip()
     shot_dir = pathlib.Path(shot_dir_raw) if shot_dir_raw else None
 
