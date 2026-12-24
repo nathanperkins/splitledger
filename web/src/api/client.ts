@@ -21,6 +21,37 @@ type RawListRecurringResponse = components['schemas']['ListRecurringOutputBody']
 type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurringOutputBody'];
 type RawRecurringRuleWrappedResponse = components['schemas']['RecurringRuleWrappedOutputBody'];
 type RawCheckDuplicatesResponse = components['schemas']['CheckDuplicatesResponse'];
+type RawImportDraftDTO = components['schemas']['ImportDraftDTO'];
+type RawImportDraftSummaryDTO = components['schemas']['ImportDraftSummaryDTO'];
+type RawImportDraftRowDTO = components['schemas']['ImportDraftRowDTO'];
+type RawListImportDraftsResponse = components['schemas']['ListImportDraftsOutputBody'];
+type RawCommitImportDraftResponse = components['schemas']['CommitImportDraftResponse'];
+
+export type ImportSplitConfig = components['schemas']['ImportSplitConfig'];
+export type UpdateImportDraftRowInput = components['schemas']['PatchImportDraftRowInputBody'];
+export type ImportDraftSource = RawImportDraftDTO['source'];
+export type ImportParserMode = RawImportDraftDTO['parser_mode'];
+export type ImportRowSplitMode = RawImportDraftRowDTO['split_mode'];
+
+export type ImportDraftRowDTO = Omit<RawImportDraftRowDTO, 'tags' | 'split_config'> & {
+  tags: string[];
+  split_config: ImportSplitConfig;
+};
+export type ImportDraftSummaryDTO = Omit<RawImportDraftSummaryDTO, 'warnings'> & {
+  warnings: string[];
+};
+export type ImportDraftDTO = Omit<RawImportDraftDTO, 'warnings' | 'rows'> & {
+  warnings: string[];
+  rows: ImportDraftRowDTO[];
+};
+export type CommitImportDraftResponse = Omit<
+  RawCommitImportDraftResponse,
+  'draft' | 'committed_expenses' | 'committed_refunds'
+> & {
+  draft: ImportDraftDTO;
+  committed_expenses: ExpenseDetailDTO[];
+  committed_refunds: RefundDTO[];
+};
 
 export type DuplicateMatchDTO = components['schemas']['DuplicateMatchDTO'];
 export type CheckDuplicatesInput = components['schemas']['CheckDuplicatesInputBody'];
@@ -264,15 +295,44 @@ const normPreview = (raw: RawEditPreviewResponse): EditPreviewResponse => ({
   previews: raw.previews ?? [],
 });
 
+const normImportDraftSummary = (raw: RawImportDraftSummaryDTO): ImportDraftSummaryDTO => ({
+  ...raw,
+  warnings: raw.warnings ?? [],
+});
+
+const normImportDraftRow = (raw: RawImportDraftRowDTO): ImportDraftRowDTO => ({
+  ...raw,
+  tags: raw.tags ?? [],
+  split_config: {
+    ...raw.split_config,
+    participants: raw.split_config?.participants ?? undefined,
+  },
+});
+
+const normImportDraft = (raw: RawImportDraftDTO): ImportDraftDTO => ({
+  ...raw,
+  warnings: raw.warnings ?? [],
+  rows: (raw.rows ?? []).map(normImportDraftRow),
+});
+
 export class ApiError extends Error {
   readonly status: number;
   readonly details: string[];
+  readonly code?: string;
+  readonly allowGeminiRetry?: boolean;
 
-  constructor(status: number, message: string, details: string[] = []) {
+  constructor(
+    status: number,
+    message: string,
+    details: string[] = [],
+    meta: { code?: string; allowGeminiRetry?: boolean } = {},
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
+    this.code = meta.code;
+    this.allowGeminiRetry = meta.allowGeminiRetry;
   }
 }
 
@@ -303,49 +363,7 @@ async function request<T>(
   });
 
   if (!res.ok) {
-    let message = `Request failed (HTTP ${res.status})`;
-    const details: string[] = [];
-    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
-    if (contentType.includes('json')) {
-      try {
-        const parsed = (await res.json()) as Partial<ErrorModel> & {
-          error?: string;
-          message?: string;
-        };
-        if (parsed.detail && parsed.detail.trim()) {
-          message = parsed.detail.trim();
-        } else if (parsed.title && parsed.title.trim()) {
-          message = parsed.title.trim();
-        } else if (parsed.error && parsed.error.trim()) {
-          message = parsed.error.trim();
-        } else if (parsed.message && parsed.message.trim()) {
-          message = parsed.message.trim();
-        }
-        if (Array.isArray(parsed.errors)) {
-          for (const e of parsed.errors) {
-            if (e?.message) {
-              const loc = e.location ? `${e.location}: ` : '';
-              details.push(`${loc}${e.message}`);
-            }
-          }
-          if (details.length > 0 && !parsed.detail) {
-            message = details[0];
-          }
-        }
-      } catch {
-        // Keep HTTP fallback message
-      }
-    } else if (contentType.startsWith('text/plain')) {
-      try {
-        const text = (await res.text()).trim();
-        if (text) {
-          message = text.length > 200 ? `${text.slice(0, 200)}…` : text;
-        }
-      } catch {
-        // Keep HTTP fallback message
-      }
-    }
-    throw new ApiError(res.status, message, details);
+    throw await readApiError(res, `Request failed (HTTP ${res.status})`);
   }
 
   if (res.status === 204) {
@@ -829,6 +847,107 @@ export const api = {
     );
     return { group: normGroupDetail(raw.group) };
   },
+
+  parseStatement: async (
+    groupId: string,
+    file: File,
+    allowGeminiPdf: boolean,
+    signal?: AbortSignal,
+  ): Promise<ImportDraftDTO> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('allow_gemini_pdf', allowGeminiPdf ? 'true' : 'false');
+    const res = await fetch(
+      `/api/groups/${encodeURIComponent(groupId)}/imports/parse`,
+      {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+      },
+    );
+    if (!res.ok) {
+      throw await readApiError(res, `Statement import failed (HTTP ${res.status})`);
+    }
+    const raw = (await res.json()) as RawImportDraftDTO;
+    return normImportDraft(raw);
+  },
+
+  listImportDrafts: async (
+    groupId?: string,
+    includeCleared = false,
+    signal?: AbortSignal,
+  ): Promise<{ drafts: ImportDraftSummaryDTO[] }> => {
+    const qs = new URLSearchParams();
+    if (groupId && groupId.trim()) {
+      qs.set('group_id', groupId.trim());
+    }
+    if (includeCleared) {
+      qs.set('include_cleared', 'true');
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await request<RawListImportDraftsResponse>(
+      `/api/import-drafts${suffix}`,
+      { signal },
+    );
+    return { drafts: (res.drafts ?? []).map(normImportDraftSummary) };
+  },
+
+  getImportDraft: async (draftId: string, signal?: AbortSignal): Promise<ImportDraftDTO> =>
+    normImportDraft(
+      await request<RawImportDraftDTO>(
+        `/api/import-drafts/${encodeURIComponent(draftId)}`,
+        { signal },
+      ),
+    ),
+
+  updateImportDraftRow: async (
+    draftId: string,
+    rowId: string,
+    payload: UpdateImportDraftRowInput,
+    signal?: AbortSignal,
+  ): Promise<ImportDraftDTO> =>
+    normImportDraft(
+      await request<RawImportDraftDTO>(
+        `/api/import-drafts/${encodeURIComponent(draftId)}/rows/${encodeURIComponent(rowId)}`,
+        { method: 'PATCH', body: payload, signal },
+      ),
+    ),
+
+  deleteImportDraftRow: async (
+    draftId: string,
+    rowId: string,
+    signal?: AbortSignal,
+  ): Promise<ImportDraftDTO> =>
+    normImportDraft(
+      await request<RawImportDraftDTO>(
+        `/api/import-drafts/${encodeURIComponent(draftId)}/rows/${encodeURIComponent(rowId)}`,
+        { method: 'DELETE', signal },
+      ),
+    ),
+
+  commitImportDraft: async (
+    draftId: string,
+    signal?: AbortSignal,
+  ): Promise<CommitImportDraftResponse> => {
+    const raw = await request<RawCommitImportDraftResponse>(
+      `/api/import-drafts/${encodeURIComponent(draftId)}/commit`,
+      { method: 'POST', signal },
+    );
+    return {
+      ...raw,
+      draft: normImportDraft(raw.draft),
+      committed_expenses: (raw.committed_expenses ?? []).map(normExpenseDetail),
+      committed_refunds: (raw.committed_refunds ?? []).map(normRefund),
+    };
+  },
+
+  deleteImportDraft: (draftId: string, signal?: AbortSignal) =>
+    request<components['schemas']['OkOutputBody']>(
+      `/api/import-drafts/${encodeURIComponent(draftId)}`,
+      { method: 'DELETE', signal },
+    ),
 };
 
 export interface ScanReceiptLineItem {
@@ -858,13 +977,23 @@ export interface ScanReceiptResponse {
 async function readApiError(res: Response, fallback: string): Promise<ApiError> {
   let message = fallback;
   const details: string[] = [];
+  let code: string | undefined;
+  let allowGeminiRetry: boolean | undefined;
   const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
   if (contentType.includes('json')) {
     try {
       const parsed = (await res.json()) as Partial<ErrorModel> & {
         error?: unknown;
         message?: unknown;
+        code?: unknown;
+        allow_gemini_retry?: unknown;
       };
+      if (typeof parsed.code === 'string' && parsed.code.trim()) {
+        code = parsed.code.trim();
+      }
+      if (parsed.allow_gemini_retry === true) {
+        allowGeminiRetry = true;
+      }
       if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
         message = parsed.detail.trim();
       } else if (typeof parsed.title === 'string' && parsed.title.trim()) {
@@ -898,7 +1027,7 @@ async function readApiError(res: Response, fallback: string): Promise<ApiError> 
       // Keep HTTP fallback message
     }
   }
-  return new ApiError(res.status, message, details);
+  return new ApiError(res.status, message, details, { code, allowGeminiRetry });
 }
 
 function parseContentDispositionFilename(

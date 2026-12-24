@@ -5,6 +5,7 @@ import {
   type ActivityLogDTO,
   type GroupDetailDTO,
   type GroupSummaryDTO,
+  type ImportDraftSummaryDTO,
   type LedgerResponse,
   type RecurringRuleDTO,
   type SpendingSummaryDTO,
@@ -21,6 +22,7 @@ import {
   DefaultSplitDialog,
   ProfileSettingsDialog,
 } from './components/GroupDialogs';
+import { ImportView } from './components/ImportView';
 import { InviteAcceptView } from './components/InviteAcceptView';
 import { InvitePartnerDialog } from './components/InvitePartnerDialog';
 import { ItemDetailView } from './components/ItemDetailView';
@@ -35,7 +37,7 @@ type AuthState =
   | { kind: 'signed_out'; devUsers: UserDTO[]; devAuthEnabled: boolean }
   | { kind: 'signed_in'; user: UserDTO; devUsers: UserDTO[]; devAuthEnabled: boolean };
 
-type ActiveTab = 'ledger' | 'spending' | 'activity';
+type ActiveTab = 'ledger' | 'spending' | 'activity' | 'import';
 
 const INVITE_PATH_RE = /^\/invite\/([^/]+)\/?$/;
 const PENDING_INVITE_KEY = 'splitledger.pending_invite';
@@ -167,6 +169,14 @@ export function App() {
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState('');
 
+  const [importDraftsState, setImportDraftsState] = useState<{
+    groupId: string;
+    userId: string;
+    drafts: ImportDraftSummaryDTO[];
+  } | null>(null);
+  const [importDraftsLoading, setImportDraftsLoading] = useState(false);
+  const [importDraftsError, setImportDraftsError] = useState('');
+
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [scanReceiptOpen, setScanReceiptOpen] = useState(false);
   const [settleUpOpen, setSettleUpOpen] = useState(false);
@@ -186,6 +196,7 @@ export function App() {
   const ledgerTabRef = useRef<HTMLButtonElement>(null);
   const spendingTabRef = useRef<HTMLButtonElement>(null);
   const activityTabRef = useRef<HTMLButtonElement>(null);
+  const importTabRef = useRef<HTMLButtonElement>(null);
 
   const bumpRefresh = useCallback(() => {
     setRefreshTick((t) => t + 1);
@@ -201,6 +212,11 @@ export function App() {
       preserveRecurringErrorRef.current = false;
       setRecurringError('');
     }
+    if (nextTab !== 'import') {
+      setImportDraftsError('');
+    } else {
+      setImportRefreshTick((t) => t + 1);
+    }
   }, []);
 
   const resetGroupViewState = useCallback(() => {
@@ -209,6 +225,9 @@ export function App() {
     setSpending(null);
     setRecurringRulesState(null);
     setActivities([]);
+    setImportDraftsState(null);
+    setImportDraftsLoading(false);
+    setImportDraftsError('');
     setSelectedExpenseId(null);
     setStopConfirmTarget(null);
     setScanReceiptOpen(false);
@@ -290,6 +309,9 @@ export function App() {
       setGroupDetail(null);
       setLedger(null);
       setActivities([]);
+      setImportDraftsState(null);
+      setImportDraftsLoading(false);
+      setImportDraftsError('');
       setGroupsReadyForUser(null);
       return;
     }
@@ -519,6 +541,55 @@ export function App() {
       });
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, tab, refreshTick]);
+
+  // Load caller's private active import drafts for the active group (powers tab count badge + ImportView).
+  const [importRefreshTick, setImportRefreshTick] = useState(0);
+  const bumpImportDrafts = useCallback(() => {
+    setImportRefreshTick((t) => t + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || !currentUserId) {
+      return;
+    }
+    const targetGroupId = activeGroupId;
+    const targetUserId = currentUserId;
+    const startSeq = switchSeqRef.current;
+    const controller = new AbortController();
+    setImportDraftsLoading(true);
+    setImportDraftsError('');
+    api
+      .listImportDrafts(targetGroupId, false, controller.signal)
+      .then((res) => {
+        if (
+          controller.signal.aborted ||
+          activeGroupIdRef.current !== targetGroupId ||
+          switchSeqRef.current !== startSeq
+        ) {
+          return;
+        }
+        setImportDraftsState({
+          groupId: targetGroupId,
+          userId: targetUserId,
+          drafts: res.drafts,
+        });
+        setImportDraftsLoading(false);
+      })
+      .catch((err) => {
+        if (
+          controller.signal.aborted ||
+          activeGroupIdRef.current !== targetGroupId ||
+          switchSeqRef.current !== startSeq
+        ) {
+          return;
+        }
+        setImportDraftsError(
+          err instanceof Error ? err.message : 'Failed to load import drafts.',
+        );
+        setImportDraftsLoading(false);
+      });
+    return () => controller.abort();
+  }, [activeGroupAuthorized, activeGroupId, currentUserId, refreshTick, importRefreshTick]);
 
   const handleSelectGroup = (groupId: string) => {
     if (groupId === activeGroupId) {
@@ -793,11 +864,12 @@ export function App() {
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const order: ActiveTab[] = ['ledger', 'spending', 'activity'];
+    const order: ActiveTab[] = ['ledger', 'spending', 'activity', 'import'];
     const refs: Record<ActiveTab, RefObject<HTMLButtonElement | null>> = {
       ledger: ledgerTabRef,
       spending: spendingTabRef,
       activity: activityTabRef,
+      import: importTabRef,
     };
     const idx = order.indexOf(tab);
     let nextIdx = -1;
@@ -839,6 +911,12 @@ export function App() {
   const syncedRecurringRules =
     recurringRulesState && recurringRulesState.groupId === activeGroupId
       ? recurringRulesState.rules
+      : [];
+  const syncedImportDrafts =
+    importDraftsState &&
+    importDraftsState.groupId === activeGroupId &&
+    importDraftsState.userId === currentUserId
+      ? importDraftsState.drafts
       : [];
 
   if (auth.kind === 'loading') {
@@ -1123,6 +1201,31 @@ export function App() {
               >
                 Activity
               </button>
+              <button
+                ref={importTabRef}
+                id="tab-import"
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={tab === 'import'}
+                aria-controls="panel-import"
+                tabIndex={tab === 'import' ? 0 : -1}
+                onClick={() => switchTab('import')}
+              >
+                Import
+                {syncedImportDrafts.length > 0 && (
+                  <>
+                    <span className="tab-count tabular" aria-hidden="true">
+                      {syncedImportDrafts.length}
+                    </span>
+                    <span className="visually-hidden">
+                      {' '}
+                      ({syncedImportDrafts.length} private{' '}
+                      {syncedImportDrafts.length === 1 ? 'draft' : 'drafts'})
+                    </span>
+                  </>
+                )}
+              </button>
             </div>
 
             {tab === 'ledger' ? (
@@ -1183,7 +1286,7 @@ export function App() {
                   busyRecurringIds={busyRecurringIds}
                 />
               </div>
-            ) : (
+            ) : tab === 'activity' ? (
               <div id="panel-activity" role="tabpanel" aria-labelledby="tab-activity">
                 <ActivityView
                   key={`${activeGroupId ?? ''}:${user.id}`}
@@ -1193,6 +1296,28 @@ export function App() {
                   onRestore={handleRestoreActivity}
                   onOpenExpense={(id) => setSelectedExpenseId(id)}
                 />
+              </div>
+            ) : (
+              <div id="panel-import" role="tabpanel" aria-labelledby="tab-import">
+                {syncedGroup ? (
+                  <ImportView
+                    key={`${syncedGroup.id}:${user.id}`}
+                    group={syncedGroup}
+                    currentUserId={user.id}
+                    drafts={syncedImportDrafts}
+                    draftsLoading={importDraftsLoading}
+                    draftsError={importDraftsError}
+                    onDraftsChanged={bumpImportDrafts}
+                    onCommitted={bumpRefresh}
+                    onViewLedger={() => switchTab('ledger')}
+                  />
+                ) : (
+                  <div className="card">
+                    <p className="muted" style={{ margin: 0 }}>
+                      Loading group details…
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </>
