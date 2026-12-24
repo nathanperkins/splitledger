@@ -16,6 +16,11 @@ import {
   useDuplicateCheck,
   type ReplacePreviewValues,
 } from './DuplicateWarningBanner';
+import {
+  compileMetadataDraft,
+  MetadataPairsEditor,
+  type MetadataPairRow,
+} from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
@@ -25,12 +30,15 @@ import {
   type SplitDraftState,
   type SplitMode,
 } from './SplitEditor';
+import { parseTagsText, TagsAutocompleteInput } from './TagsAutocompleteInput';
 
 interface AddExpenseDialogProps {
   open: boolean;
   onClose: () => void;
   group: GroupDetailDTO;
   currentUserId: string;
+  suggestedTags?: string[];
+  suggestedMetadataKeys?: string[];
   onCreated: () => void;
 }
 
@@ -48,6 +56,8 @@ export function AddExpenseDialog({
   onClose,
   group,
   currentUserId,
+  suggestedTags = [],
+  suggestedMetadataKeys = [],
   onCreated,
 }: AddExpenseDialogProps) {
   const [submitting, setSubmitting] = useState(false);
@@ -78,6 +88,8 @@ export function AddExpenseDialog({
         key={group.id}
         group={group}
         currentUserId={currentUserId}
+        suggestedTags={suggestedTags}
+        suggestedMetadataKeys={suggestedMetadataKeys}
         onSubmittingChange={setSubmitting}
         onCancel={() => {
           if (!submitting) {
@@ -93,12 +105,16 @@ export function AddExpenseDialog({
 function AddExpenseForm({
   group,
   currentUserId,
+  suggestedTags,
+  suggestedMetadataKeys,
   onSubmittingChange,
   onCancel,
   onCreated,
 }: {
   group: GroupDetailDTO;
   currentUserId: string;
+  suggestedTags: string[];
+  suggestedMetadataKeys: string[];
   onSubmittingChange: (submitting: boolean) => void;
   onCancel: () => void;
   onCreated: () => void;
@@ -119,7 +135,7 @@ function AddExpenseForm({
     buildDefaultSplitDraft(group),
   );
   const [comment, setComment] = useState('');
-  const [metaNote, setMetaNote] = useState('');
+  const [metadataPairs, setMetadataPairs] = useState<MetadataPairRow[]>([]);
   const [repeatMonthly, setRepeatMonthly] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -236,13 +252,15 @@ function AddExpenseForm({
       return;
     }
 
-    const tags = tagsText
-      .split(',')
-      .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
-      .filter(Boolean);
+    const tags = parseTagsText(tagsText);
 
-    const metadata: Record<string, string> | undefined = metaNote.trim()
-      ? { note: metaNote.trim() }
+    const compiledMeta = compileMetadataDraft(metadataPairs);
+    if (compiledMeta.error) {
+      setError(compiledMeta.error);
+      return;
+    }
+    const metadata: Record<string, string> | undefined = compiledMeta.hasEntries
+      ? compiledMeta.metadata
       : undefined;
 
     const targetGroupId = group.id;
@@ -366,12 +384,15 @@ function AddExpenseForm({
       compiledPayload = compiled.payload;
     }
 
+    const compiledMeta = compileMetadataDraft(metadataPairs);
+    if (compiledMeta.error) {
+      setError(compiledMeta.error);
+      return;
+    }
+
     const finalAmountCents =
       compiledPayload?.amount_cents ?? (itemized ? (itemizedTotal ?? 0) : rawAmountCents!);
-    const tags = tagsText
-      .split(',')
-      .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
-      .filter(Boolean);
+    const tags = parseTagsText(tagsText);
     const targetGroupId = group.id;
 
     replaceAbortRef.current?.abort();
@@ -415,8 +436,8 @@ function AddExpenseForm({
       if (tagsTouched) {
         patchBody.tags = tags;
       }
-      if (metaNote.trim()) {
-        patchBody.metadata = { ...(existing.metadata ?? {}), note: metaNote.trim() };
+      if (compiledMeta.hasEntries && compiledMeta.metadata) {
+        patchBody.metadata = { ...(existing.metadata ?? {}), ...compiledMeta.metadata };
       }
 
       let splitLabel = existing.split_mode;
@@ -456,7 +477,7 @@ function AddExpenseForm({
         paidByName,
         categoryLabel: category || `${existing.category || 'Other'} (preserved)`,
         splitLabel,
-        preservesMetadata: !metaNote.trim(),
+        preservesMetadata: !compiledMeta.hasEntries,
       };
 
       let preview: EditPreviewResponse | null = null;
@@ -754,17 +775,15 @@ function AddExpenseForm({
       </div>
 
       <div className="field">
-        <label htmlFor="add-exp-tags">Tags (optional, comma-separated)</label>
-        <input
+        <TagsAutocompleteInput
           id="add-exp-tags"
-          type="text"
-          className="input"
-          placeholder="groceries, weekly, vet"
-          aria-invalid="false"
+          label="Tags (optional, comma-separated)"
           value={tagsText}
-          onChange={(e) => {
+          availableTags={suggestedTags}
+          disabled={submitting}
+          onChange={(next) => {
             setTagsTouched(true);
-            setTagsText(e.target.value);
+            setTagsText(next);
           }}
         />
       </div>
@@ -792,33 +811,26 @@ function AddExpenseForm({
         />
       )}
 
-      <div className="form-row-2">
-        <div className="field">
-          <label htmlFor="add-exp-comment">Initial comment (optional)</label>
-          <input
-            id="add-exp-comment"
-            type="text"
-            className="input"
-            placeholder="Note for the group…"
-            aria-invalid="false"
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-          />
-        </div>
-
-        <div className="field">
-          <label htmlFor="add-exp-meta">Metadata note (optional)</label>
-          <input
-            id="add-exp-meta"
-            type="text"
-            className="input"
-            placeholder="Store or order ref"
-            aria-invalid="false"
-            value={metaNote}
-            onChange={(e) => setMetaNote(e.target.value)}
-          />
-        </div>
+      <div className="field">
+        <label htmlFor="add-exp-comment">Initial comment (optional)</label>
+        <input
+          id="add-exp-comment"
+          type="text"
+          className="input"
+          placeholder="Note for the group…"
+          aria-invalid="false"
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+        />
       </div>
+
+      <MetadataPairsEditor
+        pairs={metadataPairs}
+        onChange={setMetadataPairs}
+        existingKeys={suggestedMetadataKeys}
+        idPrefix="add-exp-meta"
+        disabled={submitting}
+      />
 
       <div className="field">
         <label className="checkbox-pill" htmlFor="add-exp-repeat-monthly">

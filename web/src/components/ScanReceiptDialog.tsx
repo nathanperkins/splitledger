@@ -23,13 +23,21 @@ import {
   useDuplicateCheck,
   type ReplacePreviewValues,
 } from './DuplicateWarningBanner';
+import {
+  compileMetadataDraft,
+  MetadataPairsEditor,
+  type MetadataPairRow,
+} from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
+import { parseTagsText, TagsAutocompleteInput } from './TagsAutocompleteInput';
 
 interface ScanReceiptDialogProps {
   open: boolean;
   onClose: () => void;
   group: GroupDetailDTO;
   currentUserId: string;
+  suggestedTags?: string[];
+  suggestedMetadataKeys?: string[];
   onCreated: () => void;
 }
 
@@ -46,6 +54,8 @@ export function ScanReceiptDialog({
   onClose,
   group,
   currentUserId,
+  suggestedTags = [],
+  suggestedMetadataKeys = [],
   onCreated,
 }: ScanReceiptDialogProps) {
   const [isDirty, setIsDirty] = useState(false);
@@ -82,6 +92,8 @@ export function ScanReceiptDialog({
         key={group.id}
         group={group}
         currentUserId={currentUserId}
+        suggestedTags={suggestedTags}
+        suggestedMetadataKeys={suggestedMetadataKeys}
         confirmDiscard={confirmDiscard}
         onKeepEditing={() => setConfirmDiscard(false)}
         onRequestClose={() => {
@@ -110,6 +122,8 @@ export function ScanReceiptDialog({
 function ScanReceiptFlow({
   group,
   currentUserId,
+  suggestedTags,
+  suggestedMetadataKeys,
   confirmDiscard,
   onKeepEditing,
   onRequestClose,
@@ -120,6 +134,8 @@ function ScanReceiptFlow({
 }: {
   group: GroupDetailDTO;
   currentUserId: string;
+  suggestedTags: string[];
+  suggestedMetadataKeys: string[];
   confirmDiscard: boolean;
   onKeepEditing: () => void;
   onRequestClose: () => void;
@@ -145,6 +161,7 @@ function ScanReceiptFlow({
   const [icon, setIcon] = useState('');
   const [category, setCategory] = useState('');
   const [tagsText, setTagsText] = useState('');
+  const [metadataPairs, setMetadataPairs] = useState<MetadataPairRow[]>([]);
   const [paidBy, setPaidBy] = useState(currentUserId);
   const [taxDollars, setTaxDollars] = useState('0.00');
   const [tipDollars, setTipDollars] = useState('0.00');
@@ -482,10 +499,12 @@ function ScanReceiptFlow({
       return;
     }
 
-    const tags = tagsText
-      .split(',')
-      .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
-      .filter(Boolean);
+    const tags = parseTagsText(tagsText);
+    const compiledMeta = compileMetadataDraft(metadataPairs);
+    if (compiledMeta.error) {
+      setSubmitError(compiledMeta.error);
+      return;
+    }
 
     const targetGroupId = group.id;
     const seq = ++switchSeqRef.current;
@@ -510,6 +529,7 @@ function ScanReceiptFlow({
         icon: icon.trim() || undefined,
         category: category || undefined,
         tags,
+        metadata: compiledMeta.hasEntries ? compiledMeta.metadata : undefined,
         paid_by_user_id: paidBy,
         split_mode: 'itemized',
         amount_cents: allocation.grandTotalCents,
@@ -571,10 +591,12 @@ function ScanReceiptFlow({
       return;
     }
 
-    const tags = tagsText
-      .split(',')
-      .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
-      .filter(Boolean);
+    const tags = parseTagsText(tagsText);
+    const compiledMeta = compileMetadataDraft(metadataPairs);
+    if (compiledMeta.error) {
+      setSubmitError(compiledMeta.error);
+      return;
+    }
     const targetGroupId = group.id;
     const seq = ++switchSeqRef.current;
 
@@ -625,6 +647,9 @@ function ScanReceiptFlow({
       if (tags.length > 0) {
         patchBody.tags = tags;
       }
+      if (compiledMeta.hasEntries && compiledMeta.metadata) {
+        patchBody.metadata = { ...(existing.metadata ?? {}), ...compiledMeta.metadata };
+      }
       // Attach newly scanned receipt photo automatically only when the existing expense has none;
       // if an existing photo is present, preserve it unless the user explicitly checks the toggle.
       if (!existing.receipt_uri) {
@@ -641,7 +666,7 @@ function ScanReceiptFlow({
         paidByName,
         categoryLabel: category || `${existing.category || 'Other'} (preserved)`,
         splitLabel: 'itemized',
-        preservesMetadata: true,
+        preservesMetadata: !compiledMeta.hasEntries,
       };
 
       let preview: EditPreviewResponse | null = null;
@@ -1068,18 +1093,25 @@ function ScanReceiptFlow({
           </div>
 
           <div className="field">
-            <label htmlFor={`${idPrefix}-tags`}>Suggested Tags</label>
-            <input
+            <TagsAutocompleteInput
               id={`${idPrefix}-tags`}
               name="tags"
-              type="text"
-              className="input"
+              label="Suggested Tags"
+              value={tagsText}
+              availableTags={suggestedTags}
               placeholder="groceries, dining"
               disabled={saving || scanning}
-              value={tagsText}
-              onChange={(e) => setTagsText(e.target.value)}
+              onChange={setTagsText}
             />
           </div>
+
+          <MetadataPairsEditor
+            pairs={metadataPairs}
+            onChange={setMetadataPairs}
+            existingKeys={suggestedMetadataKeys}
+            idPrefix={`${idPrefix}-meta`}
+            disabled={saving || scanning}
+          />
 
           <div className="receipt-items-header">
             <h2 className="history-heading" style={{ margin: 0 }}>

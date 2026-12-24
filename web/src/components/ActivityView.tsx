@@ -168,6 +168,7 @@ function formatHumanLabel(key: string): string {
     category: 'Category',
     categories: 'Categories',
     tags: 'Tags',
+    metadata: 'Metadata',
     mode: 'Mode',
     status: 'Status',
     note: 'Note',
@@ -353,6 +354,16 @@ function formatFieldValue(
     }
     if (key === 'shares') {
       return formatWeightEntries(value, memberNames, 'shares');
+    }
+    if (key === 'metadata') {
+      const entries = Object.entries(value);
+      if (entries.length === 0) {
+        return 'None';
+      }
+      return entries
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}: ${String(v ?? '')}`)
+        .join(' · ');
     }
     return formatNestedRecord(value, memberNames, totalMemberCount);
   }

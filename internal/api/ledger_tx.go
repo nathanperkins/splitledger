@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -200,18 +201,19 @@ type EditPreviewResponse struct {
 }
 
 type expenseAuditState struct {
-	Payee         string           `json:"payee,omitempty"`
-	Description   string           `json:"description"`
-	ExpenseDate   string           `json:"expense_date"`
-	AmountCents   int64            `json:"amount_cents"`
-	PaidByUserID  string           `json:"paid_by_user_id"`
-	SplitMode     string           `json:"split_mode"`
-	Splits        map[string]int64 `json:"splits"`
-	Category      string           `json:"category,omitempty"`
-	Tags          []string         `json:"tags,omitempty"`
-	Deleted       bool             `json:"deleted,omitempty"`
-	AdjDeltaCents int64            `json:"adjustment_delta_cents,omitempty"`
-	AdjDetail     string           `json:"adjustment_detail,omitempty"`
+	Payee         string            `json:"payee,omitempty"`
+	Description   string            `json:"description"`
+	ExpenseDate   string            `json:"expense_date"`
+	AmountCents   int64             `json:"amount_cents"`
+	PaidByUserID  string            `json:"paid_by_user_id"`
+	SplitMode     string            `json:"split_mode"`
+	Splits        map[string]int64  `json:"splits"`
+	Category      string            `json:"category,omitempty"`
+	Tags          []string          `json:"tags,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
+	Deleted       bool              `json:"deleted,omitempty"`
+	AdjDeltaCents int64             `json:"adjustment_delta_cents,omitempty"`
+	AdjDetail     string            `json:"adjustment_detail,omitempty"`
 }
 
 type groupMembersData struct {
@@ -355,18 +357,30 @@ func validateMetadata(meta map[string]string) (map[string]string, error) {
 	if len(meta) > maxMetadataEntries {
 		return nil, fmt.Errorf("at most %d metadata entries are allowed per expense", maxMetadataEntries)
 	}
+	out := make(map[string]string, len(meta))
 	for k, v := range meta {
-		if strings.TrimSpace(k) == "" {
+		if containsControlChar(k) {
+			return nil, errors.New("metadata keys must not contain control characters")
+		}
+		if containsControlChar(v) {
+			return nil, fmt.Errorf("metadata value for key %q must not contain control characters", strings.TrimSpace(k))
+		}
+		trimmedKey := strings.TrimSpace(k)
+		if trimmedKey == "" {
 			return nil, errors.New("metadata keys must not be empty")
 		}
-		if len(k) > maxMetadataKeyLength {
-			return nil, fmt.Errorf("metadata key %q exceeds maximum length of %d bytes", k, maxMetadataKeyLength)
+		if len(trimmedKey) > maxMetadataKeyLength {
+			return nil, fmt.Errorf("metadata key %q exceeds maximum length of %d bytes", trimmedKey, maxMetadataKeyLength)
 		}
 		if len(v) > maxMetadataValueLength {
-			return nil, fmt.Errorf("metadata value for key %q exceeds maximum length of %d bytes", k, maxMetadataValueLength)
+			return nil, fmt.Errorf("metadata value for key %q exceeds maximum length of %d bytes", trimmedKey, maxMetadataValueLength)
 		}
+		if _, exists := out[trimmedKey]; exists {
+			return nil, fmt.Errorf("duplicate metadata key %q", trimmedKey)
+		}
+		out[trimmedKey] = v
 	}
-	return meta, nil
+	return out, nil
 }
 
 func loadGroupMembersData(ctx context.Context, q *sqlc.Queries, groupID string) (groupMembersData, error) {
@@ -1664,6 +1678,8 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 						detail = after.AdjDetail
 					} else if before.AmountCents != after.AmountCents {
 						detail = fmt.Sprintf("Edited from %s to %s", ledger.FormatCents(before.AmountCents), ledger.FormatCents(after.AmountCents))
+					} else if !maps.Equal(before.Metadata, after.Metadata) {
+						detail = "Updated metadata"
 					}
 				}
 			}

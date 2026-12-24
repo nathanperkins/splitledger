@@ -18,6 +18,12 @@ import { formatEventDate, formatShortDate } from '../lib/dates';
 import { formatExpenseTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
 import { EmojiReactions } from './EmojiReactions';
+import {
+  compileMetadataDraft,
+  createMetadataPairsFromRecord,
+  MetadataPairsEditor,
+  type MetadataPairRow,
+} from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
@@ -27,12 +33,15 @@ import {
   type SplitDraftState,
   type SplitMode,
 } from './SplitEditor';
+import { parseTagsText, TagsAutocompleteInput } from './TagsAutocompleteInput';
 
 interface ItemDetailViewProps {
   groupId: string;
   expenseId: string;
   members: GroupMemberDTO[];
   groupCategories: string[];
+  suggestedTags?: string[];
+  suggestedMetadataKeys?: string[];
   currentUserId: string;
   currentUserName: string;
   backLabel?: string;
@@ -47,6 +56,7 @@ function buildEditPayload(
   paidBy: string,
   category: string,
   tagsText: string,
+  metadataPairs: MetadataPairRow[],
   draft: SplitDraftState,
   members: GroupMemberDTO[],
   amountDollars: string,
@@ -56,6 +66,10 @@ function buildEditPayload(
   if (!trimmedPayee && !trimmedDesc) {
     return { error: 'Enter a payee, a description, or both.' };
   }
+  const compiledMeta = compileMetadataDraft(metadataPairs);
+  if (compiledMeta.error) {
+    return { error: compiledMeta.error };
+  }
   const amountCents =
     draft.mode === 'itemized' ? null : parseDollarsToCents(amountDollars);
   const compiled = compileSplitDraft(draft, members, amountCents);
@@ -63,10 +77,7 @@ function buildEditPayload(
     return { error: compiled.error ?? 'Invalid split configuration.' };
   }
 
-  const tags = tagsText
-    .split(',')
-    .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
-    .filter(Boolean);
+  const tags = parseTagsText(tagsText);
 
   return {
     body: {
@@ -76,6 +87,7 @@ function buildEditPayload(
       paid_by_user_id: paidBy,
       category: category || undefined,
       tags,
+      metadata: compiledMeta.metadata ?? {},
       split_mode: compiled.payload.split_mode,
       amount_cents: compiled.payload.amount_cents,
       participants: compiled.payload.participants,
@@ -112,6 +124,8 @@ export function ItemDetailView({
   expenseId,
   members,
   groupCategories,
+  suggestedTags = [],
+  suggestedMetadataKeys = [],
   currentUserId,
   currentUserName,
   backLabel = 'Back to Ledger',
@@ -134,6 +148,7 @@ export function ItemDetailView({
   const [editPaidBy, setEditPaidBy] = useState('');
   const [editCategory, setEditCategory] = useState('');
   const [editTags, setEditTags] = useState('');
+  const [editMetadataPairs, setEditMetadataPairs] = useState<MetadataPairRow[]>([]);
   const [editSplit, setEditSplit] = useState<SplitDraftState>(() =>
     createInitialSplitDraft(members),
   );
@@ -222,6 +237,7 @@ export function ItemDetailView({
     setEditPaidBy(detail.paid_by_user_id);
     setEditCategory(detail.category || 'Other');
     setEditTags(detail.tags.join(', '));
+    setEditMetadataPairs(createMetadataPairsFromRecord(detail.metadata));
     setEditSplit(
       createInitialSplitDraft(members, mode, {
         participants,
@@ -252,6 +268,7 @@ export function ItemDetailView({
       editPaidBy,
       editCategory,
       editTags,
+      editMetadataPairs,
       editSplit,
       members,
       editDollars,
@@ -302,6 +319,7 @@ export function ItemDetailView({
     editPaidBy,
     editCategory,
     editTags,
+    editMetadataPairs,
     editSplit,
     members,
   ]);
@@ -317,6 +335,7 @@ export function ItemDetailView({
       editPaidBy,
       editCategory,
       editTags,
+      editMetadataPairs,
       editSplit,
       members,
       editDollars,
@@ -626,13 +645,17 @@ export function ItemDetailView({
                 : ' · Open (unsettled)'}
             </p>
             {metadataEntries.length > 0 && (
-              <div className="metadata-row" style={{ marginTop: '0.45rem' }}>
-                {metadataEntries.map(([k, v]) => (
-                  <span key={k} className="badge">
-                    {k}: {v}
-                  </span>
-                ))}
-              </div>
+              <dl className="metadata-list" aria-label="Expense metadata">
+                {metadataEntries
+                  .slice()
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([k, v]) => (
+                    <div key={k} className="metadata-pill">
+                      <dt className="metadata-pill-key mono">{k}</dt>
+                      <dd className="metadata-pill-val">{v}</dd>
+                    </div>
+                  ))}
+              </dl>
             )}
           </div>
 
@@ -863,18 +886,25 @@ export function ItemDetailView({
               </div>
 
               <div className="field">
-                <label htmlFor="edit-tags">Tags (comma-separated)</label>
-                <input
+                <TagsAutocompleteInput
                   id="edit-tags"
-                  type="text"
-                  className="input"
-                  placeholder="groceries, dining"
-                  aria-invalid="false"
+                  label="Tags (comma-separated)"
                   value={editTags}
-                  onChange={(e) => setEditTags(e.target.value)}
+                  availableTags={suggestedTags}
+                  placeholder="groceries, dining"
+                  disabled={saving}
+                  onChange={setEditTags}
                 />
               </div>
             </div>
+
+            <MetadataPairsEditor
+              pairs={editMetadataPairs}
+              onChange={setEditMetadataPairs}
+              existingKeys={suggestedMetadataKeys}
+              idPrefix="edit-meta"
+              disabled={saving}
+            />
 
             <SplitEditor
               members={members}

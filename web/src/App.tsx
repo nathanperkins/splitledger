@@ -173,6 +173,11 @@ export function App() {
   const [knownCategories, setKnownCategories] = useState<string[]>([]);
   const [activeTag, setActiveTag] = useState('all');
   const [knownTags, setKnownTags] = useState<string[]>([]);
+  const [groupSuggestions, setGroupSuggestions] = useState<{
+    groupId: string;
+    tags: string[];
+    metadataKeys: string[];
+  } | null>(null);
   const [showSettled, setShowSettled] = useState(false);
   const [settledLoading, setSettledLoading] = useState(false);
   const [confirmingRefundIds, setConfirmingRefundIds] = useState<Set<string>>(
@@ -582,6 +587,7 @@ export function App() {
     setKnownCategories([]);
     setActiveTag('all');
     setKnownTags([]);
+    setGroupSuggestions(null);
     setShowSettled(false);
     confirmingRefundIdsRef.current.clear();
     setConfirmingRefundIds(new Set());
@@ -1012,6 +1018,30 @@ export function App() {
             err instanceof Error ? err.message : 'Failed to load group details.',
           );
         }
+      });
+    return () => controller.abort();
+  }, [activeGroupAuthorized, activeGroupId, refreshTick]);
+
+  // Load group tag and metadata-key autocomplete suggestions (refreshed on mutations).
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId) {
+      return;
+    }
+    const controller = new AbortController();
+    const targetGroupId = activeGroupId;
+    api
+      .getGroupSuggestions(targetGroupId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && activeGroupIdRef.current === targetGroupId) {
+          setGroupSuggestions({
+            groupId: targetGroupId,
+            tags: res.tags,
+            metadataKeys: res.metadata_keys,
+          });
+        }
+      })
+      .catch(() => {
+        // Non-critical autocomplete hint
       });
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, refreshTick]);
@@ -1874,6 +1904,14 @@ export function App() {
             expenseId={selectedExpenseId}
             members={syncedGroup.members}
             groupCategories={syncedGroup.categories}
+            suggestedTags={
+              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
+            }
+            suggestedMetadataKeys={
+              groupSuggestions?.groupId === syncedGroup.id
+                ? groupSuggestions.metadataKeys
+                : []
+            }
             currentUserId={user.id}
             currentUserName={user.name}
             backLabel={expenseBackLabel}
@@ -2091,6 +2129,11 @@ export function App() {
                     drafts={syncedImportDrafts}
                     draftsLoading={importDraftsLoading}
                     draftsError={importDraftsError}
+                    suggestedTags={
+                      groupSuggestions?.groupId === syncedGroup.id
+                        ? groupSuggestions.tags
+                        : knownTags
+                    }
                     onDraftsChanged={bumpImportDrafts}
                     onCommitted={bumpRefresh}
                     onViewLedger={() => switchTab('ledger')}
@@ -2148,6 +2191,14 @@ export function App() {
             onClose={() => setAddExpenseOpen(false)}
             group={syncedGroup}
             currentUserId={user.id}
+            suggestedTags={
+              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
+            }
+            suggestedMetadataKeys={
+              groupSuggestions?.groupId === syncedGroup.id
+                ? groupSuggestions.metadataKeys
+                : []
+            }
             onCreated={() => {
               setAddExpenseOpen(false);
               bumpRefresh();
@@ -2159,6 +2210,14 @@ export function App() {
             onClose={() => setScanReceiptOpen(false)}
             group={syncedGroup}
             currentUserId={user.id}
+            suggestedTags={
+              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
+            }
+            suggestedMetadataKeys={
+              groupSuggestions?.groupId === syncedGroup.id
+                ? groupSuggestions.metadataKeys
+                : []
+            }
             onCreated={() => {
               setScanReceiptOpen(false);
               bumpRefresh();
