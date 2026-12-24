@@ -37,7 +37,7 @@ export function InvitePartnerDialog({
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="Invite Partner"
+      title="Invite"
       subtitle={`Generate a single-use link to invite someone to ${group.name}.`}
     >
       <InvitePartnerContent group={group} onClose={onClose} />

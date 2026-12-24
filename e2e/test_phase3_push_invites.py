@@ -102,7 +102,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         assert sw_registered, "Expected /sw.js service worker to register and activate at '/' scope"
 
         alex_page.get_by_role("button", name="Alex", exact=False).first.click()
-        expect(alex_page.get_by_role("button", name="Invite Partner")).to_be_visible()
+        expect(alex_page.get_by_role("button", name="+ Add Expense")).to_be_visible()
+        expect(alex_page.get_by_role("button", name="Invite Partner")).to_have_count(0)
         assert_no_horizontal_overflow(alex_page, "desktop-alex-ledger")
 
         # Open Profile dialog & verify Notifications section + iOS Home Screen hint.
@@ -119,12 +120,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         profile_dialog.get_by_role("button", name="Close").click()
         expect(profile_dialog).to_be_hidden()
 
-        # Ensure Household group is selected, open Invite Partner dialog, verify Copy & Rotate.
+        # Ensure Household group is selected, open Invite dialog from Settings tab, verify Copy & Rotate.
         alex_page.get_by_role("group", name="Groups").get_by_role("button", name="Household", exact=False).click()
         expect(alex_page.locator("#your-balance-heading")).to_contain_text("Household")
-        alex_page.get_by_role("button", name="Invite Partner").click()
+        alex_page.get_by_role("tab", name="Settings").click()
+        expect(alex_page.locator("#panel-settings")).to_be_visible()
+        alex_page.get_by_role("button", name="Invite", exact=True).click()
         invite_dialog = alex_page.locator("dialog[open]")
         expect(invite_dialog).to_be_visible()
+        expect(invite_dialog.get_by_role("heading", name="Invite", exact=True)).to_be_visible()
         alex_page.wait_for_function(
             """() => {
                 const el = document.querySelector('dialog[open] input[readonly]');
@@ -189,7 +193,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         )
         alex_ctx.close()
 
-        # --- 2. Mobile context (390x844): verify Profile, Invite Partner dialogs, and Invite Accept layout ---
+        # --- 2. Mobile context (390x844): verify Profile, Invite dialog, and Invite Accept layout ---
         mobile_ctx = browser.new_context(viewport={"width": 390, "height": 844})
         mobile_page = mobile_ctx.new_page()
         attach_error_listeners(mobile_page, console_errors, page_errors)
@@ -199,7 +203,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(mobile_page.locator("dialog[open]").get_by_role("heading", name="Notifications")).to_be_visible()
         assert_no_horizontal_overflow(mobile_page, "mobile-profile-notifications")
         mobile_page.locator("dialog[open]").get_by_role("button", name="Close").click()
-        mobile_page.get_by_role("button", name="Invite Partner").click()
+        mobile_page.get_by_role("tab", name="Settings").click()
+        expect(mobile_page.locator("#panel-settings")).to_be_visible()
+        mobile_page.get_by_role("button", name="Invite", exact=True).click()
+        expect(mobile_page.locator("dialog[open]").get_by_role("heading", name="Invite", exact=True)).to_be_visible()
         mobile_page.wait_for_function(
             """() => {
                 const el = document.querySelector('dialog[open] input[readonly]');

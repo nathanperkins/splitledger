@@ -34,9 +34,9 @@ import { BalanceCard } from './components/BalanceCard';
 import {
   AddMemberDialog,
   CreateGroupDialog,
-  DefaultSplitDialog,
   ProfileSettingsDialog,
 } from './components/GroupDialogs';
+import { GroupSettingsView } from './components/GroupSettingsView';
 import { ImportView } from './components/ImportView';
 import { InviteAcceptView } from './components/InviteAcceptView';
 import { InvitePartnerDialog } from './components/InvitePartnerDialog';
@@ -170,7 +170,7 @@ export function App() {
   const busyRecurringIdsRef = useRef<Set<string>>(new Set());
   const [stopConfirmTarget, setStopConfirmTarget] = useState<{
     rule: RecurringRuleDTO;
-    source: 'ledger' | 'spending';
+    source: 'ledger' | 'settings';
   } | null>(null);
 
   const [spendingMonth, setSpendingMonth] = useState(() =>
@@ -204,7 +204,6 @@ export function App() {
   const [scanReceiptOpen, setScanReceiptOpen] = useState(false);
   const [settleUpOpen, setSettleUpOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
-  const [defaultSplitOpen, setDefaultSplitOpen] = useState(false);
   const [invitePartnerOpen, setInvitePartnerOpen] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -235,6 +234,7 @@ export function App() {
   const spendingTabRef = useRef<HTMLButtonElement>(null);
   const activityTabRef = useRef<HTMLButtonElement>(null);
   const importTabRef = useRef<HTMLButtonElement>(null);
+  const settingsTabRef = useRef<HTMLButtonElement>(null);
 
   const bumpRefresh = useCallback(() => {
     setRefreshTick((t) => t + 1);
@@ -291,7 +291,7 @@ export function App() {
         preserveLedgerErrorRef.current = false;
         setLedgerError('');
       }
-      if (nextTab !== 'spending') {
+      if (nextTab !== 'settings') {
         pendingScrollToRecurringRef.current = false;
         preserveRecurringErrorRef.current = false;
         setRecurringError('');
@@ -385,24 +385,24 @@ export function App() {
     return true;
   }, []);
 
-  const handleViewSpendingRecurring = useCallback(() => {
+  const handleViewRecurring = useCallback(() => {
     setSelectedExpenseId(null);
     pendingScrollToRecurringRef.current = true;
-    switchTab('spending');
+    switchTab('settings');
     window.requestAnimationFrame(() => {
       scrollAndFocusRecurringSection();
     });
   }, [switchTab, scrollAndFocusRecurringSection]);
 
   useEffect(() => {
-    const hasCurrentSpending =
-      spending !== null &&
-      spending.group_id === activeGroupId &&
-      spending.month === spendingMonth;
+    const hasCurrentGroup = groupDetail !== null && groupDetail.id === activeGroupId;
+    const hasCurrentRecurring =
+      recurringRulesState !== null && recurringRulesState.groupId === activeGroupId;
     if (
-      tab !== 'spending' ||
-      spendingLoading ||
-      (!hasCurrentSpending && !spendingError) ||
+      tab !== 'settings' ||
+      !hasCurrentGroup ||
+      recurringLoading ||
+      (!hasCurrentRecurring && !recurringError) ||
       !pendingScrollToRecurringRef.current
     ) {
       return;
@@ -415,13 +415,37 @@ export function App() {
     return () => window.cancelAnimationFrame(frame);
   }, [
     tab,
-    spending,
-    spendingLoading,
-    spendingError,
+    groupDetail,
+    recurringRulesState,
+    recurringLoading,
+    recurringError,
     activeGroupId,
-    spendingMonth,
     scrollAndFocusRecurringSection,
   ]);
+
+  const tabBarVisible =
+    auth.kind === 'signed_in' &&
+    !inviteToken &&
+    Boolean(activeGroupId) &&
+    !selectedExpenseId;
+
+  useEffect(() => {
+    if (!tabBarVisible || pendingScrollToRecurringRef.current) {
+      return;
+    }
+    const refs: Record<ActiveTab, RefObject<HTMLButtonElement | null>> = {
+      ledger: ledgerTabRef,
+      spending: spendingTabRef,
+      activity: activityTabRef,
+      import: importTabRef,
+      settings: settingsTabRef,
+    };
+    const activeTabEl = refs[tab].current;
+    if (!activeTabEl || typeof activeTabEl.scrollIntoView !== 'function') {
+      return;
+    }
+    activeTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab, tabBarVisible]);
 
   const resetGroupViewState = useCallback(() => {
     setGroupDetail(null);
@@ -517,7 +541,6 @@ export function App() {
       setScanReceiptOpen(false);
       setSettleUpOpen(false);
       setNewGroupOpen(false);
-      setDefaultSplitOpen(false);
       setInvitePartnerOpen(false);
       setAddMemberOpen(false);
       setProfileOpen(false);
@@ -595,11 +618,7 @@ export function App() {
       let nextMonth: string | null = null;
       let canonicalRoute: AppRoute | null = null;
 
-      if (
-        parsed.kind === 'group-root' ||
-        parsed.kind === 'settings' ||
-        parsed.kind === 'settlement'
-      ) {
+      if (parsed.kind === 'group-root' || parsed.kind === 'settlement') {
         nextTab = 'ledger';
         canonicalRoute = parsed.groupId
           ? { kind: 'tab', groupId: parsed.groupId, tab: 'ledger' }
@@ -775,7 +794,6 @@ export function App() {
           targetGroupId = currentRoute.groupId;
           if (
             currentRoute.kind === 'group-root' ||
-            currentRoute.kind === 'settings' ||
             currentRoute.kind === 'settlement'
           ) {
             targetTab = 'ledger';
@@ -944,9 +962,9 @@ export function App() {
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, tab, spendingMonth, refreshTick]);
 
-  // Load active recurring bills when Spending tab is active.
+  // Load active recurring bills when Settings tab is active.
   useEffect(() => {
-    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending') {
+    if (!activeGroupAuthorized || !activeGroupId || tab !== 'settings') {
       return;
     }
     const targetGroupId = activeGroupId;
@@ -1111,7 +1129,6 @@ export function App() {
     setScanReceiptOpen(false);
     setSettleUpOpen(false);
     setNewGroupOpen(false);
-    setDefaultSplitOpen(false);
     setInvitePartnerOpen(false);
     setAddMemberOpen(false);
     setInviteToken(null);
@@ -1205,7 +1222,7 @@ export function App() {
 
   const runRecurringAction = async (
     ruleId: string,
-    source: 'ledger' | 'spending',
+    source: 'ledger' | 'settings',
     action: (groupId: string) => Promise<void>,
     fallbackMsg: string,
   ) => {
@@ -1238,8 +1255,8 @@ export function App() {
         switchSeqRef.current === startSeq
       ) {
         const msg = err instanceof Error ? err.message : fallbackMsg;
-        const routeToSpending = source === 'spending' || tabRef.current === 'spending';
-        if (routeToSpending) {
+        const routeToSettings = source === 'settings' || tabRef.current === 'settings';
+        if (routeToSettings) {
           setRecurringError(msg);
           if (err instanceof ApiError && err.status === 409) {
             preserveRecurringErrorRef.current = true;
@@ -1330,12 +1347,13 @@ export function App() {
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const order: ActiveTab[] = ['ledger', 'spending', 'activity', 'import'];
+    const order: ActiveTab[] = ['ledger', 'spending', 'activity', 'import', 'settings'];
     const refs: Record<ActiveTab, RefObject<HTMLButtonElement | null>> = {
       ledger: ledgerTabRef,
       spending: spendingTabRef,
       activity: activityTabRef,
       import: importTabRef,
+      settings: settingsTabRef,
     };
     const idx = order.indexOf(tab);
     let nextIdx = -1;
@@ -1408,7 +1426,9 @@ export function App() {
           ? 'Spending'
           : tab === 'activity'
             ? 'Activity'
-            : 'Import';
+            : tab === 'import'
+              ? 'Import'
+              : 'Settings';
     document.title = groupName
       ? `${viewLabel} · ${groupName} · SplitLedger`
       : `${viewLabel} · SplitLedger`;
@@ -1682,9 +1702,6 @@ export function App() {
                 onAddExpense={() => setAddExpenseOpen(true)}
                 onScanReceipt={() => setScanReceiptOpen(true)}
                 onSettleUp={() => setSettleUpOpen(true)}
-                onOpenDefaultSplit={() => setDefaultSplitOpen(true)}
-                onInvitePartner={() => setInvitePartnerOpen(true)}
-                onOpenActivity={() => switchTab('activity')}
               />
             )}
 
@@ -1758,6 +1775,19 @@ export function App() {
                   </>
                 )}
               </button>
+              <button
+                ref={settingsTabRef}
+                id="tab-settings"
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={tab === 'settings'}
+                aria-controls="panel-settings"
+                tabIndex={tab === 'settings' ? 0 : -1}
+                onClick={() => switchTab('settings')}
+              >
+                Settings
+              </button>
             </div>
 
             {tab === 'ledger' ? (
@@ -1809,13 +1839,6 @@ export function App() {
                   }
                   loading={spendingLoading}
                   error={spendingError}
-                  recurringRules={syncedRecurringRules}
-                  recurringLoading={recurringLoading}
-                  recurringError={recurringError}
-                  onStopRecurring={(rule) =>
-                    setStopConfirmTarget({ rule, source: 'spending' })
-                  }
-                  busyRecurringIds={busyRecurringIds}
                 />
               </div>
             ) : tab === 'activity' ? (
@@ -1831,10 +1854,10 @@ export function App() {
                   onRestore={handleRestoreActivity}
                   onOpenExpense={(id) => handleOpenExpense(id, 'activity')}
                   onViewLedger={() => switchTab('ledger')}
-                  onViewSpendingRecurring={handleViewSpendingRecurring}
+                  onViewRecurring={handleViewRecurring}
                 />
               </div>
-            ) : (
+            ) : tab === 'import' ? (
               <div id="panel-import" role="tabpanel" aria-labelledby="tab-import">
                 {syncedGroup ? (
                   <ImportView
@@ -1852,6 +1875,39 @@ export function App() {
                   <div className="card">
                     <p className="muted" style={{ margin: 0 }}>
                       Loading group details…
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+                {syncedGroup ? (
+                  <GroupSettingsView
+                    group={syncedGroup}
+                    currentUserId={user.id}
+                    onGroupUpdated={(updated) => {
+                      setGroups((prev) =>
+                        prev.map((g) => (g.id === updated.id ? updated : g)),
+                      );
+                      if (activeGroupIdRef.current === updated.id) {
+                        setGroupDetail(updated);
+                        bumpRefresh();
+                      }
+                    }}
+                    onOpenInvite={() => setInvitePartnerOpen(true)}
+                    onOpenAddMember={() => setAddMemberOpen(true)}
+                    recurringRules={syncedRecurringRules}
+                    recurringLoading={recurringLoading}
+                    recurringError={recurringError}
+                    onStopRecurring={(rule) =>
+                      setStopConfirmTarget({ rule, source: 'settings' })
+                    }
+                    busyRecurringIds={busyRecurringIds}
+                  />
+                ) : (
+                  <div className="card">
+                    <p className="muted" style={{ margin: 0 }}>
+                      Loading group settings…
                     </p>
                   </div>
                 )}
@@ -1899,21 +1955,6 @@ export function App() {
             />
           )}
 
-          <DefaultSplitDialog
-            open={defaultSplitOpen}
-            onClose={() => setDefaultSplitOpen(false)}
-            group={syncedGroup}
-            onUpdated={(updated) => {
-              setGroupDetail(updated);
-              setDefaultSplitOpen(false);
-              bumpRefresh();
-            }}
-            onOpenAddMember={() => {
-              setDefaultSplitOpen(false);
-              setAddMemberOpen(true);
-            }}
-          />
-
           <InvitePartnerDialog
             open={invitePartnerOpen}
             onClose={() => setInvitePartnerOpen(false)}
@@ -1926,6 +1967,9 @@ export function App() {
             group={syncedGroup}
             onUpdated={(updated) => {
               setGroupDetail(updated);
+              setGroups((prev) =>
+                prev.map((g) => (g.id === updated.id ? updated : g)),
+              );
               setAddMemberOpen(false);
               bumpRefresh();
             }}

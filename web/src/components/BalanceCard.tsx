@@ -9,9 +9,6 @@ interface BalanceCardProps {
   onAddExpense: () => void;
   onScanReceipt: () => void;
   onSettleUp: () => void;
-  onOpenDefaultSplit: () => void;
-  onInvitePartner: () => void;
-  onOpenActivity: () => void;
 }
 
 export function defaultSplitRatioLabel(group: GroupDetailDTO): string {
@@ -47,9 +44,6 @@ export function BalanceCard({
   onAddExpense,
   onScanReceipt,
   onSettleUp,
-  onOpenDefaultSplit,
-  onInvitePartner,
-  onOpenActivity,
 }: BalanceCardProps) {
   const bal = ledger.your_balance_cents;
   const otherMembers = group.members.filter((m) => m.id !== currentUserId);
@@ -157,15 +151,6 @@ export function BalanceCard({
         </button>
         <button type="button" className="btn btn-sm" onClick={onScanReceipt}>
           Scan Receipt
-        </button>
-        <button type="button" className="btn btn-sm" onClick={onOpenDefaultSplit}>
-          Default Split
-        </button>
-        <button type="button" className="btn btn-sm" onClick={onInvitePartner}>
-          Invite Partner
-        </button>
-        <button type="button" className="btn btn-sm" onClick={onOpenActivity}>
-          Activity Log
         </button>
       </div>
     </section>

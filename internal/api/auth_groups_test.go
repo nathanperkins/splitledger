@@ -770,3 +770,204 @@ func TestGetAuthSession(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdateGroupDetailsAndActivityLog(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+
+	createRec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+		"name":               "Household",
+		"icon":               "🏠",
+		"simplify_debts":     true,
+		"member_ids":         []string{h.sam.ID},
+		"default_split_mode": "equal",
+	}, alexCookie)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/groups = %d, want 201 (body=%s)", createRec.Code, createRec.Body.String())
+	}
+	var created api.GroupDetailDTO
+	if err := json.NewDecoder(createRec.Body).Decode(&created); err != nil {
+		t.Fatalf("decode created group: %v", err)
+	}
+
+	// Unauthenticated -> 401, non-member -> 403, missing -> 404.
+	if rec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, map[string]any{"name": "X"}, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth PATCH group = %d, want 401", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, map[string]any{"name": "Hijacked"}, jordanCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-member PATCH group = %d, want 403", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPatch, "/api/groups/g_missing", map[string]any{"name": "Nope"}, alexCookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing PATCH group = %d, want 404", rec.Code)
+	}
+
+	// Validation: empty, whitespace-only, and control char names return 422.
+	for _, tc := range []struct {
+		label string
+		body  map[string]any
+	}{
+		{"empty name", map[string]any{"name": ""}},
+		{"whitespace name", map[string]any{"name": "   \t  "}},
+		{"control char name", map[string]any{"name": "Bad\nName"}},
+		{"control char icon", map[string]any{"icon": "🏠\x00"}},
+		{"overlong icon", map[string]any{"icon": strings.Repeat("🏠", 33)}},
+	} {
+		rec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, tc.body, alexCookie)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s PATCH group = %d, want 422 (body=%s)", tc.label, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Create group shares control-char and icon validation parity with update.
+	if rec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+		"name": "Bad\nGroup",
+	}, alexCookie); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("control char POST group = %d, want 422 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if rec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+		"name": "Bad Icon",
+		"icon": "🏠\x00",
+	}, alexCookie); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("control char icon POST group = %d, want 422 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Full update persists and writes group_updated activity log with before/after JSON.
+	patchRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, map[string]any{
+		"name":           "  Our Home  ",
+		"icon":           "🏡",
+		"simplify_debts": false,
+	}, alexCookie)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH group = %d, want 200 (body=%s)", patchRec.Code, patchRec.Body.String())
+	}
+	var updated api.GroupDetailDTO
+	if err := json.NewDecoder(patchRec.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode updated group: %v", err)
+	}
+	if updated.Name != "Our Home" || updated.Icon != "🏡" || updated.SimplifyDebts {
+		t.Fatalf("unexpected updated group: %+v", updated)
+	}
+
+	// Verify persisted via GET.
+	getRec := h.doJSON(t, http.MethodGet, "/api/groups/"+created.ID, nil, alexCookie)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET group = %d, want 200", getRec.Code)
+	}
+	var fetched api.GroupDetailDTO
+	if err := json.NewDecoder(getRec.Body).Decode(&fetched); err != nil {
+		t.Fatalf("decode fetched group: %v", err)
+	}
+	if fetched.Name != "Our Home" || fetched.Icon != "🏡" || fetched.SimplifyDebts {
+		t.Fatalf("expected persisted group changes, got %+v", fetched)
+	}
+
+	// Check activity log entry.
+	actRec := h.doJSON(t, http.MethodGet, "/api/groups/"+created.ID+"/activity", nil, alexCookie)
+	if actRec.Code != http.StatusOK {
+		t.Fatalf("GET activity = %d, want 200", actRec.Code)
+	}
+	var actBody struct {
+		Activities []api.ActivityLogDTO `json:"activities"`
+	}
+	if err := json.NewDecoder(actRec.Body).Decode(&actBody); err != nil {
+		t.Fatalf("decode activities: %v", err)
+	}
+	if len(actBody.Activities) != 1 {
+		t.Fatalf("activity count = %d, want 1 (%+v)", len(actBody.Activities), actBody.Activities)
+	}
+	entry := actBody.Activities[0]
+	if entry.Action != "group_updated" || entry.EntityType != "group" || entry.EntityID != created.ID {
+		t.Fatalf("unexpected activity metadata: %+v", entry)
+	}
+	if !strings.Contains(entry.Summary, "Alex") || !strings.Contains(entry.Summary, "name") || !strings.Contains(entry.Summary, "icon") || !strings.Contains(entry.Summary, "simplify debts") {
+		t.Fatalf("unexpected activity summary: %q", entry.Summary)
+	}
+	var before, after map[string]any
+	if err := json.Unmarshal([]byte(entry.BeforeJSON), &before); err != nil {
+		t.Fatalf("unmarshal before_json: %v", err)
+	}
+	if err := json.Unmarshal([]byte(entry.AfterJSON), &after); err != nil {
+		t.Fatalf("unmarshal after_json: %v", err)
+	}
+	if before["name"] != "Household" || before["icon"] != "🏠" || before["simplify_debts"] != true {
+		t.Fatalf("unexpected before_json: %+v", before)
+	}
+	if after["name"] != "Our Home" || after["icon"] != "🏡" || after["simplify_debts"] != false {
+		t.Fatalf("unexpected after_json: %+v", after)
+	}
+
+	// No-op PATCH does not create a duplicate activity log entry.
+	noopRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, map[string]any{
+		"name":           "Our Home",
+		"icon":           "🏡",
+		"simplify_debts": false,
+	}, alexCookie)
+	if noopRec.Code != http.StatusOK {
+		t.Fatalf("noop PATCH group = %d, want 200", noopRec.Code)
+	}
+	actRec2 := h.doJSON(t, http.MethodGet, "/api/groups/"+created.ID+"/activity", nil, alexCookie)
+	if err := json.NewDecoder(actRec2.Body).Decode(&actBody); err != nil {
+		t.Fatalf("decode activities after noop: %v", err)
+	}
+	if len(actBody.Activities) != 1 {
+		t.Fatalf("expected no-op PATCH not to add activity log, got %d", len(actBody.Activities))
+	}
+
+	// Compound ZWJ emoji with skin tones (>32 UTF-8 bytes, <=32 runes) succeeds.
+	const familyEmoji = "👨🏻‍👩🏼‍👧🏽‍👦🏾"
+	if len(familyEmoji) <= 32 {
+		t.Fatalf("expected test fixture familyEmoji to exceed 32 UTF-8 bytes, got %d", len(familyEmoji))
+	}
+	emojiRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, map[string]any{
+		"icon": familyEmoji,
+	}, alexCookie)
+	if emojiRec.Code != http.StatusOK {
+		t.Fatalf("compound emoji PATCH = %d, want 200 (body=%s)", emojiRec.Code, emojiRec.Body.String())
+	}
+	var emojiGroup api.GroupDetailDTO
+	if err := json.NewDecoder(emojiRec.Body).Decode(&emojiGroup); err != nil {
+		t.Fatalf("decode emoji group: %v", err)
+	}
+	if emojiGroup.Icon != familyEmoji {
+		t.Fatalf("expected icon %q, got %q", familyEmoji, emojiGroup.Icon)
+	}
+
+	// Omitted fields are preserved, and empty icon clears cleanly and logs group_updated.
+	clearIconRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, map[string]any{
+		"icon": "   ",
+	}, alexCookie)
+	if clearIconRec.Code != http.StatusOK {
+		t.Fatalf("clear icon PATCH = %d, want 200 (body=%s)", clearIconRec.Code, clearIconRec.Body.String())
+	}
+	var cleared api.GroupDetailDTO
+	if err := json.NewDecoder(clearIconRec.Body).Decode(&cleared); err != nil {
+		t.Fatalf("decode cleared group: %v", err)
+	}
+	if cleared.Name != "Our Home" || cleared.Icon != "" || cleared.SimplifyDebts {
+		t.Fatalf("expected icon cleared and other fields preserved, got %+v", cleared)
+	}
+	actRec3 := h.doJSON(t, http.MethodGet, "/api/groups/"+created.ID+"/activity", nil, alexCookie)
+	if actRec3.Code != http.StatusOK {
+		t.Fatalf("GET activity after icon clear = %d, want 200", actRec3.Code)
+	}
+	if err := json.NewDecoder(actRec3.Body).Decode(&actBody); err != nil {
+		t.Fatalf("decode activities after icon clear: %v", err)
+	}
+	if len(actBody.Activities) != 3 {
+		t.Fatalf("activity count after emoji + clear = %d, want 3", len(actBody.Activities))
+	}
+	clearEntry := actBody.Activities[0]
+	if clearEntry.Action != "group_updated" || !strings.Contains(clearEntry.Summary, "(icon)") {
+		t.Fatalf("unexpected icon-clear activity entry: %+v", clearEntry)
+	}
+	if err := json.Unmarshal([]byte(clearEntry.BeforeJSON), &before); err != nil {
+		t.Fatalf("unmarshal clear before_json: %v", err)
+	}
+	if err := json.Unmarshal([]byte(clearEntry.AfterJSON), &after); err != nil {
+		t.Fatalf("unmarshal clear after_json: %v", err)
+	}
+	if before["icon"] != familyEmoji || after["icon"] != "" {
+		t.Fatalf("unexpected icon-clear diff: before=%+v after=%+v", before, after)
+	}
+}

@@ -1,10 +1,6 @@
 import { useEffect, useState } from 'react';
-import {
-  api,
-  type RecurringRuleDTO,
-  type SpendingSummaryDTO,
-} from '../api/client';
-import { formatDateWithYear, formatYearMonth, shiftYearMonth } from '../lib/dates';
+import { api, type SpendingSummaryDTO } from '../api/client';
+import { formatYearMonth, shiftYearMonth } from '../lib/dates';
 import { formatCents } from '../lib/money';
 
 interface SpendingViewProps {
@@ -14,11 +10,6 @@ interface SpendingViewProps {
   summary: SpendingSummaryDTO | null;
   loading: boolean;
   error: string;
-  recurringRules: RecurringRuleDTO[];
-  recurringLoading: boolean;
-  recurringError: string;
-  onStopRecurring: (rule: RecurringRuleDTO) => void;
-  busyRecurringIds: ReadonlySet<string>;
 }
 
 export function SpendingView({
@@ -28,11 +19,6 @@ export function SpendingView({
   summary,
   loading,
   error,
-  recurringRules,
-  recurringLoading,
-  recurringError,
-  onStopRecurring,
-  busyRecurringIds,
 }: SpendingViewProps) {
   const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
   const [exportError, setExportError] = useState('');
@@ -81,8 +67,6 @@ export function SpendingView({
     summary.gross_spend_cents === 0 &&
     summary.confirmed_refunds_cents === 0 &&
     summary.pending_refunds_cents === 0;
-
-  const activeRecurring = recurringRules.filter((r) => r.active);
 
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
@@ -265,76 +249,6 @@ export function SpendingView({
           )}
         </>
       ) : null}
-
-      <article
-        id="recurring-bills-section"
-        className="card stack-sm"
-        aria-labelledby="recurring-bills-heading"
-        tabIndex={-1}
-      >
-        <div className="flex-between">
-          <h3 id="recurring-bills-heading" className="history-heading">
-            Recurring Bills
-          </h3>
-          <span className="hint tabular">
-            {activeRecurring.length} active
-          </span>
-        </div>
-
-        {recurringError && (
-          <div className="alert alert-danger" role="alert">
-            {recurringError}
-          </div>
-        )}
-
-        {recurringLoading && recurringRules.length === 0 ? (
-          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            Loading recurring bills…
-          </p>
-        ) : activeRecurring.length === 0 ? (
-          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            No active monthly bills yet. Check &ldquo;Repeat monthly&rdquo; when adding an expense to schedule one.
-          </p>
-        ) : (
-          <div className="recurring-list">
-            {activeRecurring.map((rule) => {
-              const busy = busyRecurringIds.has(rule.id);
-              return (
-                <div key={rule.id} className="recurring-row">
-                  <div className="recurring-row-main">
-                    <div className="card-title-row">
-                      <span>
-                        <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
-                        {rule.description}
-                      </span>
-                      {rule.is_due && (
-                        <span className="badge badge-accent">Due now</span>
-                      )}
-                      {rule.tags.map((t) => (
-                        <span key={t} className="badge">
-                          #{t}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="card-meta">
-                      {formatCents(rule.amount_cents)} · Paid by {rule.paid_by_name} · Day{' '}
-                      {rule.day_of_month} · Next: {formatDateWithYear(rule.next_run_date)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    disabled={busy}
-                    onClick={() => onStopRecurring(rule)}
-                  >
-                    {busy ? 'Stopping…' : 'Stop repeating'}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </article>
     </section>
   );
 }

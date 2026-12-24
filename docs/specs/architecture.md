@@ -74,10 +74,10 @@ The Go server serves `web/dist/index.html` for all non-`/api/*` `GET`/`HEAD` pat
 | `/invite/:token` | Group invite acceptance | Preserved across OAuth redirect via `sessionStorage`; joining replaces the URL with `/groups/:groupId/ledger`. |
 | `/groups/:groupId` | Group root | Normalized via `replaceState` to `/groups/:groupId/ledger`. |
 | `/groups/:groupId/ledger` | Group Ledger feed | Pushed on group or tab navigation; unauthorized group IDs redirect via `replaceState` to the caller's first authorized group without firing group API requests. |
-| `/groups/:groupId/spending` | Monthly Net Spending & Recurring Bills | Accepts optional `?month=YYYY-MM` (strictly validated, month `01`–`12`). Stepping months updates `?month=` via `replaceState` so a single Back leaves Spending. |
+| `/groups/:groupId/spending` | Monthly Net Spending & Export | Accepts optional `?month=YYYY-MM` (strictly validated, month `01`–`12`). Stepping months updates `?month=` via `replaceState` so a single Back leaves Spending. |
 | `/groups/:groupId/activity` | Activity & Audit Log | Pushed on tab navigation; reloadable and directly linkable. |
 | `/groups/:groupId/import` | Private Statement Import | Pushed on tab navigation; reloadable and directly linkable. |
-| `/groups/:groupId/settings` | Group Settings | Group-level settings tab (default split, members, partner invites). |
+| `/groups/:groupId/settings` | Group Settings | Group-level settings tab (general settings, default split, members & invites, active recurring bills). |
 | `/groups/:groupId/expenses/:expenseId` | Expense Item Detail & History | Pushed when opening an item. Back returns via `history.back()` when entered in-app, or navigates to `/groups/:groupId/ledger` when opened directly as a deep link. |
 | `/groups/:groupId/settlements/:checkpointId` | Settlement Checkpoint Detail | Direct route for a historical settlement checkpoint. |
 | `/?group=:groupId` / `/?group=:groupId&expense=:expenseId` | Legacy & Web Push deep links | Accepted for backward compatibility and upgraded via `replaceState` to `/groups/:groupId/ledger` or `/groups/:groupId/expenses/:expenseId`. |

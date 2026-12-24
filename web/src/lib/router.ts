@@ -1,11 +1,10 @@
-export type AppTab = 'ledger' | 'spending' | 'activity' | 'import';
+export type AppTab = 'ledger' | 'spending' | 'activity' | 'import' | 'settings';
 
 export type AppRoute =
   | { kind: 'root' }
   | { kind: 'invite'; token: string }
   | { kind: 'group-root'; groupId: string }
   | { kind: 'tab'; groupId: string; tab: AppTab; month?: string }
-  | { kind: 'settings'; groupId: string }
   | { kind: 'expense'; groupId: string; expenseId: string }
   | { kind: 'settlement'; groupId: string; checkpointId: string }
   | { kind: 'legacy-deep-link'; groupId: string | null; expenseId: string | null };
@@ -101,7 +100,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
     }
     if (segments.length === 3) {
       const sub = segments[2];
-      if (sub === 'ledger' || sub === 'activity' || sub === 'import') {
+      if (sub === 'ledger' || sub === 'activity' || sub === 'import' || sub === 'settings') {
         return { kind: 'tab', groupId, tab: sub };
       }
       if (sub === 'spending') {
@@ -109,9 +108,6 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         return month
           ? { kind: 'tab', groupId, tab: 'spending', month }
           : { kind: 'tab', groupId, tab: 'spending' };
-      }
-      if (sub === 'settings') {
-        return { kind: 'settings', groupId };
       }
     }
     if (segments.length === 4) {
@@ -153,8 +149,6 @@ export function buildRoutePath(route: AppRoute): string {
       }
       return `/groups/${gid}/${route.tab}`;
     }
-    case 'settings':
-      return `/groups/${encodeURIComponent(route.groupId)}/settings`;
     case 'expense':
       return `/groups/${encodeURIComponent(route.groupId)}/expenses/${encodeURIComponent(route.expenseId)}`;
     case 'settlement':

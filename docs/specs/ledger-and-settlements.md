@@ -35,10 +35,11 @@ Every expense records:
 - `comments[]`
 - `reactions[]` (arbitrary list of `{ emoji, user_id, created_at }` entries on expenses and comments)
 
-### 2.1 Group Default Split (Non-Retroactive)
+### 2.1 Group Default Split & Group Settings (Non-Retroactive)
 - Each group stores a configurable default split rule (`default_split_mode` + `default_split_config`, e.g., `equal` or `percent: { Alex: 60, Sam: 40 }`).
 - All new expenses created in the group (manual entry, receipt scan, recurring bills, and statement imports) pre-apply the group's default split unless overridden for that specific expense.
 - **Changing a group's default split affects only future expenses** — it never modifies any existing open or settled expense.
+- Each group's **Settings** tab (`/groups/:groupId/settings`) houses **General** settings (group name, optional emoji icon, `Simplify Debts`), **Default Split**, **Members & Invite** (member roster, single-use **Invite** link generation, and adding existing users), and active **Recurring Bills**, keeping the Balance card focused on everyday actions (**+ Add Expense**, **Scan Receipt**, and settling up). Changes to group name, icon, or `Simplify Debts` via `PATCH /api/groups/{groupId}` record a `group_updated` activity log entry with structured before/after values (skipping no-op saves).
 
 ### 2.2 Split Modes
 1. **`equal`:** Divides evenly across selected participants; remainder cents go deterministically to sorted `user_id`s (e.g., `$10.00` split 3 ways → `$3.34`, `$3.33`, `$3.33`).
