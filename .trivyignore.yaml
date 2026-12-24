@@ -2,7 +2,7 @@ vulnerabilities:
   - id: CVE-2026-116587
     paths:
       - "usr/local/bin/litestream"
-    expired_at: "2027-03-31"
+    expired_at: "2027-03-31T00:00:00Z"
     statement: >-
       litestream/litestream:0.5.21-scratch is the latest upstream release and
       bundles go-jose/v4 v4.1.4 indirectly; Litestream does not expose JWK
