@@ -29,7 +29,7 @@ services:
     # Bump periodically to track Cloudflare Tunnel security updates:
     # https://github.com/cloudflare/cloudflared/releases
     # For guaranteed IPv6-only pulls, mirror this image into your Artifact Registry repo.
-    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.11.2}
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.2}
     container_name: cloudflared
     # Host networking reaches SplitLedger on 127.0.0.1:8080 and connects to Cloudflare edge over IPv6.
     # Keep Cloudflare Zero Trust MFA enabled and route only to http://127.0.0.1:8080.
