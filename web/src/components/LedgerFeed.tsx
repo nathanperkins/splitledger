@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import type {
   AdjustmentDTO,
   GroupMemberDTO,
@@ -20,9 +20,10 @@ import {
   formatSignedMinor,
   parseDecimalToMinor,
 } from '../lib/money';
-import { formatDateWithYear, formatShortDate } from '../lib/dates';
+import { formatDateWithYear, formatShortDate, getEventYearMonth } from '../lib/dates';
 import { resetFieldAriaInvalid } from '../lib/formValidation';
 import { formatFrequencyRepeatDetail } from '../lib/recurring';
+import { DateBadge, MonthDivider } from './DateBadge';
 import { EmojiReactions } from './EmojiReactions';
 import { UserAvatar } from './UserAvatar';
 
@@ -124,6 +125,7 @@ function RecurringSuggestionCard({
       aria-labelledby={headingId}
     >
       <div className="card-main recurring-card-main">
+        <DateBadge date={rule.next_run_date} />
         <div className="card-left">
           <div className="card-title-row">
             {(() => {
@@ -382,6 +384,7 @@ export function LedgerFeed({
           onClick={() => onOpenExpense(adj.expense_id)}
         >
           <div className="card-main">
+            <DateBadge date={adj.created_at} />
             <div className="card-left">
               <div className="card-title-row">
                 <span>
@@ -460,6 +463,7 @@ export function LedgerFeed({
           onClick={() => onOpenExpense(exp.id)}
         >
           <div className="card-main">
+            <DateBadge date={exp.expense_date} />
             <div className="card-left">
               <div className="card-title-row">
                 {(() => {
@@ -488,7 +492,6 @@ export function LedgerFeed({
                 ))}
               </div>
               <div className="card-meta">
-                {formatShortDate(exp.expense_date)} ·{' '}
                 {renderInlinePayer(
                   exp.paid_by_user_id,
                   exp.paid_by_name,
@@ -554,6 +557,7 @@ export function LedgerFeed({
           onClick={() => onOpenExpense(ref.expense_id)}
         >
           <div className="card-main">
+            <DateBadge date={ref.refund_date} />
             <div className="card-left">
               <div className="card-title-row">
                 <span>
@@ -567,7 +571,7 @@ export function LedgerFeed({
                 )}
               </div>
               <div className="card-meta">
-                {formatShortDate(ref.refund_date)} · Linked to{' '}
+                Linked to{' '}
                 {ref.expense_description} · {refundModeCaption(ref.mode)} ·{' '}
                 {receivedByLabel(ref.received_by_user_id, ref.received_by_name)}
               </div>
@@ -637,6 +641,7 @@ export function LedgerFeed({
           onClick={() => onOpenExpense(item.expense_id)}
         >
           <div className="card-main">
+            <DateBadge date={item.expense_date} />
             <div className="card-left">
               <div className="card-title-row">
                 {(() => {
@@ -662,7 +667,6 @@ export function LedgerFeed({
                 ) : null}
               </div>
               <div className="card-meta">
-                {formatShortDate(item.expense_date)} ·{' '}
                 {renderInlinePayer(
                   item.paid_by_user_id,
                   item.paid_by_name,
@@ -692,6 +696,7 @@ export function LedgerFeed({
         onClick={() => onOpenExpense(sr.expense_id)}
       >
         <div className="card-main">
+          <DateBadge date={sr.refund_date} />
           <div className="card-left">
             <div className="card-title-row">
               <span>
@@ -700,7 +705,6 @@ export function LedgerFeed({
               <span className="badge badge-ok">Settled refund</span>
             </div>
             <div className="card-meta">
-              {formatShortDate(sr.refund_date)} ·{' '}
               {receivedByLabel(sr.received_by_user_id, sr.received_by_name)}{' '}
               {formatMinor(sr.amount_minor)} · Your credit:{' '}
               {formatMinor(sr.credited_minor)} ({sr.checkpoint_label} ·{' '}
@@ -731,8 +735,8 @@ export function LedgerFeed({
     const dateSuffix = sameDate ? '' : ` (${formatShortDate(st.checkpoint_settled_date)})`;
     const cycleMeta = st.checkpoint_label
       ? isEarlierPayment
-        ? ` · Earlier payment closed in ${st.checkpoint_label}${dateSuffix}`
-        : ` · Closed cycle ${st.checkpoint_label}${dateSuffix}`
+        ? `Earlier payment closed in ${st.checkpoint_label}${dateSuffix}`
+        : `Closed cycle ${st.checkpoint_label}${dateSuffix}`
       : '';
     return (
       <article
@@ -740,6 +744,7 @@ export function LedgerFeed({
         className="ledger-card ledger-card-settled ledger-card-settlement-closed"
       >
         <div className="card-main">
+          <DateBadge date={st.settled_date} />
           <div className="card-left">
             <div className="card-title-row">
               <span>
@@ -751,9 +756,7 @@ export function LedgerFeed({
               )}
             </div>
             <div className="card-meta">
-              {formatShortDate(st.settled_date)}
-              {st.note ? ` · ${st.note}` : ''}
-              {cycleMeta}
+              {[st.note, cycleMeta].filter(Boolean).join(' · ') || 'Payment settled'}
             </div>
           </div>
           <div className="card-right">
@@ -782,6 +785,7 @@ export function LedgerFeed({
           onClick={() => onOpenExpense(adj.expense_id)}
         >
           <div className="card-main">
+            <DateBadge date={adj.settled_date || adj.created_at} />
             <div className="card-left">
               <div className="card-title-row">
                 <span>
@@ -1108,11 +1112,24 @@ export function LedgerFeed({
             />
           ))}
           {ledger.open_adjustments.map(renderAdjustmentCard)}
-          {openTimeline.map((entry) =>
-            entry.kind === 'expense'
-              ? renderOpenExpenseCard(entry.item)
-              : renderOpenRefundCard(entry.item),
-          )}
+          {(() => {
+            let prevYearMonth = '';
+            return openTimeline.map((entry) => {
+              const ym = getEventYearMonth(entry.date);
+              const showMonthDivider = ym !== '' && ym !== prevYearMonth;
+              if (ym) {
+                prevYearMonth = ym;
+              }
+              return (
+                <Fragment key={`${entry.kind}:${entry.item.id}`}>
+                  {showMonthDivider && <MonthDivider yearMonth={ym} />}
+                  {entry.kind === 'expense'
+                    ? renderOpenExpenseCard(entry.item)
+                    : renderOpenRefundCard(entry.item)}
+                </Fragment>
+              );
+            });
+          })()}
           {ledger.open_settlements.map((st) => {
             const fromLabel =
               st.from_user_id === currentUserId
@@ -1128,6 +1145,7 @@ export function LedgerFeed({
                 className="ledger-card ledger-card-settlement"
               >
                 <div className="card-main">
+                  <DateBadge date={st.settled_date} />
                   <div className="card-left">
                     <div className="card-title-row">
                       <span>
@@ -1136,8 +1154,7 @@ export function LedgerFeed({
                       <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
                     </div>
                     <div className="card-meta">
-                      {formatShortDate(st.settled_date)}
-                      {st.note ? ` · ${st.note}` : ''} · Open until your cycle hits $0.00
+                      {st.note ? `${st.note} · ` : ''}Open until your cycle hits $0.00
                     </div>
                   </div>
                   <div className="card-right">
@@ -1194,11 +1211,24 @@ export function LedgerFeed({
                       {index > 0 && renderSettlementLine(cp, false)}
                       {settlements.map((st) => renderSettledSettlementCard(st, cp))}
                       {adjustments.map(renderSettledAdjustmentCard)}
-                      {timeline.map((entry) =>
-                        entry.kind === 'expense'
-                          ? renderSettledItemCard(entry.item)
-                          : renderSettledRefundCard(entry.item),
-                      )}
+                      {(() => {
+                        let prevYearMonth = '';
+                        return timeline.map((entry) => {
+                          const ym = getEventYearMonth(entry.date);
+                          const showMonthDivider = ym !== '' && ym !== prevYearMonth;
+                          if (ym) {
+                            prevYearMonth = ym;
+                          }
+                          return (
+                            <Fragment key={`${entry.kind}:${entry.id}`}>
+                              {showMonthDivider && <MonthDivider yearMonth={ym} />}
+                              {entry.kind === 'expense'
+                                ? renderSettledItemCard(entry.item)
+                                : renderSettledRefundCard(entry.item)}
+                            </Fragment>
+                          );
+                        });
+                      })()}
                     </div>
                   ))}
                   {hasOrphanSettled && (
@@ -1206,11 +1236,24 @@ export function LedgerFeed({
                       <h3 className="settled-fallback-heading">Other settled history</h3>
                       {orphanSettlements.map((st) => renderSettledSettlementCard(st, null))}
                       {orphanAdjustments.map(renderSettledAdjustmentCard)}
-                      {orphanTimeline.map((entry) =>
-                        entry.kind === 'expense'
-                          ? renderSettledItemCard(entry.item)
-                          : renderSettledRefundCard(entry.item),
-                      )}
+                      {(() => {
+                        let prevYearMonth = '';
+                        return orphanTimeline.map((entry) => {
+                          const ym = getEventYearMonth(entry.date);
+                          const showMonthDivider = ym !== '' && ym !== prevYearMonth;
+                          if (ym) {
+                            prevYearMonth = ym;
+                          }
+                          return (
+                            <Fragment key={`${entry.kind}:${entry.id}`}>
+                              {showMonthDivider && <MonthDivider yearMonth={ym} />}
+                              {entry.kind === 'expense'
+                                ? renderSettledItemCard(entry.item)
+                                : renderSettledRefundCard(entry.item)}
+                            </Fragment>
+                          );
+                        });
+                      })()}
                     </div>
                   )}
                 </>

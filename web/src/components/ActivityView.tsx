@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
 import type {
   ActivityLogDTO,
   GroupMemberDTO,
@@ -7,10 +7,11 @@ import type {
 } from '../api/client';
 import {
   formatDateWithYear,
-  formatEventDate,
   formatEventDateWithYear,
+  getEventYearMonth,
 } from '../lib/dates';
 import { formatMinor, formatNum, formatSignedMinor } from '../lib/money';
+import { DateBadge, MonthDivider } from './DateBadge';
 import { UserAvatar } from './UserAvatar';
 import {
   formatFrequencyBadge,
@@ -1162,51 +1163,63 @@ export function ActivityView({
           {restoreError}
         </div>
       )}
-      {activities.map((a) => {
-        const badgeClass = actionBadgeClass(a.action);
-        const isRestoring = restoringIds.has(a.id);
-        const isExpanded = expandedIds.has(a.id);
-        const panelId = `activity-details-${a.id}`;
-        const isRefund = isRefundActivity(a);
-        const isExpense = a.entity_type === 'expense' && !isRefund;
-        const hasAuditJson = Boolean(
-          (a.before_json && a.before_json.trim()) ||
-            (a.after_json && a.after_json.trim()),
-        );
-        const refundParentId = isRefund
-          ? extractParentExpenseId(
-              a,
-              parseJsonRecord(a.before_json),
-              parseJsonRecord(a.after_json),
-            )
-          : null;
+      {(() => {
+        let prevYearMonth = '';
+        return activities.map((a) => {
+          const ym = getEventYearMonth(a.created_at);
+          const showMonthDivider = ym !== '' && ym !== prevYearMonth;
+          if (ym) {
+            prevYearMonth = ym;
+          }
+          const badgeClass = actionBadgeClass(a.action);
+          const isRestoring = restoringIds.has(a.id);
+          const isExpanded = expandedIds.has(a.id);
+          const panelId = `activity-details-${a.id}`;
+          const isRefund = isRefundActivity(a);
+          const isExpense = a.entity_type === 'expense' && !isRefund;
+          const hasAuditJson = Boolean(
+            (a.before_json && a.before_json.trim()) ||
+              (a.after_json && a.after_json.trim()),
+          );
+          const refundParentId = isRefund
+            ? extractParentExpenseId(
+                a,
+                parseJsonRecord(a.before_json),
+                parseJsonRecord(a.after_json),
+              )
+            : null;
 
-        return (
-          <article key={a.id} className="activity-row">
-            <div className="activity-top">
-              <div className="activity-main">
-                <div className="flex-wrap">
-                  <span className={`badge ${badgeClass}`}>
-                    {a.action.replaceAll('_', ' ')}
-                  </span>
-                  <span className="activity-summary">{a.summary}</span>
-                </div>
-                <div className="activity-meta">
-                  {formatEventDate(a.created_at)} · by{' '}
-                  <span className="avatar-inline-meta">
-                    <UserAvatar
-                      size="sm"
-                      user={
-                        membersById.get(a.actor_user_id) ?? {
-                          id: a.actor_user_id,
-                          name: a.actor_name || 'Member',
-                        }
-                      }
-                    />
-                    <span>{a.actor_name || 'Member'}</span>
-                  </span>
-                </div>
-              </div>
+          return (
+            <Fragment key={a.id}>
+              {showMonthDivider && <MonthDivider yearMonth={ym} />}
+              <article className="activity-row">
+                <div className="activity-top">
+                  <div className="activity-lead">
+                    <DateBadge date={a.created_at} />
+                    <div className="activity-main">
+                      <div className="flex-wrap">
+                        <span className={`badge ${badgeClass}`}>
+                          {a.action.replaceAll('_', ' ')}
+                        </span>
+                        <span className="activity-summary">{a.summary}</span>
+                      </div>
+                      <div className="activity-meta">
+                        by{' '}
+                        <span className="avatar-inline-meta">
+                          <UserAvatar
+                            size="sm"
+                            user={
+                              membersById.get(a.actor_user_id) ?? {
+                                id: a.actor_user_id,
+                                name: a.actor_name || 'Member',
+                              }
+                            }
+                          />
+                          <span>{a.actor_name || 'Member'}</span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
               <div className="activity-actions">
                 {a.can_restore && (
                   <button
@@ -1296,9 +1309,11 @@ export function ActivityView({
                 onOpenRecurring={onOpenRecurring}
               />
             )}
-          </article>
-        );
-      })}
+              </article>
+            </Fragment>
+          );
+        });
+      })()}
     </section>
   );
 }
