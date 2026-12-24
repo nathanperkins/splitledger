@@ -61,3 +61,30 @@ SplitLedger ships as a single installable PWA rather than separate App Store / P
 - **No iOS Background Sync or home-screen widgets:** Queued offline actions sync on the next foreground open rather than silently in the background.
 - **Storage eviction on unused iOS PWAs:** Infrequently opened PWAs may have browser cache evicted, which does not affect server-side ledger data since SQLite is the source of truth.
 - **No auto-return from Venmo:** Paying in Venmo switches apps; the user returns to SplitLedger and taps **Mark as Settled** (same limitation as native apps without private Venmo APIs).
+
+---
+
+## 6. Client-Side Routes
+
+The Go server serves `web/dist/index.html` for all non-`/api/*` `GET`/`HEAD` paths that do not match a static asset, and the React app manages navigation via the browser History API (`pushState` / `replaceState` / `popstate`) with root-relative asset paths.
+
+| Route | View | History & Normalization Behavior |
+|---|---|---|
+| `/` | Root entry | Redirects via `replaceState` to the caller's first authorized group (`/groups/:groupId/ledger`) once signed in, or remains at `/` when the caller has no groups or signs out. |
+| `/invite/:token` | Group invite acceptance | Preserved across OAuth redirect via `sessionStorage`; joining replaces the URL with `/groups/:groupId/ledger`. |
+| `/groups/:groupId` | Group root | Normalized via `replaceState` to `/groups/:groupId/ledger`. |
+| `/groups/:groupId/ledger` | Group Ledger feed | Pushed on group or tab navigation; unauthorized group IDs redirect via `replaceState` to the caller's first authorized group without firing group API requests. |
+| `/groups/:groupId/spending` | Monthly Net Spending & Recurring Bills | Accepts optional `?month=YYYY-MM` (strictly validated, month `01`–`12`). Stepping months updates `?month=` via `replaceState` so a single Back leaves Spending. |
+| `/groups/:groupId/activity` | Activity & Audit Log | Pushed on tab navigation; reloadable and directly linkable. |
+| `/groups/:groupId/import` | Private Statement Import | Pushed on tab navigation; reloadable and directly linkable. |
+| `/groups/:groupId/settings` | Group Settings | Group-level settings tab (default split, members, partner invites). |
+| `/groups/:groupId/expenses/:expenseId` | Expense Item Detail & History | Pushed when opening an item. Back returns via `history.back()` when entered in-app, or navigates to `/groups/:groupId/ledger` when opened directly as a deep link. |
+| `/groups/:groupId/settlements/:checkpointId` | Settlement Checkpoint Detail | Direct route for a historical settlement checkpoint. |
+| `/?group=:groupId` / `/?group=:groupId&expense=:expenseId` | Legacy & Web Push deep links | Accepted for backward compatibility and upgraded via `replaceState` to `/groups/:groupId/ledger` or `/groups/:groupId/expenses/:expenseId`. |
+
+### History API & Auth Preservation
+
+- Each app-managed history entry stores `{ appNav: true, depth }` in `history.state` (seeded at `depth: 0` on initial load) so in-app Back navigation never exits the app on direct deep links.
+- Navigating via `popstate` never calls `pushState`, closes transient dialogs, updates `document.title` to match the active view and group, and resets view state cleanly whenever the group changes.
+- Before Google OAuth redirects, any non-root target route is saved in `sessionStorage` (`splitledger.pending_route`, with backward-compatible reads of `splitledger.pending_invite`) and restored via `replaceState` on return to `/`. Logging out clears pending route storage and replaces the URL with `/` so private IDs do not linger in the address bar.
+

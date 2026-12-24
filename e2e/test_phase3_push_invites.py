@@ -251,8 +251,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
         jordan_page.get_by_role("button", name="Join Group").click()
         expect(jordan_page.locator("#your-balance-heading")).to_contain_text("Household")
-        assert urllib.parse.urlparse(jordan_page.url).path == "/", (
-            f"Expected URL replaced to '/', got {jordan_page.url!r}"
+        expected_ledger_path = f"/groups/{household_group_id}/ledger"
+        assert urllib.parse.urlparse(jordan_page.url).path == expected_ledger_path, (
+            f"Expected URL replaced to {expected_ledger_path!r}, got {jordan_page.url!r}"
         )
         assert_no_horizontal_overflow(jordan_page, "desktop-jordan-joined-household")
 

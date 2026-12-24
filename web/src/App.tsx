@@ -13,6 +13,21 @@ import {
 } from './api/client';
 import { currentYearMonth, formatDateWithYear } from './lib/dates';
 import { formatCents } from './lib/money';
+import {
+  buildRoutePath,
+  clearPendingRoute,
+  consumePendingRoute,
+  isAppHistoryState,
+  makeHistoryState,
+  parseLocation,
+  parseValidYearMonth,
+  readHistoryBackTo,
+  readHistoryDepth,
+  savePendingRoute,
+  type AppRoute,
+  type AppTab,
+  type ExpenseBackOrigin,
+} from './lib/router';
 import { ActivityView } from './components/ActivityView';
 import { AddExpenseDialog } from './components/AddExpenseDialog';
 import { BalanceCard } from './components/BalanceCard';
@@ -37,69 +52,40 @@ type AuthState =
   | { kind: 'signed_out'; devUsers: UserDTO[]; devAuthEnabled: boolean }
   | { kind: 'signed_in'; user: UserDTO; devUsers: UserDTO[]; devAuthEnabled: boolean };
 
-type ActiveTab = 'ledger' | 'spending' | 'activity' | 'import';
+type ActiveTab = AppTab;
 
-const INVITE_PATH_RE = /^\/invite\/([^/]+)\/?$/;
-const PENDING_INVITE_KEY = 'splitledger.pending_invite';
-
-function clearPendingInviteStorage() {
-  try {
-    window.sessionStorage.removeItem(PENDING_INVITE_KEY);
-  } catch {
-    // Ignore storage access errors.
-  }
-}
-
-function extractInviteToken(pathname: string): string | null {
-  const m = INVITE_PATH_RE.exec(pathname);
-  if (!m) {
-    return null;
-  }
-  try {
-    return decodeURIComponent(m[1]).trim() || null;
-  } catch {
-    return m[1].trim() || null;
-  }
-}
-
-function readInitialInviteToken(): string | null {
+function readInitialRoute(): AppRoute {
   if (typeof window === 'undefined') {
-    return null;
+    return { kind: 'root' };
   }
-  const direct = extractInviteToken(window.location.pathname);
-  if (direct) {
-    clearPendingInviteStorage();
+  const direct = parseLocation(window.location);
+  if (direct.kind !== 'root') {
+    clearPendingRoute();
     return direct;
   }
-  if (window.location.pathname === '/') {
-    try {
-      const saved = window.sessionStorage.getItem(PENDING_INVITE_KEY);
-      window.sessionStorage.removeItem(PENDING_INVITE_KEY);
-      if (saved) {
-        const token = extractInviteToken(saved);
-        if (token) {
-          window.history.replaceState({}, '', saved);
-          return token;
+  if (window.location.pathname === '/' && !window.location.search) {
+    const saved = consumePendingRoute();
+    if (saved) {
+      try {
+        const parsedUrl = new URL(saved, window.location.origin);
+        const restored = parseLocation({
+          pathname: parsedUrl.pathname,
+          search: parsedUrl.search,
+        });
+        if (restored.kind !== 'root') {
+          const target =
+            restored.kind === 'legacy-deep-link' && !restored.groupId
+              ? parsedUrl.pathname + parsedUrl.search
+              : buildRoutePath(restored);
+          window.history.replaceState(makeHistoryState(0), '', target);
+          return restored;
         }
+      } catch {
+        // Ignore malformed saved route.
       }
-    } catch {
-      // Ignore storage access errors.
     }
   }
-  return null;
-}
-
-function readInitialDeepLink(): { groupId: string | null; expenseId: string | null } | null {
-  if (typeof window === 'undefined' || window.location.pathname !== '/') {
-    return null;
-  }
-  const params = new URLSearchParams(window.location.search);
-  const groupId = params.get('group')?.trim() || null;
-  const expenseId = params.get('expense')?.trim() || null;
-  if (!groupId && !expenseId) {
-    return null;
-  }
-  return { groupId, expenseId };
+  return direct;
 }
 
 function extractRefundIdFromAudit(activity: ActivityLogDTO): string | null {
@@ -119,23 +105,56 @@ function extractRefundIdFromAudit(activity: ActivityLogDTO): string | null {
   return null;
 }
 
+function computeBackLabel(state: unknown): string {
+  if (readHistoryDepth(state) === 0) {
+    return 'Back to Ledger';
+  }
+  const backTo = readHistoryBackTo(state);
+  if (backTo === 'activity') {
+    return 'Back to Activity';
+  }
+  if (backTo === 'ledger') {
+    return 'Back to Ledger';
+  }
+  return 'Back';
+}
+
 export function App() {
+  const [initialRoute] = useState<AppRoute>(() => readInitialRoute());
   const [auth, setAuth] = useState<AuthState>({ kind: 'loading' });
   const [authError, setAuthError] = useState('');
-  const [inviteToken, setInviteToken] = useState<string | null>(() => readInitialInviteToken());
-  const pendingDeepLinkRef = useRef<{ groupId: string | null; expenseId: string | null } | null>(
-    readInitialDeepLink(),
+  const [inviteToken, setInviteToken] = useState<string | null>(() =>
+    initialRoute.kind === 'invite' ? initialRoute.token : null,
   );
 
   const [groups, setGroups] = useState<GroupSummaryDTO[]>([]);
-  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [groupsError, setGroupsError] = useState('');
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(() => {
+    if (initialRoute.kind === 'root' || initialRoute.kind === 'invite') {
+      return null;
+    }
+    return initialRoute.groupId;
+  });
   const [groupDetail, setGroupDetail] = useState<GroupDetailDTO | null>(null);
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [ledgerError, setLedgerError] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
 
-  const [tab, setTab] = useState<ActiveTab>('ledger');
-  const [selectedExpenseId, setSelectedExpenseId] = useState<string | null>(null);
+  const [tab, setTab] = useState<ActiveTab>(() =>
+    initialRoute.kind === 'tab' ? initialRoute.tab : 'ledger',
+  );
+  const [selectedExpenseId, setSelectedExpenseId] = useState<string | null>(() => {
+    if (initialRoute.kind === 'expense') {
+      return initialRoute.expenseId;
+    }
+    if (initialRoute.kind === 'legacy-deep-link') {
+      return initialRoute.expenseId;
+    }
+    return null;
+  });
+  const [expenseBackLabel, setExpenseBackLabel] = useState<string>(() =>
+    typeof window !== 'undefined' ? computeBackLabel(window.history.state) : 'Back to Ledger',
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTag, setActiveTag] = useState('all');
   const [knownTags, setKnownTags] = useState<string[]>([]);
@@ -154,7 +173,11 @@ export function App() {
     source: 'ledger' | 'spending';
   } | null>(null);
 
-  const [spendingMonth, setSpendingMonth] = useState(() => currentYearMonth());
+  const [spendingMonth, setSpendingMonth] = useState(() =>
+    initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.month
+      ? initialRoute.month
+      : currentYearMonth(),
+  );
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
   const [spendingLoading, setSpendingLoading] = useState(false);
   const [spendingError, setSpendingError] = useState('');
@@ -186,11 +209,25 @@ export function App() {
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
+  const [importRefreshTick, setImportRefreshTick] = useState(0);
+  const bumpImportDrafts = useCallback(() => {
+    setImportRefreshTick((t) => t + 1);
+  }, []);
+
   const switchSeqRef = useRef(0);
   const activeGroupIdRef = useRef(activeGroupId);
   activeGroupIdRef.current = activeGroupId;
   const tabRef = useRef<ActiveTab>(tab);
   tabRef.current = tab;
+  const spendingMonthRef = useRef(spendingMonth);
+  spendingMonthRef.current = spendingMonth;
+  const inviteTokenRef = useRef(inviteToken);
+  inviteTokenRef.current = inviteToken;
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const navDepthRef = useRef<number>(
+    typeof window !== 'undefined' ? readHistoryDepth(window.history.state) : 0,
+  );
   const preserveLedgerErrorRef = useRef(false);
   const preserveRecurringErrorRef = useRef(false);
   const pendingScrollToRecurringRef = useRef(false);
@@ -203,23 +240,137 @@ export function App() {
     setRefreshTick((t) => t + 1);
   }, []);
 
-  const switchTab = useCallback((nextTab: ActiveTab) => {
-    setTab(nextTab);
-    if (nextTab !== 'ledger') {
-      preserveLedgerErrorRef.current = false;
-      setLedgerError('');
+  // Seed initial history entry with appNav depth metadata without changing the URL.
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
     }
-    if (nextTab !== 'spending') {
-      pendingScrollToRecurringRef.current = false;
-      preserveRecurringErrorRef.current = false;
-      setRecurringError('');
-    }
-    if (nextTab !== 'import') {
-      setImportDraftsError('');
+    if (!isAppHistoryState(window.history.state)) {
+      const url = window.location.pathname + window.location.search + window.location.hash;
+      window.history.replaceState(makeHistoryState(0), '', url);
+      navDepthRef.current = 0;
     } else {
-      setImportRefreshTick((t) => t + 1);
+      navDepthRef.current = window.history.state.depth;
     }
   }, []);
+
+  const navigate = useCallback(
+    (
+      route: AppRoute,
+      options?: { replace?: boolean; backTo?: ExpenseBackOrigin },
+    ) => {
+      if (typeof window === 'undefined') {
+        return;
+      }
+      const target = buildRoutePath(route);
+      const current = window.location.pathname + window.location.search;
+      const replace = Boolean(options?.replace);
+
+      if (replace) {
+        const depth = readHistoryDepth(window.history.state);
+        navDepthRef.current = depth;
+        if (target !== current || !isAppHistoryState(window.history.state)) {
+          window.history.replaceState(makeHistoryState(depth, options?.backTo), '', target);
+        }
+        return;
+      }
+      if (target === current) {
+        return;
+      }
+      const nextDepth = readHistoryDepth(window.history.state) + 1;
+      navDepthRef.current = nextDepth;
+      window.history.pushState(makeHistoryState(nextDepth, options?.backTo), '', target);
+    },
+    [],
+  );
+
+  const applyTabState = useCallback(
+    (nextTab: ActiveTab) => {
+      setTab(nextTab);
+      if (nextTab !== 'ledger') {
+        preserveLedgerErrorRef.current = false;
+        setLedgerError('');
+      }
+      if (nextTab !== 'spending') {
+        pendingScrollToRecurringRef.current = false;
+        preserveRecurringErrorRef.current = false;
+        setRecurringError('');
+      }
+      if (nextTab !== 'import') {
+        setImportDraftsError('');
+      } else {
+        bumpImportDrafts();
+      }
+    },
+    [bumpImportDrafts],
+  );
+
+  const switchTab = useCallback(
+    (nextTab: ActiveTab, options?: { groupId?: string; replace?: boolean }) => {
+      applyTabState(nextTab);
+      const targetGroupId = options?.groupId ?? activeGroupIdRef.current;
+      if (!targetGroupId) {
+        return;
+      }
+      const route: AppRoute =
+        nextTab === 'spending' && spendingMonthRef.current !== currentYearMonth()
+          ? {
+              kind: 'tab',
+              groupId: targetGroupId,
+              tab: 'spending',
+              month: spendingMonthRef.current,
+            }
+          : { kind: 'tab', groupId: targetGroupId, tab: nextTab };
+      navigate(route, { replace: options?.replace });
+    },
+    [applyTabState, navigate],
+  );
+
+  const handleOpenExpense = useCallback(
+    (expenseId: string, origin: ExpenseBackOrigin) => {
+      const gid = activeGroupIdRef.current;
+      setSelectedExpenseId(expenseId);
+      setExpenseBackLabel(origin === 'activity' ? 'Back to Activity' : 'Back to Ledger');
+      if (gid) {
+        navigate({ kind: 'expense', groupId: gid, expenseId }, { backTo: origin });
+      }
+    },
+    [navigate],
+  );
+
+  const handleBackFromExpense = useCallback(() => {
+    const gid = activeGroupIdRef.current;
+    const depth = readHistoryDepth(window.history.state);
+    if (depth > 0 || navDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    setSelectedExpenseId(null);
+    setExpenseBackLabel('Back to Ledger');
+    applyTabState('ledger');
+    if (gid) {
+      navigate({ kind: 'tab', groupId: gid, tab: 'ledger' });
+    }
+  }, [applyTabState, navigate]);
+
+  const handleChangeSpendingMonth = useCallback(
+    (nextMonth: string) => {
+      const valid = parseValidYearMonth(nextMonth) ?? currentYearMonth();
+      setSpendingMonth(valid);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(
+          {
+            kind: 'tab',
+            groupId: activeGroupIdRef.current,
+            tab: 'spending',
+            month: valid,
+          },
+          { replace: true },
+        );
+      }
+    },
+    [navigate],
+  );
 
   const scrollAndFocusRecurringSection = useCallback((): boolean => {
     const el = document.getElementById('recurring-bills-section');
@@ -276,12 +427,14 @@ export function App() {
     setGroupDetail(null);
     setLedger(null);
     setSpending(null);
+    setSpendingMonth(currentYearMonth());
     setRecurringRulesState(null);
     setActivities([]);
     setImportDraftsState(null);
     setImportDraftsLoading(false);
     setImportDraftsError('');
     setSelectedExpenseId(null);
+    setExpenseBackLabel('Back to Ledger');
     setStopConfirmTarget(null);
     setScanReceiptOpen(false);
     setInvitePartnerOpen(false);
@@ -293,6 +446,7 @@ export function App() {
     setConfirmingRefundIds(new Set());
     busyRecurringIdsRef.current.clear();
     setBusyRecurringIds(new Set());
+    pendingScrollToRecurringRef.current = false;
     preserveLedgerErrorRef.current = false;
     preserveRecurringErrorRef.current = false;
     setLedgerError('');
@@ -351,6 +505,190 @@ export function App() {
 
   const currentUserId = auth.kind === 'signed_in' ? auth.user.id : null;
   const [groupsReadyForUser, setGroupsReadyForUser] = useState<string | null>(null);
+  const currentUserIdRef = useRef(currentUserId);
+  currentUserIdRef.current = currentUserId;
+  const groupsReadyForUserRef = useRef(groupsReadyForUser);
+  groupsReadyForUserRef.current = groupsReadyForUser;
+
+  // Sync browser Back/Forward (popstate) into app state without ever calling pushState.
+  useEffect(() => {
+    const closeTransientModals = () => {
+      setAddExpenseOpen(false);
+      setScanReceiptOpen(false);
+      setSettleUpOpen(false);
+      setNewGroupOpen(false);
+      setDefaultSplitOpen(false);
+      setInvitePartnerOpen(false);
+      setAddMemberOpen(false);
+      setProfileOpen(false);
+      setStopConfirmTarget(null);
+    };
+
+    const handlePopState = (event: PopStateEvent) => {
+      const nextDepth = readHistoryDepth(event.state ?? window.history.state);
+      navDepthRef.current = nextDepth;
+      closeTransientModals();
+
+      const parsed = parseLocation(window.location);
+
+      if (parsed.kind === 'invite') {
+        if (inviteTokenRef.current !== parsed.token) {
+          switchSeqRef.current += 1;
+        }
+        setInviteToken(parsed.token);
+        setSelectedExpenseId(null);
+        return;
+      }
+
+      const leavingInvite = inviteTokenRef.current !== null;
+      if (leavingInvite) {
+        switchSeqRef.current += 1;
+      }
+      setInviteToken(null);
+
+      const isAuthorizedReady =
+        currentUserIdRef.current !== null &&
+        groupsReadyForUserRef.current === currentUserIdRef.current;
+      const authorizedGroups = groupsRef.current;
+
+      if (parsed.kind === 'root') {
+        if (isAuthorizedReady && authorizedGroups.length > 0) {
+          const fallbackId = authorizedGroups[0].id;
+          if (activeGroupIdRef.current !== fallbackId) {
+            switchSeqRef.current += 1;
+            resetGroupViewState();
+            setActiveGroupId(fallbackId);
+          } else {
+            setSelectedExpenseId(null);
+            preserveLedgerErrorRef.current = false;
+            setLedgerError('');
+            pendingScrollToRecurringRef.current = false;
+            preserveRecurringErrorRef.current = false;
+            setRecurringError('');
+            setSpendingError('');
+            setActivityError('');
+            setImportDraftsError('');
+          }
+          setTab('ledger');
+          const canonicalUrl = buildRoutePath({
+            kind: 'tab',
+            groupId: fallbackId,
+            tab: 'ledger',
+          });
+          if (window.location.pathname + window.location.search !== canonicalUrl) {
+            window.history.replaceState(makeHistoryState(nextDepth), '', canonicalUrl);
+          }
+        } else if (isAuthorizedReady) {
+          if (activeGroupIdRef.current !== null) {
+            switchSeqRef.current += 1;
+            resetGroupViewState();
+          }
+          setActiveGroupId(null);
+          setTab('ledger');
+        }
+        return;
+      }
+
+      let targetGroupId: string | null = parsed.groupId;
+      let nextTab: ActiveTab = 'ledger';
+      let nextExpenseId: string | null = null;
+      let nextMonth: string | null = null;
+      let canonicalRoute: AppRoute | null = null;
+
+      if (
+        parsed.kind === 'group-root' ||
+        parsed.kind === 'settings' ||
+        parsed.kind === 'settlement'
+      ) {
+        nextTab = 'ledger';
+        canonicalRoute = parsed.groupId
+          ? { kind: 'tab', groupId: parsed.groupId, tab: 'ledger' }
+          : null;
+      } else if (parsed.kind === 'tab') {
+        nextTab = parsed.tab;
+        if (parsed.tab === 'spending') {
+          nextMonth = parsed.month ?? currentYearMonth();
+        }
+        canonicalRoute = parsed;
+      } else if (parsed.kind === 'expense') {
+        nextTab = 'ledger';
+        nextExpenseId = parsed.expenseId;
+        canonicalRoute = parsed;
+      } else if (parsed.kind === 'legacy-deep-link') {
+        nextTab = 'ledger';
+        nextExpenseId = parsed.expenseId;
+        canonicalRoute = parsed.groupId
+          ? parsed.expenseId
+            ? {
+                kind: 'expense',
+                groupId: parsed.groupId,
+                expenseId: parsed.expenseId,
+              }
+            : { kind: 'tab', groupId: parsed.groupId, tab: 'ledger' }
+          : null;
+      }
+
+      if (isAuthorizedReady) {
+        if (!targetGroupId || !authorizedGroups.some((g) => g.id === targetGroupId)) {
+          if (authorizedGroups.length === 0) {
+            if (activeGroupIdRef.current !== null) {
+              switchSeqRef.current += 1;
+              resetGroupViewState();
+            }
+            setActiveGroupId(null);
+            setTab('ledger');
+            window.history.replaceState(makeHistoryState(nextDepth), '', '/');
+            return;
+          }
+          targetGroupId = authorizedGroups[0].id;
+          nextTab = 'ledger';
+          nextExpenseId = null;
+          nextMonth = null;
+          canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
+        }
+      }
+
+      const groupChanged = targetGroupId !== activeGroupIdRef.current;
+      if (groupChanged) {
+        switchSeqRef.current += 1;
+        resetGroupViewState();
+        setActiveGroupId(targetGroupId);
+      } else {
+        preserveLedgerErrorRef.current = false;
+        setLedgerError('');
+        pendingScrollToRecurringRef.current = false;
+        preserveRecurringErrorRef.current = false;
+        setRecurringError('');
+        setSpendingError('');
+        setActivityError('');
+        setImportDraftsError('');
+      }
+
+      setTab(nextTab);
+      setSelectedExpenseId(nextExpenseId);
+      if (nextExpenseId) {
+        setExpenseBackLabel(computeBackLabel(event.state ?? window.history.state));
+      } else {
+        setExpenseBackLabel('Back to Ledger');
+      }
+      if (nextMonth) {
+        setSpendingMonth(nextMonth);
+      }
+      if (nextTab === 'import') {
+        bumpImportDrafts();
+      }
+
+      if (isAuthorizedReady && canonicalRoute) {
+        const canonicalUrl = buildRoutePath(canonicalRoute);
+        if (window.location.pathname + window.location.search !== canonicalUrl) {
+          window.history.replaceState(makeHistoryState(nextDepth), '', canonicalUrl);
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [resetGroupViewState, bumpImportDrafts]);
 
   // Load groups first whenever the authenticated user changes or refreshes,
   // sequencing before groupDetail/ledger/activity fetches so switching users
@@ -358,6 +696,7 @@ export function App() {
   useEffect(() => {
     if (!currentUserId) {
       setGroups([]);
+      setGroupsError('');
       setActiveGroupId(null);
       setGroupDetail(null);
       setLedger(null);
@@ -369,55 +708,127 @@ export function App() {
       return;
     }
     const controller = new AbortController();
+    setGroupsError('');
     api
       .listGroups(controller.signal)
       .then((res) => {
         if (controller.signal.aborted) {
           return;
         }
+        setGroupsError('');
         const sorted = [...res.groups].sort((a, b) =>
           a.created_at.localeCompare(b.created_at),
         );
         setGroups(sorted);
-        const deepLink = pendingDeepLinkRef.current;
-        if (deepLink) {
-          pendingDeepLinkRef.current = null;
-          if (deepLink.groupId && sorted.some((g) => g.id === deepLink.groupId)) {
-            setActiveGroupId(deepLink.groupId);
-            if (deepLink.expenseId) {
-              setSelectedExpenseId(deepLink.expenseId);
-            }
-          } else {
-            setActiveGroupId((prev) => {
-              if (prev && sorted.some((g) => g.id === prev)) {
-                return prev;
-              }
-              return sorted[0]?.id ?? null;
-            });
+
+        const currentRoute = parseLocation(window.location);
+        if (currentRoute.kind === 'invite') {
+          setGroupsReadyForUser(currentUserId);
+          return;
+        }
+
+        if (sorted.length === 0) {
+          if (activeGroupIdRef.current !== null) {
+            switchSeqRef.current += 1;
+            resetGroupViewState();
           }
-          if (window.location.pathname === '/' && window.location.search) {
-            window.history.replaceState({}, '', '/');
+          setActiveGroupId(null);
+          setTab('ledger');
+          setSelectedExpenseId(null);
+          if (window.location.pathname + window.location.search !== '/') {
+            navigate({ kind: 'root' }, { replace: true });
           }
+          setGroupsReadyForUser(currentUserId);
+          return;
+        }
+
+        let targetGroupId = sorted[0].id;
+        let targetTab: ActiveTab = 'ledger';
+        let targetExpenseId: string | null = null;
+        let targetMonth: string | undefined;
+        let canonicalRoute: AppRoute = {
+          kind: 'tab',
+          groupId: targetGroupId,
+          tab: 'ledger',
+        };
+        let preserveTabOnSameExpense = false;
+
+        if (currentRoute.kind === 'legacy-deep-link') {
+          if (
+            currentRoute.groupId &&
+            sorted.some((g) => g.id === currentRoute.groupId)
+          ) {
+            targetGroupId = currentRoute.groupId;
+            targetExpenseId = currentRoute.expenseId;
+            canonicalRoute = targetExpenseId
+              ? {
+                  kind: 'expense',
+                  groupId: targetGroupId,
+                  expenseId: targetExpenseId,
+                }
+              : { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
+          }
+        } else if (
+          currentRoute.kind !== 'root' &&
+          sorted.some((g) => g.id === currentRoute.groupId)
+        ) {
+          targetGroupId = currentRoute.groupId;
+          if (
+            currentRoute.kind === 'group-root' ||
+            currentRoute.kind === 'settings' ||
+            currentRoute.kind === 'settlement'
+          ) {
+            targetTab = 'ledger';
+            canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
+          } else if (currentRoute.kind === 'tab') {
+            targetTab = currentRoute.tab;
+            targetMonth =
+              currentRoute.tab === 'spending' ? currentRoute.month : undefined;
+            canonicalRoute = currentRoute;
+          } else if (currentRoute.kind === 'expense') {
+            targetTab = 'ledger';
+            targetExpenseId = currentRoute.expenseId;
+            canonicalRoute = currentRoute;
+            preserveTabOnSameExpense =
+              activeGroupIdRef.current === targetGroupId;
+          }
+        }
+
+        if (activeGroupIdRef.current !== targetGroupId) {
+          switchSeqRef.current += 1;
+          resetGroupViewState();
+        }
+        setActiveGroupId(targetGroupId);
+        if (!preserveTabOnSameExpense) {
+          setTab(targetTab);
+        }
+        setSelectedExpenseId(targetExpenseId);
+        if (targetExpenseId) {
+          setExpenseBackLabel(computeBackLabel(window.history.state));
         } else {
-          setActiveGroupId((prev) => {
-            if (prev && sorted.some((g) => g.id === prev)) {
-              return prev;
-            }
-            return sorted[0]?.id ?? null;
-          });
+          setExpenseBackLabel('Back to Ledger');
+        }
+        if (targetMonth !== undefined) {
+          setSpendingMonth(targetMonth);
+        }
+
+        const canonicalUrl = buildRoutePath(canonicalRoute);
+        if (window.location.pathname + window.location.search !== canonicalUrl) {
+          navigate(canonicalRoute, { replace: true });
         }
         setGroupsReadyForUser(currentUserId);
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
-          setLedgerError(
+          setGroups([]);
+          setActiveGroupId(null);
+          setGroupsError(
             err instanceof Error ? err.message : 'Failed to load groups.',
           );
-          setGroupsReadyForUser(currentUserId);
         }
       });
     return () => controller.abort();
-  }, [currentUserId, refreshTick]);
+  }, [currentUserId, refreshTick, navigate, resetGroupViewState]);
 
   const activeGroupAuthorized =
     Boolean(currentUserId) &&
@@ -596,11 +1007,6 @@ export function App() {
   }, [activeGroupAuthorized, activeGroupId, tab, refreshTick]);
 
   // Load caller's private active import drafts for the active group (powers tab count badge + ImportView).
-  const [importRefreshTick, setImportRefreshTick] = useState(0);
-  const bumpImportDrafts = useCallback(() => {
-    setImportRefreshTick((t) => t + 1);
-  }, []);
-
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId || !currentUserId) {
       return;
@@ -646,13 +1052,18 @@ export function App() {
 
   const handleSelectGroup = (groupId: string) => {
     if (groupId === activeGroupId) {
-      setSelectedExpenseId(null);
+      if (selectedExpenseId) {
+        setSelectedExpenseId(null);
+        applyTabState('ledger');
+        navigate({ kind: 'tab', groupId, tab: 'ledger' });
+      }
       return;
     }
     switchSeqRef.current += 1;
     resetGroupViewState();
     setActiveGroupId(groupId);
-    switchTab('ledger');
+    applyTabState('ledger');
+    navigate({ kind: 'tab', groupId, tab: 'ledger' });
   };
 
   const handleDevSwitch = async (userId: string) => {
@@ -664,6 +1075,9 @@ export function App() {
         return;
       }
       resetGroupViewState();
+      setGroups([]);
+      setActiveGroupId(null);
+      setGroupsError('');
       setGroupsReadyForUser(null);
       setAuth((prev) =>
         prev.kind === 'loading'
@@ -701,16 +1115,15 @@ export function App() {
     setInvitePartnerOpen(false);
     setAddMemberOpen(false);
     setInviteToken(null);
-    pendingDeepLinkRef.current = null;
-    clearPendingInviteStorage();
-    if (window.location.pathname.startsWith('/invite/')) {
-      window.history.replaceState({}, '', '/');
-    }
+    clearPendingRoute();
+    navDepthRef.current = 0;
+    window.history.replaceState(makeHistoryState(0), '', '/');
     resetGroupViewState();
+    setGroupsError('');
     setGroupsReadyForUser(null);
     setGroups([]);
     setActiveGroupId(null);
-    switchTab('ledger');
+    applyTabState('ledger');
     setAuth((prev) =>
       prev.kind === 'loading'
         ? prev
@@ -972,6 +1385,43 @@ export function App() {
       ? importDraftsState.drafts
       : [];
 
+  useEffect(() => {
+    if (auth.kind !== 'signed_in') {
+      document.title = inviteToken ? 'Group Invite · SplitLedger' : 'SplitLedger';
+      return;
+    }
+    if (inviteToken) {
+      document.title = 'Group Invite · SplitLedger';
+      return;
+    }
+    if (!activeGroupId) {
+      document.title = 'SplitLedger';
+      return;
+    }
+    const groupName =
+      syncedGroup?.name ?? groups.find((g) => g.id === activeGroupId)?.name ?? null;
+    const viewLabel = selectedExpenseId
+      ? 'Expense'
+      : tab === 'ledger'
+        ? 'Ledger'
+        : tab === 'spending'
+          ? 'Spending'
+          : tab === 'activity'
+            ? 'Activity'
+            : 'Import';
+    document.title = groupName
+      ? `${viewLabel} · ${groupName} · SplitLedger`
+      : `${viewLabel} · SplitLedger`;
+  }, [
+    auth.kind,
+    inviteToken,
+    activeGroupId,
+    syncedGroup?.name,
+    groups,
+    selectedExpenseId,
+    tab,
+  ]);
+
   if (auth.kind === 'loading') {
     return (
       <main className="auth-shell">
@@ -1039,13 +1489,10 @@ export function App() {
               className="btn btn-primary"
               href="/api/auth/google/login"
               onClick={() => {
-                if (inviteToken) {
-                  try {
-                    window.sessionStorage.setItem(PENDING_INVITE_KEY, `/invite/${inviteToken}`);
-                  } catch {
-                    // Ignore storage access errors.
-                  }
-                }
+                const candidate = inviteToken
+                  ? buildRoutePath({ kind: 'invite', token: inviteToken })
+                  : window.location.pathname + window.location.search;
+                savePendingRoute(candidate);
               }}
             >
               Sign in with Google
@@ -1064,7 +1511,7 @@ export function App() {
         token={inviteToken}
         userName={user.name}
         onJoined={(joinedGroup) => {
-          clearPendingInviteStorage();
+          clearPendingRoute();
           switchSeqRef.current += 1;
           resetGroupViewState();
           setGroupDetail(joinedGroup);
@@ -1074,14 +1521,32 @@ export function App() {
           setActiveGroupId(joinedGroup.id);
           setGroupsReadyForUser(user.id);
           setInviteToken(null);
-          window.history.replaceState({}, '', '/');
-          switchTab('ledger');
+          applyTabState('ledger');
+          navigate({ kind: 'tab', groupId: joinedGroup.id, tab: 'ledger' }, { replace: true });
           bumpRefresh();
         }}
         onGoHome={() => {
-          clearPendingInviteStorage();
+          clearPendingRoute();
           setInviteToken(null);
-          window.history.replaceState({}, '', '/');
+          setSelectedExpenseId(null);
+          const targetId =
+            groupsReadyForUser === user.id && groups.length > 0
+              ? activeGroupId && groups.some((g) => g.id === activeGroupId)
+                ? activeGroupId
+                : groups[0].id
+              : null;
+          if (targetId) {
+            if (activeGroupId !== targetId) {
+              switchSeqRef.current += 1;
+              resetGroupViewState();
+            }
+            setActiveGroupId(targetId);
+            applyTabState('ledger');
+            navigate({ kind: 'tab', groupId: targetId, tab: 'ledger' }, { replace: true });
+          } else {
+            applyTabState('ledger');
+            navigate({ kind: 'root' }, { replace: true });
+          }
         }}
         onLogout={() => {
           void handleLogout();
@@ -1161,6 +1626,11 @@ export function App() {
           {authError}
         </div>
       )}
+      {groupsError && (
+        <div className="alert alert-danger" role="alert">
+          {groupsError}
+        </div>
+      )}
       {ledgerError && tab === 'ledger' && !selectedExpenseId && (
         <div className="alert alert-danger" role="alert">
           {ledgerError}
@@ -1169,20 +1639,28 @@ export function App() {
 
       <main className="stack-md">
         {!activeGroupId ? (
-          <section className="card stack-sm" style={{ textAlign: 'center', padding: '2rem 1rem' }}>
-            <p className="muted" style={{ margin: 0 }}>
-              You aren&apos;t in any groups yet. Create your first group to start tracking shared expenses.
-            </p>
-            <div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setNewGroupOpen(true)}
-              >
-                + Create Group
-              </button>
+          groupsError ? null : groupsReadyForUser !== currentUserId ? (
+            <div className="card">
+              <p className="muted" style={{ margin: 0 }}>
+                Loading groups…
+              </p>
             </div>
-          </section>
+          ) : (
+            <section className="card stack-sm" style={{ textAlign: 'center', padding: '2rem 1rem' }}>
+              <p className="muted" style={{ margin: 0 }}>
+                You aren&apos;t in any groups yet. Create your first group to start tracking shared expenses.
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setNewGroupOpen(true)}
+                >
+                  + Create Group
+                </button>
+              </div>
+            </section>
+          )
         ) : selectedExpenseId && syncedGroup ? (
           <ItemDetailView
             groupId={syncedGroup.id}
@@ -1190,7 +1668,8 @@ export function App() {
             members={syncedGroup.members}
             currentUserId={user.id}
             currentUserName={user.name}
-            onBack={() => setSelectedExpenseId(null)}
+            backLabel={expenseBackLabel}
+            onBack={handleBackFromExpense}
             onMutated={bumpRefresh}
           />
         ) : (
@@ -1296,7 +1775,7 @@ export function App() {
                     showSettled={showSettled}
                     settledLoading={settledLoading}
                     onToggleSettled={() => setShowSettled((prev) => !prev)}
-                    onOpenExpense={(id) => setSelectedExpenseId(id)}
+                    onOpenExpense={(id) => handleOpenExpense(id, 'ledger')}
                     onToggleReaction={handleToggleFeedReaction}
                     onConfirmRefund={handleConfirmFeedRefund}
                     confirmingRefundIds={confirmingRefundIds}
@@ -1318,9 +1797,9 @@ export function App() {
             ) : tab === 'spending' ? (
               <div id="panel-spending" role="tabpanel" aria-labelledby="tab-spending">
                 <SpendingView
-                  groupId={activeGroupId}
+                  groupId={syncedGroup?.id ?? null}
                   month={spendingMonth}
-                  onChangeMonth={setSpendingMonth}
+                  onChangeMonth={handleChangeSpendingMonth}
                   summary={
                     spending &&
                     spending.group_id === activeGroupId &&
@@ -1350,7 +1829,7 @@ export function App() {
                   openSettlements={syncedLedger?.open_settlements ?? []}
                   checkpoints={syncedLedger?.checkpoints ?? []}
                   onRestore={handleRestoreActivity}
-                  onOpenExpense={(id) => setSelectedExpenseId(id)}
+                  onOpenExpense={(id) => handleOpenExpense(id, 'activity')}
                   onViewLedger={() => switchTab('ledger')}
                   onViewSpendingRecurring={handleViewSpendingRecurring}
                 />
@@ -1508,7 +1987,8 @@ export function App() {
             prev.some((g) => g.id === created.id) ? prev : [...prev, created],
           );
           setActiveGroupId(created.id);
-          switchTab('ledger');
+          applyTabState('ledger');
+          navigate({ kind: 'tab', groupId: created.id, tab: 'ledger' });
           bumpRefresh();
         }}
       />
