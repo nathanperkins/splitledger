@@ -1,0 +1,782 @@
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  api,
+  type CreateRefundInput,
+  type ExpenseDetailDTO,
+  type GroupMemberDTO,
+} from '../api/client';
+import { todayPlainDate } from '../lib/dates';
+import { resetFieldAriaInvalid } from '../lib/formValidation';
+import {
+  centsToInputValue,
+  formatCents,
+  formatSignedCents,
+  parseDollarsToCents,
+} from '../lib/money';
+import {
+  computeFullRefundPreview,
+  computeItemsRefundPreview,
+  computeProportionalRefundPreview,
+  computeSingleItemDefaultCents,
+  refundNetDeltaForUser,
+  type RefundPreviewResult,
+} from '../lib/refunds';
+import { ModalDialog } from './ModalDialog';
+
+type RefundMode = 'items' | 'full' | 'proportional' | 'custom';
+type RefundStatus = 'confirmed' | 'pending';
+
+interface AddRefundDialogProps {
+  open: boolean;
+  onClose: () => void;
+  groupId: string;
+  expense: ExpenseDetailDTO;
+  members: GroupMemberDTO[];
+  currentUserId: string;
+  onCreated: () => void;
+}
+
+export function AddRefundDialog({
+  open,
+  onClose,
+  groupId,
+  expense,
+  members,
+  currentUserId,
+  onCreated,
+}: AddRefundDialogProps) {
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      title="Add Refund"
+      subtitle={`${expense.icon ? `${expense.icon} ` : ''}${expense.description} · ${formatCents(expense.amount_cents)}`}
+      wide
+    >
+      <AddRefundForm
+        groupId={groupId}
+        expense={expense}
+        members={members}
+        currentUserId={currentUserId}
+        onCancel={onClose}
+        onCreated={onCreated}
+      />
+    </ModalDialog>
+  );
+}
+
+function AddRefundForm({
+  groupId,
+  expense,
+  members,
+  currentUserId,
+  onCancel,
+  onCreated,
+}: {
+  groupId: string;
+  expense: ExpenseDetailDTO;
+  members: GroupMemberDTO[];
+  currentUserId: string;
+  onCancel: () => void;
+  onCreated: () => void;
+}) {
+  const isItemizedParent =
+    expense.split_mode === 'itemized' && expense.refundable_items.length > 0;
+  const hasRefundableItems =
+    isItemizedParent &&
+    expense.refundable_items.some((it) => it.remaining_quantity > 0);
+  const hasActiveRefunds = expense.refunds.length > 0;
+
+  const initialMode: RefundMode = hasRefundableItems
+    ? 'items'
+    : !hasActiveRefunds
+      ? 'full'
+      : 'proportional';
+
+  const [mode, setMode] = useState<RefundMode>(initialMode);
+  const [status, setStatus] = useState<RefundStatus>('confirmed');
+  const [receivedBy, setReceivedBy] = useState(expense.paid_by_user_id);
+  const [refundDate, setRefundDate] = useState(() => todayPlainDate());
+  const [description, setDescription] = useState('');
+  const [note, setNote] = useState('');
+
+  // Items mode state
+  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const [itemQtys, setItemQtys] = useState<Record<string, number>>(() =>
+    Object.fromEntries(
+      expense.refundable_items.map((it) => [it.expense_item_id, 1]),
+    ),
+  );
+  const [itemsAmountDollars, setItemsAmountDollars] = useState('');
+  const [itemsAmountOverridden, setItemsAmountOverridden] = useState(false);
+
+  // Proportional / Custom mode state
+  const [amountDollars, setAmountDollars] = useState('');
+  const [customCredits, setCustomCredits] = useState<Record<string, string>>(() =>
+    Object.fromEntries(members.map((m) => [m.id, '0.00'])),
+  );
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const itemsAmountInputRef = useRef<HTMLInputElement>(null);
+
+  const memberNames = useMemo(
+    () => Object.fromEntries(members.map((m) => [m.id, m.name])),
+    [members],
+  );
+
+  const selectedItems = useMemo(
+    () =>
+      expense.refundable_items
+        .filter(
+          (it) =>
+            it.remaining_quantity > 0 && Boolean(checkedItems[it.expense_item_id]),
+        )
+        .map((it) => ({
+          expenseItemId: it.expense_item_id,
+          quantity: Math.min(
+            Math.max(1, itemQtys[it.expense_item_id] ?? 1),
+            it.remaining_quantity,
+          ),
+        })),
+    [expense.refundable_items, checkedItems, itemQtys],
+  );
+
+  const syncItemsDefaultAmount = (
+    nextChecked: Record<string, boolean>,
+    nextQtys: Record<string, number>,
+  ) => {
+    const nextSel = expense.refundable_items
+      .filter(
+        (it) =>
+          it.remaining_quantity > 0 && Boolean(nextChecked[it.expense_item_id]),
+      )
+      .map((it) => ({
+        expenseItemId: it.expense_item_id,
+        quantity: Math.min(
+          Math.max(1, nextQtys[it.expense_item_id] ?? 1),
+          it.remaining_quantity,
+        ),
+      }));
+    if (nextSel.length === 0) {
+      setItemsAmountDollars('');
+      setItemsAmountOverridden(false);
+      resetFieldAriaInvalid(itemsAmountInputRef.current);
+      return;
+    }
+    const base = computeItemsRefundPreview(expense, nextSel, null);
+    setItemsAmountDollars(
+      base.defaultAmountCents > 0 ? centsToInputValue(base.defaultAmountCents) : '',
+    );
+    setItemsAmountOverridden(false);
+    resetFieldAriaInvalid(itemsAmountInputRef.current);
+  };
+
+  const handleToggleItem = (itemId: string) => {
+    const nextChecked = { ...checkedItems, [itemId]: !checkedItems[itemId] };
+    setCheckedItems(nextChecked);
+    setError('');
+    syncItemsDefaultAmount(nextChecked, itemQtys);
+  };
+
+  const handleChangeItemQty = (itemId: string, qty: number) => {
+    const nextQtys = { ...itemQtys, [itemId]: qty };
+    setItemQtys(nextQtys);
+    setError('');
+    const nextChecked = checkedItems[itemId]
+      ? checkedItems
+      : { ...checkedItems, [itemId]: true };
+    if (!checkedItems[itemId]) {
+      setCheckedItems(nextChecked);
+    }
+    syncItemsDefaultAmount(nextChecked, nextQtys);
+  };
+
+  const preview: RefundPreviewResult = useMemo(() => {
+    if (mode === 'full') {
+      return computeFullRefundPreview(expense);
+    }
+    if (mode === 'items') {
+      const parsedOverride = itemsAmountOverridden
+        ? parseDollarsToCents(itemsAmountDollars)
+        : null;
+      if (itemsAmountOverridden && (parsedOverride === null || parsedOverride <= 0)) {
+        const base = computeItemsRefundPreview(expense, selectedItems, null);
+        return {
+          ...base,
+          amountCents: 0,
+          error: 'Enter a valid final refund amount greater than $0.00.',
+        };
+      }
+      return computeItemsRefundPreview(expense, selectedItems, parsedOverride);
+    }
+    if (mode === 'proportional') {
+      const parsed = parseDollarsToCents(amountDollars);
+      return computeProportionalRefundPreview(expense, parsed);
+    }
+    // Custom mode
+    const parsedTotal = parseDollarsToCents(amountDollars);
+    if (parsedTotal === null || parsedTotal <= 0) {
+      return {
+        amountCents: 0,
+        defaultAmountCents: 0,
+        creditedByUser: {},
+        itemAmounts: {},
+        error: 'Enter a refund amount greater than $0.00.',
+      };
+    }
+    const credits: Record<string, number> = {};
+    let sum = 0;
+    for (const m of members) {
+      const raw = (customCredits[m.id] ?? '').trim();
+      const c = raw === '' ? 0 : parseDollarsToCents(raw);
+      if (c === null) {
+        return {
+          amountCents: parsedTotal,
+          defaultAmountCents: parsedTotal,
+          creditedByUser: {},
+          itemAmounts: {},
+          error: `Enter a valid dollar credit for ${m.name}.`,
+        };
+      }
+      credits[m.id] = c;
+      sum += c;
+    }
+    if (sum !== parsedTotal) {
+      return {
+        amountCents: parsedTotal,
+        defaultAmountCents: parsedTotal,
+        creditedByUser: credits,
+        itemAmounts: {},
+        error: `Custom credits total ${formatCents(sum)} — must equal ${formatCents(parsedTotal)}.`,
+      };
+    }
+    return {
+      amountCents: parsedTotal,
+      defaultAmountCents: parsedTotal,
+      creditedByUser: credits,
+      itemAmounts: {},
+    };
+  }, [
+    mode,
+    expense,
+    selectedItems,
+    itemsAmountDollars,
+    itemsAmountOverridden,
+    amountDollars,
+    customCredits,
+    members,
+  ]);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (submitting) {
+      return;
+    }
+    setError('');
+
+    if (mode === 'full' && hasActiveRefunds) {
+      setError('Cannot create a full refund while active refunds already exist.');
+      return;
+    }
+    if (preview.error) {
+      setError(preview.error);
+      return;
+    }
+
+    const body: CreateRefundInput = {
+      mode,
+      status,
+      refund_date: refundDate,
+      received_by_user_id: receivedBy,
+      description: description.trim() || undefined,
+      note: note.trim() || undefined,
+    };
+
+    if (mode === 'items') {
+      body.items = selectedItems.map((s) => ({
+        expense_item_id: s.expenseItemId,
+        quantity: s.quantity,
+      }));
+      if (
+        itemsAmountOverridden &&
+        preview.amountCents > 0 &&
+        preview.amountCents !== preview.defaultAmountCents
+      ) {
+        body.amount_cents = preview.amountCents;
+      }
+    } else if (mode === 'proportional') {
+      body.amount_cents = preview.amountCents;
+    } else if (mode === 'custom') {
+      body.amount_cents = preview.amountCents;
+      body.custom_credits = preview.creditedByUser;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.createRefund(groupId, expense.id, body);
+      onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create refund.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const modeTabs: Array<{ id: RefundMode; label: string; disabled?: boolean }> = [];
+  if (isItemizedParent) {
+    modeTabs.push({
+      id: 'items',
+      label: 'Select Items',
+      disabled: !hasRefundableItems,
+    });
+  }
+  modeTabs.push(
+    { id: 'full', label: 'Entire Order', disabled: hasActiveRefunds },
+    { id: 'proportional', label: 'Partial Order' },
+    { id: 'custom', label: 'Exact Credits' },
+  );
+
+  const firstRefundableItemId = expense.refundable_items.find(
+    (it) => it.remaining_quantity > 0,
+  )?.expense_item_id;
+
+  return (
+    <form className="form-stack" onSubmit={handleSubmit}>
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="refund-parent-summary">
+        <div className="flex-between">
+          <strong>
+            {expense.icon ? `${expense.icon} ` : ''}
+            {expense.description}
+          </strong>
+          <span className="mono tabular" style={{ fontWeight: 750 }}>
+            {formatCents(expense.amount_cents)}
+          </span>
+        </div>
+        <div className="card-meta tabular">
+          Paid by {expense.paid_by_name} · Original splits:{' '}
+          {expense.splits
+            .map((s) => `${s.user_name} ${formatCents(s.owed_cents)}`)
+            .join(' · ')}
+          {expense.tax_cents > 0 ? ` (incl. ${formatCents(expense.tax_cents)} tax)` : ''}
+          {expense.tip_cents > 0 ? ` (incl. ${formatCents(expense.tip_cents)} tip)` : ''}
+        </div>
+      </div>
+
+      <div className="field">
+        <span className="field-label-text">Refund Mode</span>
+        <div className="split-mode-row" role="group" aria-label="Refund mode">
+          {modeTabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className="chip"
+              aria-pressed={mode === t.id}
+              disabled={t.disabled}
+              onClick={() => {
+                setMode(t.id);
+                setError('');
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {hasActiveRefunds && (
+          <span className="hint">
+            Entire Order refund is unavailable because an active refund already exists on this expense.
+          </span>
+        )}
+      </div>
+
+      {mode === 'items' && isItemizedParent && (
+        <div className="stack-sm">
+          <fieldset className="fieldset-plain">
+            <legend className="hint" style={{ marginBottom: '0.5rem' }}>
+              Select returned item(s) — each item credits strictly according to its original split plus proportional tax &amp; tip:
+            </legend>
+            <div className="refund-items-list">
+              {expense.refundable_items.map((it) => {
+                const exhausted = it.remaining_quantity <= 0;
+                const checked = !exhausted && Boolean(checkedItems[it.expense_item_id]);
+                const qty = Math.min(
+                  Math.max(1, itemQtys[it.expense_item_id] ?? 1),
+                  Math.max(1, it.remaining_quantity),
+                );
+                const unitCents = Math.round(it.amount_cents / Math.max(1, it.quantity));
+                const estLineTotal = exhausted
+                  ? 0
+                  : computeSingleItemDefaultCents(expense, it, qty);
+                const assignees = it.assigned_user_ids
+                  .map((uid) => memberNames[uid] ?? uid)
+                  .join(' & ');
+
+                return (
+                  <div
+                    key={it.expense_item_id}
+                    className={`refund-item-row ${checked ? 'is-selected' : ''} ${exhausted ? 'is-exhausted' : ''}`}
+                  >
+                    <label className="refund-item-check">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={exhausted}
+                        data-initial-focus={
+                          it.expense_item_id === firstRefundableItemId ? 'true' : undefined
+                        }
+                        onChange={() => handleToggleItem(it.expense_item_id)}
+                      />
+                      <span className="refund-item-info">
+                        <span className="refund-item-name">{it.name}</span>
+                        <span className="card-meta">
+                          {it.quantity > 1
+                            ? `${formatCents(unitCents)} each (${formatCents(it.amount_cents)} line)`
+                            : formatCents(it.amount_cents)}{' '}
+                          · Assigned to <strong>{assignees}</strong> ·{' '}
+                          {exhausted ? (
+                            <span className="badge badge-ok">Refunded</span>
+                          ) : (
+                            `${it.remaining_quantity} of ${it.quantity} remaining`
+                          )}
+                        </span>
+                      </span>
+                    </label>
+
+                    <div className="refund-item-controls">
+                      {!exhausted && it.remaining_quantity > 1 && (
+                        <label className="refund-qty-label">
+                          <span>Qty</span>
+                          <select
+                            aria-label={`Quantity for ${it.name}`}
+                            className="input input-compact mono"
+                            aria-invalid="false"
+                            value={qty}
+                            onChange={(e) =>
+                              handleChangeItemQty(it.expense_item_id, Number(e.target.value))
+                            }
+                          >
+                            {Array.from(
+                              { length: it.remaining_quantity },
+                              (_, i) => i + 1,
+                            ).map((n) => (
+                              <option key={n} value={n}>
+                                {n} of {it.remaining_quantity}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {!exhausted && (
+                        <span className="mono tabular refund-item-est">
+                          {formatCents(estLineTotal)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <div className="field">
+            <div className="flex-between">
+              <label htmlFor="refund-items-amount">Final Refund Amount ($)</label>
+              {itemsAmountOverridden && preview.defaultAmountCents > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    setItemsAmountDollars(centsToInputValue(preview.defaultAmountCents));
+                    setItemsAmountOverridden(false);
+                    resetFieldAriaInvalid(itemsAmountInputRef.current);
+                  }}
+                >
+                  Reset to {formatCents(preview.defaultAmountCents)}
+                </button>
+              )}
+            </div>
+            <input
+              ref={itemsAmountInputRef}
+              id="refund-items-amount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              placeholder="0.00"
+              className="input mono tabular"
+              required={selectedItems.length > 0}
+              aria-invalid="false"
+              data-error="refund-items-amount-err"
+              value={itemsAmountDollars}
+              onChange={(e) => {
+                setItemsAmountDollars(e.target.value);
+                setItemsAmountOverridden(true);
+              }}
+            />
+            <div id="refund-items-amount-err" className="error-msg">
+              Enter a dollar amount greater than $0.00.
+            </div>
+            <span className="hint">
+              Auto-calculated from selected items plus proportional tax &amp; tip; editable if a return fee was deducted.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {mode === 'full' && (
+        <div className="split-summary-box">
+          Reverses 100% of this expense ({formatCents(expense.amount_cents)}) using its exact original splits.
+        </div>
+      )}
+
+      {mode === 'proportional' && (
+        <div className="field">
+          <label htmlFor="refund-prop-amount">Refund Amount ($)</label>
+          <input
+            id="refund-prop-amount"
+            type="number"
+            step="0.01"
+            min="0.01"
+            placeholder="0.00"
+            className="input mono tabular"
+            required
+            data-initial-focus="true"
+            aria-invalid="false"
+            data-error="refund-prop-amount-err"
+            value={amountDollars}
+            onChange={(e) => setAmountDollars(e.target.value)}
+          />
+          <div id="refund-prop-amount-err" className="error-msg">
+            Enter a refund amount greater than $0.00.
+          </div>
+          <span className="hint">
+            Scales strictly in proportion to the original expense split ratio.
+          </span>
+        </div>
+      )}
+
+      {mode === 'custom' && (
+        <div className="stack-sm">
+          <div className="field">
+            <label htmlFor="refund-custom-amount">Total Refund Amount ($)</label>
+            <input
+              id="refund-custom-amount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              placeholder="0.00"
+              className="input mono tabular"
+              required
+              data-initial-focus="true"
+              aria-invalid="false"
+              data-error="refund-custom-amount-err"
+              value={amountDollars}
+              onChange={(e) => setAmountDollars(e.target.value)}
+            />
+            <div id="refund-custom-amount-err" className="error-msg">
+              Enter a refund amount greater than $0.00.
+            </div>
+          </div>
+          <div className="split-grid">
+            {members.map((m) => (
+              <div key={m.id} className="split-member-row">
+                <label htmlFor={`refund-custom-${m.id}`}>
+                  {m.name} credit ($)
+                </label>
+                <input
+                  id={`refund-custom-${m.id}`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  className="input input-compact mono tabular"
+                  style={{ inlineSize: '6.5rem' }}
+                  aria-invalid="false"
+                  value={customCredits[m.id] ?? '0.00'}
+                  onChange={(e) =>
+                    setCustomCredits((prev) => ({
+                      ...prev,
+                      [m.id]: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div
+        className={`preview-box ${
+          preview.error
+            ? ''
+            : status === 'pending'
+              ? 'preview-box-warn'
+              : 'preview-box-ok'
+        }`}
+      >
+        <div className="flex-between">
+          <strong>
+            Live Credit Breakdown · Received by {memberNames[receivedBy] ?? 'Member'}
+          </strong>
+          {preview.amountCents > 0 && (
+            <strong className="mono tabular">
+              -{formatCents(preview.amountCents)}
+            </strong>
+          )}
+        </div>
+        {preview.error ? (
+          <span className="muted">{preview.error}</span>
+        ) : (
+          <div className="refund-preview-rows">
+            {members.map((m) => {
+              const credit = preview.creditedByUser[m.id] ?? 0;
+              const delta = refundNetDeltaForUser(
+                preview.creditedByUser,
+                receivedBy,
+                preview.amountCents,
+                m.id,
+                status,
+              );
+              return (
+                <div key={m.id} className="refund-preview-row tabular">
+                  <span>
+                    {m.name}
+                    {m.id === currentUserId ? ' (You)' : ''} credited{' '}
+                    <strong className="mono">{formatCents(credit)}</strong>
+                  </span>
+                  <span
+                    className={`mono ${
+                      delta > 0 ? 'tone-pos' : delta < 0 ? 'tone-neg' : 'muted'
+                    }`}
+                  >
+                    {status === 'pending'
+                      ? '$0.00 (pending)'
+                      : `Net ${formatSignedCents(delta)}`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="form-row-2">
+        <div className="field">
+          <label htmlFor="refund-received-by">Received by</label>
+          <select
+            id="refund-received-by"
+            className="input"
+            aria-invalid="false"
+            value={receivedBy}
+            onChange={(e) => setReceivedBy(e.target.value)}
+          >
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+                {m.id === currentUserId ? ' (You)' : ''}
+                {m.id === expense.paid_by_user_id ? ' · Original payer' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="field">
+          <label htmlFor="refund-date">Refund Date</label>
+          <input
+            id="refund-date"
+            type="date"
+            className="input"
+            required
+            data-initial-focus={mode === 'full' ? 'true' : undefined}
+            aria-invalid="false"
+            data-error="refund-date-err"
+            value={refundDate}
+            onChange={(e) => setRefundDate(e.target.value)}
+          />
+          <div id="refund-date-err" className="error-msg">
+            Please choose a valid refund date.
+          </div>
+        </div>
+      </div>
+
+      <div className="field">
+        <span className="field-label-text">Refund Status</span>
+        <div className="split-mode-row" role="group" aria-label="Refund status">
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={status === 'confirmed'}
+            onClick={() => setStatus('confirmed')}
+          >
+            Confirmed
+          </button>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={status === 'pending'}
+            onClick={() => setStatus('pending')}
+          >
+            Pending credit
+          </button>
+        </div>
+        <span className="hint">
+          {status === 'confirmed'
+            ? 'Applies immediately to open balances and subtracts from monthly Net Spend.'
+            : 'Contributes $0.00 and stays open across settlement lines until confirmed.'}
+        </span>
+      </div>
+
+      <div className="form-row-2">
+        <div className="field">
+          <label htmlFor="refund-desc">Description (optional)</label>
+          <input
+            id="refund-desc"
+            type="text"
+            className="input"
+            placeholder="Auto-generated if left blank"
+            maxLength={200}
+            aria-invalid="false"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="refund-note">Note (optional)</label>
+          <input
+            id="refund-note"
+            type="text"
+            className="input"
+            placeholder="Return reason or restocking fee…"
+            maxLength={500}
+            aria-invalid="false"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="form-actions">
+        <button type="button" className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={submitting}
+        >
+          {submitting
+            ? 'Saving…'
+            : status === 'pending'
+              ? 'Save Pending Refund'
+              : 'Add Refund'}
+        </button>
+      </div>
+    </form>
+  );
+}

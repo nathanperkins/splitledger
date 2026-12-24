@@ -12,6 +12,10 @@ type RawReactionGroupDTO = components['schemas']['ReactionGroupDTO'];
 type RawEditPreviewResponse = components['schemas']['EditPreviewResponse'];
 type RawTagSuggestResponse = components['schemas']['TagSuggestOutputBody'];
 type RawCreateSettlementResponse = components['schemas']['CreateSettlementOutputBody'];
+type RawRefundDTO = components['schemas']['RefundDTO'];
+type RawRefundableItemDTO = components['schemas']['RefundableItemDTO'];
+type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
+type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
 
 export type UserDTO = components['schemas']['UserDTO'];
 export type GroupMemberDTO = components['schemas']['GroupMemberDTO'];
@@ -30,6 +34,12 @@ export type ExpenseEditFields = components['schemas']['ExpenseEditFieldsBody'];
 export type CreateSettlementInput = components['schemas']['CreateSettlementInputBody'];
 export type CreateGroupInput = components['schemas']['CreateGroupInputBody'];
 export type UpdateDefaultSplitInput = components['schemas']['UpdateDefaultSplitInputBody'];
+export type CreateRefundInput = components['schemas']['CreateRefundInputBody'];
+export type PatchRefundInput = components['schemas']['PatchRefundInputBody'];
+export type RefundItemDTO = components['schemas']['RefundItemDTO'];
+export type RefundItemInputDTO = components['schemas']['RefundItemInputDTO'];
+export type SettledRefundDTO = RawSettledRefundDTO;
+export type TagSpendingDTO = components['schemas']['TagSpendingDTO'];
 export type ErrorModel = components['schemas']['ErrorModel'];
 
 export type GroupSummaryDTO = Omit<RawGroupSummaryDTO, 'default_split_config'> & {
@@ -61,27 +71,48 @@ export type SettledItemDTO = Omit<RawSettledItemDTO, 'tags' | 'reactions'> & {
   tags: string[];
   reactions: ReactionGroupDTO[];
 };
+export type RefundDTO = Omit<RawRefundDTO, 'refunded_items'> & {
+  refunded_items: RefundItemDTO[];
+};
+export type RefundableItemDTO = Omit<RawRefundableItemDTO, 'assigned_user_ids'> & {
+  assigned_user_ids: string[];
+};
+export type SpendingSummaryDTO = Omit<RawSpendingSummaryDTO, 'by_tag'> & {
+  by_tag: TagSpendingDTO[];
+};
 export type LedgerResponse = Omit<
   RawLedgerResponse,
   | 'balances'
   | 'simplified_transfers'
   | 'open_expenses'
+  | 'open_refunds'
   | 'open_adjustments'
   | 'open_settlements'
   | 'checkpoints'
   | 'settled_items'
+  | 'settled_refunds'
 > & {
   balances: NonNullable<RawLedgerResponse['balances']>;
   simplified_transfers: TransferSuggestionDTO[];
   open_expenses: OpenExpenseSummaryDTO[];
+  open_refunds: RefundDTO[];
   open_adjustments: AdjustmentDTO[];
   open_settlements: SettlementDTO[];
   checkpoints: NonNullable<RawLedgerResponse['checkpoints']>;
   settled_items: SettledItemDTO[];
+  settled_refunds: SettledRefundDTO[];
 };
 export type ExpenseDetailDTO = Omit<
   RawExpenseDetailDTO,
-  'tags' | 'splits' | 'items' | 'comments' | 'reactions' | 'adjustments' | 'history'
+  | 'tags'
+  | 'splits'
+  | 'items'
+  | 'comments'
+  | 'reactions'
+  | 'adjustments'
+  | 'history'
+  | 'refunds'
+  | 'refundable_items'
 > & {
   tags: string[];
   splits: ExpenseSplitDTO[];
@@ -90,6 +121,8 @@ export type ExpenseDetailDTO = Omit<
   reactions: ReactionGroupDTO[];
   adjustments: AdjustmentDTO[];
   history: NonNullable<RawExpenseDetailDTO['history']>;
+  refunds: RefundDTO[];
+  refundable_items: RefundableItemDTO[];
 };
 export type EditPreviewResponse = Omit<
   RawEditPreviewResponse,
@@ -133,6 +166,22 @@ const normGroupDetail = (raw: RawGroupDetailDTO): GroupDetailDTO => ({
   members: raw.members ?? [],
 });
 
+const normRefund = (raw: RawRefundDTO): RefundDTO => ({
+  ...raw,
+  refunded_items: raw.refunded_items ?? [],
+  credited_by_user: raw.credited_by_user ?? {},
+});
+
+const normRefundableItem = (raw: RawRefundableItemDTO): RefundableItemDTO => ({
+  ...raw,
+  assigned_user_ids: raw.assigned_user_ids ?? [],
+});
+
+const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
+  ...raw,
+  by_tag: raw.by_tag ?? [],
+});
+
 const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
   ...raw,
   balances: raw.balances ?? [],
@@ -143,6 +192,7 @@ const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
     reactions: normReactions(e.reactions),
     splits: e.splits ?? [],
   })),
+  open_refunds: (raw.open_refunds ?? []).map(normRefund),
   open_adjustments: raw.open_adjustments ?? [],
   open_settlements: raw.open_settlements ?? [],
   checkpoints: raw.checkpoints ?? [],
@@ -150,6 +200,10 @@ const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
     ...s,
     tags: s.tags ?? [],
     reactions: normReactions(s.reactions),
+  })),
+  settled_refunds: (raw.settled_refunds ?? []).map((sr) => ({
+    ...sr,
+    credited_by_user: sr.credited_by_user ?? {},
   })),
 });
 
@@ -168,6 +222,8 @@ const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({
   reactions: normReactions(raw.reactions),
   adjustments: raw.adjustments ?? [],
   history: raw.history ?? [],
+  refunds: (raw.refunds ?? []).map(normRefund),
+  refundable_items: (raw.refundable_items ?? []).map(normRefundableItem),
 });
 
 const normPreview = (raw: RawEditPreviewResponse): EditPreviewResponse => ({
@@ -504,5 +560,59 @@ export const api = {
       { signal },
     );
     return { activities: res.activities ?? [] };
+  },
+
+  createRefund: async (
+    groupId: string,
+    expenseId: string,
+    body: CreateRefundInput,
+  ): Promise<RefundDTO> =>
+    normRefund(
+      await request<RawRefundDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}/refunds`,
+        { method: 'POST', body },
+      ),
+    ),
+
+  updateRefund: async (
+    groupId: string,
+    refundId: string,
+    body: PatchRefundInput,
+  ): Promise<RefundDTO> =>
+    normRefund(
+      await request<RawRefundDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/refunds/${encodeURIComponent(refundId)}`,
+        { method: 'PATCH', body },
+      ),
+    ),
+
+  deleteRefund: async (groupId: string, refundId: string): Promise<RefundDTO> =>
+    normRefund(
+      await request<RawRefundDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/refunds/${encodeURIComponent(refundId)}`,
+        { method: 'DELETE' },
+      ),
+    ),
+
+  restoreRefund: async (groupId: string, refundId: string): Promise<RefundDTO> =>
+    normRefund(
+      await request<RawRefundDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/refunds/${encodeURIComponent(refundId)}/restore`,
+        { method: 'POST' },
+      ),
+    ),
+
+  getSpending: async (
+    groupId: string,
+    month: string,
+    signal?: AbortSignal,
+  ): Promise<SpendingSummaryDTO> => {
+    const qs = new URLSearchParams({ month });
+    return normSpending(
+      await request<RawSpendingSummaryDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/spending?${qs.toString()}`,
+        { signal },
+      ),
+    );
   },
 };

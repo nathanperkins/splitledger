@@ -1,5 +1,5 @@
 /**
- * Location-agnostic YYYY-MM-DD calendar date helpers powered by Temporal.PlainDate.
+ * Location-agnostic YYYY-MM-DD and YYYY-MM calendar date helpers powered by Temporal.
  * Falls back to dynamically importing temporal-polyfill only when native Temporal is absent.
  */
 
@@ -8,7 +8,17 @@ interface TemporalPlainDateLike {
   readonly month: number;
   readonly day: number;
   toString(): string;
+  toPlainYearMonth(): TemporalPlainYearMonthLike;
   toLocaleString(locales?: string, options?: Intl.DateTimeFormatOptions): string;
+}
+
+interface TemporalPlainYearMonthLike {
+  readonly year: number;
+  readonly month: number;
+  toString(): string;
+  add(duration: { months?: number; years?: number }): TemporalPlainYearMonthLike;
+  subtract(duration: { months?: number; years?: number }): TemporalPlainYearMonthLike;
+  toPlainDate(day: { day: number }): TemporalPlainDateLike;
 }
 
 interface TemporalInstantLike {
@@ -26,6 +36,9 @@ interface TemporalNamespaceLike {
   };
   PlainDate: {
     from(input: string): TemporalPlainDateLike;
+  };
+  PlainYearMonth: {
+    from(input: string): TemporalPlainYearMonthLike;
   };
   Instant: {
     from(input: string): TemporalInstantLike;
@@ -53,6 +66,60 @@ export function todayPlainDate(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function currentYearMonth(): string {
+  const temporal = getTemporal();
+  if (temporal) {
+    try {
+      return temporal.Now.plainDateISO().toPlainYearMonth().toString().slice(0, 7);
+    } catch {
+      return todayPlainDate().slice(0, 7);
+    }
+  }
+  return todayPlainDate().slice(0, 7);
+}
+
+export function shiftYearMonth(ym: string, deltaMonths: number): string {
+  const trimmed = ym.trim();
+  const temporal = getTemporal();
+  if (temporal) {
+    try {
+      const parsed = temporal.PlainYearMonth.from(trimmed);
+      const next =
+        deltaMonths >= 0
+          ? parsed.add({ months: deltaMonths })
+          : parsed.subtract({ months: -deltaMonths });
+      return next.toString().slice(0, 7);
+    } catch {
+      // Fall through to pure integer month arithmetic
+    }
+  }
+  const match = /^(\d{4})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    return trimmed;
+  }
+  const total = Number(match[1]) * 12 + (Number(match[2]) - 1) + deltaMonths;
+  const year = Math.floor(total / 12);
+  const month = (total % 12 + 12) % 12 + 1;
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+}
+
+export function formatYearMonth(ym: string): string {
+  const trimmed = ym.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const temporal = getTemporal();
+  if (temporal) {
+    try {
+      const plainDate = temporal.PlainYearMonth.from(trimmed).toPlainDate({ day: 1 });
+      return plainDate.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    } catch {
+      // Fall through
+    }
+  }
+  return trimmed;
 }
 
 export function formatShortDate(isoDate: string): string {

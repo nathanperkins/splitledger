@@ -3,7 +3,9 @@ import type {
   GroupMemberDTO,
   LedgerResponse,
   OpenExpenseSummaryDTO,
+  RefundDTO,
   SettledItemDTO,
+  SettledRefundDTO,
 } from '../api/client';
 import { formatCents, formatNum, formatSignedCents } from '../lib/money';
 import { formatShortDate } from '../lib/dates';
@@ -23,6 +25,8 @@ interface LedgerFeedProps {
   onToggleSettled: () => void;
   onOpenExpense: (expenseId: string) => void;
   onToggleReaction: (expenseId: string, emoji: string, currentlyReacted: boolean) => void;
+  onConfirmRefund: (refundId: string) => void;
+  confirmingRefundIds: ReadonlySet<string>;
 }
 
 function splitModeCaption(exp: OpenExpenseSummaryDTO): string {
@@ -46,6 +50,21 @@ function splitModeCaption(exp: OpenExpenseSummaryDTO): string {
   }
 }
 
+function refundModeCaption(mode: RefundDTO['mode']): string {
+  switch (mode) {
+    case 'items':
+      return 'Item refund';
+    case 'full':
+      return 'Full refund';
+    case 'proportional':
+      return 'Proportional refund';
+    case 'custom':
+      return 'Custom credit';
+    default:
+      return mode;
+  }
+}
+
 export function LedgerFeed({
   ledger,
   members,
@@ -60,17 +79,25 @@ export function LedgerFeed({
   onToggleSettled,
   onOpenExpense,
   onToggleReaction,
+  onConfirmRefund,
+  confirmingRefundIds,
 }: LedgerFeedProps) {
   const memberNames = Object.fromEntries(members.map((m) => [m.id, m.name]));
   const sumMatches = ledger.open_cycle_net_cents === ledger.your_balance_cents;
   const hasOpenItems =
     ledger.open_adjustments.length > 0 ||
     ledger.open_expenses.length > 0 ||
+    ledger.open_refunds.length > 0 ||
     ledger.open_settlements.length > 0;
   const latestCP = ledger.latest_checkpoint;
 
   const paidByLabel = (paidById: string, fallbackName: string) =>
     paidById === currentUserId ? 'You paid' : `${fallbackName || memberNames[paidById] || 'Someone'} paid`;
+
+  const receivedByLabel = (userId: string, fallbackName: string) =>
+    userId === currentUserId
+      ? 'Received by you'
+      : `Received by ${fallbackName || memberNames[userId] || 'Someone'}`;
 
   const renderAdjustmentCard = (adj: AdjustmentDTO) => {
     const baselineShare = adj.baseline_splits[currentUserId] ?? 0;
@@ -220,6 +247,97 @@ export function LedgerFeed({
     );
   };
 
+  const renderOpenRefundCard = (ref: RefundDTO) => {
+    const isPending = ref.status === 'pending';
+    const creditEntries = Object.entries(ref.credited_by_user)
+      .filter(([, c]) => c > 0)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([uid, c]) => `${memberNames[uid] ?? uid} ${formatCents(c)}`);
+
+    return (
+      <article
+        key={ref.id}
+        className={`ledger-card ledger-card-refund ${
+          isPending ? 'ledger-card-refund-pending' : 'ledger-card-refund-confirmed'
+        }`}
+      >
+        <button
+          type="button"
+          className="card-click"
+          onClick={() => onOpenExpense(ref.expense_id)}
+        >
+          <div className="card-main">
+            <div className="card-left">
+              <div className="card-title-row">
+                <span>↩ {ref.description}</span>
+                <span className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}>
+                  {isPending ? 'Pending credit' : 'Linked refund'}
+                </span>
+                {ref.is_backdated && (
+                  <span className="badge badge-warn">Backdated</span>
+                )}
+              </div>
+              <div className="card-meta">
+                {formatShortDate(ref.refund_date)} · Linked to{' '}
+                {ref.expense_description} · {refundModeCaption(ref.mode)} ·{' '}
+                {receivedByLabel(ref.received_by_user_id, ref.received_by_name)}
+              </div>
+              {creditEntries.length > 0 && (
+                <div className="card-meta tabular">
+                  Credited: {creditEntries.join(' · ')}
+                  {ref.note ? ` · ${ref.note}` : ''}
+                </div>
+              )}
+            </div>
+            <div className="card-right">
+              <div
+                className={`card-amount tabular ${
+                  isPending ? 'tone-warn' : 'tone-pos'
+                }`}
+              >
+                -{formatCents(ref.amount_cents)}
+              </div>
+              <div
+                className={`card-net tabular ${
+                  isPending
+                    ? 'muted'
+                    : ref.user_net_cents > 0
+                      ? 'tone-pos'
+                      : ref.user_net_cents < 0
+                        ? 'tone-neg'
+                        : 'muted'
+                }`}
+              >
+                {isPending
+                  ? '$0.00 impact'
+                  : `You: ${formatSignedCents(ref.user_net_cents)}`}
+              </div>
+            </div>
+          </div>
+        </button>
+
+        {isPending && (
+          <div className="card-footer refund-card-footer">
+            <span className="card-meta">
+              $0.00 balance impact until confirmed · stays open across settlement lines
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={confirmingRefundIds.has(ref.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onConfirmRefund(ref.id);
+              }}
+            >
+              {confirmingRefundIds.has(ref.id) ? 'Confirming…' : 'Confirm credit'}
+            </button>
+          </div>
+        )}
+      </article>
+    );
+  };
+
   const renderSettledItemCard = (item: SettledItemDTO) => {
     const hasAdj = item.adjusted_delta_cents !== 0;
     return (
@@ -264,6 +382,88 @@ export function LedgerFeed({
       </article>
     );
   };
+
+  const renderSettledRefundCard = (sr: SettledRefundDTO) => (
+    <article key={sr.snapshot_id} className="ledger-card ledger-card-settled">
+      <button
+        type="button"
+        className="card-click"
+        onClick={() => onOpenExpense(sr.expense_id)}
+      >
+        <div className="card-main">
+          <div className="card-left">
+            <div className="card-title-row">
+              <span>↩ {sr.description}</span>
+              <span className="badge badge-ok">Settled refund</span>
+            </div>
+            <div className="card-meta">
+              {formatShortDate(sr.refund_date)} ·{' '}
+              {receivedByLabel(sr.received_by_user_id, sr.received_by_name)}{' '}
+              {formatCents(sr.amount_cents)} · Your credit:{' '}
+              {formatCents(sr.credited_cents)} ({sr.checkpoint_label} ·{' '}
+              {formatShortDate(sr.settled_date)})
+            </div>
+          </div>
+          <div className="card-right">
+            <div className="card-amount tabular tone-pos">
+              -{formatCents(sr.amount_cents)}
+            </div>
+            <div className="card-meta">View history</div>
+          </div>
+        </div>
+      </button>
+    </article>
+  );
+
+  // Merge open expenses and open refunds chronologically (newest date first, then created_at desc).
+  const openTimeline: Array<
+    | { kind: 'expense'; date: string; createdAt: string; item: OpenExpenseSummaryDTO }
+    | { kind: 'refund'; date: string; createdAt: string; item: RefundDTO }
+  > = [
+    ...ledger.open_expenses.map((item) => ({
+      kind: 'expense' as const,
+      date: item.expense_date,
+      createdAt: item.created_at,
+      item,
+    })),
+    ...ledger.open_refunds.map((item) => ({
+      kind: 'refund' as const,
+      date: item.refund_date,
+      createdAt: item.created_at,
+      item,
+    })),
+  ].sort((a, b) => {
+    const byDate = b.date.localeCompare(a.date);
+    if (byDate !== 0) {
+      return byDate;
+    }
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  // Merge settled expenses and settled refunds chronologically (newest date first).
+  const settledTimeline: Array<
+    | { kind: 'expense'; date: string; id: string; item: SettledItemDTO }
+    | { kind: 'refund'; date: string; id: string; item: SettledRefundDTO }
+  > = [
+    ...ledger.settled_items.map((item) => ({
+      kind: 'expense' as const,
+      date: item.expense_date,
+      id: item.snapshot_id,
+      item,
+    })),
+    ...ledger.settled_refunds.map((item) => ({
+      kind: 'refund' as const,
+      date: item.refund_date,
+      id: item.snapshot_id,
+      item,
+    })),
+  ].sort((a, b) => {
+    const byDate = b.date.localeCompare(a.date);
+    if (byDate !== 0) {
+      return byDate;
+    }
+    return b.id.localeCompare(a.id);
+  });
 
   return (
     <div className="stack-md">
@@ -319,7 +519,11 @@ export function LedgerFeed({
       {hasOpenItems ? (
         <div className="feed-list">
           {ledger.open_adjustments.map(renderAdjustmentCard)}
-          {ledger.open_expenses.map(renderOpenExpenseCard)}
+          {openTimeline.map((entry) =>
+            entry.kind === 'expense'
+              ? renderOpenExpenseCard(entry.item)
+              : renderOpenRefundCard(entry.item),
+          )}
           {ledger.open_settlements.map((st) => {
             const fromLabel = st.from_user_id === currentUserId ? 'You' : st.from_name;
             const toLabel = st.to_user_id === currentUserId ? 'you' : st.to_name;
@@ -392,8 +596,12 @@ export function LedgerFeed({
 
           {showSettled && (
             <div className="feed-list">
-              {ledger.settled_items.length > 0 ? (
-                ledger.settled_items.map(renderSettledItemCard)
+              {settledTimeline.length > 0 ? (
+                settledTimeline.map((entry) =>
+                  entry.kind === 'expense'
+                    ? renderSettledItemCard(entry.item)
+                    : renderSettledRefundCard(entry.item),
+                )
               ) : (
                 <div className="empty-cycle">
                   {searchQuery || activeTag !== 'all'

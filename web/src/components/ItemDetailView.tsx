@@ -14,6 +14,7 @@ import {
   parseDollarsToCents,
 } from '../lib/money';
 import { formatEventDate, formatShortDate } from '../lib/dates';
+import { AddRefundDialog } from './AddRefundDialog';
 import { EmojiReactions } from './EmojiReactions';
 import {
   compileSplitDraft,
@@ -79,7 +80,15 @@ function buildEditPayload(
 }
 
 function displayHistoryDate(event: string, summary: string, detail: string, createdAt: string): string {
-  if (event === 'created' || event === 'settled') {
+  if (
+    event === 'created' ||
+    event === 'settled' ||
+    event === 'refund_created' ||
+    event === 'refund_confirmed' ||
+    event === 'refund_updated' ||
+    event === 'refund_deleted' ||
+    event === 'refund_restored'
+  ) {
     const match = /\b(\d{4}-\d{2}-\d{2})\b/.exec(detail) ?? /\b(\d{4}-\d{2}-\d{2})\b/.exec(summary);
     if (match) {
       return formatShortDate(match[1]);
@@ -119,6 +128,10 @@ export function ItemDetailView({
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
   const [mutatingDelete, setMutatingDelete] = useState(false);
+  const [addRefundOpen, setAddRefundOpen] = useState(false);
+  const [mutatingRefundIds, setMutatingRefundIds] = useState<Set<string>>(() => new Set());
+  const mutatingRefundIdsRef = useRef<Set<string>>(new Set());
+  const refreshSeqRef = useRef(0);
 
   // Guard async handlers against stale groupId/expenseId switches or unmounts.
   const contextKey = `${groupId}:${expenseId}`;
@@ -128,10 +141,14 @@ export function ItemDetailView({
   useEffect(() => {
     const mountedKey = `${groupId}:${expenseId}`;
     activeKeyRef.current = mountedKey;
+    refreshSeqRef.current += 1;
+    mutatingRefundIdsRef.current.clear();
+    setMutatingRefundIds(new Set());
     const controller = new AbortController();
     setLoading(true);
     setLoadError('');
     setIsEditing(false);
+    setAddRefundOpen(false);
     setActionError('');
     setCommentText('');
     api
@@ -404,6 +421,81 @@ export function ItemDetailView({
     }
   };
 
+  const refreshDetail = async () => {
+    const keyAtStart = contextKey;
+    const seq = ++refreshSeqRef.current;
+    try {
+      const refreshed = await api.getExpense(groupId, expenseId);
+      if (activeKeyRef.current === keyAtStart && refreshSeqRef.current === seq) {
+        setDetail(refreshed);
+      }
+    } catch (err) {
+      if (activeKeyRef.current === keyAtStart && refreshSeqRef.current === seq) {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to refresh expense details.',
+        );
+      }
+    }
+  };
+
+  const handleConfirmRefund = async (refundId: string) => {
+    if (mutatingRefundIdsRef.current.has(refundId)) {
+      return;
+    }
+    const keyAtStart = contextKey;
+    mutatingRefundIdsRef.current.add(refundId);
+    setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
+    setActionError('');
+    try {
+      await api.updateRefund(groupId, refundId, { status: 'confirmed' });
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      onMutated();
+      await refreshDetail();
+    } catch (err) {
+      if (activeKeyRef.current === keyAtStart) {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to confirm refund.',
+        );
+      }
+    } finally {
+      mutatingRefundIdsRef.current.delete(refundId);
+      if (activeKeyRef.current === keyAtStart) {
+        setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
+      }
+    }
+  };
+
+  const handleDeleteRefund = async (refundId: string) => {
+    if (mutatingRefundIdsRef.current.has(refundId)) {
+      return;
+    }
+    const keyAtStart = contextKey;
+    mutatingRefundIdsRef.current.add(refundId);
+    setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
+    setActionError('');
+    try {
+      await api.deleteRefund(groupId, refundId);
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      onMutated();
+      await refreshDetail();
+    } catch (err) {
+      if (activeKeyRef.current === keyAtStart) {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to delete refund.',
+        );
+      }
+    } finally {
+      mutatingRefundIdsRef.current.delete(refundId);
+      if (activeKeyRef.current === keyAtStart) {
+        setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
+      }
+    }
+  };
+
   if (loading) {
     return (
       <section className="card detail-card">
@@ -429,11 +521,19 @@ export function ItemDetailView({
   }
 
   const isDeleted = Boolean(detail.deleted_at);
+  const hasFullRefund = detail.refunds.some((r) => r.mode === 'full');
+  const totalRefundedCents = detail.refunds.reduce((sum, r) => sum + r.amount_cents, 0);
+  const isFullyRefunded =
+    hasFullRefund || (detail.amount_cents > 0 && totalRefundedCents >= detail.amount_cents);
   const metadataEntries = Object.entries(detail.metadata);
   const isItemized = editSplit.mode === 'itemized';
   const itemizedTotal = isItemized ? computeItemizedGrandTotalCents(editSplit) : null;
   const editAmountCents = isItemized ? null : parseDollarsToCents(editDollars);
   const memberNameById = Object.fromEntries(members.map((m) => [m.id, m.name]));
+  const refundableById = Object.fromEntries(
+    detail.refundable_items.map((ri) => [ri.expense_item_id, ri]),
+  );
+  const anyItemRefunded = detail.refundable_items.some((ri) => ri.refunded_quantity > 0);
 
   return (
     <div className="stack-md">
@@ -498,6 +598,15 @@ export function ItemDetailView({
 
             {!isEditing && (
               <div className="detail-actions">
+                {!isDeleted && !isFullyRefunded && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setAddRefundOpen(true)}
+                  >
+                    Add Refund
+                  </button>
+                )}
                 {!isDeleted && (
                   <button
                     type="button"
@@ -757,18 +866,40 @@ export function ItemDetailView({
                 </tr>
               </thead>
               <tbody>
-                {detail.items.map((it, idx) => (
-                  <tr key={it.id ?? idx}>
-                    <td>{it.name}</td>
-                    <td className="muted">
-                      {it.assigned_user_ids
-                        .map((id) => memberNameById[id] ?? id)
-                        .join(', ')}
-                    </td>
-                    <td className="num">{it.quantity}</td>
-                    <td className="num">{formatCents(it.amount_cents)}</td>
-                  </tr>
-                ))}
+                {detail.items.map((it, idx) => {
+                  const refInfo = it.id ? refundableById[it.id] : undefined;
+                  return (
+                    <tr key={it.id ?? idx}>
+                      <td>
+                        <div>{it.name}</div>
+                        {refInfo && (anyItemRefunded || detail.refunds.length > 0) && (
+                          <div style={{ marginTop: '0.2rem' }}>
+                            {refInfo.remaining_quantity === 0 ? (
+                              <span className="badge badge-ok">
+                                Refunded (0 remaining)
+                              </span>
+                            ) : refInfo.refunded_quantity > 0 ? (
+                              <span className="badge badge-warn">
+                                {refInfo.remaining_quantity} of {refInfo.quantity} remaining
+                              </span>
+                            ) : (
+                              <span className="hint">
+                                {refInfo.remaining_quantity} of {refInfo.quantity} remaining
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="muted">
+                        {it.assigned_user_ids
+                          .map((id) => memberNameById[id] ?? id)
+                          .join(', ')}
+                      </td>
+                      <td className="num">{it.quantity}</td>
+                      <td className="num">{formatCents(it.amount_cents)}</td>
+                    </tr>
+                  );
+                })}
                 {detail.tax_cents > 0 && (
                   <tr>
                     <td colSpan={3} className="muted">
@@ -788,6 +919,122 @@ export function ItemDetailView({
               </tbody>
             </table>
           </div>
+        )}
+
+        {detail.refunds.length > 0 && (
+          <section className="stack-sm" aria-labelledby="linked-refunds-heading">
+            <h3 id="linked-refunds-heading" className="history-heading">
+              Linked Refunds ({detail.refunds.length})
+            </h3>
+            <div className="stack-sm">
+              {detail.refunds.map((ref) => {
+                const isPending = ref.status === 'pending';
+                const creditList = Object.entries(ref.credited_by_user)
+                  .filter(([, c]) => c > 0)
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([uid, c]) => `${memberNameById[uid] ?? uid} ${formatCents(c)}`);
+
+                return (
+                  <div
+                    key={ref.id}
+                    className={`refund-detail-card ${
+                      isPending ? 'refund-detail-pending' : 'refund-detail-confirmed'
+                    }`}
+                  >
+                    <div className="card-main">
+                      <div className="card-left">
+                        <div className="card-title-row">
+                          <span>↩ {ref.description}</span>
+                          <span
+                            className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}
+                          >
+                            {isPending ? 'Pending credit' : 'Confirmed'}
+                          </span>
+                          <span className="badge">{ref.mode}</span>
+                          {ref.is_settled && <span className="badge">Settled</span>}
+                        </div>
+                        <div className="card-meta">
+                          {formatShortDate(ref.refund_date)} · Received by{' '}
+                          {ref.received_by_user_id === currentUserId
+                            ? 'you'
+                            : ref.received_by_name ||
+                              memberNameById[ref.received_by_user_id] ||
+                              'Member'}
+                          {ref.note ? ` · ${ref.note}` : ''}
+                        </div>
+                        {ref.refunded_items.length > 0 && (
+                          <div className="card-meta tabular">
+                            Items:{' '}
+                            {ref.refunded_items
+                              .map(
+                                (ri) =>
+                                  `${ri.quantity}× ${ri.name || 'Item'} (${formatCents(ri.amount_cents)})`,
+                              )
+                              .join(', ')}
+                          </div>
+                        )}
+                        {creditList.length > 0 && (
+                          <div className="card-meta tabular">
+                            Credited: {creditList.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="card-right">
+                        <div
+                          className={`card-amount tabular ${
+                            isPending ? 'tone-warn' : 'tone-pos'
+                          }`}
+                        >
+                          -{formatCents(ref.amount_cents)}
+                        </div>
+                        <div
+                          className={`card-net tabular ${
+                            isPending
+                              ? 'muted'
+                              : ref.user_net_cents > 0
+                                ? 'tone-pos'
+                                : ref.user_net_cents < 0
+                                  ? 'tone-neg'
+                                  : 'muted'
+                          }`}
+                        >
+                          {isPending
+                            ? '$0.00 impact'
+                            : `You: ${formatSignedCents(ref.user_net_cents)}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    {!ref.is_settled && (
+                      <div className="refund-detail-actions">
+                        {isPending && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={mutatingRefundIds.has(ref.id)}
+                            onClick={() => handleConfirmRefund(ref.id)}
+                          >
+                            {mutatingRefundIds.has(ref.id)
+                              ? 'Working…'
+                              : 'Confirm credit'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={mutatingRefundIds.has(ref.id)}
+                          onClick={() => handleDeleteRefund(ref.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         )}
 
         <div className="flex-wrap">
@@ -842,11 +1089,15 @@ export function ItemDetailView({
                     )
                   : undefined;
               const toneClass =
-                h.event === 'settled'
+                h.event === 'settled' ||
+                h.event === 'refund_confirmed' ||
+                h.event === 'refund_restored'
                   ? 'tone-pos'
-                  : h.event === 'edited'
+                  : h.event === 'edited' ||
+                      h.event === 'refund_created' ||
+                      h.event === 'refund_updated'
                     ? 'tone-warn'
-                    : h.event === 'deleted'
+                    : h.event === 'deleted' || h.event === 'refund_deleted'
                       ? 'tone-neg'
                       : '';
               const cpSuffix =
@@ -890,6 +1141,20 @@ export function ItemDetailView({
           </ol>
         </section>
       </article>
+
+      <AddRefundDialog
+        open={addRefundOpen}
+        onClose={() => setAddRefundOpen(false)}
+        groupId={groupId}
+        expense={detail}
+        members={members}
+        currentUserId={currentUserId}
+        onCreated={() => {
+          setAddRefundOpen(false);
+          onMutated();
+          void refreshDetail();
+        }}
+      />
     </div>
   );
 }
