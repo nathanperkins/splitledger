@@ -743,6 +743,52 @@ body {
   padding-inline: 0.2rem;
 }
 
+/* Month Dividers & Date Badges (Splitwise-style) */
+.month-divider {
+  margin: 0.45rem 0 0.05rem;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-muted);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.month-divider:first-child {
+  margin-top: 0;
+}
+
+.date-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  inline-size: 2.35rem;
+  padding-top: 0.05rem;
+  line-height: 1.05;
+  text-align: center;
+  color: var(--color-muted);
+  user-select: none;
+}
+
+.date-badge-month {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.date-badge-day {
+  font-size: 1.2rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  margin-top: 0.05rem;
+}
+
 /* Feed Cards */
 .feed-list {
   display: grid;
@@ -1651,9 +1697,17 @@ dialog::backdrop {
   min-inline-size: 0;
 }
 
-.activity-main {
+.activity-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
   min-inline-size: 0;
   flex: 1 1 14rem;
+}
+
+.activity-main {
+  min-inline-size: 0;
+  flex: 1 1 auto;
   display: grid;
   gap: 0.15rem;
 }

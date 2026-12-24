@@ -11,6 +11,7 @@ import {
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatMinor, formatSignedMinor } from '../lib/money';
+import { DateBadge } from './DateBadge';
 
 interface SettlementDetailViewProps {
   groupId: string;
@@ -610,6 +611,7 @@ export function SettlementDetailView({
                   onClick={() => onOpenExpense(adj.expense_id)}
                 >
                   <div className="card-main">
+                    <DateBadge date={adj.baseline_settled_date} />
                     <div className="card-left">
                       <div className="card-title-row">
                         <span>
@@ -694,6 +696,7 @@ export function SettlementDetailView({
                     onClick={() => onOpenExpense(exp.expense_id)}
                   >
                     <div className="card-main">
+                      <DateBadge date={exp.expense_date} />
                       <div className="card-left">
                         <div className="card-title-row">
                           {(() => {
@@ -719,7 +722,7 @@ export function SettlementDetailView({
                           ))}
                         </div>
                         <div className="card-meta">
-                          {formatShortDate(exp.expense_date)} · {paidBy}{' '}
+                          {paidBy}{' '}
                           {formatMinor(exp.total_minor)} · Your settled share:{' '}
                           {formatMinor(exp.owed_minor)}
                         </div>
@@ -759,6 +762,7 @@ export function SettlementDetailView({
                     onClick={() => onOpenExpense(sr.expense_id)}
                   >
                     <div className="card-main">
+                      <DateBadge date={sr.refund_date} />
                       <div className="card-left">
                         <div className="card-title-row">
                           <span>
@@ -775,7 +779,7 @@ export function SettlementDetailView({
                           ))}
                         </div>
                         <div className="card-meta">
-                          {formatShortDate(sr.refund_date)} · Linked to{' '}
+                          Linked to{' '}
                           {sr.parent_description || 'expense'} · {receivedBy}{' '}
                           {formatMinor(sr.amount_minor)} · Your credit:{' '}
                           {formatMinor(sr.credited_minor)}

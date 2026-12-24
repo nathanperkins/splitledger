@@ -207,3 +207,88 @@ export function formatEventDateWithYear(rfc3339OrDate: string): string {
   }
   return formatDateWithYear(trimmed.slice(0, 10));
 }
+
+function resolvePlainDate(rfc3339OrDate: string): TemporalPlainDateLike | null {
+  const trimmed = rfc3339OrDate.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const temporal = getTemporal();
+  if (!temporal) {
+    return null;
+  }
+  try {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return temporal.PlainDate.from(trimmed);
+    }
+    const instant = temporal.Instant.from(trimmed);
+    const tz = temporal.Now.timeZoneId();
+    return instant.toZonedDateTimeISO(tz).toPlainDate();
+  } catch {
+    if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+      try {
+        return temporal.PlainDate.from(trimmed.slice(0, 10));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+export function getEventYearMonth(rfc3339OrDate: string): string {
+  const trimmed = rfc3339OrDate.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed.slice(0, 7);
+  }
+  const plain = resolvePlainDate(trimmed);
+  if (plain) {
+    return plain.toPlainYearMonth().toString().slice(0, 7);
+  }
+  return /^\d{4}-\d{2}/.test(trimmed) ? trimmed.slice(0, 7) : '';
+}
+
+const SHORT_MONTHS = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+] as const;
+
+export function getDateBadgeParts(rfc3339OrDate: string): {
+  month: string;
+  day: string;
+  isoDate: string;
+} {
+  const plain = resolvePlainDate(rfc3339OrDate);
+  if (plain) {
+    const monthIdx = plain.month - 1;
+    return {
+      month: SHORT_MONTHS[monthIdx] ?? '',
+      day: String(plain.day),
+      isoDate: plain.toString().slice(0, 10),
+    };
+  }
+  const trimmed = rfc3339OrDate.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  if (match) {
+    const monthIdx = Number(match[2]) - 1;
+    return {
+      month: SHORT_MONTHS[monthIdx] ?? match[2],
+      day: String(Number(match[3])),
+      isoDate: `${match[1]}-${match[2]}-${match[3]}`,
+    };
+  }
+  return { month: '', day: trimmed, isoDate: '' };
+}
