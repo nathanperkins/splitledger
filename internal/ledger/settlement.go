@@ -110,11 +110,20 @@ type OpenExpenseView struct {
 	IsBackdated  bool
 }
 
+// OpenRefundView represents an unsnapshotted refund visible in a user's open cycle.
+// Pending refunds are included with UserNetCents == 0 so they remain visible above settlement lines.
+type OpenRefundView struct {
+	Refund       Refund
+	UserNetCents int64
+	IsBackdated  bool
+}
+
 // UserOpenCycleView captures everything currently above a user's latest settlement line.
 type UserOpenCycleView struct {
 	UserID            string
 	LatestCheckpoint  *UserCheckpoint
 	OpenExpenses      []OpenExpenseView
+	OpenRefunds       []OpenRefundView
 	OpenAdjustments   []Adjustment
 	OpenSettlements   []Settlement
 	OpenCycleNetCents int64
@@ -136,6 +145,13 @@ func ExpenseUserNet(exp Expense, userID string) int64 {
 // Positive means the group owes the user; negative means the user owes the group.
 // Intermediate sums use big.Int to avoid spurious overflow when credits and debits cancel.
 func ComputeLifetimeBalances(memberIDs []string, expenses []Expense, settlements []Settlement) map[string]int64 {
+	return ComputeLifetimeBalancesWithRefunds(memberIDs, expenses, nil, settlements)
+}
+
+// ComputeLifetimeBalancesWithRefunds computes exact lifetime net balances for all members,
+// incorporating confirmed non-deleted linked refunds (net[U] += credited[U] - received[U]).
+// Pending and soft-deleted refunds contribute 0.
+func ComputeLifetimeBalancesWithRefunds(memberIDs []string, expenses []Expense, refunds []Refund, settlements []Settlement) map[string]int64 {
 	bigBal := make(map[string]*big.Int, len(memberIDs))
 	ensure := func(userID string) *big.Int {
 		v, ok := bigBal[userID]
@@ -155,6 +171,15 @@ func ComputeLifetimeBalances(memberIDs []string, expenses []Expense, settlements
 		ensure(exp.PaidByUserID).Add(ensure(exp.PaidByUserID), big.NewInt(exp.AmountCents))
 		for userID, owed := range exp.OwedByUser {
 			ensure(userID).Sub(ensure(userID), big.NewInt(owed))
+		}
+	}
+	for _, r := range refunds {
+		if r.Deleted || r.Status == RefundPending {
+			continue
+		}
+		ensure(r.ReceivedByUserID).Sub(ensure(r.ReceivedByUserID), big.NewInt(r.AmountCents))
+		for userID, credit := range r.CreditedByUser {
+			ensure(userID).Add(ensure(userID), big.NewInt(credit))
 		}
 	}
 	for _, st := range settlements {
@@ -249,12 +274,16 @@ type GroupState struct {
 	memberSet                   map[string]struct{}
 	expenses                    map[string]Expense
 	expenseOrder                []string
+	refunds                     map[string]Refund
+	refundOrder                 []string
 	settlements                 map[string]Settlement
 	settlementOrder             []string
 	checkpointsByUser           map[string][]UserCheckpoint
 	checkpointByID              map[string]UserCheckpoint
 	snapshotsByCP               map[string][]ExpenseUserSnapshot
 	latestSnapshot              map[string]map[string]ExpenseUserSnapshot
+	refundSnapshotsByCP         map[string][]RefundUserSnapshot
+	latestRefundSnapshot        map[string]map[string]RefundUserSnapshot
 	settledSettlements          map[string]map[string]bool
 	openAdjustments             map[string]map[string]Adjustment
 	settledAdjustmentsByExpense map[string][]Adjustment
@@ -271,10 +300,12 @@ func NewGroupState(memberIDs []string) (*GroupState, error) {
 	slices.Sort(members)
 
 	latestSnapshot := make(map[string]map[string]ExpenseUserSnapshot, len(members))
+	latestRefundSnapshot := make(map[string]map[string]RefundUserSnapshot, len(members))
 	settledSettlements := make(map[string]map[string]bool, len(members))
 	openAdjustments := make(map[string]map[string]Adjustment, len(members))
 	for _, m := range members {
 		latestSnapshot[m] = make(map[string]ExpenseUserSnapshot)
+		latestRefundSnapshot[m] = make(map[string]RefundUserSnapshot)
 		settledSettlements[m] = make(map[string]bool)
 		openAdjustments[m] = make(map[string]Adjustment)
 	}
@@ -283,11 +314,14 @@ func NewGroupState(memberIDs []string) (*GroupState, error) {
 		members:                     members,
 		memberSet:                   memberSet,
 		expenses:                    make(map[string]Expense),
+		refunds:                     make(map[string]Refund),
 		settlements:                 make(map[string]Settlement),
 		checkpointsByUser:           make(map[string][]UserCheckpoint),
 		checkpointByID:              make(map[string]UserCheckpoint),
 		snapshotsByCP:               make(map[string][]ExpenseUserSnapshot),
 		latestSnapshot:              latestSnapshot,
+		refundSnapshotsByCP:         make(map[string][]RefundUserSnapshot),
+		latestRefundSnapshot:        latestRefundSnapshot,
 		settledSettlements:          settledSettlements,
 		openAdjustments:             openAdjustments,
 		settledAdjustmentsByExpense: make(map[string][]Adjustment),
@@ -346,6 +380,9 @@ func (s *GroupState) DeleteExpense(expenseID string) error {
 	}
 	if existing.Deleted {
 		return fmt.Errorf("expense %q is already deleted", expenseID)
+	}
+	if s.hasActiveRefundForExpense(expenseID) {
+		return fmt.Errorf("cannot delete expense %q with active linked refunds; delete its refunds first", expenseID)
 	}
 	existing.Deleted = true
 	s.expenses[expenseID] = cloneExpense(existing)
@@ -555,7 +592,157 @@ func (s *GroupState) stampCheckpoint(userID, settlementID, settledDate string) U
 		}
 	}
 
+	// 4. Snapshot every confirmed, non-deleted, unsnapshotted refund involving userID.
+	// Pending refunds deliberately stay open across checkpoints until confirmed.
+	for _, rid := range s.refundOrder {
+		r := s.refunds[rid]
+		if r.Deleted || r.Status == RefundPending {
+			continue
+		}
+		if _, hasSnap := s.latestRefundSnapshot[userID][rid]; hasSnap {
+			continue
+		}
+		if !refundInvolvesUser(r, userID) {
+			continue
+		}
+		snap := RefundUserSnapshot{
+			RefundID:         r.ID,
+			ExpenseID:        r.ExpenseID,
+			UserCheckpointID: cp.ID,
+			UserID:           userID,
+			Description:      r.Description,
+			RefundDate:       r.RefundDate,
+			AmountCents:      r.AmountCents,
+			ReceivedByUserID: r.ReceivedByUserID,
+			CreditedCents:    r.CreditedByUser[userID],
+			UserNetCents:     RefundUserNet(r, userID),
+			CreditedByUser:   cloneInt64Map(r.CreditedByUser),
+		}
+		s.refundSnapshotsByCP[cp.ID] = append(s.refundSnapshotsByCP[cp.ID], snap)
+		s.latestRefundSnapshot[userID][rid] = snap
+	}
+
 	return cp
+}
+
+// AddRefund validates and adds a linked refund to the ledger.
+func (s *GroupState) AddRefund(r Refund) error {
+	if r.ID == "" {
+		return errors.New("refund ID must not be empty")
+	}
+	if _, exists := s.refunds[r.ID]; exists {
+		return fmt.Errorf("refund %q already exists", r.ID)
+	}
+	exp, ok := s.expenses[r.ExpenseID]
+	if !ok {
+		return fmt.Errorf("parent expense %q not found", r.ExpenseID)
+	}
+	if exp.Deleted {
+		return fmt.Errorf("cannot add refund to deleted expense %q", r.ExpenseID)
+	}
+	if !r.Mode.Valid() {
+		return fmt.Errorf("invalid refund mode %q", r.Mode)
+	}
+	if !r.Status.Valid() {
+		return fmt.Errorf("invalid refund status %q", r.Status)
+	}
+	if r.AmountCents <= 0 {
+		return fmt.Errorf("refund amount must be positive, got %d", r.AmountCents)
+	}
+	if r.AmountCents > MaxLedgerAmountCents {
+		return fmt.Errorf("refund amount %d exceeds maximum %d", r.AmountCents, MaxLedgerAmountCents)
+	}
+	if _, ok := s.memberSet[r.ReceivedByUserID]; !ok {
+		return fmt.Errorf("refund recipient %q is not a group member", r.ReceivedByUserID)
+	}
+	if err := validateCreditMapSum(r.CreditedByUser, r.AmountCents, s.memberSet, "refund credit"); err != nil {
+		return err
+	}
+	stored := cloneRefund(r)
+	if stored.Currency == "" {
+		stored.Currency = DefaultCurrency
+	}
+	s.refunds[stored.ID] = stored
+	s.refundOrder = append(s.refundOrder, stored.ID)
+	return nil
+}
+
+// ConfirmRefund transitions a pending, non-deleted, unsnapshotted refund to confirmed.
+func (s *GroupState) ConfirmRefund(refundID string) error {
+	r, exists := s.refunds[refundID]
+	if !exists {
+		return fmt.Errorf("refund %q not found", refundID)
+	}
+	if r.Deleted {
+		return fmt.Errorf("cannot confirm deleted refund %q", refundID)
+	}
+	if exp, ok := s.expenses[r.ExpenseID]; !ok || exp.Deleted {
+		return fmt.Errorf("cannot confirm refund %q on deleted expense %q", refundID, r.ExpenseID)
+	}
+	if s.isRefundSnapshotted(refundID) {
+		return fmt.Errorf("cannot change status of settled refund %q", refundID)
+	}
+	if r.Status == RefundConfirmed {
+		return fmt.Errorf("refund %q is already confirmed", refundID)
+	}
+	r.Status = RefundConfirmed
+	s.refunds[refundID] = cloneRefund(r)
+	return nil
+}
+
+// DeleteRefund soft-deletes an unsnapshotted refund.
+func (s *GroupState) DeleteRefund(refundID string) error {
+	r, exists := s.refunds[refundID]
+	if !exists {
+		return fmt.Errorf("refund %q not found", refundID)
+	}
+	if r.Deleted {
+		return fmt.Errorf("refund %q is already deleted", refundID)
+	}
+	if s.isRefundSnapshotted(refundID) {
+		return fmt.Errorf("cannot delete settled refund %q", refundID)
+	}
+	r.Deleted = true
+	s.refunds[refundID] = cloneRefund(r)
+	return nil
+}
+
+// RestoreRefund restores a soft-deleted unsnapshotted refund.
+func (s *GroupState) RestoreRefund(refundID string) error {
+	r, exists := s.refunds[refundID]
+	if !exists {
+		return fmt.Errorf("refund %q not found", refundID)
+	}
+	if !r.Deleted {
+		return fmt.Errorf("refund %q is not deleted", refundID)
+	}
+	if exp, ok := s.expenses[r.ExpenseID]; !ok || exp.Deleted {
+		return fmt.Errorf("cannot restore refund %q on deleted expense %q", refundID, r.ExpenseID)
+	}
+	if s.isRefundSnapshotted(refundID) {
+		return fmt.Errorf("cannot restore settled refund %q", refundID)
+	}
+	r.Deleted = false
+	s.refunds[refundID] = cloneRefund(r)
+	return nil
+}
+
+func (s *GroupState) hasActiveRefundForExpense(expenseID string) bool {
+	for _, r := range s.refunds {
+		if r.ExpenseID == expenseID && !r.Deleted {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *GroupState) isRefundSnapshotted(refundID string) bool {
+	for _, userSnaps := range s.latestRefundSnapshot {
+		if _, ok := userSnaps[refundID]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *GroupState) reconcileAdjustments(exp Expense, kind AdjustmentKind) {
@@ -594,11 +781,15 @@ func (s *GroupState) LifetimeBalances() map[string]int64 {
 	for _, id := range s.expenseOrder {
 		expenses = append(expenses, s.expenses[id])
 	}
+	refunds := make([]Refund, 0, len(s.refundOrder))
+	for _, id := range s.refundOrder {
+		refunds = append(refunds, s.refunds[id])
+	}
 	settlements := make([]Settlement, 0, len(s.settlementOrder))
 	for _, id := range s.settlementOrder {
 		settlements = append(settlements, s.settlements[id])
 	}
-	return ComputeLifetimeBalances(s.members, expenses, settlements)
+	return ComputeLifetimeBalancesWithRefunds(s.members, expenses, refunds, settlements)
 }
 
 // OpenCycleView returns the view of items above userID's latest settlement line.
@@ -610,6 +801,7 @@ func (s *GroupState) OpenCycleView(userID string) (UserOpenCycleView, error) {
 	view := UserOpenCycleView{
 		UserID:          userID,
 		OpenExpenses:    []OpenExpenseView{},
+		OpenRefunds:     []OpenRefundView{},
 		OpenAdjustments: []Adjustment{},
 		OpenSettlements: []Settlement{},
 	}
@@ -639,6 +831,30 @@ func (s *GroupState) OpenCycleView(userID string) (UserOpenCycleView, error) {
 			exp.ExpenseDate < view.LatestCheckpoint.SettledDate
 		view.OpenExpenses = append(view.OpenExpenses, OpenExpenseView{
 			Expense:      cloneExpense(exp),
+			UserNetCents: net,
+			IsBackdated:  isBackdated,
+		})
+		cycleNet.Add(cycleNet, big.NewInt(net))
+	}
+
+	for _, rid := range s.refundOrder {
+		r := s.refunds[rid]
+		if r.Deleted {
+			continue
+		}
+		if _, hasSnap := s.latestRefundSnapshot[userID][rid]; hasSnap {
+			continue
+		}
+		if !refundInvolvesUser(r, userID) {
+			continue
+		}
+		net := RefundUserNet(r, userID)
+		isBackdated := view.LatestCheckpoint != nil &&
+			r.RefundDate != "" &&
+			view.LatestCheckpoint.SettledDate != "" &&
+			r.RefundDate < view.LatestCheckpoint.SettledDate
+		view.OpenRefunds = append(view.OpenRefunds, OpenRefundView{
+			Refund:       cloneRefund(r),
 			UserNetCents: net,
 			IsBackdated:  isBackdated,
 		})
@@ -687,6 +903,20 @@ func (s *GroupState) SnapshotsForCheckpoint(checkpointID string) []ExpenseUserSn
 	out := make([]ExpenseUserSnapshot, len(snaps))
 	for i, snap := range snaps {
 		snap.OwedByUser = cloneInt64Map(snap.OwedByUser)
+		out[i] = snap
+	}
+	return out
+}
+
+// RefundSnapshotsForCheckpoint returns defensive copies of all refund snapshots anchored to checkpointID.
+func (s *GroupState) RefundSnapshotsForCheckpoint(checkpointID string) []RefundUserSnapshot {
+	snaps := s.refundSnapshotsByCP[checkpointID]
+	if len(snaps) == 0 {
+		return []RefundUserSnapshot{}
+	}
+	out := make([]RefundUserSnapshot, len(snaps))
+	for i, snap := range snaps {
+		snap.CreditedByUser = cloneInt64Map(snap.CreditedByUser)
 		out[i] = snap
 	}
 	return out

@@ -28,9 +28,12 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 		}
 
 		snapshotRecords := make(map[string][]ExpenseUserSnapshot)
+		refundSnapshotRecords := make(map[string][]RefundUserSnapshot)
 		expSeq := 0
+		refSeq := 0
 		stSeq := 0
 		var expIDs []string
+		var refIDs []string
 
 		randomOwed := func(amount int64) map[string]int64 {
 			k := 1 + rng.IntN(len(members))
@@ -52,9 +55,9 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 		}
 
 		for step := 0; step < stepsPerSeed; step++ {
-			op := rng.IntN(100)
+			op := rng.IntN(120)
 			switch {
-			case op < 35 || len(expIDs) == 0:
+			case op < 30 || len(expIDs) == 0:
 				// Add expense (floor 1¢)
 				expSeq++
 				id := fmt.Sprintf("e-%d", expSeq)
@@ -74,7 +77,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 				}
 				expIDs = append(expIDs, id)
 
-			case op < 60:
+			case op < 50:
 				// Update non-deleted expense and verify PreviewEditExpense matches UpdateExpense exactly.
 				id := expIDs[rng.IntN(len(expIDs))]
 				if st.expenses[id].Deleted {
@@ -178,17 +181,17 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					}
 				}
 
-			case op < 72:
-				// Delete non-deleted expense
+			case op < 60:
+				// Delete non-deleted expense (only when no active linked refunds exist).
 				id := expIDs[rng.IntN(len(expIDs))]
-				if st.expenses[id].Deleted {
+				if st.expenses[id].Deleted || st.hasActiveRefundForExpense(id) {
 					continue
 				}
 				if err := st.DeleteExpense(id); err != nil {
 					t.Fatalf("seed %d step %d: DeleteExpense(%s): %v", seed, step, id, err)
 				}
 
-			case op < 82:
+			case op < 68:
 				// Restore deleted expense
 				id := expIDs[rng.IntN(len(expIDs))]
 				if !st.expenses[id].Deleted {
@@ -196,6 +199,102 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 				}
 				if err := st.RestoreExpense(id); err != nil {
 					t.Fatalf("seed %d step %d: RestoreExpense(%s): %v", seed, step, id, err)
+				}
+
+			case op < 84:
+				// Add linked pending or confirmed refund (including non-payer recipients).
+				parentID := expIDs[rng.IntN(len(expIDs))]
+				parent := st.expenses[parentID]
+				if parent.Deleted {
+					continue
+				}
+				refSeq++
+				rid := fmt.Sprintf("r-%d", refSeq)
+				recipient := members[rng.IntN(len(members))]
+				status := RefundConfirmed
+				if rng.IntN(2) == 0 {
+					status = RefundPending
+				}
+				var res RefundSplitResult
+				var mode RefundMode
+				switch rng.IntN(3) {
+				case 0:
+					mode = RefundFull
+					res, err = ComputeRefundSplits(RefundSplitInput{
+						Mode:              mode,
+						ParentAmountCents: parent.AmountCents,
+						ParentOwedByUser:  parent.OwedByUser,
+						AllowedMembers:    st.memberSet,
+					})
+				case 1:
+					mode = RefundProportional
+					amt := int64(1 + rng.IntN(int(parent.AmountCents)))
+					res, err = ComputeRefundSplits(RefundSplitInput{
+						Mode:             mode,
+						ParentOwedByUser: parent.OwedByUser,
+						AmountCents:      amt,
+						AllowedMembers:   st.memberSet,
+					})
+				default:
+					mode = RefundCustom
+					amt := int64(1 + rng.IntN(10000))
+					res, err = ComputeRefundSplits(RefundSplitInput{
+						Mode:           mode,
+						AmountCents:    amt,
+						CustomCredits:  randomOwed(amt),
+						AllowedMembers: st.memberSet,
+					})
+				}
+				if err != nil {
+					t.Fatalf("seed %d step %d: ComputeRefundSplits(%s): %v", seed, step, mode, err)
+				}
+				if err := st.AddRefund(Refund{
+					ID:               rid,
+					ExpenseID:        parentID,
+					Description:      "Refund " + rid,
+					RefundDate:       randomDate(),
+					AmountCents:      res.AmountCents,
+					Currency:         DefaultCurrency,
+					ReceivedByUserID: recipient,
+					Mode:             mode,
+					Status:           status,
+					CreditedByUser:   res.CreditedByUser,
+				}); err != nil {
+					t.Fatalf("seed %d step %d: AddRefund(%s): %v", seed, step, rid, err)
+				}
+				refIDs = append(refIDs, rid)
+
+			case op < 90 && len(refIDs) > 0:
+				// Confirm a pending non-deleted unsnapshotted refund whose parent is active.
+				rid := refIDs[rng.IntN(len(refIDs))]
+				r := st.refunds[rid]
+				if r.Deleted || r.Status == RefundConfirmed || st.isRefundSnapshotted(rid) || st.expenses[r.ExpenseID].Deleted {
+					continue
+				}
+				if err := st.ConfirmRefund(rid); err != nil {
+					t.Fatalf("seed %d step %d: ConfirmRefund(%s): %v", seed, step, rid, err)
+				}
+
+			case op < 96 && len(refIDs) > 0:
+				// Soft-delete an unsnapshotted refund.
+				rid := refIDs[rng.IntN(len(refIDs))]
+				r := st.refunds[rid]
+				if r.Deleted || st.isRefundSnapshotted(rid) {
+					continue
+				}
+				if err := st.DeleteRefund(rid); err != nil {
+					t.Fatalf("seed %d step %d: DeleteRefund(%s): %v", seed, step, rid, err)
+				}
+
+			case op < 100 && len(refIDs) > 0:
+				// Restore a soft-deleted unsnapshotted refund whose parent is active.
+				rid := refIDs[rng.IntN(len(refIDs))]
+				r := st.refunds[rid]
+				if !r.Deleted || st.isRefundSnapshotted(rid) || st.expenses[r.ExpenseID].Deleted {
+					continue
+				}
+				if err := st.RestoreRefund(rid); err != nil {
+					t.Fatalf("seed %d step %d: RestoreRefund(%s): %v", seed, step, rid, err)
 				}
 
 			default:
@@ -241,7 +340,15 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 				for _, cp := range cps {
 					snaps := st.SnapshotsForCheckpoint(cp.ID)
 					snapshotRecords[cp.ID] = snaps
-					// Newly checkpointed user must immediately have an empty 0¢ open cycle.
+					rSnaps := st.RefundSnapshotsForCheckpoint(cp.ID)
+					refundSnapshotRecords[cp.ID] = rSnaps
+					for _, rs := range rSnaps {
+						if st.refunds[rs.RefundID].Status == RefundPending {
+							t.Fatalf("seed %d step %d: pending refund %s was snapshotted under %s", seed, step, rs.RefundID, cp.ID)
+						}
+					}
+					// Newly checkpointed user must immediately have a 0¢ open cycle with no confirmed items;
+					// every non-deleted pending refund involving cp.UserID must remain open with UserNetCents == 0.
 					view, err := st.OpenCycleView(cp.UserID)
 					if err != nil {
 						t.Fatalf("seed %d step %d: OpenCycleView(%s) after cp: %v", seed, step, cp.UserID, err)
@@ -252,6 +359,25 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 						len(view.OpenSettlements) != 0 ||
 						view.OpenCycleNetCents != 0 {
 						t.Fatalf("seed %d step %d: expected empty 0¢ open cycle for %s right after checkpoint %s, got %+v", seed, step, cp.UserID, cp.ID, view)
+					}
+					openRefundSet := make(map[string]bool, len(view.OpenRefunds))
+					for _, or := range view.OpenRefunds {
+						if or.Refund.Status != RefundPending || or.UserNetCents != 0 {
+							t.Fatalf("seed %d step %d: non-pending or non-zero refund remained open after cp %s: %+v", seed, step, cp.ID, or)
+						}
+						openRefundSet[or.Refund.ID] = true
+					}
+					for _, rid := range refIDs {
+						r := st.refunds[rid]
+						if r.Deleted || r.Status != RefundPending || !refundInvolvesUser(r, cp.UserID) {
+							continue
+						}
+						if _, snapped := st.latestRefundSnapshot[cp.UserID][rid]; snapped {
+							t.Fatalf("seed %d step %d: pending refund %s present in latestRefundSnapshot for %s", seed, step, rid, cp.UserID)
+						}
+						if !openRefundSet[rid] {
+							t.Fatalf("seed %d step %d: pending refund %s missing from OpenRefunds for %s after cp %s", seed, step, rid, cp.UserID, cp.ID)
+						}
 					}
 				}
 			}
@@ -286,6 +412,24 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 				}
 			}
 
+			// 2b. Every non-deleted refund has sum(CreditedByUser) == AmountCents
+			for _, rid := range refIDs {
+				r := st.refunds[rid]
+				if r.Deleted {
+					continue
+				}
+				var sumCredit int64
+				for _, c := range r.CreditedByUser {
+					if c < 0 {
+						t.Fatalf("seed %d step %d: negative credit %d on %s", seed, step, c, rid)
+					}
+					sumCredit += c
+				}
+				if sumCredit != r.AmountCents {
+					t.Fatalf("seed %d step %d: refund %s sum(Credited)=%d != AmountCents=%d", seed, step, rid, sumCredit, r.AmountCents)
+				}
+			}
+
 			// 3 & 4. Strengthened OpenCycleView and Adjustment invariants
 			for _, u := range members {
 				view, err := st.OpenCycleView(u)
@@ -314,6 +458,52 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					if oe.IsBackdated != wantBackdated {
 						t.Fatalf("seed %d step %d: IsBackdated mismatch for (%s, %s): got %v want %v", seed, step, exp.ID, u, oe.IsBackdated, wantBackdated)
 					}
+				}
+
+				expectedOpenRefunds := make(map[string]bool)
+				for _, rid := range refIDs {
+					r := st.refunds[rid]
+					if r.Deleted {
+						continue
+					}
+					if _, hasSnap := st.latestRefundSnapshot[u][rid]; hasSnap {
+						continue
+					}
+					if !refundInvolvesUser(r, u) {
+						continue
+					}
+					expectedOpenRefunds[rid] = true
+				}
+				seenOpenRefunds := make(map[string]bool, len(view.OpenRefunds))
+				for _, or := range view.OpenRefunds {
+					r, exists := st.refunds[or.Refund.ID]
+					if !exists || r.Deleted {
+						t.Fatalf("seed %d step %d: deleted or missing refund in OpenRefunds for %s: %+v", seed, step, u, or)
+					}
+					if seenOpenRefunds[r.ID] {
+						t.Fatalf("seed %d step %d: duplicate refund %s in OpenRefunds for %s", seed, step, r.ID, u)
+					}
+					seenOpenRefunds[r.ID] = true
+					if _, hasSnap := st.latestRefundSnapshot[u][r.ID]; hasSnap {
+						t.Fatalf("seed %d step %d: snapshotted refund %s leaked into OpenRefunds for %s", seed, step, r.ID, u)
+					}
+					if !refundInvolvesUser(r, u) {
+						t.Fatalf("seed %d step %d: uninvolved refund %s in OpenRefunds for %s", seed, step, r.ID, u)
+					}
+					wantNet := RefundUserNet(r, u)
+					if or.UserNetCents != wantNet {
+						t.Fatalf("seed %d step %d: open refund %s UserNetCents=%d != want %d", seed, step, r.ID, or.UserNetCents, wantNet)
+					}
+					wantBackdated := view.LatestCheckpoint != nil &&
+						r.RefundDate != "" &&
+						view.LatestCheckpoint.SettledDate != "" &&
+						r.RefundDate < view.LatestCheckpoint.SettledDate
+					if or.IsBackdated != wantBackdated {
+						t.Fatalf("seed %d step %d: refund IsBackdated mismatch for (%s, %s): got %v want %v", seed, step, r.ID, u, or.IsBackdated, wantBackdated)
+					}
+				}
+				if !reflect.DeepEqual(seenOpenRefunds, expectedOpenRefunds) {
+					t.Fatalf("seed %d step %d: OpenRefunds set mismatch for %s: got=%v want=%v", seed, step, u, seenOpenRefunds, expectedOpenRefunds)
 				}
 
 				for _, os := range view.OpenSettlements {
@@ -359,11 +549,17 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 				}
 			}
 
-			// 5. Historical ExpenseUserSnapshot records never mutate after creation
+			// 5. Historical ExpenseUserSnapshot and RefundUserSnapshot records never mutate after creation
 			for cpID, recorded := range snapshotRecords {
 				current := st.SnapshotsForCheckpoint(cpID)
 				if !reflect.DeepEqual(recorded, current) {
 					t.Fatalf("seed %d step %d: snapshots mutated for checkpoint %s", seed, step, cpID)
+				}
+			}
+			for cpID, recorded := range refundSnapshotRecords {
+				current := st.RefundSnapshotsForCheckpoint(cpID)
+				if !reflect.DeepEqual(recorded, current) {
+					t.Fatalf("seed %d step %d: refund snapshots mutated for checkpoint %s", seed, step, cpID)
 				}
 			}
 

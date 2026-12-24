@@ -133,34 +133,36 @@ type HistoryEntryDTO struct {
 
 // ExpenseDetailDTO is the full unified view of an expense returned by CRUD and detail endpoints.
 type ExpenseDetailDTO struct {
-	ID             string              `json:"id"`
-	GroupID        string              `json:"group_id"`
-	Description    string              `json:"description"`
-	Icon           string              `json:"icon"`
-	Tags           []string            `json:"tags"`
-	Metadata       map[string]string   `json:"metadata"`
-	ExpenseDate    string              `json:"expense_date"`
-	AmountCents    int64               `json:"amount_cents"`
-	Currency       string              `json:"currency"`
-	PaidByUserID   string              `json:"paid_by_user_id"`
-	PaidByName     string              `json:"paid_by_name"`
-	SplitMode      string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized"`
-	TaxCents       int64               `json:"tax_cents"`
-	TipCents       int64               `json:"tip_cents"`
-	ReceiptURI     string              `json:"receipt_uri,omitempty"`
-	DeletedAt      string              `json:"deleted_at,omitempty"`
-	CreatedBy      string              `json:"created_by"`
-	CreatedAt      string              `json:"created_at"`
-	UpdatedAt      string              `json:"updated_at"`
-	UserNetCents   int64               `json:"user_net_cents"`
-	Splits         []ExpenseSplitDTO   `json:"splits"`
-	Items          []ExpenseItemDTO    `json:"items"`
-	Comments       []ExpenseCommentDTO `json:"comments"`
-	Reactions      []ReactionGroupDTO  `json:"reactions"`
-	LatestSnapshot *ExpenseSnapshotDTO `json:"latest_snapshot,omitempty"`
-	OpenAdjustment *AdjustmentDTO      `json:"open_adjustment,omitempty"`
-	Adjustments    []AdjustmentDTO     `json:"adjustments"`
-	History        []HistoryEntryDTO   `json:"history"`
+	ID              string              `json:"id"`
+	GroupID         string              `json:"group_id"`
+	Description     string              `json:"description"`
+	Icon            string              `json:"icon"`
+	Tags            []string            `json:"tags"`
+	Metadata        map[string]string   `json:"metadata"`
+	ExpenseDate     string              `json:"expense_date"`
+	AmountCents     int64               `json:"amount_cents"`
+	Currency        string              `json:"currency"`
+	PaidByUserID    string              `json:"paid_by_user_id"`
+	PaidByName      string              `json:"paid_by_name"`
+	SplitMode       string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized"`
+	TaxCents        int64               `json:"tax_cents"`
+	TipCents        int64               `json:"tip_cents"`
+	ReceiptURI      string              `json:"receipt_uri,omitempty"`
+	DeletedAt       string              `json:"deleted_at,omitempty"`
+	CreatedBy       string              `json:"created_by"`
+	CreatedAt       string              `json:"created_at"`
+	UpdatedAt       string              `json:"updated_at"`
+	UserNetCents    int64               `json:"user_net_cents"`
+	Splits          []ExpenseSplitDTO   `json:"splits"`
+	Items           []ExpenseItemDTO    `json:"items"`
+	Comments        []ExpenseCommentDTO `json:"comments"`
+	Reactions       []ReactionGroupDTO  `json:"reactions"`
+	LatestSnapshot  *ExpenseSnapshotDTO `json:"latest_snapshot,omitempty"`
+	OpenAdjustment  *AdjustmentDTO      `json:"open_adjustment,omitempty"`
+	Adjustments     []AdjustmentDTO     `json:"adjustments"`
+	Refunds         []RefundDTO         `json:"refunds"`
+	RefundableItems []RefundableItemDTO `json:"refundable_items"`
+	History         []HistoryEntryDTO   `json:"history"`
 }
 
 // EditPreviewDTO describes the post-settlement impact of an edit for one affected member.
@@ -460,21 +462,24 @@ func settlementModelToDomain(st sqlc.Settlement) ledger.Settlement {
 	}
 }
 
-func loadGroupDomainData(ctx context.Context, q *sqlc.Queries, groupID string) (
-	[]sqlc.Expense,
-	map[string][]sqlc.ExpenseSplit,
-	[]ledger.Expense,
-	[]sqlc.Settlement,
-	[]ledger.Settlement,
-	error,
-) {
+type groupDomainData struct {
+	expRows       []sqlc.Expense
+	splitsByExp   map[string][]sqlc.ExpenseSplit
+	domainExps    []ledger.Expense
+	refundRows    []sqlc.Refund
+	domainRefunds []ledger.Refund
+	stRows        []sqlc.Settlement
+	domainSts     []ledger.Settlement
+}
+
+func loadGroupDomainData(ctx context.Context, q *sqlc.Queries, groupID string) (groupDomainData, error) {
 	expRows, err := q.ListGroupExpenses(ctx, groupID)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return groupDomainData{}, err
 	}
 	splitRows, err := q.ListGroupExpenseSplits(ctx, groupID)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return groupDomainData{}, err
 	}
 	splitsByExp := make(map[string][]sqlc.ExpenseSplit, len(expRows))
 	for _, sp := range splitRows {
@@ -485,16 +490,33 @@ func loadGroupDomainData(ctx context.Context, q *sqlc.Queries, groupID string) (
 		domainExps = append(domainExps, expenseModelToDomain(exp, splitsByExp[exp.ID]))
 	}
 
+	refundRows, err := q.ListGroupRefunds(ctx, groupID)
+	if err != nil {
+		return groupDomainData{}, err
+	}
+	domainRefunds := make([]ledger.Refund, 0, len(refundRows))
+	for _, r := range refundRows {
+		domainRefunds = append(domainRefunds, refundModelToDomain(r))
+	}
+
 	stRows, err := q.ListGroupSettlements(ctx, groupID)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return groupDomainData{}, err
 	}
 	domainSts := make([]ledger.Settlement, 0, len(stRows))
 	for _, st := range stRows {
 		domainSts = append(domainSts, settlementModelToDomain(st))
 	}
 
-	return expRows, splitsByExp, domainExps, stRows, domainSts, nil
+	return groupDomainData{
+		expRows:       expRows,
+		splitsByExp:   splitsByExp,
+		domainExps:    domainExps,
+		refundRows:    refundRows,
+		domainRefunds: domainRefunds,
+		stRows:        stRows,
+		domainSts:     domainSts,
+	}, nil
 }
 
 func buildMerchantHistory(exps []sqlc.Expense) map[string][]string {
@@ -519,10 +541,26 @@ func buildMerchantHistory(exps []sqlc.Expense) map[string][]string {
 }
 
 func toDomainItems(items []ExpenseItemDTO) ([]ledger.ExpenseItem, []ExpenseItemDTO) {
+	return toDomainItemsPreservingIDs(items, nil)
+}
+
+func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[string]struct{}) ([]ledger.ExpenseItem, []ExpenseItemDTO) {
 	outDomain := make([]ledger.ExpenseItem, len(items))
 	outDTO := make([]ExpenseItemDTO, len(items))
+	used := make(map[string]struct{}, len(items))
 	for i, it := range items {
-		id := db.NewID()
+		id := ""
+		if candidate := strings.TrimSpace(it.ID); candidate != "" && allowedExistingIDs != nil {
+			if _, ok := allowedExistingIDs[candidate]; ok {
+				if _, dup := used[candidate]; !dup {
+					id = candidate
+					used[id] = struct{}{}
+				}
+			}
+		}
+		if id == "" {
+			id = db.NewID()
+		}
 		name := strings.TrimSpace(it.Name)
 		assigned := slices.Clone(it.AssignedUserIDs)
 		outDomain[i] = ledger.ExpenseItem{
@@ -742,9 +780,13 @@ func computeSplitsForPatch(
 			}
 		}
 	case ledger.SplitItemized:
+		allowedExistingIDs := make(map[string]struct{}, len(existingItems))
+		for _, it := range existingItems {
+			allowedExistingIDs[it.ID] = struct{}{}
+		}
 		if p.Items != nil {
 			itemsReplaced = true
-			in.Items, dtoItems = toDomainItems(p.Items)
+			in.Items, dtoItems = toDomainItemsPreservingIDs(p.Items, allowedExistingIDs)
 		} else if existing.SplitMode == string(ledger.SplitItemized) {
 			existingDTO := make([]ExpenseItemDTO, 0, len(existingItems))
 			for _, it := range existingItems {
@@ -756,7 +798,7 @@ func computeSplitsForPatch(
 					AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 				})
 			}
-			in.Items, dtoItems = toDomainItems(existingDTO)
+			in.Items, dtoItems = toDomainItemsPreservingIDs(existingDTO, allowedExistingIDs)
 		}
 		// When itemized tax/tip/items change without an explicit amount_cents, let ComputeSplits compute the new grand total.
 		if p.AmountCents == nil && p.hasExplicitSplitFields() {
@@ -1085,6 +1127,53 @@ func (s *server) stampCheckpointTx(
 		}
 	}
 
+	// 4. Snapshot every confirmed, non-deleted, unsnapshotted refund involving userID.
+	// Pending refunds deliberately stay open across checkpoints until confirmed.
+	existingRefundSnaps, err := q.ListLatestRefundSnapshotsForUser(ctx, sqlc.ListLatestRefundSnapshotsForUserParams{
+		GroupID: groupID,
+		UserID:  userID,
+	})
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+	hasRefundSnap := make(map[string]struct{}, len(existingRefundSnaps))
+	for _, rs := range existingRefundSnaps {
+		hasRefundSnap[rs.RefundID] = struct{}{}
+	}
+	groupRefunds, err := q.ListGroupRefunds(ctx, groupID)
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+	for _, r := range groupRefunds {
+		if r.DeletedAt.Valid || r.Status != string(ledger.RefundConfirmed) {
+			continue
+		}
+		if _, exists := hasRefundSnap[r.ID]; exists {
+			continue
+		}
+		domR := refundModelToDomain(r)
+		if domR.ReceivedByUserID != userID && domR.CreditedByUser[userID] == 0 {
+			continue
+		}
+		if _, err := q.CreateRefundUserSnapshot(ctx, sqlc.CreateRefundUserSnapshotParams{
+			ID:               db.NewID(),
+			RefundID:         r.ID,
+			ExpenseID:        r.ExpenseID,
+			UserCheckpointID: cp.ID,
+			UserID:           userID,
+			Description:      r.Description,
+			RefundDate:       r.RefundDate,
+			AmountCents:      r.AmountCents,
+			ReceivedByUserID: r.ReceivedByUserID,
+			CreditedCents:    domR.CreditedByUser[userID],
+			UserNetCents:     ledger.RefundUserNet(domR, userID),
+			SplitsJson:       r.SplitsJson,
+			CreatedAt:        now,
+		}); err != nil {
+			return sqlc.UserCheckpoint{}, err
+		}
+	}
+
 	return cp, nil
 }
 
@@ -1182,12 +1271,22 @@ func eventSortPriority(event string) int {
 		return 2
 	case "edited":
 		return 3
-	case "deleted":
+	case "refund_created":
 		return 4
-	case "restored":
+	case "refund_confirmed":
 		return 5
-	default:
+	case "refund_updated":
 		return 6
+	case "refund_deleted":
+		return 7
+	case "refund_restored":
+		return 8
+	case "deleted":
+		return 9
+	case "restored":
+		return 10
+	default:
+		return 11
 	}
 }
 
@@ -1246,6 +1345,20 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	if err != nil {
 		return ExpenseDetailDTO{}, err
 	}
+	expRefundRows, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
+		GroupID:   groupID,
+		ExpenseID: expenseID,
+	})
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	refundSnaps, err := q.ListRefundSnapshotsForExpense(ctx, sqlc.ListRefundSnapshotsForExpenseParams{
+		GroupID:   groupID,
+		ExpenseID: expenseID,
+	})
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
 	cpRows, err := q.ListGroupCheckpoints(ctx, groupID)
 	if err != nil {
 		return ExpenseDetailDTO{}, err
@@ -1264,6 +1377,21 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		cpByID[cp.ID] = cp
 	}
 
+	var latestCallerCP *UserCheckpointDTO
+	for _, cp := range cpRows {
+		if cp.UserID != callerID {
+			continue
+		}
+		dto := checkpointToDTO(cp)
+		latestCallerCP = &dto
+		break
+	}
+
+	settledRefundIDs := make(map[string]bool, len(refundSnaps))
+	for _, rs := range refundSnaps {
+		settledRefundIDs[rs.RefundID] = true
+	}
+
 	splits := make([]ExpenseSplitDTO, 0, len(splitRows))
 	for _, sp := range splitRows {
 		splits = append(splits, ExpenseSplitDTO{
@@ -1275,6 +1403,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	}
 
 	items := make([]ExpenseItemDTO, 0, len(itemRows))
+	itemNames := make(map[string]string, len(itemRows))
 	for _, it := range itemRows {
 		items = append(items, ExpenseItemDTO{
 			ID:              it.ID,
@@ -1283,6 +1412,36 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			Quantity:        int(it.Quantity),
 			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 		})
+		itemNames[it.ID] = it.Name
+	}
+
+	priorQty := computePriorRefundedQuantities(expRefundRows, "", itemRows)
+	refundableItems := make([]RefundableItemDTO, 0, len(items))
+	for _, it := range items {
+		refundedQty := priorQty[it.ID]
+		remaining := it.Quantity - refundedQty
+		if remaining < 0 {
+			remaining = 0
+		}
+		refundableItems = append(refundableItems, RefundableItemDTO{
+			ExpenseItemID:     it.ID,
+			Name:              it.Name,
+			AmountCents:       it.AmountCents,
+			Quantity:          it.Quantity,
+			RefundedQuantity:  refundedQty,
+			RemainingQuantity: remaining,
+			AssignedUserIDs:   it.AssignedUserIDs,
+		})
+	}
+
+	refunds := make([]RefundDTO, 0, len(expRefundRows))
+	for _, r := range expRefundRows {
+		if r.DeletedAt.Valid {
+			continue
+		}
+		refunds = append(refunds, refundToDTO(
+			r, exp.Description, itemNames, members.Names, callerID, latestCallerCP, settledRefundIDs[r.ID],
+		))
 	}
 
 	var expReactionsRaw []sqlc.Reaction
@@ -1393,6 +1552,20 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 					}
 				}
 			}
+		case "refund_created", "refund_confirmed":
+			if afterStr != "" {
+				var rs refundAuditState
+				if json.Unmarshal([]byte(afterStr), &rs) == nil && rs.AmountCents > 0 {
+					label := "Refund"
+					if rs.Status == string(ledger.RefundPending) {
+						label = "Pending refund"
+					} else if a.Action == "refund_confirmed" {
+						label = "Confirmed refund"
+					}
+					detail = fmt.Sprintf("%s of %s on %s (%s)",
+						label, ledger.FormatCents(rs.AmountCents), rs.RefundDate, rs.Description)
+				}
+			}
 		}
 		history = append(history, HistoryEntryDTO{
 			ID:          a.ID,
@@ -1431,33 +1604,35 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	}
 
 	return ExpenseDetailDTO{
-		ID:             exp.ID,
-		GroupID:        exp.GroupID,
-		Description:    exp.Description,
-		Icon:           exp.Icon,
-		Tags:           parseTagsJSON(exp.TagsJson),
-		Metadata:       parseMetadataJSON(exp.MetadataJson),
-		ExpenseDate:    exp.ExpenseDate,
-		AmountCents:    exp.AmountCents,
-		Currency:       exp.Currency,
-		PaidByUserID:   exp.PaidByUserID,
-		PaidByName:     members.Names[exp.PaidByUserID],
-		SplitMode:      exp.SplitMode,
-		TaxCents:       exp.TaxCents,
-		TipCents:       exp.TipCents,
-		ReceiptURI:     receiptURI,
-		DeletedAt:      deletedAt,
-		CreatedBy:      exp.CreatedBy,
-		CreatedAt:      exp.CreatedAt,
-		UpdatedAt:      exp.UpdatedAt,
-		UserNetCents:   ledger.ExpenseUserNet(domExp, callerID),
-		Splits:         splits,
-		Items:          items,
-		Comments:       comments,
-		Reactions:      groupReactions(expReactionsRaw, members.Names, callerID),
-		LatestSnapshot: latestCallerSnap,
-		OpenAdjustment: openCallerAdj,
-		Adjustments:    adjs,
-		History:        history,
+		ID:              exp.ID,
+		GroupID:         exp.GroupID,
+		Description:     exp.Description,
+		Icon:            exp.Icon,
+		Tags:            parseTagsJSON(exp.TagsJson),
+		Metadata:        parseMetadataJSON(exp.MetadataJson),
+		ExpenseDate:     exp.ExpenseDate,
+		AmountCents:     exp.AmountCents,
+		Currency:        exp.Currency,
+		PaidByUserID:    exp.PaidByUserID,
+		PaidByName:      members.Names[exp.PaidByUserID],
+		SplitMode:       exp.SplitMode,
+		TaxCents:        exp.TaxCents,
+		TipCents:        exp.TipCents,
+		ReceiptURI:      receiptURI,
+		DeletedAt:       deletedAt,
+		CreatedBy:       exp.CreatedBy,
+		CreatedAt:       exp.CreatedAt,
+		UpdatedAt:       exp.UpdatedAt,
+		UserNetCents:    ledger.ExpenseUserNet(domExp, callerID),
+		Splits:          splits,
+		Items:           items,
+		Comments:        comments,
+		Reactions:       groupReactions(expReactionsRaw, members.Names, callerID),
+		LatestSnapshot:  latestCallerSnap,
+		OpenAdjustment:  openCallerAdj,
+		Adjustments:     adjs,
+		Refunds:         refunds,
+		RefundableItems: refundableItems,
+		History:         history,
 	}, nil
 }

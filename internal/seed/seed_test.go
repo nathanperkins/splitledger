@@ -167,8 +167,8 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		user sqlc.User
 		bal  int64
 	}{
-		"Alex": {alex, 13810}, // +800 adj + 1000 park - 1200 coffee + 3400 target + 6600 amazon + 3210 TJ
-		"Sam":  {sam, -13810},
+		"Alex": {alex, 12910}, // +800 adj + 1000 park - 1200 coffee + 3400 target + 6600 amazon + 3210 TJ - 900 refund
+		"Sam":  {sam, -12910},
 	}
 	for name, tc := range wantHousehold {
 		var l api.LedgerResponse
@@ -183,6 +183,9 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		}
 		if l.LatestCheckpoint == nil {
 			t.Errorf("Household %s missing LatestCheckpoint", name)
+		}
+		if len(l.OpenRefunds) != 2 {
+			t.Errorf("Household %s open_refunds count = %d, want 2", name, len(l.OpenRefunds))
 		}
 		if len(l.OpenAdjustments) != 1 || l.OpenAdjustments[0].DeltaCents != (func() int64 {
 			if name == "Alex" {

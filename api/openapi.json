@@ -514,6 +514,93 @@
         ],
         "type": "object"
       },
+      "CreateRefundInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateRefundInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "description": "Refund amount in cents (optional for full and items modes)",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "currency": {
+            "description": "ISO currency code (defaults to USD; only USD supported)",
+            "maxLength": 8,
+            "type": "string"
+          },
+          "custom_credits": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Explicit per-member credit cents for custom mode",
+            "type": "object"
+          },
+          "description": {
+            "description": "Optional refund description",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "items": {
+            "description": "Selected expense line items for items mode",
+            "items": {
+              "$ref": "#/components/schemas/RefundItemInputDTO"
+            },
+            "maxItems": 200,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "description": "Refund split mode",
+            "enum": [
+              "full",
+              "items",
+              "proportional",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "description": "Optional note",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "received_by_user_id": {
+            "description": "Member receiving the refund (defaults to parent payer)",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "refund_date": {
+            "description": "ISO refund date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "status": {
+            "description": "Refund status (defaults to confirmed)",
+            "enum": [
+              "pending",
+              "confirmed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_date",
+          "mode"
+        ],
+        "type": "object"
+      },
       "CreateSettlementInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -1055,6 +1142,24 @@
           "receipt_uri": {
             "type": "string"
           },
+          "refundable_items": {
+            "items": {
+              "$ref": "#/components/schemas/RefundableItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "refunds": {
+            "items": {
+              "$ref": "#/components/schemas/RefundDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "split_mode": {
             "enum": [
               "equal",
@@ -1123,6 +1228,8 @@
           "comments",
           "reactions",
           "adjustments",
+          "refunds",
+          "refundable_items",
           "history"
         ],
         "type": "object"
@@ -1690,6 +1797,15 @@
               "null"
             ]
           },
+          "open_refunds": {
+            "items": {
+              "$ref": "#/components/schemas/RefundDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "open_settlements": {
             "items": {
               "$ref": "#/components/schemas/SettlementDTO"
@@ -1706,6 +1822,15 @@
           "settled_items": {
             "items": {
               "$ref": "#/components/schemas/SettledItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settled_refunds": {
+            "items": {
+              "$ref": "#/components/schemas/SettledRefundDTO"
             },
             "type": [
               "array",
@@ -1737,11 +1862,13 @@
           "balances",
           "simplified_transfers",
           "open_expenses",
+          "open_refunds",
           "open_adjustments",
           "open_settlements",
           "checkpoints",
           "settled_count",
-          "settled_items"
+          "settled_items",
+          "settled_refunds"
         ],
         "type": "object"
       },
@@ -1926,6 +2053,44 @@
         ],
         "type": "object"
       },
+      "PatchRefundInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PatchRefundInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "description": {
+            "description": "Updated refund description",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "note": {
+            "description": "Updated note",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "refund_date": {
+            "description": "Updated ISO refund date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "status": {
+            "description": "Updated refund status",
+            "enum": [
+              "pending",
+              "confirmed"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ReactionBody": {
         "additionalProperties": false,
         "properties": {
@@ -2039,6 +2204,223 @@
           "entity_type",
           "entity_id",
           "reactions"
+        ],
+        "type": "object"
+      },
+      "RefundDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RefundDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "credited_by_user": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "deleted_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_backdated": {
+            "type": "boolean"
+          },
+          "is_settled": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "full",
+              "items",
+              "proportional",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "received_by_name": {
+            "type": "string"
+          },
+          "received_by_user_id": {
+            "type": "string"
+          },
+          "refund_date": {
+            "type": "string"
+          },
+          "refunded_items": {
+            "items": {
+              "$ref": "#/components/schemas/RefundItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "confirmed"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "expense_id",
+          "expense_description",
+          "description",
+          "refund_date",
+          "amount_cents",
+          "currency",
+          "received_by_user_id",
+          "received_by_name",
+          "mode",
+          "refunded_items",
+          "credited_by_user",
+          "status",
+          "note",
+          "user_net_cents",
+          "is_backdated",
+          "is_settled",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "RefundItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expense_item_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expense_item_id",
+          "quantity",
+          "amount_cents"
+        ],
+        "type": "object"
+      },
+      "RefundItemInputDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "expense_item_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "quantity": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expense_item_id",
+          "quantity"
+        ],
+        "type": "object"
+      },
+      "RefundableItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "assigned_user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "expense_item_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "refunded_quantity": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "remaining_quantity": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expense_item_id",
+          "name",
+          "amount_cents",
+          "quantity",
+          "refunded_quantity",
+          "remaining_quantity",
+          "assigned_user_ids"
         ],
         "type": "object"
       },
@@ -2160,6 +2542,82 @@
         ],
         "type": "object"
       },
+      "SettledRefundDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checkpoint_id": {
+            "type": "string"
+          },
+          "checkpoint_label": {
+            "type": "string"
+          },
+          "checkpoint_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "credited_by_user": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "credited_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "received_by_name": {
+            "type": "string"
+          },
+          "received_by_user_id": {
+            "type": "string"
+          },
+          "refund_date": {
+            "type": "string"
+          },
+          "refund_id": {
+            "type": "string"
+          },
+          "settled_date": {
+            "type": "string"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "refund_id",
+          "expense_id",
+          "checkpoint_id",
+          "checkpoint_seq",
+          "checkpoint_label",
+          "settled_date",
+          "description",
+          "refund_date",
+          "amount_cents",
+          "received_by_user_id",
+          "received_by_name",
+          "credited_cents",
+          "user_net_cents",
+          "credited_by_user"
+        ],
+        "type": "object"
+      },
       "SettlementDTO": {
         "additionalProperties": false,
         "properties": {
@@ -2220,6 +2678,93 @@
           "settled_date",
           "created_by",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "SpendingSummaryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SpendingSummaryDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "by_tag": {
+            "items": {
+              "$ref": "#/components/schemas/TagSpendingDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "confirmed_refunds_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_spend_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "month": {
+            "type": "string"
+          },
+          "net_spend_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "month",
+          "gross_spend_cents",
+          "confirmed_refunds_cents",
+          "net_spend_cents",
+          "pending_refunds_cents",
+          "by_tag"
+        ],
+        "type": "object"
+      },
+      "TagSpendingDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_refunds_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_spend_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "net_spend_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "gross_spend_cents",
+          "confirmed_refunds_cents",
+          "net_spend_cents",
+          "pending_refunds_cents"
         ],
         "type": "object"
       },
@@ -3272,6 +3817,70 @@
         ]
       }
     },
+    "/api/groups/{groupId}/expenses/{expenseId}/refunds": {
+      "post": {
+        "description": "Creates a linked refund (full, items, proportional, or custom) against an existing expense in the group.",
+        "operationId": "create-refund",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Parent expense identifier",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Parent expense identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRefundInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundDTO"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create linked refund",
+        "tags": [
+          "Refunds"
+        ]
+      }
+    },
     "/api/groups/{groupId}/expenses/{expenseId}/restore": {
       "post": {
         "description": "Restores a soft-deleted expense and removes or recomputes post-settlement adjustments.",
@@ -3562,6 +4171,176 @@
         ]
       }
     },
+    "/api/groups/{groupId}/refunds/{refundId}": {
+      "delete": {
+        "description": "Soft-deletes an unsnapshotted refund so it no longer counts toward balances or remaining refundable quantities.",
+        "operationId": "delete-refund",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refund identifier",
+            "in": "path",
+            "name": "refundId",
+            "required": true,
+            "schema": {
+              "description": "Refund identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Soft-delete refund",
+        "tags": [
+          "Refunds"
+        ]
+      },
+      "patch": {
+        "description": "Updates metadata or transitions an unsnapshotted refund between pending and confirmed.",
+        "operationId": "update-refund",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refund identifier",
+            "in": "path",
+            "name": "refundId",
+            "required": true,
+            "schema": {
+              "description": "Refund identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchRefundInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update or confirm refund",
+        "tags": [
+          "Refunds"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/refunds/{refundId}/restore": {
+      "post": {
+        "description": "Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities allow it.",
+        "operationId": "restore-refund",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refund identifier",
+            "in": "path",
+            "name": "refundId",
+            "required": true,
+            "schema": {
+              "description": "Refund identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Restore refund",
+        "tags": [
+          "Refunds"
+        ]
+      }
+    },
     "/api/groups/{groupId}/settlements": {
       "post": {
         "description": "Records a payment between two group members and stamps personal Settlement Line checkpoints only for involved members whose balance hits $0.00.",
@@ -3613,6 +4392,61 @@
         "summary": "Record settlement",
         "tags": [
           "Ledger"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/spending": {
+      "get": {
+        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, and tag rollups for the given YYYY-MM month.",
+        "operationId": "get-group-spending",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Month formatted as YYYY-MM",
+            "explode": false,
+            "in": "query",
+            "name": "month",
+            "schema": {
+              "description": "Month formatted as YYYY-MM",
+              "maxLength": 7,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendingSummaryDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get monthly net spending summary",
+        "tags": [
+          "Refunds"
         ]
       }
     },

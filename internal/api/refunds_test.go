@@ -1,0 +1,631 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+)
+
+func setupRefundAPITest(t *testing.T) (*httptest.Server, *auth.SessionManager, *sqlc.Queries, sqlc.User, sqlc.User, sqlc.User, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	sqlDB, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	q := sqlc.New(sqlDB)
+	sessions, err := auth.NewSessionManager([]byte("refund-api-test-secret-32-bytes!"), false)
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	router, _ := NewRouter(Deps{
+		DB:       sqlDB,
+		Queries:  q,
+		Sessions: sessions,
+		Env:      "test",
+		DevAuth:  true,
+	})
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+
+	now := db.NowRFC3339()
+	createUser := func(id, email, name, venmo string) sqlc.User {
+		u, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+			ID: id, Email: email, Name: name, VenmoHandle: venmo, CreatedAt: now,
+		})
+		if err != nil {
+			t.Fatalf("create user %s: %v", name, err)
+		}
+		return u
+	}
+	alex := createUser("u-alex", "alex@example.com", "Alex", "alex-v")
+	sam := createUser("u-sam", "sam@example.com", "Sam", "sam-v")
+	eve := createUser("u-eve", "eve@example.com", "Eve", "eve-v")
+
+	doJSON := func(userID, method, path string, body any, want int, out any) {
+		t.Helper()
+		var buf bytes.Buffer
+		if body != nil {
+			if err := json.NewEncoder(&buf).Encode(body); err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		tok, _ := sessions.Sign(userID)
+		req.AddCookie(sessions.BuildCookie(tok))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != want {
+			var raw bytes.Buffer
+			_, _ = raw.ReadFrom(resp.Body)
+			t.Fatalf("%s %s status=%d want=%d body=%s", method, path, resp.StatusCode, want, raw.String())
+		}
+		if out != nil {
+			if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+				t.Fatalf("decode %s %s: %v", method, path, err)
+			}
+		}
+	}
+
+	var gA, gB GroupDetailDTO
+	doJSON(alex.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":           "Household A",
+		"member_ids":     []string{sam.ID},
+		"simplify_debts": false,
+	}, http.StatusCreated, &gA)
+	doJSON(eve.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":           "Group B",
+		"member_ids":     []string{},
+		"simplify_debts": true,
+	}, http.StatusCreated, &gB)
+
+	return ts, sessions, q, alex, sam, eve, gA.ID, gB.ID
+}
+
+func doRefundReq(t *testing.T, ts *httptest.Server, sessions *auth.SessionManager, userID, method, path string, body any) (*http.Response, []byte) {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+	}
+	req, err := http.NewRequest(method, ts.URL+path, &buf)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if userID != "" {
+		tok, _ := sessions.Sign(userID)
+		req.AddCookie(sessions.BuildCookie(tok))
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do %s %s: %v", method, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out bytes.Buffer
+	_, _ = out.ReadFrom(resp.Body)
+	return resp, out.Bytes()
+}
+
+func TestRefundAPI_AuthIDORAndSettledImmutability(t *testing.T) {
+	ts, sessions, _, alex, sam, eve, gA, gB := setupRefundAPITest(t)
+
+	// Create an expense in group A.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"description":     "Groceries",
+		"expense_date":    "2026-12-05",
+		"amount_cents":    10000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"tags":            []string{"groceries", "costco"},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var exp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &exp)
+
+	// 401 unauthenticated.
+	resp, _ = doRefundReq(t, ts, sessions, "", http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-12", nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth spending status=%d want 401", resp.StatusCode)
+	}
+	resp, _ = doRefundReq(t, ts, sessions, "", http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06", "mode": "full",
+	})
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth create refund status=%d want 401", resp.StatusCode)
+	}
+
+	// 403 non-member Eve.
+	resp, _ = doRefundReq(t, ts, sessions, eve.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06", "mode": "full",
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-member create refund status=%d want 403", resp.StatusCode)
+	}
+	resp, _ = doRefundReq(t, ts, sessions, eve.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-12", nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-member spending status=%d want 403", resp.StatusCode)
+	}
+
+	// Cross-group IDOR: Eve tries referencing group A's expense ID under her own group B -> 404.
+	resp, _ = doRefundReq(t, ts, sessions, eve.ID, http.MethodPost, "/api/groups/"+gB+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06", "mode": "full",
+	})
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("cross-group create refund status=%d want 404", resp.StatusCode)
+	}
+
+	// Create confirmed refund in group A received by Sam (non-payer) -> Alex +$10, Sam -$10, total Sam owes Alex $60.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"refund_date":         "2026-12-06",
+		"mode":                "proportional",
+		"status":              "confirmed",
+		"received_by_user_id": sam.ID,
+		"amount_cents":        2000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var ref RefundDTO
+	_ = json.Unmarshal(body, &ref)
+
+	// Cross-group IDOR on PATCH/DELETE/restore refund.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPatch, "/api/groups/" + gB + "/refunds/" + ref.ID},
+		{http.MethodDelete, "/api/groups/" + gB + "/refunds/" + ref.ID},
+		{http.MethodPost, "/api/groups/" + gB + "/refunds/" + ref.ID + "/restore"},
+	} {
+		var payload any
+		if tc.method == http.MethodPatch {
+			payload = map[string]any{"status": "pending"}
+		}
+		resp, _ = doRefundReq(t, ts, sessions, eve.ID, tc.method, tc.path, payload)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("cross-group %s %s status=%d want 404", tc.method, tc.path, resp.StatusCode)
+		}
+	}
+
+	// Venmo link with simplify_debts=false must reflect non-payer refund ($50 + $10 = $60.00).
+	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodGet, "/api/groups/"+gA+"/venmo-link?to_user_id="+alex.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("venmo link status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var venmo struct {
+		AmountCents int64 `json:"amount_cents"`
+	}
+	_ = json.Unmarshal(body, &venmo)
+	if venmo.AmountCents != 6000 {
+		t.Fatalf("venmo amount_cents = %d, want 6000", venmo.AmountCents)
+	}
+
+	// Settle $60.00 -> snapshots the confirmed refund!
+	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+gA+"/settlements", map[string]any{
+		"from_user_id": sam.ID,
+		"to_user_id":   alex.ID,
+		"amount_cents": 6000,
+		"method":       "venmo",
+		"settled_date": "2026-12-10",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("settlement status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Settled refund appears in settled_refunds and increments settled_count.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/ledger?include_settled=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ledger status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var ledgerResp LedgerResponse
+	_ = json.Unmarshal(body, &ledgerResp)
+	if len(ledgerResp.SettledRefunds) != 1 || ledgerResp.SettledCount != 2 {
+		t.Fatalf("expected 1 settled refund and settled_count=2, got refunds=%d count=%d", len(ledgerResp.SettledRefunds), ledgerResp.SettledCount)
+	}
+
+	// Reject deleting or changing status of settled refund with 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/refunds/"+ref.ID, nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("delete settled refund status=%d want 409", resp.StatusCode)
+	}
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/refunds/"+ref.ID, map[string]any{
+		"status": "pending",
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("change settled refund status status=%d want 409", resp.StatusCode)
+	}
+}
+
+func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
+	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
+
+	// Multi-tag expense in Nov 2026 + cross-month refund in Dec 2026.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"description":     "Costco Bulk",
+		"expense_date":    "2026-11-28",
+		"amount_cents":    10000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"tags":            []string{"groceries", "costco"},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create Nov expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var novExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &novExp)
+
+	// Itemized expense in Dec 2026 with qty 1 solo item.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"description":     "Amazon Box",
+		"expense_date":    "2026-12-02",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "itemized",
+		"tax_cents":       0,
+		"items": []map[string]any{
+			{"name": "Kettle", "amount_cents": 5000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+		},
+		"tags": []string{"household", "kitchen"},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create itemized status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var decExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &decExp)
+	kettleID := decExp.Items[0].ID
+
+	// Soft-deleted expense refund rejected with 409.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"description": "Deleted", "expense_date": "2026-12-03", "amount_cents": 500, "paid_by_user_id": alex.ID,
+	})
+	var delExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &delExp)
+	_, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/expenses/"+delExp.ID, nil)
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+delExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-04", "mode": "full",
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("refund deleted expense status=%d want 409", resp.StatusCode)
+	}
+
+	// Confirmed cross-month refund in Dec against Nov Costco Bulk ($20 -> inherits groceries + costco).
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+novExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-05", "mode": "proportional", "status": "confirmed", "amount_cents": 2000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for cross-month refund, got %d", resp.StatusCode)
+	}
+
+	// Pending refund in Dec against Amazon Box ($50 kettle).
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+decExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06", "mode": "items", "status": "pending",
+		"items": []map[string]any{{"expense_item_id": kettleID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for pending kettle refund, got %d body=%s", resp.StatusCode, string(body))
+	}
+	var pendingKettle RefundDTO
+	_ = json.Unmarshal(body, &pendingKettle)
+
+	// Invalid month -> 422.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-13", nil)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid month status=%d want 422", resp.StatusCode)
+	}
+
+	// Verify Nov spending counts multi-tag Costco Bulk once in headline gross/net ($100), and under both tags.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-11", nil)
+	var novSpend SpendingSummaryDTO
+	_ = json.Unmarshal(body, &novSpend)
+	if novSpend.GrossSpendCents != 10000 || novSpend.NetSpendCents != 10000 || len(novSpend.ByTag) != 2 {
+		t.Fatalf("unexpected Nov spending: %+v", novSpend)
+	}
+
+	// Verify Dec spending: gross $50, confirmed refund $20, net $30, pending $50.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-12", nil)
+	var decSpend SpendingSummaryDTO
+	_ = json.Unmarshal(body, &decSpend)
+	if decSpend.GrossSpendCents != 5000 || decSpend.ConfirmedRefundsCents != 2000 || decSpend.NetSpendCents != 3000 || decSpend.PendingRefundsCents != 5000 {
+		t.Fatalf("unexpected Dec spending: %+v", decSpend)
+	}
+	byTag := map[string]TagSpendingDTO{}
+	for _, tg := range decSpend.ByTag {
+		byTag[tg.Tag] = tg
+	}
+	if byTag["costco"].NetSpendCents != -2000 || byTag["groceries"].NetSpendCents != -2000 || byTag["kitchen"].PendingRefundsCents != 5000 {
+		t.Fatalf("unexpected Dec tag rollups: %+v", byTag)
+	}
+
+	// Soft-delete pending kettle refund -> activity can_restore=true, quantity becomes refundable again!
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/refunds/"+pendingKettle.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete pending refund status=%d want 200", resp.StatusCode)
+	}
+	// Concurrent create of 2 refunds for the single remaining kettle: strictly 1 succeeds, 1 fails 422!
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			r, _ := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+decExp.ID+"/refunds", map[string]any{
+				"refund_date": "2026-12-07", "mode": "items", "status": "confirmed",
+				"items": []map[string]any{{"expense_item_id": kettleID, "quantity": 1}},
+			})
+			codes[idx] = r.StatusCode
+		}(i)
+	}
+	wg.Wait()
+	created, rejected := 0, 0
+	for _, c := range codes {
+		if c == http.StatusCreated {
+			created++
+		} else if c == http.StatusUnprocessableEntity {
+			rejected++
+		}
+	}
+	if created != 1 || rejected != 1 {
+		t.Fatalf("expected 1 created and 1 rejected under concurrent over-refund race, got codes=%v", codes)
+	}
+
+	// Attempting to restore deleted kettle refund now conflicts (409) because quantity is exhausted!
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/refunds/"+pendingKettle.ID+"/restore", nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("restore exhausted refund status=%d want 409", resp.StatusCode)
+	}
+}
+
+func TestRefundAPI_ItemizedPatchProtectionAndIDPreservation(t *testing.T) {
+	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
+
+	// Create itemized expense with Soap qty 2 and Yoga Mat qty 1.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"description":     "Amazon Order",
+		"expense_date":    "2026-12-02",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "itemized",
+		"tax_cents":       0,
+		"items": []map[string]any{
+			{"id": "client-ignored-id", "name": "Soap", "amount_cents": 4000, "quantity": 2, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"name": "Yoga Mat", "amount_cents": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create itemized status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var exp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &exp)
+	soapID, yogaID := exp.Items[0].ID, exp.Items[1].ID
+	if soapID == "client-ignored-id" {
+		t.Fatal("create expense must strictly generate server IDs and ignore client item IDs")
+	}
+
+	// Refund 1 unit of Soap.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-03", "mode": "items", "status": "confirmed",
+		"items": []map[string]any{{"expense_item_id": soapID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create soap refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// 1. Switching split_mode away from itemized -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
+		"split_mode":   "equal",
+		"amount_cents": 8000,
+		"participants": []string{alex.ID, sam.ID},
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("switch off itemized status=%d want 409", resp.StatusCode)
+	}
+
+	// 2. Deleting refunded item Soap -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
+		"items": []map[string]any{
+			{"id": yogaID, "name": "Yoga Mat", "amount_cents": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+		},
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("delete refunded item status=%d want 409", resp.StatusCode)
+	}
+
+	// 3. Reducing refunded item qty to 0 is rejected (422 schema), so bump refunded qty to 2 via valid second refund?
+	// First check valid edit: increase Soap qty 2 -> 3 preserving soapID and yogaID, then confirm qty 2 < 2?
+	// Let's preserve IDs while updating Yoga Mat price and Soap qty 2 -> 3.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
+		"items": []map[string]any{
+			{"id": soapID, "name": "Soap", "amount_cents": 6000, "quantity": 3, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"id": yogaID, "name": "Yoga Mat", "amount_cents": 4500, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+		},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid itemized patch status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var updated ExpenseDetailDTO
+	_ = json.Unmarshal(body, &updated)
+	if updated.Items[0].ID != soapID || updated.Items[1].ID != yogaID {
+		t.Fatalf("expected item IDs preserved (%s, %s), got (%s, %s)", soapID, yogaID, updated.Items[0].ID, updated.Items[1].ID)
+	}
+	// Cumulative refunded quantity (1) must remain enforced -> remaining = 2.
+	if updated.RefundableItems[0].RefundedQuantity != 1 || updated.RefundableItems[0].RemainingQuantity != 2 {
+		t.Fatalf("expected soap refunded=1 remaining=2, got %+v", updated.RefundableItems[0])
+	}
+
+	// Refund 1 more Soap (cumulative 2), then attempting to lower Soap qty 3 -> 1 must fail 409.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-04", "mode": "items", "status": "confirmed",
+		"items": []map[string]any{{"expense_item_id": soapID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("second soap refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
+		"items": []map[string]any{
+			{"id": soapID, "name": "Soap", "amount_cents": 2000, "quantity": 1, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"id": yogaID, "name": "Yoga Mat", "amount_cents": 4500, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+		},
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("reduce qty below priorQty status=%d want 409", resp.StatusCode)
+	}
+}
+
+func TestRefundAPI_FullAndCrossModeGuards(t *testing.T) {
+	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
+
+	// Expense A: full refund blocks duplicate full and subsequent items refunds, sets remaining_quantity = 0.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"description":     "Full First",
+		"expense_date":    "2026-12-05",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "itemized",
+		"tax_cents":       0,
+		"items": []map[string]any{
+			{"name": "Toaster", "amount_cents": 3000, "quantity": 2, "assigned_user_ids": []string{sam.ID}},
+		},
+	})
+	var expA ExpenseDetailDTO
+	_ = json.Unmarshal(body, &expA)
+	toasterID := expA.Items[0].ID
+
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+expA.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06", "mode": "full", "status": "confirmed",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first full refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var fullRef RefundDTO
+	_ = json.Unmarshal(body, &fullRef)
+
+	// Duplicate full -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+expA.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-07", "mode": "full", "status": "confirmed",
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("duplicate full refund status=%d want 409", resp.StatusCode)
+	}
+
+	// refundable_items must show remaining_quantity == 0.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+expA.ID, nil)
+	var expADetail ExpenseDetailDTO
+	_ = json.Unmarshal(body, &expADetail)
+	if expADetail.RefundableItems[0].RemainingQuantity != 0 {
+		t.Fatalf("expected remaining_quantity=0 after full refund, got %+v", expADetail.RefundableItems[0])
+	}
+
+	// Subsequent items refund -> 422 ("only 0 remains refundable").
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+expA.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-07", "mode": "items", "status": "confirmed",
+		"items": []map[string]any{{"expense_item_id": toasterID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("items refund after full refund status=%d want 422", resp.StatusCode)
+	}
+
+	// Delete full refund -> add items refund -> attempt to restore full refund -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/refunds/"+fullRef.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete full refund status=%d want 200", resp.StatusCode)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+expA.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-07", "mode": "items", "status": "confirmed",
+		"items": []map[string]any{{"expense_item_id": toasterID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("items refund after deleting full status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var itemRef RefundDTO
+	_ = json.Unmarshal(body, &itemRef)
+
+	// New full refund while items refund is active -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+expA.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-08", "mode": "full", "status": "confirmed",
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("full refund after items refund status=%d want 409", resp.StatusCode)
+	}
+	// Restoring deleted full refund while items refund is active -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/refunds/"+fullRef.ID+"/restore", nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("restore full refund with active items refund status=%d want 409", resp.StatusCode)
+	}
+
+	// Reverse order: delete items refund, restore full refund, attempt restoring items refund -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/refunds/"+itemRef.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete items refund status=%d want 200", resp.StatusCode)
+	}
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/refunds/"+fullRef.ID+"/restore", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("restore full refund status=%d want 200", resp.StatusCode)
+	}
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/refunds/"+itemRef.ID+"/restore", nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("restore items refund while full active status=%d want 409", resp.StatusCode)
+	}
+}
+
+func TestRefundAPI_DeletedParentGuards(t *testing.T) {
+	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
+
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"description":     "Order",
+		"expense_date":    "2026-12-05",
+		"amount_cents":    5000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+	})
+	var exp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &exp)
+
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06", "mode": "proportional", "status": "pending", "amount_cents": 1000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create pending refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var ref RefundDTO
+	_ = json.Unmarshal(body, &ref)
+
+	// Deleting parent expense while active refund exists -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/expenses/"+exp.ID, nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("delete expense with active refund status=%d want 409", resp.StatusCode)
+	}
+
+	// Delete refund first, then deleting parent succeeds.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/refunds/"+ref.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete refund status=%d want 200", resp.StatusCode)
+	}
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/expenses/"+exp.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete expense after deleting refund status=%d want 200", resp.StatusCode)
+	}
+
+	// Restoring refund while parent is deleted -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/refunds/"+ref.ID+"/restore", nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("restore refund on deleted parent status=%d want 409", resp.StatusCode)
+	}
+}

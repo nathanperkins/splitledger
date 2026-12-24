@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -111,11 +112,13 @@ type LedgerResponse struct {
 	SimplifiedTransfers []TransferSuggestionDTO `json:"simplified_transfers"`
 	LatestCheckpoint    *UserCheckpointDTO      `json:"latest_checkpoint,omitempty"`
 	OpenExpenses        []OpenExpenseSummaryDTO `json:"open_expenses"`
+	OpenRefunds         []RefundDTO             `json:"open_refunds"`
 	OpenAdjustments     []AdjustmentDTO         `json:"open_adjustments"`
 	OpenSettlements     []SettlementDTO         `json:"open_settlements"`
 	Checkpoints         []UserCheckpointDTO     `json:"checkpoints"`
 	SettledCount        int                     `json:"settled_count"`
 	SettledItems        []SettledItemDTO        `json:"settled_items"`
+	SettledRefunds      []SettledRefundDTO      `json:"settled_refunds"`
 }
 
 // ActivityLogDTO describes an entry in a group's chronological activity log.
@@ -311,13 +314,15 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		return nil, huma.Error500InternalServerError("failed to load group members")
 	}
 
-	expRows, splitsByExp, domainExps, _, domainSts, err := loadGroupDomainData(ctx, q, group.ID)
+	dd, err := loadGroupDomainData(ctx, q, group.ID)
 	if err != nil {
 		log.Printf("ledger load domain data failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to load ledger data")
 	}
+	expRows := dd.expRows
+	splitsByExp := dd.splitsByExp
 
-	balances := ledger.ComputeLifetimeBalances(members.IDs, domainExps, domainSts)
+	balances := ledger.ComputeLifetimeBalancesWithRefunds(members.IDs, dd.domainExps, dd.domainRefunds, dd.domainSts)
 	balDTOs, transferDTOs := buildBalanceAndTransferDTOs(members, balances)
 
 	cpRows, err := q.ListUserCheckpoints(ctx, sqlc.ListUserCheckpointsParams{
@@ -360,6 +365,30 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	hasSnapshot := make(map[string]struct{}, len(latestSnaps))
 	for _, sn := range latestSnaps {
 		hasSnapshot[sn.ExpenseID] = struct{}{}
+	}
+
+	latestRefundSnaps, err := q.ListLatestRefundSnapshotsForUser(ctx, sqlc.ListLatestRefundSnapshotsForUserParams{
+		GroupID: group.ID,
+		UserID:  caller.ID,
+	})
+	if err != nil {
+		log.Printf("ledger load latest refund snapshots failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load settled refund snapshots")
+	}
+	hasRefundSnapshot := make(map[string]struct{}, len(latestRefundSnaps))
+	for _, rs := range latestRefundSnaps {
+		hasRefundSnapshot[rs.RefundID] = struct{}{}
+	}
+	refundSnapCountsRows, err := q.ListRefundSnapshotCountsForGroup(ctx, group.ID)
+	if err != nil {
+		log.Printf("ledger load refund snapshot counts failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load refund snapshot counts")
+	}
+	settledRefundIDs := make(map[string]bool, len(refundSnapCountsRows))
+	for _, row := range refundSnapCountsRows {
+		if row.SnapshotCount > 0 {
+			settledRefundIDs[row.RefundID] = true
+		}
 	}
 
 	openAdjRows, err := q.ListOpenAdjustmentsForUser(ctx, sqlc.ListOpenAdjustmentsForUserParams{
@@ -495,6 +524,52 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		})
 	}
 
+	openRefunds := []RefundDTO{}
+	itemNamesByExp := make(map[string]map[string]string)
+	for _, r := range dd.refundRows {
+		if r.DeletedAt.Valid {
+			continue
+		}
+		if _, settled := hasRefundSnapshot[r.ID]; settled {
+			continue
+		}
+		domR := refundModelToDomain(r)
+		if domR.ReceivedByUserID != caller.ID && domR.CreditedByUser[caller.ID] == 0 {
+			continue
+		}
+		// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
+		cycleNet.Add(cycleNet, big.NewInt(ledger.RefundUserNet(domR, caller.ID)))
+
+		parent := expByID[r.ExpenseID]
+		tags := parseTagsJSON(parent.TagsJson)
+		if !matchesTagFilter(tags, normTag) {
+			continue
+		}
+		if qLower != "" {
+			fields := []string{r.Description, parent.Description, r.Note}
+			if !matchesQueryFilter(qLower, fields...) {
+				continue
+			}
+		}
+
+		itemNames := itemNamesByExp[r.ExpenseID]
+		if itemNames == nil && r.Mode == string(ledger.RefundItems) {
+			itRows, err := q.ListExpenseItems(ctx, r.ExpenseID)
+			if err != nil {
+				log.Printf("ledger load expense items for refund failed: %v", err)
+				return nil, huma.Error500InternalServerError("failed to load refund items")
+			}
+			itemNames = make(map[string]string, len(itRows))
+			for _, it := range itRows {
+				itemNames[it.ID] = it.Name
+			}
+			itemNamesByExp[r.ExpenseID] = itemNames
+		}
+		openRefunds = append(openRefunds, refundToDTO(
+			r, parent.Description, itemNames, members.Names, caller.ID, latestCP, settledRefundIDs[r.ID],
+		))
+	}
+
 	openAdjByExp := make(map[string]string, len(openAdjRows))
 	openAdjustments := []AdjustmentDTO{}
 	for _, adj := range openAdjRows {
@@ -540,6 +615,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	}
 
 	settledItems := []SettledItemDTO{}
+	settledRefunds := []SettledRefundDTO{}
 	if in.IncludeSettled {
 		for _, sn := range latestSnaps {
 			exp := expByID[sn.ExpenseID]
@@ -590,6 +666,37 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				Splits:             parseSplitsJSON(sn.SplitsJson),
 			})
 		}
+
+		for _, rs := range latestRefundSnaps {
+			parent := expByID[rs.ExpenseID]
+			tags := parseTagsJSON(parent.TagsJson)
+			if !matchesTagFilter(tags, normTag) {
+				continue
+			}
+			if qLower != "" {
+				fields := []string{rs.Description, parent.Description}
+				if !matchesQueryFilter(qLower, fields...) {
+					continue
+				}
+			}
+			settledRefunds = append(settledRefunds, SettledRefundDTO{
+				SnapshotID:       rs.ID,
+				RefundID:         rs.RefundID,
+				ExpenseID:        rs.ExpenseID,
+				CheckpointID:     rs.UserCheckpointID,
+				CheckpointSeq:    int(rs.CheckpointSeq),
+				CheckpointLabel:  checkpointLabel(int(rs.CheckpointSeq)),
+				SettledDate:      rs.CheckpointSettledDate,
+				Description:      rs.Description,
+				RefundDate:       rs.RefundDate,
+				AmountCents:      rs.AmountCents,
+				ReceivedByUserID: rs.ReceivedByUserID,
+				ReceivedByName:   members.Names[rs.ReceivedByUserID],
+				CreditedCents:    rs.CreditedCents,
+				UserNetCents:     rs.UserNetCents,
+				CreditedByUser:   parseSplitsJSON(rs.SplitsJson),
+			})
+		}
 	}
 
 	return &getLedgerOutput{
@@ -602,11 +709,13 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			SimplifiedTransfers: transferDTOs,
 			LatestCheckpoint:    latestCP,
 			OpenExpenses:        openExpenses,
+			OpenRefunds:         openRefunds,
 			OpenAdjustments:     openAdjustments,
 			OpenSettlements:     openSettlements,
 			Checkpoints:         checkpoints,
-			SettledCount:        len(latestSnaps),
+			SettledCount:        len(latestSnaps) + len(latestRefundSnaps),
 			SettledItems:        settledItems,
+			SettledRefunds:      settledRefunds,
 		},
 	}, nil
 }
@@ -670,11 +779,11 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			return err
 		}
 
-		_, _, domainExps, _, domainSts, err := loadGroupDomainData(ctx, q, group.ID)
+		dd, err := loadGroupDomainData(ctx, q, group.ID)
 		if err != nil {
 			return err
 		}
-		balances := ledger.ComputeLifetimeBalances(members.IDs, domainExps, domainSts)
+		balances := ledger.ComputeLifetimeBalancesWithRefunds(members.IDs, dd.domainExps, dd.domainRefunds, dd.domainSts)
 		balDTOs, transferDTOs = buildBalanceAndTransferDTOs(members, balances)
 
 		involved := []string{fromID, toID}
@@ -742,7 +851,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 	return out, nil
 }
 
-func computePairwiseOwed(callerID, toUserID string, exps []ledger.Expense, sts []ledger.Settlement) int64 {
+func computePairwiseOwed(callerID, toUserID string, exps []ledger.Expense, refunds []ledger.Refund, sts []ledger.Settlement) int64 {
 	var net int64 // positive means caller owes toUser
 	for _, exp := range exps {
 		if exp.Deleted {
@@ -752,6 +861,16 @@ func computePairwiseOwed(callerID, toUserID string, exps []ledger.Expense, sts [
 			net += exp.OwedByUser[callerID]
 		} else if exp.PaidByUserID == callerID {
 			net -= exp.OwedByUser[toUserID]
+		}
+	}
+	for _, r := range refunds {
+		if r.Deleted || r.Status == ledger.RefundPending {
+			continue
+		}
+		if r.ReceivedByUserID == toUserID {
+			net -= r.CreditedByUser[callerID]
+		} else if r.ReceivedByUserID == callerID {
+			net += r.CreditedByUser[toUserID]
 		}
 	}
 	for _, st := range sts {
@@ -796,12 +915,12 @@ func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*v
 
 		amountCents := in.AmountCents
 		if amountCents == 0 {
-			_, _, domainExps, _, domainSts, err := loadGroupDomainData(ctx, q, group.ID)
+			dd, err := loadGroupDomainData(ctx, q, group.ID)
 			if err != nil {
 				return err
 			}
 			if group.SimplifyDebts == 1 {
-				balances := ledger.ComputeLifetimeBalances(members.IDs, domainExps, domainSts)
+				balances := ledger.ComputeLifetimeBalancesWithRefunds(members.IDs, dd.domainExps, dd.domainRefunds, dd.domainSts)
 				for _, tr := range ledger.SimplifyDebts(balances) {
 					if tr.FromUserID == caller.ID && tr.ToUserID == toUserID {
 						amountCents = tr.AmountCents
@@ -809,7 +928,7 @@ func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*v
 					}
 				}
 			} else {
-				amountCents = computePairwiseOwed(caller.ID, toUserID, domainExps, domainSts)
+				amountCents = computePairwiseOwed(caller.ID, toUserID, dd.domainExps, dd.domainRefunds, dd.domainSts)
 			}
 			if amountCents <= 0 {
 				return huma.Error422UnprocessableEntity("no balance owed to this member")
@@ -868,6 +987,14 @@ func (s *server) handleGetActivity(ctx context.Context, in *groupPathInput) (*ac
 		for _, exp := range exps {
 			isDeletedExp[exp.ID] = exp.DeletedAt.Valid
 		}
+		refunds, err := q.ListGroupRefunds(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		isDeletedRefund := make(map[string]bool, len(refunds))
+		for _, r := range refunds {
+			isDeletedRefund[r.ID] = r.DeletedAt.Valid
+		}
 
 		activities = make([]ActivityLogDTO, 0, len(logs))
 		for _, l := range logs {
@@ -879,6 +1006,12 @@ func (s *server) handleGetActivity(ctx context.Context, in *groupPathInput) (*ac
 				afterStr = l.AfterJson.String
 			}
 			canRestore := l.EntityType == "expense" && l.Action == "deleted" && isDeletedExp[l.EntityID]
+			if !canRestore && l.Action == "refund_deleted" && afterStr != "" {
+				var rs refundAuditState
+				if json.Unmarshal([]byte(afterStr), &rs) == nil && isDeletedRefund[rs.RefundID] {
+					canRestore = true
+				}
+			}
 			activities = append(activities, ActivityLogDTO{
 				ID:          l.ID,
 				GroupID:     l.GroupID,

@@ -53,8 +53,8 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("schema_migrations count = %d, want 1", count)
+	if count != 2 {
+		t.Fatalf("schema_migrations count = %d, want 2", count)
 	}
 }
 
@@ -282,6 +282,115 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if err := insertAdj("a_settled_2", "c_2"); err != nil {
 		t.Fatalf("insert second settled adjustment: %v", err)
+	}
+
+	// Refunds table CHECK and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_zero', ?, 'e_1', 'Zero refund', '2026-12-03', 0, 'USD',
+			?, 'full', '[]', '{}', 'confirmed', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for refunds.amount_cents = 0")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_bad_mode', ?, 'e_1', 'Bad mode', '2026-12-03', 1000, 'USD',
+			?, 'invalid', '[]', '{}', 'confirmed', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for refunds.mode='invalid'")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_bad_status', ?, 'e_1', 'Bad status', '2026-12-03', 1000, 'USD',
+			?, 'full', '[]', '{}', 'settled', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for refunds.status='settled'")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_bad_fk', ?, 'e_missing', 'Bad FK', '2026-12-03', 1000, 'USD',
+			?, 'full', '[]', '{}', 'confirmed', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing expense_id on refunds")
+	}
+
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_ok', ?, 'e_1', 'Valid refund', '2026-12-03', 1000, 'USD',
+			?, 'proportional', '[]', '{}', 'confirmed', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err != nil {
+		t.Fatalf("insert valid refund: %v", err)
+	}
+
+	// refund_user_snapshots CHECK and UNIQUE constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refund_user_snapshots (
+			id, refund_id, expense_id, user_checkpoint_id, user_id,
+			description, refund_date, amount_cents, received_by_user_id,
+			credited_cents, user_net_cents, splits_json, created_at
+		) VALUES (
+			'rs_bad_credit', 'r_ok', 'e_1', 'c_1', ?,
+			'Valid refund', '2026-12-03', 1000, ?,
+			-1, -1, '{}', ?
+		)
+	`, sam.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for negative credited_cents")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refund_user_snapshots (
+			id, refund_id, expense_id, user_checkpoint_id, user_id,
+			description, refund_date, amount_cents, received_by_user_id,
+			credited_cents, user_net_cents, splits_json, created_at
+		) VALUES (
+			'rs_ok', 'r_ok', 'e_1', 'c_1', ?,
+			'Valid refund', '2026-12-03', 1000, ?,
+			500, 500, '{}', ?
+		)
+	`, sam.ID, alex.ID, now); err != nil {
+		t.Fatalf("insert valid refund snapshot: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refund_user_snapshots (
+			id, refund_id, expense_id, user_checkpoint_id, user_id,
+			description, refund_date, amount_cents, received_by_user_id,
+			credited_cents, user_net_cents, splits_json, created_at
+		) VALUES (
+			'rs_dup', 'r_ok', 'e_1', 'c_1', ?,
+			'Valid refund', '2026-12-03', 1000, ?,
+			500, 500, '{}', ?
+		)
+	`, sam.ID, alex.ID, now); err == nil {
+		t.Fatal("expected UNIQUE (refund_id, user_checkpoint_id, user_id) error")
 	}
 }
 

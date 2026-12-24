@@ -280,6 +280,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/expenses/{expenseId}/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create linked refund
+         * @description Creates a linked refund (full, items, proportional, or custom) against an existing expense in the group.
+         */
+        post: operations["create-refund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/expenses/{expenseId}/restore": {
         parameters: {
             query?: never;
@@ -364,6 +384,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/refunds/{refundId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Soft-delete refund
+         * @description Soft-deletes an unsnapshotted refund so it no longer counts toward balances or remaining refundable quantities.
+         */
+        delete: operations["delete-refund"];
+        options?: never;
+        head?: never;
+        /**
+         * Update or confirm refund
+         * @description Updates metadata or transitions an unsnapshotted refund between pending and confirmed.
+         */
+        patch: operations["update-refund"];
+        trace?: never;
+    };
+    "/api/groups/{groupId}/refunds/{refundId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore refund
+         * @description Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities allow it.
+         */
+        post: operations["restore-refund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/settlements": {
         parameters: {
             query?: never;
@@ -378,6 +442,26 @@ export interface paths {
          * @description Records a payment between two group members and stamps personal Settlement Line checkpoints only for involved members whose balance hits $0.00.
          */
         post: operations["create-settlement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/spending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get monthly net spending summary
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and tag rollups for the given YYYY-MM month.
+         */
+        get: operations["get-group-spending"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -637,6 +721,45 @@ export interface components {
             /** @description Whether Simplify Debts is enabled (defaults to true) */
             simplify_debts?: boolean;
         };
+        CreateRefundInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreateRefundInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Refund amount in cents (optional for full and items modes)
+             */
+            amount_cents?: number;
+            /** @description ISO currency code (defaults to USD; only USD supported) */
+            currency?: string;
+            /** @description Explicit per-member credit cents for custom mode */
+            custom_credits?: {
+                [key: string]: number;
+            };
+            /** @description Optional refund description */
+            description?: string;
+            /** @description Selected expense line items for items mode */
+            items?: components["schemas"]["RefundItemInputDTO"][] | null;
+            /**
+             * @description Refund split mode
+             * @enum {string}
+             */
+            mode: "full" | "items" | "proportional" | "custom";
+            /** @description Optional note */
+            note?: string;
+            /** @description Member receiving the refund (defaults to parent payer) */
+            received_by_user_id?: string;
+            /** @description ISO refund date (YYYY-MM-DD) */
+            refund_date: string;
+            /**
+             * @description Refund status (defaults to confirmed)
+             * @enum {string}
+             */
+            status?: "pending" | "confirmed";
+        };
         CreateSettlementInputBody: {
             /**
              * Format: uri
@@ -834,6 +957,8 @@ export interface components {
             paid_by_user_id: string;
             reactions: components["schemas"]["ReactionGroupDTO"][] | null;
             receipt_uri?: string;
+            refundable_items: components["schemas"]["RefundableItemDTO"][] | null;
+            refunds: components["schemas"]["RefundDTO"][] | null;
             /** @enum {string} */
             split_mode: "equal" | "exact" | "percent" | "shares" | "itemized";
             splits: components["schemas"]["ExpenseSplitDTO"][] | null;
@@ -1021,10 +1146,12 @@ export interface components {
             /** Format: int64 */
             open_cycle_net_cents: number;
             open_expenses: components["schemas"]["OpenExpenseSummaryDTO"][] | null;
+            open_refunds: components["schemas"]["RefundDTO"][] | null;
             open_settlements: components["schemas"]["SettlementDTO"][] | null;
             /** Format: int64 */
             settled_count: number;
             settled_items: components["schemas"]["SettledItemDTO"][] | null;
+            settled_refunds: components["schemas"]["SettledRefundDTO"][] | null;
             simplified_transfers: components["schemas"]["TransferSuggestionDTO"][] | null;
             simplify_debts: boolean;
             /** Format: int64 */
@@ -1081,6 +1208,25 @@ export interface components {
             /** Format: int64 */
             user_net_cents: number;
         };
+        PatchRefundInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PatchRefundInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Updated refund description */
+            description?: string;
+            /** @description Updated note */
+            note?: string;
+            /** @description Updated ISO refund date (YYYY-MM-DD) */
+            refund_date?: string;
+            /**
+             * @description Updated refund status
+             * @enum {string}
+             */
+            status?: "pending" | "confirmed";
+        };
         ReactionBody: {
             /**
              * Format: uri
@@ -1117,6 +1263,68 @@ export interface components {
             entity_type: string;
             reactions: components["schemas"]["ReactionGroupDTO"][] | null;
         };
+        RefundDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RefundDTO.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            amount_cents: number;
+            created_at: string;
+            created_by: string;
+            credited_by_user: {
+                [key: string]: number;
+            };
+            currency: string;
+            deleted_at?: string;
+            description: string;
+            expense_description: string;
+            expense_id: string;
+            group_id: string;
+            id: string;
+            is_backdated: boolean;
+            is_settled: boolean;
+            /** @enum {string} */
+            mode: "full" | "items" | "proportional" | "custom";
+            note: string;
+            received_by_name: string;
+            received_by_user_id: string;
+            refund_date: string;
+            refunded_items: components["schemas"]["RefundItemDTO"][] | null;
+            /** @enum {string} */
+            status: "pending" | "confirmed";
+            updated_at: string;
+            /** Format: int64 */
+            user_net_cents: number;
+        };
+        RefundItemDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            expense_item_id: string;
+            name?: string;
+            /** Format: int64 */
+            quantity: number;
+        };
+        RefundItemInputDTO: {
+            expense_item_id: string;
+            /** Format: int64 */
+            quantity: number;
+        };
+        RefundableItemDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            assigned_user_ids: string[] | null;
+            expense_item_id: string;
+            name: string;
+            /** Format: int64 */
+            quantity: number;
+            /** Format: int64 */
+            refunded_quantity: number;
+            /** Format: int64 */
+            remaining_quantity: number;
+        };
         SettledItemDTO: {
             /** Format: int64 */
             adjusted_delta_cents: number;
@@ -1150,6 +1358,29 @@ export interface components {
             /** Format: int64 */
             user_net_cents: number;
         };
+        SettledRefundDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            checkpoint_id: string;
+            checkpoint_label: string;
+            /** Format: int64 */
+            checkpoint_seq: number;
+            credited_by_user: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            credited_cents: number;
+            description: string;
+            expense_id: string;
+            received_by_name: string;
+            received_by_user_id: string;
+            refund_date: string;
+            refund_id: string;
+            settled_date: string;
+            snapshot_id: string;
+            /** Format: int64 */
+            user_net_cents: number;
+        };
         SettlementDTO: {
             /** Format: int64 */
             amount_cents: number;
@@ -1165,6 +1396,36 @@ export interface components {
             settled_date: string;
             to_name: string;
             to_user_id: string;
+        };
+        SpendingSummaryDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SpendingSummaryDTO.json
+             */
+            readonly $schema?: string;
+            by_tag: components["schemas"]["TagSpendingDTO"][] | null;
+            /** Format: int64 */
+            confirmed_refunds_cents: number;
+            /** Format: int64 */
+            gross_spend_cents: number;
+            group_id: string;
+            month: string;
+            /** Format: int64 */
+            net_spend_cents: number;
+            /** Format: int64 */
+            pending_refunds_cents: number;
+        };
+        TagSpendingDTO: {
+            /** Format: int64 */
+            confirmed_refunds_cents: number;
+            /** Format: int64 */
+            gross_spend_cents: number;
+            /** Format: int64 */
+            net_spend_cents: number;
+            /** Format: int64 */
+            pending_refunds_cents: number;
+            tag: string;
         };
         TagSuggestOutputBody: {
             /**
@@ -1831,6 +2092,44 @@ export interface operations {
             };
         };
     };
+    "create-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Parent expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRefundInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "restore-expense": {
         parameters: {
             query?: never;
@@ -2012,6 +2311,112 @@ export interface operations {
             };
         };
     };
+    "delete-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Refund identifier */
+                refundId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Refund identifier */
+                refundId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchRefundInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "restore-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Refund identifier */
+                refundId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "create-settlement": {
         parameters: {
             query?: never;
@@ -2035,6 +2440,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreateSettlementOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-group-spending": {
+        parameters: {
+            query?: {
+                /** @description Month formatted as YYYY-MM */
+                month?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendingSummaryDTO"];
                 };
             };
             /** @description Error */
