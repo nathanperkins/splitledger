@@ -229,6 +229,180 @@ func TestGoogleOAuthCallbackSetsSecureCookieAndLinksVerifiedUser(t *testing.T) {
 	}
 }
 
+func TestGoogleOAuthAllowedEmails(t *testing.T) {
+	newOAuthHarness := func(t *testing.T, allowed []string) *testHarness {
+		t.Helper()
+		ctx := context.Background()
+		sqlDB, err := db.Open(ctx, ":memory:")
+		if err != nil {
+			t.Fatalf("open db: %v", err)
+		}
+		t.Cleanup(func() { _ = sqlDB.Close() })
+
+		store, err := storage.NewLocalStorage(t.TempDir())
+		if err != nil {
+			t.Fatalf("open storage: %v", err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+
+		sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
+		if err != nil {
+			t.Fatalf("new session manager: %v", err)
+		}
+		queries := sqlc.New(sqlDB)
+		oauthCfg := auth.OAuthConfig{
+			ClientID:     "client-id",
+			ClientSecret: "client-secret",
+			RedirectURL:  "http://localhost:8080/api/auth/google/callback",
+			ExchangeAndVerify: func(_ context.Context, code string) (auth.GoogleIdentity, error) {
+				switch code {
+				case "stranger":
+					return auth.GoogleIdentity{
+						Sub:           "sub-stranger",
+						Email:         "stranger@example.com",
+						Name:          "Stranger",
+						EmailVerified: true,
+					}, nil
+				case "allowed-mixed":
+					return auth.GoogleIdentity{
+						Sub:           "sub-alex",
+						Email:         "Alex@Example.com",
+						Name:          "Alex",
+						EmailVerified: true,
+					}, nil
+				default:
+					return auth.GoogleIdentity{}, auth.ErrOAuthUpstream
+				}
+			},
+		}
+		r, _ := api.NewRouter(api.Deps{
+			DB:            sqlDB,
+			Queries:       queries,
+			Sessions:      sessions,
+			OAuth:         oauthCfg,
+			AllowedEmails: allowed,
+			Storage:       store,
+			Env:           "development",
+		})
+		return &testHarness{router: r, db: sqlDB, queries: queries, sessions: sessions, store: store}
+	}
+
+	t.Run("rejects unlisted email without creating user or cookie", func(t *testing.T) {
+		h := newOAuthHarness(t, []string{"  ALEX@example.com ", "sam@example.com"})
+		loginRec := h.doJSON(t, http.MethodGet, "/api/auth/google/login", nil, nil)
+		var stateCookie *http.Cookie
+		for _, c := range loginRec.Result().Cookies() {
+			if c.Name == auth.OAuthStateCookieName {
+				stateCookie = c
+			}
+		}
+		if stateCookie == nil {
+			t.Fatal("missing state cookie")
+		}
+
+		cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=stranger", nil)
+		cbReq.AddCookie(stateCookie)
+		cbRec := httptest.NewRecorder()
+		h.router.ServeHTTP(cbRec, cbReq)
+		if cbRec.Code != http.StatusForbidden {
+			t.Fatalf("callback status = %d, want 403 (body=%s)", cbRec.Code, cbRec.Body.String())
+		}
+		for _, c := range cbRec.Result().Cookies() {
+			if c.Name == auth.SessionCookieName {
+				t.Fatalf("unexpected session cookie set: %+v", c)
+			}
+		}
+		if _, err := h.queries.GetUserByEmail(context.Background(), "stranger@example.com"); err != sql.ErrNoRows {
+			t.Fatalf("expected no user row for stranger@example.com, got err=%v", err)
+		}
+	})
+
+	t.Run("allows listed email case-insensitively", func(t *testing.T) {
+		h := newOAuthHarness(t, []string{"  ALEX@example.com ", "sam@example.com"})
+		loginRec := h.doJSON(t, http.MethodGet, "/api/auth/google/login", nil, nil)
+		var stateCookie *http.Cookie
+		for _, c := range loginRec.Result().Cookies() {
+			if c.Name == auth.OAuthStateCookieName {
+				stateCookie = c
+			}
+		}
+		if stateCookie == nil {
+			t.Fatal("missing state cookie")
+		}
+		cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=allowed-mixed", nil)
+		cbReq.AddCookie(stateCookie)
+		cbRec := httptest.NewRecorder()
+		h.router.ServeHTTP(cbRec, cbReq)
+		if cbRec.Code != http.StatusFound {
+			t.Fatalf("callback status = %d, want 302 (body=%s)", cbRec.Code, cbRec.Body.String())
+		}
+		var gotSession bool
+		for _, c := range cbRec.Result().Cookies() {
+			if c.Name == auth.SessionCookieName && c.Value != "" {
+				gotSession = true
+			}
+		}
+		if !gotSession {
+			t.Fatal("expected session cookie for allowed email")
+		}
+	})
+
+	t.Run("rejects unlisted existing user without linking google_sub", func(t *testing.T) {
+		h := newOAuthHarness(t, []string{"alex@example.com"})
+		_, err := h.queries.CreateUser(context.Background(), sqlc.CreateUserParams{
+			ID: "u_existing_stranger", Email: "stranger@example.com", Name: "Stranger", CreatedAt: db.NowRFC3339(),
+		})
+		if err != nil {
+			t.Fatalf("seed stranger: %v", err)
+		}
+		loginRec := h.doJSON(t, http.MethodGet, "/api/auth/google/login", nil, nil)
+		var stateCookie *http.Cookie
+		for _, c := range loginRec.Result().Cookies() {
+			if c.Name == auth.OAuthStateCookieName {
+				stateCookie = c
+			}
+		}
+		if stateCookie == nil {
+			t.Fatal("missing state cookie")
+		}
+		cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=stranger", nil)
+		cbReq.AddCookie(stateCookie)
+		cbRec := httptest.NewRecorder()
+		h.router.ServeHTTP(cbRec, cbReq)
+		if cbRec.Code != http.StatusForbidden {
+			t.Fatalf("callback status = %d, want 403", cbRec.Code)
+		}
+		u, err := h.queries.GetUserByEmail(context.Background(), "stranger@example.com")
+		if err != nil {
+			t.Fatalf("get stranger: %v", err)
+		}
+		if u.GoogleSub.Valid {
+			t.Fatalf("expected google_sub to remain unlinked, got %+v", u.GoogleSub)
+		}
+	})
+
+	t.Run("empty allowlist permits verified Google users", func(t *testing.T) {
+		h := newOAuthHarness(t, nil)
+		loginRec := h.doJSON(t, http.MethodGet, "/api/auth/google/login", nil, nil)
+		var stateCookie *http.Cookie
+		for _, c := range loginRec.Result().Cookies() {
+			if c.Name == auth.OAuthStateCookieName {
+				stateCookie = c
+			}
+		}
+		if stateCookie == nil {
+			t.Fatal("missing state cookie")
+		}
+		cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=stranger", nil)
+		cbReq.AddCookie(stateCookie)
+		cbRec := httptest.NewRecorder()
+		h.router.ServeHTTP(cbRec, cbReq)
+		if cbRec.Code != http.StatusFound {
+			t.Fatalf("callback status = %d, want 302", cbRec.Code)
+		}
+	})
+}
+
 func TestDevSwitchHardDisabledInProduction(t *testing.T) {
 	h := newTestHarness(t, "production", true, auth.OAuthConfig{})
 

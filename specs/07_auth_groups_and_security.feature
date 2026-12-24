@@ -12,6 +12,13 @@ Feature: Auth, Access Control, Responsive PWA Layout, and Accessibility
     And redirects the user to "/"
 
   @api
+  Scenario: ALLOWED_EMAILS blocks unlisted Google accounts during OAuth callback
+    Given Google OAuth credentials are configured with ALLOWED_EMAILS "alex@example.com, sam@example.com"
+    When an unlisted user "stranger@example.com" completes the OAuth login callback
+    Then the server responds with HTTP 403 Forbidden
+    And no session cookie is set and no user exists for "stranger@example.com"
+
+  @api
   Scenario: Dev user switcher is hard-disabled in production
     Given the server runs with "ENV=production"
     When a client calls "POST /api/auth/dev-switch"

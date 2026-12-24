@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+
+FROM node:22-alpine AS web-builder
+WORKDIR /src/web
+RUN corepack enable && corepack prepare pnpm@12 --activate
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm run build
+
+FROM golang:1.26-alpine AS go-builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/splitledger ./cmd/server
+
+FROM litestream/litestream:0.5.21-scratch AS litestream
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata \
+	&& addgroup -g 10001 -S splitledger \
+	&& adduser -u 10001 -S -G splitledger -h /app splitledger
+
+COPY --from=go-builder /out/splitledger /usr/local/bin/splitledger
+COPY --from=litestream /usr/local/bin/litestream /usr/local/bin/litestream
+COPY --from=web-builder /src/web/dist /app/web/dist
+COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod 0755 /usr/local/bin/entrypoint.sh
+
+WORKDIR /app
+USER 10001:10001
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+	CMD wget -qO- http://127.0.0.1:8080/api/health >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -26,22 +26,24 @@ import (
 // Deps supplies runtime dependencies for the HTTP API router.
 // All fields may be nil when constructing the router solely to export OpenAPI.
 type Deps struct {
-	DB           *sql.DB
-	Queries      *sqlc.Queries
-	Sessions     *auth.SessionManager
-	OAuth        auth.OAuthConfig
-	Storage      storage.Adapter
-	Receipts     receipt.Extractor
-	StatementPDF statement.PDFExtractor
-	Push         *push.Service
-	Env          string
-	DevAuth      bool
+	DB            *sql.DB
+	Queries       *sqlc.Queries
+	Sessions      *auth.SessionManager
+	OAuth         auth.OAuthConfig
+	AllowedEmails []string
+	Storage       storage.Adapter
+	Receipts      receipt.Extractor
+	StatementPDF  statement.PDFExtractor
+	Push          *push.Service
+	Env           string
+	DevAuth       bool
 }
 
 type server struct {
 	deps                Deps
 	devAuthEnabled      bool
 	isProd              bool
+	allowedEmails       map[string]struct{}
 	receiptSem          chan struct{}
 	receiptLimiter      *receiptRateLimiter
 	importSem           chan struct{}
@@ -79,10 +81,22 @@ func IsDevEnv(normEnv string) bool {
 func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	normEnv := strings.ToLower(strings.TrimSpace(deps.Env))
 	isProd := normEnv == "production"
+	var allowedEmails map[string]struct{}
+	for _, raw := range deps.AllowedEmails {
+		email := strings.ToLower(strings.TrimSpace(raw))
+		if email == "" {
+			continue
+		}
+		if allowedEmails == nil {
+			allowedEmails = make(map[string]struct{}, len(deps.AllowedEmails))
+		}
+		allowedEmails[email] = struct{}{}
+	}
 	s := &server{
 		deps:                deps,
 		devAuthEnabled:      deps.DevAuth && IsDevEnv(normEnv),
 		isProd:              isProd,
+		allowedEmails:       allowedEmails,
 		receiptSem:          make(chan struct{}, maxConcurrentReceiptScans),
 		receiptLimiter:      newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
 		importSem:           make(chan struct{}, maxConcurrentImportParses),

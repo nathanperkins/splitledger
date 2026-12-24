@@ -2,7 +2,9 @@ package bdd_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -158,8 +160,11 @@ func registerSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 
 	// --- 07: Auth, Groups, Security ---
 	ctx.Step(`^Google OAuth credentials are configured$`, sc.givenGoogleOAuthConfigured)
+	ctx.Step(`^Google OAuth credentials are configured with ALLOWED_EMAILS "([^"]*)"$`, sc.givenGoogleOAuthConfiguredWithAllowlist)
 	ctx.Step(`^a user completes the OAuth login callback with a valid state cookie and authorization code$`, sc.whenUserCompletesOAuthCallback)
+	ctx.Step(`^an unlisted user "([^"]*)" completes the OAuth login callback$`, sc.whenSpecificUserCompletesOAuthCallback)
 	ctx.Step(`^the response sets a session cookie with "HttpOnly" and "SameSite=Lax"$`, sc.thenResponseSetsSessionCookieAttrs)
+	ctx.Step(`^no session cookie is set and no user exists for "([^"]*)"$`, sc.thenNoSessionCookieAndNoUser)
 	ctx.Step(`^redirects the user to "([^"]*)"$`, sc.thenRedirectsTo)
 
 	ctx.Step(`^the server runs with "ENV=production"$`, sc.givenServerProduction)
@@ -2495,6 +2500,7 @@ func (sc *scenarioContext) thenSettlementStampedAndZero(method, amtStr string) e
 // --- 07: Auth, Groups, Security ---
 
 func (sc *scenarioContext) givenGoogleOAuthConfigured() error {
+	sc.allowedEmails = nil
 	oauthCfg := auth.OAuthConfig{
 		ClientID:     "test-client-id",
 		ClientSecret: "test-client-secret",
@@ -2511,7 +2517,35 @@ func (sc *scenarioContext) givenGoogleOAuthConfigured() error {
 	return sc.startServer("development", true, oauthCfg)
 }
 
+func (sc *scenarioContext) givenGoogleOAuthConfiguredWithAllowlist(raw string) error {
+	var allowed []string
+	for _, part := range strings.Split(raw, ",") {
+		if e := strings.TrimSpace(part); e != "" {
+			allowed = append(allowed, e)
+		}
+	}
+	sc.allowedEmails = allowed
+	oauthCfg := auth.OAuthConfig{
+		ClientID:     "test-client-id",
+		ClientSecret: "test-client-secret",
+		RedirectURL:  "http://localhost/api/auth/google/callback",
+		ExchangeAndVerify: func(_ context.Context, code string) (auth.GoogleIdentity, error) {
+			return auth.GoogleIdentity{
+				Sub:           "google-sub-" + code,
+				Email:         code,
+				Name:          "OAuth User",
+				EmailVerified: true,
+			}, nil
+		},
+	}
+	return sc.startServer("development", true, oauthCfg)
+}
+
 func (sc *scenarioContext) whenUserCompletesOAuthCallback() error {
+	return sc.whenSpecificUserCompletesOAuthCallback("ok-code")
+}
+
+func (sc *scenarioContext) whenSpecificUserCompletesOAuthCallback(codeParam string) error {
 	code, _, resp, err := sc.do(http.MethodGet, "/api/auth/google/login", nil, "")
 	if err != nil {
 		return err
@@ -2529,8 +2563,28 @@ func (sc *scenarioContext) whenUserCompletesOAuthCallback() error {
 		return fmt.Errorf("missing oauth state cookie")
 	}
 	sc.oauthState = stateCookie
-	_, _, _, err = sc.do(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=ok-code", nil, "", stateCookie)
+	_, _, _, err = sc.do(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code="+url.QueryEscape(codeParam), nil, "", stateCookie)
 	return err
+}
+
+func (sc *scenarioContext) thenNoSessionCookieAndNoUser(email string) error {
+	var clearedState *http.Cookie
+	for _, c := range sc.lastResp.Cookies() {
+		if c.Name == auth.SessionCookieName {
+			return fmt.Errorf("expected no session cookie, got %+v", c)
+		}
+		if c.Name == auth.OAuthStateCookieName {
+			clearedState = c
+		}
+	}
+	if clearedState == nil || (clearedState.MaxAge >= 0 && clearedState.Value != "") {
+		return fmt.Errorf("expected OAuth state cookie to be cleared, got %+v", clearedState)
+	}
+	_, err := sc.queries.GetUserByEmail(context.Background(), strings.ToLower(strings.TrimSpace(email)))
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("expected no user row for %q, got err=%v", email, err)
+	}
+	return nil
 }
 
 func (sc *scenarioContext) thenResponseSetsSessionCookieAttrs() error {

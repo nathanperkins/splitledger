@@ -38,11 +38,14 @@
 ## 4. Auth, Authorization & Security Boundaries
 
 - **Google OAuth2:** Standard authorization code flow with a short-lived CSRF `state` cookie.
+- **Email allowlist (`ALLOWED_EMAILS`):** Comma-separated list of permitted Google account emails (trimmed, case-insensitive). When non-empty, `GET /api/auth/google/callback` rejects any Google account whose verified email is not listed with `403 Forbidden` before creating a user record or setting a session cookie. In `ENV=production` with Google OAuth configured, startup fails closed unless `ALLOWED_EMAILS` is populated (or `ALLOW_ANY_EMAIL=true` is explicitly set). Malformed or whitespace-only `ALLOWED_EMAILS` values fail fast at startup.
+- **Bind address (`BIND_ADDR`):** Optional bind host for the HTTP listener (defaults to empty / all interfaces `:PORT`). Set `BIND_ADDR=127.0.0.1` in production behind a local reverse proxy or `cloudflared` tunnel so the app server is reachable only on loopback.
 - **Session cookie:** HMAC-SHA256 signed cookie configured with `HttpOnly`, `SameSite=Lax`, and `Secure` when `ENV=production`.
 - **Dev user switcher:** `POST /api/auth/dev-switch` is enabled strictly when `DEV_AUTH=true` and `ENV != "production"`; production returns `403 Forbidden`.
 - **Group membership enforcement:** Every group, ledger, expense, refund, settlement, attachment, activity, and export endpoint verifies caller membership in the target group (`403 Forbidden` for non-members).
 - **User avatars & upload validation:** Users can pick a custom emoji + allowlisted color preset via `PATCH /api/auth/me`, upload a JPEG/PNG/WebP profile photo up to **2 MiB** (`<= 4096px`, `<= 16 MP`, magic-byte and image-header verified, rate-limited per user) via `POST /api/auth/me/avatar`, or automatically import their Google OAuth `https://` photo strictly when no custom avatar (uploaded photo or emoji) is set. Uploaded photos are stored via `StorageAdapter` (opaque cache-busted URL in `avatar_photo_url`) and served strictly via `GET /api/users/{userId}/avatar` only to the user themselves or users who share a group (`403 Forbidden` otherwise), with `Cache-Control: private, max-age=300`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, and sniffed `Content-Type`. Display precedence is uploaded photo > emoji > Google OAuth photo > initials fallback.
 - **Draft ownership enforcement:** Every statement import draft endpoint verifies `draft.owner_user_id == currentUser.id` (`403 Forbidden` for anyone else, including other members of the same group).
+- **Production deployment:** See [Deployment Guide (GCP Always Free VM + Cloudflare Tunnel + GCS Backups)](../deployment.md).
 
 ---
 

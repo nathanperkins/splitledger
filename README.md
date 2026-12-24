@@ -34,3 +34,7 @@ This repository uses [go-task](https://taskfile.dev/) via [`Taskfile.yml`](./Tas
 - **Database (`SQLite`):** `task db:backup`, `task db:restore`, `task db:check`, `task db:shell`, `task db:reset` (override path with `DB_PATH=...`)
 - **Secrets:** `task secrets:session`, `task secrets:vapid`
 
+## Deployment
+
+See the [Deployment Guide](./docs/deployment.md) for running SplitLedger on a **$0/month Always Free GCP `e2-micro` VM** with Terraform (GCS remote state), IPv6-only networking behind Cloudflare Tunnel, `ALLOWED_EMAILS` sign-in allowlisting, and continuous GCS backups via Litestream.
+
