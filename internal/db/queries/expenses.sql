@@ -28,6 +28,7 @@ SET description = ?,
     tax_cents = ?,
     tip_cents = ?,
     receipt_uri = ?,
+    import_fingerprint = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ?
 RETURNING *;
@@ -54,6 +55,17 @@ ORDER BY expense_date DESC, created_at DESC, rowid DESC;
 -- name: ListGroupActiveExpenses :many
 SELECT * FROM expenses
 WHERE group_id = ? AND deleted_at IS NULL
+ORDER BY expense_date DESC, created_at DESC, rowid DESC;
+
+-- name: ListDuplicateCandidateExpenses :many
+SELECT id, description, expense_date, amount_cents, paid_by_user_id, import_fingerprint
+FROM expenses
+WHERE group_id = ?
+  AND deleted_at IS NULL
+  AND (
+    (CAST(sqlc.arg(fingerprint) AS TEXT) <> '' AND import_fingerprint = CAST(sqlc.arg(fingerprint) AS TEXT))
+    OR expense_date BETWEEN CAST(sqlc.arg(min_date) AS TEXT) AND CAST(sqlc.arg(max_date) AS TEXT)
+  )
 ORDER BY expense_date DESC, created_at DESC, rowid DESC;
 
 -- name: InsertExpenseSplit :exec

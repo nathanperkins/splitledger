@@ -12,6 +12,7 @@ import {
   parseDollarsToCents,
   receiptPreviewUrl,
 } from '../lib/money';
+import { DuplicateWarningBanner, useDuplicateCheck } from './DuplicateWarningBanner';
 import { ModalDialog } from './ModalDialog';
 
 interface ScanReceiptDialogProps {
@@ -395,6 +396,14 @@ function ScanReceiptFlow({
       ? scan.preview_url
       : receiptPreviewUrl(scan?.receipt_uri);
 
+  const dupCheck = useDuplicateCheck({
+    groupId: group.id,
+    description: merchant,
+    expenseDate,
+    amountCents: allocation?.grandTotalCents ?? null,
+    enabled: scan !== null && !validationError,
+  });
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!scan || scanningRef.current || savingRef.current) {
@@ -426,6 +435,16 @@ function ScanReceiptFlow({
     setSaving(true);
     setSubmitError('');
     try {
+      const proceed = await dupCheck.confirmBeforeSubmit();
+      if (
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== seq
+      ) {
+        return;
+      }
+      if (!proceed) {
+        return;
+      }
       await api.createExpense(targetGroupId, {
         description: desc,
         expense_date: expenseDate,
@@ -655,6 +674,7 @@ function ScanReceiptFlow({
                 type="text"
                 className="input"
                 required
+                disabled={saving || scanning}
                 data-initial-focus="true"
                 aria-invalid="false"
                 value={merchant}
@@ -670,6 +690,7 @@ function ScanReceiptFlow({
                 type="date"
                 className="input"
                 required
+                disabled={saving || scanning}
                 aria-invalid="false"
                 value={expenseDate}
                 onChange={(e) => setExpenseDate(e.target.value)}
@@ -684,6 +705,7 @@ function ScanReceiptFlow({
                 id={`${idPrefix}-paid-by`}
                 name="paid_by_user_id"
                 className="input"
+                disabled={saving || scanning}
                 value={paidBy}
                 onChange={(e) => setPaidBy(e.target.value)}
               >
@@ -704,6 +726,7 @@ function ScanReceiptFlow({
                 type="text"
                 className="input"
                 placeholder="groceries, dining"
+                disabled={saving || scanning}
                 value={tagsText}
                 onChange={(e) => setTagsText(e.target.value)}
               />
@@ -753,6 +776,7 @@ function ScanReceiptFlow({
                       className="input input-compact"
                       placeholder="Item name"
                       aria-label={`Item ${idx + 1} name`}
+                      disabled={saving || scanning}
                       value={row.name}
                       onChange={(e) =>
                         setItems((prev) =>
@@ -770,6 +794,7 @@ function ScanReceiptFlow({
                       className="input input-compact mono tabular"
                       placeholder="Price $"
                       aria-label={`${itemLabel} line total dollars`}
+                      disabled={saving || scanning}
                       value={row.dollars}
                       onChange={(e) =>
                         setItems((prev) =>
@@ -787,6 +812,7 @@ function ScanReceiptFlow({
                       className="input input-compact mono tabular"
                       placeholder="Qty"
                       aria-label={`${itemLabel} quantity`}
+                      disabled={saving || scanning}
                       value={row.quantity}
                       onChange={(e) =>
                         setItems((prev) =>
@@ -855,6 +881,7 @@ function ScanReceiptFlow({
                 step="0.01"
                 min="0"
                 className="input mono tabular"
+                disabled={saving || scanning}
                 value={taxDollars}
                 onChange={(e) => setTaxDollars(e.target.value)}
               />
@@ -869,6 +896,7 @@ function ScanReceiptFlow({
                 step="0.01"
                 min="0"
                 className="input mono tabular"
+                disabled={saving || scanning}
                 value={tipDollars}
                 onChange={(e) => setTipDollars(e.target.value)}
               />
@@ -915,6 +943,12 @@ function ScanReceiptFlow({
         </div>
       </div>
 
+      <DuplicateWarningBanner
+        matches={dupCheck.matches}
+        confirmLabel="Save Anyway"
+        blockedOnSubmit={dupCheck.blockedOnSubmit}
+      />
+
       <div className="form-actions">
         <button type="button" className="btn" disabled={saving} onClick={onRequestClose}>
           Cancel
@@ -925,10 +959,14 @@ function ScanReceiptFlow({
           disabled={saving || scanning}
         >
           {saving
-            ? 'Saving…'
-            : allocation
-              ? `Save Expense (${formatCents(allocation.grandTotalCents)})`
-              : 'Save Expense'}
+            ? dupCheck.checking
+              ? 'Checking…'
+              : 'Saving…'
+            : dupCheck.hasMatches
+              ? 'Save Anyway'
+              : allocation
+                ? `Save Expense (${formatCents(allocation.grandTotalCents)})`
+                : 'Save Expense'}
         </button>
       </div>
     </form>

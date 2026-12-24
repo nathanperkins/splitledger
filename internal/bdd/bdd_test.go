@@ -246,6 +246,7 @@ type scenarioContext struct {
 	lastPreview           *api.EditPreviewResponse
 	lastLedger            *api.LedgerResponse
 	lastTagSuggest        *tagSuggestResp
+	lastDupCheck          *api.CheckDuplicatesResponse
 	lastVenmo             *venmoResponse
 	lastStatus            int
 	lastBody              []byte

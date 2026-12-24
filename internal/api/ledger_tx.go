@@ -522,6 +522,7 @@ func loadGroupDomainData(ctx context.Context, q *sqlc.Queries, groupID string) (
 
 func buildMerchantHistory(exps []sqlc.Expense) map[string][]string {
 	history := make(map[string][]string)
+	seenKeys := make(map[string]struct{})
 	for _, exp := range exps {
 		if exp.DeletedAt.Valid {
 			continue
@@ -530,12 +531,14 @@ func buildMerchantHistory(exps []sqlc.Expense) map[string][]string {
 		if len(tags) == 0 {
 			continue
 		}
-		key := ledger.NormalizeMerchantKey(exp.Description)
+		desc := strings.TrimSpace(exp.Description)
+		key := ledger.NormalizeMerchantKey(desc)
 		if key == "" {
 			continue
 		}
-		if _, exists := history[key]; !exists {
-			history[key] = tags
+		if _, exists := seenKeys[key]; !exists {
+			seenKeys[key] = struct{}{}
+			history[desc] = tags
 		}
 	}
 	return history

@@ -654,7 +654,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			TaxCents:          0,
 			TipCents:          0,
 			ReceiptUri:        sql.NullString{},
-			ImportFingerprint: sql.NullString{},
+			ImportFingerprint: nullableFingerprint(effectiveDate, splitRes.TotalCents, rule.Description),
 			DeletedAt:         sql.NullString{},
 			CreatedBy:         caller.ID,
 			CreatedAt:         now,

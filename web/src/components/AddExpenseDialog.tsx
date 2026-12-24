@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type GroupDetailDTO } from '../api/client';
 import { todayPlainDate } from '../lib/dates';
 import { centsToInputValue, parseDollarsToCents } from '../lib/money';
 import { defaultSplitRatioLabel } from './BalanceCard';
+import { DuplicateWarningBanner, useDuplicateCheck } from './DuplicateWarningBanner';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
@@ -46,6 +47,7 @@ export function AddExpenseDialog({
       wide
     >
       <AddExpenseForm
+        key={group.id}
         group={group}
         currentUserId={currentUserId}
         onCancel={onClose}
@@ -84,6 +86,30 @@ function AddExpenseForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeGroupIdRef = useRef(group.id);
+  activeGroupIdRef.current = group.id;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isItemized = overrideSplit && splitDraft.mode === 'itemized';
+  const itemizedTotal = isItemized ? computeItemizedGrandTotalCents(splitDraft) : null;
+  const amountCentsForPreview = isItemized ? null : parseDollarsToCents(amountDollars);
+  const effectiveAmountCents = isItemized ? itemizedTotal : amountCentsForPreview;
+
+  const dupCheck = useDuplicateCheck({
+    groupId: group.id,
+    description,
+    expenseDate,
+    amountCents: effectiveAmountCents,
+  });
+
   // Auto-suggest tags & icon as description is typed (until user edits them).
   useEffect(() => {
     const q = description.trim();
@@ -117,6 +143,9 @@ function AddExpenseForm({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) {
+      return;
+    }
     setError('');
     const desc = description.trim();
     if (!desc) {
@@ -140,10 +169,17 @@ function AddExpenseForm({
       ? { note: metaNote.trim() }
       : undefined;
 
+    const targetGroupId = group.id;
+
     if (!overrideSplit) {
+      submittingRef.current = true;
       setSubmitting(true);
       try {
-        await api.createExpense(group.id, {
+        const proceed = await dupCheck.confirmBeforeSubmit();
+        if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId || !proceed) {
+          return;
+        }
+        await api.createExpense(targetGroupId, {
           description: desc,
           expense_date: expenseDate,
           icon: icon.trim() || undefined,
@@ -154,11 +190,19 @@ function AddExpenseForm({
           comment: comment.trim() || undefined,
           repeat_monthly: repeatMonthly || undefined,
         });
+        if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
+          return;
+        }
         onCreated();
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to create expense.');
+        if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+          setError(err instanceof Error ? err.message : 'Failed to create expense.');
+        }
       } finally {
-        setSubmitting(false);
+        submittingRef.current = false;
+        if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+          setSubmitting(false);
+        }
       }
       return;
     }
@@ -169,9 +213,14 @@ function AddExpenseForm({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
-      await api.createExpense(group.id, {
+      const proceed = await dupCheck.confirmBeforeSubmit();
+      if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId || !proceed) {
+        return;
+      }
+      await api.createExpense(targetGroupId, {
         description: desc,
         expense_date: expenseDate,
         icon: icon.trim() || undefined,
@@ -190,17 +239,21 @@ function AddExpenseForm({
         comment: comment.trim() || undefined,
         repeat_monthly: !itemized && repeatMonthly ? true : undefined,
       });
+      if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
+        return;
+      }
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create expense.');
+      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+        setError(err instanceof Error ? err.message : 'Failed to create expense.');
+      }
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+        setSubmitting(false);
+      }
     }
   };
-
-  const isItemized = overrideSplit && splitDraft.mode === 'itemized';
-  const itemizedTotal = isItemized ? computeItemizedGrandTotalCents(splitDraft) : null;
-  const amountCentsForPreview = isItemized ? null : parseDollarsToCents(amountDollars);
 
   return (
     <form className="form-stack" onSubmit={handleSubmit}>
@@ -405,12 +458,24 @@ function AddExpenseForm({
         </span>
       </div>
 
+      <DuplicateWarningBanner
+        matches={dupCheck.matches}
+        confirmLabel="Add Anyway"
+        blockedOnSubmit={dupCheck.blockedOnSubmit}
+      />
+
       <div className="form-actions">
         <button type="button" className="btn" onClick={onCancel}>
           Cancel
         </button>
         <button type="submit" className="btn btn-primary" disabled={submitting}>
-          {submitting ? 'Adding…' : 'Add Expense'}
+          {submitting
+            ? dupCheck.checking
+              ? 'Checking…'
+              : 'Adding…'
+            : dupCheck.hasMatches
+              ? 'Add Anyway'
+              : 'Add Expense'}
         </button>
       </div>
     </form>

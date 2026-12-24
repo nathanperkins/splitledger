@@ -338,6 +338,70 @@ func (q *Queries) InsertExpenseSplit(ctx context.Context, arg InsertExpenseSplit
 	return err
 }
 
+const listDuplicateCandidateExpenses = `-- name: ListDuplicateCandidateExpenses :many
+SELECT id, description, expense_date, amount_cents, paid_by_user_id, import_fingerprint
+FROM expenses
+WHERE group_id = ?
+  AND deleted_at IS NULL
+  AND (
+    (CAST(? AS TEXT) <> '' AND import_fingerprint = CAST(? AS TEXT))
+    OR expense_date BETWEEN CAST(? AS TEXT) AND CAST(? AS TEXT)
+  )
+ORDER BY expense_date DESC, created_at DESC, rowid DESC
+`
+
+type ListDuplicateCandidateExpensesParams struct {
+	GroupID     string `json:"group_id"`
+	Fingerprint string `json:"fingerprint"`
+	MinDate     string `json:"min_date"`
+	MaxDate     string `json:"max_date"`
+}
+
+type ListDuplicateCandidateExpensesRow struct {
+	ID                string         `json:"id"`
+	Description       string         `json:"description"`
+	ExpenseDate       string         `json:"expense_date"`
+	AmountCents       int64          `json:"amount_cents"`
+	PaidByUserID      string         `json:"paid_by_user_id"`
+	ImportFingerprint sql.NullString `json:"import_fingerprint"`
+}
+
+func (q *Queries) ListDuplicateCandidateExpenses(ctx context.Context, arg ListDuplicateCandidateExpensesParams) ([]ListDuplicateCandidateExpensesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDuplicateCandidateExpenses,
+		arg.GroupID,
+		arg.Fingerprint,
+		arg.Fingerprint,
+		arg.MinDate,
+		arg.MaxDate,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDuplicateCandidateExpensesRow{}
+	for rows.Next() {
+		var i ListDuplicateCandidateExpensesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Description,
+			&i.ExpenseDate,
+			&i.AmountCents,
+			&i.PaidByUserID,
+			&i.ImportFingerprint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExpenseComments = `-- name: ListExpenseComments :many
 SELECT id, expense_id, user_id, body, created_at FROM expense_comments
 WHERE expense_id = ?
@@ -872,27 +936,29 @@ SET description = ?,
     tax_cents = ?,
     tip_cents = ?,
     receipt_uri = ?,
+    import_fingerprint = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ?
 RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at
 `
 
 type UpdateExpenseParams struct {
-	Description  string         `json:"description"`
-	Icon         string         `json:"icon"`
-	TagsJson     string         `json:"tags_json"`
-	MetadataJson string         `json:"metadata_json"`
-	ExpenseDate  string         `json:"expense_date"`
-	AmountCents  int64          `json:"amount_cents"`
-	Currency     string         `json:"currency"`
-	PaidByUserID string         `json:"paid_by_user_id"`
-	SplitMode    string         `json:"split_mode"`
-	TaxCents     int64          `json:"tax_cents"`
-	TipCents     int64          `json:"tip_cents"`
-	ReceiptUri   sql.NullString `json:"receipt_uri"`
-	UpdatedAt    string         `json:"updated_at"`
-	ID           string         `json:"id"`
-	GroupID      string         `json:"group_id"`
+	Description       string         `json:"description"`
+	Icon              string         `json:"icon"`
+	TagsJson          string         `json:"tags_json"`
+	MetadataJson      string         `json:"metadata_json"`
+	ExpenseDate       string         `json:"expense_date"`
+	AmountCents       int64          `json:"amount_cents"`
+	Currency          string         `json:"currency"`
+	PaidByUserID      string         `json:"paid_by_user_id"`
+	SplitMode         string         `json:"split_mode"`
+	TaxCents          int64          `json:"tax_cents"`
+	TipCents          int64          `json:"tip_cents"`
+	ReceiptUri        sql.NullString `json:"receipt_uri"`
+	ImportFingerprint sql.NullString `json:"import_fingerprint"`
+	UpdatedAt         string         `json:"updated_at"`
+	ID                string         `json:"id"`
+	GroupID           string         `json:"group_id"`
 }
 
 func (q *Queries) UpdateExpense(ctx context.Context, arg UpdateExpenseParams) (Expense, error) {
@@ -909,6 +975,7 @@ func (q *Queries) UpdateExpense(ctx context.Context, arg UpdateExpenseParams) (E
 		arg.TaxCents,
 		arg.TipCents,
 		arg.ReceiptUri,
+		arg.ImportFingerprint,
 		arg.UpdatedAt,
 		arg.ID,
 		arg.GroupID,

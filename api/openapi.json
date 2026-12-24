@@ -293,6 +293,79 @@
         ],
         "type": "object"
       },
+      "CheckDuplicatesInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CheckDuplicatesInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "description": "Candidate amount in cents",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "description": {
+            "description": "Candidate expense description",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "exclude_expense_id": {
+            "description": "Optional expense ID to exclude when editing",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "expense_date": {
+            "description": "Candidate ISO date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "expense_date",
+          "amount_cents"
+        ],
+        "type": "object"
+      },
+      "CheckDuplicatesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CheckDuplicatesResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateMatchDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "fingerprint",
+          "matches"
+        ],
+        "type": "object"
+      },
       "ConfirmRecurringInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -1005,6 +1078,61 @@
         },
         "required": [
           "users"
+        ],
+        "type": "object"
+      },
+      "DuplicateMatchDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "day_diff": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "overlap_score": {
+            "format": "double",
+            "type": "number"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "exact_fingerprint",
+              "similar_expense"
+            ],
+            "type": "string"
+          },
+          "reason_label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expense_id",
+          "description",
+          "expense_date",
+          "amount_cents",
+          "paid_by_user_id",
+          "paid_by_name",
+          "reason",
+          "reason_label",
+          "day_diff",
+          "overlap_score"
         ],
         "type": "object"
       },
@@ -4212,6 +4340,60 @@
           }
         },
         "summary": "Create expense",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/check-duplicates": {
+      "post": {
+        "description": "Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or similar merchant, amount, and date within ±3 days.",
+        "operationId": "check-duplicate-expenses",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckDuplicatesInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckDuplicatesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check for possible duplicate expenses",
         "tags": [
           "Expenses"
         ]
