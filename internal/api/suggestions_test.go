@@ -66,7 +66,7 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 		"payee":           "Trader Joe's",
 		"description":     "Weekly groceries",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": h.alex.ID,
 		"tags":            []string{"#Groceries", "weekly", "GROCERIES"},
 		"metadata":        map[string]string{"store": "TJ #4", "order_id": "ORD-1"},
@@ -75,7 +75,7 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 		"payee":           "Costco",
 		"description":     "Bulk run",
 		"expense_date":    "2026-12-11",
-		"amount_cents":    12000,
+		"amount_minor":    12000,
 		"paid_by_user_id": h.alex.ID,
 		"tags":            []string{"groceries", "alpha"},
 		"metadata":        map[string]string{"order_id": "ORD-2", "receipt_ref": "R-2"},
@@ -85,7 +85,7 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 		"payee":           "Ghost Store",
 		"description":     "Should be deleted",
 		"expense_date":    "2026-12-12",
-		"amount_cents":    2500,
+		"amount_minor":    2500,
 		"paid_by_user_id": h.alex.ID,
 		"tags":            []string{"deleted-only-tag"},
 		"metadata":        map[string]string{"deleted_only_key": "gone"},
@@ -100,7 +100,7 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 		"payee":           "Airbnb",
 		"description":     "Cabin",
 		"expense_date":    "2026-12-12",
-		"amount_cents":    30000,
+		"amount_minor":    30000,
 		"paid_by_user_id": h.alex.ID,
 		"tags":            []string{"other-group-tag"},
 		"metadata":        map[string]string{"other_group_key": "secret"},
@@ -111,7 +111,7 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 		"payee":           "Sonic Fiber",
 		"description":     "Internet",
 		"expense_date":    "2026-12-01",
-		"amount_cents":    6000,
+		"amount_minor":    6000,
 		"paid_by_user_id": h.alex.ID,
 		"tags":            []string{"weekly", "utilities"},
 		"repeat_monthly":  true,
@@ -122,7 +122,7 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 	ctx := context.Background()
 	if _, err := h.db.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, payee, description, icon, category, tags_json, amount_cents, currency,
+			id, group_id, payee, description, icon, category, tags_json, amount_minor, currency,
 			paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date,
 			active, created_by, created_at, updated_at
 		) VALUES (
@@ -177,7 +177,7 @@ func TestGroupSuggestionsCap200(t *testing.T) {
 		if _, err := h.db.ExecContext(ctx, `
 			INSERT INTO expenses (
 				id, group_id, payee, description, icon, category, tags_json, metadata_json,
-				expense_date, amount_cents, currency, paid_by_user_id, split_mode,
+				expense_date, amount_minor, currency, paid_by_user_id, split_mode,
 				created_by, created_at, updated_at
 			) VALUES (?, ?, 'Bulk', ?, '', 'Other', ?, ?, '2026-12-10', 1000, 'USD', ?, 'equal', ?, '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z')
 		`, fmt.Sprintf("e_cap_%d", i), group.ID, fmt.Sprintf("Expense %d", i), string(tagsJSON), string(metaJSON), h.alex.ID, h.alex.ID); err != nil {
@@ -219,7 +219,7 @@ func TestMetadataValidationAndHistory(t *testing.T) {
 		tooMany[fmt.Sprintf("k%d", i)] = "v"
 	}
 	if rec := h.doJSON(t, http.MethodPost, createURL, map[string]any{
-		"payee": "Store", "expense_date": "2026-12-10", "amount_cents": 1000,
+		"payee": "Store", "expense_date": "2026-12-10", "amount_minor": 1000,
 		"paid_by_user_id": h.alex.ID, "metadata": tooMany,
 	}, alexCookie); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("31 metadata entries = %d, want 422", rec.Code)
@@ -227,13 +227,13 @@ func TestMetadataValidationAndHistory(t *testing.T) {
 
 	// Reject control characters in key and value.
 	if rec := h.doJSON(t, http.MethodPost, createURL, map[string]any{
-		"payee": "Store", "expense_date": "2026-12-10", "amount_cents": 1000,
+		"payee": "Store", "expense_date": "2026-12-10", "amount_minor": 1000,
 		"paid_by_user_id": h.alex.ID, "metadata": map[string]string{"bad\nkey": "val"},
 	}, alexCookie); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("control char metadata key = %d, want 422", rec.Code)
 	}
 	if rec := h.doJSON(t, http.MethodPost, createURL, map[string]any{
-		"payee": "Store", "expense_date": "2026-12-10", "amount_cents": 1000,
+		"payee": "Store", "expense_date": "2026-12-10", "amount_minor": 1000,
 		"paid_by_user_id": h.alex.ID, "metadata": map[string]string{"note": "bad\x00val"},
 	}, alexCookie); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("control char metadata value = %d, want 422", rec.Code)
@@ -241,7 +241,7 @@ func TestMetadataValidationAndHistory(t *testing.T) {
 
 	// Reject duplicate trimmed keys.
 	if rec := h.doJSON(t, http.MethodPost, createURL, map[string]any{
-		"payee": "Store", "expense_date": "2026-12-10", "amount_cents": 1000,
+		"payee": "Store", "expense_date": "2026-12-10", "amount_minor": 1000,
 		"paid_by_user_id": h.alex.ID, "metadata": map[string]string{"order_id": "1", " order_id ": "2"},
 	}, alexCookie); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("duplicate trimmed metadata keys = %d, want 422", rec.Code)
@@ -249,7 +249,7 @@ func TestMetadataValidationAndHistory(t *testing.T) {
 
 	// Create valid expense with trimmed key and patch metadata-only -> verify history detail.
 	createRec := h.doJSON(t, http.MethodPost, createURL, map[string]any{
-		"payee": "Store", "expense_date": "2026-12-10", "amount_cents": 1000,
+		"payee": "Store", "expense_date": "2026-12-10", "amount_minor": 1000,
 		"paid_by_user_id": h.alex.ID, "metadata": map[string]string{" order_id ": "ORD-9"},
 	}, alexCookie)
 	if createRec.Code != http.StatusCreated {

@@ -1,5 +1,5 @@
 import type { GroupDetailDTO, LedgerResponse } from '../api/client';
-import { formatCents, formatNum, formatSignedCents } from '../lib/money';
+import { formatMinor, formatNum, formatSignedMinor } from '../lib/money';
 import { formatShortDate } from '../lib/dates';
 
 interface BalanceCardProps {
@@ -45,7 +45,7 @@ export function BalanceCard({
   onScanReceipt,
   onSettleUp,
 }: BalanceCardProps) {
-  const bal = ledger.your_balance_cents;
+  const bal = ledger.your_balance_minor;
   const otherMembers = group.members.filter((m) => m.id !== currentUserId);
   const cpDate = ledger.latest_checkpoint
     ? formatShortDate(ledger.latest_checkpoint.settled_date)
@@ -95,7 +95,7 @@ export function BalanceCard({
               bal > 0 ? 'tone-pos' : bal < 0 ? 'tone-neg' : ''
             }`}
           >
-            {bal === 0 ? 'Settled up ($0.00)' : formatSignedCents(bal)}
+            {bal === 0 ? 'Settled up ($0.00)' : formatSignedMinor(bal)}
           </div>
           <p className="balance-note">{subtitle}</p>
         </div>
@@ -131,12 +131,12 @@ export function BalanceCard({
               pays{' '}
               <strong>{tr.to_user_id === currentUserId ? 'you' : tr.to_name}</strong>{' '}
               <span className="mono tabular" style={{ fontWeight: 700 }}>
-                {formatCents(tr.amount_cents)}
+                {formatMinor(tr.amount_minor)}
               </span>
             </span>
           ))}
           {ledger.balances
-            .filter((b) => b.balance_cents === 0)
+            .filter((b) => b.balance_minor === 0)
             .map((b) => (
               <span key={b.user_id} className="badge badge-ok">
                 ✓ {b.user_id === currentUserId ? 'You' : b.name} settled up ($0.00)

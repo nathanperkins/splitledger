@@ -27,15 +27,15 @@ Every refund uses one of four modes:
 1. **`full` (entire order):** Reverses the parent expense's exact original `expense_splits`. Works identically whether the original payment was split equally, by exact amounts, by percentage, by shares, or itemized with tax and tip.
 2. **`items` (single or multiple items on any order with stored `items[]`, e.g., Amazon/Costco/Target):**
    - User selects one or more line items from the parent expense (and the returned `quantity` when the original item has `quantity > 1`).
-   - Defaults `amount_cents` to `selected_items_subtotal + proportional_original_tax` (and tip if applicable), capped at the parent expense's remaining refundable balance (`parent.amount_cents - sum(active_refunds.amount_cents)`) so discounted non-itemized receipts never default above remaining paid dollars; still editable (up to the remaining refundable balance) if the merchant deducted a return-shipping/restocking fee or issued a slightly different credit.
+   - Defaults `amount_minor` to `selected_items_subtotal + proportional_original_tax` (and tip if applicable), capped at the parent expense's remaining refundable balance (`parent.amount_minor - sum(active_refunds.amount_minor)`) so discounted non-itemized receipts never default above remaining paid dollars; still editable (up to the remaining refundable balance) if the merchant deducted a return-shipping/restocking fee or issued a slightly different credit.
    - On **`itemized`** expenses, splits the refund **strictly according to each selected item's original assignees** — 100% to a single person for a solo-assigned item, or divided among the item's original assignees for a shared item.
-   - On **non-itemized** expenses (`equal`, `exact`, `percent`, `shares`) that have stored `items[]`, splits the computed refund **according to the parent expense's actual `owed_cents` split ratio** using largest-remainder cent conservation (no per-item assignees required).
+   - On **non-itemized** expenses (`equal`, `exact`, `percent`, `shares`) that have stored `items[]`, splits the computed refund **according to the parent expense's actual `owed_minor` split ratio** using largest-remainder cent conservation (no per-item assignees required).
    - Tracks cumulative refunded quantities per `expense_item_id` (excluding soft-deleted refunds) so the UI shows remaining refundable quantities and rejects attempts to refund more than the un-refunded quantity.
    - Protects referenced stored items from deletion or quantity reduction below already-refunded quantities on any split mode, and prevents switching away from `itemized` while active item refunds exist.
 3. **`proportional` (partial order refund):** Scales any partial refund amount across all participants strictly in proportion to the parent expense's overall split ratio (e.g., 60/40 stays 60/40) using largest-remainder cent conservation.
-4. **`custom` (explicit per-person amounts):** Credits exact amounts per participant (must sum strictly to `amount_cents`), handling single-person item returns on non-itemized orders.
+4. **`custom` (explicit per-person amounts):** Credits exact amounts per participant (must sum strictly to `amount_minor`), handling single-person item returns on non-itemized orders.
 
-**Cumulative Refund Cap:** Across all modes (including imported statement refunds), active refunds (both `pending` and `confirmed`, excluding soft-deleted refunds) may never exceed the parent expense's `amount_cents`. Requests exceeding `remaining_refundable_cents` are rejected with `422 Unprocessable Entity` on creation/import, restoring a soft-deleted refund that would exceed the cap is rejected with `409 Conflict`, and editing a parent expense to lower `amount_cents` below its active refunded total is rejected with `409 Conflict`.
+**Cumulative Refund Cap:** Across all modes (including imported statement refunds), active refunds (both `pending` and `confirmed`, excluding soft-deleted refunds) may never exceed the parent expense's `amount_minor`. Requests exceeding `remaining_refundable_minor` are rejected with `422 Unprocessable Entity` on creation/import, restoring a soft-deleted refund that would exceed the cap is rejected with `409 Conflict`, and editing a parent expense to lower `amount_minor` below its active refunded total is rejected with `409 Conflict`.
 
 **Recipient:** Defaults to the parent expense's `paid_by_user_id`, editable to any member in the group.
 
@@ -50,7 +50,7 @@ Every refund uses one of four modes:
 
 ## 4. Target Schema
 
-- `refunds(id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at)`
+- `refunds(id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at)`
   - `mode`: `CHECK (mode IN ('full', 'items', 'proportional', 'custom'))`
-  - `refunded_items_json`: JSON array of `{ expense_item_id, quantity, amount_cents }` populated when `mode = 'items'` (default `'[]'`).
+  - `refunded_items_json`: JSON array of `{ expense_item_id, quantity, amount_minor }` populated when `mode = 'items'` (default `'[]'`).
 - Settled status per user tracks via `user_checkpoints` snapshots when confirmed.

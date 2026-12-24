@@ -438,7 +438,7 @@ func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
 	hijackPost := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", gB.ID), map[string]any{
 		"description":     "Hijack Attempt",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    1000,
+		"amount_minor":    1000,
 		"paid_by_user_id": h.jordan.ID,
 		"receipt_uri":     scanA1.ReceiptURI,
 	}, jordanCookie)
@@ -454,7 +454,7 @@ func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
 		rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", gB.ID), map[string]any{
 			"description":     "Bad Receipt",
 			"expense_date":    "2026-12-20",
-			"amount_cents":    1000,
+			"amount_minor":    1000,
 			"paid_by_user_id": h.jordan.ID,
 			"receipt_uri":     badURI,
 		}, jordanCookie)
@@ -470,23 +470,23 @@ func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "itemized",
 		"receipt_uri":     scanA1.ReceiptURI,
-		"tax_cents":       400,
-		"tip_cents":       0,
+		"tax_minor":       400,
+		"tip_minor":       0,
 		"items": []map[string]any{
-			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{h.alex.ID, h.sam.ID}},
-			{"name": "Running Hat", "amount_cents": 3000, "quantity": 1, "assigned_user_ids": []string{h.sam.ID}},
+			{"name": "Dish Soap", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{h.alex.ID, h.sam.ID}},
+			{"name": "Running Hat", "amount_minor": 3000, "quantity": 1, "assigned_user_ids": []string{h.sam.ID}},
 		},
 	})
 	aExp2 := mustCreateExpense(t, h, gA.ID, h.alex.ID, map[string]any{
 		"description":     "Second Expense",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    1000,
+		"amount_minor":    1000,
 		"paid_by_user_id": h.alex.ID,
 	})
 	bExp := mustCreateExpense(t, h, gB.ID, h.jordan.ID, map[string]any{
 		"description":     "Jordan Coffee",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    600,
+		"amount_minor":    600,
 		"paid_by_user_id": h.jordan.ID,
 	})
 
@@ -635,8 +635,8 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 		res: receipt.ExtractionResult{
 			Merchant:   "Trader Joe's",
 			Date:       "2026-12-20",
-			Items:      []receipt.LineItem{{Name: "Milk", AmountCents: 450, Quantity: 1}},
-			TotalCents: 450,
+			Items:      []receipt.LineItem{{Name: "Milk", AmountMinor: 450, Quantity: 1}},
+			TotalMinor: 450,
 			ParserMode: receipt.ModeGemini,
 		},
 	}
@@ -694,7 +694,7 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatalf("decode attach_only: %v", err)
 		}
-		if out.ParserMode != receipt.ModeAttachOnly || len(out.Items) != 0 || out.Merchant != "" || out.TotalCents != 0 {
+		if out.ParserMode != receipt.ModeAttachOnly || len(out.Items) != 0 || out.Merchant != "" || out.TotalMinor != 0 {
 			t.Fatalf("unexpected attach_only response: %+v", out)
 		}
 		if !strings.HasPrefix(out.ReceiptURI, "local://") {

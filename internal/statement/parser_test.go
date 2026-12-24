@@ -70,8 +70,8 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 				"2026-12-22,AUTOPAY PAYMENT - THANK YOU,AUTOPAY PAYMENT - THANK YOU,Payment,1500.00,Posted\n",
 			wantSource:   SourceUSAA,
 			wantSkipped:  1,
-			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "COSTCO WHSE #0421", AmountCents: 14200, IsRefund: false},
-			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "TRADER JOE'S #122", AmountCents: 1800, IsRefund: true},
+			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "COSTCO WHSE #0421", AmountMinor: 14200, IsRefund: false},
+			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "TRADER JOE'S #122", AmountMinor: 1800, IsRefund: true},
 		},
 		{
 			name: "citi",
@@ -81,8 +81,8 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 				"Cleared,12/22/2026,ONLINE PAYMENT - THANK YOU,,\"-500.00\"\n",
 			wantSource:   SourceCiti,
 			wantSkipped:  1,
-			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "BLUE BOTTLE COFFEE", AmountCents: 1475, IsRefund: false},
-			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "TRADER JOE'S #122", AmountCents: 1800, IsRefund: true},
+			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "BLUE BOTTLE COFFEE", AmountMinor: 1475, IsRefund: false},
+			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "TRADER JOE'S #122", AmountMinor: 1800, IsRefund: true},
 		},
 		{
 			name: "citi_minimal_headers_positive_credit",
@@ -92,8 +92,8 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 				"2026-12-23,AUTOMATIC PAYMENT,,300.00\n",
 			wantSource:   SourceCiti,
 			wantSkipped:  1,
-			wantPurchase: ParsedRow{Date: "2026-12-22", Description: "BLUE BOTTLE COFFEE", AmountCents: 1475, IsRefund: false},
-			wantRefund:   ParsedRow{Date: "2026-12-19", Description: "TRADER JOE'S #122", AmountCents: 1800, IsRefund: true},
+			wantPurchase: ParsedRow{Date: "2026-12-22", Description: "BLUE BOTTLE COFFEE", AmountMinor: 1475, IsRefund: false},
+			wantRefund:   ParsedRow{Date: "2026-12-19", Description: "TRADER JOE'S #122", AmountMinor: 1800, IsRefund: true},
 		},
 		{
 			name: "usbank",
@@ -103,8 +103,8 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 				"12/22/26,CREDIT,DIRECTPAY PAYMENT RECEIVED,AUTOPAY,400.00\n",
 			wantSource:   SourceUSBank,
 			wantSkipped:  1,
-			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "SAFEWAY #1234", AmountCents: 8850, IsRefund: false},
-			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "TARGET #10", AmountCents: 2210, IsRefund: true},
+			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "SAFEWAY #1234", AmountMinor: 8850, IsRefund: false},
+			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "TARGET #10", AmountMinor: 2210, IsRefund: true},
 		},
 		{
 			name: "bilt",
@@ -114,8 +114,8 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 				"12/22/2026,12/22/2026,PAYMENT - THANK YOU,Payment,Payment,1200.00\n",
 			wantSource:   SourceBilt,
 			wantSkipped:  1,
-			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "WHOLE FOODS MKT", AmountCents: 10245, IsRefund: false},
-			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "NORDSTROM RETURN", AmountCents: 6500, IsRefund: true},
+			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "WHOLE FOODS MKT", AmountMinor: 10245, IsRefund: false},
+			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "NORDSTROM RETURN", AmountMinor: 6500, IsRefund: true},
 		},
 		{
 			name: "splitwise",
@@ -126,8 +126,8 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 				"2026-12-23,Sam paid Alex,Payment,50.00,USD\n",
 			wantSource:   SourceSplitwise,
 			wantSkipped:  2,
-			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "Costco Run", AmountCents: 14200, IsRefund: false, SuggestedTags: []string{"groceries"}},
-			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "Costco Return", AmountCents: 1850, IsRefund: true, SuggestedTags: []string{"groceries"}},
+			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "Costco Run", AmountMinor: 14200, IsRefund: false, SuggestedTags: []string{"groceries"}},
+			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "Costco Return", AmountMinor: 1850, IsRefund: true, SuggestedTags: []string{"groceries"}},
 		},
 		{
 			name: "generic_commas_parens",
@@ -137,8 +137,8 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 				"12/22/2026,BILL PAYMENT RECEIVED,500.00\n",
 			wantSource:   SourceGeneric,
 			wantSkipped:  1,
-			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "Rent Payment Check", AmountCents: 234567, IsRefund: false},
-			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "Deposit Refund", AmountCents: 100000, IsRefund: true},
+			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "Rent Payment Check", AmountMinor: 234567, IsRefund: false},
+			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "Deposit Refund", AmountMinor: 100000, IsRefund: true},
 		},
 	}
 
@@ -162,13 +162,13 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 			}
 			gotPurchase := res.Rows[0]
 			gotRefund := res.Rows[1]
-			if gotPurchase.Date != tc.wantPurchase.Date || gotPurchase.Description != tc.wantPurchase.Description || gotPurchase.AmountCents != tc.wantPurchase.AmountCents || gotPurchase.IsRefund != tc.wantPurchase.IsRefund {
+			if gotPurchase.Date != tc.wantPurchase.Date || gotPurchase.Description != tc.wantPurchase.Description || gotPurchase.AmountMinor != tc.wantPurchase.AmountMinor || gotPurchase.IsRefund != tc.wantPurchase.IsRefund {
 				t.Fatalf("purchase mismatch: got %+v, want %+v", gotPurchase, tc.wantPurchase)
 			}
 			if len(tc.wantPurchase.SuggestedTags) > 0 && strings.Join(gotPurchase.SuggestedTags, ",") != strings.Join(tc.wantPurchase.SuggestedTags, ",") {
 				t.Fatalf("purchase tags = %v, want %v", gotPurchase.SuggestedTags, tc.wantPurchase.SuggestedTags)
 			}
-			if gotRefund.Date != tc.wantRefund.Date || gotRefund.Description != tc.wantRefund.Description || gotRefund.AmountCents != tc.wantRefund.AmountCents || gotRefund.IsRefund != tc.wantRefund.IsRefund {
+			if gotRefund.Date != tc.wantRefund.Date || gotRefund.Description != tc.wantRefund.Description || gotRefund.AmountMinor != tc.wantRefund.AmountMinor || gotRefund.IsRefund != tc.wantRefund.IsRefund {
 				t.Fatalf("refund mismatch: got %+v, want %+v", gotRefund, tc.wantRefund)
 			}
 		})
@@ -250,16 +250,16 @@ func TestParsePDF_LocalUncompressedAndFlateAndEscapes(t *testing.T) {
 	if len(res.Rows) != 4 {
 		t.Fatalf("len(rows) = %d, want 4: %+v", len(res.Rows), res.Rows)
 	}
-	if res.Rows[0].Description != "COSTCO (WHSE)" || res.Rows[0].AmountCents != 14200 || res.Rows[0].IsRefund {
+	if res.Rows[0].Description != "COSTCO (WHSE)" || res.Rows[0].AmountMinor != 14200 || res.Rows[0].IsRefund {
 		t.Fatalf("row 0 unexpected: %+v", res.Rows[0])
 	}
-	if res.Rows[1].AmountCents != 1800 || !res.Rows[1].IsRefund {
+	if res.Rows[1].AmountMinor != 1800 || !res.Rows[1].IsRefund {
 		t.Fatalf("row 1 unexpected: %+v", res.Rows[1])
 	}
-	if res.Rows[2].Description != "BLUE BOTTLE COFFEE" || res.Rows[2].AmountCents != 1475 || res.Rows[2].IsRefund {
+	if res.Rows[2].Description != "BLUE BOTTLE COFFEE" || res.Rows[2].AmountMinor != 1475 || res.Rows[2].IsRefund {
 		t.Fatalf("row 2 unexpected: %+v", res.Rows[2])
 	}
-	if res.Rows[3].AmountCents != 999 || !res.Rows[3].IsRefund {
+	if res.Rows[3].AmountMinor != 999 || !res.Rows[3].IsRefund {
 		t.Fatalf("row 3 unexpected: %+v", res.Rows[3])
 	}
 }
@@ -381,20 +381,20 @@ func TestParseCSV_NonUSDAndAutopayPrecisionAndSanitization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generic non-USD ParseCSV error: %v", err)
 	}
-	if len(genRes.Rows) != 1 || genRes.Rows[0].AmountCents != 725 {
+	if len(genRes.Rows) != 1 || genRes.Rows[0].AmountMinor != 725 {
 		t.Fatalf("expected only USD row (725 cents), got %+v", genRes.Rows)
 	}
 
 	// Double negation and huge integer string rejected cleanly.
 	for _, badAmt := range []string{"(-12.34)", "-($12.34)", "$-(-12.34)", strings.Repeat("9", 30) + ".00"} {
-		if _, _, _, err := parseAmountCents(badAmt); err == nil {
-			t.Fatalf("expected parseAmountCents(%q) to fail", badAmt)
+		if _, _, _, err := parseAmountMinor(badAmt); err == nil {
+			t.Fatalf("expected parseAmountMinor(%q) to fail", badAmt)
 		}
 	}
 
 	// No-space DB/DR suffix stripped cleanly.
-	if cents, isCredit, ok, err := parseAmountCents("15.99DR"); err != nil || !ok || isCredit || cents != 1599 {
-		t.Fatalf("parseAmountCents(15.99DR) = (%d, %t, %t, %v), want (1599, false, true, nil)", cents, isCredit, ok, err)
+	if cents, isCredit, ok, err := parseAmountMinor("15.99DR"); err != nil || !ok || isCredit || cents != 1599 {
+		t.Fatalf("parseAmountMinor(15.99DR) = (%d, %t, %t, %v), want (1599, false, true, nil)", cents, isCredit, ok, err)
 	}
 
 	// csvField skips empty alias columns when fallback alias column is populated.
@@ -417,7 +417,7 @@ func TestParsePDF_UnstructuredOptInGateAndMockMode(t *testing.T) {
 		res: ParseResult{
 			Source:     SourcePDF,
 			ParserMode: ModeGeminiPDF,
-			Rows:       []ParsedRow{{Date: "2026-12-20", Description: "BILT RENT", AmountCents: 200000}},
+			Rows:       []ParsedRow{{Date: "2026-12-20", Description: "BILT RENT", AmountMinor: 200000}},
 		},
 	}
 
@@ -482,13 +482,13 @@ func TestGeminiPDFExtractor_JSONSanitizationAndBounds(t *testing.T) {
 		gotModel = model
 		return []byte(`{
 			"transactions": [
-				{"date": "2026-12-20", "description": "  Blue Bottle Coffee  ", "amount_cents": 1475, "is_refund": false, "suggested_tags": ["#Coffee", "Dining", "coffee", "t4", "t5", "t6"]},
-				{"date": "2026-12-21", "description": "AUTOPAY PAYMENT - THANK YOU", "amount_cents": 50000, "is_refund": true},
-				{"date": "2026-02-30", "description": "Bad Date", "amount_cents": 100, "is_refund": false},
-				{"date": "2026-12-22", "description": "Overflow", "amount_cents": 99999999999999999999999999, "is_refund": false},
-				{"date": "2026-12-22", "description": "Zero", "amount_cents": 0, "is_refund": false},
-				{"date": "2026-12-22", "description": "Negative", "amount_cents": -50, "is_refund": false},
-				{"date": "2026-12-22", "description": "Trader Joe's #122", "amount_cents": 1800, "is_refund": true}
+				{"date": "2026-12-20", "description": "  Blue Bottle Coffee  ", "amount_minor": 1475, "is_refund": false, "suggested_tags": ["#Coffee", "Dining", "coffee", "t4", "t5", "t6"]},
+				{"date": "2026-12-21", "description": "AUTOPAY PAYMENT - THANK YOU", "amount_minor": 50000, "is_refund": true},
+				{"date": "2026-02-30", "description": "Bad Date", "amount_minor": 100, "is_refund": false},
+				{"date": "2026-12-22", "description": "Overflow", "amount_minor": 99999999999999999999999999, "is_refund": false},
+				{"date": "2026-12-22", "description": "Zero", "amount_minor": 0, "is_refund": false},
+				{"date": "2026-12-22", "description": "Negative", "amount_minor": -50, "is_refund": false},
+				{"date": "2026-12-22", "description": "Trader Joe's #122", "amount_minor": 1800, "is_refund": true}
 			],
 			"warnings": ["Low scan contrast"]
 		}`), nil
@@ -513,7 +513,7 @@ func TestGeminiPDFExtractor_JSONSanitizationAndBounds(t *testing.T) {
 	if res.SkippedPayments != 1 {
 		t.Fatalf("skipped_payments = %d, want 1", res.SkippedPayments)
 	}
-	if !res.Rows[1].IsRefund || res.Rows[1].AmountCents != 1800 {
+	if !res.Rows[1].IsRefund || res.Rows[1].AmountMinor != 1800 {
 		t.Fatalf("row 1 unexpected: %+v", res.Rows[1])
 	}
 }

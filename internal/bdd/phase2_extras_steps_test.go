@@ -51,14 +51,14 @@ func (sc *scenarioContext) givenAddExpenseRepeatFrequency(actorName, desc, date,
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
 	payload := map[string]any{
 		"description":     desc,
 		"expense_date":    date,
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"tags":            []string{"utilities", "internet"},
 		"repeat_monthly":  true,
@@ -87,7 +87,7 @@ func (sc *scenarioContext) givenAddExpenseRepeatFrequency(actorName, desc, date,
 		if err != nil {
 			return err
 		}
-		sc.balanceBeforeDue[name] = l.YourBalanceCents
+		sc.balanceBeforeDue[name] = l.YourBalanceMinor
 	}
 	return nil
 }
@@ -129,11 +129,11 @@ func (sc *scenarioContext) whenUserChecksDueRecurringOn(userName, asOf string) e
 }
 
 func (sc *scenarioContext) thenDueSuggestionAppearsZeroImpact(desc, amtStr, dueDate, impactStr string) error {
-	wantAmt, err := parseDollarCents(amtStr)
+	wantAmt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
-	wantImpact, err := parseDollarCents(impactStr)
+	wantImpact, err := parseDollarMinor(impactStr)
 	if err != nil {
 		return err
 	}
@@ -142,7 +142,7 @@ func (sc *scenarioContext) thenDueSuggestionAppearsZeroImpact(desc, amtStr, dueD
 	}
 	found := false
 	for _, s := range sc.lastDueSuggestions {
-		if s.Description == desc && s.AmountCents == wantAmt && s.NextRunDate == dueDate && s.IsDue {
+		if s.Description == desc && s.AmountMinor == wantAmt && s.NextRunDate == dueDate && s.IsDue {
 			found = true
 			break
 		}
@@ -163,12 +163,12 @@ func (sc *scenarioContext) thenDueSuggestionAppearsZeroImpact(desc, amtStr, dueD
 	if !foundInLedger {
 		return fmt.Errorf("due suggestion %q missing from ledger.due_recurring (%+v)", desc, sc.lastLedger.DueRecurring)
 	}
-	// Assert sc.lastLedger.YourBalanceCents directly against the pre-due balance.
-	if prev, ok := sc.balanceBeforeDue[sc.lastCheckedUser]; ok && sc.lastLedger.YourBalanceCents != prev {
-		return fmt.Errorf("lastLedger (%s) YourBalanceCents = %d, want unchanged %d", sc.lastCheckedUser, sc.lastLedger.YourBalanceCents, prev)
+	// Assert sc.lastLedger.YourBalanceMinor directly against the pre-due balance.
+	if prev, ok := sc.balanceBeforeDue[sc.lastCheckedUser]; ok && sc.lastLedger.YourBalanceMinor != prev {
+		return fmt.Errorf("lastLedger (%s) YourBalanceMinor = %d, want unchanged %d", sc.lastCheckedUser, sc.lastLedger.YourBalanceMinor, prev)
 	}
-	if sc.lastLedger.OpenCycleNetCents != sc.lastLedger.YourBalanceCents {
-		return fmt.Errorf("lastLedger OpenCycleNet (%d) != YourBalance (%d)", sc.lastLedger.OpenCycleNetCents, sc.lastLedger.YourBalanceCents)
+	if sc.lastLedger.OpenCycleNetMinor != sc.lastLedger.YourBalanceMinor {
+		return fmt.Errorf("lastLedger OpenCycleNet (%d) != YourBalance (%d)", sc.lastLedger.OpenCycleNetMinor, sc.lastLedger.YourBalanceMinor)
 	}
 	for name, u := range sc.usersByName {
 		l, err := sc.getLedger(sc.activeGroup, u.ID, false, "", "")
@@ -178,8 +178,8 @@ func (sc *scenarioContext) thenDueSuggestionAppearsZeroImpact(desc, amtStr, dueD
 		if err := assertOpenCycleNetInvariant(l, u.ID, name); err != nil {
 			return err
 		}
-		if prev, ok := sc.balanceBeforeDue[name]; ok && l.YourBalanceCents != prev {
-			return fmt.Errorf("%s balance changed from %d to %d before confirming recurring bill", name, prev, l.YourBalanceCents)
+		if prev, ok := sc.balanceBeforeDue[name]; ok && l.YourBalanceMinor != prev {
+			return fmt.Errorf("%s balance changed from %d to %d before confirming recurring bill", name, prev, l.YourBalanceMinor)
 		}
 	}
 	return nil
@@ -194,7 +194,7 @@ func (sc *scenarioContext) whenUserConfirmsRecurringAdjusted(userName, desc, exp
 	if ruleID == "" {
 		return fmt.Errorf("unknown recurring rule %q", desc)
 	}
-	amt, err := parseDollarCents(adjAmtStr)
+	amt, err := parseDollarMinor(adjAmtStr)
 	if err != nil {
 		return err
 	}
@@ -204,7 +204,7 @@ func (sc *scenarioContext) whenUserConfirmsRecurringAdjusted(userName, desc, exp
 	}
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/confirm", sc.activeGroup, ruleID), map[string]any{
 		"expected_run_date": expectedDate,
-		"amount_cents":      amt,
+		"amount_minor":      amt,
 	}, u.ID, &res)
 	if err != nil {
 		return err
@@ -218,7 +218,7 @@ func (sc *scenarioContext) whenUserConfirmsRecurringAdjusted(userName, desc, exp
 }
 
 func (sc *scenarioContext) thenOneExpenseCreatedForDate(desc, amtStr, expDate string) error {
-	wantAmt, err := parseDollarCents(amtStr)
+	wantAmt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -230,8 +230,8 @@ func (sc *scenarioContext) thenOneExpenseCreatedForDate(desc, amtStr, expDate st
 	for _, e := range l.OpenExpenses {
 		if e.Description == desc && e.ExpenseDate == expDate {
 			count++
-			if e.AmountCents != wantAmt {
-				return fmt.Errorf("confirmed expense %q amount = %d, want %d", desc, e.AmountCents, wantAmt)
+			if e.AmountMinor != wantAmt {
+				return fmt.Errorf("confirmed expense %q amount = %d, want %d", desc, e.AmountMinor, wantAmt)
 			}
 		}
 	}
@@ -348,7 +348,7 @@ func (sc *scenarioContext) givenAddTaggedExpenseInMonth(actorName, desc, amtStr,
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -362,7 +362,7 @@ func (sc *scenarioContext) givenAddTaggedExpenseInMonth(actorName, desc, amtStr,
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    month + "-10",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"tags":            tags,
 	}, actor.ID, &detail)
@@ -382,7 +382,7 @@ func (sc *scenarioContext) givenAddStatusRefundInMonth(actorName, status, amtStr
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -394,7 +394,7 @@ func (sc *scenarioContext) givenAddStatusRefundInMonth(actorName, status, amtStr
 		"refund_date":  month + "-15",
 		"mode":         "proportional",
 		"status":       status,
-		"amount_cents": amt,
+		"amount_minor": amt,
 	}, true)
 }
 
@@ -405,20 +405,20 @@ func (sc *scenarioContext) thenSpendingSummaryReportsTable(month string, tbl *go
 	}
 	sc.lastSpending = s
 	for _, row := range tableToMaps(tbl) {
-		want, err := parseDollarCents(row["value"])
+		want, err := parseDollarMinor(row["value"])
 		if err != nil {
 			return err
 		}
 		var got int64
 		switch row["metric"] {
 		case "Gross Spend":
-			got = s.GrossSpendCents
+			got = s.GrossSpendMinor
 		case "Confirmed Refunds":
-			got = s.ConfirmedRefundsCents
+			got = s.ConfirmedRefundsMinor
 		case "Net Spend":
-			got = s.NetSpendCents
+			got = s.NetSpendMinor
 		case "Pending Returns":
-			got = s.PendingRefundsCents
+			got = s.PendingRefundsMinor
 		default:
 			return fmt.Errorf("unknown spending metric %q", row["metric"])
 		}
@@ -433,11 +433,11 @@ func (sc *scenarioContext) thenTagBreakdownMatchesWithoutDoubling(amt1Str, tag1,
 	if sc.lastSpending == nil {
 		return fmt.Errorf("no spending summary in context")
 	}
-	want1, err := parseDollarCents(amt1Str)
+	want1, err := parseDollarMinor(amt1Str)
 	if err != nil {
 		return err
 	}
-	want2, err := parseDollarCents(amt2Str)
+	want2, err := parseDollarMinor(amt2Str)
 	if err != nil {
 		return err
 	}
@@ -453,14 +453,14 @@ func (sc *scenarioContext) thenTagBreakdownMatchesWithoutDoubling(amt1Str, tag1,
 	if !ok2 {
 		return fmt.Errorf("tag %q missing from by_tag (%+v)", tag2, sc.lastSpending.ByTag)
 	}
-	if t1.NetSpendCents != want1 {
-		return fmt.Errorf("tag %q net spend = %d, want %d", tag1, t1.NetSpendCents, want1)
+	if t1.NetSpendMinor != want1 {
+		return fmt.Errorf("tag %q net spend = %d, want %d", tag1, t1.NetSpendMinor, want1)
 	}
-	if t2.NetSpendCents != want2 {
-		return fmt.Errorf("tag %q net spend = %d, want %d", tag2, t2.NetSpendCents, want2)
+	if t2.NetSpendMinor != want2 {
+		return fmt.Errorf("tag %q net spend = %d, want %d", tag2, t2.NetSpendMinor, want2)
 	}
-	if sc.lastSpending.NetSpendCents != want1 {
-		return fmt.Errorf("headline NetSpend = %d, want %d (must not double-count multi-tagged expense)", sc.lastSpending.NetSpendCents, want1)
+	if sc.lastSpending.NetSpendMinor != want1 {
+		return fmt.Errorf("headline NetSpend = %d, want %d (must not double-count multi-tagged expense)", sc.lastSpending.NetSpendMinor, want1)
 	}
 	return nil
 }
@@ -484,7 +484,7 @@ func (sc *scenarioContext) givenGroupWithRichExportData(groupName string) error 
 		"description":     "Trader Joe's Groceries",
 		"icon":            "🛒",
 		"expense_date":    "2026-12-05",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": alex.ID,
 		"tags":            []string{"groceries", "household"},
 		"metadata":        map[string]string{"store": "Trader Joe's", "order_ref": "TJ-42"},
@@ -503,9 +503,9 @@ func (sc *scenarioContext) givenGroupWithRichExportData(groupName string) error 
 		"expense_date":    "2026-12-06",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       200,
+		"tax_minor":       200,
 		"items": []map[string]any{
-			{"name": "Paper Towels", "amount_cents": 2000, "quantity": 1, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"name": "Paper Towels", "amount_minor": 2000, "quantity": 1, "assigned_user_ids": []string{alex.ID, sam.ID}},
 		},
 		"tags": []string{"household"},
 	}, alex.ID, &itemExp)
@@ -529,7 +529,7 @@ func (sc *scenarioContext) givenGroupWithRichExportData(groupName string) error 
 		"refund_date":  "2026-12-08",
 		"mode":         "proportional",
 		"status":       "confirmed",
-		"amount_cents": 1000,
+		"amount_minor": 1000,
 		"note":         "Store credit applied",
 	}, true); err != nil {
 		return err
@@ -543,7 +543,7 @@ func (sc *scenarioContext) givenGroupWithRichExportData(groupName string) error 
 
 	// 6. Post-settlement edit creating open adjustments.
 	code, body, _, err = sc.do(http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, exp.ID), map[string]any{
-		"amount_cents": 11000,
+		"amount_minor": 11000,
 	}, alex.ID)
 	if err != nil || code != http.StatusOK {
 		return fmt.Errorf("seed export adjustment edit failed (%d, %v): %s", code, err, string(body))
@@ -594,7 +594,7 @@ func (sc *scenarioContext) thenCSVExportContainsAllRowTypes(wantCT string) error
 	for i, name := range rows[0] {
 		col[name] = i
 	}
-	for _, reqCol := range []string{"record_type", "description", "tags", "amount_cents", "amount", "status", "linked_expense_id"} {
+	for _, reqCol := range []string{"record_type", "description", "tags", "amount_minor", "amount", "status", "linked_expense_id"} {
 		if _, ok := col[reqCol]; !ok {
 			return fmt.Errorf("CSV missing required column %q in header %v", reqCol, rows[0])
 		}
@@ -607,12 +607,12 @@ func (sc *scenarioContext) thenCSVExportContainsAllRowTypes(wantCT string) error
 		rt := r[col["record_type"]]
 		seenTypes[rt] = true
 		if rt == "expense" && r[col["description"]] == "Trader Joe's Groceries" {
-			if strings.Contains(r[col["tags"]], "groceries") && r[col["amount_cents"]] == "11000" && r[col["amount"]] == "110.00" {
+			if strings.Contains(r[col["tags"]], "groceries") && r[col["amount_minor"]] == "11000" && r[col["amount"]] == "110.00" {
 				seenExpenseTagsAndAmt = true
 			}
 		}
 		if rt == "refund" && r[col["description"]] == "Returned bruised produce" {
-			if strings.Contains(r[col["tags"]], "groceries") && r[col["amount_cents"]] == "1000" && r[col["amount"]] == "10.00" {
+			if strings.Contains(r[col["tags"]], "groceries") && r[col["amount_minor"]] == "1000" && r[col["amount"]] == "10.00" {
 				seenRefundInheritedTagsAndAmt = true
 			}
 		}
@@ -662,13 +662,13 @@ func (sc *scenarioContext) thenJSONBackupIsLossless() error {
 	if b == nil {
 		return fmt.Errorf("no JSON backup decoded")
 	}
-	if b.SchemaVersion != 1 {
-		return fmt.Errorf("schema_version = %d, want 1", b.SchemaVersion)
+	if b.SchemaVersion != 2 {
+		return fmt.Errorf("schema_version = %d, want 2", b.SchemaVersion)
 	}
 	if len(b.Members) != 2 {
 		return fmt.Errorf("members len = %d, want 2", len(b.Members))
 	}
-	if len(b.Settlements) != 1 || b.Settlements[0].AmountCents != 5600 {
+	if len(b.Settlements) != 1 || b.Settlements[0].AmountMinor != 5600 {
 		return fmt.Errorf("unexpected settlements in JSON backup: %+v", b.Settlements)
 	}
 	if len(b.Expenses) != 2 {
@@ -723,7 +723,7 @@ func (sc *scenarioContext) thenJSONBackupIsLossless() error {
 	if len(b.Adjustments) != 2 {
 		return fmt.Errorf("adjustments len = %d, want 2", len(b.Adjustments))
 	}
-	if len(b.Refunds) != 1 || b.Refunds[0].AmountCents != 1000 || b.Refunds[0].Description != "Returned bruised produce" {
+	if len(b.Refunds) != 1 || b.Refunds[0].AmountMinor != 1000 || b.Refunds[0].Description != "Returned bruised produce" {
 		return fmt.Errorf("unexpected refunds in JSON backup: %+v", b.Refunds)
 	}
 	if len(b.RecurringRules) != 1 || b.RecurringRules[0].Description != "Trader Joe's Groceries" {

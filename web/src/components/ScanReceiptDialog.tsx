@@ -12,10 +12,10 @@ import {
 import { todayPlainDate } from '../lib/dates';
 import { formatExpenseTitle } from '../lib/expenseLabel';
 import {
-  centsToInputValue,
+  minorToInputValue,
   computeItemizedAllocationBigInt,
-  formatCents,
-  parseDollarsToCents,
+  formatMinor,
+  parseDecimalToMinor,
   receiptPreviewUrl,
 } from '../lib/money';
 import {
@@ -338,19 +338,19 @@ function ScanReceiptFlow({
       : '';
     setCategory(matchedCat);
     setTagsText(res.suggested_tags.join(', '));
-    setTaxDollars(centsToInputValue(res.tax_cents));
-    setTipDollars(centsToInputValue(res.tip_cents));
+    setTaxDollars(minorToInputValue(res.tax_minor));
+    setTipDollars(minorToInputValue(res.tip_minor));
 
-    const itemSum = res.items.reduce((acc, it) => acc + it.amount_cents, 0);
+    const itemSum = res.items.reduce((acc, it) => acc + it.amount_minor, 0);
     const initialTotal =
-      res.total_cents > 0 ? res.total_cents : itemSum + res.tax_cents + res.tip_cents;
-    setAmountDollars(initialTotal > 0 ? centsToInputValue(initialTotal) : '');
+      res.total_minor > 0 ? res.total_minor : itemSum + res.tax_minor + res.tip_minor;
+    setAmountDollars(initialTotal > 0 ? minorToInputValue(initialTotal) : '');
 
     setItems(
       res.items.map((it) => ({
         key: makeItemKey(),
         name: it.name,
-        dollars: centsToInputValue(it.amount_cents),
+        dollars: minorToInputValue(it.amount_minor),
         quantity: String(it.quantity || 1),
         assignedUserIds: memberIds.slice(),
       })),
@@ -449,13 +449,13 @@ function ScanReceiptFlow({
     }
     if (next.mode !== 'itemized' && splitDraft.mode === 'itemized' && !amountDollars.trim()) {
       const subtotal = items.reduce((sum, row) => {
-        const c = parseDollarsToCents(row.dollars);
+        const c = parseDecimalToMinor(row.dollars);
         return sum + (c ?? 0);
       }, 0);
-      const t1 = parseDollarsToCents(taxDollars.trim() || '0') ?? 0;
-      const t2 = parseDollarsToCents(tipDollars.trim() || '0') ?? 0;
+      const t1 = parseDecimalToMinor(taxDollars.trim() || '0') ?? 0;
+      const t2 = parseDecimalToMinor(tipDollars.trim() || '0') ?? 0;
       if (subtotal + t1 + t2 > 0) {
-        setAmountDollars(centsToInputValue(subtotal + t1 + t2));
+        setAmountDollars(minorToInputValue(subtotal + t1 + t2));
       }
     }
     setSplitDraft(next);
@@ -508,15 +508,15 @@ function ScanReceiptFlow({
   };
 
   const isItemizedMode = splitDraft.mode === 'itemized';
-  const parsedTaxCents = parseDollarsToCents(taxDollars.trim() || '0');
-  const parsedTipCents = parseDollarsToCents(tipDollars.trim() || '0');
-  const parsedAmountCents = parseDollarsToCents(amountDollars.trim());
+  const parsedTaxMinor = parseDecimalToMinor(taxDollars.trim() || '0');
+  const parsedTipMinor = parseDecimalToMinor(tipDollars.trim() || '0');
+  const parsedAmountMinor = parseDecimalToMinor(amountDollars.trim());
 
   // Validate line items (assigners required only in itemized mode; optional empty list in non-itemized modes).
   let itemValidationError = '';
   const parsedItems: Array<{
     name: string;
-    amountCents: number;
+    amountMinor: number;
     quantity: number;
     assignedUserIds: string[];
   }> = [];
@@ -534,7 +534,7 @@ function ScanReceiptFlow({
         itemValidationError = 'Every line item needs a name.';
         break;
       }
-      const cents = parseDollarsToCents(row.dollars);
+      const cents = parseDecimalToMinor(row.dollars);
       if (cents === null || cents < 0) {
         itemValidationError = `Enter a valid non-negative price for "${name}".`;
         break;
@@ -550,7 +550,7 @@ function ScanReceiptFlow({
       }
       parsedItems.push({
         name,
-        amountCents: cents,
+        amountMinor: cents,
         quantity: Number.parseInt(qtyRaw, 10),
         assignedUserIds: isItemizedMode ? row.assignedUserIds : [],
       });
@@ -558,7 +558,7 @@ function ScanReceiptFlow({
   }
 
   let validationError = itemValidationError;
-  if (scan && !validationError && (parsedTaxCents === null || parsedTipCents === null)) {
+  if (scan && !validationError && (parsedTaxMinor === null || parsedTipMinor === null)) {
     validationError = 'Tax and tip must be valid non-negative dollar amounts.';
   }
 
@@ -567,15 +567,15 @@ function ScanReceiptFlow({
     scan &&
     isItemizedMode &&
     !validationError &&
-    parsedTaxCents !== null &&
-    parsedTipCents !== null
+    parsedTaxMinor !== null &&
+    parsedTipMinor !== null
   ) {
     try {
       allocation = computeItemizedAllocationBigInt(
         memberIds,
         parsedItems,
-        parsedTaxCents,
-        parsedTipCents,
+        parsedTaxMinor,
+        parsedTipMinor,
       );
     } catch (err) {
       validationError =
@@ -583,40 +583,40 @@ function ScanReceiptFlow({
     }
   }
 
-  if (scan && isItemizedMode && !validationError && allocation && allocation.grandTotalCents <= 0) {
+  if (scan && isItemizedMode && !validationError && allocation && allocation.grandTotalMinor <= 0) {
     validationError = 'Receipt total must be greater than $0.00.';
   }
 
   const compiledNonItemized =
     scan && !isItemizedMode
-      ? compileSplitDraft(splitDraft, group.members, parsedAmountCents)
+      ? compileSplitDraft(splitDraft, group.members, parsedAmountMinor)
       : null;
 
   if (scan && !isItemizedMode && !validationError) {
-    if (parsedAmountCents === null || parsedAmountCents <= 0) {
+    if (parsedAmountMinor === null || parsedAmountMinor <= 0) {
       validationError = 'Enter a total amount greater than $0.00.';
     } else if (compiledNonItemized?.error) {
       validationError = compiledNonItemized.error;
     }
   }
 
-  const effectiveTotalCents = isItemizedMode
-    ? (allocation?.grandTotalCents ?? null)
-    : parsedAmountCents !== null && parsedAmountCents > 0
-      ? parsedAmountCents
+  const effectiveTotalMinor = isItemizedMode
+    ? (allocation?.grandTotalMinor ?? null)
+    : parsedAmountMinor !== null && parsedAmountMinor > 0
+      ? parsedAmountMinor
       : null;
 
-  const printedTotalCents = scan?.total_cents ?? 0;
+  const printedTotalMinor = scan?.total_minor ?? 0;
   const itemsComputedTotal =
-    !itemValidationError && parsedTaxCents !== null && parsedTipCents !== null && parsedItems.length > 0
-      ? parsedItems.reduce((acc, it) => acc + it.amountCents, 0) + parsedTaxCents + parsedTipCents
+    !itemValidationError && parsedTaxMinor !== null && parsedTipMinor !== null && parsedItems.length > 0
+      ? parsedItems.reduce((acc, it) => acc + it.amountMinor, 0) + parsedTaxMinor + parsedTipMinor
       : null;
-  const mismatchDiffCents =
-    scan && scan.parser_mode !== 'attach_only' && printedTotalCents > 0
+  const mismatchDiffMinor =
+    scan && scan.parser_mode !== 'attach_only' && printedTotalMinor > 0
       ? isItemizedMode && allocation
-        ? printedTotalCents - allocation.grandTotalCents
+        ? printedTotalMinor - allocation.grandTotalMinor
         : itemsComputedTotal !== null
-          ? printedTotalCents - itemsComputedTotal
+          ? printedTotalMinor - itemsComputedTotal
           : 0
       : 0;
 
@@ -638,23 +638,23 @@ function ScanReceiptFlow({
     payee,
     description,
     expenseDate,
-    amountCents: effectiveTotalCents,
+    amountMinor: effectiveTotalMinor,
     enabled: scan !== null && !validationError,
   });
 
   const buildExpenseSplitPayload = () => {
     if (isItemizedMode) {
-      if (!allocation || parsedTaxCents === null || parsedTipCents === null) {
+      if (!allocation || parsedTaxMinor === null || parsedTipMinor === null) {
         return null;
       }
       return {
         split_mode: 'itemized' as const,
-        amount_cents: allocation.grandTotalCents,
-        tax_cents: parsedTaxCents,
-        tip_cents: parsedTipCents,
+        amount_minor: allocation.grandTotalMinor,
+        tax_minor: parsedTaxMinor,
+        tip_minor: parsedTipMinor,
         items: parsedItems.map((it) => ({
           name: it.name,
-          amount_cents: it.amountCents,
+          amount_minor: it.amountMinor,
           quantity: it.quantity,
           assigned_user_ids: it.assignedUserIds,
         })),
@@ -662,21 +662,21 @@ function ScanReceiptFlow({
     }
     if (
       !compiledNonItemized?.payload ||
-      parsedAmountCents === null ||
-      parsedAmountCents <= 0 ||
-      parsedTaxCents === null ||
-      parsedTipCents === null
+      parsedAmountMinor === null ||
+      parsedAmountMinor <= 0 ||
+      parsedTaxMinor === null ||
+      parsedTipMinor === null
     ) {
       return null;
     }
     return {
       ...compiledNonItemized.payload,
-      amount_cents: parsedAmountCents,
-      tax_cents: parsedTaxCents,
-      tip_cents: parsedTipCents,
+      amount_minor: parsedAmountMinor,
+      tax_minor: parsedTaxMinor,
+      tip_minor: parsedTipMinor,
       items: parsedItems.map((it) => ({
         name: it.name,
-        amount_cents: it.amountCents,
+        amount_minor: it.amountMinor,
         quantity: it.quantity,
         assigned_user_ids: [],
       })),
@@ -784,7 +784,7 @@ function ScanReceiptFlow({
       return;
     }
     const splitPayload = buildExpenseSplitPayload();
-    if (validationError || !splitPayload || effectiveTotalCents === null) {
+    if (validationError || !splitPayload || effectiveTotalMinor === null) {
       setSubmitError(validationError || 'Please fix invalid fields before replacing.');
       return;
     }
@@ -824,12 +824,12 @@ function ScanReceiptFlow({
         !isItemizedMode &&
         scan.parser_mode === 'attach_only' &&
         parsedItems.length === 0 &&
-        parsedTaxCents === 0 &&
-        parsedTipCents === 0
+        parsedTaxMinor === 0 &&
+        parsedTipMinor === 0
       ) {
         delete patchBody.items;
-        delete patchBody.tax_cents;
-        delete patchBody.tip_cents;
+        delete patchBody.tax_minor;
+        delete patchBody.tip_minor;
       }
       if (trimmedPayee) {
         patchBody.payee = trimmedPayee;
@@ -862,7 +862,7 @@ function ScanReceiptFlow({
         payee: patchBody.payee ?? existing.payee,
         description: patchBody.description ?? existing.description,
         expenseDate,
-        amountCents: effectiveTotalCents,
+        amountMinor: effectiveTotalMinor,
         paidByName,
         categoryLabel: category || `${existing.category || 'Other'} (preserved)`,
         splitLabel: splitDraft.mode,
@@ -1184,20 +1184,20 @@ function ScanReceiptFlow({
         </div>
       )}
 
-      {mismatchDiffCents !== 0 && (
+      {mismatchDiffMinor !== 0 && (
         <div className="alert alert-warn" role="status">
           <strong>Total mismatch:</strong> Items + tax + tip (
           <span className="mono tabular">
-            {formatCents(
+            {formatMinor(
               isItemizedMode && allocation
-                ? allocation.grandTotalCents
+                ? allocation.grandTotalMinor
                 : (itemsComputedTotal ?? 0),
             )}
           </span>
           ) differ from printed total (
-          <span className="mono tabular">{formatCents(printedTotalCents)}</span>) by{' '}
+          <span className="mono tabular">{formatMinor(printedTotalMinor)}</span>) by{' '}
           <strong className="mono tabular">
-            {formatCents(Math.abs(mismatchDiffCents))}
+            {formatMinor(Math.abs(mismatchDiffMinor))}
           </strong>
           . Please verify before saving.
         </div>
@@ -1267,10 +1267,10 @@ function ScanReceiptFlow({
               onError={() => setPreviewFailed(true)}
             />
           )}
-          {printedTotalCents > 0 && (
+          {printedTotalMinor > 0 && (
             <div className="receipt-printed-meta tabular">
               <span>Printed total</span>
-              <strong className="mono">{formatCents(printedTotalCents)}</strong>
+              <strong className="mono">{formatMinor(printedTotalMinor)}</strong>
             </div>
           )}
           <div className="hint">
@@ -1425,7 +1425,7 @@ function ScanReceiptFlow({
             members={group.members}
             draft={splitDraft}
             onChange={handleSplitDraftChange}
-            amountCents={parsedAmountCents}
+            amountMinor={parsedAmountMinor}
             idPrefix={`${idPrefix}-split`}
             hideItemizedBody
           />
@@ -1600,28 +1600,28 @@ function ScanReceiptFlow({
                   <div className="flex-between">
                     <strong>Proportional Breakdown</strong>
                     <strong className="mono">
-                      Total: {formatCents(allocation.grandTotalCents)}
+                      Total: {formatMinor(allocation.grandTotalMinor)}
                     </strong>
                   </div>
                   <div className="receipt-breakdown-grid">
                     {group.members.map((m) => {
                       const share = allocation.byUser[m.id] ?? {
-                        subtotalCents: 0,
-                        taxCents: 0,
-                        tipCents: 0,
-                        totalCents: 0,
+                        subtotalMinor: 0,
+                        taxMinor: 0,
+                        tipMinor: 0,
+                        totalMinor: 0,
                       };
                       return (
                         <div key={m.id} className="receipt-breakdown-row">
                           <span>
                             <strong>{m.name}</strong>{' '}
                             <span className="hint">
-                              ({formatCents(share.subtotalCents)}
-                              {share.taxCents > 0 ? ` + ${formatCents(share.taxCents)} tax` : ''}
-                              {share.tipCents > 0 ? ` + ${formatCents(share.tipCents)} tip` : ''})
+                              ({formatMinor(share.subtotalMinor)}
+                              {share.taxMinor > 0 ? ` + ${formatMinor(share.taxMinor)} tax` : ''}
+                              {share.tipMinor > 0 ? ` + ${formatMinor(share.tipMinor)} tip` : ''})
                             </span>
                           </span>
-                          <strong className="mono">{formatCents(share.totalCents)}</strong>
+                          <strong className="mono">{formatMinor(share.totalMinor)}</strong>
                         </div>
                       );
                     })}
@@ -1729,10 +1729,10 @@ function ScanReceiptFlow({
               )}
 
               {(items.length > 0 ||
-                parsedTaxCents === null ||
-                parsedTipCents === null ||
-                parsedTaxCents > 0 ||
-                parsedTipCents > 0) && (
+                parsedTaxMinor === null ||
+                parsedTipMinor === null ||
+                parsedTaxMinor > 0 ||
+                parsedTipMinor > 0) && (
                 <div className="form-row-2">
                   <div className="field">
                     <label htmlFor={`${idPrefix}-tax`}>Tax ($)</label>
@@ -1770,7 +1770,7 @@ function ScanReceiptFlow({
                 <div className="alert alert-danger" role="alert">
                   {itemValidationError}
                 </div>
-              ) : parsedTaxCents === null || parsedTipCents === null ? (
+              ) : parsedTaxMinor === null || parsedTipMinor === null ? (
                 <div className="alert alert-danger" role="alert">
                   Tax and tip must be valid non-negative dollar amounts.
                 </div>
@@ -1804,8 +1804,8 @@ function ScanReceiptFlow({
               : 'Saving…'
             : dupCheck.hasMatches
               ? 'Save Anyway'
-              : effectiveTotalCents
-                ? `Save Expense (${formatCents(effectiveTotalCents)})`
+              : effectiveTotalMinor
+                ? `Save Expense (${formatMinor(effectiveTotalMinor)})`
                 : 'Save Expense'}
         </button>
       </div>

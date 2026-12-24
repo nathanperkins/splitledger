@@ -8,17 +8,17 @@ import (
 	"slices"
 )
 
-// MaxLedgerAmountCents caps individual expense and settlement amounts so that
+// MaxLedgerAmountMinor caps individual expense and settlement amounts so that
 // pairwise nets and post-settlement deltas (updatedNet - baselineNet) never
 // overflow int64.
-const MaxLedgerAmountCents int64 = math.MaxInt64 / 4
+const MaxLedgerAmountMinor int64 = math.MaxInt64 / 4
 
 // Expense represents a shared expense in a group ledger.
 type Expense struct {
 	ID           string
 	Description  string
 	ExpenseDate  string
-	AmountCents  int64
+	AmountMinor  int64
 	Currency     string
 	PaidByUserID string
 	OwedByUser   map[string]int64
@@ -30,7 +30,7 @@ type Settlement struct {
 	ID          string
 	FromUserID  string
 	ToUserID    string
-	AmountCents int64
+	AmountMinor int64
 	Method      string
 	Note        string
 	SettledDate string
@@ -53,10 +53,10 @@ type ExpenseUserSnapshot struct {
 	UserID           string
 	Description      string
 	ExpenseDate      string
-	TotalCents       int64
+	TotalMinor       int64
 	PaidByUserID     string
-	OwedCents        int64
-	UserNetCents     int64
+	OwedMinor        int64
+	UserNetMinor     int64
 	OwedByUser       map[string]int64
 }
 
@@ -74,11 +74,11 @@ type Adjustment struct {
 	AffectedUserID       string
 	Kind                 AdjustmentKind
 	BaselineCheckpointID string
-	BaselineTotalCents   int64
-	BaselineUserNetCents int64
-	UpdatedTotalCents    int64
-	UpdatedUserNetCents  int64
-	DeltaCents           int64
+	BaselineTotalMinor   int64
+	BaselineUserNetMinor int64
+	UpdatedTotalMinor    int64
+	UpdatedUserNetMinor  int64
+	DeltaMinor           int64
 	SettledCheckpointID  string
 }
 
@@ -87,11 +87,11 @@ type EditPreview struct {
 	AffectedUserID             string
 	BaselineCheckpointID       string
 	BaselineSettledDate        string
-	AlreadySettledTotalCents   int64
-	AlreadySettledUserNetCents int64
-	UpdatedTotalCents          int64
-	UpdatedUserNetCents        int64
-	WillSettleNextDeltaCents   int64
+	AlreadySettledTotalMinor   int64
+	AlreadySettledUserNetMinor int64
+	UpdatedTotalMinor          int64
+	UpdatedUserNetMinor        int64
+	WillSettleNextDeltaMinor   int64
 	CreatesOrUpdatesAdjustment bool
 	RemovesExistingAdjustment  bool
 }
@@ -100,21 +100,21 @@ type EditPreview struct {
 type TransferSuggestion struct {
 	FromUserID  string
 	ToUserID    string
-	AmountCents int64
+	AmountMinor int64
 }
 
 // OpenExpenseView represents an unsettled expense visible in a user's open cycle.
 type OpenExpenseView struct {
 	Expense      Expense
-	UserNetCents int64
+	UserNetMinor int64
 	IsBackdated  bool
 }
 
 // OpenRefundView represents an unsnapshotted refund visible in a user's open cycle.
-// Pending refunds are included with UserNetCents == 0 so they remain visible above settlement lines.
+// Pending refunds are included with UserNetMinor == 0 so they remain visible above settlement lines.
 type OpenRefundView struct {
 	Refund       Refund
-	UserNetCents int64
+	UserNetMinor int64
 	IsBackdated  bool
 }
 
@@ -126,7 +126,7 @@ type UserOpenCycleView struct {
 	OpenRefunds       []OpenRefundView
 	OpenAdjustments   []Adjustment
 	OpenSettlements   []Settlement
-	OpenCycleNetCents int64
+	OpenCycleNetMinor int64
 }
 
 // ExpenseUserNet returns the net effect of exp on userID (paid - owed), or 0 if deleted.
@@ -136,7 +136,7 @@ func ExpenseUserNet(exp Expense, userID string) int64 {
 	}
 	var paid int64
 	if exp.PaidByUserID == userID {
-		paid = exp.AmountCents
+		paid = exp.AmountMinor
 	}
 	return paid - exp.OwedByUser[userID]
 }
@@ -168,7 +168,7 @@ func ComputeLifetimeBalancesWithRefunds(memberIDs []string, expenses []Expense, 
 		if exp.Deleted {
 			continue
 		}
-		ensure(exp.PaidByUserID).Add(ensure(exp.PaidByUserID), big.NewInt(exp.AmountCents))
+		ensure(exp.PaidByUserID).Add(ensure(exp.PaidByUserID), big.NewInt(exp.AmountMinor))
 		for userID, owed := range exp.OwedByUser {
 			ensure(userID).Sub(ensure(userID), big.NewInt(owed))
 		}
@@ -177,13 +177,13 @@ func ComputeLifetimeBalancesWithRefunds(memberIDs []string, expenses []Expense, 
 		if r.Deleted || r.Status == RefundPending {
 			continue
 		}
-		ensure(r.ReceivedByUserID).Sub(ensure(r.ReceivedByUserID), big.NewInt(r.AmountCents))
+		ensure(r.ReceivedByUserID).Sub(ensure(r.ReceivedByUserID), big.NewInt(r.AmountMinor))
 		for userID, credit := range r.CreditedByUser {
 			ensure(userID).Add(ensure(userID), big.NewInt(credit))
 		}
 	}
 	for _, st := range settlements {
-		amt := big.NewInt(st.AmountCents)
+		amt := big.NewInt(st.AmountMinor)
 		ensure(st.FromUserID).Add(ensure(st.FromUserID), amt)
 		ensure(st.ToUserID).Sub(ensure(st.ToUserID), amt)
 	}
@@ -251,7 +251,7 @@ func SimplifyDebts(balances map[string]int64) []TransferSuggestion {
 			transfers = append(transfers, TransferSuggestion{
 				FromUserID:  d.userID,
 				ToUserID:    c.userID,
-				AmountCents: chunk.Int64(),
+				AmountMinor: chunk.Int64(),
 			})
 			remaining = new(big.Int).Sub(remaining, chunk)
 		}
@@ -430,7 +430,7 @@ func (s *GroupState) PreviewEditExpense(updated Expense) ([]EditPreview, error) 
 			continue
 		}
 		updatedNet := ExpenseUserNet(previewExp, userID)
-		delta := updatedNet - snap.UserNetCents
+		delta := updatedNet - snap.UserNetMinor
 		_, hasOpenAdj := s.openAdjustments[userID][updated.ID]
 		if delta == 0 && !hasOpenAdj {
 			continue
@@ -440,11 +440,11 @@ func (s *GroupState) PreviewEditExpense(updated Expense) ([]EditPreview, error) 
 			AffectedUserID:             userID,
 			BaselineCheckpointID:       snap.UserCheckpointID,
 			BaselineSettledDate:        cp.SettledDate,
-			AlreadySettledTotalCents:   snap.TotalCents,
-			AlreadySettledUserNetCents: snap.UserNetCents,
-			UpdatedTotalCents:          previewExp.AmountCents,
-			UpdatedUserNetCents:        updatedNet,
-			WillSettleNextDeltaCents:   delta,
+			AlreadySettledTotalMinor:   snap.TotalMinor,
+			AlreadySettledUserNetMinor: snap.UserNetMinor,
+			UpdatedTotalMinor:          previewExp.AmountMinor,
+			UpdatedUserNetMinor:        updatedNet,
+			WillSettleNextDeltaMinor:   delta,
 			CreatesOrUpdatesAdjustment: delta != 0,
 			RemovesExistingAdjustment:  delta == 0 && hasOpenAdj,
 		})
@@ -470,11 +470,11 @@ func (s *GroupState) RecordSettlement(st Settlement) ([]UserCheckpoint, error) {
 	if st.FromUserID == st.ToUserID {
 		return nil, fmt.Errorf("settlement sender and recipient must differ (%q)", st.FromUserID)
 	}
-	if st.AmountCents <= 0 {
-		return nil, fmt.Errorf("settlement amount must be positive, got %d", st.AmountCents)
+	if st.AmountMinor <= 0 {
+		return nil, fmt.Errorf("settlement amount must be positive, got %d", st.AmountMinor)
 	}
-	if st.AmountCents > MaxLedgerAmountCents {
-		return nil, fmt.Errorf("settlement amount %d exceeds maximum %d", st.AmountCents, MaxLedgerAmountCents)
+	if st.AmountMinor > MaxLedgerAmountMinor {
+		return nil, fmt.Errorf("settlement amount %d exceeds maximum %d", st.AmountMinor, MaxLedgerAmountMinor)
 	}
 
 	s.settlements[st.ID] = st
@@ -525,10 +525,10 @@ func (s *GroupState) stampCheckpoint(userID, settlementID, settledDate string) U
 			UserID:           userID,
 			Description:      exp.Description,
 			ExpenseDate:      exp.ExpenseDate,
-			TotalCents:       exp.AmountCents,
+			TotalMinor:       exp.AmountMinor,
 			PaidByUserID:     exp.PaidByUserID,
-			OwedCents:        exp.OwedByUser[userID],
-			UserNetCents:     ExpenseUserNet(exp, userID),
+			OwedMinor:        exp.OwedByUser[userID],
+			UserNetMinor:     ExpenseUserNet(exp, userID),
 			OwedByUser:       cloneInt64Map(exp.OwedByUser),
 		}
 		s.snapshotsByCP[cp.ID] = append(s.snapshotsByCP[cp.ID], snap)
@@ -557,10 +557,10 @@ func (s *GroupState) stampCheckpoint(userID, settlementID, settledDate string) U
 				UserID:           userID,
 				Description:      exp.Description,
 				ExpenseDate:      exp.ExpenseDate,
-				TotalCents:       0,
+				TotalMinor:       0,
 				PaidByUserID:     exp.PaidByUserID,
-				OwedCents:        0,
-				UserNetCents:     0,
+				OwedMinor:        0,
+				UserNetMinor:     0,
 				OwedByUser:       map[string]int64{},
 			}
 		} else {
@@ -570,10 +570,10 @@ func (s *GroupState) stampCheckpoint(userID, settlementID, settledDate string) U
 				UserID:           userID,
 				Description:      exp.Description,
 				ExpenseDate:      exp.ExpenseDate,
-				TotalCents:       exp.AmountCents,
+				TotalMinor:       exp.AmountMinor,
 				PaidByUserID:     exp.PaidByUserID,
-				OwedCents:        exp.OwedByUser[userID],
-				UserNetCents:     ExpenseUserNet(exp, userID),
+				OwedMinor:        exp.OwedByUser[userID],
+				UserNetMinor:     ExpenseUserNet(exp, userID),
 				OwedByUser:       cloneInt64Map(exp.OwedByUser),
 			}
 		}
@@ -612,10 +612,10 @@ func (s *GroupState) stampCheckpoint(userID, settlementID, settledDate string) U
 			UserID:           userID,
 			Description:      r.Description,
 			RefundDate:       r.RefundDate,
-			AmountCents:      r.AmountCents,
+			AmountMinor:      r.AmountMinor,
 			ReceivedByUserID: r.ReceivedByUserID,
-			CreditedCents:    r.CreditedByUser[userID],
-			UserNetCents:     RefundUserNet(r, userID),
+			CreditedMinor:    r.CreditedByUser[userID],
+			UserNetMinor:     RefundUserNet(r, userID),
 			CreditedByUser:   cloneInt64Map(r.CreditedByUser),
 		}
 		s.refundSnapshotsByCP[cp.ID] = append(s.refundSnapshotsByCP[cp.ID], snap)
@@ -646,16 +646,16 @@ func (s *GroupState) AddRefund(r Refund) error {
 	if !r.Status.Valid() {
 		return fmt.Errorf("invalid refund status %q", r.Status)
 	}
-	if r.AmountCents <= 0 {
-		return fmt.Errorf("refund amount must be positive, got %d", r.AmountCents)
+	if r.AmountMinor <= 0 {
+		return fmt.Errorf("refund amount must be positive, got %d", r.AmountMinor)
 	}
-	if r.AmountCents > MaxLedgerAmountCents {
-		return fmt.Errorf("refund amount %d exceeds maximum %d", r.AmountCents, MaxLedgerAmountCents)
+	if r.AmountMinor > MaxLedgerAmountMinor {
+		return fmt.Errorf("refund amount %d exceeds maximum %d", r.AmountMinor, MaxLedgerAmountMinor)
 	}
 	if _, ok := s.memberSet[r.ReceivedByUserID]; !ok {
 		return fmt.Errorf("refund recipient %q is not a group member", r.ReceivedByUserID)
 	}
-	if err := validateCreditMapSum(r.CreditedByUser, r.AmountCents, s.memberSet, "refund credit"); err != nil {
+	if err := validateCreditMapSum(r.CreditedByUser, r.AmountMinor, s.memberSet, "refund credit"); err != nil {
 		return err
 	}
 	stored := cloneRefund(r)
@@ -752,11 +752,11 @@ func (s *GroupState) reconcileAdjustments(exp Expense, kind AdjustmentKind) {
 			continue
 		}
 		updatedNet := ExpenseUserNet(exp, userID)
-		updatedTotal := exp.AmountCents
+		updatedTotal := exp.AmountMinor
 		if exp.Deleted {
 			updatedTotal = 0
 		}
-		delta := updatedNet - snap.UserNetCents
+		delta := updatedNet - snap.UserNetMinor
 		if delta == 0 {
 			delete(s.openAdjustments[userID], exp.ID)
 			continue
@@ -766,11 +766,11 @@ func (s *GroupState) reconcileAdjustments(exp Expense, kind AdjustmentKind) {
 			AffectedUserID:       userID,
 			Kind:                 kind,
 			BaselineCheckpointID: snap.UserCheckpointID,
-			BaselineTotalCents:   snap.TotalCents,
-			BaselineUserNetCents: snap.UserNetCents,
-			UpdatedTotalCents:    updatedTotal,
-			UpdatedUserNetCents:  updatedNet,
-			DeltaCents:           delta,
+			BaselineTotalMinor:   snap.TotalMinor,
+			BaselineUserNetMinor: snap.UserNetMinor,
+			UpdatedTotalMinor:    updatedTotal,
+			UpdatedUserNetMinor:  updatedNet,
+			DeltaMinor:           delta,
 		}
 	}
 }
@@ -831,7 +831,7 @@ func (s *GroupState) OpenCycleView(userID string) (UserOpenCycleView, error) {
 			exp.ExpenseDate < view.LatestCheckpoint.SettledDate
 		view.OpenExpenses = append(view.OpenExpenses, OpenExpenseView{
 			Expense:      cloneExpense(exp),
-			UserNetCents: net,
+			UserNetMinor: net,
 			IsBackdated:  isBackdated,
 		})
 		cycleNet.Add(cycleNet, big.NewInt(net))
@@ -855,7 +855,7 @@ func (s *GroupState) OpenCycleView(userID string) (UserOpenCycleView, error) {
 			r.RefundDate < view.LatestCheckpoint.SettledDate
 		view.OpenRefunds = append(view.OpenRefunds, OpenRefundView{
 			Refund:       cloneRefund(r),
-			UserNetCents: net,
+			UserNetMinor: net,
 			IsBackdated:  isBackdated,
 		})
 		cycleNet.Add(cycleNet, big.NewInt(net))
@@ -864,7 +864,7 @@ func (s *GroupState) OpenCycleView(userID string) (UserOpenCycleView, error) {
 	openAdjs := s.OpenAdjustmentsForUser(userID)
 	view.OpenAdjustments = openAdjs
 	for _, adj := range openAdjs {
-		cycleNet.Add(cycleNet, big.NewInt(adj.DeltaCents))
+		cycleNet.Add(cycleNet, big.NewInt(adj.DeltaMinor))
 	}
 
 	for _, sid := range s.settlementOrder {
@@ -874,14 +874,14 @@ func (s *GroupState) OpenCycleView(userID string) (UserOpenCycleView, error) {
 		st := s.settlements[sid]
 		if st.FromUserID == userID {
 			view.OpenSettlements = append(view.OpenSettlements, st)
-			cycleNet.Add(cycleNet, big.NewInt(st.AmountCents))
+			cycleNet.Add(cycleNet, big.NewInt(st.AmountMinor))
 		} else if st.ToUserID == userID {
 			view.OpenSettlements = append(view.OpenSettlements, st)
-			cycleNet.Sub(cycleNet, big.NewInt(st.AmountCents))
+			cycleNet.Sub(cycleNet, big.NewInt(st.AmountMinor))
 		}
 	}
 
-	view.OpenCycleNetCents = cycleNet.Int64()
+	view.OpenCycleNetMinor = cycleNet.Int64()
 	return view, nil
 }
 
@@ -960,11 +960,11 @@ func (s *GroupState) validateExpense(exp Expense) error {
 	if exp.ID == "" {
 		return errors.New("expense ID must not be empty")
 	}
-	if exp.AmountCents <= 0 {
-		return fmt.Errorf("expense amount must be positive, got %d", exp.AmountCents)
+	if exp.AmountMinor <= 0 {
+		return fmt.Errorf("expense amount must be positive, got %d", exp.AmountMinor)
 	}
-	if exp.AmountCents > MaxLedgerAmountCents {
-		return fmt.Errorf("expense amount %d exceeds maximum %d", exp.AmountCents, MaxLedgerAmountCents)
+	if exp.AmountMinor > MaxLedgerAmountMinor {
+		return fmt.Errorf("expense amount %d exceeds maximum %d", exp.AmountMinor, MaxLedgerAmountMinor)
 	}
 	if _, ok := s.memberSet[exp.PaidByUserID]; !ok {
 		return fmt.Errorf("payer %q is not a group member", exp.PaidByUserID)
@@ -979,9 +979,9 @@ func (s *GroupState) validateExpense(exp Expense) error {
 		}
 		sum.Add(sum, big.NewInt(owed))
 	}
-	expected := big.NewInt(exp.AmountCents)
+	expected := big.NewInt(exp.AmountMinor)
 	if sum.Cmp(expected) != 0 {
-		return fmt.Errorf("expense splits must sum to %s (got %s)", FormatCents(exp.AmountCents), formatBigCents(sum))
+		return fmt.Errorf("expense splits must sum to %s (got %s)", FormatMinor(exp.AmountMinor), formatBigMinor(sum))
 	}
 	return nil
 }

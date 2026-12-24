@@ -983,6 +983,176 @@ func TestMigrationPre013ToLatestUpgradeAddsMetadataAndPreservesFKs(t *testing.T)
 	_ = fkRows.Close()
 }
 
+func TestMigrationPre014ToLatestUpgradeRenamesCentsToMinorAndPreservesData(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_014.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-014 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "014_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if !slices.Contains(preVersions, "013_import_draft_metadata.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-014 migrations to include 013_import_draft_metadata.sql, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_sam', 'sam@example.com', 'Sam', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, payee, description, category, tags_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Trader Joes', 'Weekly groceries', 'Groceries', '["groceries"]', '2026-12-01', 10050, 'USD', 'u_alex', 'equal', 450, 100, 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expense_splits (id, expense_id, user_id, owed_cents, share_value) VALUES ('es_1', 'e_1', 'u_sam', 5025, 1)`,
+		`INSERT INTO expense_items (id, expense_id, name, amount_cents, quantity, assigned_user_ids_json) VALUES ('ei_1', 'e_1', 'Apples', 550, 2, '["u_alex","u_sam"]')`,
+		`INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at) VALUES ('s_1', 'g_1', 'u_sam', 'u_alex', 5025, 'venmo', '2026-12-10', 'u_sam', '` + now + `')`,
+		`INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at) VALUES ('c_1', 'g_1', 'u_sam', 's_1', 1, '2026-12-10', '` + now + `')`,
+		`INSERT INTO expense_user_snapshots (id, expense_id, user_checkpoint_id, user_id, payee, description, icon, category, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at) VALUES ('snap_1', 'e_1', 'c_1', 'u_sam', 'Trader Joes', 'Weekly groceries', '🛒', 'Groceries', '2026-12-01', 10050, 'u_alex', 5025, -5025, '{"u_alex":5025,"u_sam":5025}', '` + now + `')`,
+		`INSERT INTO adjustments (id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, created_by, created_at, updated_at) VALUES ('adj_1', 'g_1', 'e_1', 'u_sam', 'edit', 'c_1', 10050, -5025, '{}', 11050, -5525, '{}', -500, 'Edited total', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO refunds (id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, created_by, created_at, updated_at) VALUES ('r_1', 'g_1', 'e_1', 'Returned apples', '2026-12-12', 550, 'USD', 'u_alex', 'proportional', '[]', '{}', 'confirmed', '', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO refund_user_snapshots (id, refund_id, expense_id, user_checkpoint_id, user_id, description, refund_date, amount_cents, received_by_user_id, credited_cents, user_net_cents, splits_json, created_at) VALUES ('rsnap_1', 'r_1', 'e_1', 'c_1', 'u_sam', 'Returned apples', '2026-12-12', 550, 'u_alex', 275, 275, '{}', '` + now + `')`,
+		`INSERT INTO recurring_rules (id, group_id, payee, description, category, tags_json, amount_cents, currency, paid_by_user_id, split_mode, day_of_month, frequency, next_run_date, active, created_by, created_at, updated_at) VALUES ('rr_1', 'g_1', 'Sonic', 'Fiber internet', 'Utilities', '["internet"]', 5000, 'USD', 'u_alex', 'default', 1, 'monthly', '2027-01-01', 1, 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at) VALUES ('d_1', 'u_alex', 'g_1', 'generic', 'local_csv', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, payee, description, amount_cents, category, tags_json, paid_by_user_id, fingerprint) VALUES ('dr_1', 'd_1', 0, '2026-12-01', 'Trader Joes', 'Groceries', 10050, 'Groceries', '["groceries"]', 'u_alex', 'fp_1')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-014 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-014 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 014 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var migCount int
+	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	wantMigCount := countMigrationFiles(t)
+	if migCount != wantMigCount {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, wantMigCount)
+	}
+	assertMigrationApplied(t, ctx, upgraded, "014_rename_cents_to_minor.sql")
+
+	// Verify all 20 renamed columns across 10 tables preserved their values.
+	var a, b, c, d, e int64
+	if err := upgraded.QueryRowContext(ctx, `SELECT amount_minor, tax_minor, tip_minor FROM expenses WHERE id = 'e_1'`).Scan(&a, &b, &c); err != nil || a != 10050 || b != 450 || c != 100 {
+		t.Fatalf("expenses minor mismatch: %d,%d,%d err=%v", a, b, c, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT owed_minor FROM expense_splits WHERE id = 'es_1'`).Scan(&a); err != nil || a != 5025 {
+		t.Fatalf("expense_splits.owed_minor mismatch: %d err=%v", a, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT amount_minor FROM expense_items WHERE id = 'ei_1'`).Scan(&a); err != nil || a != 550 {
+		t.Fatalf("expense_items.amount_minor mismatch: %d err=%v", a, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT amount_minor FROM settlements WHERE id = 's_1'`).Scan(&a); err != nil || a != 5025 {
+		t.Fatalf("settlements.amount_minor mismatch: %d err=%v", a, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT total_minor, owed_minor, user_net_minor FROM expense_user_snapshots WHERE id = 'snap_1'`).Scan(&a, &b, &c); err != nil || a != 10050 || b != 5025 || c != -5025 {
+		t.Fatalf("expense_user_snapshots minor mismatch: %d,%d,%d err=%v", a, b, c, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT baseline_total_minor, baseline_user_net_minor, updated_total_minor, updated_user_net_minor, delta_minor FROM adjustments WHERE id = 'adj_1'`).Scan(&a, &b, &c, &d, &e); err != nil || a != 10050 || b != -5025 || c != 11050 || d != -5525 || e != -500 {
+		t.Fatalf("adjustments minor mismatch: %d,%d,%d,%d,%d err=%v", a, b, c, d, e, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT amount_minor FROM refunds WHERE id = 'r_1'`).Scan(&a); err != nil || a != 550 {
+		t.Fatalf("refunds.amount_minor mismatch: %d err=%v", a, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT amount_minor, credited_minor, user_net_minor FROM refund_user_snapshots WHERE id = 'rsnap_1'`).Scan(&a, &b, &c); err != nil || a != 550 || b != 275 || c != 275 {
+		t.Fatalf("refund_user_snapshots minor mismatch: %d,%d,%d err=%v", a, b, c, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT amount_minor FROM recurring_rules WHERE id = 'rr_1'`).Scan(&a); err != nil || a != 5000 {
+		t.Fatalf("recurring_rules.amount_minor mismatch: %d err=%v", a, err)
+	}
+	if err := upgraded.QueryRowContext(ctx, `SELECT amount_minor FROM import_draft_rows WHERE id = 'dr_1'`).Scan(&a); err != nil || a != 10050 {
+		t.Fatalf("import_draft_rows.amount_minor mismatch: %d err=%v", a, err)
+	}
+
+	// Verify CHECK constraints carried over to the renamed columns.
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{"expenses.amount_minor=0", `UPDATE expenses SET amount_minor = 0 WHERE id = 'e_1'`},
+		{"expenses.tax_minor<0", `UPDATE expenses SET tax_minor = -1 WHERE id = 'e_1'`},
+		{"expenses.tip_minor<0", `UPDATE expenses SET tip_minor = -1 WHERE id = 'e_1'`},
+		{"expense_splits.owed_minor<0", `UPDATE expense_splits SET owed_minor = -1 WHERE id = 'es_1'`},
+		{"expense_items.amount_minor<0", `UPDATE expense_items SET amount_minor = -1 WHERE id = 'ei_1'`},
+		{"settlements.amount_minor=0", `UPDATE settlements SET amount_minor = 0 WHERE id = 's_1'`},
+		{"expense_user_snapshots.total_minor<0", `UPDATE expense_user_snapshots SET total_minor = -1 WHERE id = 'snap_1'`},
+		{"expense_user_snapshots.owed_minor<0", `UPDATE expense_user_snapshots SET owed_minor = -1 WHERE id = 'snap_1'`},
+		{"adjustments.baseline_total_minor<0", `UPDATE adjustments SET baseline_total_minor = -1 WHERE id = 'adj_1'`},
+		{"adjustments.updated_total_minor<0", `UPDATE adjustments SET updated_total_minor = -1 WHERE id = 'adj_1'`},
+		{"adjustments.delta_minor=0", `UPDATE adjustments SET delta_minor = 0 WHERE id = 'adj_1'`},
+		{"refunds.amount_minor=0", `UPDATE refunds SET amount_minor = 0 WHERE id = 'r_1'`},
+		{"refund_user_snapshots.amount_minor=0", `UPDATE refund_user_snapshots SET amount_minor = 0 WHERE id = 'rsnap_1'`},
+		{"refund_user_snapshots.credited_minor<0", `UPDATE refund_user_snapshots SET credited_minor = -1 WHERE id = 'rsnap_1'`},
+		{"recurring_rules.amount_minor=0", `UPDATE recurring_rules SET amount_minor = 0 WHERE id = 'rr_1'`},
+		{"import_draft_rows.amount_minor=0", `UPDATE import_draft_rows SET amount_minor = 0 WHERE id = 'dr_1'`},
+	} {
+		if _, err := upgraded.ExecContext(ctx, tc.sql); err == nil {
+			t.Fatalf("expected CHECK constraint failure for %s", tc.name)
+		}
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 014")
+	}
+	if err := fkRows.Err(); err != nil {
+		_ = fkRows.Close()
+		t.Fatalf("PRAGMA foreign_key_check rows error: %v", err)
+	}
+	_ = fkRows.Close()
+}
+
 func TestFileMemoryDSNAndFixedWidthTimestamp(t *testing.T) {
 	ctx := context.Background()
 	conn, err := db.Open(ctx, "file::memory:?cache=private")
@@ -1085,17 +1255,17 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		t.Fatalf("create group: %v", err)
 	}
 
-	// expenses.amount_cents > 0 CHECK constraint.
+	// expenses.amount_minor > 0 CHECK constraint.
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, created_by, created_at, updated_at)
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at)
 		VALUES ('e_zero', ?, 'Zero', '2026-12-01', 0, ?, 'equal', ?, ?, ?)
 	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
-		t.Fatal("expected CHECK constraint error for expenses.amount_cents = 0")
+		t.Fatal("expected CHECK constraint error for expenses.amount_minor = 0")
 	}
 
 	// settlements.from_user_id <> to_user_id CHECK constraint.
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at)
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, settled_date, created_by, created_at)
 		VALUES ('s_self', ?, ?, ?, 100, 'venmo', '2026-12-01', ?, ?)
 	`, group.ID, alex.ID, alex.ID, alex.ID, now); err == nil {
 		t.Fatal("expected CHECK constraint error for self-settlement")
@@ -1103,27 +1273,27 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 
 	// Insert valid expense with unique receipt_uri.
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
 		VALUES ('e_1', ?, 'Groceries', '2026-12-01', 10000, ?, 'equal', 'local://rcpt1.jpg', ?, ?, ?)
 	`, group.ID, alex.ID, alex.ID, now, now); err != nil {
 		t.Fatalf("insert valid expense: %v", err)
 	}
 	// Duplicate receipt_uri must fail UNIQUE partial index.
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
 		VALUES ('e_dup_rcpt', ?, 'Groceries Dup', '2026-12-01', 10000, ?, 'equal', 'local://rcpt1.jpg', ?, ?, ?)
 	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
 		t.Fatal("expected UNIQUE partial index error for duplicate receipt_uri")
 	}
 
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at)
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, settled_date, created_by, created_at)
 		VALUES ('s_1', ?, ?, ?, 5000, 'venmo', '2026-12-02', ?, ?)
 	`, group.ID, sam.ID, alex.ID, sam.ID, now); err != nil {
 		t.Fatalf("insert settlement s_1: %v", err)
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at)
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, settled_date, created_by, created_at)
 		VALUES ('s_2', ?, ?, ?, 1000, 'venmo', '2026-12-09', ?, ?)
 	`, group.ID, sam.ID, alex.ID, sam.ID, now); err != nil {
 		t.Fatalf("insert settlement s_2: %v", err)
@@ -1184,13 +1354,13 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		t.Fatalf("expected idx_settlement_user_checkpoints_checkpoint index, count=%d err=%v", sucIdxCount, err)
 	}
 
-	// delta_cents <> 0 CHECK constraint.
+	// delta_minor <> 0 CHECK constraint.
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO adjustments (
 			id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id,
-			baseline_total_cents, baseline_user_net_cents, baseline_splits_json,
-			updated_total_cents, updated_user_net_cents, updated_splits_json,
-			delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at
+			baseline_total_minor, baseline_user_net_minor, baseline_splits_json,
+			updated_total_minor, updated_user_net_minor, updated_splits_json,
+			delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
 		) VALUES (
 			'a_zero', ?, 'e_1', ?, 'edit', 'c_1',
 			10000, -5000, '{}',
@@ -1198,16 +1368,16 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 			0, 'no-op', NULL, ?, ?, ?
 		)
 	`, group.ID, sam.ID, alex.ID, now, now); err == nil {
-		t.Fatal("expected CHECK constraint error for delta_cents = 0")
+		t.Fatal("expected CHECK constraint error for delta_minor = 0")
 	}
 
 	insertAdj := func(id string, settledCP any) error {
 		_, err := sqlDB.ExecContext(ctx, `
 			INSERT INTO adjustments (
 				id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id,
-				baseline_total_cents, baseline_user_net_cents, baseline_splits_json,
-				updated_total_cents, updated_user_net_cents, updated_splits_json,
-				delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at
+				baseline_total_minor, baseline_user_net_minor, baseline_splits_json,
+				updated_total_minor, updated_user_net_minor, updated_splits_json,
+				delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
 			) VALUES (
 				?, ?, 'e_1', ?, 'edit', 'c_1',
 				10000, -5000, '{}',
@@ -1234,7 +1404,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	// Refunds table CHECK and FK constraints.
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO refunds (
-			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
 			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
 			created_by, created_at, updated_at
 		) VALUES (
@@ -1243,11 +1413,11 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 			?, ?, ?
 		)
 	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
-		t.Fatal("expected CHECK constraint error for refunds.amount_cents = 0")
+		t.Fatal("expected CHECK constraint error for refunds.amount_minor = 0")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO refunds (
-			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
 			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
 			created_by, created_at, updated_at
 		) VALUES (
@@ -1260,7 +1430,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO refunds (
-			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
 			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
 			created_by, created_at, updated_at
 		) VALUES (
@@ -1273,7 +1443,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO refunds (
-			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
 			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
 			created_by, created_at, updated_at
 		) VALUES (
@@ -1287,7 +1457,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO refunds (
-			id, group_id, expense_id, description, refund_date, amount_cents, currency,
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
 			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
 			created_by, created_at, updated_at
 		) VALUES (
@@ -1303,21 +1473,21 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO refund_user_snapshots (
 			id, refund_id, expense_id, user_checkpoint_id, user_id,
-			description, refund_date, amount_cents, received_by_user_id,
-			credited_cents, user_net_cents, splits_json, created_at
+			description, refund_date, amount_minor, received_by_user_id,
+			credited_minor, user_net_minor, splits_json, created_at
 		) VALUES (
 			'rs_bad_credit', 'r_ok', 'e_1', 'c_1', ?,
 			'Valid refund', '2026-12-03', 1000, ?,
 			-1, -1, '{}', ?
 		)
 	`, sam.ID, alex.ID, now); err == nil {
-		t.Fatal("expected CHECK constraint error for negative credited_cents")
+		t.Fatal("expected CHECK constraint error for negative credited_minor")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO refund_user_snapshots (
 			id, refund_id, expense_id, user_checkpoint_id, user_id,
-			description, refund_date, amount_cents, received_by_user_id,
-			credited_cents, user_net_cents, splits_json, created_at
+			description, refund_date, amount_minor, received_by_user_id,
+			credited_minor, user_net_minor, splits_json, created_at
 		) VALUES (
 			'rs_ok', 'r_ok', 'e_1', 'c_1', ?,
 			'Valid refund', '2026-12-03', 1000, ?,
@@ -1329,8 +1499,8 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO refund_user_snapshots (
 			id, refund_id, expense_id, user_checkpoint_id, user_id,
-			description, refund_date, amount_cents, received_by_user_id,
-			credited_cents, user_net_cents, splits_json, created_at
+			description, refund_date, amount_minor, received_by_user_id,
+			credited_minor, user_net_minor, splits_json, created_at
 		) VALUES (
 			'rs_dup', 'r_ok', 'e_1', 'c_1', ?,
 			'Valid refund', '2026-12-03', 1000, ?,
@@ -1343,17 +1513,17 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	// recurring_rules CHECK and FK constraints.
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_zero', ?, 'Internet', 0, ?, 'default', 1, '2026-12-01', 1, ?, ?, ?
 		)
 	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
-		t.Fatal("expected CHECK constraint error for recurring_rules.amount_cents = 0")
+		t.Fatal("expected CHECK constraint error for recurring_rules.amount_minor = 0")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_bad_mode', ?, 'Internet', 5000, ?, 'itemized', 1, '2026-12-01', 1, ?, ?, ?
@@ -1363,7 +1533,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_bad_day0', ?, 'Internet', 5000, ?, 'default', 0, '2026-12-01', 1, ?, ?, ?
@@ -1373,7 +1543,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_bad_day32', ?, 'Internet', 5000, ?, 'default', 32, '2026-12-01', 1, ?, ?, ?
@@ -1383,7 +1553,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_bad_active', ?, 'Internet', 5000, ?, 'default', 15, '2026-12-15', 2, ?, ?, ?
@@ -1393,17 +1563,17 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_neg', ?, 'Internet', -500, ?, 'default', 1, '2026-12-01', 1, ?, ?, ?
 		)
 	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
-		t.Fatal("expected CHECK constraint error for negative recurring_rules.amount_cents")
+		t.Fatal("expected CHECK constraint error for negative recurring_rules.amount_minor")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_bad_fk', 'g_missing', 'Internet', 5000, ?, 'default', 15, '2026-12-15', 1, ?, ?, ?
@@ -1413,7 +1583,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_bad_payer_fk', ?, 'Internet', 5000, 'u_missing', 'default', 15, '2026-12-15', 1, ?, ?, ?
@@ -1423,7 +1593,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_bad_creator_fk', ?, 'Internet', 5000, ?, 'default', 15, '2026-12-15', 1, 'u_missing', ?, ?
@@ -1433,7 +1603,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO recurring_rules (
-			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
 			frequency, day_of_month, next_run_date, active, created_by, created_at, updated_at
 		) VALUES (
 			'rr_bad_freq', ?, 'Internet', 5000, ?, 'default', 'daily', 15, '2026-12-15', 1, ?, ?, ?
@@ -1448,7 +1618,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		Icon:            "🌐",
 		Category:        "Utilities",
 		TagsJson:        `["utilities","internet"]`,
-		AmountCents:     5000,
+		AmountMinor:     5000,
 		Currency:        "USD",
 		PaidByUserID:    alex.ID,
 		SplitMode:       "default",
@@ -1737,37 +1907,37 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 
 	// import_draft_rows CHECK constraints.
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint)
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint)
 		VALUES ('dr_neg_idx', ?, -1, '2026-12-20', 'Coffee', 500, ?, 'fp')
 	`, draft.ID, uOnlyImp.ID); err == nil {
 		t.Fatal("expected CHECK constraint error for negative row_index")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint)
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint)
 		VALUES ('dr_zero_amt', ?, 0, '2026-12-20', 'Coffee', 0, ?, 'fp')
 	`, draft.ID, uOnlyImp.ID); err == nil {
-		t.Fatal("expected CHECK constraint error for zero amount_cents")
+		t.Fatal("expected CHECK constraint error for zero amount_minor")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, is_refund, paid_by_user_id, fingerprint)
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, is_refund, paid_by_user_id, fingerprint)
 		VALUES ('dr_bad_ref', ?, 0, '2026-12-20', 'Coffee', 500, 2, ?, 'fp')
 	`, draft.ID, uOnlyImp.ID); err == nil {
 		t.Fatal("expected CHECK constraint error for is_refund=2")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, split_mode, fingerprint)
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, split_mode, fingerprint)
 		VALUES ('dr_bad_split', ?, 0, '2026-12-20', 'Coffee', 500, ?, 'itemized', 'fp')
 	`, draft.ID, uOnlyImp.ID); err == nil {
 		t.Fatal("expected CHECK constraint error for split_mode='itemized'")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, selected, fingerprint)
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, selected, fingerprint)
 		VALUES ('dr_bad_sel', ?, 0, '2026-12-20', 'Coffee', 500, ?, 2, 'fp')
 	`, draft.ID, uOnlyImp.ID); err == nil {
 		t.Fatal("expected CHECK constraint error for selected=2")
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint, duplicate_of_expense_id)
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint, duplicate_of_expense_id)
 		VALUES ('dr_bad_dup_fk', ?, 0, '2026-12-20', 'Coffee', 500, ?, 'fp', 'e_missing')
 	`, draft.ID, uOnlyImp.ID); err == nil {
 		t.Fatal("expected FK constraint error for missing duplicate_of_expense_id")
@@ -1776,20 +1946,20 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	// Create a valid draft row referencing a disposable expense and refund to verify ON DELETE SET NULL,
 	// UNIQUE (draft_id, row_index), mutual-exclusion CHECK, and ON DELETE CASCADE.
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, created_by, created_at, updated_at)
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at)
 		VALUES ('e_imp_tmp', ?, 'Temp Exp', '2026-12-20', 500, ?, 'equal', ?, ?, ?)
 	`, gOnlyImp.ID, uOnlyImp.ID, uOnlyImp.ID, now, now); err != nil {
 		t.Fatalf("insert e_imp_tmp: %v", err)
 	}
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO refunds (id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, created_by, created_at, updated_at)
+		INSERT INTO refunds (id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, created_by, created_at, updated_at)
 		VALUES ('r_imp_tmp', ?, 'e_imp_tmp', 'Temp Ref', '2026-12-21', 200, 'USD', ?, 'proportional', '[]', '{}', 'confirmed', '', ?, ?, ?)
 	`, gOnlyImp.ID, uOnlyImp.ID, uOnlyImp.ID, now, now); err != nil {
 		t.Fatalf("insert r_imp_tmp: %v", err)
 	}
 	// Mutually exclusive committed_expense_id and committed_refund_id CHECK constraint.
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint, committed_expense_id, committed_refund_id)
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint, committed_expense_id, committed_refund_id)
 		VALUES ('dr_both_commit', ?, 99, '2026-12-20', 'Both', 500, ?, 'fp', 'e_imp_tmp', 'r_imp_tmp')
 	`, draft.ID, uOnlyImp.ID); err == nil {
 		t.Fatal("expected CHECK constraint error when both committed_expense_id and committed_refund_id are set")
@@ -1801,7 +1971,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		RowIndex:                 0,
 		RowDate:                  "2026-12-20",
 		Description:              "Coffee",
-		AmountCents:              500,
+		AmountMinor:              500,
 		IsRefund:                 0,
 		Category:                 "Dining",
 		TagsJson:                 `["coffee"]`,
@@ -1821,7 +1991,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	// UNIQUE (draft_id, row_index) constraint.
 	if _, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint)
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint)
 		VALUES ('dr_dup_idx', ?, 0, '2026-12-20', 'Dup Idx', 500, ?, 'fp2')
 	`, draft.ID, uOnlyImp.ID); err == nil {
 		t.Fatal("expected UNIQUE (draft_id, row_index) constraint error")
@@ -1832,7 +2002,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		RowIndex:          1,
 		RowDate:           "2026-12-21",
 		Description:       "Coffee Refund",
-		AmountCents:       200,
+		AmountMinor:       200,
 		IsRefund:          1,
 		Category:          "Dining",
 		TagsJson:          `["coffee"]`,

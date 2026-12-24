@@ -258,7 +258,7 @@ func TestRecurringCreatedActivityIncludesSourceExpenseID(t *testing.T) {
 	expRec := h.doJSON(t, http.MethodPost, "/api/groups/"+group.ID+"/expenses", map[string]any{
 		"description":     "Fiber Internet",
 		"expense_date":    "2026-12-15",
-		"amount_cents":    8000,
+		"amount_minor":    8000,
 		"paid_by_user_id": h.alex.ID,
 		"repeat_monthly":  true,
 		"tags":            []string{"utilities"},
@@ -277,7 +277,7 @@ func TestRecurringCreatedActivityIncludesSourceExpenseID(t *testing.T) {
 	// Standalone recurring rule should omit source_expense_id.
 	standaloneRec := h.doJSON(t, http.MethodPost, "/api/groups/"+group.ID+"/recurring", map[string]any{
 		"description":     "Water Bill",
-		"amount_cents":    4200,
+		"amount_minor":    4200,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "default",
 		"day_of_month":    5,
@@ -313,7 +313,7 @@ func TestRecurringCreatedActivityIncludesSourceExpenseID(t *testing.T) {
 		GroupID         string   `json:"group_id"`
 		SourceExpenseID string   `json:"source_expense_id"`
 		Description     string   `json:"description"`
-		AmountCents     int64    `json:"amount_cents"`
+		AmountMinor     int64    `json:"amount_minor"`
 		PaidByUserID    string   `json:"paid_by_user_id"`
 		PaidByName      string   `json:"paid_by_name"`
 		SplitMode       string   `json:"split_mode"`
@@ -337,7 +337,7 @@ func TestRecurringCreatedActivityIncludesSourceExpenseID(t *testing.T) {
 	if !slices.Equal(payload.Tags, []string{"utilities"}) {
 		t.Fatalf("tags = %v, want [utilities]", payload.Tags)
 	}
-	if payload.Description != "Fiber Internet" || payload.AmountCents != 8000 || payload.DayOfMonth != 15 || payload.NextRunDate != "2027-01-15" {
+	if payload.Description != "Fiber Internet" || payload.AmountMinor != 8000 || payload.DayOfMonth != 15 || payload.NextRunDate != "2027-01-15" {
 		t.Fatalf("unexpected recurring payload: %+v", payload)
 	}
 
@@ -392,7 +392,7 @@ func TestSettlementAndInviteActivityLogsStructuredAndSecretFree(t *testing.T) {
 	expRec := h.doJSON(t, http.MethodPost, "/api/groups/"+group.ID+"/expenses", map[string]any{
 		"description":     "Dinner",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    9000,
+		"amount_minor":    9000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{h.alex.ID, h.sam.ID},
@@ -405,7 +405,7 @@ func TestSettlementAndInviteActivityLogsStructuredAndSecretFree(t *testing.T) {
 	setRec := h.doJSON(t, http.MethodPost, "/api/groups/"+group.ID+"/settlements", map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 4500,
+		"amount_minor": 4500,
 		"method":       "venmo",
 		"settled_date": "2026-12-21",
 		"note":         "Thanks for dinner",
@@ -424,7 +424,7 @@ func TestSettlementAndInviteActivityLogsStructuredAndSecretFree(t *testing.T) {
 	exp2Rec := h.doJSON(t, http.MethodPost, "/api/groups/"+group.ID+"/expenses", map[string]any{
 		"description":     "Coffee",
 		"expense_date":    "2026-12-22",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{h.alex.ID, h.jordan.ID},
@@ -435,7 +435,7 @@ func TestSettlementAndInviteActivityLogsStructuredAndSecretFree(t *testing.T) {
 	partialRec := h.doJSON(t, http.MethodPost, "/api/groups/"+group.ID+"/settlements", map[string]any{
 		"from_user_id": h.jordan.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 1000,
+		"amount_minor": 1000,
 		"method":       "cash",
 		"settled_date": "2026-12-22",
 		"note":         "Partial cash",
@@ -497,7 +497,7 @@ func TestSettlementAndInviteActivityLogsStructuredAndSecretFree(t *testing.T) {
 		FromName     string   `json:"from_name"`
 		ToUserID     string   `json:"to_user_id"`
 		ToName       string   `json:"to_name"`
-		AmountCents  int64    `json:"amount_cents"`
+		AmountMinor  int64    `json:"amount_minor"`
 		Method       string   `json:"method"`
 		SettledDate  string   `json:"settled_date"`
 		Note         string   `json:"note"`
@@ -509,7 +509,7 @@ func TestSettlementAndInviteActivityLogsStructuredAndSecretFree(t *testing.T) {
 	if payload.SettlementID != fullOut.Settlement.ID {
 		t.Fatalf("settlement_id = %q, want %q", payload.SettlementID, fullOut.Settlement.ID)
 	}
-	if payload.FromName != "Sam" || payload.ToName != "Alex" || payload.AmountCents != 4500 || payload.Method != "venmo" || payload.SettledDate != "2026-12-21" || payload.Note != "Thanks for dinner" {
+	if payload.FromName != "Sam" || payload.ToName != "Alex" || payload.AmountMinor != 4500 || payload.Method != "venmo" || payload.SettledDate != "2026-12-21" || payload.Note != "Thanks for dinner" {
 		t.Fatalf("unexpected settlement payload: %+v", payload)
 	}
 	wantCPs := []string{"Alex: C1", "Sam: C1"}

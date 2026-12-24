@@ -8,10 +8,10 @@ import {
   type GroupMemberDTO,
 } from '../api/client';
 import {
-  centsToInputValue,
-  formatCents,
-  formatSignedCents,
-  parseDollarsToCents,
+  minorToInputValue,
+  formatMinor,
+  formatSignedMinor,
+  parseDecimalToMinor,
   receiptPreviewUrl,
 } from '../lib/money';
 import { formatEventDate, formatShortDate } from '../lib/dates';
@@ -28,7 +28,7 @@ import { UserAvatar } from './UserAvatar';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
-  computeItemizedGrandTotalCents,
+  computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
   SplitEditor,
   type SplitDraftState,
@@ -71,9 +71,9 @@ function buildEditPayload(
   if (compiledMeta.error) {
     return { error: compiledMeta.error };
   }
-  const amountCents =
-    draft.mode === 'itemized' ? null : parseDollarsToCents(amountDollars);
-  const compiled = compileSplitDraft(draft, members, amountCents);
+  const amountMinor =
+    draft.mode === 'itemized' ? null : parseDecimalToMinor(amountDollars);
+  const compiled = compileSplitDraft(draft, members, amountMinor);
   if (compiled.error || !compiled.payload) {
     return { error: compiled.error ?? 'Invalid split configuration.' };
   }
@@ -90,14 +90,14 @@ function buildEditPayload(
       tags,
       metadata: compiledMeta.metadata ?? {},
       split_mode: compiled.payload.split_mode,
-      amount_cents: compiled.payload.amount_cents,
+      amount_minor: compiled.payload.amount_minor,
       participants: compiled.payload.participants,
       percents: compiled.payload.percents,
-      exact_cents: compiled.payload.exact_cents,
+      exact_minor: compiled.payload.exact_minor,
       shares: compiled.payload.shares,
       items: compiled.payload.items,
-      tax_cents: compiled.payload.tax_cents,
-      tip_cents: compiled.payload.tip_cents,
+      tax_minor: compiled.payload.tax_minor,
+      tip_minor: compiled.payload.tip_minor,
     },
   };
 }
@@ -228,13 +228,13 @@ export function ItemDetailView({
       } else if (mode === 'shares') {
         shares[sp.user_id] = sp.share_value;
       } else if (mode === 'exact') {
-        exacts[sp.user_id] = sp.owed_cents;
+        exacts[sp.user_id] = sp.owed_minor;
       }
     }
     setEditPayee(detail.payee ?? '');
     setEditDesc(detail.description);
     setEditDate(detail.expense_date);
-    setEditDollars(centsToInputValue(detail.amount_cents));
+    setEditDollars(minorToInputValue(detail.amount_minor));
     setEditPaidBy(detail.paid_by_user_id);
     setEditCategory(detail.category || 'Other');
     setEditTags(detail.tags.join(', '));
@@ -246,9 +246,9 @@ export function ItemDetailView({
         shares: mode === 'shares' ? shares : undefined,
         exacts: mode === 'exact' ? exacts : undefined,
         items: detail.items,
-        taxCents: detail.tax_cents,
-        tipCents: detail.tip_cents,
-        amountCents: detail.amount_cents,
+        taxMinor: detail.tax_minor,
+        tipMinor: detail.tip_minor,
+        amountMinor: detail.amount_minor,
       }),
     );
     setPreview(null);
@@ -579,13 +579,13 @@ export function ItemDetailView({
 
   const isDeleted = Boolean(detail.deleted_at);
   const hasFullRefund = detail.refunds.some((r) => r.mode === 'full');
-  const totalRefundedCents = detail.refunds.reduce((sum, r) => sum + r.amount_cents, 0);
+  const totalRefundedMinor = detail.refunds.reduce((sum, r) => sum + r.amount_minor, 0);
   const isFullyRefunded =
-    hasFullRefund || (detail.amount_cents > 0 && totalRefundedCents >= detail.amount_cents);
+    hasFullRefund || (detail.amount_minor > 0 && totalRefundedMinor >= detail.amount_minor);
   const metadataEntries = Object.entries(detail.metadata);
   const isItemized = editSplit.mode === 'itemized';
-  const itemizedTotal = isItemized ? computeItemizedGrandTotalCents(editSplit) : null;
-  const editAmountCents = isItemized ? null : parseDollarsToCents(editDollars);
+  const itemizedTotal = isItemized ? computeItemizedGrandTotalMinor(editSplit) : null;
+  const editAmountMinor = isItemized ? null : parseDecimalToMinor(editDollars);
   const memberNameById = Object.fromEntries(members.map((m) => [m.id, m.name]));
   const refundableById = Object.fromEntries(
     detail.refundable_items.map((ri) => [ri.expense_item_id, ri]),
@@ -675,16 +675,16 @@ export function ItemDetailView({
 
           <div className="detail-amount-block">
             <div className="detail-total tabular">
-              {formatCents(detail.amount_cents)}
+              {formatMinor(detail.amount_minor)}
             </div>
             <div className="card-meta tabular">
               {detail.splits
-                .map((s) => `${s.user_name} ${formatCents(s.owed_cents)}`)
+                .map((s) => `${s.user_name} ${formatMinor(s.owed_minor)}`)
                 .join(' · ')}
             </div>
             {detail.latest_snapshot && (
               <div className="card-meta tabular">
-                Settled baseline: {formatCents(detail.latest_snapshot.total_cents)}
+                Settled baseline: {formatMinor(detail.latest_snapshot.total_minor)}
               </div>
             )}
 
@@ -745,17 +745,17 @@ export function ItemDetailView({
                     onClick={() => {
                       const snap = detail.latest_snapshot!;
                       const snapSplits = snap.splits ?? {};
-                      setEditDollars(centsToInputValue(snap.total_cents));
+                      setEditDollars(minorToInputValue(snap.total_minor));
                       setEditPaidBy(snap.paid_by_user_id);
                       setEditSplit(
                         createInitialSplitDraft(members, 'exact', {
                           exacts: snapSplits,
-                          amountCents: snap.total_cents,
+                          amountMinor: snap.total_minor,
                         }),
                       );
                     }}
                   >
-                    Revert {formatCents(detail.latest_snapshot.total_cents)}
+                    Revert {formatMinor(detail.latest_snapshot.total_minor)}
                   </button>
                 </div>
               )}
@@ -846,7 +846,7 @@ export function ItemDetailView({
                   value={
                     isItemized
                       ? itemizedTotal !== null
-                        ? centsToInputValue(itemizedTotal)
+                        ? minorToInputValue(itemizedTotal)
                         : ''
                       : editDollars
                   }
@@ -924,7 +924,7 @@ export function ItemDetailView({
               members={members}
               draft={editSplit}
               onChange={setEditSplit}
-              amountCents={editAmountCents}
+              amountMinor={editAmountMinor}
               idPrefix="edit-split"
             />
 
@@ -952,20 +952,20 @@ export function ItemDetailView({
                     <span className="tabular">
                       Already settled{' '}
                       <strong>
-                        {formatCents(preview.caller_preview.already_settled_total_cents)}
+                        {formatMinor(preview.caller_preview.already_settled_total_minor)}
                       </strong>{' '}
                       → Updated to{' '}
-                      <strong>{formatCents(preview.caller_preview.updated_total_cents)}</strong>{' '}
+                      <strong>{formatMinor(preview.caller_preview.updated_total_minor)}</strong>{' '}
                       → Will settle next{' '}
                       <strong
                         className={
-                          preview.caller_preview.will_settle_next_delta_cents >= 0
+                          preview.caller_preview.will_settle_next_delta_minor >= 0
                             ? 'tone-pos'
                             : 'tone-neg'
                         }
                       >
-                        {formatSignedCents(
-                          preview.caller_preview.will_settle_next_delta_cents,
+                        {formatSignedMinor(
+                          preview.caller_preview.will_settle_next_delta_minor,
                         )}
                       </strong>
                     </span>
@@ -982,7 +982,7 @@ export function ItemDetailView({
                 <span className="muted tabular">
                   New shares:{' '}
                   {preview.updated_splits
-                    .map((s) => `${s.user_name} ${formatCents(s.owed_cents)}`)
+                    .map((s) => `${s.user_name} ${formatMinor(s.owed_minor)}`)
                     .join(' · ')}
                 </span>
               </div>
@@ -1104,28 +1104,28 @@ export function ItemDetailView({
                       </td>
                       <td className="muted">{splitLabel}</td>
                       <td className="num">{it.quantity}</td>
-                      <td className="num">{formatCents(it.amount_cents)}</td>
+                      <td className="num">{formatMinor(it.amount_minor)}</td>
                     </tr>
                   );
                 })}
-                {detail.tax_cents > 0 && (
+                {detail.tax_minor > 0 && (
                   <tr>
                     <td colSpan={3} className="muted">
                       {detail.split_mode === 'itemized'
                         ? 'Tax (allocated proportionally)'
                         : 'Tax (on receipt)'}
                     </td>
-                    <td className="num">{formatCents(detail.tax_cents)}</td>
+                    <td className="num">{formatMinor(detail.tax_minor)}</td>
                   </tr>
                 )}
-                {detail.tip_cents > 0 && (
+                {detail.tip_minor > 0 && (
                   <tr>
                     <td colSpan={3} className="muted">
                       {detail.split_mode === 'itemized'
                         ? 'Tip (allocated proportionally)'
                         : 'Tip (on receipt)'}
                     </td>
-                    <td className="num">{formatCents(detail.tip_cents)}</td>
+                    <td className="num">{formatMinor(detail.tip_minor)}</td>
                   </tr>
                 )}
               </tbody>
@@ -1144,7 +1144,7 @@ export function ItemDetailView({
                 const creditList = Object.entries(ref.credited_by_user)
                   .filter(([, c]) => c > 0)
                   .sort(([a], [b]) => a.localeCompare(b))
-                  .map(([uid, c]) => `${memberNameById[uid] ?? uid} ${formatCents(c)}`);
+                  .map(([uid, c]) => `${memberNameById[uid] ?? uid} ${formatMinor(c)}`);
 
                 return (
                   <div
@@ -1180,7 +1180,7 @@ export function ItemDetailView({
                             {ref.refunded_items
                               .map(
                                 (ri) =>
-                                  `${ri.quantity}× ${ri.name || 'Item'} (${formatCents(ri.amount_cents)})`,
+                                  `${ri.quantity}× ${ri.name || 'Item'} (${formatMinor(ri.amount_minor)})`,
                               )
                               .join(', ')}
                           </div>
@@ -1198,22 +1198,22 @@ export function ItemDetailView({
                             isPending ? 'tone-warn' : 'tone-pos'
                           }`}
                         >
-                          -{formatCents(ref.amount_cents)}
+                          -{formatMinor(ref.amount_minor)}
                         </div>
                         <div
                           className={`card-net tabular ${
                             isPending
                               ? 'muted'
-                              : ref.user_net_cents > 0
+                              : ref.user_net_minor > 0
                                 ? 'tone-pos'
-                                : ref.user_net_cents < 0
+                                : ref.user_net_minor < 0
                                   ? 'tone-neg'
                                   : 'muted'
                           }`}
                         >
                           {isPending
                             ? '$0.00 impact'
-                            : `You: ${formatSignedCents(ref.user_net_cents)}`}
+                            : `You: ${formatSignedMinor(ref.user_net_minor)}`}
                         </div>
                       </div>
                     </div>

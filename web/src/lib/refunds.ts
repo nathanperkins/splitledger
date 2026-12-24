@@ -4,7 +4,7 @@
  */
 
 import type { ExpenseDetailDTO, RefundableItemDTO } from '../api/client';
-import { formatCents } from './money';
+import { formatMinor } from './money';
 
 export interface SelectedRefundItem {
   expenseItemId: string;
@@ -12,22 +12,22 @@ export interface SelectedRefundItem {
 }
 
 export interface RefundPreviewResult {
-  amountCents: number;
-  defaultAmountCents: number;
-  rawDefaultAmountCents?: number;
+  amountMinor: number;
+  defaultAmountMinor: number;
+  rawDefaultAmountMinor?: number;
   cappedByRemaining?: boolean;
-  remainingRefundableCents?: number;
+  remainingRefundableMinor?: number;
   creditedByUser: Record<string, number>;
   itemAmounts: Record<string, number>;
   error?: string;
 }
 
-export function computeRemainingRefundableCents(expense: ExpenseDetailDTO): number {
+export function computeRemainingRefundableMinor(expense: ExpenseDetailDTO): number {
   const refunded = expense.refunds.reduce(
-    (sum, r) => (r.deleted_at ? sum : sum + r.amount_cents),
+    (sum, r) => (r.deleted_at ? sum : sum + r.amount_minor),
     0,
   );
-  return Math.max(0, expense.amount_cents - refunded);
+  return Math.max(0, expense.amount_minor - refunded);
 }
 
 function roundHalfUpRatio(a: number, b: number, d: number): number {
@@ -45,7 +45,7 @@ function roundHalfUpRatio(a: number, b: number, d: number): number {
  * Remainder cents go to largest exact remainder descending, tie-breaking by ID ascending.
  */
 export function allocateExactBigInt(
-  totalCents: number,
+  totalMinor: number,
   weights: Record<string, number>,
 ): Record<string, number> {
   const out: Record<string, number> = {};
@@ -56,11 +56,11 @@ export function allocateExactBigInt(
     .filter(([, w]) => Number.isSafeInteger(w) && w > 0)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
-  if (entries.length === 0 || !Number.isSafeInteger(totalCents) || totalCents <= 0) {
+  if (entries.length === 0 || !Number.isSafeInteger(totalMinor) || totalMinor <= 0) {
     return out;
   }
 
-  const totalBig = BigInt(totalCents);
+  const totalBig = BigInt(totalMinor);
   const sumBig = entries.reduce((acc, [, w]) => acc + BigInt(w), 0n);
   if (sumBig <= 0n) {
     return out;
@@ -92,14 +92,14 @@ export function allocateExactBigInt(
   return out;
 }
 
-export function computeSingleItemDefaultCents(
+export function computeSingleItemDefaultMinor(
   expense: ExpenseDetailDTO,
   item: RefundableItemDTO,
   returnQty: number,
 ): number {
-  const parentSubtotal = expense.items.reduce((sum, it) => sum + it.amount_cents, 0);
-  const retSub = roundHalfUpRatio(item.amount_cents, returnQty, item.quantity);
-  const taxTip = expense.tax_cents + expense.tip_cents;
+  const parentSubtotal = expense.items.reduce((sum, it) => sum + it.amount_minor, 0);
+  const retSub = roundHalfUpRatio(item.amount_minor, returnQty, item.quantity);
+  const taxTip = expense.tax_minor + expense.tip_minor;
   const extra =
     parentSubtotal > 0 && taxTip > 0 && retSub > 0
       ? roundHalfUpRatio(taxTip, retSub, parentSubtotal)
@@ -110,12 +110,12 @@ export function computeSingleItemDefaultCents(
 export function computeItemsRefundPreview(
   expense: ExpenseDetailDTO,
   selected: SelectedRefundItem[],
-  overrideAmountCents: number | null,
+  overrideAmountMinor: number | null,
 ): RefundPreviewResult {
   if (selected.length === 0) {
     return {
-      amountCents: 0,
-      defaultAmountCents: 0,
+      amountMinor: 0,
+      defaultAmountMinor: 0,
       creditedByUser: {},
       itemAmounts: {},
       error: 'Select at least one line item to refund.',
@@ -123,7 +123,7 @@ export function computeItemsRefundPreview(
   }
 
   const byId = new Map(expense.refundable_items.map((it) => [it.expense_item_id, it]));
-  const parentSubtotal = expense.items.reduce((sum, it) => sum + it.amount_cents, 0);
+  const parentSubtotal = expense.items.reduce((sum, it) => sum + it.amount_minor, 0);
   const returnedSubs: Record<string, number> = {};
   let selectedSubTotal = 0;
 
@@ -134,75 +134,75 @@ export function computeItemsRefundPreview(
     }
     if (sel.quantity < 1 || sel.quantity > item.remaining_quantity) {
       return {
-        amountCents: 0,
-        defaultAmountCents: 0,
+        amountMinor: 0,
+        defaultAmountMinor: 0,
         creditedByUser: {},
         itemAmounts: {},
         error: `Cannot refund quantity ${sel.quantity} of "${item.name}": only ${item.remaining_quantity} remains refundable.`,
       };
     }
-    const retSub = roundHalfUpRatio(item.amount_cents, sel.quantity, item.quantity);
+    const retSub = roundHalfUpRatio(item.amount_minor, sel.quantity, item.quantity);
     returnedSubs[item.expense_item_id] = retSub;
     selectedSubTotal += retSub;
   }
 
-  const remainingRefundableCents = computeRemainingRefundableCents(expense);
-  const taxTip = expense.tax_cents + expense.tip_cents;
+  const remainingRefundableMinor = computeRemainingRefundableMinor(expense);
+  const taxTip = expense.tax_minor + expense.tip_minor;
   const extraTotal =
     parentSubtotal > 0 && taxTip > 0 && selectedSubTotal > 0
       ? roundHalfUpRatio(taxTip, selectedSubTotal, parentSubtotal)
       : 0;
   const rawDefaultTotal = selectedSubTotal + extraTotal;
-  const cappedByRemaining = rawDefaultTotal > remainingRefundableCents;
-  const defaultTotal = cappedByRemaining ? remainingRefundableCents : rawDefaultTotal;
+  const cappedByRemaining = rawDefaultTotal > remainingRefundableMinor;
+  const defaultTotal = cappedByRemaining ? remainingRefundableMinor : rawDefaultTotal;
 
   const targetAmount =
-    overrideAmountCents !== null ? overrideAmountCents : defaultTotal;
-  if (overrideAmountCents !== null) {
+    overrideAmountMinor !== null ? overrideAmountMinor : defaultTotal;
+  if (overrideAmountMinor !== null) {
     if (targetAmount <= 0) {
       return {
-        amountCents: 0,
-        defaultAmountCents: defaultTotal,
-        rawDefaultAmountCents: rawDefaultTotal,
+        amountMinor: 0,
+        defaultAmountMinor: defaultTotal,
+        rawDefaultAmountMinor: rawDefaultTotal,
         cappedByRemaining,
-        remainingRefundableCents,
+        remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
         error: 'Refund amount must be greater than $0.00.',
       };
     }
-    if (targetAmount > remainingRefundableCents) {
+    if (targetAmount > remainingRefundableMinor) {
       return {
-        amountCents: 0,
-        defaultAmountCents: defaultTotal,
-        rawDefaultAmountCents: rawDefaultTotal,
+        amountMinor: 0,
+        defaultAmountMinor: defaultTotal,
+        rawDefaultAmountMinor: rawDefaultTotal,
         cappedByRemaining,
-        remainingRefundableCents,
+        remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
-        error: `Refund amount (${formatCents(targetAmount)}) exceeds remaining refundable balance (${formatCents(remainingRefundableCents)}).`,
+        error: `Refund amount (${formatMinor(targetAmount)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor)}).`,
       };
     }
   } else {
-    if (rawDefaultTotal > 0 && remainingRefundableCents <= 0) {
+    if (rawDefaultTotal > 0 && remainingRefundableMinor <= 0) {
       return {
-        amountCents: 0,
-        defaultAmountCents: 0,
-        rawDefaultAmountCents: rawDefaultTotal,
+        amountMinor: 0,
+        defaultAmountMinor: 0,
+        rawDefaultAmountMinor: rawDefaultTotal,
         cappedByRemaining: true,
-        remainingRefundableCents: 0,
+        remainingRefundableMinor: 0,
         creditedByUser: {},
         itemAmounts: {},
-        error: `Refund amount (${formatCents(rawDefaultTotal)}) exceeds remaining refundable balance ($0.00).`,
+        error: `Refund amount (${formatMinor(rawDefaultTotal)}) exceeds remaining refundable balance ($0.00).`,
       };
     }
     if (targetAmount <= 0) {
       return {
-        amountCents: 0,
-        defaultAmountCents: defaultTotal,
-        rawDefaultAmountCents: rawDefaultTotal,
+        amountMinor: 0,
+        defaultAmountMinor: defaultTotal,
+        rawDefaultAmountMinor: rawDefaultTotal,
         cappedByRemaining,
-        remainingRefundableCents,
+        remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
         error: 'Refund amount must be greater than $0.00.',
@@ -219,7 +219,7 @@ export function computeItemsRefundPreview(
   const credited: Record<string, number> = {};
   const parentWeights: Record<string, number> = {};
   for (const sp of expense.splits) {
-    parentWeights[sp.user_id] = sp.owed_cents;
+    parentWeights[sp.user_id] = sp.owed_minor;
   }
 
   if (expense.split_mode !== 'itemized') {
@@ -233,12 +233,12 @@ export function computeItemsRefundPreview(
       if (!item) {
         continue;
       }
-      const lineCents = lineAlloc[item.expense_item_id] ?? 0;
+      const lineMinor = lineAlloc[item.expense_item_id] ?? 0;
       const weights: Record<string, number> =
         item.assigned_user_ids.length > 0
           ? Object.fromEntries(item.assigned_user_ids.map((uid) => [uid, 1]))
           : parentWeights;
-      const itemCredits = allocateExactBigInt(lineCents, weights);
+      const itemCredits = allocateExactBigInt(lineMinor, weights);
       for (const [uid, c] of Object.entries(itemCredits)) {
         credited[uid] = (credited[uid] ?? 0) + c;
       }
@@ -246,11 +246,11 @@ export function computeItemsRefundPreview(
   }
 
   return {
-    amountCents: targetAmount,
-    defaultAmountCents: defaultTotal,
-    rawDefaultAmountCents: rawDefaultTotal,
+    amountMinor: targetAmount,
+    defaultAmountMinor: defaultTotal,
+    rawDefaultAmountMinor: rawDefaultTotal,
     cappedByRemaining,
-    remainingRefundableCents,
+    remainingRefundableMinor,
     creditedByUser: credited,
     itemAmounts: lineAlloc,
   };
@@ -258,49 +258,49 @@ export function computeItemsRefundPreview(
 
 export function computeProportionalRefundPreview(
   expense: ExpenseDetailDTO,
-  amountCents: number | null,
+  amountMinor: number | null,
 ): RefundPreviewResult {
-  const remainingRefundableCents = computeRemainingRefundableCents(expense);
-  if (amountCents === null || amountCents <= 0) {
+  const remainingRefundableMinor = computeRemainingRefundableMinor(expense);
+  if (amountMinor === null || amountMinor <= 0) {
     return {
-      amountCents: 0,
-      defaultAmountCents: 0,
-      remainingRefundableCents,
+      amountMinor: 0,
+      defaultAmountMinor: 0,
+      remainingRefundableMinor,
       creditedByUser: {},
       itemAmounts: {},
       error: 'Enter a refund amount greater than $0.00.',
     };
   }
-  if (amountCents > remainingRefundableCents) {
+  if (amountMinor > remainingRefundableMinor) {
     return {
-      amountCents: 0,
-      defaultAmountCents: 0,
-      remainingRefundableCents,
+      amountMinor: 0,
+      defaultAmountMinor: 0,
+      remainingRefundableMinor,
       creditedByUser: {},
       itemAmounts: {},
-      error: `Refund amount (${formatCents(amountCents)}) exceeds remaining refundable balance (${formatCents(remainingRefundableCents)}).`,
+      error: `Refund amount (${formatMinor(amountMinor)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor)}).`,
     };
   }
   const weights: Record<string, number> = {};
   for (const sp of expense.splits) {
-    weights[sp.user_id] = sp.owed_cents;
+    weights[sp.user_id] = sp.owed_minor;
   }
   return {
-    amountCents,
-    defaultAmountCents: amountCents,
-    remainingRefundableCents,
-    creditedByUser: allocateExactBigInt(amountCents, weights),
+    amountMinor,
+    defaultAmountMinor: amountMinor,
+    remainingRefundableMinor,
+    creditedByUser: allocateExactBigInt(amountMinor, weights),
     itemAmounts: {},
   };
 }
 
 export function computeFullRefundPreview(expense: ExpenseDetailDTO): RefundPreviewResult {
-  const remainingRefundableCents = computeRemainingRefundableCents(expense);
-  if (expense.amount_cents > remainingRefundableCents) {
+  const remainingRefundableMinor = computeRemainingRefundableMinor(expense);
+  if (expense.amount_minor > remainingRefundableMinor) {
     return {
-      amountCents: 0,
-      defaultAmountCents: expense.amount_cents,
-      remainingRefundableCents,
+      amountMinor: 0,
+      defaultAmountMinor: expense.amount_minor,
+      remainingRefundableMinor,
       creditedByUser: {},
       itemAmounts: {},
       error: 'Cannot create a full refund while active refunds already exist.',
@@ -308,12 +308,12 @@ export function computeFullRefundPreview(expense: ExpenseDetailDTO): RefundPrevi
   }
   const credited: Record<string, number> = {};
   for (const sp of expense.splits) {
-    credited[sp.user_id] = sp.owed_cents;
+    credited[sp.user_id] = sp.owed_minor;
   }
   return {
-    amountCents: expense.amount_cents,
-    defaultAmountCents: expense.amount_cents,
-    remainingRefundableCents,
+    amountMinor: expense.amount_minor,
+    defaultAmountMinor: expense.amount_minor,
+    remainingRefundableMinor,
     creditedByUser: credited,
     itemAmounts: {},
   };
@@ -322,13 +322,13 @@ export function computeFullRefundPreview(expense: ExpenseDetailDTO): RefundPrevi
 export function refundNetDeltaForUser(
   creditedByUser: Record<string, number>,
   receivedByUserId: string,
-  amountCents: number,
+  amountMinor: number,
   userId: string,
   status: 'pending' | 'confirmed',
 ): number {
   if (status === 'pending') {
     return 0;
   }
-  const received = receivedByUserId === userId ? amountCents : 0;
+  const received = receivedByUserId === userId ? amountMinor : 0;
   return (creditedByUser[userId] ?? 0) - received;
 }

@@ -8,9 +8,9 @@ import (
 
 func amazonOrderItems() []ExpenseItem {
 	return []ExpenseItem{
-		{ID: "item-yoga", Name: "Yoga Mat", AmountCents: 4000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
-		{ID: "item-soap", Name: "Soap Refill", AmountCents: 4000, Quantity: 2, AssignedUserIDs: []string{"Alex", "Sam"}},
-		{ID: "item-cable", Name: "USB-C Cable", AmountCents: 2000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+		{ID: "item-yoga", Name: "Yoga Mat", AmountMinor: 4000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+		{ID: "item-soap", Name: "Soap Refill", AmountMinor: 4000, Quantity: 2, AssignedUserIDs: []string{"Alex", "Sam"}},
+		{ID: "item-cable", Name: "USB-C Cable", AmountMinor: 2000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
 	}
 }
 
@@ -20,15 +20,15 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 	t.Run("full refund reverses parent split exactly", func(t *testing.T) {
 		res, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:              RefundFull,
-			ParentAmountCents: 11000,
+			ParentAmountMinor: 11000,
 			ParentOwedByUser:  map[string]int64{"Alex": 4400, "Sam": 6600},
 			AllowedMembers:    allowed,
 		})
 		if err != nil {
 			t.Fatalf("ComputeRefundSplits(full): %v", err)
 		}
-		if res.AmountCents != 11000 {
-			t.Fatalf("AmountCents = %d, want 11000", res.AmountCents)
+		if res.AmountMinor != 11000 {
+			t.Fatalf("AmountMinor = %d, want 11000", res.AmountMinor)
 		}
 		want := map[string]int64{"Alex": 4400, "Sam": 6600}
 		if !reflect.DeepEqual(res.CreditedByUser, want) {
@@ -39,8 +39,8 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 	t.Run("full refund rejects mismatched explicit amount", func(t *testing.T) {
 		if _, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:              RefundFull,
-			ParentAmountCents: 10000,
-			AmountCents:       9000,
+			ParentAmountMinor: 10000,
+			AmountMinor:       9000,
 			ParentOwedByUser:  map[string]int64{"Alex": 5000, "Sam": 5000},
 			AllowedMembers:    allowed,
 		}); err == nil {
@@ -52,22 +52,22 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		res, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:           RefundItems,
 			ParentItems:    amazonOrderItems(),
-			ParentTaxCents: 1000,
-			ParentTipCents: 0,
+			ParentTaxMinor: 1000,
+			ParentTipMinor: 0,
 			SelectedItems:  []RefundItemSelection{{ExpenseItemID: "item-yoga", Quantity: 1}},
 			AllowedMembers: allowed,
 		})
 		if err != nil {
 			t.Fatalf("ComputeRefundSplits(items solo): %v", err)
 		}
-		if res.AmountCents != 4400 {
-			t.Fatalf("AmountCents = %d, want 4400", res.AmountCents)
+		if res.AmountMinor != 4400 {
+			t.Fatalf("AmountMinor = %d, want 4400", res.AmountMinor)
 		}
 		want := map[string]int64{"Sam": 4400}
 		if !reflect.DeepEqual(res.CreditedByUser, want) {
 			t.Fatalf("CreditedByUser = %v, want %v", res.CreditedByUser, want)
 		}
-		if len(res.Items) != 1 || res.Items[0].AmountCents != 4400 || res.Items[0].Quantity != 1 {
+		if len(res.Items) != 1 || res.Items[0].AmountMinor != 4400 || res.Items[0].Quantity != 1 {
 			t.Fatalf("unexpected Items: %+v", res.Items)
 		}
 	})
@@ -76,15 +76,15 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		res, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:           RefundItems,
 			ParentItems:    amazonOrderItems(),
-			ParentTaxCents: 1000,
+			ParentTaxMinor: 1000,
 			SelectedItems:  []RefundItemSelection{{ExpenseItemID: "item-soap", Quantity: 1}},
 			AllowedMembers: allowed,
 		})
 		if err != nil {
 			t.Fatalf("ComputeRefundSplits(items partial): %v", err)
 		}
-		if res.AmountCents != 2200 {
-			t.Fatalf("AmountCents = %d, want 2200", res.AmountCents)
+		if res.AmountMinor != 2200 {
+			t.Fatalf("AmountMinor = %d, want 2200", res.AmountMinor)
 		}
 		want := map[string]int64{"Alex": 1100, "Sam": 1100}
 		if !reflect.DeepEqual(res.CreditedByUser, want) {
@@ -95,7 +95,7 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		_, err = ComputeRefundSplits(RefundSplitInput{
 			Mode:             RefundItems,
 			ParentItems:      amazonOrderItems(),
-			ParentTaxCents:   1000,
+			ParentTaxMinor:   1000,
 			PriorRefundedQty: map[string]int{"item-soap": 1},
 			SelectedItems:    []RefundItemSelection{{ExpenseItemID: "item-soap", Quantity: 2}},
 			AllowedMembers:   allowed,
@@ -109,25 +109,25 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		res, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:           RefundItems,
 			ParentItems:    amazonOrderItems(),
-			ParentTaxCents: 1000,
+			ParentTaxMinor: 1000,
 			SelectedItems: []RefundItemSelection{
 				{ExpenseItemID: "item-yoga", Quantity: 1}, // $40 sub
 				{ExpenseItemID: "item-soap", Quantity: 1}, // $20 sub
 			},
-			AmountCents:    6000, // $66 default minus $6 restocking/shipping fee
+			AmountMinor:    6000, // $66 default minus $6 restocking/shipping fee
 			AllowedMembers: allowed,
 		})
 		if err != nil {
 			t.Fatalf("ComputeRefundSplits(items fee override): %v", err)
 		}
-		if res.AmountCents != 6000 {
-			t.Fatalf("AmountCents = %d, want 6000", res.AmountCents)
+		if res.AmountMinor != 6000 {
+			t.Fatalf("AmountMinor = %d, want 6000", res.AmountMinor)
 		}
 		want := map[string]int64{"Sam": 5000, "Alex": 1000}
 		if !reflect.DeepEqual(res.CreditedByUser, want) {
 			t.Fatalf("CreditedByUser = %v, want %v", res.CreditedByUser, want)
 		}
-		if res.Items[0].AmountCents != 4000 || res.Items[1].AmountCents != 2000 {
+		if res.Items[0].AmountMinor != 4000 || res.Items[1].AmountMinor != 2000 {
 			t.Fatalf("unexpected item allocations: %+v", res.Items)
 		}
 	})
@@ -136,10 +136,10 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		res, err := ComputeRefundSplits(RefundSplitInput{
 			Mode: RefundItems,
 			ParentItems: []ExpenseItem{
-				{ID: "free", Name: "Promo", AmountCents: 0, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+				{ID: "free", Name: "Promo", AmountMinor: 0, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
 			},
 			SelectedItems:  []RefundItemSelection{{ExpenseItemID: "free", Quantity: 1}},
-			AmountCents:    150,
+			AmountMinor:    150,
 			AllowedMembers: allowed,
 		})
 		if err != nil {
@@ -174,7 +174,7 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		res, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:             RefundProportional,
 			ParentOwedByUser: map[string]int64{"Alex": 6000, "Sam": 4000},
-			AmountCents:      4000,
+			AmountMinor:      4000,
 			AllowedMembers:   allowed,
 		})
 		if err != nil {
@@ -188,7 +188,7 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		odd, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:             RefundProportional,
 			ParentOwedByUser: map[string]int64{"a": 1, "b": 1, "c": 1},
-			AmountCents:      100,
+			AmountMinor:      100,
 		})
 		if err != nil {
 			t.Fatalf("ComputeRefundSplits(proportional odd): %v", err)
@@ -201,7 +201,7 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 	t.Run("custom requires exact sum and valid members", func(t *testing.T) {
 		res, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:           RefundCustom,
-			AmountCents:    3000,
+			AmountMinor:    3000,
 			CustomCredits:  map[string]int64{"Sam": 3000},
 			AllowedMembers: allowed,
 		})
@@ -213,7 +213,7 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		}
 		if _, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:           RefundCustom,
-			AmountCents:    3000,
+			AmountMinor:    3000,
 			CustomCredits:  map[string]int64{"Sam": 2999},
 			AllowedMembers: allowed,
 		}); err == nil {
@@ -221,7 +221,7 @@ func TestComputeRefundSplits_AllModes(t *testing.T) {
 		}
 		if _, err := ComputeRefundSplits(RefundSplitInput{
 			Mode:           RefundCustom,
-			AmountCents:    3000,
+			AmountMinor:    3000,
 			CustomCredits:  map[string]int64{"Eve": 3000},
 			AllowedMembers: allowed,
 		}); err == nil {
@@ -238,7 +238,7 @@ func TestGroupState_NonPayerRecipientAndPendingAcrossCheckpoints(t *testing.T) {
 	// Hotel $200 paid by Alex, equal ($100 each) -> Sam owes Alex $100.
 	if err := st.AddExpense(Expense{
 		ID: "hotel", Description: "Hotel", ExpenseDate: "2026-12-10",
-		AmountCents: 20000, PaidByUserID: "Alex", OwedByUser: map[string]int64{"Alex": 10000, "Sam": 10000},
+		AmountMinor: 20000, PaidByUserID: "Alex", OwedByUser: map[string]int64{"Alex": 10000, "Sam": 10000},
 	}); err != nil {
 		t.Fatalf("AddExpense hotel: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestGroupState_NonPayerRecipientAndPendingAcrossCheckpoints(t *testing.T) {
 	// Non-payer Sam receives $50 proportional refund -> Alex +$25, Sam -$25 -> Sam owes Alex $125.
 	if err := st.AddRefund(Refund{
 		ID: "r-voucher", ExpenseID: "hotel", Description: "Hotel voucher", RefundDate: "2026-12-12",
-		AmountCents: 5000, ReceivedByUserID: "Sam", Mode: RefundProportional, Status: RefundConfirmed,
+		AmountMinor: 5000, ReceivedByUserID: "Sam", Mode: RefundProportional, Status: RefundConfirmed,
 		CreditedByUser: map[string]int64{"Alex": 2500, "Sam": 2500},
 	}); err != nil {
 		t.Fatalf("AddRefund voucher: %v", err)
@@ -260,7 +260,7 @@ func TestGroupState_NonPayerRecipientAndPendingAcrossCheckpoints(t *testing.T) {
 	// Pending refund of $20 to Alex contributes $0 and survives settlement checkpoint.
 	if err := st.AddRefund(Refund{
 		ID: "r-pending", ExpenseID: "hotel", Description: "Pending credit", RefundDate: "2026-12-13",
-		AmountCents: 2000, ReceivedByUserID: "Alex", Mode: RefundProportional, Status: RefundPending,
+		AmountMinor: 2000, ReceivedByUserID: "Alex", Mode: RefundProportional, Status: RefundPending,
 		CreditedByUser: map[string]int64{"Alex": 1000, "Sam": 1000},
 	}); err != nil {
 		t.Fatalf("AddRefund pending: %v", err)
@@ -270,7 +270,7 @@ func TestGroupState_NonPayerRecipientAndPendingAcrossCheckpoints(t *testing.T) {
 	}
 
 	cps, err := st.RecordSettlement(Settlement{
-		ID: "st-1", FromUserID: "Sam", ToUserID: "Alex", AmountCents: 12500, Method: "venmo", SettledDate: "2026-12-15",
+		ID: "st-1", FromUserID: "Sam", ToUserID: "Alex", AmountMinor: 12500, Method: "venmo", SettledDate: "2026-12-15",
 	})
 	if err != nil {
 		t.Fatalf("RecordSettlement: %v", err)
@@ -289,7 +289,7 @@ func TestGroupState_NonPayerRecipientAndPendingAcrossCheckpoints(t *testing.T) {
 		if err != nil {
 			t.Fatalf("OpenCycleView(%s): %v", cp.UserID, err)
 		}
-		if len(view.OpenRefunds) != 1 || view.OpenRefunds[0].Refund.ID != "r-pending" || view.OpenRefunds[0].UserNetCents != 0 {
+		if len(view.OpenRefunds) != 1 || view.OpenRefunds[0].Refund.ID != "r-pending" || view.OpenRefunds[0].UserNetMinor != 0 {
 			t.Fatalf("expected pending refund open with 0 net for %s, got %+v", cp.UserID, view.OpenRefunds)
 		}
 	}
@@ -317,32 +317,32 @@ func TestComputeItemRefundSplits_NonItemizedParent(t *testing.T) {
 	res, err := ComputeRefundSplits(RefundSplitInput{
 		Mode:              RefundItems,
 		ParentSplitMode:   SplitEqual,
-		ParentAmountCents: 3800, // differs from items+tax (4400) due to coupon
+		ParentAmountMinor: 3800, // differs from items+tax (4400) due to coupon
 		ParentOwedByUser:  map[string]int64{"Alex": 1900, "Sam": 1900},
 		ParentItems: []ExpenseItem{
-			{ID: "soap", Name: "Dish Soap", AmountCents: 1000, Quantity: 1},
-			{ID: "hat", Name: "Running Hat", AmountCents: 3000, Quantity: 1},
+			{ID: "soap", Name: "Dish Soap", AmountMinor: 1000, Quantity: 1},
+			{ID: "hat", Name: "Running Hat", AmountMinor: 3000, Quantity: 1},
 		},
-		ParentTaxCents: 400,
+		ParentTaxMinor: 400,
 		SelectedItems:  []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}},
 		AllowedMembers: allowed,
 	})
 	if err != nil {
 		t.Fatalf("equal items refund failed: %v", err)
 	}
-	if res.AmountCents != 1100 || res.CreditedByUser["Alex"] != 550 || res.CreditedByUser["Sam"] != 550 {
-		t.Fatalf("got amount=%d credited=%v, want 1100 Alex=550 Sam=550", res.AmountCents, res.CreditedByUser)
+	if res.AmountMinor != 1100 || res.CreditedByUser["Alex"] != 550 || res.CreditedByUser["Sam"] != 550 {
+		t.Fatalf("got amount=%d credited=%v, want 1100 Alex=550 Sam=550", res.AmountMinor, res.CreditedByUser)
 	}
 
 	// 2. Two 1-cent items on equal 50/50 parent allocate total once (1c each, zero rounding drift).
 	res, err = ComputeRefundSplits(RefundSplitInput{
 		Mode:              RefundItems,
 		ParentSplitMode:   SplitEqual,
-		ParentAmountCents: 100,
+		ParentAmountMinor: 100,
 		ParentOwedByUser:  map[string]int64{"Alex": 50, "Sam": 50},
 		ParentItems: []ExpenseItem{
-			{ID: "a", Name: "A", AmountCents: 1, Quantity: 1},
-			{ID: "b", Name: "B", AmountCents: 1, Quantity: 1},
+			{ID: "a", Name: "A", AmountMinor: 1, Quantity: 1},
+			{ID: "b", Name: "B", AmountMinor: 1, Quantity: 1},
 		},
 		SelectedItems: []RefundItemSelection{
 			{ExpenseItemID: "a", Quantity: 1},
@@ -353,18 +353,18 @@ func TestComputeItemRefundSplits_NonItemizedParent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("two 1c items refund failed: %v", err)
 	}
-	if res.AmountCents != 2 || res.CreditedByUser["Alex"] != 1 || res.CreditedByUser["Sam"] != 1 {
-		t.Fatalf("got amount=%d credited=%v, want 2 Alex=1 Sam=1", res.AmountCents, res.CreditedByUser)
+	if res.AmountMinor != 2 || res.CreditedByUser["Alex"] != 1 || res.CreditedByUser["Sam"] != 1 {
+		t.Fatalf("got amount=%d credited=%v, want 2 Alex=1 Sam=1", res.AmountMinor, res.CreditedByUser)
 	}
 
 	// 3. Percent 60/40 parent overrides any leftover item assignees.
 	res, err = ComputeRefundSplits(RefundSplitInput{
 		Mode:              RefundItems,
 		ParentSplitMode:   SplitPercent,
-		ParentAmountCents: 10000,
+		ParentAmountMinor: 10000,
 		ParentOwedByUser:  map[string]int64{"Alex": 6000, "Sam": 4000},
 		ParentItems: []ExpenseItem{
-			{ID: "item1", Name: "Towel", AmountCents: 2500, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+			{ID: "item1", Name: "Towel", AmountMinor: 2500, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
 		},
 		SelectedItems:  []RefundItemSelection{{ExpenseItemID: "item1", Quantity: 1}},
 		AllowedMembers: allowed,
@@ -377,25 +377,25 @@ func TestComputeItemRefundSplits_NonItemizedParent(t *testing.T) {
 	}
 
 	// 4. parentSubtotal == 0 with tax > 0 on non-itemized parent requires explicit amount override
-	//    (since default subtotal+extra is 0), and allocates strictly by parent owed_cents.
+	//    (since default subtotal+extra is 0), and allocates strictly by parent owed_minor.
 	res, err = ComputeRefundSplits(RefundSplitInput{
 		Mode:              RefundItems,
 		ParentSplitMode:   SplitEqual,
-		ParentAmountCents: 400,
+		ParentAmountMinor: 400,
 		ParentOwedByUser:  map[string]int64{"Alex": 200, "Sam": 200},
 		ParentItems: []ExpenseItem{
-			{ID: "free1", Name: "Promo Bag", AmountCents: 0, Quantity: 1},
+			{ID: "free1", Name: "Promo Bag", AmountMinor: 0, Quantity: 1},
 		},
-		ParentTaxCents: 400,
-		AmountCents:    400,
+		ParentTaxMinor: 400,
+		AmountMinor:    400,
 		SelectedItems:  []RefundItemSelection{{ExpenseItemID: "free1", Quantity: 1}},
 		AllowedMembers: allowed,
 	})
 	if err != nil {
 		t.Fatalf("zero-subtotal tax override refund failed: %v", err)
 	}
-	if res.AmountCents != 400 || res.CreditedByUser["Alex"] != 200 || res.CreditedByUser["Sam"] != 200 {
-		t.Fatalf("got amount=%d credited=%v, want 400 Alex=200 Sam=200", res.AmountCents, res.CreditedByUser)
+	if res.AmountMinor != 400 || res.CreditedByUser["Alex"] != 200 || res.CreditedByUser["Sam"] != 200 {
+		t.Fatalf("got amount=%d credited=%v, want 400 Alex=200 Sam=200", res.AmountMinor, res.CreditedByUser)
 	}
 
 	// 5. 3-way odd-cent conservation on non-itemized multi-item refund (two 2c items = 4c across 3 equal shares).
@@ -403,11 +403,11 @@ func TestComputeItemRefundSplits_NonItemizedParent(t *testing.T) {
 	res, err = ComputeRefundSplits(RefundSplitInput{
 		Mode:              RefundItems,
 		ParentSplitMode:   SplitEqual,
-		ParentAmountCents: 300,
+		ParentAmountMinor: 300,
 		ParentOwedByUser:  map[string]int64{"Alex": 100, "Jordan": 100, "Sam": 100},
 		ParentItems: []ExpenseItem{
-			{ID: "x", Name: "X", AmountCents: 2, Quantity: 1},
-			{ID: "y", Name: "Y", AmountCents: 2, Quantity: 1},
+			{ID: "x", Name: "X", AmountMinor: 2, Quantity: 1},
+			{ID: "y", Name: "Y", AmountMinor: 2, Quantity: 1},
 		},
 		SelectedItems: []RefundItemSelection{
 			{ExpenseItemID: "x", Quantity: 1},
@@ -419,8 +419,8 @@ func TestComputeItemRefundSplits_NonItemizedParent(t *testing.T) {
 		t.Fatalf("3-way odd-cent refund failed: %v", err)
 	}
 	sum3 := res.CreditedByUser["Alex"] + res.CreditedByUser["Jordan"] + res.CreditedByUser["Sam"]
-	if res.AmountCents != 4 || sum3 != 4 {
-		t.Fatalf("3-way conservation failed: amount=%d sum=%d credited=%v", res.AmountCents, sum3, res.CreditedByUser)
+	if res.AmountMinor != 4 || sum3 != 4 {
+		t.Fatalf("3-way conservation failed: amount=%d sum=%d credited=%v", res.AmountMinor, sum3, res.CreditedByUser)
 	}
 	if res.CreditedByUser["Alex"] != 2 || res.CreditedByUser["Jordan"] != 1 || res.CreditedByUser["Sam"] != 1 {
 		t.Fatalf("3-way tie-break mismatch: credited=%v", res.CreditedByUser)
@@ -431,8 +431,8 @@ func TestComputeRefundSplits_CumulativeCapAndDiscountDefault(t *testing.T) {
 	allowed := map[string]struct{}{"Alex": {}, "Sam": {}}
 	int64Ptr := func(v int64) *int64 { return &v }
 	items := []ExpenseItem{
-		{ID: "soap", Name: "Dish Soap", AmountCents: 1000, Quantity: 1},
-		{ID: "hat", Name: "Running Hat", AmountCents: 3000, Quantity: 1},
+		{ID: "soap", Name: "Dish Soap", AmountMinor: 1000, Quantity: 1},
+		{ID: "hat", Name: "Running Hat", AmountMinor: 3000, Quantity: 1},
 	}
 
 	// Discounted non-itemized parent: $40 items + $4 tax - $6 coupon = $38 paid.
@@ -440,71 +440,71 @@ func TestComputeRefundSplits_CumulativeCapAndDiscountDefault(t *testing.T) {
 	res, err := ComputeRefundSplits(RefundSplitInput{
 		Mode:               RefundItems,
 		ParentSplitMode:    SplitEqual,
-		ParentAmountCents:  3800,
+		ParentAmountMinor:  3800,
 		ParentOwedByUser:   map[string]int64{"Alex": 1900, "Sam": 1900},
 		ParentItems:        items,
-		ParentTaxCents:     400,
+		ParentTaxMinor:     400,
 		SelectedItems:      []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}},
-		MaxRefundableCents: int64Ptr(3800),
+		MaxRefundableMinor: int64Ptr(3800),
 		AllowedMembers:     allowed,
 	})
 	if err != nil {
 		t.Fatalf("single item on discounted parent: %v", err)
 	}
-	if res.AmountCents != 1100 || res.CreditedByUser["Alex"] != 550 || res.CreditedByUser["Sam"] != 550 {
-		t.Fatalf("single item got amount=%d credited=%v, want 1100 (550/550)", res.AmountCents, res.CreditedByUser)
+	if res.AmountMinor != 1100 || res.CreditedByUser["Alex"] != 550 || res.CreditedByUser["Sam"] != 550 {
+		t.Fatalf("single item got amount=%d credited=%v, want 1100 (550/550)", res.AmountMinor, res.CreditedByUser)
 	}
 
 	// Full set of items (raw default $44) caps default at $38 remaining.
 	res, err = ComputeRefundSplits(RefundSplitInput{
 		Mode:               RefundItems,
 		ParentSplitMode:    SplitEqual,
-		ParentAmountCents:  3800,
+		ParentAmountMinor:  3800,
 		ParentOwedByUser:   map[string]int64{"Alex": 1900, "Sam": 1900},
 		ParentItems:        items,
-		ParentTaxCents:     400,
+		ParentTaxMinor:     400,
 		SelectedItems:      []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}, {ExpenseItemID: "hat", Quantity: 1}},
-		MaxRefundableCents: int64Ptr(3800),
+		MaxRefundableMinor: int64Ptr(3800),
 		AllowedMembers:     allowed,
 	})
 	if err != nil {
 		t.Fatalf("full items on discounted parent: %v", err)
 	}
-	if res.AmountCents != 3800 || res.CreditedByUser["Alex"] != 1900 || res.CreditedByUser["Sam"] != 1900 {
-		t.Fatalf("full items got amount=%d credited=%v, want 3800 (1900/1900)", res.AmountCents, res.CreditedByUser)
+	if res.AmountMinor != 3800 || res.CreditedByUser["Alex"] != 1900 || res.CreditedByUser["Sam"] != 1900 {
+		t.Fatalf("full items got amount=%d credited=%v, want 3800 (1900/1900)", res.AmountMinor, res.CreditedByUser)
 	}
 
 	// After refunding soap ($11), hat ($33 raw) caps at $27 remaining.
 	res, err = ComputeRefundSplits(RefundSplitInput{
 		Mode:               RefundItems,
 		ParentSplitMode:    SplitEqual,
-		ParentAmountCents:  3800,
+		ParentAmountMinor:  3800,
 		ParentOwedByUser:   map[string]int64{"Alex": 1900, "Sam": 1900},
 		ParentItems:        items,
-		ParentTaxCents:     400,
+		ParentTaxMinor:     400,
 		PriorRefundedQty:   map[string]int{"soap": 1},
 		SelectedItems:      []RefundItemSelection{{ExpenseItemID: "hat", Quantity: 1}},
-		MaxRefundableCents: int64Ptr(2700),
+		MaxRefundableMinor: int64Ptr(2700),
 		AllowedMembers:     allowed,
 	})
 	if err != nil {
 		t.Fatalf("second item after partial refund: %v", err)
 	}
-	if res.AmountCents != 2700 || res.CreditedByUser["Alex"] != 1350 || res.CreditedByUser["Sam"] != 1350 {
-		t.Fatalf("second item got amount=%d credited=%v, want 2700 (1350/1350)", res.AmountCents, res.CreditedByUser)
+	if res.AmountMinor != 2700 || res.CreditedByUser["Alex"] != 1350 || res.CreditedByUser["Sam"] != 1350 {
+		t.Fatalf("second item got amount=%d credited=%v, want 2700 (1350/1350)", res.AmountMinor, res.CreditedByUser)
 	}
 
 	// Explicit override above remaining cap fails clearly.
 	if _, err = ComputeRefundSplits(RefundSplitInput{
 		Mode:               RefundItems,
 		ParentSplitMode:    SplitEqual,
-		ParentAmountCents:  3800,
+		ParentAmountMinor:  3800,
 		ParentOwedByUser:   map[string]int64{"Alex": 1900, "Sam": 1900},
 		ParentItems:        items,
-		ParentTaxCents:     400,
+		ParentTaxMinor:     400,
 		SelectedItems:      []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}, {ExpenseItemID: "hat", Quantity: 1}},
-		AmountCents:        4400,
-		MaxRefundableCents: int64Ptr(3800),
+		AmountMinor:        4400,
+		MaxRefundableMinor: int64Ptr(3800),
 		AllowedMembers:     allowed,
 	}); err == nil || !strings.Contains(err.Error(), "remaining refundable balance ($38.00)") {
 		t.Fatalf("expected override cap error, got %v", err)
@@ -513,26 +513,26 @@ func TestComputeRefundSplits_CumulativeCapAndDiscountDefault(t *testing.T) {
 	// Cap of $0 rejects items default, items override, full, proportional, and custom.
 	zeroCases := []RefundSplitInput{
 		{
-			Mode: RefundItems, ParentSplitMode: SplitEqual, ParentAmountCents: 3800,
+			Mode: RefundItems, ParentSplitMode: SplitEqual, ParentAmountMinor: 3800,
 			ParentOwedByUser: map[string]int64{"Alex": 1900, "Sam": 1900}, ParentItems: items,
-			SelectedItems: []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}}, MaxRefundableCents: int64Ptr(0), AllowedMembers: allowed,
+			SelectedItems: []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}}, MaxRefundableMinor: int64Ptr(0), AllowedMembers: allowed,
 		},
 		{
-			Mode: RefundItems, ParentSplitMode: SplitEqual, ParentAmountCents: 3800,
+			Mode: RefundItems, ParentSplitMode: SplitEqual, ParentAmountMinor: 3800,
 			ParentOwedByUser: map[string]int64{"Alex": 1900, "Sam": 1900}, ParentItems: items,
-			SelectedItems: []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}}, AmountCents: 100, MaxRefundableCents: int64Ptr(0), AllowedMembers: allowed,
+			SelectedItems: []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}}, AmountMinor: 100, MaxRefundableMinor: int64Ptr(0), AllowedMembers: allowed,
 		},
 		{
-			Mode: RefundFull, ParentAmountCents: 3800,
-			ParentOwedByUser: map[string]int64{"Alex": 1900, "Sam": 1900}, MaxRefundableCents: int64Ptr(0), AllowedMembers: allowed,
+			Mode: RefundFull, ParentAmountMinor: 3800,
+			ParentOwedByUser: map[string]int64{"Alex": 1900, "Sam": 1900}, MaxRefundableMinor: int64Ptr(0), AllowedMembers: allowed,
 		},
 		{
-			Mode: RefundProportional, ParentAmountCents: 3800,
-			ParentOwedByUser: map[string]int64{"Alex": 1900, "Sam": 1900}, AmountCents: 100, MaxRefundableCents: int64Ptr(0), AllowedMembers: allowed,
+			Mode: RefundProportional, ParentAmountMinor: 3800,
+			ParentOwedByUser: map[string]int64{"Alex": 1900, "Sam": 1900}, AmountMinor: 100, MaxRefundableMinor: int64Ptr(0), AllowedMembers: allowed,
 		},
 		{
-			Mode: RefundCustom, ParentAmountCents: 3800,
-			CustomCredits: map[string]int64{"Alex": 100}, AmountCents: 100, MaxRefundableCents: int64Ptr(0), AllowedMembers: allowed,
+			Mode: RefundCustom, ParentAmountMinor: 3800,
+			CustomCredits: map[string]int64{"Alex": 100}, AmountMinor: 100, MaxRefundableMinor: int64Ptr(0), AllowedMembers: allowed,
 		},
 	}
 	for i, tc := range zeroCases {
@@ -544,20 +544,20 @@ func TestComputeRefundSplits_CumulativeCapAndDiscountDefault(t *testing.T) {
 	// Exact cap succeeds for proportional and custom.
 	if _, err := ComputeRefundSplits(RefundSplitInput{
 		Mode: RefundProportional, ParentOwedByUser: map[string]int64{"Alex": 1900, "Sam": 1900},
-		AmountCents: 500, MaxRefundableCents: int64Ptr(500), AllowedMembers: allowed,
+		AmountMinor: 500, MaxRefundableMinor: int64Ptr(500), AllowedMembers: allowed,
 	}); err != nil {
 		t.Fatalf("proportional at exact cap failed: %v", err)
 	}
 	if _, err := ComputeRefundSplits(RefundSplitInput{
 		Mode: RefundCustom, CustomCredits: map[string]int64{"Sam": 500},
-		AmountCents: 500, MaxRefundableCents: int64Ptr(500), AllowedMembers: allowed,
+		AmountMinor: 500, MaxRefundableMinor: int64Ptr(500), AllowedMembers: allowed,
 	}); err != nil {
 		t.Fatalf("custom at exact cap failed: %v", err)
 	}
 	// Negative cap clamps safely to $0.00.
 	if _, err := ComputeRefundSplits(RefundSplitInput{
 		Mode: RefundProportional, ParentOwedByUser: map[string]int64{"Alex": 1900, "Sam": 1900},
-		AmountCents: 1, MaxRefundableCents: int64Ptr(-50), AllowedMembers: allowed,
+		AmountMinor: 1, MaxRefundableMinor: int64Ptr(-50), AllowedMembers: allowed,
 	}); err == nil || !strings.Contains(err.Error(), "remaining refundable balance ($0.00)") {
 		t.Fatalf("expected negative cap to clamp to $0.00, got %v", err)
 	}
@@ -565,38 +565,38 @@ func TestComputeRefundSplits_CumulativeCapAndDiscountDefault(t *testing.T) {
 	// Capped multi-item default on SplitItemized with different assignees under odd-cent tie-breaks.
 	allowed3 := map[string]struct{}{"Alex": {}, "Jordan": {}, "Sam": {}}
 	itemizedItems := []ExpenseItem{
-		{ID: "i1", Name: "Book", AmountCents: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex", "Jordan", "Sam"}},
-		{ID: "i2", Name: "Lamp", AmountCents: 1000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
-		{ID: "i3", Name: "Mug", AmountCents: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex", "Jordan"}},
+		{ID: "i1", Name: "Book", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex", "Jordan", "Sam"}},
+		{ID: "i2", Name: "Lamp", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+		{ID: "i3", Name: "Mug", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex", "Jordan"}},
 	}
 	res, err = ComputeRefundSplits(RefundSplitInput{
 		Mode:               RefundItems,
 		ParentSplitMode:    SplitItemized,
-		ParentAmountCents:  3000,
+		ParentAmountMinor:  3000,
 		ParentOwedByUser:   map[string]int64{"Alex": 834, "Jordan": 833, "Sam": 1333},
 		ParentItems:        itemizedItems,
 		SelectedItems:      []RefundItemSelection{{ExpenseItemID: "i1", Quantity: 1}, {ExpenseItemID: "i2", Quantity: 1}, {ExpenseItemID: "i3", Quantity: 1}},
-		MaxRefundableCents: int64Ptr(1000), // odd 1000/3 split across 3 equal-weight items: 334/333/333
+		MaxRefundableMinor: int64Ptr(1000), // odd 1000/3 split across 3 equal-weight items: 334/333/333
 		AllowedMembers:     allowed3,
 	})
 	if err != nil {
 		t.Fatalf("capped itemized multi-item refund failed: %v", err)
 	}
-	if res.AmountCents != 1000 {
-		t.Fatalf("capped itemized amount = %d, want 1000", res.AmountCents)
+	if res.AmountMinor != 1000 {
+		t.Fatalf("capped itemized amount = %d, want 1000", res.AmountMinor)
 	}
 	var lineSum, creditSum int64
 	for _, it := range res.Items {
-		lineSum += it.AmountCents
+		lineSum += it.AmountMinor
 	}
 	for _, c := range res.CreditedByUser {
 		creditSum += c
 	}
-	if lineSum != res.AmountCents || creditSum != res.AmountCents {
+	if lineSum != res.AmountMinor || creditSum != res.AmountMinor {
 		t.Fatalf("conservation mismatch: amount=%d lineSum=%d creditSum=%d items=%+v credited=%v",
-			res.AmountCents, lineSum, creditSum, res.Items, res.CreditedByUser)
+			res.AmountMinor, lineSum, creditSum, res.Items, res.CreditedByUser)
 	}
-	if res.Items[0].AmountCents != 334 || res.Items[1].AmountCents != 333 || res.Items[2].AmountCents != 333 {
+	if res.Items[0].AmountMinor != 334 || res.Items[1].AmountMinor != 333 || res.Items[2].AmountMinor != 333 {
 		t.Fatalf("unexpected odd-cent item allocation: %+v", res.Items)
 	}
 	// i1 (334 -> Alex 112, Jordan 111, Sam 111) + i2 (333 -> Sam 333) + i3 (333 -> Alex 167, Jordan 166)

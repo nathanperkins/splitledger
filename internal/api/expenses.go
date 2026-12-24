@@ -71,17 +71,17 @@ type createExpenseInput struct {
 		Category           string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
 		Tags               []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags (max 20, <= 64 bytes each)"`
 		Metadata           map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
-		AmountCents        int64              `json:"amount_cents,omitempty" minimum:"0" doc:"Total amount in cents (optional only for itemized mode)"`
+		AmountMinor        int64              `json:"amount_minor,omitempty" minimum:"0" doc:"Total amount in cents (optional only for itemized mode)"`
 		Currency           *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD; only USD supported)"`
 		PaidByUserID       string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the payer"`
 		SplitMode          string             `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized" doc:"Split mode (omit to apply group default)"`
 		Participants       []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
-		ExactCents         map[string]int64   `json:"exact_cents,omitempty" doc:"Exact cent amounts per user ID"`
+		ExactMinor         map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
 		Percents           map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
 		Shares             map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
 		Items              []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200" doc:"Optional line items (used for split math in itemized mode; stored for visibility and item refunds in any mode)"`
-		TaxCents           int64              `json:"tax_cents,omitempty" minimum:"0" doc:"Optional tax amount in cents"`
-		TipCents           int64              `json:"tip_cents,omitempty" minimum:"0" doc:"Optional tip amount in cents"`
+		TaxMinor           int64              `json:"tax_minor,omitempty" minimum:"0" doc:"Optional tax amount in cents"`
+		TipMinor           int64              `json:"tip_minor,omitempty" minimum:"0" doc:"Optional tip amount in cents"`
 		ReceiptURI         string             `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional local:// receipt attachment URI"`
 		Comment            string             `json:"comment,omitempty" maxLength:"2000" doc:"Optional initial comment"`
 		RepeatMonthly      bool               `json:"repeat_monthly,omitempty" doc:"When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses)"`
@@ -97,17 +97,17 @@ type expenseEditFieldsBody struct {
 	Category     *string            `json:"category,omitempty" maxLength:"40"`
 	Tags         []string           `json:"tags,omitempty" maxItems:"20"`
 	Metadata     map[string]string  `json:"metadata,omitempty"`
-	AmountCents  *int64             `json:"amount_cents,omitempty" minimum:"0"`
+	AmountMinor  *int64             `json:"amount_minor,omitempty" minimum:"0"`
 	Currency     *string            `json:"currency,omitempty" maxLength:"8"`
 	PaidByUserID *string            `json:"paid_by_user_id,omitempty" maxLength:"128"`
 	SplitMode    *string            `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized"`
 	Participants []string           `json:"participants,omitempty" maxItems:"50"`
-	ExactCents   map[string]int64   `json:"exact_cents,omitempty"`
+	ExactMinor   map[string]int64   `json:"exact_minor,omitempty"`
 	Percents     map[string]float64 `json:"percents,omitempty"`
 	Shares       map[string]float64 `json:"shares,omitempty"`
 	Items        []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200"`
-	TaxCents     *int64             `json:"tax_cents,omitempty" minimum:"0"`
-	TipCents     *int64             `json:"tip_cents,omitempty" minimum:"0"`
+	TaxMinor     *int64             `json:"tax_minor,omitempty" minimum:"0"`
+	TipMinor     *int64             `json:"tip_minor,omitempty" minimum:"0"`
 	ReceiptURI   *string            `json:"receipt_uri,omitempty" maxLength:"256"`
 }
 
@@ -458,9 +458,9 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 
 		mode, splitRes, dtoItems, err := computeSplitsForCreate(
 			group, members,
-			in.Body.AmountCents, in.Body.SplitMode,
-			in.Body.Participants, in.Body.ExactCents, in.Body.Percents, in.Body.Shares,
-			in.Body.Items, in.Body.TaxCents, in.Body.TipCents,
+			in.Body.AmountMinor, in.Body.SplitMode,
+			in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
+			in.Body.Items, in.Body.TaxMinor, in.Body.TipMinor,
 		)
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
@@ -527,8 +527,8 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 
 		now := db.NowRFC3339()
 		expID := db.NewID()
-		taxCents := in.Body.TaxCents
-		tipCents := in.Body.TipCents
+		taxMinor := in.Body.TaxMinor
+		tipMinor := in.Body.TipMinor
 
 		if _, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
 			ID:                expID,
@@ -540,14 +540,14 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			TagsJson:          marshalJSONString(normTags, "[]"),
 			MetadataJson:      marshalJSONString(metadata, "{}"),
 			ExpenseDate:       expDate,
-			AmountCents:       splitRes.TotalCents,
+			AmountMinor:       splitRes.TotalMinor,
 			Currency:          currency,
 			PaidByUserID:      paidBy,
 			SplitMode:         mode,
-			TaxCents:          taxCents,
-			TipCents:          tipCents,
+			TaxMinor:          taxMinor,
+			TipMinor:          tipMinor,
 			ReceiptUri:        receiptURI,
-			ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalCents, expenseMatchKey(payee, desc)),
+			ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalMinor, expenseMatchKey(payee, desc)),
 			DeletedAt:         sql.NullString{},
 			CreatedBy:         caller.ID,
 			CreatedAt:         now,
@@ -564,7 +564,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				ID:         db.NewID(),
 				ExpenseID:  expID,
 				UserID:     sh.UserID,
-				OwedCents:  sh.OwedCents,
+				OwedMinor:  sh.OwedMinor,
 				ShareValue: sh.ShareValue,
 			}); err != nil {
 				return err
@@ -576,7 +576,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				ID:                  it.ID,
 				ExpenseID:           expID,
 				Name:                it.Name,
-				AmountCents:         it.AmountCents,
+				AmountMinor:         it.AmountMinor,
 				Quantity:            int64(it.Quantity),
 				AssignedUserIdsJson: marshalJSONString(it.AssignedUserIDs, "[]"),
 			}); err != nil {
@@ -589,7 +589,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			Payee:        payee,
 			Description:  desc,
 			ExpenseDate:  expDate,
-			AmountCents:  splitRes.TotalCents,
+			AmountMinor:  splitRes.TotalMinor,
 			PaidByUserID: paidBy,
 			SplitMode:    mode,
 			Splits:       splitRes.OwedByUser,
@@ -597,7 +597,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			Tags:         normTags,
 			Metadata:     metadata,
 		}
-		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, ledger.FormatCents(splitRes.TotalCents))
+		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, ledger.FormatMinor(splitRes.TotalMinor))
 		pushBody = summary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
@@ -630,7 +630,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			}
 			ruleSplitMode, ruleSplitCfg := buildRecurringSplitConfig(
 				in.Body.SplitMode, mode, splitRes,
-				in.Body.Participants, in.Body.ExactCents, in.Body.Percents, in.Body.Shares,
+				in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
 			)
 			createdRule, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
 				ID:              db.NewID(),
@@ -640,7 +640,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				Icon:            icon,
 				Category:        category,
 				TagsJson:        marshalJSONString(normTags, "[]"),
-				AmountCents:     splitRes.TotalCents,
+				AmountMinor:     splitRes.TotalMinor,
 				Currency:        currency,
 				PaidByUserID:    paidBy,
 				SplitMode:       ruleSplitMode,
@@ -671,7 +671,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				EntityID:    createdRule.ID,
 				Action:      "recurring_created",
 				ActorUserID: caller.ID,
-				Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, ledger.FormatCents(splitRes.TotalCents), frequency),
+				Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, ledger.FormatMinor(splitRes.TotalMinor), frequency),
 				BeforeJson:  sql.NullString{},
 				AfterJson:   sql.NullString{String: marshalJSONString(recurringAudit, "{}"), Valid: true},
 				CreatedAt:   now,
@@ -853,15 +853,15 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 		}
 
 		_, splitRes, _, _, _, _, err := computeSplitsForPatch(existing, existingSplits, existingItems, members, splitPatchParams{
-			AmountCents:  in.Body.AmountCents,
+			AmountMinor:  in.Body.AmountMinor,
 			SplitMode:    in.Body.SplitMode,
 			Participants: in.Body.Participants,
-			ExactCents:   in.Body.ExactCents,
+			ExactMinor:   in.Body.ExactMinor,
 			Percents:     in.Body.Percents,
 			Shares:       in.Body.Shares,
 			Items:        in.Body.Items,
-			TaxCents:     in.Body.TaxCents,
-			TipCents:     in.Body.TipCents,
+			TaxMinor:     in.Body.TaxMinor,
+			TipMinor:     in.Body.TipMinor,
 		})
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
@@ -872,7 +872,7 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 			updatedSplitsDTO = append(updatedSplitsDTO, ExpenseSplitDTO{
 				UserID:     sh.UserID,
 				UserName:   members.Names[sh.UserID],
-				OwedCents:  sh.OwedCents,
+				OwedMinor:  sh.OwedMinor,
 				ShareValue: sh.ShareValue,
 			})
 		}
@@ -898,7 +898,7 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 
 		previewExp := ledger.Expense{
 			ID:           existing.ID,
-			AmountCents:  splitRes.TotalCents,
+			AmountMinor:  splitRes.TotalMinor,
 			PaidByUserID: paidBy,
 			OwedByUser:   splitRes.OwedByUser,
 			Deleted:      false,
@@ -908,7 +908,7 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 		var callerPreview *EditPreviewDTO
 		for _, snap := range snaps {
 			updatedNet := ledger.ExpenseUserNet(previewExp, snap.UserID)
-			delta := updatedNet - snap.UserNetCents
+			delta := updatedNet - snap.UserNetMinor
 			if delta == 0 && !hasOpenAdj[snap.UserID] {
 				continue
 			}
@@ -918,11 +918,11 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 				BaselineCheckpointID:       snap.UserCheckpointID,
 				BaselineCheckpointLabel:    checkpointLabel(int(snap.CheckpointSeq)),
 				BaselineSettledDate:        snap.CheckpointSettledDate,
-				AlreadySettledTotalCents:   snap.TotalCents,
-				AlreadySettledUserNetCents: snap.UserNetCents,
-				UpdatedTotalCents:          splitRes.TotalCents,
-				UpdatedUserNetCents:        updatedNet,
-				WillSettleNextDeltaCents:   delta,
+				AlreadySettledTotalMinor:   snap.TotalMinor,
+				AlreadySettledUserNetMinor: snap.UserNetMinor,
+				UpdatedTotalMinor:          splitRes.TotalMinor,
+				UpdatedUserNetMinor:        updatedNet,
+				WillSettleNextDeltaMinor:   delta,
 				CreatesOrUpdatesAdjustment: delta != 0,
 				RemovesExistingAdjustment:  delta == 0 && hasOpenAdj[snap.UserID],
 			}
@@ -934,7 +934,7 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 		}
 
 		resp = EditPreviewResponse{
-			UpdatedAmountCents: splitRes.TotalCents,
+			UpdatedAmountMinor: splitRes.TotalMinor,
 			UpdatedSplits:      updatedSplitsDTO,
 			Previews:           previews,
 			CallerPreview:      callerPreview,
@@ -1068,17 +1068,17 @@ func (s *server) applyExpenseUpdateTx(
 		}
 	}
 
-	mode, splitRes, dtoItems, taxCents, tipCents, itemsReplaced, err := computeSplitsForPatch(
+	mode, splitRes, dtoItems, taxMinor, tipMinor, itemsReplaced, err := computeSplitsForPatch(
 		existing, existingSplits, existingItems, members, splitPatchParams{
-			AmountCents:  fields.AmountCents,
+			AmountMinor:  fields.AmountMinor,
 			SplitMode:    fields.SplitMode,
 			Participants: fields.Participants,
-			ExactCents:   fields.ExactCents,
+			ExactMinor:   fields.ExactMinor,
 			Percents:     fields.Percents,
 			Shares:       fields.Shares,
 			Items:        fields.Items,
-			TaxCents:     fields.TaxCents,
-			TipCents:     fields.TipCents,
+			TaxMinor:     fields.TaxMinor,
+			TipMinor:     fields.TipMinor,
 		},
 	)
 	if err != nil {
@@ -1089,7 +1089,7 @@ func (s *server) applyExpenseUpdateTx(
 	// and protect items-mode refunds against losing referenced items, lowering
 	// quantity below already-refunded amounts, or switching away from itemized mode.
 	switchingOffItemized := existing.SplitMode == string(ledger.SplitItemized) && mode != string(ledger.SplitItemized)
-	amountChanged := splitRes.TotalCents != existing.AmountCents
+	amountChanged := splitRes.TotalMinor != existing.AmountMinor
 	if switchingOffItemized || itemsReplaced || amountChanged {
 		expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
 			GroupID:   group.ID,
@@ -1100,14 +1100,14 @@ func (s *server) applyExpenseUpdateTx(
 		}
 		if amountChanged {
 			refundedBig := computeActiveRefundedBig(expRefunds, "")
-			if big.NewInt(splitRes.TotalCents).Cmp(refundedBig) < 0 {
+			if big.NewInt(splitRes.TotalMinor).Cmp(refundedBig) < 0 {
 				refundedLabel := refundedBig.String() + " cents"
 				if refundedBig.IsInt64() {
-					refundedLabel = ledger.FormatCents(refundedBig.Int64())
+					refundedLabel = ledger.FormatMinor(refundedBig.Int64())
 				}
 				return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf(
 					"cannot reduce expense amount to %s: %s is already refunded",
-					ledger.FormatCents(splitRes.TotalCents),
+					ledger.FormatMinor(splitRes.TotalMinor),
 					refundedLabel,
 				))
 			}
@@ -1115,7 +1115,7 @@ func (s *server) applyExpenseUpdateTx(
 		if switchingOffItemized || itemsReplaced {
 			hasActiveItemRefund := false
 			priorItemQty := make(map[string]int)
-			priorItemCents := make(map[string]int64)
+			priorItemMinor := make(map[string]int64)
 			for _, r := range expRefunds {
 				if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
 					continue
@@ -1123,7 +1123,7 @@ func (s *server) applyExpenseUpdateTx(
 				hasActiveItemRefund = true
 				for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
 					priorItemQty[sel.ExpenseItemID] += sel.Quantity
-					priorItemCents[sel.ExpenseItemID] += sel.AmountCents
+					priorItemMinor[sel.ExpenseItemID] += sel.AmountMinor
 				}
 			}
 			if hasActiveItemRefund {
@@ -1146,9 +1146,9 @@ func (s *server) applyExpenseUpdateTx(
 					if newIt.Quantity < refundedQty {
 						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
 					}
-					refundedCents := priorItemCents[oldIt.ID]
-					if newIt.AmountCents < refundedCents && newIt.AmountCents < oldIt.AmountCents {
-						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatCents(newIt.AmountCents), ledger.FormatCents(refundedCents)))
+					refundedMinor := priorItemMinor[oldIt.ID]
+					if newIt.AmountMinor < refundedMinor && newIt.AmountMinor < oldIt.AmountMinor {
+						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatMinor(newIt.AmountMinor), ledger.FormatMinor(refundedMinor)))
 					}
 				}
 			}
@@ -1157,13 +1157,13 @@ func (s *server) applyExpenseUpdateTx(
 
 	beforeOwed := make(map[string]int64, len(existingSplits))
 	for _, sp := range existingSplits {
-		beforeOwed[sp.UserID] = sp.OwedCents
+		beforeOwed[sp.UserID] = sp.OwedMinor
 	}
 	beforeState := expenseAuditState{
 		Payee:        existing.Payee,
 		Description:  existing.Description,
 		ExpenseDate:  existing.ExpenseDate,
-		AmountCents:  existing.AmountCents,
+		AmountMinor:  existing.AmountMinor,
 		PaidByUserID: existing.PaidByUserID,
 		SplitMode:    existing.SplitMode,
 		Splits:       beforeOwed,
@@ -1181,14 +1181,14 @@ func (s *server) applyExpenseUpdateTx(
 		TagsJson:          marshalJSONString(tags, "[]"),
 		MetadataJson:      marshalJSONString(metadata, "{}"),
 		ExpenseDate:       expDate,
-		AmountCents:       splitRes.TotalCents,
+		AmountMinor:       splitRes.TotalMinor,
 		Currency:          currency,
 		PaidByUserID:      paidBy,
 		SplitMode:         mode,
-		TaxCents:          taxCents,
-		TipCents:          tipCents,
+		TaxMinor:          taxMinor,
+		TipMinor:          tipMinor,
 		ReceiptUri:        receiptURI,
-		ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalCents, expenseMatchKey(payee, desc)),
+		ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalMinor, expenseMatchKey(payee, desc)),
 		UpdatedAt:         now,
 		ID:                existing.ID,
 		GroupID:           group.ID,
@@ -1208,7 +1208,7 @@ func (s *server) applyExpenseUpdateTx(
 			ID:         db.NewID(),
 			ExpenseID:  existing.ID,
 			UserID:     sh.UserID,
-			OwedCents:  sh.OwedCents,
+			OwedMinor:  sh.OwedMinor,
 			ShareValue: sh.ShareValue,
 		}); err != nil {
 			return expenseUpdateResult{}, err
@@ -1224,7 +1224,7 @@ func (s *server) applyExpenseUpdateTx(
 				ID:                  it.ID,
 				ExpenseID:           existing.ID,
 				Name:                it.Name,
-				AmountCents:         it.AmountCents,
+				AmountMinor:         it.AmountMinor,
 				Quantity:            int64(it.Quantity),
 				AssignedUserIdsJson: marshalJSONString(it.AssignedUserIDs, "[]"),
 			}); err != nil {
@@ -1242,9 +1242,9 @@ func (s *server) applyExpenseUpdateTx(
 
 	title := expenseDisplayTitle(payee, desc)
 	summary := fmt.Sprintf("%s edited %s", caller.Name, title)
-	if existing.AmountCents != updated.AmountCents {
+	if existing.AmountMinor != updated.AmountMinor {
 		summary = fmt.Sprintf("%s edited %s (%s → %s)",
-			caller.Name, title, ledger.FormatCents(existing.AmountCents), ledger.FormatCents(updated.AmountCents))
+			caller.Name, title, ledger.FormatMinor(existing.AmountMinor), ledger.FormatMinor(updated.AmountMinor))
 	}
 	if summarySuffix != "" {
 		summary += summarySuffix
@@ -1257,14 +1257,14 @@ func (s *server) applyExpenseUpdateTx(
 		Payee:         updated.Payee,
 		Description:   updated.Description,
 		ExpenseDate:   updated.ExpenseDate,
-		AmountCents:   updated.AmountCents,
+		AmountMinor:   updated.AmountMinor,
 		PaidByUserID:  updated.PaidByUserID,
 		SplitMode:     updated.SplitMode,
 		Splits:        splitRes.OwedByUser,
 		Category:      updated.Category,
 		Tags:          tags,
 		Metadata:      metadata,
-		AdjDeltaCents: adjDelta,
+		AdjDeltaMinor: adjDelta,
 		AdjDetail:     adjDetail,
 	}
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
@@ -1399,7 +1399,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 		}
 		owed := make(map[string]int64, len(splits))
 		for _, sp := range splits {
-			owed[sp.UserID] = sp.OwedCents
+			owed[sp.UserID] = sp.OwedMinor
 		}
 
 		now := db.NowRFC3339()
@@ -1423,7 +1423,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			return err
 		}
 
-		summary := fmt.Sprintf("%s deleted %s (%s)", caller.Name, expenseDisplayTitle(deleted.Payee, deleted.Description), ledger.FormatCents(existing.AmountCents))
+		summary := fmt.Sprintf("%s deleted %s (%s)", caller.Name, expenseDisplayTitle(deleted.Payee, deleted.Description), ledger.FormatMinor(existing.AmountMinor))
 		if adjDelta != 0 || adjDetail != "" {
 			pushBody = fmt.Sprintf("%s — post-settlement adjustment reversal above the settlement line", summary)
 		}
@@ -1432,7 +1432,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			Payee:        existing.Payee,
 			Description:  existing.Description,
 			ExpenseDate:  existing.ExpenseDate,
-			AmountCents:  existing.AmountCents,
+			AmountMinor:  existing.AmountMinor,
 			PaidByUserID: existing.PaidByUserID,
 			SplitMode:    existing.SplitMode,
 			Splits:       owed,
@@ -1442,13 +1442,13 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			Payee:         deleted.Payee,
 			Description:   deleted.Description,
 			ExpenseDate:   deleted.ExpenseDate,
-			AmountCents:   0,
+			AmountMinor:   0,
 			PaidByUserID:  deleted.PaidByUserID,
 			SplitMode:     deleted.SplitMode,
 			Splits:        map[string]int64{},
 			Category:      deleted.Category,
 			Deleted:       true,
-			AdjDeltaCents: adjDelta,
+			AdjDeltaMinor: adjDelta,
 			AdjDetail:     adjDetail,
 		}
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
@@ -1525,7 +1525,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 		}
 		owed := make(map[string]int64, len(splits))
 		for _, sp := range splits {
-			owed[sp.UserID] = sp.OwedCents
+			owed[sp.UserID] = sp.OwedMinor
 		}
 
 		now := db.NowRFC3339()
@@ -1552,12 +1552,12 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			Payee:         restored.Payee,
 			Description:   restored.Description,
 			ExpenseDate:   restored.ExpenseDate,
-			AmountCents:   restored.AmountCents,
+			AmountMinor:   restored.AmountMinor,
 			PaidByUserID:  restored.PaidByUserID,
 			SplitMode:     restored.SplitMode,
 			Splits:        owed,
 			Category:      restored.Category,
-			AdjDeltaCents: adjDelta,
+			AdjDeltaMinor: adjDelta,
 			AdjDetail:     adjDetail,
 		}
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
@@ -1567,7 +1567,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			EntityID:    restored.ID,
 			Action:      "restored",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatCents(restored.AmountCents)),
+			Summary:     fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatMinor(restored.AmountMinor)),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,

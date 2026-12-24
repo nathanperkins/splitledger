@@ -21,7 +21,7 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 	dinner := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Dinner",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{h.alex.ID, h.sam.ID},
@@ -32,7 +32,7 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 	rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 5000,
+		"amount_minor": 5000,
 		"method":       "venmo",
 		"note":         "Cycle 1 settle",
 		"settled_date": "2026-12-12",
@@ -58,7 +58,7 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 
 	// 3. Post-C1 edit on Dinner ($100 -> $120, creating +$10 / -$10 adjustment) + new Groceries ($60 -> +$30 / -$30).
 	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, dinner.ID), map[string]any{
-		"amount_cents": 12000,
+		"amount_minor": 12000,
 	}, alexCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("patch dinner = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
@@ -66,7 +66,7 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 	mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Groceries",
 		"expense_date":    "2026-12-15",
-		"amount_cents":    6000,
+		"amount_minor":    6000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{h.alex.ID, h.sam.ID},
@@ -77,7 +77,7 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 1000,
+		"amount_minor": 1000,
 		"method":       "zelle",
 		"note":         "Partial payment",
 		"settled_date": "2026-12-18",
@@ -100,7 +100,7 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 3000,
+		"amount_minor": 3000,
 		"method":       "bank",
 		"note":         "Final cycle 2 settle",
 		"settled_date": "2026-12-20",
@@ -118,16 +118,16 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 	if err := json.NewDecoder(rec.Body).Decode(&baseLedger); err != nil {
 		t.Fatalf("decode base ledger: %v", err)
 	}
-	if baseLedger.OpenCycleNetCents != baseLedger.YourBalanceCents || baseLedger.YourBalanceCents != 0 {
-		t.Fatalf("expected OpenCycleNet == YourBalance == 0, got open=%d bal=%d", baseLedger.OpenCycleNetCents, baseLedger.YourBalanceCents)
+	if baseLedger.OpenCycleNetMinor != baseLedger.YourBalanceMinor || baseLedger.YourBalanceMinor != 0 {
+		t.Fatalf("expected OpenCycleNet == YourBalance == 0, got open=%d bal=%d", baseLedger.OpenCycleNetMinor, baseLedger.YourBalanceMinor)
 	}
 	if len(baseLedger.Checkpoints) != 2 {
 		t.Fatalf("checkpoints len = %d, want 2", len(baseLedger.Checkpoints))
 	}
-	if baseLedger.Checkpoints[0].Label != "C2" || baseLedger.Checkpoints[0].Settlement == nil || baseLedger.Checkpoints[0].Settlement.AmountCents != 3000 {
+	if baseLedger.Checkpoints[0].Label != "C2" || baseLedger.Checkpoints[0].Settlement == nil || baseLedger.Checkpoints[0].Settlement.AmountMinor != 3000 {
 		t.Fatalf("unexpected C2 checkpoint: %+v", baseLedger.Checkpoints[0])
 	}
-	if baseLedger.Checkpoints[1].Label != "C1" || baseLedger.Checkpoints[1].Settlement == nil || baseLedger.Checkpoints[1].Settlement.AmountCents != 5000 {
+	if baseLedger.Checkpoints[1].Label != "C1" || baseLedger.Checkpoints[1].Settlement == nil || baseLedger.Checkpoints[1].Settlement.AmountMinor != 5000 {
 		t.Fatalf("unexpected C1 checkpoint: %+v", baseLedger.Checkpoints[1])
 	}
 	if baseLedger.LatestCheckpoint == nil || baseLedger.LatestCheckpoint.Settlement == nil || baseLedger.LatestCheckpoint.Settlement.Method != "bank" {
@@ -155,26 +155,26 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 		if err := json.NewDecoder(rec.Body).Decode(&full); err != nil {
 			t.Fatalf("%s decode full ledger: %v", tc.name, err)
 		}
-		if full.OpenCycleNetCents != full.YourBalanceCents || full.YourBalanceCents != 0 {
-			t.Fatalf("%s OpenCycleNet=%d YourBalance=%d, want 0", tc.name, full.OpenCycleNetCents, full.YourBalanceCents)
+		if full.OpenCycleNetMinor != full.YourBalanceMinor || full.YourBalanceMinor != 0 {
+			t.Fatalf("%s OpenCycleNet=%d YourBalance=%d, want 0", tc.name, full.OpenCycleNetMinor, full.YourBalanceMinor)
 		}
 		if len(full.SettledSettlements) != 3 {
 			t.Fatalf("%s settled_settlements len = %d, want 3 (%+v)", tc.name, len(full.SettledSettlements), full.SettledSettlements)
 		}
-		if full.SettledSettlements[0].CheckpointLabel != "C2" || full.SettledSettlements[0].AmountCents != 3000 || full.SettledSettlements[0].Method != "bank" {
+		if full.SettledSettlements[0].CheckpointLabel != "C2" || full.SettledSettlements[0].AmountMinor != 3000 || full.SettledSettlements[0].Method != "bank" {
 			t.Fatalf("%s settled_settlements[0] = %+v, want C2 $30 bank", tc.name, full.SettledSettlements[0])
 		}
-		if full.SettledSettlements[1].CheckpointLabel != "C2" || full.SettledSettlements[1].AmountCents != 1000 || full.SettledSettlements[1].Method != "zelle" {
+		if full.SettledSettlements[1].CheckpointLabel != "C2" || full.SettledSettlements[1].AmountMinor != 1000 || full.SettledSettlements[1].Method != "zelle" {
 			t.Fatalf("%s settled_settlements[1] = %+v, want C2 $10 zelle", tc.name, full.SettledSettlements[1])
 		}
-		if full.SettledSettlements[2].CheckpointLabel != "C1" || full.SettledSettlements[2].AmountCents != 5000 || full.SettledSettlements[2].Method != "venmo" {
+		if full.SettledSettlements[2].CheckpointLabel != "C1" || full.SettledSettlements[2].AmountMinor != 5000 || full.SettledSettlements[2].Method != "venmo" {
 			t.Fatalf("%s settled_settlements[2] = %+v, want C1 $50 venmo", tc.name, full.SettledSettlements[2])
 		}
 		if len(full.SettledAdjustments) != 1 {
 			t.Fatalf("%s settled_adjustments len = %d, want 1 (%+v)", tc.name, len(full.SettledAdjustments), full.SettledAdjustments)
 		}
 		adj := full.SettledAdjustments[0]
-		if adj.Description != "Dinner" || adj.DeltaCents != tc.wantDelta || adj.BaselineCheckpointLabel != "C1" || adj.SettledCheckpointLabel != "C2" || adj.SettledDate != "2026-12-20" {
+		if adj.Description != "Dinner" || adj.DeltaMinor != tc.wantDelta || adj.BaselineCheckpointLabel != "C1" || adj.SettledCheckpointLabel != "C2" || adj.SettledDate != "2026-12-20" {
 			t.Fatalf("%s settled adjustment mismatch: %+v", tc.name, adj)
 		}
 		if len(full.SettledItems) != 2 {
@@ -209,7 +209,7 @@ func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) 
 	if err := json.NewDecoder(rec.Body).Decode(&qFiltered); err != nil {
 		t.Fatalf("decode q-filtered ledger: %v", err)
 	}
-	if len(qFiltered.SettledSettlements) != 1 || qFiltered.SettledSettlements[0].AmountCents != 1000 {
+	if len(qFiltered.SettledSettlements) != 1 || qFiltered.SettledSettlements[0].AmountMinor != 1000 {
 		t.Fatalf("expected only $10 zelle payment for q=zelle, got %+v", qFiltered.SettledSettlements)
 	}
 }
@@ -227,7 +227,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	dinner := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Dinner",
 		"expense_date":    "2026-12-01",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{h.alex.ID, h.sam.ID},
@@ -235,7 +235,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	appetizer := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Appetizer",
 		"expense_date":    "2026-12-01",
-		"amount_cents":    2000,
+		"amount_minor":    2000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{h.alex.ID, h.sam.ID},
@@ -245,7 +245,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	if rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 6000,
+		"amount_minor": 6000,
 		"method":       "venmo",
 		"settled_date": "2026-12-05",
 	}, samCookie); rec.Code != http.StatusCreated {
@@ -254,7 +254,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 
 	// Post-C1: Edit Dinner $100 -> $120 (A1: +$10 for Alex / -$10 for Sam) AND soft-delete Appetizer (Reversal: -$10 for Alex / +$10 for Sam).
 	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, dinner.ID), map[string]any{
-		"amount_cents": 12000,
+		"amount_minor": 12000,
 	}, alexCookie); rec.Code != http.StatusOK {
 		t.Fatalf("edit dinner post-C1 = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -265,7 +265,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Dessert",
 		"expense_date":    "2026-12-08",
-		"amount_cents":    3000,
+		"amount_minor":    3000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{h.alex.ID, h.sam.ID},
@@ -275,7 +275,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	if rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 1500,
+		"amount_minor": 1500,
 		"method":       "zelle",
 		"settled_date": "2026-12-10",
 	}, samCookie); rec.Code != http.StatusCreated {
@@ -284,7 +284,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 
 	// Post-C2: Edit Dinner $120 -> $150 (A2: +$15 for Alex / -$15 for Sam, anchored to C2).
 	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, dinner.ID), map[string]any{
-		"amount_cents": 15000,
+		"amount_minor": 15000,
 	}, alexCookie); rec.Code != http.StatusOK {
 		t.Fatalf("edit dinner post-C2 = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -293,7 +293,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	if rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 1500,
+		"amount_minor": 1500,
 		"method":       "bank",
 		"settled_date": "2026-12-15",
 	}, samCookie); rec.Code != http.StatusCreated {
@@ -309,8 +309,8 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&alexLedger); err != nil {
 		t.Fatalf("decode alex ledger: %v", err)
 	}
-	if alexLedger.OpenCycleNetCents != alexLedger.YourBalanceCents || alexLedger.YourBalanceCents != 0 {
-		t.Fatalf("alex OpenCycleNet=%d YourBalance=%d, want 0", alexLedger.OpenCycleNetCents, alexLedger.YourBalanceCents)
+	if alexLedger.OpenCycleNetMinor != alexLedger.YourBalanceMinor || alexLedger.YourBalanceMinor != 0 {
+		t.Fatalf("alex OpenCycleNet=%d YourBalance=%d, want 0", alexLedger.OpenCycleNetMinor, alexLedger.YourBalanceMinor)
 	}
 	if len(alexLedger.Checkpoints) != 3 ||
 		alexLedger.Checkpoints[0].Label != "C3" ||
@@ -322,7 +322,7 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 		t.Fatalf("alex settled_adjustments len = %d, want 3 (%+v)", len(alexLedger.SettledAdjustments), alexLedger.SettledAdjustments)
 	}
 	a2 := alexLedger.SettledAdjustments[0]
-	if a2.Description != "Dinner" || a2.Kind != "edit" || a2.BaselineCheckpointLabel != "C2" || a2.SettledCheckpointLabel != "C3" || a2.DeltaCents != 1500 {
+	if a2.Description != "Dinner" || a2.Kind != "edit" || a2.BaselineCheckpointLabel != "C2" || a2.SettledCheckpointLabel != "C3" || a2.DeltaMinor != 1500 {
 		t.Fatalf("expected A2 (C2->C3 +$15 edit) first, got %+v", a2)
 	}
 	var foundA1, foundRev bool
@@ -330,10 +330,10 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 		if adj.SettledCheckpointLabel != "C2" || adj.BaselineCheckpointLabel != "C1" {
 			t.Fatalf("expected C1->C2 adjustment after A2, got %+v", adj)
 		}
-		if adj.Description == "Dinner" && adj.Kind == "edit" && adj.DeltaCents == 1000 {
+		if adj.Description == "Dinner" && adj.Kind == "edit" && adj.DeltaMinor == 1000 {
 			foundA1 = true
 		}
-		if adj.Description == "Appetizer" && adj.Kind == "reversal" && adj.DeltaCents == -1000 {
+		if adj.Description == "Appetizer" && adj.Kind == "reversal" && adj.DeltaMinor == -1000 {
 			foundRev = true
 		}
 	}
@@ -350,8 +350,8 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&jordanLedger); err != nil {
 		t.Fatalf("decode jordan ledger: %v", err)
 	}
-	if jordanLedger.OpenCycleNetCents != jordanLedger.YourBalanceCents || jordanLedger.YourBalanceCents != 0 {
-		t.Fatalf("jordan OpenCycleNet=%d YourBalance=%d, want 0", jordanLedger.OpenCycleNetCents, jordanLedger.YourBalanceCents)
+	if jordanLedger.OpenCycleNetMinor != jordanLedger.YourBalanceMinor || jordanLedger.YourBalanceMinor != 0 {
+		t.Fatalf("jordan OpenCycleNet=%d YourBalance=%d, want 0", jordanLedger.OpenCycleNetMinor, jordanLedger.YourBalanceMinor)
 	}
 	if len(jordanLedger.Checkpoints) != 0 || len(jordanLedger.SettledSettlements) != 0 || len(jordanLedger.SettledAdjustments) != 0 {
 		t.Fatalf("jordan must not see Alex<->Sam settled history, got cps=%d sts=%d adjs=%d",
@@ -372,7 +372,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	dinner := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Bistro Dinner",
 		"expense_date":    "2026-12-01",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": h.alex.ID,
 		"category":        "Dining",
 		"split_mode":      "equal",
@@ -383,7 +383,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	groceries := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Trader Joes",
 		"expense_date":    "2026-12-08",
-		"amount_cents":    6000,
+		"amount_minor":    6000,
 		"paid_by_user_id": h.alex.ID,
 		"category":        "Groceries",
 		"split_mode":      "equal",
@@ -395,7 +395,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", g.ID, groceries.ID), map[string]any{
 		"description":         "Damaged berries refund",
 		"refund_date":         "2026-12-09",
-		"amount_cents":        2000,
+		"amount_minor":        2000,
 		"received_by_user_id": h.alex.ID,
 		"mode":                "proportional",
 		"status":              "confirmed",
@@ -408,7 +408,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 7000,
+		"amount_minor": 7000,
 		"method":       "venmo",
 		"note":         "Early December",
 		"settled_date": "2026-12-10",
@@ -436,7 +436,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 
 	// Post-C1 edit to Bistro Dinner ($100 -> $120 -> +$10 adjustment for Alex, -$10 for Sam).
 	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, dinner.ID), map[string]any{
-		"amount_cents": 12000,
+		"amount_minor": 12000,
 	}, alexCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("patch dinner = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
@@ -446,7 +446,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	utilities := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Electric Bill",
 		"expense_date":    "2026-12-15",
-		"amount_cents":    4000,
+		"amount_minor":    4000,
 		"paid_by_user_id": h.alex.ID,
 		"category":        "Utilities",
 		"split_mode":      "equal",
@@ -458,7 +458,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 1000,
+		"amount_minor": 1000,
 		"method":       "cash",
 		"note":         "Cash part",
 		"settled_date": "2026-12-18",
@@ -469,7 +469,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 2000,
+		"amount_minor": 2000,
 		"method":       "zelle",
 		"note":         "Final C2",
 		"settled_date": "2026-12-20",
@@ -511,8 +511,8 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	if c1Detail.PeriodStartDate != "2026-12-01" || c1Detail.PeriodEndDate != "2026-12-08" {
 		t.Fatalf("C1 period = %s..%s, want 2026-12-01..2026-12-08", c1Detail.PeriodStartDate, c1Detail.PeriodEndDate)
 	}
-	if c1Detail.TotalPaymentCents != 7000 || c1Detail.NetSettledCents != 7000 {
-		t.Fatalf("C1 totals payment=%d net=%d, want 7000/7000", c1Detail.TotalPaymentCents, c1Detail.NetSettledCents)
+	if c1Detail.TotalPaymentMinor != 7000 || c1Detail.NetSettledMinor != 7000 {
+		t.Fatalf("C1 totals payment=%d net=%d, want 7000/7000", c1Detail.TotalPaymentMinor, c1Detail.NetSettledMinor)
 	}
 	if len(c1Detail.Expenses) != 2 || len(c1Detail.Refunds) != 1 || len(c1Detail.Payments) != 1 {
 		t.Fatalf("C1 counts exp=%d ref=%d pay=%d, want 2/1/1", len(c1Detail.Expenses), len(c1Detail.Refunds), len(c1Detail.Payments))
@@ -526,7 +526,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	if !sawEditedDinner {
 		t.Fatalf("expected Bistro Dinner in C1 to have has_been_edited=true")
 	}
-	if c1Detail.Spending.GrossSpendCents != 16000 || c1Detail.Spending.ConfirmedRefundsCents != 2000 || c1Detail.Spending.NetSpendCents != 14000 || c1Detail.Spending.PendingRefundsCents != 0 {
+	if c1Detail.Spending.GrossSpendMinor != 16000 || c1Detail.Spending.ConfirmedRefundsMinor != 2000 || c1Detail.Spending.NetSpendMinor != 14000 || c1Detail.Spending.PendingRefundsMinor != 0 {
 		t.Fatalf("C1 spending = %+v, want gross=16000 confirmed=2000 net=14000 pending=0", c1Detail.Spending)
 	}
 	if len(c1Detail.Spending.ByCategory) != 2 {
@@ -545,7 +545,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&c1CatFiltered); err != nil {
 		t.Fatalf("decode filtered C1: %v", err)
 	}
-	if c1CatFiltered.Spending.GrossSpendCents != 6000 || c1CatFiltered.Spending.ConfirmedRefundsCents != 2000 || c1CatFiltered.Spending.NetSpendCents != 4000 {
+	if c1CatFiltered.Spending.GrossSpendMinor != 6000 || c1CatFiltered.Spending.ConfirmedRefundsMinor != 2000 || c1CatFiltered.Spending.NetSpendMinor != 4000 {
 		t.Fatalf("filtered groceries spending = %+v, want 6000/2000/4000", c1CatFiltered.Spending)
 	}
 	if len(c1CatFiltered.Spending.AvailableCategories) != 2 || len(c1CatFiltered.Spending.AvailableTags) != 3 {
@@ -561,7 +561,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&c1TagFiltered); err != nil {
 		t.Fatalf("decode tag-filtered C1: %v", err)
 	}
-	if c1TagFiltered.Spending.GrossSpendCents != 10000 || c1TagFiltered.Spending.ConfirmedRefundsCents != 0 || c1TagFiltered.Spending.NetSpendCents != 10000 {
+	if c1TagFiltered.Spending.GrossSpendMinor != 10000 || c1TagFiltered.Spending.ConfirmedRefundsMinor != 0 || c1TagFiltered.Spending.NetSpendMinor != 10000 {
 		t.Fatalf("filtered weekend spending = %+v, want 10000/0/10000", c1TagFiltered.Spending)
 	}
 
@@ -577,21 +577,21 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	if c2Detail.PreviousCheckpointID != alexC1ID || c2Detail.NextCheckpointID != "" {
 		t.Fatalf("C2 prev/next = %q/%q, want %q/%q", c2Detail.PreviousCheckpointID, c2Detail.NextCheckpointID, alexC1ID, "")
 	}
-	if len(c2Detail.Payments) != 2 || c2Detail.TotalPaymentCents != 3000 {
-		t.Fatalf("C2 payments len=%d total=%d, want 2/3000", len(c2Detail.Payments), c2Detail.TotalPaymentCents)
+	if len(c2Detail.Payments) != 2 || c2Detail.TotalPaymentMinor != 3000 {
+		t.Fatalf("C2 payments len=%d total=%d, want 2/3000", len(c2Detail.Payments), c2Detail.TotalPaymentMinor)
 	}
 	if len(c2Detail.Expenses) != 1 || len(c2Detail.Adjustments) != 1 {
 		t.Fatalf("C2 counts exp=%d adj=%d, want 1/1 (re-anchored snapshot excluded)", len(c2Detail.Expenses), len(c2Detail.Adjustments))
 	}
-	if c2Detail.NetSettledCents != 3000 {
-		t.Fatalf("C2 net_settled_cents = %d, want 3000 (2000 expense + 1000 adj delta)", c2Detail.NetSettledCents)
+	if c2Detail.NetSettledMinor != 3000 {
+		t.Fatalf("C2 net_settled_minor = %d, want 3000 (2000 expense + 1000 adj delta)", c2Detail.NetSettledMinor)
 	}
 	// Adjustment-only category ("Dining" from Bistro Dinner edit) must NOT appear in C2 spending chips.
 	if len(c2Detail.Spending.AvailableCategories) != 1 || c2Detail.Spending.AvailableCategories[0] != "Utilities" {
 		t.Fatalf("C2 available_categories = %v, want [Utilities] (no adjustment-only chips)", c2Detail.Spending.AvailableCategories)
 	}
 
-	// Debtor view (Sam's C1): signed net_settled_cents = -7000, unsigned total_payment_cents = 7000.
+	// Debtor view (Sam's C1): signed net_settled_minor = -7000, unsigned total_payment_minor = 7000.
 	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/settlements/checkpoints/%s", g.ID, samC1ID), nil, samCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get Sam C1 detail = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
@@ -600,15 +600,15 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&samC1Detail); err != nil {
 		t.Fatalf("decode Sam C1 detail: %v", err)
 	}
-	if samC1Detail.NetSettledCents != -7000 || samC1Detail.TotalPaymentCents != 7000 {
-		t.Fatalf("Sam C1 net=%d payment=%d, want -7000/7000", samC1Detail.NetSettledCents, samC1Detail.TotalPaymentCents)
+	if samC1Detail.NetSettledMinor != -7000 || samC1Detail.TotalPaymentMinor != 7000 {
+		t.Fatalf("Sam C1 net=%d payment=%d, want -7000/7000", samC1Detail.NetSettledMinor, samC1Detail.TotalPaymentMinor)
 	}
 
 	// Cycle 3: cross-cycle confirmed refund on Bistro Dinner (C1 parent) + soft-delete reversal.
 	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", g.ID, dinner.ID), map[string]any{
 		"description":         "Late dinner comp",
 		"refund_date":         "2026-12-21",
-		"amount_cents":        2000,
+		"amount_minor":        2000,
 		"received_by_user_id": h.alex.ID,
 		"mode":                "proportional",
 		"status":              "confirmed",
@@ -625,7 +625,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.alex.ID,
 		"to_user_id":   h.sam.ID,
-		"amount_cents": 3000,
+		"amount_minor": 3000,
 		"method":       "venmo",
 		"note":         "Cycle 3 reversal + refund",
 		"settled_date": "2026-12-22",
@@ -660,14 +660,14 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	if len(c3Detail.Expenses) != 0 || len(c3Detail.Adjustments) != 1 || len(c3Detail.Refunds) != 1 {
 		t.Fatalf("C3 counts exp=%d adj=%d ref=%d, want 0/1/1", len(c3Detail.Expenses), len(c3Detail.Adjustments), len(c3Detail.Refunds))
 	}
-	if c3Detail.Adjustments[0].Kind != "reversal" || c3Detail.Adjustments[0].DeltaCents != -2000 {
+	if c3Detail.Adjustments[0].Kind != "reversal" || c3Detail.Adjustments[0].DeltaMinor != -2000 {
 		t.Fatalf("C3 adjustment = %+v, want reversal with delta=-2000", c3Detail.Adjustments[0])
 	}
 	if c3Detail.Refunds[0].Category != "Dining" || len(c3Detail.Refunds[0].Tags) != 2 {
 		t.Fatalf("C3 cross-cycle refund parent attribution = cat:%q tags:%v, want Dining/[dining weekend]", c3Detail.Refunds[0].Category, c3Detail.Refunds[0].Tags)
 	}
-	if c3Detail.NetSettledCents != -3000 || c3Detail.TotalPaymentCents != 3000 {
-		t.Fatalf("C3 net=%d payment=%d, want -3000/3000", c3Detail.NetSettledCents, c3Detail.TotalPaymentCents)
+	if c3Detail.NetSettledMinor != -3000 || c3Detail.TotalPaymentMinor != 3000 {
+		t.Fatalf("C3 net=%d payment=%d, want -3000/3000", c3Detail.NetSettledMinor, c3Detail.TotalPaymentMinor)
 	}
 
 	// 403 when Sam tries to read Alex's checkpoint.

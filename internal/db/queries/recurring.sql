@@ -1,6 +1,6 @@
 -- name: CreateRecurringRule :one
 INSERT INTO recurring_rules (
-    id, group_id, payee, description, icon, category, tags_json, amount_cents, currency,
+    id, group_id, payee, description, icon, category, tags_json, amount_minor, currency,
     paid_by_user_id, split_mode, split_config_json, frequency, day_of_month, next_run_date,
     active, created_by, created_at, updated_at
 )

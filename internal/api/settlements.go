@@ -26,7 +26,7 @@ type MemberBalanceDTO struct {
 	Name         string `json:"name"`
 	Email        string `json:"email"`
 	VenmoHandle  string `json:"venmo_handle"`
-	BalanceCents int64  `json:"balance_cents"`
+	BalanceMinor int64  `json:"balance_minor"`
 }
 
 // TransferSuggestionDTO represents a debt-simplifying transfer between two members.
@@ -36,7 +36,7 @@ type TransferSuggestionDTO struct {
 	ToUserID      string `json:"to_user_id"`
 	ToName        string `json:"to_name"`
 	ToVenmoHandle string `json:"to_venmo_handle"`
-	AmountCents   int64  `json:"amount_cents"`
+	AmountMinor   int64  `json:"amount_minor"`
 }
 
 // OpenExpenseSummaryDTO describes an unsettled expense above the caller's settlement line.
@@ -49,12 +49,12 @@ type OpenExpenseSummaryDTO struct {
 	Tags         []string           `json:"tags"`
 	Metadata     map[string]string  `json:"metadata"`
 	ExpenseDate  string             `json:"expense_date"`
-	AmountCents  int64              `json:"amount_cents"`
+	AmountMinor  int64              `json:"amount_minor"`
 	Currency     string             `json:"currency"`
 	PaidByUserID string             `json:"paid_by_user_id"`
 	PaidByName   string             `json:"paid_by_name"`
 	SplitMode    string             `json:"split_mode"`
-	UserNetCents int64              `json:"user_net_cents"`
+	UserNetMinor int64              `json:"user_net_minor"`
 	IsBackdated  bool               `json:"is_backdated"`
 	CommentCount int64              `json:"comment_count"`
 	Reactions    []ReactionGroupDTO `json:"reactions"`
@@ -77,13 +77,13 @@ type SettledItemDTO struct {
 	Category           string             `json:"category"`
 	Tags               []string           `json:"tags"`
 	ExpenseDate        string             `json:"expense_date"`
-	TotalCents         int64              `json:"total_cents"`
+	TotalMinor         int64              `json:"total_minor"`
 	PaidByUserID       string             `json:"paid_by_user_id"`
 	PaidByName         string             `json:"paid_by_name"`
-	OwedCents          int64              `json:"owed_cents"`
-	UserNetCents       int64              `json:"user_net_cents"`
-	AdjustedDeltaCents int64              `json:"adjusted_delta_cents"`
-	AdjustedTotalCents int64              `json:"adjusted_total_cents"`
+	OwedMinor          int64              `json:"owed_minor"`
+	UserNetMinor       int64              `json:"user_net_minor"`
+	AdjustedDeltaMinor int64              `json:"adjusted_delta_minor"`
+	AdjustedTotalMinor int64              `json:"adjusted_total_minor"`
 	RemovedAboveLine   bool               `json:"removed_above_line"`
 	OpenAdjustmentID   string             `json:"open_adjustment_id,omitempty"`
 	CommentCount       int64              `json:"comment_count"`
@@ -99,7 +99,7 @@ type SettlementDTO struct {
 	FromName    string `json:"from_name"`
 	ToUserID    string `json:"to_user_id"`
 	ToName      string `json:"to_name"`
-	AmountCents int64  `json:"amount_cents"`
+	AmountMinor int64  `json:"amount_minor"`
 	Method      string `json:"method" enum:"venmo,zelle,cash,bank"`
 	Note        string `json:"note"`
 	SettledDate string `json:"settled_date"`
@@ -115,7 +115,7 @@ type SettledSettlementDTO struct {
 	FromName              string `json:"from_name"`
 	ToUserID              string `json:"to_user_id"`
 	ToName                string `json:"to_name"`
-	AmountCents           int64  `json:"amount_cents"`
+	AmountMinor           int64  `json:"amount_minor"`
 	Method                string `json:"method" enum:"venmo,zelle,cash,bank"`
 	Note                  string `json:"note"`
 	SettledDate           string `json:"settled_date"`
@@ -130,8 +130,8 @@ type SettledSettlementDTO struct {
 // LedgerResponse represents the caller's personalized ledger feed with per-user settlement lines.
 type LedgerResponse struct {
 	GroupID             string                  `json:"group_id"`
-	YourBalanceCents    int64                   `json:"your_balance_cents"`
-	OpenCycleNetCents   int64                   `json:"open_cycle_net_cents"`
+	YourBalanceMinor    int64                   `json:"your_balance_minor"`
+	OpenCycleNetMinor   int64                   `json:"open_cycle_net_minor"`
 	SimplifyDebts       bool                    `json:"simplify_debts"`
 	Balances            []MemberBalanceDTO      `json:"balances"`
 	SimplifiedTransfers []TransferSuggestionDTO `json:"simplified_transfers"`
@@ -183,7 +183,7 @@ type createSettlementInput struct {
 	Body    struct {
 		FromUserID  string `json:"from_user_id" minLength:"1" maxLength:"128" doc:"Sender user ID"`
 		ToUserID    string `json:"to_user_id" minLength:"1" maxLength:"128" doc:"Recipient user ID"`
-		AmountCents int64  `json:"amount_cents" minimum:"1" doc:"Settlement amount in cents"`
+		AmountMinor int64  `json:"amount_minor" minimum:"1" doc:"Settlement amount in cents"`
 		Method      string `json:"method" enum:"venmo,zelle,cash,bank" doc:"Payment method"`
 		Note        string `json:"note,omitempty" maxLength:"500" doc:"Optional note"`
 		SettledDate string `json:"settled_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
@@ -202,7 +202,7 @@ type createSettlementOutput struct {
 type venmoLinkInput struct {
 	GroupID     string `path:"groupId" doc:"Group identifier"`
 	ToUserID    string `query:"to_user_id" maxLength:"128" doc:"Recipient group member user ID"`
-	AmountCents int64  `query:"amount_cents" minimum:"0" doc:"Optional explicit payment amount in cents"`
+	AmountMinor int64  `query:"amount_minor" minimum:"0" doc:"Optional explicit payment amount in cents"`
 	Note        string `query:"note" maxLength:"200" doc:"Optional Venmo payment note"`
 }
 
@@ -210,7 +210,7 @@ type venmoLinkOutput struct {
 	Body struct {
 		Handle          string `json:"handle"`
 		RecipientName   string `json:"recipient_name"`
-		AmountCents     int64  `json:"amount_cents"`
+		AmountMinor     int64  `json:"amount_minor"`
 		AmountFormatted string `json:"amount_formatted"`
 		Note            string `json:"note"`
 		MobileDeepLink  string `json:"mobile_deep_link"`
@@ -249,7 +249,7 @@ func (s *server) registerSettlementRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/settlements/checkpoints/{checkpointId}",
 		Summary:     "Get settlement cycle details",
-		Description: "Returns cycle metadata, previous/next links, linked payments (with total_payment_cents as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.",
+		Description: "Returns cycle metadata, previous/next links, linked payments (with total_payment_minor as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.",
 		Tags:        []string{"Ledger"},
 	}, s.handleGetSettlementCheckpointDetail)
 
@@ -280,7 +280,7 @@ func settlementToDTO(st sqlc.Settlement, names map[string]string) SettlementDTO 
 		FromName:    names[st.FromUserID],
 		ToUserID:    st.ToUserID,
 		ToName:      names[st.ToUserID],
-		AmountCents: st.AmountCents,
+		AmountMinor: st.AmountMinor,
 		Method:      st.Method,
 		Note:        st.Note,
 		SettledDate: st.SettledDate,
@@ -298,7 +298,7 @@ func buildBalanceAndTransferDTOs(members groupMembersData, balances map[string]i
 			Name:         m.Name,
 			Email:        m.Email,
 			VenmoHandle:  m.VenmoHandle,
-			BalanceCents: balances[m.ID],
+			BalanceMinor: balances[m.ID],
 		})
 	}
 	rawTransfers := ledger.SimplifyDebts(balances)
@@ -310,7 +310,7 @@ func buildBalanceAndTransferDTOs(members groupMembersData, balances map[string]i
 			ToUserID:      tr.ToUserID,
 			ToName:        members.Names[tr.ToUserID],
 			ToVenmoHandle: members.ByID[tr.ToUserID].VenmoHandle,
-			AmountCents:   tr.AmountCents,
+			AmountMinor:   tr.AmountMinor,
 		})
 	}
 	return balDTOs, transferDTOs
@@ -581,7 +581,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			splitsDTO = append(splitsDTO, ExpenseSplitDTO{
 				UserID:     sp.UserID,
 				UserName:   members.Names[sp.UserID],
-				OwedCents:  sp.OwedCents,
+				OwedMinor:  sp.OwedMinor,
 				ShareValue: sp.ShareValue,
 			})
 		}
@@ -595,12 +595,12 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			Tags:         tags,
 			Metadata:     parseMetadataJSON(exp.MetadataJson),
 			ExpenseDate:  exp.ExpenseDate,
-			AmountCents:  exp.AmountCents,
+			AmountMinor:  exp.AmountMinor,
 			Currency:     exp.Currency,
 			PaidByUserID: exp.PaidByUserID,
 			PaidByName:   members.Names[exp.PaidByUserID],
 			SplitMode:    exp.SplitMode,
-			UserNetCents: userNet,
+			UserNetMinor: userNet,
 			IsBackdated:  isBackdated,
 			CommentCount: commentCounts[exp.ID],
 			Reactions:    groupReactions(expReactions[exp.ID], members.Names, caller.ID),
@@ -664,7 +664,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	for _, adj := range openAdjRows {
 		openAdjByExp[adj.ExpenseID] = adj.ID
 		// Always accumulate unfiltered open cycle net.
-		cycleNet.Add(cycleNet, big.NewInt(adj.DeltaCents))
+		cycleNet.Add(cycleNet, big.NewInt(adj.DeltaMinor))
 
 		exp := expByID[adj.ExpenseID]
 		if !matchesCategoryFilter(exp.Category, filterCategory) {
@@ -686,9 +686,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	openSettlements := make([]SettlementDTO, 0, len(openStRows))
 	for _, st := range openStRows {
 		if st.FromUserID == caller.ID {
-			cycleNet.Add(cycleNet, big.NewInt(st.AmountCents))
+			cycleNet.Add(cycleNet, big.NewInt(st.AmountMinor))
 		} else if st.ToUserID == caller.ID {
-			cycleNet.Sub(cycleNet, big.NewInt(st.AmountCents))
+			cycleNet.Sub(cycleNet, big.NewInt(st.AmountMinor))
 		}
 		openSettlements = append(openSettlements, settlementToDTO(st, members.Names))
 	}
@@ -722,7 +722,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 					FromName:              fromName,
 					ToUserID:              st.ToUserID,
 					ToName:                toName,
-					AmountCents:           st.AmountCents,
+					AmountMinor:           st.AmountMinor,
 					Method:                st.Method,
 					Note:                  st.Note,
 					SettledDate:           st.SettledDate,
@@ -789,11 +789,11 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			var removed bool
 			if exp.DeletedAt.Valid {
 				adjTotal = 0
-				adjDelta = -sn.TotalCents
-				removed = sn.TotalCents > 0
+				adjDelta = -sn.TotalMinor
+				removed = sn.TotalMinor > 0
 			} else {
-				adjTotal = exp.AmountCents
-				adjDelta = exp.AmountCents - sn.TotalCents
+				adjTotal = exp.AmountMinor
+				adjDelta = exp.AmountMinor - sn.TotalMinor
 			}
 
 			settledItems = append(settledItems, SettledItemDTO{
@@ -809,13 +809,13 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				Category:           snapCat,
 				Tags:               tags,
 				ExpenseDate:        sn.ExpenseDate,
-				TotalCents:         sn.TotalCents,
+				TotalMinor:         sn.TotalMinor,
 				PaidByUserID:       sn.PaidByUserID,
 				PaidByName:         members.Names[sn.PaidByUserID],
-				OwedCents:          sn.OwedCents,
-				UserNetCents:       sn.UserNetCents,
-				AdjustedDeltaCents: adjDelta,
-				AdjustedTotalCents: adjTotal,
+				OwedMinor:          sn.OwedMinor,
+				UserNetMinor:       sn.UserNetMinor,
+				AdjustedDeltaMinor: adjDelta,
+				AdjustedTotalMinor: adjTotal,
 				RemovedAboveLine:   removed,
 				OpenAdjustmentID:   openAdjByExp[sn.ExpenseID],
 				CommentCount:       commentCounts[sn.ExpenseID],
@@ -849,11 +849,11 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				SettledDate:      rs.CheckpointSettledDate,
 				Description:      rs.Description,
 				RefundDate:       rs.RefundDate,
-				AmountCents:      rs.AmountCents,
+				AmountMinor:      rs.AmountMinor,
 				ReceivedByUserID: rs.ReceivedByUserID,
 				ReceivedByName:   members.Names[rs.ReceivedByUserID],
-				CreditedCents:    rs.CreditedCents,
-				UserNetCents:     rs.UserNetCents,
+				CreditedMinor:    rs.CreditedMinor,
+				UserNetMinor:     rs.UserNetMinor,
 				CreditedByUser:   parseSplitsJSON(rs.SplitsJson),
 			})
 		}
@@ -889,8 +889,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	return &getLedgerOutput{
 		Body: LedgerResponse{
 			GroupID:             group.ID,
-			YourBalanceCents:    balances[caller.ID],
-			OpenCycleNetCents:   cycleNet.Int64(),
+			YourBalanceMinor:    balances[caller.ID],
+			OpenCycleNetMinor:   cycleNet.Int64(),
 			SimplifyDebts:       group.SimplifyDebts == 1,
 			Balances:            balDTOs,
 			SimplifiedTransfers: transferDTOs,
@@ -920,8 +920,8 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 	if fromID == toID {
 		return nil, huma.Error422UnprocessableEntity("from_user_id and to_user_id must differ")
 	}
-	if in.Body.AmountCents <= 0 || in.Body.AmountCents > ledger.MaxLedgerAmountCents {
-		return nil, huma.Error422UnprocessableEntity("amount_cents must be positive and within ledger bounds")
+	if in.Body.AmountMinor <= 0 || in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
+		return nil, huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
 	}
 	settledDate, err := validateISODate(in.Body.SettledDate)
 	if err != nil {
@@ -963,7 +963,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			GroupID:     group.ID,
 			FromUserID:  fromID,
 			ToUserID:    toID,
-			AmountCents: in.Body.AmountCents,
+			AmountMinor: in.Body.AmountMinor,
 			Method:      method,
 			Note:        note,
 			SettledDate: settledDate,
@@ -1002,7 +1002,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		}
 
 		summary := fmt.Sprintf("%s paid %s %s via %s",
-			members.Names[fromID], members.Names[toID], ledger.FormatCents(st.AmountCents), st.Method)
+			members.Names[fromID], members.Names[toID], ledger.FormatMinor(st.AmountMinor), st.Method)
 		pushBody = summary
 		if len(newCheckpoints) > 0 {
 			pushBody = fmt.Sprintf("%s — Settlement Line checkpoint stamped", summary)
@@ -1026,7 +1026,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			FromName     string   `json:"from_name"`
 			ToUserID     string   `json:"to_user_id"`
 			ToName       string   `json:"to_name"`
-			AmountCents  int64    `json:"amount_cents"`
+			AmountMinor  int64    `json:"amount_minor"`
 			Method       string   `json:"method"`
 			SettledDate  string   `json:"settled_date"`
 			Note         string   `json:"note,omitempty"`
@@ -1037,7 +1037,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			FromName:     members.Names[st.FromUserID],
 			ToUserID:     st.ToUserID,
 			ToName:       members.Names[st.ToUserID],
-			AmountCents:  st.AmountCents,
+			AmountMinor:  st.AmountMinor,
 			Method:       st.Method,
 			SettledDate:  st.SettledDate,
 			Note:         st.Note,
@@ -1107,9 +1107,9 @@ func computePairwiseOwed(callerID, toUserID string, exps []ledger.Expense, refun
 	}
 	for _, st := range sts {
 		if st.FromUserID == callerID && st.ToUserID == toUserID {
-			net -= st.AmountCents
+			net -= st.AmountMinor
 		} else if st.FromUserID == toUserID && st.ToUserID == callerID {
-			net += st.AmountCents
+			net += st.AmountMinor
 		}
 	}
 	return net
@@ -1123,8 +1123,8 @@ func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*v
 	if toUserID == "" {
 		return nil, huma.Error422UnprocessableEntity("to_user_id is required")
 	}
-	if in.AmountCents < 0 || in.AmountCents > ledger.MaxLedgerAmountCents {
-		return nil, huma.Error422UnprocessableEntity("amount_cents must be non-negative and within ledger bounds")
+	if in.AmountMinor < 0 || in.AmountMinor > ledger.MaxLedgerAmountMinor {
+		return nil, huma.Error422UnprocessableEntity("amount_minor must be non-negative and within ledger bounds")
 	}
 
 	out := &venmoLinkOutput{}
@@ -1145,8 +1145,8 @@ func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*v
 			return huma.Error422UnprocessableEntity("recipient has no Venmo handle configured")
 		}
 
-		amountCents := in.AmountCents
-		if amountCents == 0 {
+		amountMinor := in.AmountMinor
+		if amountMinor == 0 {
 			dd, err := loadGroupDomainData(ctx, q, group.ID)
 			if err != nil {
 				return err
@@ -1155,26 +1155,26 @@ func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*v
 				balances := ledger.ComputeLifetimeBalancesWithRefunds(members.IDs, dd.domainExps, dd.domainRefunds, dd.domainSts)
 				for _, tr := range ledger.SimplifyDebts(balances) {
 					if tr.FromUserID == caller.ID && tr.ToUserID == toUserID {
-						amountCents = tr.AmountCents
+						amountMinor = tr.AmountMinor
 						break
 					}
 				}
 			} else {
-				amountCents = computePairwiseOwed(caller.ID, toUserID, dd.domainExps, dd.domainRefunds, dd.domainSts)
+				amountMinor = computePairwiseOwed(caller.ID, toUserID, dd.domainExps, dd.domainRefunds, dd.domainSts)
 			}
-			if amountCents <= 0 {
+			if amountMinor <= 0 {
 				return huma.Error422UnprocessableEntity("no balance owed to this member")
 			}
 		}
 
-		links, err := ledger.BuildVenmoLinks(toUser.VenmoHandle, amountCents, in.Note)
+		links, err := ledger.BuildVenmoLinks(toUser.VenmoHandle, amountMinor, in.Note)
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
 		}
 
 		out.Body.Handle = links.Handle
 		out.Body.RecipientName = toUser.Name
-		out.Body.AmountCents = amountCents
+		out.Body.AmountMinor = amountMinor
 		out.Body.AmountFormatted = links.AmountFormatted
 		out.Body.Note = links.Note
 		out.Body.MobileDeepLink = links.MobileDeepLink

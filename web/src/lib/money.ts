@@ -2,7 +2,7 @@
  * Exact integer-cent money helpers (zero IEEE-754 float drift).
  */
 
-export function formatCents(cents: number): string {
+export function formatMinor(cents: number): string {
   const neg = cents < 0;
   const abs = Math.abs(Math.trunc(cents));
   const dollars = Math.floor(abs / 100);
@@ -10,14 +10,14 @@ export function formatCents(cents: number): string {
   return `${neg ? '-' : ''}$${dollars.toLocaleString('en-US')}.${String(rem).padStart(2, '0')}`;
 }
 
-export function formatSignedCents(cents: number): string {
+export function formatSignedMinor(cents: number): string {
   if (cents > 0) {
-    return `+${formatCents(cents)}`;
+    return `+${formatMinor(cents)}`;
   }
-  return formatCents(cents);
+  return formatMinor(cents);
 }
 
-export function centsToInputValue(cents: number): string {
+export function minorToInputValue(cents: number): string {
   const abs = Math.abs(Math.trunc(cents));
   const dollars = Math.floor(abs / 100);
   const rem = abs % 100;
@@ -29,7 +29,7 @@ export function centsToInputValue(cents: number): string {
  * strictly into integer cents without floating-point rounding drift.
  * Returns null if invalid or negative.
  */
-export function parseDollarsToCents(raw: string): number | null {
+export function parseDecimalToMinor(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) {
     return null;
@@ -60,13 +60,13 @@ export function parseDollarsToCents(raw: string): number | null {
  * Deterministic largest-remainder cent allocation matching the Go ledger engine.
  * Tie-breaks remainder cents to sorted user IDs ascending.
  */
-export function allocateByWeights(totalCents: number, weights: Record<string, number>): Record<string, number> {
+export function allocateByWeights(totalMinor: number, weights: Record<string, number>): Record<string, number> {
   const entries = Object.entries(weights)
     .filter(([, w]) => Number.isFinite(w) && w > 0)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const sum = entries.reduce((acc, [, w]) => acc + w, 0);
   const out: Record<string, number> = {};
-  if (entries.length === 0 || sum <= 0 || totalCents <= 0) {
+  if (entries.length === 0 || sum <= 0 || totalMinor <= 0) {
     for (const [id] of Object.entries(weights)) {
       out[id] = 0;
     }
@@ -76,13 +76,13 @@ export function allocateByWeights(totalCents: number, weights: Record<string, nu
   let allocated = 0;
   const remainders: Array<{ id: string; frac: number }> = [];
   for (const [id, w] of entries) {
-    const exact = (totalCents * w) / sum;
+    const exact = (totalMinor * w) / sum;
     const floored = Math.floor(exact);
     out[id] = floored;
     allocated += floored;
     remainders.push({ id, frac: exact - floored });
   }
-  let left = totalCents - allocated;
+  let left = totalMinor - allocated;
   remainders.sort((a, b) => {
     if (Math.abs(b.frac - a.frac) > 1e-12) {
       return b.frac - a.frac;
@@ -145,12 +145,12 @@ export function formatScaledDecimalBigInt(value: bigint, scaleDecimals = 6): str
  * leftover cents go to the largest exact remainders, tie-breaking by userID ascending.
  */
 export function allocateExactBigInt(
-  totalCents: bigint,
+  totalMinor: bigint,
   weights: Record<string, bigint>,
 ): Record<string, bigint> {
   const keys = Object.keys(weights).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const out: Record<string, bigint> = {};
-  if (keys.length === 0 || totalCents <= 0n) {
+  if (keys.length === 0 || totalMinor <= 0n) {
     for (const k of keys) {
       out[k] = 0n;
     }
@@ -176,7 +176,7 @@ export function allocateExactBigInt(
   for (const k of keys) {
     const w = weights[k] ?? 0n;
     const safeW = w > 0n ? w : 0n;
-    const num = totalCents * safeW;
+    const num = totalMinor * safeW;
     const floor = num / sumW;
     const rem = num % sumW;
     out[k] = floor;
@@ -191,7 +191,7 @@ export function allocateExactBigInt(
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
 
-  const leftover = totalCents - assigned;
+  const leftover = totalMinor - assigned;
   for (let i = 0n; i < leftover; i += 1n) {
     const entry = remainders[Number(i)];
     if (entry) {
@@ -202,15 +202,15 @@ export function allocateExactBigInt(
 }
 
 export interface ItemizedAllocationMember {
-  subtotalCents: number;
-  taxCents: number;
-  tipCents: number;
-  totalCents: number;
+  subtotalMinor: number;
+  taxMinor: number;
+  tipMinor: number;
+  totalMinor: number;
 }
 
 export interface ItemizedAllocationResult {
-  subtotalSumCents: number;
-  grandTotalCents: number;
+  subtotalSumMinor: number;
+  grandTotalMinor: number;
   byUser: Record<string, ItemizedAllocationMember>;
 }
 
@@ -222,15 +222,15 @@ export interface ItemizedAllocationResult {
  */
 export function computeItemizedAllocationBigInt(
   memberIds: string[],
-  items: Array<{ amountCents: number; assignedUserIds: string[] }>,
-  taxCents: number,
-  tipCents: number,
+  items: Array<{ amountMinor: number; assignedUserIds: string[] }>,
+  taxMinor: number,
+  tipMinor: number,
 ): ItemizedAllocationResult {
   const memberSet = new Set(memberIds);
-  if (!Number.isSafeInteger(taxCents) || taxCents < 0) {
+  if (!Number.isSafeInteger(taxMinor) || taxMinor < 0) {
     throw new Error('Tax cents must be a non-negative safe integer.');
   }
-  if (!Number.isSafeInteger(tipCents) || tipCents < 0) {
+  if (!Number.isSafeInteger(tipMinor) || tipMinor < 0) {
     throw new Error('Tip cents must be a non-negative safe integer.');
   }
 
@@ -242,14 +242,14 @@ export function computeItemizedAllocationBigInt(
   let subtotalSum = 0n;
 
   for (const item of items) {
-    if (!Number.isSafeInteger(item.amountCents) || item.amountCents < 0) {
+    if (!Number.isSafeInteger(item.amountMinor) || item.amountMinor < 0) {
       throw new Error('Item amount cents must be a non-negative safe integer.');
     }
     const uniqueAssignees = Array.from(new Set(item.assignedUserIds));
     if (uniqueAssignees.length === 0) {
       throw new Error('Every line item must be assigned to at least one member.');
     }
-    const lineBig = BigInt(item.amountCents);
+    const lineBig = BigInt(item.amountMinor);
     const itemWeights: Record<string, bigint> = {};
     for (const uid of uniqueAssignees) {
       if (!memberSet.has(uid)) {
@@ -265,8 +265,8 @@ export function computeItemizedAllocationBigInt(
     subtotalSum += lineBig;
   }
 
-  const taxBig = BigInt(taxCents);
-  const tipBig = BigInt(tipCents);
+  const taxBig = BigInt(taxMinor);
+  const tipBig = BigInt(tipMinor);
   const propWeights: Record<string, bigint> =
     subtotalSum === 0n
       ? Object.fromEntries(Array.from(allAssigned).map((uid) => [uid, 1n]))
@@ -281,16 +281,16 @@ export function computeItemizedAllocationBigInt(
     const tax = taxAlloc[id] ?? 0n;
     const tip = tipAlloc[id] ?? 0n;
     byUser[id] = {
-      subtotalCents: Number(sub),
-      taxCents: Number(tax),
-      tipCents: Number(tip),
-      totalCents: Number(sub + tax + tip),
+      subtotalMinor: Number(sub),
+      taxMinor: Number(tax),
+      tipMinor: Number(tip),
+      totalMinor: Number(sub + tax + tip),
     };
   }
 
   return {
-    subtotalSumCents: Number(subtotalSum),
-    grandTotalCents: Number(subtotalSum + taxBig + tipBig),
+    subtotalSumMinor: Number(subtotalSum),
+    grandTotalMinor: Number(subtotalSum + taxBig + tipBig),
     byUser,
   };
 }

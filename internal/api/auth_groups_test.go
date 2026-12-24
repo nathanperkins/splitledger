@@ -371,7 +371,7 @@ func TestAttachmentSecurityAndDelivery(t *testing.T) {
 		t.Fatalf("put attachment: %v", err)
 	}
 	if _, err := h.db.ExecContext(ctx, `
-		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
 		VALUES ('e_rcpt', ?, 'Receipt', '2026-12-01', 2500, ?, 'equal', ?, ?, ?, ?)
 	`, group.ID, h.alex.ID, uri, h.alex.ID, now, now); err != nil {
 		t.Fatalf("insert expense with receipt: %v", err)
@@ -606,7 +606,7 @@ func TestAttachmentPDFHeadersAndSoftDeletedReturns404(t *testing.T) {
 		t.Fatalf("put pdf: %v", err)
 	}
 	if _, err := h.db.ExecContext(ctx, `
-		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
 		VALUES ('e_pdf', ?, 'PDF Receipt', '2026-12-01', 1500, ?, 'equal', ?, ?, ?, ?)
 	`, group.ID, h.alex.ID, pdfURI, h.alex.ID, now, now); err != nil {
 		t.Fatalf("insert pdf expense: %v", err)
@@ -617,7 +617,7 @@ func TestAttachmentPDFHeadersAndSoftDeletedReturns404(t *testing.T) {
 		t.Fatalf("put deleted attachment: %v", err)
 	}
 	if _, err := h.db.ExecContext(ctx, `
-		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, receipt_uri, deleted_at, created_by, created_at, updated_at)
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, receipt_uri, deleted_at, created_by, created_at, updated_at)
 		VALUES ('e_del', ?, 'Deleted', '2026-12-01', 1500, ?, 'equal', ?, ?, ?, ?, ?)
 	`, group.ID, h.alex.ID, delURI, now, h.alex.ID, now, now); err != nil {
 		t.Fatalf("insert deleted expense: %v", err)

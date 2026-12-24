@@ -41,13 +41,13 @@ const (
 // ImportSplitConfig stores optional per-row split overrides inside a private import draft.
 type ImportSplitConfig struct {
 	Participants []string           `json:"participants,omitempty"`
-	ExactCents   map[string]int64   `json:"exact_cents,omitempty"`
+	ExactMinor   map[string]int64   `json:"exact_minor,omitempty"`
 	Percents     map[string]float64 `json:"percents,omitempty"`
 	Shares       map[string]float64 `json:"shares,omitempty"`
 }
 
 func (c ImportSplitConfig) isEmpty() bool {
-	return len(c.Participants) == 0 && len(c.ExactCents) == 0 && len(c.Percents) == 0 && len(c.Shares) == 0
+	return len(c.Participants) == 0 && len(c.ExactMinor) == 0 && len(c.Percents) == 0 && len(c.Shares) == 0
 }
 
 func pruneImportSplitConfig(mode string, cfg ImportSplitConfig) ImportSplitConfig {
@@ -55,7 +55,7 @@ func pruneImportSplitConfig(mode string, cfg ImportSplitConfig) ImportSplitConfi
 	case "equal":
 		return ImportSplitConfig{Participants: cfg.Participants}
 	case "exact":
-		return ImportSplitConfig{ExactCents: cfg.ExactCents}
+		return ImportSplitConfig{ExactMinor: cfg.ExactMinor}
 	case "percent":
 		return ImportSplitConfig{Percents: cfg.Percents}
 	case "shares":
@@ -73,7 +73,7 @@ type ImportDraftRowDTO struct {
 	RowDate                  string            `json:"row_date"`
 	Payee                    string            `json:"payee"`
 	Description              string            `json:"description"`
-	AmountCents              int64             `json:"amount_cents"`
+	AmountMinor              int64             `json:"amount_minor"`
 	IsRefund                 bool              `json:"is_refund"`
 	Category                 string            `json:"category"`
 	Tags                     []string          `json:"tags"`
@@ -171,7 +171,7 @@ type patchImportDraftRowInput struct {
 		RowDate                  *string            `json:"row_date,omitempty" maxLength:"10" doc:"ISO transaction date (YYYY-MM-DD)"`
 		Payee                    *string            `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
 		Description              *string            `json:"description,omitempty" maxLength:"200" doc:"Optional expense description (payee or description is required)"`
-		AmountCents              *int64             `json:"amount_cents,omitempty" minimum:"1" doc:"Positive amount in cents"`
+		AmountMinor              *int64             `json:"amount_minor,omitempty" minimum:"1" doc:"Positive amount in cents"`
 		IsRefund                 *bool              `json:"is_refund,omitempty" doc:"Whether row represents a merchant refund/credit"`
 		Category                 *string            `json:"category,omitempty" maxLength:"40" doc:"Exclusive category for this row"`
 		Tags                     []string           `json:"tags,omitempty" maxItems:"20" doc:"Normalized category tags"`
@@ -518,7 +518,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 
 		rowModels := make([]sqlc.ImportDraftRow, 0, len(parsed.Rows))
 		for i, row := range parsed.Rows {
-			fp := ledger.ExpenseFingerprint(row.Date, row.AmountCents, row.Description)
+			fp := ledger.ExpenseFingerprint(row.Date, row.AmountMinor, row.Description)
 
 			histTags, _ := ledger.SuggestTags(row.Description, merchantHistory)
 			mergedTags := make([]string, 0, len(histTags)+len(row.SuggestedTags))
@@ -556,7 +556,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				if match := ledger.SuggestRefundParent(ledger.RefundCandidate{
 					Description: row.Description,
 					RefundDate:  row.Date,
-					AmountCents: row.AmountCents,
+					AmountMinor: row.AmountMinor,
 				}, existing); match != nil {
 					suggestedParent = sql.NullString{String: match.ExpenseID, Valid: true}
 					selectedInt = 1
@@ -568,7 +568,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				matches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
 					Description: row.Description,
 					ExpenseDate: row.Date,
-					AmountCents: row.AmountCents,
+					AmountMinor: row.AmountMinor,
 					Fingerprint: fp,
 				}, existing)
 				if len(matches) > 0 {
@@ -584,7 +584,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				RowIndex:                 int64(i),
 				RowDate:                  row.Date,
 				Description:              row.Description,
-				AmountCents:              row.AmountCents,
+				AmountMinor:              row.AmountMinor,
 				IsRefund:                 isRefundInt,
 				Category:                 rowCategory,
 				TagsJson:                 marshalJSONString(normTags, "[]"),
@@ -789,12 +789,12 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			return huma.Error422UnprocessableEntity(mdErr.Error())
 		}
 
-		amountCents := row.AmountCents
-		if in.Body.AmountCents != nil {
-			if *in.Body.AmountCents <= 0 || *in.Body.AmountCents > ledger.MaxLedgerAmountCents {
-				return huma.Error422UnprocessableEntity("amount_cents must be positive and within ledger bounds")
+		amountMinor := row.AmountMinor
+		if in.Body.AmountMinor != nil {
+			if *in.Body.AmountMinor <= 0 || *in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
+				return huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
 			}
-			amountCents = *in.Body.AmountCents
+			amountMinor = *in.Body.AmountMinor
 		}
 
 		wasRefund := row.IsRefund == 1
@@ -859,12 +859,12 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			splitCfg = pruneImportSplitConfig(splitMode, splitCfg)
 		}
 
-		if splitMode != "default" && (in.Body.SplitMode != nil || in.Body.SplitConfig != nil || in.Body.AmountCents != nil) {
+		if splitMode != "default" && (in.Body.SplitMode != nil || in.Body.SplitConfig != nil || in.Body.AmountMinor != nil) {
 			if _, vErr := ledger.ComputeSplits(ledger.SplitInput{
 				Mode:           ledger.SplitMode(splitMode),
-				AmountCents:    amountCents,
+				AmountMinor:    amountMinor,
 				Participants:   splitCfg.Participants,
-				ExactCents:     splitCfg.ExactCents,
+				ExactMinor:     splitCfg.ExactMinor,
 				Percents:       splitCfg.Percents,
 				Shares:         splitCfg.Shares,
 				AllowedMembers: members.Set,
@@ -916,9 +916,9 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 		fp := row.Fingerprint
 		dupExpID := row.DuplicateOfExpenseID
 		dupReason := row.DuplicateReason
-		matchInputsChanged := in.Body.RowDate != nil || in.Body.Payee != nil || in.Body.Description != nil || in.Body.AmountCents != nil || in.Body.IsRefund != nil
+		matchInputsChanged := in.Body.RowDate != nil || in.Body.Payee != nil || in.Body.Description != nil || in.Body.AmountMinor != nil || in.Body.IsRefund != nil
 		if matchInputsChanged {
-			fp = ledger.ExpenseFingerprint(rowDate, amountCents, expenseMatchKey(payee, desc))
+			fp = ledger.ExpenseFingerprint(rowDate, amountMinor, expenseMatchKey(payee, desc))
 			existing := buildDuplicateExistingList(activeExps, members.Names)
 			if isRefund {
 				dupExpID = sql.NullString{}
@@ -928,7 +928,7 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 						Payee:       payee,
 						Description: desc,
 						RefundDate:  rowDate,
-						AmountCents: amountCents,
+						AmountMinor: amountMinor,
 					}, existing); match != nil {
 						suggestedParent = sql.NullString{String: match.ExpenseID, Valid: true}
 					}
@@ -939,7 +939,7 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 					Payee:       payee,
 					Description: desc,
 					ExpenseDate: rowDate,
-					AmountCents: amountCents,
+					AmountMinor: amountMinor,
 					Fingerprint: fp,
 				}, existing)
 				if len(matches) > 0 {
@@ -1025,7 +1025,7 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			RowDate:                  rowDate,
 			Payee:                    payee,
 			Description:              desc,
-			AmountCents:              amountCents,
+			AmountMinor:              amountMinor,
 			IsRefund:                 isRefundInt,
 			Category:                 category,
 			TagsJson:                 marshalJSONString(tags, "[]"),
@@ -1351,8 +1351,8 @@ func (s *server) commitImportExpenseRowTx(
 	cfg := parseImportSplitConfig(row.SplitConfigJson)
 	mode, splitRes, _, err := computeSplitsForCreate(
 		group, members,
-		row.AmountCents, splitModeArg,
-		cfg.Participants, cfg.ExactCents, cfg.Percents, cfg.Shares,
+		row.AmountMinor, splitModeArg,
+		cfg.Participants, cfg.ExactMinor, cfg.Percents, cfg.Shares,
 		nil, 0, 0,
 	)
 	if err != nil {
@@ -1380,7 +1380,7 @@ func (s *server) commitImportExpenseRowTx(
 	// Preserve row.Fingerprint when non-empty; store NULL when normalized merchant is empty.
 	fp := strings.TrimSpace(row.Fingerprint)
 	if fp == "" {
-		fp = ledger.ExpenseFingerprint(row.RowDate, splitRes.TotalCents, matchKey)
+		fp = ledger.ExpenseFingerprint(row.RowDate, splitRes.TotalMinor, matchKey)
 	}
 	var fpNull sql.NullString
 	if fp != "" {
@@ -1398,12 +1398,12 @@ func (s *server) commitImportExpenseRowTx(
 		TagsJson:          marshalJSONString(normTags, "[]"),
 		MetadataJson:      marshalJSONString(rowMeta, "{}"),
 		ExpenseDate:       row.RowDate,
-		AmountCents:       splitRes.TotalCents,
+		AmountMinor:       splitRes.TotalMinor,
 		Currency:          ledger.DefaultCurrency,
 		PaidByUserID:      row.PaidByUserID,
 		SplitMode:         mode,
-		TaxCents:          0,
-		TipCents:          0,
+		TaxMinor:          0,
+		TipMinor:          0,
 		ReceiptUri:        sql.NullString{},
 		ImportFingerprint: fpNull,
 		DeletedAt:         sql.NullString{},
@@ -1419,7 +1419,7 @@ func (s *server) commitImportExpenseRowTx(
 			ID:         db.NewID(),
 			ExpenseID:  expID,
 			UserID:     sh.UserID,
-			OwedCents:  sh.OwedCents,
+			OwedMinor:  sh.OwedMinor,
 			ShareValue: sh.ShareValue,
 		}); err != nil {
 			return ExpenseDetailDTO{}, false, err
@@ -1430,7 +1430,7 @@ func (s *server) commitImportExpenseRowTx(
 		Payee:        row.Payee,
 		Description:  row.Description,
 		ExpenseDate:  row.RowDate,
-		AmountCents:  splitRes.TotalCents,
+		AmountMinor:  splitRes.TotalMinor,
 		PaidByUserID: row.PaidByUserID,
 		SplitMode:    mode,
 		Splits:       splitRes.OwedByUser,
@@ -1438,7 +1438,7 @@ func (s *server) commitImportExpenseRowTx(
 		Tags:         normTags,
 		Metadata:     rowMeta,
 	}
-	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatCents(splitRes.TotalCents))
+	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatMinor(splitRes.TotalMinor))
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 		ID:          db.NewID(),
 		GroupID:     group.ID,
@@ -1497,12 +1497,12 @@ func (s *server) replaceImportExpenseRowTx(
 	}
 
 	expDate := row.RowDate
-	amountCents := row.AmountCents
+	amountMinor := row.AmountMinor
 	paidBy := row.PaidByUserID
 
 	fields := expenseEditFieldsBody{
 		ExpenseDate:  &expDate,
-		AmountCents:  &amountCents,
+		AmountMinor:  &amountMinor,
 		PaidByUserID: &paidBy,
 		// Preserve receipt_uri and icon unconditionally on import replace; existing metadata
 		// is preserved unless the draft row adds or updates specific metadata keys below.
@@ -1562,13 +1562,13 @@ func (s *server) replaceImportExpenseRowTx(
 		case "equal":
 			fields.Participants = cfg.Participants
 		case "exact":
-			fields.ExactCents = cfg.ExactCents
+			fields.ExactMinor = cfg.ExactMinor
 		case "percent":
 			fields.Percents = cfg.Percents
 		case "shares":
 			fields.Shares = cfg.Shares
 		}
-	} else if existing.SplitMode == string(ledger.SplitItemized) && existing.AmountCents != row.AmountCents {
+	} else if existing.SplitMode == string(ledger.SplitItemized) && existing.AmountMinor != row.AmountMinor {
 		// Itemized items can only be kept when the total is unchanged; otherwise apply group default
 		// (active item refunds remain strictly protected by applyExpenseUpdateTx with 409 Conflict).
 		defMode := group.DefaultSplitMode
@@ -1653,13 +1653,13 @@ func (s *server) commitImportRefundRowTx(
 	if err != nil {
 		return RefundDTO{}, err
 	}
-	remaining := computeRemainingRefundableCents(parent.AmountCents, existingRefunds, "")
-	if row.AmountCents > remaining {
+	remaining := computeRemainingRefundableMinor(parent.AmountMinor, existingRefunds, "")
+	if row.AmountMinor > remaining {
 		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf(
 			"refund row %q (%s) exceeds remaining refundable balance (%s) on %q",
 			rowTitle,
-			ledger.FormatCents(row.AmountCents),
-			ledger.FormatCents(remaining),
+			ledger.FormatMinor(row.AmountMinor),
+			ledger.FormatMinor(remaining),
 			parentTitle,
 		))
 	}
@@ -1670,15 +1670,15 @@ func (s *server) commitImportRefundRowTx(
 	}
 	parentOwed := make(map[string]int64, len(splitRows))
 	for _, sp := range splitRows {
-		parentOwed[sp.UserID] = sp.OwedCents
+		parentOwed[sp.UserID] = sp.OwedMinor
 	}
 
 	splitRes, err := ledger.ComputeRefundSplits(ledger.RefundSplitInput{
 		Mode:               ledger.RefundProportional,
-		ParentAmountCents:  parent.AmountCents,
+		ParentAmountMinor:  parent.AmountMinor,
 		ParentOwedByUser:   parentOwed,
-		AmountCents:        row.AmountCents,
-		MaxRefundableCents: &remaining,
+		AmountMinor:        row.AmountMinor,
+		MaxRefundableMinor: &remaining,
 		AllowedMembers:     members.Set,
 	})
 	if err != nil {
@@ -1691,7 +1691,7 @@ func (s *server) commitImportRefundRowTx(
 		ExpenseID:         parent.ID,
 		Description:       rowTitle,
 		RefundDate:        row.RowDate,
-		AmountCents:       splitRes.AmountCents,
+		AmountMinor:       splitRes.AmountMinor,
 		Currency:          ledger.DefaultCurrency,
 		ReceivedByUserID:  row.PaidByUserID,
 		Mode:              string(ledger.RefundProportional),
@@ -1708,7 +1708,7 @@ func (s *server) commitImportRefundRowTx(
 		return RefundDTO{}, err
 	}
 
-	summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatCents(created.AmountCents), parentTitle)
+	summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatMinor(created.AmountMinor), parentTitle)
 	auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 		ID:          db.NewID(),
@@ -1791,7 +1791,7 @@ func buildDuplicateExistingList(activeExps []sqlc.Expense, memberNames map[strin
 			Payee:             ex.Payee,
 			Description:       ex.Description,
 			ExpenseDate:       ex.ExpenseDate,
-			AmountCents:       ex.AmountCents,
+			AmountMinor:       ex.AmountMinor,
 			PaidByUserID:      ex.PaidByUserID,
 			PaidByName:        memberNames[ex.PaidByUserID],
 			ImportFingerprint: ex.ImportFingerprint.String,
@@ -1881,7 +1881,7 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 			RowDate:                  rm.RowDate,
 			Payee:                    rm.Payee,
 			Description:              rm.Description,
-			AmountCents:              rm.AmountCents,
+			AmountMinor:              rm.AmountMinor,
 			IsRefund:                 rm.IsRefund == 1,
 			Category:                 rowCat,
 			Tags:                     tags,
@@ -1936,6 +1936,15 @@ func parseImportSplitConfig(raw string) ImportSplitConfig {
 		return cfg
 	}
 	_ = json.Unmarshal([]byte(raw), &cfg)
+	if len(cfg.ExactMinor) == 0 {
+		// Legacy read fallback for split_config_json blobs written before migration 014.
+		var legacy struct {
+			ExactCents map[string]int64 `json:"exact_cents"`
+		}
+		if err := json.Unmarshal([]byte(raw), &legacy); err == nil && len(legacy.ExactCents) > 0 {
+			cfg.ExactMinor = legacy.ExactCents
+		}
+	}
 	return cfg
 }
 

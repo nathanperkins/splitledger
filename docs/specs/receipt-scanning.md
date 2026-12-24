@@ -7,8 +7,8 @@
 3. SplitLedger validates and uploads the image through `StorageAdapter`, assigning a scheme-based **`receipt_uri`** (`local://<uuid>.<ext>` locally, `gs://...` or `s3://...` in cloud).
    - When `allow_gemini` is `false` or omitted, no extraction runs — the endpoint returns `parser_mode: "attach_only"` with empty draft fields and `items: []`.
    - When `allow_gemini` is `true`, extraction runs via **`gemini-flash-latest`** (overridable with `GEMINI_MODEL`) using a typed JSON `ResponseSchema`, or falls back to deterministic local mock mode when `GEMINI_API_KEY` is unset.
-4. After upload, the form defaults to the **group's default split mode** (`equal`, `percent`, or `shares`) while still populating and saving all extracted **`items[]`**, **`tax_cents`**, and **`tip_cents`** for visibility and single-item refunds. Users can switch to **`itemized`** split at any time for per-item assignment and proportional tax & tip allocation.
-5. Saving stores the expense with `receipt_uri` and optional `items[]`, `tax_cents`, and `tip_cents` across **any** split mode. Opening or editing the expense later preserves the original photo and line-item structure.
+4. After upload, the form defaults to the **group's default split mode** (`equal`, `percent`, or `shares`) while still populating and saving all extracted **`items[]`**, **`tax_minor`**, and **`tip_minor`** for visibility and single-item refunds. Users can switch to **`itemized`** split at any time for per-item assignment and proportional tax & tip allocation.
+5. Saving stores the expense with `receipt_uri` and optional `items[]`, `tax_minor`, and `tip_minor` across **any** split mode. Opening or editing the expense later preserves the original photo and line-item structure.
 
 ---
 
@@ -22,20 +22,20 @@
   - `icon` (single emoji matching merchant type)
   - `suggested_category` (string — auto-suggested using description-first category inference)
   - `suggested_tags[]` (1–3 lowercase freeform tags, merged with group merchant history & keyword rules)
-  - `items[]`: `{ name, amount_cents, quantity }`
-  - `tax_cents`, `tip_cents`, `total_cents`
+  - `items[]`: `{ name, amount_minor, quantity }`
+  - `tax_minor`, `tip_minor`, `total_minor`
   - `parser_mode`: `"attach_only"`, `"gemini"`, or `"mock"`
   - `warnings[]`: explicit notices including:
     - Mock mode indicator when `GEMINI_API_KEY` is unset and `allow_gemini=true`
-    - Mismatch alert whenever `sum(items) + tax_cents + tip_cents != printed total_cents`
+    - Mismatch alert whenever `sum(items) + tax_minor + tip_minor != printed total_minor`
 
 ---
 
 ## 3. Stored Line Items & Allocation Math
 
-- Optional `items[]` (with `assigned_user_ids` defaulting to `[]`), `tax_cents`, and `tip_cents` are allowed on **any** split mode (`equal`, `exact`, `percent`, `shares`, `itemized`).
-- On non-itemized splits, `sum(items) + tax_cents + tip_cents` may differ from `amount_cents` (e.g., discounts, coupons, or fees) without blocking save, and switching an expense's `split_mode` away from `itemized` preserves stored `items[]` unless explicitly cleared (`items: []`).
+- Optional `items[]` (with `assigned_user_ids` defaulting to `[]`), `tax_minor`, and `tip_minor` are allowed on **any** split mode (`equal`, `exact`, `percent`, `shares`, `itemized`).
+- On non-itemized splits, `sum(items) + tax_minor + tip_minor` may differ from `amount_minor` (e.g., discounts, coupons, or fees) without blocking save, and switching an expense's `split_mode` away from `itemized` preserves stored `items[]` unless explicitly cleared (`items: []`).
 - On `itemized` splits:
   - Shared items divide equally among assigned users (deterministic cent remainder).
-  - Tax and tip allocate strictly proportionally to each person's pre-tax subtotal using largest-remainder rounding so `sum(owed_cents) == grand_total_cents`.
+  - Tax and tip allocate strictly proportionally to each person's pre-tax subtotal using largest-remainder rounding so `sum(owed_minor) == grand_total_minor`.
 - Line items remain editable after saving (including post-settlement edits, which trigger the standard adjustment card above affected users' settlement lines).

@@ -1,8 +1,8 @@
 -- name: CreateExpense :one
 INSERT INTO expenses (
     id, group_id, payee, description, icon, category, tags_json, metadata_json,
-    expense_date, amount_cents, currency, paid_by_user_id, split_mode,
-    tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at,
+    expense_date, amount_minor, currency, paid_by_user_id, split_mode,
+    tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at,
     created_by, created_at, updated_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -23,12 +23,12 @@ SET payee = ?,
     tags_json = ?,
     metadata_json = ?,
     expense_date = ?,
-    amount_cents = ?,
+    amount_minor = ?,
     currency = ?,
     paid_by_user_id = ?,
     split_mode = ?,
-    tax_cents = ?,
-    tip_cents = ?,
+    tax_minor = ?,
+    tip_minor = ?,
     receipt_uri = ?,
     import_fingerprint = ?,
     updated_at = ?
@@ -60,7 +60,7 @@ WHERE group_id = ? AND deleted_at IS NULL
 ORDER BY expense_date DESC, created_at DESC, rowid DESC;
 
 -- name: ListDuplicateCandidateExpenses :many
-SELECT id, payee, description, expense_date, amount_cents, paid_by_user_id, import_fingerprint
+SELECT id, payee, description, expense_date, amount_minor, paid_by_user_id, import_fingerprint
 FROM expenses
 WHERE group_id = ?
   AND deleted_at IS NULL
@@ -71,7 +71,7 @@ WHERE group_id = ?
 ORDER BY expense_date DESC, created_at DESC, rowid DESC;
 
 -- name: InsertExpenseSplit :exec
-INSERT INTO expense_splits (id, expense_id, user_id, owed_cents, share_value)
+INSERT INTO expense_splits (id, expense_id, user_id, owed_minor, share_value)
 VALUES (?, ?, ?, ?, ?);
 
 -- name: DeleteExpenseSplits :exec
@@ -90,7 +90,7 @@ WHERE e.group_id = ?
 ORDER BY es.expense_id ASC, es.user_id ASC;
 
 -- name: InsertExpenseItem :exec
-INSERT INTO expense_items (id, expense_id, name, amount_cents, quantity, assigned_user_ids_json)
+INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)
 VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: DeleteExpenseItems :exec

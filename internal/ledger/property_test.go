@@ -67,7 +67,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					ID:           id,
 					Description:  "Exp " + id,
 					ExpenseDate:  randomDate(),
-					AmountCents:  amount,
+					AmountMinor:  amount,
 					Currency:     DefaultCurrency,
 					PaidByUserID: payer,
 					OwedByUser:   randomOwed(amount),
@@ -89,15 +89,15 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					ID:           id,
 					Description:  "Updated " + id,
 					ExpenseDate:  randomDate(),
-					AmountCents:  amount,
+					AmountMinor:  amount,
 					Currency:     DefaultCurrency,
 					PaidByUserID: payer,
 					OwedByUser:   randomOwed(amount),
 				}
 				if rng.IntN(4) == 0 {
 					u := members[rng.IntN(len(members))]
-					if snap, ok := st.latestSnapshot[u][id]; ok && snap.TotalCents > 0 {
-						updated.AmountCents = snap.TotalCents
+					if snap, ok := st.latestSnapshot[u][id]; ok && snap.TotalMinor > 0 {
+						updated.AmountMinor = snap.TotalMinor
 						updated.PaidByUserID = snap.PaidByUserID
 						updated.OwedByUser = cloneInt64Map(snap.OwedByUser)
 					}
@@ -138,7 +138,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 						continue
 					}
 					updatedNet := ExpenseUserNet(updated, u)
-					delta := updatedNet - snap.UserNetCents
+					delta := updatedNet - snap.UserNetMinor
 					cp := st.checkpointByID[snap.UserCheckpointID]
 					switch {
 					case delta != 0:
@@ -147,25 +147,25 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 						}
 						if p.BaselineCheckpointID != snap.UserCheckpointID ||
 							p.BaselineSettledDate != cp.SettledDate ||
-							p.AlreadySettledTotalCents != snap.TotalCents ||
-							p.AlreadySettledUserNetCents != snap.UserNetCents ||
-							p.UpdatedTotalCents != updated.AmountCents ||
-							p.UpdatedUserNetCents != updatedNet ||
-							p.WillSettleNextDeltaCents != delta {
+							p.AlreadySettledTotalMinor != snap.TotalMinor ||
+							p.AlreadySettledUserNetMinor != snap.UserNetMinor ||
+							p.UpdatedTotalMinor != updated.AmountMinor ||
+							p.UpdatedUserNetMinor != updatedNet ||
+							p.WillSettleNextDeltaMinor != delta {
 							t.Fatalf("seed %d step %d: preview mismatch for (%s, %s): %+v", seed, step, id, u, p)
 						}
 						if !hasAfterAdj ||
 							adj.BaselineCheckpointID != p.BaselineCheckpointID ||
-							adj.BaselineTotalCents != p.AlreadySettledTotalCents ||
-							adj.BaselineUserNetCents != p.AlreadySettledUserNetCents ||
-							adj.UpdatedTotalCents != p.UpdatedTotalCents ||
-							adj.UpdatedUserNetCents != p.UpdatedUserNetCents ||
-							adj.DeltaCents != p.WillSettleNextDeltaCents ||
+							adj.BaselineTotalMinor != p.AlreadySettledTotalMinor ||
+							adj.BaselineUserNetMinor != p.AlreadySettledUserNetMinor ||
+							adj.UpdatedTotalMinor != p.UpdatedTotalMinor ||
+							adj.UpdatedUserNetMinor != p.UpdatedUserNetMinor ||
+							adj.DeltaMinor != p.WillSettleNextDeltaMinor ||
 							adj.SettledCheckpointID != "" {
 							t.Fatalf("seed %d step %d: post-update adjustment does not match preview for (%s, %s): preview=%+v adj=%+v", seed, step, id, u, p, adj)
 						}
 					case beforeHadAdj[u]:
-						if !hasPreview || !p.RemovesExistingAdjustment || p.CreatesOrUpdatesAdjustment || p.WillSettleNextDeltaCents != 0 {
+						if !hasPreview || !p.RemovesExistingAdjustment || p.CreatesOrUpdatesAdjustment || p.WillSettleNextDeltaMinor != 0 {
 							t.Fatalf("seed %d step %d: expected removal preview for (%s, %s), got %+v (exists=%v)", seed, step, id, u, p, hasPreview)
 						}
 						if hasAfterAdj {
@@ -222,17 +222,17 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					mode = RefundFull
 					res, err = ComputeRefundSplits(RefundSplitInput{
 						Mode:              mode,
-						ParentAmountCents: parent.AmountCents,
+						ParentAmountMinor: parent.AmountMinor,
 						ParentOwedByUser:  parent.OwedByUser,
 						AllowedMembers:    st.memberSet,
 					})
 				case 1:
 					mode = RefundProportional
-					amt := int64(1 + rng.IntN(int(parent.AmountCents)))
+					amt := int64(1 + rng.IntN(int(parent.AmountMinor)))
 					res, err = ComputeRefundSplits(RefundSplitInput{
 						Mode:             mode,
 						ParentOwedByUser: parent.OwedByUser,
-						AmountCents:      amt,
+						AmountMinor:      amt,
 						AllowedMembers:   st.memberSet,
 					})
 				default:
@@ -240,7 +240,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					amt := int64(1 + rng.IntN(10000))
 					res, err = ComputeRefundSplits(RefundSplitInput{
 						Mode:           mode,
-						AmountCents:    amt,
+						AmountMinor:    amt,
 						CustomCredits:  randomOwed(amt),
 						AllowedMembers: st.memberSet,
 					})
@@ -253,7 +253,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					ExpenseID:        parentID,
 					Description:      "Refund " + rid,
 					RefundDate:       randomDate(),
-					AmountCents:      res.AmountCents,
+					AmountMinor:      res.AmountMinor,
 					Currency:         DefaultCurrency,
 					ReceivedByUserID: recipient,
 					Mode:             mode,
@@ -309,7 +309,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 				transfers := SimplifyDebts(bals)
 				if len(transfers) > 0 && rng.IntN(3) < 2 {
 					tr := transfers[rng.IntN(len(transfers))]
-					fromID, toID, amt = tr.FromUserID, tr.ToUserID, tr.AmountCents
+					fromID, toID, amt = tr.FromUserID, tr.ToUserID, tr.AmountMinor
 					switch rng.IntN(4) {
 					case 0:
 						if amt > 1 {
@@ -330,7 +330,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					ID:          fmt.Sprintf("st-%d", stSeq),
 					FromUserID:  fromID,
 					ToUserID:    toID,
-					AmountCents: amt,
+					AmountMinor: amt,
 					Method:      "venmo",
 					SettledDate: randomDate(),
 				})
@@ -348,7 +348,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 						}
 					}
 					// Newly checkpointed user must immediately have a 0¢ open cycle with no confirmed items;
-					// every non-deleted pending refund involving cp.UserID must remain open with UserNetCents == 0.
+					// every non-deleted pending refund involving cp.UserID must remain open with UserNetMinor == 0.
 					view, err := st.OpenCycleView(cp.UserID)
 					if err != nil {
 						t.Fatalf("seed %d step %d: OpenCycleView(%s) after cp: %v", seed, step, cp.UserID, err)
@@ -357,12 +357,12 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 						len(view.OpenExpenses) != 0 ||
 						len(view.OpenAdjustments) != 0 ||
 						len(view.OpenSettlements) != 0 ||
-						view.OpenCycleNetCents != 0 {
+						view.OpenCycleNetMinor != 0 {
 						t.Fatalf("seed %d step %d: expected empty 0¢ open cycle for %s right after checkpoint %s, got %+v", seed, step, cp.UserID, cp.ID, view)
 					}
 					openRefundSet := make(map[string]bool, len(view.OpenRefunds))
 					for _, or := range view.OpenRefunds {
-						if or.Refund.Status != RefundPending || or.UserNetCents != 0 {
+						if or.Refund.Status != RefundPending || or.UserNetMinor != 0 {
 							t.Fatalf("seed %d step %d: non-pending or non-zero refund remained open after cp %s: %+v", seed, step, cp.ID, or)
 						}
 						openRefundSet[or.Refund.ID] = true
@@ -394,7 +394,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 				t.Fatalf("seed %d step %d: sum(LifetimeBalances) = %d != 0 (%v)", seed, step, sumBal, bals)
 			}
 
-			// 2. Every non-deleted expense has sum(OwedByUser) == AmountCents
+			// 2. Every non-deleted expense has sum(OwedByUser) == AmountMinor
 			for _, id := range expIDs {
 				exp := st.expenses[id]
 				if exp.Deleted {
@@ -407,12 +407,12 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					}
 					sumOwed += o
 				}
-				if sumOwed != exp.AmountCents {
-					t.Fatalf("seed %d step %d: expense %s sum(Owed)=%d != AmountCents=%d", seed, step, id, sumOwed, exp.AmountCents)
+				if sumOwed != exp.AmountMinor {
+					t.Fatalf("seed %d step %d: expense %s sum(Owed)=%d != AmountMinor=%d", seed, step, id, sumOwed, exp.AmountMinor)
 				}
 			}
 
-			// 2b. Every non-deleted refund has sum(CreditedByUser) == AmountCents
+			// 2b. Every non-deleted refund has sum(CreditedByUser) == AmountMinor
 			for _, rid := range refIDs {
 				r := st.refunds[rid]
 				if r.Deleted {
@@ -425,8 +425,8 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					}
 					sumCredit += c
 				}
-				if sumCredit != r.AmountCents {
-					t.Fatalf("seed %d step %d: refund %s sum(Credited)=%d != AmountCents=%d", seed, step, rid, sumCredit, r.AmountCents)
+				if sumCredit != r.AmountMinor {
+					t.Fatalf("seed %d step %d: refund %s sum(Credited)=%d != AmountMinor=%d", seed, step, rid, sumCredit, r.AmountMinor)
 				}
 			}
 
@@ -436,8 +436,8 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 				if err != nil {
 					t.Fatalf("seed %d step %d: OpenCycleView(%s): %v", seed, step, u, err)
 				}
-				if view.OpenCycleNetCents != bals[u] {
-					t.Fatalf("seed %d step %d: OpenCycleNet(%s)=%d != Lifetime(%s)=%d", seed, step, u, view.OpenCycleNetCents, u, bals[u])
+				if view.OpenCycleNetMinor != bals[u] {
+					t.Fatalf("seed %d step %d: OpenCycleNet(%s)=%d != Lifetime(%s)=%d", seed, step, u, view.OpenCycleNetMinor, u, bals[u])
 				}
 
 				for _, oe := range view.OpenExpenses {
@@ -491,8 +491,8 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 						t.Fatalf("seed %d step %d: uninvolved refund %s in OpenRefunds for %s", seed, step, r.ID, u)
 					}
 					wantNet := RefundUserNet(r, u)
-					if or.UserNetCents != wantNet {
-						t.Fatalf("seed %d step %d: open refund %s UserNetCents=%d != want %d", seed, step, r.ID, or.UserNetCents, wantNet)
+					if or.UserNetMinor != wantNet {
+						t.Fatalf("seed %d step %d: open refund %s UserNetMinor=%d != want %d", seed, step, r.ID, or.UserNetMinor, wantNet)
 					}
 					wantBackdated := view.LatestCheckpoint != nil &&
 						r.RefundDate != "" &&
@@ -524,7 +524,7 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					if adj.SettledCheckpointID != "" {
 						t.Fatalf("seed %d step %d: open adjustment has SettledCheckpointID set: %+v", seed, step, adj)
 					}
-					if adj.DeltaCents == 0 {
+					if adj.DeltaMinor == 0 {
 						t.Fatalf("seed %d step %d: zero-delta open adjustment %+v", seed, step, adj)
 					}
 					snap, ok := st.latestSnapshot[u][adj.ExpenseID]
@@ -533,17 +533,17 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 					}
 					exp := st.expenses[adj.ExpenseID]
 					updatedNet := ExpenseUserNet(exp, u)
-					wantTotal := exp.AmountCents
+					wantTotal := exp.AmountMinor
 					if exp.Deleted {
 						wantTotal = 0
 					}
-					wantDelta := updatedNet - snap.UserNetCents
+					wantDelta := updatedNet - snap.UserNetMinor
 					if adj.BaselineCheckpointID != snap.UserCheckpointID ||
-						adj.BaselineTotalCents != snap.TotalCents ||
-						adj.BaselineUserNetCents != snap.UserNetCents ||
-						adj.UpdatedTotalCents != wantTotal ||
-						adj.UpdatedUserNetCents != updatedNet ||
-						adj.DeltaCents != wantDelta {
+						adj.BaselineTotalMinor != snap.TotalMinor ||
+						adj.BaselineUserNetMinor != snap.UserNetMinor ||
+						adj.UpdatedTotalMinor != wantTotal ||
+						adj.UpdatedUserNetMinor != updatedNet ||
+						adj.DeltaMinor != wantDelta {
 						t.Fatalf("seed %d step %d: open adjustment fields mismatch for (%s, %s): adj=%+v snap=%+v exp=%+v", seed, step, adj.ExpenseID, u, adj, snap, exp)
 					}
 				}
@@ -570,11 +570,11 @@ func TestLedgerInvariantsProperty(t *testing.T) {
 			}
 			simBal := cloneInt64Map(bals)
 			for _, tr := range suggestions {
-				if tr.AmountCents <= 0 {
+				if tr.AmountMinor <= 0 {
 					t.Fatalf("seed %d step %d: non-positive transfer %+v", seed, step, tr)
 				}
-				simBal[tr.FromUserID] += tr.AmountCents
-				simBal[tr.ToUserID] -= tr.AmountCents
+				simBal[tr.FromUserID] += tr.AmountMinor
+				simBal[tr.ToUserID] -= tr.AmountMinor
 			}
 			for _, m := range members {
 				if simBal[m] != 0 {

@@ -65,7 +65,7 @@ func (sc *scenarioContext) createSimpleEqualExpense(actorName, desc, amtStr, dat
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (sc *scenarioContext) createSimpleEqualExpense(actorName, desc, amtStr, dat
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    date,
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"split_mode":      "equal",
 		"participants":    participants,
@@ -135,15 +135,15 @@ func (sc *scenarioContext) givenAddExpense6040(actorName, desc, amtStr, n1, a1, 
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
-	c1, err := parseDollarCents(a1)
+	c1, err := parseDollarMinor(a1)
 	if err != nil {
 		return err
 	}
-	c2, err := parseDollarCents(a2)
+	c2, err := parseDollarMinor(a2)
 	if err != nil {
 		return err
 	}
@@ -151,10 +151,10 @@ func (sc *scenarioContext) givenAddExpense6040(actorName, desc, amtStr, n1, a1, 
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"split_mode":      "exact",
-		"exact_cents": map[string]int64{
+		"exact_minor": map[string]int64{
 			u1.ID: c1,
 			u2.ID: c2,
 		},
@@ -182,7 +182,7 @@ func (sc *scenarioContext) whenDraftItemizedUnitPriceExpense(_, desc, paidByName
 		if err != nil {
 			return err
 		}
-		unitCents, err := parseDollarCents(row["unit_price"])
+		unitMinor, err := parseDollarMinor(row["unit_price"])
 		if err != nil {
 			return err
 		}
@@ -197,7 +197,7 @@ func (sc *scenarioContext) whenDraftItemizedUnitPriceExpense(_, desc, paidByName
 		items = append(items, api.ExpenseItemDTO{
 			Name:            row["item"],
 			Quantity:        qty,
-			AmountCents:     unitCents * int64(qty),
+			AmountMinor:     unitMinor * int64(qty),
 			AssignedUserIDs: assigned,
 		})
 	}
@@ -234,7 +234,7 @@ func (sc *scenarioContext) whenAddRefundLinked(actorName, mode, amtStr, expDesc,
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -247,7 +247,7 @@ func (sc *scenarioContext) whenAddRefundLinked(actorName, mode, amtStr, expDesc,
 		"mode":                mode,
 		"status":              "confirmed",
 		"received_by_user_id": recv.ID,
-		"amount_cents":        amt,
+		"amount_minor":        amt,
 	}, true)
 }
 
@@ -319,7 +319,7 @@ func (sc *scenarioContext) whenAddCustomRefundSingleCredit(actorName, mode, amtS
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -328,7 +328,7 @@ func (sc *scenarioContext) whenAddCustomRefundSingleCredit(actorName, mode, amtS
 		"mode":                mode,
 		"status":              "confirmed",
 		"received_by_user_id": recv.ID,
-		"amount_cents":        amt,
+		"amount_minor":        amt,
 		"custom_credits": map[string]int64{
 			credUser.ID: amt,
 		},
@@ -344,7 +344,7 @@ func (sc *scenarioContext) whenLogProportionalRefundOnDate(actorName, amtStr, ex
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -356,7 +356,7 @@ func (sc *scenarioContext) whenLogProportionalRefundOnDate(actorName, amtStr, ex
 		"refund_date":  date,
 		"mode":         "proportional",
 		"status":       "confirmed",
-		"amount_cents": amt,
+		"amount_minor": amt,
 	}, true)
 }
 
@@ -365,7 +365,7 @@ func (sc *scenarioContext) whenAddPendingProportionalRefund(actorName, amtStr, e
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -377,7 +377,7 @@ func (sc *scenarioContext) whenAddPendingProportionalRefund(actorName, amtStr, e
 		"refund_date":  "2026-12-19",
 		"mode":         "proportional",
 		"status":       "pending",
-		"amount_cents": amt,
+		"amount_minor": amt,
 	}, true)
 }
 
@@ -479,15 +479,15 @@ func (sc *scenarioContext) getSpending(month string) (*api.SpendingSummaryDTO, e
 }
 
 func (sc *scenarioContext) thenMonthlyNetSpendEquals(netStr, grossStr, confirmedStr string) error {
-	wantNet, err := parseDollarCents(netStr)
+	wantNet, err := parseDollarMinor(netStr)
 	if err != nil {
 		return err
 	}
-	wantGross, err := parseDollarCents(grossStr)
+	wantGross, err := parseDollarMinor(grossStr)
 	if err != nil {
 		return err
 	}
-	wantConfirmed, err := parseDollarCents(confirmedStr)
+	wantConfirmed, err := parseDollarMinor(confirmedStr)
 	if err != nil {
 		return err
 	}
@@ -495,19 +495,19 @@ func (sc *scenarioContext) thenMonthlyNetSpendEquals(netStr, grossStr, confirmed
 	if err != nil {
 		return err
 	}
-	if s.GrossSpendCents != wantGross || s.ConfirmedRefundsCents != wantConfirmed || s.NetSpendCents != wantNet {
+	if s.GrossSpendMinor != wantGross || s.ConfirmedRefundsMinor != wantConfirmed || s.NetSpendMinor != wantNet {
 		return fmt.Errorf("spending = (gross=%d, confirmed=%d, net=%d), want (%d, %d, %d)",
-			s.GrossSpendCents, s.ConfirmedRefundsCents, s.NetSpendCents, wantGross, wantConfirmed, wantNet)
+			s.GrossSpendMinor, s.ConfirmedRefundsMinor, s.NetSpendMinor, wantGross, wantConfirmed, wantNet)
 	}
 	return nil
 }
 
 func (sc *scenarioContext) thenMonthlyConfirmedAndPending(confirmedStr, pendingStr string) error {
-	wantConfirmed, err := parseDollarCents(confirmedStr)
+	wantConfirmed, err := parseDollarMinor(confirmedStr)
 	if err != nil {
 		return err
 	}
-	wantPending, err := parseDollarCents(pendingStr)
+	wantPending, err := parseDollarMinor(pendingStr)
 	if err != nil {
 		return err
 	}
@@ -515,15 +515,15 @@ func (sc *scenarioContext) thenMonthlyConfirmedAndPending(confirmedStr, pendingS
 	if err != nil {
 		return err
 	}
-	if s.ConfirmedRefundsCents != wantConfirmed || s.PendingRefundsCents != wantPending {
+	if s.ConfirmedRefundsMinor != wantConfirmed || s.PendingRefundsMinor != wantPending {
 		return fmt.Errorf("spending confirmed=%d pending=%d, want (%d, %d)",
-			s.ConfirmedRefundsCents, s.PendingRefundsCents, wantConfirmed, wantPending)
+			s.ConfirmedRefundsMinor, s.PendingRefundsMinor, wantConfirmed, wantPending)
 	}
 	return nil
 }
 
 func (sc *scenarioContext) thenMonthlyConfirmedEquals(confirmedStr string) error {
-	wantConfirmed, err := parseDollarCents(confirmedStr)
+	wantConfirmed, err := parseDollarMinor(confirmedStr)
 	if err != nil {
 		return err
 	}
@@ -531,8 +531,8 @@ func (sc *scenarioContext) thenMonthlyConfirmedEquals(confirmedStr string) error
 	if err != nil {
 		return err
 	}
-	if s.ConfirmedRefundsCents != wantConfirmed {
-		return fmt.Errorf("spending confirmed=%d, want %d", s.ConfirmedRefundsCents, wantConfirmed)
+	if s.ConfirmedRefundsMinor != wantConfirmed {
+		return fmt.Errorf("spending confirmed=%d, want %d", s.ConfirmedRefundsMinor, wantConfirmed)
 	}
 	return nil
 }
@@ -541,12 +541,12 @@ func (sc *scenarioContext) thenLastRefundAmountEquals(amtStr string) error {
 	if sc.lastRefund == nil {
 		return fmt.Errorf("no refund created")
 	}
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
-	if sc.lastRefund.AmountCents != want {
-		return fmt.Errorf("refund amount_cents = %d, want %d", sc.lastRefund.AmountCents, want)
+	if sc.lastRefund.AmountMinor != want {
+		return fmt.Errorf("refund amount_minor = %d, want %d", sc.lastRefund.AmountMinor, want)
 	}
 	return nil
 }
@@ -560,13 +560,13 @@ func (sc *scenarioContext) thenCreditedRefundShares(n1, a1, n2, a2 string) error
 		if err != nil {
 			return err
 		}
-		want, err := parseDollarCents(pair.amt)
+		want, err := parseDollarMinor(pair.amt)
 		if err != nil {
 			return err
 		}
 		got := sc.lastRefund.CreditedByUser[u.ID]
 		if got != want {
-			return fmt.Errorf("%s credited = %s, want %s (all=%v)", pair.name, ledger.FormatCents(got), ledger.FormatCents(want), sc.lastRefund.CreditedByUser)
+			return fmt.Errorf("%s credited = %s, want %s (all=%v)", pair.name, ledger.FormatMinor(got), ledger.FormatMinor(want), sc.lastRefund.CreditedByUser)
 		}
 	}
 	return nil
@@ -581,7 +581,7 @@ func (sc *scenarioContext) thenRefundDeltaEquals(n1, a1, n2, a2 string) error {
 		if err != nil {
 			return err
 		}
-		want, err := parseDollarCents(pair.amt)
+		want, err := parseDollarMinor(pair.amt)
 		if err != nil {
 			return err
 		}
@@ -596,8 +596,8 @@ func (sc *scenarioContext) thenRefundDeltaEquals(n1, a1, n2, a2 string) error {
 		for _, r := range l.OpenRefunds {
 			if r.ID == sc.lastRefund.ID {
 				found = true
-				if r.UserNetCents != want {
-					return fmt.Errorf("%s refund delta = %s, want %s", pair.name, ledger.FormatSignedCents(r.UserNetCents), ledger.FormatSignedCents(want))
+				if r.UserNetMinor != want {
+					return fmt.Errorf("%s refund delta = %s, want %s", pair.name, ledger.FormatSignedMinor(r.UserNetMinor), ledger.FormatSignedMinor(want))
 				}
 				break
 			}
@@ -668,7 +668,7 @@ func (sc *scenarioContext) thenRefundAppearsAboveCheckpoint(cpLabel string) erro
 }
 
 func (sc *scenarioContext) thenPendingRefundOpenAboveCheckpoint(amtStr, cpLabel string) error {
-	wantAmt, err := parseDollarCents(amtStr)
+	wantAmt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -685,7 +685,7 @@ func (sc *scenarioContext) thenPendingRefundOpenAboveCheckpoint(amtStr, cpLabel 
 		}
 		found := false
 		for _, r := range l.OpenRefunds {
-			if r.Status == "pending" && r.AmountCents == wantAmt && r.UserNetCents == 0 {
+			if r.Status == "pending" && r.AmountMinor == wantAmt && r.UserNetMinor == 0 {
 				found = true
 			}
 		}
@@ -697,7 +697,7 @@ func (sc *scenarioContext) thenPendingRefundOpenAboveCheckpoint(amtStr, cpLabel 
 }
 
 func (sc *scenarioContext) thenSnapshotKeptAtAmount(expDesc, cpLabel, amtStr string) error {
-	wantAmt, err := parseDollarCents(amtStr)
+	wantAmt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -708,8 +708,8 @@ func (sc *scenarioContext) thenSnapshotKeptAtAmount(expDesc, cpLabel, amtStr str
 	}
 	for _, si := range l.SettledItems {
 		if si.ExpenseID == expID && si.CheckpointLabel == cpLabel {
-			if si.TotalCents != wantAmt {
-				return fmt.Errorf("%s settled snapshot total = %d, want %d", expDesc, si.TotalCents, wantAmt)
+			if si.TotalMinor != wantAmt {
+				return fmt.Errorf("%s settled snapshot total = %d, want %d", expDesc, si.TotalMinor, wantAmt)
 			}
 			return nil
 		}
@@ -727,11 +727,11 @@ func (sc *scenarioContext) givenAddEqualExpenseWithItemsAndTax(actorName, desc, 
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
-	taxCents, err := parseDollarCents(taxStr)
+	taxMinor, err := parseDollarMinor(taxStr)
 	if err != nil {
 		return err
 	}
@@ -741,14 +741,14 @@ func (sc *scenarioContext) givenAddEqualExpenseWithItemsAndTax(actorName, desc, 
 		if err != nil {
 			return err
 		}
-		unitCents, err := parseDollarCents(row["unit_price"])
+		unitMinor, err := parseDollarMinor(row["unit_price"])
 		if err != nil {
 			return err
 		}
 		items = append(items, api.ExpenseItemDTO{
 			Name:            row["item"],
 			Quantity:        qty,
-			AmountCents:     unitCents * int64(qty),
+			AmountMinor:     unitMinor * int64(qty),
 			AssignedUserIDs: []string{},
 		})
 	}
@@ -756,11 +756,11 @@ func (sc *scenarioContext) givenAddEqualExpenseWithItemsAndTax(actorName, desc, 
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"split_mode":      "equal",
 		"participants":    []string{actor.ID, partner.ID},
-		"tax_cents":       taxCents,
+		"tax_minor":       taxMinor,
 		"items":           items,
 	}, actor.ID, &detail)
 	if err != nil {
@@ -779,7 +779,7 @@ func (sc *scenarioContext) whenAttemptRefundLinked(actorName, mode, amtStr, expD
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -791,7 +791,7 @@ func (sc *scenarioContext) whenAttemptRefundLinked(actorName, mode, amtStr, expD
 		"refund_date":  "2026-12-20",
 		"mode":         mode,
 		"status":       "confirmed",
-		"amount_cents": amt,
+		"amount_minor": amt,
 	}, false)
 }
 

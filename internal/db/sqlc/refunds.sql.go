@@ -25,12 +25,12 @@ func (q *Queries) CountRefundSnapshots(ctx context.Context, refundID string) (in
 
 const createRefund = `-- name: CreateRefund :one
 INSERT INTO refunds (
-    id, group_id, expense_id, description, refund_date, amount_cents, currency,
+    id, group_id, expense_id, description, refund_date, amount_minor, currency,
     received_by_user_id, mode, refunded_items_json, splits_json, status, note,
     deleted_at, created_by, created_at, updated_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
 `
 
 type CreateRefundParams struct {
@@ -39,7 +39,7 @@ type CreateRefundParams struct {
 	ExpenseID         string         `json:"expense_id"`
 	Description       string         `json:"description"`
 	RefundDate        string         `json:"refund_date"`
-	AmountCents       int64          `json:"amount_cents"`
+	AmountMinor       int64          `json:"amount_minor"`
 	Currency          string         `json:"currency"`
 	ReceivedByUserID  string         `json:"received_by_user_id"`
 	Mode              string         `json:"mode"`
@@ -60,7 +60,7 @@ func (q *Queries) CreateRefund(ctx context.Context, arg CreateRefundParams) (Ref
 		arg.ExpenseID,
 		arg.Description,
 		arg.RefundDate,
-		arg.AmountCents,
+		arg.AmountMinor,
 		arg.Currency,
 		arg.ReceivedByUserID,
 		arg.Mode,
@@ -80,7 +80,7 @@ func (q *Queries) CreateRefund(ctx context.Context, arg CreateRefundParams) (Ref
 		&i.ExpenseID,
 		&i.Description,
 		&i.RefundDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.ReceivedByUserID,
 		&i.Mode,
@@ -99,11 +99,11 @@ func (q *Queries) CreateRefund(ctx context.Context, arg CreateRefundParams) (Ref
 const createRefundUserSnapshot = `-- name: CreateRefundUserSnapshot :one
 INSERT INTO refund_user_snapshots (
     id, refund_id, expense_id, user_checkpoint_id, user_id,
-    description, refund_date, amount_cents, received_by_user_id,
-    credited_cents, user_net_cents, splits_json, created_at
+    description, refund_date, amount_minor, received_by_user_id,
+    credited_minor, user_net_minor, splits_json, created_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, refund_id, expense_id, user_checkpoint_id, user_id, description, refund_date, amount_cents, received_by_user_id, credited_cents, user_net_cents, splits_json, created_at
+RETURNING id, refund_id, expense_id, user_checkpoint_id, user_id, description, refund_date, amount_minor, received_by_user_id, credited_minor, user_net_minor, splits_json, created_at
 `
 
 type CreateRefundUserSnapshotParams struct {
@@ -114,10 +114,10 @@ type CreateRefundUserSnapshotParams struct {
 	UserID           string `json:"user_id"`
 	Description      string `json:"description"`
 	RefundDate       string `json:"refund_date"`
-	AmountCents      int64  `json:"amount_cents"`
+	AmountMinor      int64  `json:"amount_minor"`
 	ReceivedByUserID string `json:"received_by_user_id"`
-	CreditedCents    int64  `json:"credited_cents"`
-	UserNetCents     int64  `json:"user_net_cents"`
+	CreditedMinor    int64  `json:"credited_minor"`
+	UserNetMinor     int64  `json:"user_net_minor"`
 	SplitsJson       string `json:"splits_json"`
 	CreatedAt        string `json:"created_at"`
 }
@@ -131,10 +131,10 @@ func (q *Queries) CreateRefundUserSnapshot(ctx context.Context, arg CreateRefund
 		arg.UserID,
 		arg.Description,
 		arg.RefundDate,
-		arg.AmountCents,
+		arg.AmountMinor,
 		arg.ReceivedByUserID,
-		arg.CreditedCents,
-		arg.UserNetCents,
+		arg.CreditedMinor,
+		arg.UserNetMinor,
 		arg.SplitsJson,
 		arg.CreatedAt,
 	)
@@ -147,10 +147,10 @@ func (q *Queries) CreateRefundUserSnapshot(ctx context.Context, arg CreateRefund
 		&i.UserID,
 		&i.Description,
 		&i.RefundDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.ReceivedByUserID,
-		&i.CreditedCents,
-		&i.UserNetCents,
+		&i.CreditedMinor,
+		&i.UserNetMinor,
 		&i.SplitsJson,
 		&i.CreatedAt,
 	)
@@ -158,7 +158,7 @@ func (q *Queries) CreateRefundUserSnapshot(ctx context.Context, arg CreateRefund
 }
 
 const getRefundInGroup = `-- name: GetRefundInGroup :one
-SELECT id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
+SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
 WHERE id = ? AND group_id = ?
 `
 
@@ -176,7 +176,7 @@ func (q *Queries) GetRefundInGroup(ctx context.Context, arg GetRefundInGroupPara
 		&i.ExpenseID,
 		&i.Description,
 		&i.RefundDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.ReceivedByUserID,
 		&i.Mode,
@@ -193,7 +193,7 @@ func (q *Queries) GetRefundInGroup(ctx context.Context, arg GetRefundInGroupPara
 }
 
 const listExpenseRefunds = `-- name: ListExpenseRefunds :many
-SELECT id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
+SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
 WHERE group_id = ? AND expense_id = ?
 ORDER BY refund_date ASC, created_at ASC, rowid ASC
 `
@@ -218,7 +218,7 @@ func (q *Queries) ListExpenseRefunds(ctx context.Context, arg ListExpenseRefunds
 			&i.ExpenseID,
 			&i.Description,
 			&i.RefundDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Currency,
 			&i.ReceivedByUserID,
 			&i.Mode,
@@ -245,7 +245,7 @@ func (q *Queries) ListExpenseRefunds(ctx context.Context, arg ListExpenseRefunds
 }
 
 const listGroupRefundSnapshots = `-- name: ListGroupRefundSnapshots :many
-SELECT rs.id, rs.refund_id, rs.expense_id, rs.user_checkpoint_id, rs.user_id, rs.description, rs.refund_date, rs.amount_cents, rs.received_by_user_id, rs.credited_cents, rs.user_net_cents, rs.splits_json, rs.created_at
+SELECT rs.id, rs.refund_id, rs.expense_id, rs.user_checkpoint_id, rs.user_id, rs.description, rs.refund_date, rs.amount_minor, rs.received_by_user_id, rs.credited_minor, rs.user_net_minor, rs.splits_json, rs.created_at
 FROM refund_user_snapshots rs
 INNER JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
 WHERE uc.group_id = ?
@@ -269,10 +269,10 @@ func (q *Queries) ListGroupRefundSnapshots(ctx context.Context, groupID string) 
 			&i.UserID,
 			&i.Description,
 			&i.RefundDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.ReceivedByUserID,
-			&i.CreditedCents,
-			&i.UserNetCents,
+			&i.CreditedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 		); err != nil {
@@ -290,7 +290,7 @@ func (q *Queries) ListGroupRefundSnapshots(ctx context.Context, groupID string) 
 }
 
 const listGroupRefunds = `-- name: ListGroupRefunds :many
-SELECT id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
+SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
 WHERE group_id = ?
 ORDER BY refund_date DESC, created_at DESC, rowid DESC
 `
@@ -310,7 +310,7 @@ func (q *Queries) ListGroupRefunds(ctx context.Context, groupID string) ([]Refun
 			&i.ExpenseID,
 			&i.Description,
 			&i.RefundDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Currency,
 			&i.ReceivedByUserID,
 			&i.Mode,
@@ -337,7 +337,7 @@ func (q *Queries) ListGroupRefunds(ctx context.Context, groupID string) ([]Refun
 }
 
 const listLatestRefundSnapshotsForUser = `-- name: ListLatestRefundSnapshotsForUser :many
-SELECT rs.id, rs.refund_id, rs.expense_id, rs.user_checkpoint_id, rs.user_id, rs.description, rs.refund_date, rs.amount_cents, rs.received_by_user_id, rs.credited_cents, rs.user_net_cents, rs.splits_json, rs.created_at, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
+SELECT rs.id, rs.refund_id, rs.expense_id, rs.user_checkpoint_id, rs.user_id, rs.description, rs.refund_date, rs.amount_minor, rs.received_by_user_id, rs.credited_minor, rs.user_net_minor, rs.splits_json, rs.created_at, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
 FROM refund_user_snapshots rs
 INNER JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
 WHERE uc.group_id = ? AND rs.user_id = ?
@@ -365,10 +365,10 @@ type ListLatestRefundSnapshotsForUserRow struct {
 	UserID                string `json:"user_id"`
 	Description           string `json:"description"`
 	RefundDate            string `json:"refund_date"`
-	AmountCents           int64  `json:"amount_cents"`
+	AmountMinor           int64  `json:"amount_minor"`
 	ReceivedByUserID      string `json:"received_by_user_id"`
-	CreditedCents         int64  `json:"credited_cents"`
-	UserNetCents          int64  `json:"user_net_cents"`
+	CreditedMinor         int64  `json:"credited_minor"`
+	UserNetMinor          int64  `json:"user_net_minor"`
 	SplitsJson            string `json:"splits_json"`
 	CreatedAt             string `json:"created_at"`
 	CheckpointSeq         int64  `json:"checkpoint_seq"`
@@ -392,10 +392,10 @@ func (q *Queries) ListLatestRefundSnapshotsForUser(ctx context.Context, arg List
 			&i.UserID,
 			&i.Description,
 			&i.RefundDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.ReceivedByUserID,
-			&i.CreditedCents,
-			&i.UserNetCents,
+			&i.CreditedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.CheckpointSeq,
@@ -451,7 +451,7 @@ func (q *Queries) ListRefundSnapshotCountsForGroup(ctx context.Context, groupID 
 }
 
 const listRefundSnapshotsForCheckpoint = `-- name: ListRefundSnapshotsForCheckpoint :many
-SELECT id, refund_id, expense_id, user_checkpoint_id, user_id, description, refund_date, amount_cents, received_by_user_id, credited_cents, user_net_cents, splits_json, created_at FROM refund_user_snapshots
+SELECT id, refund_id, expense_id, user_checkpoint_id, user_id, description, refund_date, amount_minor, received_by_user_id, credited_minor, user_net_minor, splits_json, created_at FROM refund_user_snapshots
 WHERE user_checkpoint_id = ?
 ORDER BY refund_date DESC, created_at DESC, rowid DESC
 `
@@ -473,10 +473,10 @@ func (q *Queries) ListRefundSnapshotsForCheckpoint(ctx context.Context, userChec
 			&i.UserID,
 			&i.Description,
 			&i.RefundDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.ReceivedByUserID,
-			&i.CreditedCents,
-			&i.UserNetCents,
+			&i.CreditedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 		); err != nil {
@@ -494,7 +494,7 @@ func (q *Queries) ListRefundSnapshotsForCheckpoint(ctx context.Context, userChec
 }
 
 const listRefundSnapshotsForExpense = `-- name: ListRefundSnapshotsForExpense :many
-SELECT rs.id, rs.refund_id, rs.expense_id, rs.user_checkpoint_id, rs.user_id, rs.description, rs.refund_date, rs.amount_cents, rs.received_by_user_id, rs.credited_cents, rs.user_net_cents, rs.splits_json, rs.created_at, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
+SELECT rs.id, rs.refund_id, rs.expense_id, rs.user_checkpoint_id, rs.user_id, rs.description, rs.refund_date, rs.amount_minor, rs.received_by_user_id, rs.credited_minor, rs.user_net_minor, rs.splits_json, rs.created_at, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
 FROM refund_user_snapshots rs
 INNER JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
 WHERE uc.group_id = ? AND rs.expense_id = ?
@@ -514,10 +514,10 @@ type ListRefundSnapshotsForExpenseRow struct {
 	UserID                string `json:"user_id"`
 	Description           string `json:"description"`
 	RefundDate            string `json:"refund_date"`
-	AmountCents           int64  `json:"amount_cents"`
+	AmountMinor           int64  `json:"amount_minor"`
 	ReceivedByUserID      string `json:"received_by_user_id"`
-	CreditedCents         int64  `json:"credited_cents"`
-	UserNetCents          int64  `json:"user_net_cents"`
+	CreditedMinor         int64  `json:"credited_minor"`
+	UserNetMinor          int64  `json:"user_net_minor"`
 	SplitsJson            string `json:"splits_json"`
 	CreatedAt             string `json:"created_at"`
 	CheckpointSeq         int64  `json:"checkpoint_seq"`
@@ -541,10 +541,10 @@ func (q *Queries) ListRefundSnapshotsForExpense(ctx context.Context, arg ListRef
 			&i.UserID,
 			&i.Description,
 			&i.RefundDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.ReceivedByUserID,
-			&i.CreditedCents,
-			&i.UserNetCents,
+			&i.CreditedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.CheckpointSeq,
@@ -568,7 +568,7 @@ UPDATE refunds
 SET deleted_at = NULL,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NOT NULL
-RETURNING id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
 `
 
 type RestoreRefundParams struct {
@@ -586,7 +586,7 @@ func (q *Queries) RestoreRefund(ctx context.Context, arg RestoreRefundParams) (R
 		&i.ExpenseID,
 		&i.Description,
 		&i.RefundDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.ReceivedByUserID,
 		&i.Mode,
@@ -607,7 +607,7 @@ UPDATE refunds
 SET deleted_at = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-RETURNING id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
 `
 
 type SoftDeleteRefundParams struct {
@@ -631,7 +631,7 @@ func (q *Queries) SoftDeleteRefund(ctx context.Context, arg SoftDeleteRefundPara
 		&i.ExpenseID,
 		&i.Description,
 		&i.RefundDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.ReceivedByUserID,
 		&i.Mode,
@@ -655,7 +655,7 @@ SET status = ?,
     note = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-RETURNING id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
 `
 
 type UpdateRefundStatusAndMetaParams struct {
@@ -685,7 +685,7 @@ func (q *Queries) UpdateRefundStatusAndMeta(ctx context.Context, arg UpdateRefun
 		&i.ExpenseID,
 		&i.Description,
 		&i.RefundDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.ReceivedByUserID,
 		&i.Mode,

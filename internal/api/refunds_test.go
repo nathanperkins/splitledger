@@ -133,7 +133,7 @@ func TestRefundAPI_AuthIDORAndSettledImmutability(t *testing.T) {
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "Groceries",
 		"expense_date":    "2026-12-05",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
@@ -183,7 +183,7 @@ func TestRefundAPI_AuthIDORAndSettledImmutability(t *testing.T) {
 		"mode":                "proportional",
 		"status":              "confirmed",
 		"received_by_user_id": sam.ID,
-		"amount_cents":        2000,
+		"amount_minor":        2000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create refund status=%d body=%s", resp.StatusCode, string(body))
@@ -213,18 +213,18 @@ func TestRefundAPI_AuthIDORAndSettledImmutability(t *testing.T) {
 		t.Fatalf("venmo link status=%d body=%s", resp.StatusCode, string(body))
 	}
 	var venmo struct {
-		AmountCents int64 `json:"amount_cents"`
+		AmountMinor int64 `json:"amount_minor"`
 	}
 	_ = json.Unmarshal(body, &venmo)
-	if venmo.AmountCents != 6000 {
-		t.Fatalf("venmo amount_cents = %d, want 6000", venmo.AmountCents)
+	if venmo.AmountMinor != 6000 {
+		t.Fatalf("venmo amount_minor = %d, want 6000", venmo.AmountMinor)
 	}
 
 	// Settle $60.00 -> snapshots the confirmed refund!
 	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+gA+"/settlements", map[string]any{
 		"from_user_id": sam.ID,
 		"to_user_id":   alex.ID,
-		"amount_cents": 6000,
+		"amount_minor": 6000,
 		"method":       "venmo",
 		"settled_date": "2026-12-10",
 	})
@@ -263,7 +263,7 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "Costco Bulk",
 		"expense_date":    "2026-11-28",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
@@ -281,9 +281,9 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 		"expense_date":    "2026-12-02",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       0,
+		"tax_minor":       0,
 		"items": []map[string]any{
-			{"name": "Kettle", "amount_cents": 5000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"name": "Kettle", "amount_minor": 5000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
 		},
 		"tags": []string{"household", "kitchen"},
 	})
@@ -296,7 +296,7 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 
 	// Soft-deleted expense refund rejected with 409.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
-		"description": "Deleted", "expense_date": "2026-12-03", "amount_cents": 500, "paid_by_user_id": alex.ID,
+		"description": "Deleted", "expense_date": "2026-12-03", "amount_minor": 500, "paid_by_user_id": alex.ID,
 	})
 	var delExp ExpenseDetailDTO
 	_ = json.Unmarshal(body, &delExp)
@@ -310,7 +310,7 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 
 	// Confirmed cross-month refund in Dec against Nov Costco Bulk ($20 -> inherits groceries + costco).
 	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+novExp.ID+"/refunds", map[string]any{
-		"refund_date": "2026-12-05", "mode": "proportional", "status": "confirmed", "amount_cents": 2000,
+		"refund_date": "2026-12-05", "mode": "proportional", "status": "confirmed", "amount_minor": 2000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("expected 201 for cross-month refund, got %d", resp.StatusCode)
@@ -337,7 +337,7 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-11", nil)
 	var novSpend SpendingSummaryDTO
 	_ = json.Unmarshal(body, &novSpend)
-	if novSpend.GrossSpendCents != 10000 || novSpend.NetSpendCents != 10000 || len(novSpend.ByTag) != 2 {
+	if novSpend.GrossSpendMinor != 10000 || novSpend.NetSpendMinor != 10000 || len(novSpend.ByTag) != 2 {
 		t.Fatalf("unexpected Nov spending: %+v", novSpend)
 	}
 
@@ -345,14 +345,14 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-12", nil)
 	var decSpend SpendingSummaryDTO
 	_ = json.Unmarshal(body, &decSpend)
-	if decSpend.GrossSpendCents != 5000 || decSpend.ConfirmedRefundsCents != 2000 || decSpend.NetSpendCents != 3000 || decSpend.PendingRefundsCents != 5000 {
+	if decSpend.GrossSpendMinor != 5000 || decSpend.ConfirmedRefundsMinor != 2000 || decSpend.NetSpendMinor != 3000 || decSpend.PendingRefundsMinor != 5000 {
 		t.Fatalf("unexpected Dec spending: %+v", decSpend)
 	}
 	byTag := map[string]TagSpendingDTO{}
 	for _, tg := range decSpend.ByTag {
 		byTag[tg.Tag] = tg
 	}
-	if byTag["costco"].NetSpendCents != -2000 || byTag["groceries"].NetSpendCents != -2000 || byTag["kitchen"].PendingRefundsCents != 5000 {
+	if byTag["costco"].NetSpendMinor != -2000 || byTag["groceries"].NetSpendMinor != -2000 || byTag["kitchen"].PendingRefundsMinor != 5000 {
 		t.Fatalf("unexpected Dec tag rollups: %+v", byTag)
 	}
 
@@ -404,10 +404,10 @@ func TestRefundAPI_ItemizedPatchProtectionAndIDPreservation(t *testing.T) {
 		"expense_date":    "2026-12-02",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       0,
+		"tax_minor":       0,
 		"items": []map[string]any{
-			{"id": "client-ignored-id", "name": "Soap", "amount_cents": 4000, "quantity": 2, "assigned_user_ids": []string{alex.ID, sam.ID}},
-			{"name": "Yoga Mat", "amount_cents": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"id": "client-ignored-id", "name": "Soap", "amount_minor": 4000, "quantity": 2, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"name": "Yoga Mat", "amount_minor": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -432,7 +432,7 @@ func TestRefundAPI_ItemizedPatchProtectionAndIDPreservation(t *testing.T) {
 	// 1. Switching split_mode away from itemized -> 409.
 	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
 		"split_mode":   "equal",
-		"amount_cents": 8000,
+		"amount_minor": 8000,
 		"participants": []string{alex.ID, sam.ID},
 	})
 	if resp.StatusCode != http.StatusConflict {
@@ -442,7 +442,7 @@ func TestRefundAPI_ItemizedPatchProtectionAndIDPreservation(t *testing.T) {
 	// 2. Deleting refunded item Soap -> 409.
 	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
 		"items": []map[string]any{
-			{"id": yogaID, "name": "Yoga Mat", "amount_cents": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"id": yogaID, "name": "Yoga Mat", "amount_minor": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
 		},
 	})
 	if resp.StatusCode != http.StatusConflict {
@@ -454,8 +454,8 @@ func TestRefundAPI_ItemizedPatchProtectionAndIDPreservation(t *testing.T) {
 	// Let's preserve IDs while updating Yoga Mat price and Soap qty 2 -> 3.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
 		"items": []map[string]any{
-			{"id": soapID, "name": "Soap", "amount_cents": 6000, "quantity": 3, "assigned_user_ids": []string{alex.ID, sam.ID}},
-			{"id": yogaID, "name": "Yoga Mat", "amount_cents": 4500, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"id": soapID, "name": "Soap", "amount_minor": 6000, "quantity": 3, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"id": yogaID, "name": "Yoga Mat", "amount_minor": 4500, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
 		},
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -481,8 +481,8 @@ func TestRefundAPI_ItemizedPatchProtectionAndIDPreservation(t *testing.T) {
 	}
 	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
 		"items": []map[string]any{
-			{"id": soapID, "name": "Soap", "amount_cents": 2000, "quantity": 1, "assigned_user_ids": []string{alex.ID, sam.ID}},
-			{"id": yogaID, "name": "Yoga Mat", "amount_cents": 4500, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"id": soapID, "name": "Soap", "amount_minor": 2000, "quantity": 1, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"id": yogaID, "name": "Yoga Mat", "amount_minor": 4500, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
 		},
 	})
 	if resp.StatusCode != http.StatusConflict {
@@ -499,9 +499,9 @@ func TestRefundAPI_FullAndCrossModeGuards(t *testing.T) {
 		"expense_date":    "2026-12-05",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       0,
+		"tax_minor":       0,
 		"items": []map[string]any{
-			{"name": "Toaster", "amount_cents": 3000, "quantity": 2, "assigned_user_ids": []string{sam.ID}},
+			{"name": "Toaster", "amount_minor": 3000, "quantity": 2, "assigned_user_ids": []string{sam.ID}},
 		},
 	})
 	var expA ExpenseDetailDTO
@@ -591,7 +591,7 @@ func TestRefundAPI_DeletedParentGuards(t *testing.T) {
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "Order",
 		"expense_date":    "2026-12-05",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
@@ -600,7 +600,7 @@ func TestRefundAPI_DeletedParentGuards(t *testing.T) {
 	_ = json.Unmarshal(body, &exp)
 
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
-		"refund_date": "2026-12-06", "mode": "proportional", "status": "pending", "amount_cents": 1000,
+		"refund_date": "2026-12-06", "mode": "proportional", "status": "pending", "amount_minor": 1000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create pending refund status=%d body=%s", resp.StatusCode, string(body))
@@ -640,15 +640,15 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 		"payee":           "Target",
 		"description":     "Household run with coupon",
 		"expense_date":    "2026-12-05",
-		"amount_cents":    3800,
+		"amount_minor":    3800,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tax_cents":       400,
-		"tip_cents":       0,
+		"tax_minor":       400,
+		"tip_minor":       0,
 		"items": []map[string]any{
-			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{}},
-			{"name": "Running Hat", "amount_cents": 3000, "quantity": 1},
+			{"name": "Dish Soap", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{}},
+			{"name": "Running Hat", "amount_minor": 3000, "quantity": 1},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -658,14 +658,14 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	if err := json.Unmarshal(body, &eqExp); err != nil {
 		t.Fatalf("unmarshal equal expense: %v", err)
 	}
-	if len(eqExp.Items) != 2 || eqExp.TaxCents != 400 || eqExp.AmountCents != 3800 {
-		t.Fatalf("unexpected equal expense items/tax/amount: items=%d tax=%d amount=%d", len(eqExp.Items), eqExp.TaxCents, eqExp.AmountCents)
+	if len(eqExp.Items) != 2 || eqExp.TaxMinor != 400 || eqExp.AmountMinor != 3800 {
+		t.Fatalf("unexpected equal expense items/tax/amount: items=%d tax=%d amount=%d", len(eqExp.Items), eqExp.TaxMinor, eqExp.AmountMinor)
 	}
 	if eqExp.Items[0].AssignedUserIDs == nil || len(eqExp.Items[0].AssignedUserIDs) != 0 {
 		t.Fatalf("expected non-nil empty assigned_user_ids, got %#v", eqExp.Items[0].AssignedUserIDs)
 	}
 
-	// 2. Single-item refund on equal split expense splits 50/50 using parent owed_cents (incl. proportional tax: $10 + $1 = $11 -> $5.50 / $5.50).
+	// 2. Single-item refund on equal split expense splits 50/50 using parent owed_minor (incl. proportional tax: $10 + $1 = $11 -> $5.50 / $5.50).
 	soapID := eqExp.Items[0].ID
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+eqExp.ID+"/refunds", map[string]any{
 		"refund_date": "2026-12-06",
@@ -678,8 +678,8 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	}
 	var eqRef RefundDTO
 	_ = json.Unmarshal(body, &eqRef)
-	if eqRef.AmountCents != 1100 || eqRef.CreditedByUser[alex.ID] != 550 || eqRef.CreditedByUser[sam.ID] != 550 {
-		t.Fatalf("unexpected equal item refund: amount=%d credited=%v", eqRef.AmountCents, eqRef.CreditedByUser)
+	if eqRef.AmountMinor != 1100 || eqRef.CreditedByUser[alex.ID] != 550 || eqRef.CreditedByUser[sam.ID] != 550 {
+		t.Fatalf("unexpected equal item refund: amount=%d credited=%v", eqRef.AmountMinor, eqRef.CreditedByUser)
 	}
 
 	// 3. Clearing items: [] on equal expense with active item refund -> 409.
@@ -690,27 +690,27 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 		t.Fatalf("clearing refunded items on equal status=%d want 409", resp.StatusCode)
 	}
 
-	// 3b. Lowering refunded item's amount_cents below already-refunded cents (1100) -> 409.
+	// 3b. Lowering refunded item's amount_minor below already-refunded cents (1100) -> 409.
 	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+eqExp.ID, map[string]any{
 		"items": []map[string]any{
-			{"id": soapID, "name": "Dish Soap", "amount_cents": 500, "quantity": 1},
-			{"id": eqExp.Items[1].ID, "name": "Running Hat", "amount_cents": 3000, "quantity": 1},
+			{"id": soapID, "name": "Dish Soap", "amount_minor": 500, "quantity": 1},
+			{"id": eqExp.Items[1].ID, "name": "Running Hat", "amount_minor": 3000, "quantity": 1},
 		},
 	})
 	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("lowering refunded item amount_cents status=%d want 409", resp.StatusCode)
+		t.Fatalf("lowering refunded item amount_minor status=%d want 409", resp.StatusCode)
 	}
 
 	// 3c. Whitespace around assigned_user_ids is trimmed on non-itemized stored items.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"payee":           "TrimTest",
 		"expense_date":    "2026-12-06",
-		"amount_cents":    1000,
+		"amount_minor":    1000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
 		"items": []map[string]any{
-			{"name": "Brush", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{" " + alex.ID + " "}},
+			{"name": "Brush", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{" " + alex.ID + " "}},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -726,14 +726,14 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"payee":           "Costco",
 		"expense_date":    "2026-12-07",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "percent",
 		"percents":        map[string]float64{alex.ID: 60, sam.ID: 40},
-		"tax_cents":       0,
+		"tax_minor":       0,
 		"items": []map[string]any{
-			{"name": "Bulk Paper Towels", "amount_cents": 2500, "quantity": 1},
-			{"name": "Coffee Beans", "amount_cents": 7500, "quantity": 1},
+			{"name": "Bulk Paper Towels", "amount_minor": 2500, "quantity": 1},
+			{"name": "Coffee Beans", "amount_minor": 7500, "quantity": 1},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -752,8 +752,8 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	}
 	var pctRef RefundDTO
 	_ = json.Unmarshal(body, &pctRef)
-	if pctRef.AmountCents != 2500 || pctRef.CreditedByUser[alex.ID] != 1500 || pctRef.CreditedByUser[sam.ID] != 1000 {
-		t.Fatalf("unexpected 60/40 item refund: amount=%d credited=%v", pctRef.AmountCents, pctRef.CreditedByUser)
+	if pctRef.AmountMinor != 2500 || pctRef.CreditedByUser[alex.ID] != 1500 || pctRef.CreditedByUser[sam.ID] != 1000 {
+		t.Fatalf("unexpected 60/40 item refund: amount=%d credited=%v", pctRef.AmountMinor, pctRef.CreditedByUser)
 	}
 
 	// 5. Switching itemized -> equal (with no active item refunds) keeps stored items unless explicitly cleared.
@@ -762,10 +762,10 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 		"expense_date":    "2026-12-09",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       200,
+		"tax_minor":       200,
 		"items": []map[string]any{
-			{"name": "Apples", "amount_cents": 800, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
-			{"name": "Bread", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"name": "Apples", "amount_minor": 800, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
+			{"name": "Bread", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -775,7 +775,7 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	_ = json.Unmarshal(body, &itemExp)
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+itemExp.ID, map[string]any{
 		"split_mode":   "equal",
-		"amount_cents": 2000,
+		"amount_minor": 2000,
 		"participants": []string{alex.ID, sam.ID},
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -783,8 +783,8 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	}
 	var switched ExpenseDetailDTO
 	_ = json.Unmarshal(body, &switched)
-	if len(switched.Items) != 2 || switched.TaxCents != 200 {
-		t.Fatalf("expected items and tax preserved on switch to equal, got items=%d tax=%d", len(switched.Items), switched.TaxCents)
+	if len(switched.Items) != 2 || switched.TaxMinor != 200 {
+		t.Fatalf("expected items and tax preserved on switch to equal, got items=%d tax=%d", len(switched.Items), switched.TaxMinor)
 	}
 	// Explicitly clearing items: [] removes them.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+itemExp.ID, map[string]any{
@@ -808,14 +808,14 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"payee":           "Target",
 		"description":     "Coupon Order",
 		"expense_date":    "2026-12-05",
-		"amount_cents":    3800,
+		"amount_minor":    3800,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tax_cents":       400,
+		"tax_minor":       400,
 		"items": []map[string]any{
-			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1},
-			{"name": "Running Hat", "amount_cents": 3000, "quantity": 1},
+			{"name": "Dish Soap", "amount_minor": 1000, "quantity": 1},
+			{"name": "Running Hat", "amount_minor": 3000, "quantity": 1},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -839,8 +839,8 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 	}
 	var cappedRef RefundDTO
 	_ = json.Unmarshal(body, &cappedRef)
-	if cappedRef.AmountCents != 3800 || cappedRef.CreditedByUser[alex.ID] != 1900 || cappedRef.CreditedByUser[sam.ID] != 1900 {
-		t.Fatalf("expected capped refund $38.00 (1900/1900), got amount=%d credited=%v", cappedRef.AmountCents, cappedRef.CreditedByUser)
+	if cappedRef.AmountMinor != 3800 || cappedRef.CreditedByUser[alex.ID] != 1900 || cappedRef.CreditedByUser[sam.ID] != 1900 {
+		t.Fatalf("expected capped refund $38.00 (1900/1900), got amount=%d credited=%v", cappedRef.AmountMinor, cappedRef.CreditedByUser)
 	}
 
 	// 1b. Any additional refund when $0.00 remains is rejected with 422.
@@ -848,7 +848,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"refund_date":  "2026-12-07",
 		"mode":         "proportional",
 		"status":       "confirmed",
-		"amount_cents": 1,
+		"amount_minor": 1,
 	})
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "remaining refundable balance") {
 		t.Fatalf("proportional over-refund status=%d want 422, body=%s", resp.StatusCode, string(body))
@@ -860,14 +860,14 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"payee":           "Target",
 		"description":     "Sequential Coupon Order",
 		"expense_date":    "2026-12-05",
-		"amount_cents":    3800,
+		"amount_minor":    3800,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tax_cents":       400,
+		"tax_minor":       400,
 		"items": []map[string]any{
-			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1},
-			{"name": "Running Hat", "amount_cents": 3000, "quantity": 1},
+			{"name": "Dish Soap", "amount_minor": 1000, "quantity": 1},
+			{"name": "Running Hat", "amount_minor": 3000, "quantity": 1},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -888,8 +888,8 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 	}
 	var soapRef RefundDTO
 	_ = json.Unmarshal(body, &soapRef)
-	if soapRef.AmountCents != 1100 {
-		t.Fatalf("soap refund = %d, want 1100", soapRef.AmountCents)
+	if soapRef.AmountMinor != 1100 {
+		t.Fatalf("soap refund = %d, want 1100", soapRef.AmountMinor)
 	}
 
 	// Explicit override on Running Hat exceeding remaining $27.00 -> 422.
@@ -897,7 +897,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"refund_date":  "2026-12-06",
 		"mode":         "items",
 		"status":       "confirmed",
-		"amount_cents": 3000,
+		"amount_minor": 3000,
 		"items":        []map[string]any{{"expense_item_id": seqExp.Items[1].ID, "quantity": 1}},
 	})
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "remaining refundable balance ($27.00)") {
@@ -916,8 +916,8 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 	}
 	var hatRef RefundDTO
 	_ = json.Unmarshal(body, &hatRef)
-	if hatRef.AmountCents != 2700 {
-		t.Fatalf("hat refund = %d, want 2700", hatRef.AmountCents)
+	if hatRef.AmountMinor != 2700 {
+		t.Fatalf("hat refund = %d, want 2700", hatRef.AmountMinor)
 	}
 
 	// 3. Cumulative cap across proportional, custom, pending, and restore + parent PATCH.
@@ -925,7 +925,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"payee":           "REI",
 		"description":     "Camping Gear",
 		"expense_date":    "2026-12-05",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
@@ -941,7 +941,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"refund_date":  "2026-12-06",
 		"mode":         "proportional",
 		"status":       "pending",
-		"amount_cents": 6000,
+		"amount_minor": 6000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create pending $60 refund status=%d body=%s", resp.StatusCode, string(body))
@@ -954,7 +954,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"refund_date":    "2026-12-07",
 		"mode":           "custom",
 		"status":         "confirmed",
-		"amount_cents":   4001,
+		"amount_minor":   4001,
 		"custom_credits": map[string]int64{sam.ID: 4001},
 	})
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "remaining refundable balance ($40.00)") {
@@ -963,7 +963,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 
 	// PATCH lowering parent amount below $60.00 active refunded total -> 409.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+reiExp.ID, map[string]any{
-		"amount_cents": 5999,
+		"amount_minor": 5999,
 	})
 	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "already refunded") {
 		t.Fatalf("PATCH parent below refunded total status=%d want 409, body=%s", resp.StatusCode, string(body))
@@ -971,7 +971,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 
 	// PATCH lowering parent amount to exactly $60.00 succeeds.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+reiExp.ID, map[string]any{
-		"amount_cents": 6000,
+		"amount_minor": 6000,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PATCH parent to exact refunded total status=%d want 200, body=%s", resp.StatusCode, string(body))
@@ -986,7 +986,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"refund_date":  "2026-12-08",
 		"mode":         "proportional",
 		"status":       "confirmed",
-		"amount_cents": 2500,
+		"amount_minor": 2500,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create $25 refund status=%d body=%s", resp.StatusCode, string(body))
@@ -1004,10 +1004,10 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"expense_date":    "2026-12-05",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       500,
+		"tax_minor":       500,
 		"items": []map[string]any{
-			{"name": "Jacket", "amount_cents": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
-			{"name": "Socks", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
+			{"name": "Jacket", "amount_minor": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"name": "Socks", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -1038,7 +1038,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		"refund_date":  "2026-12-07",
 		"mode":         "proportional",
 		"status":       "confirmed",
-		"amount_cents": 2000,
+		"amount_minor": 2000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create intervening $20 proportional refund status=%d body=%s", resp.StatusCode, string(body))
@@ -1050,16 +1050,45 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		t.Fatalf("restore items refund exceeding dollar cap status=%d want 409, body=%s", resp.StatusCode, string(body))
 	}
 
-	// 5. PATCH reducing itemized total below active refunded sum ($20.00) via tax_cents/items
-	//    WITHOUT passing amount_cents -> 409 Conflict.
+	// 5. PATCH reducing itemized total below active refunded sum ($20.00) via tax_minor/items
+	//    WITHOUT passing amount_minor -> 409 Conflict.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+itExp.ID, map[string]any{
-		"tax_cents": 0,
+		"tax_minor": 0,
 		"items": []map[string]any{
-			{"id": itExp.Items[0].ID, "name": "Jacket", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
-			{"id": itExp.Items[1].ID, "name": "Socks", "amount_cents": 500, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
+			{"id": itExp.Items[0].ID, "name": "Jacket", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"id": itExp.Items[1].ID, "name": "Socks", "amount_minor": 500, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
 		},
 	})
 	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "already refunded") {
 		t.Fatalf("PATCH itemized items/tax below refunded total status=%d want 409, body=%s", resp.StatusCode, string(body))
+	}
+}
+
+func TestRefundLegacyItemsAmountCentsFallback(t *testing.T) {
+	// Legacy amount_cents populates AmountMinor.
+	got := parseRefundItemsJSON(`[{"expense_item_id":"item_1","quantity":1,"amount_cents":1200}]`)
+	if len(got) != 1 || got[0].ExpenseItemID != "item_1" || got[0].Quantity != 1 || got[0].AmountMinor != 1200 {
+		t.Fatalf("legacy amount_cents parse = %+v, want AmountMinor=1200", got)
+	}
+
+	// Zero legacy amount_cents stays 0 safely.
+	gotZero := parseRefundItemsJSON(`[{"expense_item_id":"item_zero","quantity":2,"amount_cents":0}]`)
+	if len(gotZero) != 1 || gotZero[0].AmountMinor != 0 {
+		t.Fatalf("zero legacy amount_cents parse = %+v, want AmountMinor=0", gotZero)
+	}
+
+	// Modern amount_minor takes precedence when both keys exist.
+	gotBoth := parseRefundItemsJSON(`[{"expense_item_id":"item_both","quantity":1,"amount_minor":900,"amount_cents":1200}]`)
+	if len(gotBoth) != 1 || gotBoth[0].AmountMinor != 900 {
+		t.Fatalf("both keys parse = %+v, want AmountMinor=900", gotBoth)
+	}
+
+	// Re-serializing always writes amount_minor and never amount_cents.
+	rawOut, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal parsed refund items: %v", err)
+	}
+	if !strings.Contains(string(rawOut), `"amount_minor":1200`) || strings.Contains(string(rawOut), "amount_cents") {
+		t.Fatalf("re-serialized refund items = %s, want amount_minor only", string(rawOut))
 	}
 }

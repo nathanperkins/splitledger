@@ -20,17 +20,17 @@ type VenmoLinks struct {
 	DesktopURL      string
 }
 
-// BuildVenmoLinks validates recipientHandle and amountCents and returns a mobile deep link
+// BuildVenmoLinks validates recipientHandle and amountMinor and returns a mobile deep link
 // and desktop web fallback URL with percent-encoded query parameters.
-func BuildVenmoLinks(recipientHandle string, amountCents int64, note string) (VenmoLinks, error) {
+func BuildVenmoLinks(recipientHandle string, amountMinor int64, note string) (VenmoLinks, error) {
 	handle := strings.TrimSpace(recipientHandle)
 	handle = strings.TrimPrefix(handle, "@")
 	handle = strings.TrimSpace(handle)
 	if !validVenmoHandleRe.MatchString(handle) {
 		return VenmoLinks{}, fmt.Errorf("invalid Venmo handle %q: must match ^[A-Za-z0-9_-]+$", recipientHandle)
 	}
-	if amountCents <= 0 {
-		return VenmoLinks{}, fmt.Errorf("Venmo amount must be positive, got %d", amountCents)
+	if amountMinor <= 0 {
+		return VenmoLinks{}, fmt.Errorf("Venmo amount must be positive, got %d", amountMinor)
 	}
 
 	resolvedNote := strings.TrimSpace(note)
@@ -38,7 +38,7 @@ func BuildVenmoLinks(recipientHandle string, amountCents int64, note string) (Ve
 		resolvedNote = defaultVenmoNote
 	}
 	encodedNote := strings.ReplaceAll(url.QueryEscape(resolvedNote), "+", "%20")
-	amountFormatted := fmt.Sprintf("%d.%02d", amountCents/100, amountCents%100)
+	amountFormatted := fmt.Sprintf("%d.%02d", amountMinor/100, amountMinor%100)
 
 	return VenmoLinks{
 		Handle:          handle,

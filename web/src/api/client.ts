@@ -749,12 +749,12 @@ export const api = {
 
   getVenmoLink: (
     groupId: string,
-    params: { toUserId: string; amountCents?: number; note?: string },
+    params: { toUserId: string; amountMinor?: number; note?: string },
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams({ to_user_id: params.toUserId });
-    if (params.amountCents && params.amountCents > 0) {
-      qs.set('amount_cents', String(params.amountCents));
+    if (params.amountMinor && params.amountMinor > 0) {
+      qs.set('amount_minor', String(params.amountMinor));
     }
     if (params.note && params.note.trim()) {
       qs.set('note', params.note.trim());
@@ -1137,7 +1137,7 @@ export type ReceiptConfigDTO = components['schemas']['ReceiptConfigOutputBody'];
 
 export interface ScanReceiptLineItem {
   name: string;
-  amount_cents: number;
+  amount_minor: number;
   quantity: number;
 }
 
@@ -1155,9 +1155,9 @@ export interface ScanReceiptResponse {
   suggested_category?: string;
   suggested_tags: string[];
   items: ScanReceiptLineItem[];
-  tax_cents: number;
-  tip_cents: number;
-  total_cents: number;
+  tax_minor: number;
+  tip_minor: number;
+  total_minor: number;
   parser_mode: 'attach_only' | 'gemini' | 'mock';
   warnings: string[];
 }

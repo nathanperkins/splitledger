@@ -24,11 +24,11 @@ type SettlementDetailExpenseDTO struct {
 	Category      string   `json:"category"`
 	Tags          []string `json:"tags"`
 	ExpenseDate   string   `json:"expense_date"`
-	TotalCents    int64    `json:"total_cents"`
+	TotalMinor    int64    `json:"total_minor"`
 	PaidByUserID  string   `json:"paid_by_user_id"`
 	PaidByName    string   `json:"paid_by_name"`
-	OwedCents     int64    `json:"owed_cents"`
-	UserNetCents  int64    `json:"user_net_cents"`
+	OwedMinor     int64    `json:"owed_minor"`
+	UserNetMinor  int64    `json:"user_net_minor"`
 	HasBeenEdited bool     `json:"has_been_edited"`
 }
 
@@ -42,11 +42,11 @@ type SettlementDetailRefundDTO struct {
 	Category          string   `json:"category"`
 	Tags              []string `json:"tags"`
 	RefundDate        string   `json:"refund_date"`
-	AmountCents       int64    `json:"amount_cents"`
+	AmountMinor       int64    `json:"amount_minor"`
 	ReceivedByUserID  string   `json:"received_by_user_id"`
 	ReceivedByName    string   `json:"received_by_name"`
-	CreditedCents     int64    `json:"credited_cents"`
-	UserNetCents      int64    `json:"user_net_cents"`
+	CreditedMinor     int64    `json:"credited_minor"`
+	UserNetMinor      int64    `json:"user_net_minor"`
 	Status            string   `json:"status"`
 }
 
@@ -61,11 +61,11 @@ type SettlementDetailAdjustmentDTO struct {
 	Kind                    string   `json:"kind" enum:"edit,reversal"`
 	BaselineCheckpointLabel string   `json:"baseline_checkpoint_label"`
 	BaselineSettledDate     string   `json:"baseline_settled_date"`
-	BaselineTotalCents      int64    `json:"baseline_total_cents"`
-	BaselineUserNetCents    int64    `json:"baseline_user_net_cents"`
-	UpdatedTotalCents       int64    `json:"updated_total_cents"`
-	UpdatedUserNetCents     int64    `json:"updated_user_net_cents"`
-	DeltaCents              int64    `json:"delta_cents"`
+	BaselineTotalMinor      int64    `json:"baseline_total_minor"`
+	BaselineUserNetMinor    int64    `json:"baseline_user_net_minor"`
+	UpdatedTotalMinor       int64    `json:"updated_total_minor"`
+	UpdatedUserNetMinor     int64    `json:"updated_user_net_minor"`
+	DeltaMinor              int64    `json:"delta_minor"`
 	Summary                 string   `json:"summary"`
 }
 
@@ -75,10 +75,10 @@ type SettlementCycleSpendingDTO struct {
 	ActiveTag             string                `json:"active_tag,omitempty"`
 	AvailableCategories   []string              `json:"available_categories"`
 	AvailableTags         []string              `json:"available_tags"`
-	GrossSpendCents       int64                 `json:"gross_spend_cents"`
-	ConfirmedRefundsCents int64                 `json:"confirmed_refunds_cents"`
-	NetSpendCents         int64                 `json:"net_spend_cents"`
-	PendingRefundsCents   int64                 `json:"pending_refunds_cents"`
+	GrossSpendMinor       int64                 `json:"gross_spend_minor"`
+	ConfirmedRefundsMinor int64                 `json:"confirmed_refunds_minor"`
+	NetSpendMinor         int64                 `json:"net_spend_minor"`
+	PendingRefundsMinor   int64                 `json:"pending_refunds_minor"`
 	ByCategory            []CategorySpendingDTO `json:"by_category"`
 	ByTag                 []TagSpendingDTO      `json:"by_tag"`
 }
@@ -96,8 +96,8 @@ type SettlementCheckpointDetailResponse struct {
 	PeriodEndDate        string                          `json:"period_end_date"`
 	PreviousCheckpointID string                          `json:"previous_checkpoint_id,omitempty"`
 	NextCheckpointID     string                          `json:"next_checkpoint_id,omitempty"`
-	NetSettledCents      int64                           `json:"net_settled_cents" doc:"Signed net balance settled for the caller across expenses, refunds, and adjustments in this cycle"`
-	TotalPaymentCents    int64                           `json:"total_payment_cents" doc:"Unsigned gross transfer volume (sum of payment amount_cents) linked to this checkpoint"`
+	NetSettledMinor      int64                           `json:"net_settled_minor" doc:"Signed net balance settled for the caller across expenses, refunds, and adjustments in this cycle"`
+	TotalPaymentMinor    int64                           `json:"total_payment_minor" doc:"Unsigned gross transfer volume (sum of payment amount_minor) linked to this checkpoint"`
 	Payments             []SettlementDTO                 `json:"payments"`
 	Expenses             []SettlementDetailExpenseDTO    `json:"expenses"`
 	Refunds              []SettlementDetailRefundDTO     `json:"refunds"`
@@ -183,10 +183,10 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			return err
 		}
 		payments := make([]SettlementDTO, 0, len(paymentRows))
-		var totalPaymentCents int64
+		var totalPaymentMinor int64
 		for _, st := range paymentRows {
 			payments = append(payments, settlementToDTO(st, members.Names))
-			totalPaymentCents += st.AmountCents
+			totalPaymentMinor += st.AmountMinor
 		}
 
 		adjRows, err := q.ListSettledAdjustmentsForCheckpoint(ctx, sqlc.ListSettledAdjustmentsForCheckpointParams{
@@ -259,7 +259,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 		// so we do not double-count their full snapshot total alongside the adjustment delta.
 		settledAdjExpIDs := make(map[string]struct{}, len(adjRows))
 		adjustments := make([]SettlementDetailAdjustmentDTO, 0, len(adjRows))
-		var netSettledCents int64
+		var netSettledMinor int64
 
 		availCatMap := make(map[string]string)
 		availTagSet := make(map[string]struct{})
@@ -301,14 +301,14 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				Kind:                    adj.Kind,
 				BaselineCheckpointLabel: checkpointLabel(int(baseCP.Seq)),
 				BaselineSettledDate:     baseCP.SettledDate,
-				BaselineTotalCents:      adj.BaselineTotalCents,
-				BaselineUserNetCents:    adj.BaselineUserNetCents,
-				UpdatedTotalCents:       adj.UpdatedTotalCents,
-				UpdatedUserNetCents:     adj.UpdatedUserNetCents,
-				DeltaCents:              adj.DeltaCents,
+				BaselineTotalMinor:      adj.BaselineTotalMinor,
+				BaselineUserNetMinor:    adj.BaselineUserNetMinor,
+				UpdatedTotalMinor:       adj.UpdatedTotalMinor,
+				UpdatedUserNetMinor:     adj.UpdatedUserNetMinor,
+				DeltaMinor:              adj.DeltaMinor,
 				Summary:                 adj.Summary,
 			})
-			netSettledCents += adj.DeltaCents
+			netSettledMinor += adj.DeltaMinor
 		}
 
 		catAgg := make(map[string]*CategorySpendingDTO)
@@ -358,7 +358,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			if !hasLive || exp.DeletedAt.Valid {
 				hasBeenEdited = true
 			} else if expHasAdjustment[sn.ExpenseID] ||
-				exp.AmountCents != sn.TotalCents ||
+				exp.AmountMinor != sn.TotalMinor ||
 				exp.Payee != sn.Payee ||
 				exp.Description != sn.Description ||
 				exp.PaidByUserID != sn.PaidByUserID ||
@@ -375,14 +375,14 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				Category:      cat,
 				Tags:          tags,
 				ExpenseDate:   sn.ExpenseDate,
-				TotalCents:    sn.TotalCents,
+				TotalMinor:    sn.TotalMinor,
 				PaidByUserID:  sn.PaidByUserID,
 				PaidByName:    members.Names[sn.PaidByUserID],
-				OwedCents:     sn.OwedCents,
-				UserNetCents:  sn.UserNetCents,
+				OwedMinor:     sn.OwedMinor,
+				UserNetMinor:  sn.UserNetMinor,
 				HasBeenEdited: hasBeenEdited,
 			})
-			netSettledCents += sn.UserNetCents
+			netSettledMinor += sn.UserNetMinor
 
 			if sn.ExpenseDate != "" {
 				if periodStart == "" || sn.ExpenseDate < periodStart {
@@ -394,10 +394,10 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			}
 
 			if matchesCategoryFilter(cat, filterCategory) && matchesTagFilter(tags, filterTag) {
-				grossSpend += sn.TotalCents
-				ensureCat(cat).GrossSpendCents += sn.TotalCents
+				grossSpend += sn.TotalMinor
+				ensureCat(cat).GrossSpendMinor += sn.TotalMinor
 				for _, tag := range tags {
-					ensureTag(tag).GrossSpendCents += sn.TotalCents
+					ensureTag(tag).GrossSpendMinor += sn.TotalMinor
 				}
 			}
 		}
@@ -431,20 +431,20 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				Category:          cat,
 				Tags:              tags,
 				RefundDate:        rs.RefundDate,
-				AmountCents:       rs.AmountCents,
+				AmountMinor:       rs.AmountMinor,
 				ReceivedByUserID:  rs.ReceivedByUserID,
 				ReceivedByName:    members.Names[rs.ReceivedByUserID],
-				CreditedCents:     rs.CreditedCents,
-				UserNetCents:      rs.UserNetCents,
+				CreditedMinor:     rs.CreditedMinor,
+				UserNetMinor:      rs.UserNetMinor,
 				Status:            status,
 			})
-			netSettledCents += rs.UserNetCents
+			netSettledMinor += rs.UserNetMinor
 
 			if matchesCategoryFilter(cat, filterCategory) && matchesTagFilter(tags, filterTag) {
-				confirmedRefunds += rs.AmountCents
-				ensureCat(cat).ConfirmedRefundsCents += rs.AmountCents
+				confirmedRefunds += rs.AmountMinor
+				ensureCat(cat).ConfirmedRefundsMinor += rs.AmountMinor
 				for _, tag := range tags {
-					ensureTag(tag).ConfirmedRefundsCents += rs.AmountCents
+					ensureTag(tag).ConfirmedRefundsMinor += rs.AmountMinor
 				}
 			}
 		}
@@ -487,18 +487,18 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 
 		byCategory := make([]CategorySpendingDTO, 0, len(catAgg))
 		for _, entry := range catAgg {
-			entry.NetSpendCents = entry.GrossSpendCents - entry.ConfirmedRefundsCents
+			entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
 			byCategory = append(byCategory, *entry)
 		}
 		slices.SortFunc(byCategory, func(a, b CategorySpendingDTO) int {
-			if a.NetSpendCents != b.NetSpendCents {
-				if a.NetSpendCents > b.NetSpendCents {
+			if a.NetSpendMinor != b.NetSpendMinor {
+				if a.NetSpendMinor > b.NetSpendMinor {
 					return -1
 				}
 				return 1
 			}
-			if a.GrossSpendCents != b.GrossSpendCents {
-				if a.GrossSpendCents > b.GrossSpendCents {
+			if a.GrossSpendMinor != b.GrossSpendMinor {
+				if a.GrossSpendMinor > b.GrossSpendMinor {
 					return -1
 				}
 				return 1
@@ -508,12 +508,12 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 
 		byTag := make([]TagSpendingDTO, 0, len(tagAgg))
 		for _, entry := range tagAgg {
-			entry.NetSpendCents = entry.GrossSpendCents - entry.ConfirmedRefundsCents
+			entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
 			byTag = append(byTag, *entry)
 		}
 		slices.SortFunc(byTag, func(a, b TagSpendingDTO) int {
-			if a.NetSpendCents != b.NetSpendCents {
-				if a.NetSpendCents > b.NetSpendCents {
+			if a.NetSpendMinor != b.NetSpendMinor {
+				if a.NetSpendMinor > b.NetSpendMinor {
 					return -1
 				}
 				return 1
@@ -545,8 +545,8 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			PeriodEndDate:        periodEnd,
 			PreviousCheckpointID: prevCPID,
 			NextCheckpointID:     nextCPID,
-			NetSettledCents:      netSettledCents,
-			TotalPaymentCents:    totalPaymentCents,
+			NetSettledMinor:      netSettledMinor,
+			TotalPaymentMinor:    totalPaymentMinor,
 			Payments:             payments,
 			Expenses:             expenses,
 			Refunds:              refunds,
@@ -556,10 +556,10 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				ActiveTag:             filterTag,
 				AvailableCategories:   availableCategories,
 				AvailableTags:         availableTags,
-				GrossSpendCents:       grossSpend,
-				ConfirmedRefundsCents: confirmedRefunds,
-				NetSpendCents:         grossSpend - confirmedRefunds,
-				PendingRefundsCents:   0,
+				GrossSpendMinor:       grossSpend,
+				ConfirmedRefundsMinor: confirmedRefunds,
+				NetSpendMinor:         grossSpend - confirmedRefunds,
+				PendingRefundsMinor:   0,
 				ByCategory:            byCategory,
 				ByTag:                 byTag,
 			},

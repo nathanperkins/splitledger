@@ -409,7 +409,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	resp, body := env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", env.group.ID), map[string]any{
 		"description":     "Dinner",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    6000,
+		"amount_minor":    6000,
 		"paid_by_user_id": env.alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{env.alex.ID, env.sam.ID},
@@ -477,7 +477,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	// 4. Recurring bill confirm triggers push to Sam.
 	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring", env.group.ID), map[string]any{
 		"description":     "Internet",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": env.alex.ID,
 		"next_run_date":   "2026-12-01",
 	}, env.alex.ID)
@@ -504,7 +504,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 		"refund_date":  "2026-12-21",
 		"mode":         "proportional",
 		"status":       "pending",
-		"amount_cents": amt,
+		"amount_minor": amt,
 	}, env.alex.ID)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("refund failed (%d): %s", resp.StatusCode, string(body))
@@ -537,7 +537,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", env.group.ID), map[string]any{
 		"from_user_id": env.sam.ID,
 		"to_user_id":   env.alex.ID,
-		"amount_cents": 5500,
+		"amount_minor": 5500,
 		"method":       "venmo",
 		"settled_date": "2026-12-22",
 	}, env.sam.ID)
@@ -551,7 +551,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	// 7. PATCH settled expense sends post-settlement adjustment push.
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", env.group.ID, exp.ID), map[string]any{
-		"amount_cents": 7000,
+		"amount_minor": 7000,
 	}, env.alex.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("patch settled expense failed (%d): %s", resp.StatusCode, string(body))

@@ -26,11 +26,11 @@ import { formatExpenseTitle } from '../lib/expenseLabel';
 import {
   allocateByWeights,
   allocateExactBigInt,
-  centsToInputValue,
-  formatCents,
+  minorToInputValue,
+  formatMinor,
   formatNum,
   formatScaledDecimalBigInt,
-  parseDollarsToCents,
+  parseDecimalToMinor,
   parseScaledDecimalBigInt,
 } from '../lib/money';
 import {
@@ -64,7 +64,7 @@ interface ParentExpenseOption {
   id: string;
   description: string;
   expenseDate: string;
-  amountCents: number;
+  amountMinor: number;
   settled: boolean;
 }
 
@@ -143,7 +143,7 @@ function buildParentExpenseOptions(res: LedgerResponse): ParentExpenseOption[] {
       id: e.id,
       description: formatExpenseTitle(e.payee, e.description),
       expenseDate: e.expense_date,
-      amountCents: e.amount_cents,
+      amountMinor: e.amount_minor,
       settled: false,
     });
   }
@@ -155,7 +155,7 @@ function buildParentExpenseOptions(res: LedgerResponse): ParentExpenseOption[] {
       id: s.expense_id,
       description: formatExpenseTitle(s.payee, s.description),
       expenseDate: s.expense_date,
-      amountCents: s.adjusted_total_cents > 0 ? s.adjusted_total_cents : s.total_cents,
+      amountMinor: s.adjusted_total_minor > 0 ? s.adjusted_total_minor : s.total_minor,
       settled: true,
     });
   }
@@ -172,7 +172,7 @@ function buildRowFormState(
   const cfg = row.split_config ?? {};
   const equalPct = memberIds.length > 0 ? 100 / memberIds.length : 0;
   const eqAlloc = allocateByWeights(
-    row.amount_cents,
+    row.amount_minor,
     Object.fromEntries(memberIds.map((id) => [id, 1])),
   );
 
@@ -187,7 +187,7 @@ function buildRowFormState(
     cfg.percents && Object.keys(cfg.percents).length > 0,
   );
   const hasConfiguredExacts = Boolean(
-    cfg.exact_cents && Object.keys(cfg.exact_cents).length > 0,
+    cfg.exact_minor && Object.keys(cfg.exact_minor).length > 0,
   );
   const hasConfiguredShares = Boolean(
     cfg.shares && Object.keys(cfg.shares).length > 0,
@@ -204,10 +204,10 @@ function buildRowFormState(
         : '0'
       : formatNum(equalPct);
     exacts[id] = hasConfiguredExacts
-      ? id in cfg.exact_cents!
-        ? centsToInputValue(cfg.exact_cents![id])
+      ? id in cfg.exact_minor!
+        ? minorToInputValue(cfg.exact_minor![id])
         : '0.00'
-      : centsToInputValue(eqAlloc[id] ?? 0);
+      : minorToInputValue(eqAlloc[id] ?? 0);
     shares[id] = hasConfiguredShares
       ? id in cfg.shares!
         ? formatNum(cfg.shares![id])
@@ -220,7 +220,7 @@ function buildRowFormState(
     payee: row.payee ?? '',
     description: row.description,
     rowDate: row.row_date,
-    amountDollars: centsToInputValue(row.amount_cents),
+    amountDollars: minorToInputValue(row.amount_minor),
     category: row.category || 'Other',
     tagsText: row.tags.join(', '),
     metadataPairs: createMetadataPairsFromRecord(row.metadata),
@@ -268,7 +268,7 @@ function bigIntRecordToNumbers(
 function compileSplitPreview(
   state: RowFormState,
   members: GroupMemberDTO[],
-  amountCents: number | null,
+  amountMinor: number | null,
 ): {
   splitConfig?: ImportSplitConfig;
   breakdown?: Record<string, number>;
@@ -288,8 +288,8 @@ function compileSplitPreview(
     return {
       splitConfig: { participants: state.participants },
       breakdown:
-        amountCents && amountCents > 0
-          ? bigIntRecordToNumbers(allocateExactBigInt(BigInt(amountCents), weights))
+        amountMinor && amountMinor > 0
+          ? bigIntRecordToNumbers(allocateExactBigInt(BigInt(amountMinor), weights))
           : undefined,
     };
   }
@@ -319,33 +319,33 @@ function compileSplitPreview(
     return {
       splitConfig: { percents },
       breakdown:
-        amountCents && amountCents > 0
-          ? bigIntRecordToNumbers(allocateExactBigInt(BigInt(amountCents), scaledWeights))
+        amountMinor && amountMinor > 0
+          ? bigIntRecordToNumbers(allocateExactBigInt(BigInt(amountMinor), scaledWeights))
           : undefined,
     };
   }
   if (state.splitMode === 'exact') {
-    if (amountCents === null || amountCents <= 0) {
+    if (amountMinor === null || amountMinor <= 0) {
       return { error: 'Enter a valid amount before setting exact splits.' };
     }
-    const exactCents: Record<string, number> = {};
+    const exactMinor: Record<string, number> = {};
     let sum = 0;
     for (const id of memberIds) {
-      const parsed = parseDollarsToCents(state.exacts[id] || '0');
+      const parsed = parseDecimalToMinor(state.exacts[id] || '0');
       if (parsed === null) {
         return { error: 'Exact splits must be valid non-negative dollar amounts.' };
       }
-      exactCents[id] = parsed;
+      exactMinor[id] = parsed;
       sum += parsed;
     }
-    if (sum !== amountCents) {
+    if (sum !== amountMinor) {
       return {
-        error: `Exact splits total ${formatCents(sum)} — must equal ${formatCents(amountCents)}.`,
+        error: `Exact splits total ${formatMinor(sum)} — must equal ${formatMinor(amountMinor)}.`,
       };
     }
     return {
-      splitConfig: { exact_cents: exactCents },
-      breakdown: exactCents,
+      splitConfig: { exact_minor: exactMinor },
+      breakdown: exactMinor,
     };
   }
   // shares
@@ -370,8 +370,8 @@ function compileSplitPreview(
   return {
     splitConfig: { shares },
     breakdown:
-      amountCents && amountCents > 0
-        ? bigIntRecordToNumbers(allocateExactBigInt(BigInt(amountCents), scaledWeights))
+      amountMinor && amountMinor > 0
+        ? bigIntRecordToNumbers(allocateExactBigInt(BigInt(amountMinor), scaledWeights))
         : undefined,
   };
 }
@@ -393,8 +393,8 @@ function compileRowPatch(
   if (hasTooManyDecimals(state.amountDollars)) {
     return { error: 'Amount can have at most 2 decimal places.' };
   }
-  const amountCents = parseDollarsToCents(state.amountDollars);
-  if (amountCents === null || amountCents <= 0) {
+  const amountMinor = parseDecimalToMinor(state.amountDollars);
+  if (amountMinor === null || amountMinor <= 0) {
     return { error: 'Enter a positive dollar amount.' };
   }
 
@@ -402,7 +402,7 @@ function compileRowPatch(
     row_date: rowDate,
     payee,
     description,
-    amount_cents: amountCents,
+    amount_minor: amountMinor,
     is_refund: state.isRefund,
     category: state.category || undefined,
     tags: normalizeTagsText(state.tagsText),
@@ -426,7 +426,7 @@ function compileRowPatch(
       payload.suggested_parent_expense_id = '';
     }
   } else {
-    const splitCompiled = compileSplitPreview(state, members, amountCents);
+    const splitCompiled = compileSplitPreview(state, members, amountMinor);
     if (splitCompiled.error) {
       return { error: splitCompiled.error };
     }
@@ -1676,8 +1676,8 @@ export function ImportView({
     local: RowFormState,
     disabled: boolean,
   ) => {
-    const amountCents = parseDollarsToCents(local.amountDollars);
-    const preview = compileSplitPreview(local, group.members, amountCents);
+    const amountMinor = parseDecimalToMinor(local.amountDollars);
+    const preview = compileSplitPreview(local, group.members, amountMinor);
     if (local.splitMode === 'default') {
       return null;
     }
@@ -1849,7 +1849,7 @@ export function ImportView({
                   (preview.breakdown?.[m.id] ?? 0) > 0 ||
                   local.splitMode !== 'equal',
               )
-              .map((m) => `${m.name}: ${formatCents(preview.breakdown?.[m.id] ?? 0)}`)
+              .map((m) => `${m.name}: ${formatMinor(preview.breakdown?.[m.id] ?? 0)}`)
               .join(' · ')}
           </div>
         ) : null}
@@ -2295,10 +2295,10 @@ export function ImportView({
                         )}
                         <span className="import-row-amount mono tabular">
                           {(isCommitted ? row.is_refund : local.isRefund) ? '-' : ''}
-                          {formatCents(
+                          {formatMinor(
                             isCommitted
-                              ? row.amount_cents
-                              : parseDollarsToCents(local.amountDollars) ?? row.amount_cents,
+                              ? row.amount_minor
+                              : parseDecimalToMinor(local.amountDollars) ?? row.amount_minor,
                           )}
                         </span>
                       </div>
@@ -2610,7 +2610,7 @@ export function ImportView({
                                 )}
                                 {parentOptions.map((opt) => (
                                   <option key={opt.id} value={opt.id}>
-                                    {opt.description} ({formatCents(opt.amountCents)} ·{' '}
+                                    {opt.description} ({formatMinor(opt.amountMinor)} ·{' '}
                                     {formatShortDate(opt.expenseDate)}
                                     {opt.settled ? ' · settled' : ''})
                                   </option>

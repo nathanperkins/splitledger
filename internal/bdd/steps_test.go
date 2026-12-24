@@ -199,27 +199,27 @@ func tableToMaps(t *godog.Table) []map[string]string {
 func assertOpenCycleNetInvariant(l *api.LedgerResponse, userID, userName string) error {
 	var computed int64
 	for _, e := range l.OpenExpenses {
-		computed += e.UserNetCents
+		computed += e.UserNetMinor
 	}
 	for _, r := range l.OpenRefunds {
-		computed += r.UserNetCents
+		computed += r.UserNetMinor
 	}
 	for _, a := range l.OpenAdjustments {
-		computed += a.DeltaCents
+		computed += a.DeltaMinor
 	}
 	for _, st := range l.OpenSettlements {
 		switch userID {
 		case st.FromUserID:
-			computed += st.AmountCents
+			computed += st.AmountMinor
 		case st.ToUserID:
-			computed -= st.AmountCents
+			computed -= st.AmountMinor
 		}
 	}
-	if computed != l.OpenCycleNetCents {
-		return fmt.Errorf("%s independently summed OpenCycleNet (%d) != API OpenCycleNet (%d)", userName, computed, l.OpenCycleNetCents)
+	if computed != l.OpenCycleNetMinor {
+		return fmt.Errorf("%s independently summed OpenCycleNet (%d) != API OpenCycleNet (%d)", userName, computed, l.OpenCycleNetMinor)
 	}
-	if l.OpenCycleNetCents != l.YourBalanceCents {
-		return fmt.Errorf("%s OpenCycleNet (%d) != YourBalance (%d)", userName, l.OpenCycleNetCents, l.YourBalanceCents)
+	if l.OpenCycleNetMinor != l.YourBalanceMinor {
+		return fmt.Errorf("%s OpenCycleNet (%d) != YourBalance (%d)", userName, l.OpenCycleNetMinor, l.YourBalanceMinor)
 	}
 	return nil
 }
@@ -293,7 +293,7 @@ func (sc *scenarioContext) whenUserAddsExpenseTable(actorName string, tbl *godog
 		return fmt.Errorf("expected at least one expense row")
 	}
 	row := rows[0]
-	amt, err := parseDollarCents(row["amount"])
+	amt, err := parseDollarMinor(row["amount"])
 	if err != nil {
 		return err
 	}
@@ -322,7 +322,7 @@ func (sc *scenarioContext) whenUserAddsExpenseTable(actorName string, tbl *godog
 		"expense_date":    row["date"],
 		"icon":            row["icon"],
 		"tags":            tags,
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": paidBy.ID,
 		"split_mode":      row["split_mode"],
 		"participants":    participants,
@@ -342,13 +342,13 @@ func (sc *scenarioContext) thenExpenseSplitsTotal(expected string) error {
 	if sc.lastExpense == nil || len(sc.lastExpense.Splits) == 0 {
 		return fmt.Errorf("expected non-empty expense splits")
 	}
-	want, err := parseDollarCents(expected)
+	want, err := parseDollarMinor(expected)
 	if err != nil {
 		return err
 	}
 	var sum int64
 	for _, sp := range sc.lastExpense.Splits {
-		sum += sp.OwedCents
+		sum += sp.OwedMinor
 	}
 	if sum != want {
 		return fmt.Errorf("splits sum = %d, want %d", sum, want)
@@ -363,13 +363,13 @@ func (sc *scenarioContext) thenMemberOwedDeterministic(tbl *godog.Table) error {
 	}
 	owedByName := make(map[string]int64, len(sc.lastExpense.Splits))
 	for _, sp := range sc.lastExpense.Splits {
-		owedByName[sp.UserName] = sp.OwedCents
+		owedByName[sp.UserName] = sp.OwedMinor
 	}
 	if len(owedByName) != len(rows) {
 		return fmt.Errorf("split participant count = %d, want %d", len(owedByName), len(rows))
 	}
 	for _, row := range rows {
-		want, err := parseDollarCents(row["owed"])
+		want, err := parseDollarMinor(row["owed"])
 		if err != nil {
 			return err
 		}
@@ -378,14 +378,14 @@ func (sc *scenarioContext) thenMemberOwedDeterministic(tbl *godog.Table) error {
 			return fmt.Errorf("member %q missing from splits %+v", row["member"], owedByName)
 		}
 		if got != want {
-			return fmt.Errorf("%s owed = %s, want %s", row["member"], ledger.FormatCents(got), ledger.FormatCents(want))
+			return fmt.Errorf("%s owed = %s, want %s", row["member"], ledger.FormatMinor(got), ledger.FormatMinor(want))
 		}
 	}
 	return nil
 }
 
 func (sc *scenarioContext) thenAllBalancesSumTo(expected string) error {
-	want, err := parseDollarCents(expected)
+	want, err := parseDollarMinor(expected)
 	if err != nil {
 		return err
 	}
@@ -398,10 +398,10 @@ func (sc *scenarioContext) thenAllBalancesSumTo(expected string) error {
 	}
 	var sum int64
 	for _, b := range l.Balances {
-		sum += b.BalanceCents
+		sum += b.BalanceMinor
 	}
 	if sum != want {
-		return fmt.Errorf("balance sum = %s, want %s", ledger.FormatCents(sum), ledger.FormatCents(want))
+		return fmt.Errorf("balance sum = %s, want %s", ledger.FormatMinor(sum), ledger.FormatMinor(want))
 	}
 	return nil
 }
@@ -469,7 +469,7 @@ func (sc *scenarioContext) whenAddExpenseDefaultSplit(actorName, desc, amount, p
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -477,7 +477,7 @@ func (sc *scenarioContext) whenAddExpenseDefaultSplit(actorName, desc, amount, p
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": paidBy.ID,
 	}, actor.ID, &detail)
 	if err != nil {
@@ -494,7 +494,7 @@ func (sc *scenarioContext) whenAddExpenseDefaultSplit(actorName, desc, amount, p
 func (sc *scenarioContext) thenTwoMembersOwe(n1, a1, n2, a2 string) error {
 	owed := map[string]int64{}
 	for _, sp := range sc.lastExpense.Splits {
-		owed[sp.UserName] = sp.OwedCents
+		owed[sp.UserName] = sp.OwedMinor
 	}
 	if len(owed) != 2 {
 		return fmt.Errorf("expected 2 splits, got %d (%+v)", len(owed), owed)
@@ -504,18 +504,18 @@ func (sc *scenarioContext) thenTwoMembersOwe(n1, a1, n2, a2 string) error {
 	if !ok1 || !ok2 {
 		return fmt.Errorf("missing expected split member(s) %s/%s in %+v", n1, n2, owed)
 	}
-	w1, err := parseDollarCents(a1)
+	w1, err := parseDollarMinor(a1)
 	if err != nil {
 		return err
 	}
-	w2, err := parseDollarCents(a2)
+	w2, err := parseDollarMinor(a2)
 	if err != nil {
 		return err
 	}
 	if g1 != w1 || g2 != w2 {
 		return fmt.Errorf("got %s=%s, %s=%s; want %s, %s",
-			n1, ledger.FormatCents(g1), n2, ledger.FormatCents(g2),
-			ledger.FormatCents(w1), ledger.FormatCents(w2))
+			n1, ledger.FormatMinor(g1), n2, ledger.FormatMinor(g2),
+			ledger.FormatMinor(w1), ledger.FormatMinor(w2))
 	}
 	return nil
 }
@@ -550,7 +550,7 @@ func (sc *scenarioContext) thenExpenseSplitIs(desc, spec string) error {
 	}
 	owed := map[string]int64{}
 	for _, sp := range detail.Splits {
-		owed[sp.UserName] = sp.OwedCents
+		owed[sp.UserName] = sp.OwedMinor
 	}
 	pairs, err := parseSplitPairs(spec)
 	if err != nil {
@@ -560,7 +560,7 @@ func (sc *scenarioContext) thenExpenseSplitIs(desc, spec string) error {
 		return fmt.Errorf("%s split count = %d, want %d", desc, len(owed), len(pairs))
 	}
 	for name, amtStr := range pairs {
-		want, err := parseDollarCents(amtStr)
+		want, err := parseDollarMinor(amtStr)
 		if err != nil {
 			return err
 		}
@@ -569,7 +569,7 @@ func (sc *scenarioContext) thenExpenseSplitIs(desc, spec string) error {
 			return fmt.Errorf("%s missing split for %s", desc, name)
 		}
 		if got != want {
-			return fmt.Errorf("%s split for %s = %s, want %s", desc, name, ledger.FormatCents(got), ledger.FormatCents(want))
+			return fmt.Errorf("%s split for %s = %s, want %s", desc, name, ledger.FormatMinor(got), ledger.FormatMinor(want))
 		}
 	}
 	return nil
@@ -585,7 +585,7 @@ func (sc *scenarioContext) whenAddExpenseWithMode(actorName, desc, amount, paidB
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -596,7 +596,7 @@ func (sc *scenarioContext) whenAddExpenseWithMode(actorName, desc, amount, paidB
 	payload := map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": paidBy.ID,
 		"split_mode":      mode,
 	}
@@ -608,13 +608,13 @@ func (sc *scenarioContext) whenAddExpenseWithMode(actorName, desc, amount, paidB
 			if err != nil {
 				return err
 			}
-			c, err := parseDollarCents(raw)
+			c, err := parseDollarMinor(raw)
 			if err != nil {
 				return err
 			}
 			m[u.ID] = c
 		}
-		payload["exact_cents"] = m
+		payload["exact_minor"] = m
 	case "percent":
 		m := map[string]float64{}
 		for name, raw := range pairs {
@@ -659,11 +659,11 @@ func (sc *scenarioContext) whenAddExpenseWithMode(actorName, desc, amount, paidB
 }
 
 func (sc *scenarioContext) thenMemberOwesAndOtherNet(owedName, owedAmt, otherName, otherNet string) error {
-	wantOwed, err := parseDollarCents(owedAmt)
+	wantOwed, err := parseDollarMinor(owedAmt)
 	if err != nil {
 		return err
 	}
-	wantNet, err := parseDollarCents(otherNet)
+	wantNet, err := parseDollarMinor(otherNet)
 	if err != nil {
 		return err
 	}
@@ -671,7 +671,7 @@ func (sc *scenarioContext) thenMemberOwesAndOtherNet(owedName, owedAmt, otherNam
 	foundSplit := false
 	for _, sp := range sc.lastExpense.Splits {
 		if sp.UserName == owedName {
-			gotOwed = sp.OwedCents
+			gotOwed = sp.OwedMinor
 			foundSplit = true
 		}
 	}
@@ -679,7 +679,7 @@ func (sc *scenarioContext) thenMemberOwesAndOtherNet(owedName, owedAmt, otherNam
 		return fmt.Errorf("member %q missing from expense splits %+v", owedName, sc.lastExpense.Splits)
 	}
 	if gotOwed != wantOwed {
-		return fmt.Errorf("%s owed = %s, want %s", owedName, ledger.FormatCents(gotOwed), ledger.FormatCents(wantOwed))
+		return fmt.Errorf("%s owed = %s, want %s", owedName, ledger.FormatMinor(gotOwed), ledger.FormatMinor(wantOwed))
 	}
 	l, err := sc.getLedger(sc.activeGroup, sc.activeUserID, false, "", "")
 	if err != nil {
@@ -689,8 +689,8 @@ func (sc *scenarioContext) thenMemberOwesAndOtherNet(owedName, owedAmt, otherNam
 	for _, b := range l.Balances {
 		if b.Name == otherName {
 			foundBal = true
-			if b.BalanceCents != wantNet {
-				return fmt.Errorf("%s net balance = %s, want %s", otherName, ledger.FormatSignedCents(b.BalanceCents), ledger.FormatSignedCents(wantNet))
+			if b.BalanceMinor != wantNet {
+				return fmt.Errorf("%s net balance = %s, want %s", otherName, ledger.FormatSignedMinor(b.BalanceMinor), ledger.FormatSignedMinor(wantNet))
 			}
 		}
 	}
@@ -706,7 +706,7 @@ func (sc *scenarioContext) whenAttemptInvalidExactSplit(actorName, desc, amount,
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -720,7 +720,7 @@ func (sc *scenarioContext) whenAttemptInvalidExactSplit(actorName, desc, amount,
 		if err != nil {
 			return err
 		}
-		c, err := parseDollarCents(raw)
+		c, err := parseDollarMinor(raw)
 		if err != nil {
 			return err
 		}
@@ -729,10 +729,10 @@ func (sc *scenarioContext) whenAttemptInvalidExactSplit(actorName, desc, amount,
 	_, _, err = sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"split_mode":      "exact",
-		"exact_cents":     exact,
+		"exact_minor":     exact,
 	}, actor.ID, nil)
 	return err
 }
@@ -770,7 +770,7 @@ func (sc *scenarioContext) whenDraftItemizedExpense(_, desc, date, paidByName st
 		if err != nil {
 			return err
 		}
-		amt, err := parseDollarCents(row["amount"])
+		amt, err := parseDollarMinor(row["amount"])
 		if err != nil {
 			return err
 		}
@@ -785,7 +785,7 @@ func (sc *scenarioContext) whenDraftItemizedExpense(_, desc, date, paidByName st
 		items = append(items, api.ExpenseItemDTO{
 			Name:            row["item"],
 			Quantity:        qty,
-			AmountCents:     amt,
+			AmountMinor:     amt,
 			AssignedUserIDs: assigned,
 		})
 	}
@@ -799,11 +799,11 @@ func (sc *scenarioContext) whenDraftItemizedExpense(_, desc, date, paidByName st
 }
 
 func (sc *scenarioContext) whenSubmitItemizedWithTaxTip(taxStr, tipStr string) error {
-	tax, err := parseDollarCents(taxStr)
+	tax, err := parseDollarMinor(taxStr)
 	if err != nil {
 		return err
 	}
-	tip, err := parseDollarCents(tipStr)
+	tip, err := parseDollarMinor(tipStr)
 	if err != nil {
 		return err
 	}
@@ -822,8 +822,8 @@ func (sc *scenarioContext) whenSubmitItemizedWithTaxTip(taxStr, tipStr string) e
 		"paid_by_user_id": sc.itemizedDraft.paidByID,
 		"split_mode":      "itemized",
 		"items":           sc.itemizedDraft.items,
-		"tax_cents":       tax,
-		"tip_cents":       tip,
+		"tax_minor":       tax,
+		"tip_minor":       tip,
 	}, sc.activeUserID, &detail)
 	if err != nil {
 		return err
@@ -838,12 +838,12 @@ func (sc *scenarioContext) whenSubmitItemizedWithTaxTip(taxStr, tipStr string) e
 }
 
 func (sc *scenarioContext) thenComputedGrandTotal(expected string) error {
-	want, err := parseDollarCents(expected)
+	want, err := parseDollarMinor(expected)
 	if err != nil {
 		return err
 	}
-	if sc.lastExpense.AmountCents != want {
-		return fmt.Errorf("grand total = %s, want %s", ledger.FormatCents(sc.lastExpense.AmountCents), ledger.FormatCents(want))
+	if sc.lastExpense.AmountMinor != want {
+		return fmt.Errorf("grand total = %s, want %s", ledger.FormatMinor(sc.lastExpense.AmountMinor), ledger.FormatMinor(want))
 	}
 	return nil
 }
@@ -861,7 +861,7 @@ func (sc *scenarioContext) userOwesUser(fromName, toName, expected string) error
 		if err != nil {
 			return err
 		}
-		want, err := parseDollarCents(expected)
+		want, err := parseDollarMinor(expected)
 		if err != nil {
 			return err
 		}
@@ -869,10 +869,10 @@ func (sc *scenarioContext) userOwesUser(fromName, toName, expected string) error
 		code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 			"description":     "Seeded Balance",
 			"expense_date":    "2026-12-20",
-			"amount_cents":    want,
+			"amount_minor":    want,
 			"paid_by_user_id": to.ID,
 			"split_mode":      "exact",
-			"exact_cents": map[string]int64{
+			"exact_minor": map[string]int64{
 				from.ID: want,
 				to.ID:   0,
 			},
@@ -898,7 +898,7 @@ func (sc *scenarioContext) thenUserOwesUserStrict(fromName, toName, expected str
 	if err != nil {
 		return err
 	}
-	want, err := parseDollarCents(expected)
+	want, err := parseDollarMinor(expected)
 	if err != nil {
 		return err
 	}
@@ -910,15 +910,15 @@ func (sc *scenarioContext) thenUserOwesUserStrict(fromName, toName, expected str
 	found := false
 	for _, tr := range l.SimplifiedTransfers {
 		if tr.FromUserID == from.ID && tr.ToUserID == to.ID {
-			got = tr.AmountCents
+			got = tr.AmountMinor
 			found = true
 		}
 	}
 	if !found && want != 0 {
-		return fmt.Errorf("expected transfer %s -> %s for %s, got %+v", fromName, toName, ledger.FormatCents(want), l.SimplifiedTransfers)
+		return fmt.Errorf("expected transfer %s -> %s for %s, got %+v", fromName, toName, ledger.FormatMinor(want), l.SimplifiedTransfers)
 	}
 	if got != want {
-		return fmt.Errorf("%s owes %s = %s, want %s (transfers=%+v)", fromName, toName, ledger.FormatCents(got), ledger.FormatCents(want), l.SimplifiedTransfers)
+		return fmt.Errorf("%s owes %s = %s, want %s (transfers=%+v)", fromName, toName, ledger.FormatMinor(got), ledger.FormatMinor(want), l.SimplifiedTransfers)
 	}
 	return nil
 }
@@ -929,7 +929,7 @@ func (sc *scenarioContext) givenAddExpenseTaggedMetadata(actorName, desc, amount
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -942,7 +942,7 @@ func (sc *scenarioContext) givenAddExpenseTaggedMetadata(actorName, desc, amount
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"tags":            tags,
 		"metadata":        meta,
@@ -995,7 +995,7 @@ func (sc *scenarioContext) thenCanEditTagsAndMetadata(actorName string) error {
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     "Trader Joe's #142",
 		"expense_date":    "2026-12-19",
-		"amount_cents":    4500,
+		"amount_minor":    4500,
 		"paid_by_user_id": actor.ID,
 		"tags":            []string{"groceries", "holiday"},
 		"metadata":        map[string]string{"store": "Mission", "note_code": "X9"},
@@ -1018,7 +1018,7 @@ func (sc *scenarioContext) givenAddExpenseEqualWithComment(actorName, desc, amou
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -1026,7 +1026,7 @@ func (sc *scenarioContext) givenAddExpenseEqualWithComment(actorName, desc, amou
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"comment":         comment,
 	}, actor.ID, &detail)
@@ -1170,13 +1170,13 @@ func (sc *scenarioContext) whenEditExpenseAmount(actorName, desc, _, newAmtStr s
 	if !ok {
 		return fmt.Errorf("unknown expense %q", desc)
 	}
-	amt, err := parseDollarCents(newAmtStr)
+	amt, err := parseDollarMinor(newAmtStr)
 	if err != nil {
 		return err
 	}
 	var detail api.ExpenseDetailDTO
 	code, body, err := sc.doJSON(http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), map[string]any{
-		"amount_cents": amt,
+		"amount_minor": amt,
 	}, actor.ID, &detail)
 	if err != nil {
 		return err
@@ -1190,7 +1190,7 @@ func (sc *scenarioContext) whenEditExpenseAmount(actorName, desc, _, newAmtStr s
 
 func (sc *scenarioContext) thenGroupShowsOneExpenseCard(groupName, desc, amtStr string) error {
 	gid := sc.groupsByName[groupName]
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -1202,8 +1202,8 @@ func (sc *scenarioContext) thenGroupShowsOneExpenseCard(groupName, desc, amtStr 
 	for _, e := range l.OpenExpenses {
 		if e.Description == desc {
 			count++
-			if e.AmountCents != want {
-				return fmt.Errorf("%s amount = %s, want %s", desc, ledger.FormatCents(e.AmountCents), ledger.FormatCents(want))
+			if e.AmountMinor != want {
+				return fmt.Errorf("%s amount = %s, want %s", desc, ledger.FormatMinor(e.AmountMinor), ledger.FormatMinor(want))
 			}
 		}
 	}
@@ -1280,7 +1280,7 @@ func (sc *scenarioContext) thenExpenseNotInOpenCycle(desc string) error {
 }
 
 func (sc *scenarioContext) thenAllBalancesEqual(groupName, amtStr string) error {
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -1292,8 +1292,8 @@ func (sc *scenarioContext) thenAllBalancesEqual(groupName, amtStr string) error 
 		return fmt.Errorf("expected non-empty balances")
 	}
 	for _, b := range l.Balances {
-		if b.BalanceCents != want {
-			return fmt.Errorf("%s balance = %s, want %s", b.Name, ledger.FormatCents(b.BalanceCents), ledger.FormatCents(want))
+		if b.BalanceMinor != want {
+			return fmt.Errorf("%s balance = %s, want %s", b.Name, ledger.FormatMinor(b.BalanceMinor), ledger.FormatMinor(want))
 		}
 	}
 	return nil
@@ -1354,7 +1354,7 @@ func (sc *scenarioContext) givenAddExpenseTaggedEqual(actorName, desc, amount, r
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -1362,7 +1362,7 @@ func (sc *scenarioContext) givenAddExpenseTaggedEqual(actorName, desc, amount, r
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"tags":            strings.Split(rawTags, ","),
 	}, actor.ID, &detail)
@@ -1397,17 +1397,17 @@ func (sc *scenarioContext) thenOnlyExpenseVisibleInFeed(desc string) error {
 }
 
 func (sc *scenarioContext) thenHeaderBalanceEquals(amtStr string) error {
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
-	if sc.lastLedger.YourBalanceCents != want {
-		return fmt.Errorf("your_balance_cents = %s, want %s",
-			ledger.FormatSignedCents(sc.lastLedger.YourBalanceCents), ledger.FormatSignedCents(want))
+	if sc.lastLedger.YourBalanceMinor != want {
+		return fmt.Errorf("your_balance_minor = %s, want %s",
+			ledger.FormatSignedMinor(sc.lastLedger.YourBalanceMinor), ledger.FormatSignedMinor(want))
 	}
-	if sc.lastLedger.OpenCycleNetCents != sc.lastLedger.YourBalanceCents {
-		return fmt.Errorf("open_cycle_net_cents (%d) != your_balance_cents (%d)",
-			sc.lastLedger.OpenCycleNetCents, sc.lastLedger.YourBalanceCents)
+	if sc.lastLedger.OpenCycleNetMinor != sc.lastLedger.YourBalanceMinor {
+		return fmt.Errorf("open_cycle_net_minor (%d) != your_balance_minor (%d)",
+			sc.lastLedger.OpenCycleNetMinor, sc.lastLedger.YourBalanceMinor)
 	}
 	return nil
 }
@@ -1428,7 +1428,7 @@ func (sc *scenarioContext) givenAddExpenseOnDateEqual(actorName, desc, date, amo
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -1436,7 +1436,7 @@ func (sc *scenarioContext) givenAddExpenseOnDateEqual(actorName, desc, date, amo
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    date,
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": paidBy.ID,
 		"split_mode":      "equal",
 		"participants":    []string{paidBy.ID, partner.ID},
@@ -1449,7 +1449,7 @@ func (sc *scenarioContext) givenAddExpenseOnDateEqual(actorName, desc, date, amo
 	}
 	sc.lastExpense = &detail
 	sc.expensesByDesc[detail.Description] = detail.ID
-	sc.expenseRecords[detail.Description] = recordedExpense{ID: detail.ID, AmountCents: amt, ExpenseDate: date}
+	sc.expenseRecords[detail.Description] = recordedExpense{ID: detail.ID, AmountMinor: amt, ExpenseDate: date}
 	return nil
 }
 
@@ -1462,7 +1462,7 @@ func (sc *scenarioContext) whenRecordSettlement(fromName, toName, amtStr, method
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -1487,7 +1487,7 @@ func (sc *scenarioContext) thenNeitherHasCheckpoint(n1, n2 string) error {
 }
 
 func (sc *scenarioContext) thenPaymentInOpenCycle(amtStr string) error {
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -1496,7 +1496,7 @@ func (sc *scenarioContext) thenPaymentInOpenCycle(amtStr string) error {
 		return err
 	}
 	for _, st := range l.OpenSettlements {
-		if st.AmountCents == want {
+		if st.AmountMinor == want {
 			return nil
 		}
 	}
@@ -1533,7 +1533,7 @@ func (sc *scenarioContext) thenOpenCycleEmpty() error {
 }
 
 func (sc *scenarioContext) thenBothBalancesEqual(n1, n2, amtStr string) error {
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -1546,8 +1546,8 @@ func (sc *scenarioContext) thenBothBalancesEqual(n1, n2, amtStr string) error {
 		for _, b := range l.Balances {
 			if b.Name == name {
 				found = true
-				if b.BalanceCents != want {
-					return fmt.Errorf("%s balance = %s, want %s", name, ledger.FormatCents(b.BalanceCents), ledger.FormatCents(want))
+				if b.BalanceMinor != want {
+					return fmt.Errorf("%s balance = %s, want %s", name, ledger.FormatMinor(b.BalanceMinor), ledger.FormatMinor(want))
 				}
 			}
 		}
@@ -1577,7 +1577,7 @@ func (sc *scenarioContext) givenSettleCreatingCheckpoint(fromName, amtStr, metho
 	if toID == "" {
 		return fmt.Errorf("could not resolve counterparty for %s", fromName)
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -1593,7 +1593,7 @@ func (sc *scenarioContext) whenPayCreatingCheckpoint(fromName, toName, amtStr, m
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -1607,13 +1607,13 @@ func (sc *scenarioContext) whenPreviewEditExpense(actorName, desc, _, newAmtStr 
 		return err
 	}
 	expID := sc.expensesByDesc[desc]
-	amt, err := parseDollarCents(newAmtStr)
+	amt, err := parseDollarMinor(newAmtStr)
 	if err != nil {
 		return err
 	}
 	var preview api.EditPreviewResponse
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", sc.activeGroup, expID), map[string]any{
-		"amount_cents": amt,
+		"amount_minor": amt,
 	}, actor.ID, &preview)
 	if err != nil {
 		return err
@@ -1640,23 +1640,23 @@ func (sc *scenarioContext) thenPreviewWarnsAboveLine(settledDate string) error {
 }
 
 func (sc *scenarioContext) thenPreviewShowsValues(settledStr, updatedStr, deltaStr, userName string) error {
-	wSettled, err := parseDollarCents(settledStr)
+	wSettled, err := parseDollarMinor(settledStr)
 	if err != nil {
 		return err
 	}
-	wUpdated, err := parseDollarCents(updatedStr)
+	wUpdated, err := parseDollarMinor(updatedStr)
 	if err != nil {
 		return err
 	}
-	wDelta, err := parseDollarCents(deltaStr)
+	wDelta, err := parseDollarMinor(deltaStr)
 	if err != nil {
 		return err
 	}
 	for _, p := range sc.lastPreview.Previews {
 		if p.AffectedUserName == userName {
-			if p.AlreadySettledTotalCents != wSettled || p.UpdatedTotalCents != wUpdated || p.WillSettleNextDeltaCents != wDelta {
+			if p.AlreadySettledTotalMinor != wSettled || p.UpdatedTotalMinor != wUpdated || p.WillSettleNextDeltaMinor != wDelta {
 				return fmt.Errorf("preview mismatch for %s: got settled=%d updated=%d delta=%d; want %d %d %d",
-					userName, p.AlreadySettledTotalCents, p.UpdatedTotalCents, p.WillSettleNextDeltaCents, wSettled, wUpdated, wDelta)
+					userName, p.AlreadySettledTotalMinor, p.UpdatedTotalMinor, p.WillSettleNextDeltaMinor, wSettled, wUpdated, wDelta)
 			}
 			return nil
 		}
@@ -1669,7 +1669,7 @@ func (sc *scenarioContext) whenSaveEditToAmount(actorName, newAmtStr string) err
 }
 
 func (sc *scenarioContext) thenSnapshotLockedWithBadge(label, desc, settledStr, badge string) error {
-	wantTotal, err := parseDollarCents(settledStr)
+	wantTotal, err := parseDollarMinor(settledStr)
 	if err != nil {
 		return err
 	}
@@ -1679,10 +1679,10 @@ func (sc *scenarioContext) thenSnapshotLockedWithBadge(label, desc, settledStr, 
 	}
 	for _, si := range l.SettledItems {
 		if si.Description == desc && si.CheckpointLabel == label {
-			if si.TotalCents != wantTotal {
-				return fmt.Errorf("snapshot total = %s, want %s", ledger.FormatCents(si.TotalCents), ledger.FormatCents(wantTotal))
+			if si.TotalMinor != wantTotal {
+				return fmt.Errorf("snapshot total = %s, want %s", ledger.FormatMinor(si.TotalMinor), ledger.FormatMinor(wantTotal))
 			}
-			gotBadge := fmt.Sprintf("Adjusted %s above line", ledger.FormatSignedCents(si.AdjustedDeltaCents))
+			gotBadge := fmt.Sprintf("Adjusted %s above line", ledger.FormatSignedMinor(si.AdjustedDeltaMinor))
 			if gotBadge != badge {
 				return fmt.Errorf("badge = %q, want %q", gotBadge, badge)
 			}
@@ -1717,17 +1717,17 @@ func (sc *scenarioContext) thenAdjustmentCardShowsTable(label, desc string, tbl 
 	for _, row := range rows {
 		switch row["field"] {
 		case "Already settled":
-			want := fmt.Sprintf("%s (%s)", ledger.FormatCents(adj.BaselineTotalCents), ledger.FormatCents(adj.BaselineUserNetCents))
+			want := fmt.Sprintf("%s (%s)", ledger.FormatMinor(adj.BaselineTotalMinor), ledger.FormatMinor(adj.BaselineUserNetMinor))
 			if want != row["value"] {
 				return fmt.Errorf("Already settled = %q, want %q", want, row["value"])
 			}
 		case "Updated to":
-			want := fmt.Sprintf("%s (%s)", ledger.FormatCents(adj.UpdatedTotalCents), ledger.FormatCents(adj.UpdatedUserNetCents))
+			want := fmt.Sprintf("%s (%s)", ledger.FormatMinor(adj.UpdatedTotalMinor), ledger.FormatMinor(adj.UpdatedUserNetMinor))
 			if want != row["value"] {
 				return fmt.Errorf("Updated to = %q, want %q", want, row["value"])
 			}
 		case "Will settle next":
-			want := ledger.FormatSignedCents(adj.DeltaCents)
+			want := ledger.FormatSignedMinor(adj.DeltaMinor)
 			if want != row["value"] {
 				return fmt.Errorf("Will settle next = %q, want %q", want, row["value"])
 			}
@@ -1874,15 +1874,15 @@ func (sc *scenarioContext) thenAdjustmentCardValuesForUser(settledStr, updatedSt
 	if err != nil {
 		return err
 	}
-	wSettled, err := parseDollarCents(settledStr)
+	wSettled, err := parseDollarMinor(settledStr)
 	if err != nil {
 		return err
 	}
-	wUpdated, err := parseDollarCents(updatedStr)
+	wUpdated, err := parseDollarMinor(updatedStr)
 	if err != nil {
 		return err
 	}
-	wDelta, err := parseDollarCents(deltaStr)
+	wDelta, err := parseDollarMinor(deltaStr)
 	if err != nil {
 		return err
 	}
@@ -1894,9 +1894,9 @@ func (sc *scenarioContext) thenAdjustmentCardValuesForUser(settledStr, updatedSt
 		return fmt.Errorf("expected 1 open adjustment for %s, got %d", userName, len(l.OpenAdjustments))
 	}
 	a := l.OpenAdjustments[0]
-	if a.BaselineTotalCents != wSettled || a.UpdatedTotalCents != wUpdated || a.DeltaCents != wDelta {
+	if a.BaselineTotalMinor != wSettled || a.UpdatedTotalMinor != wUpdated || a.DeltaMinor != wDelta {
 		return fmt.Errorf("adjustment mismatch: got settled=%d updated=%d delta=%d; want %d %d %d",
-			a.BaselineTotalCents, a.UpdatedTotalCents, a.DeltaCents, wSettled, wUpdated, wDelta)
+			a.BaselineTotalMinor, a.UpdatedTotalMinor, a.DeltaMinor, wSettled, wUpdated, wDelta)
 	}
 	return nil
 }
@@ -1939,7 +1939,7 @@ func (sc *scenarioContext) thenOpenAdjustmentRemoved(label string) error {
 }
 
 func (sc *scenarioContext) thenAllBalancesEqualValue(amtStr string) error {
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -1951,8 +1951,8 @@ func (sc *scenarioContext) thenAllBalancesEqualValue(amtStr string) error {
 		return fmt.Errorf("expected non-empty balances")
 	}
 	for _, b := range l.Balances {
-		if b.BalanceCents != want {
-			return fmt.Errorf("%s balance = %s, want %s", b.Name, ledger.FormatCents(b.BalanceCents), ledger.FormatCents(want))
+		if b.BalanceMinor != want {
+			return fmt.Errorf("%s balance = %s, want %s", b.Name, ledger.FormatMinor(b.BalanceMinor), ledger.FormatMinor(want))
 		}
 	}
 	return nil
@@ -1963,15 +1963,15 @@ func (sc *scenarioContext) thenReversalAdjustmentShows(label, settledStr, update
 	if err != nil {
 		return err
 	}
-	wSettled, err := parseDollarCents(settledStr)
+	wSettled, err := parseDollarMinor(settledStr)
 	if err != nil {
 		return err
 	}
-	wUpdated, err := parseDollarCents(updatedStr)
+	wUpdated, err := parseDollarMinor(updatedStr)
 	if err != nil {
 		return err
 	}
-	wDelta, err := parseDollarCents(deltaStr)
+	wDelta, err := parseDollarMinor(deltaStr)
 	if err != nil {
 		return err
 	}
@@ -1984,7 +1984,7 @@ func (sc *scenarioContext) thenReversalAdjustmentShows(label, settledStr, update
 	}
 	a := l.OpenAdjustments[0]
 	if a.Kind != "reversal" || a.BaselineCheckpointLabel != label ||
-		a.BaselineTotalCents != wSettled || a.UpdatedTotalCents != wUpdated || a.DeltaCents != wDelta {
+		a.BaselineTotalMinor != wSettled || a.UpdatedTotalMinor != wUpdated || a.DeltaMinor != wDelta {
 		return fmt.Errorf("unexpected reversal adjustment: %+v", a)
 	}
 	return nil
@@ -2018,7 +2018,7 @@ func (sc *scenarioContext) thenReversalDisappearsAndZero(amtStr string) error {
 }
 
 func (sc *scenarioContext) thenAdjustmentAnchorsTo(label, anchoredStr, _ string) error {
-	want, err := parseDollarCents(anchoredStr)
+	want, err := parseDollarMinor(anchoredStr)
 	if err != nil {
 		return err
 	}
@@ -2030,9 +2030,9 @@ func (sc *scenarioContext) thenAdjustmentAnchorsTo(label, anchoredStr, _ string)
 		return fmt.Errorf("expected 1 open adjustment above %s, got %d", label, len(l.OpenAdjustments))
 	}
 	a := l.OpenAdjustments[0]
-	if a.BaselineCheckpointLabel != label || a.BaselineTotalCents != want {
+	if a.BaselineCheckpointLabel != label || a.BaselineTotalMinor != want {
 		return fmt.Errorf("adjustment anchored to %s @ %s, want %s @ %s",
-			a.BaselineCheckpointLabel, ledger.FormatCents(a.BaselineTotalCents), label, ledger.FormatCents(want))
+			a.BaselineCheckpointLabel, ledger.FormatMinor(a.BaselineTotalMinor), label, ledger.FormatMinor(want))
 	}
 	return nil
 }
@@ -2042,11 +2042,11 @@ func (sc *scenarioContext) thenAdjustmentShowsUpdatedAndDelta(updatedStr, deltaS
 	if err != nil {
 		return err
 	}
-	wUpdated, err := parseDollarCents(updatedStr)
+	wUpdated, err := parseDollarMinor(updatedStr)
 	if err != nil {
 		return err
 	}
-	wDelta, err := parseDollarCents(deltaStr)
+	wDelta, err := parseDollarMinor(deltaStr)
 	if err != nil {
 		return err
 	}
@@ -2058,8 +2058,8 @@ func (sc *scenarioContext) thenAdjustmentShowsUpdatedAndDelta(updatedStr, deltaS
 		return fmt.Errorf("expected 1 open adjustment, got %d", len(l.OpenAdjustments))
 	}
 	a := l.OpenAdjustments[0]
-	if a.UpdatedTotalCents != wUpdated || a.DeltaCents != wDelta {
-		return fmt.Errorf("got updated=%d delta=%d, want %d %d", a.UpdatedTotalCents, a.DeltaCents, wUpdated, wDelta)
+	if a.UpdatedTotalMinor != wUpdated || a.DeltaMinor != wDelta {
+		return fmt.Errorf("got updated=%d delta=%d, want %d %d", a.UpdatedTotalMinor, a.DeltaMinor, wUpdated, wDelta)
 	}
 	return nil
 }
@@ -2070,7 +2070,7 @@ func (sc *scenarioContext) whenAddBackdatedExpense(actorName, desc, date, amtStr
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -2078,7 +2078,7 @@ func (sc *scenarioContext) whenAddBackdatedExpense(actorName, desc, date, amtStr
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    date,
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 	}, actor.ID, &detail)
 	if err != nil {
@@ -2120,7 +2120,7 @@ func (sc *scenarioContext) givenAddExpenseAllMembersEqual(actorName, desc, amtSt
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -2128,7 +2128,7 @@ func (sc *scenarioContext) givenAddExpenseAllMembersEqual(actorName, desc, amtSt
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-10",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": paidBy.ID,
 	}, actor.ID, &detail)
 	if err != nil {
@@ -2153,8 +2153,8 @@ func (sc *scenarioContext) thenUserReceivesCheckpoint(userName, date string) err
 	if l.LatestCheckpoint == nil || l.LatestCheckpoint.SettledDate != date {
 		return fmt.Errorf("expected checkpoint dated %s for %s, got %+v", date, userName, l.LatestCheckpoint)
 	}
-	if l.YourBalanceCents != 0 {
-		return fmt.Errorf("expected %s balance = $0.00, got %s", userName, ledger.FormatCents(l.YourBalanceCents))
+	if l.YourBalanceMinor != 0 {
+		return fmt.Errorf("expected %s balance = $0.00, got %s", userName, ledger.FormatMinor(l.YourBalanceMinor))
 	}
 	return nil
 }
@@ -2194,7 +2194,7 @@ func (sc *scenarioContext) whenAddExpenseSubsetEqual(actorName, desc, amtStr, pa
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -2202,7 +2202,7 @@ func (sc *scenarioContext) whenAddExpenseSubsetEqual(actorName, desc, amtStr, pa
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-16",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": paidBy.ID,
 		"split_mode":      "equal",
 		"participants":    []string{u1.ID, u2.ID},
@@ -2226,9 +2226,9 @@ func (sc *scenarioContext) thenUserViewCleanlySettled(userName string) error {
 	if err != nil {
 		return err
 	}
-	if len(l.OpenExpenses) != 0 || len(l.OpenAdjustments) != 0 || len(l.OpenSettlements) != 0 || l.YourBalanceCents != 0 {
+	if len(l.OpenExpenses) != 0 || len(l.OpenAdjustments) != 0 || len(l.OpenSettlements) != 0 || l.YourBalanceMinor != 0 {
 		return fmt.Errorf("expected %s cleanly settled, got bal=%d exp=%d adj=%d st=%d",
-			userName, l.YourBalanceCents, len(l.OpenExpenses), len(l.OpenAdjustments), len(l.OpenSettlements))
+			userName, l.YourBalanceMinor, len(l.OpenExpenses), len(l.OpenAdjustments), len(l.OpenSettlements))
 	}
 	return nil
 }
@@ -2238,7 +2238,7 @@ func (sc *scenarioContext) thenUserSeesAdjustmentOwesNext(userName, date, amtStr
 	if err != nil {
 		return err
 	}
-	wantAbs, err := parseDollarCents(amtStr)
+	wantAbs, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -2250,9 +2250,9 @@ func (sc *scenarioContext) thenUserSeesAdjustmentOwesNext(userName, date, amtStr
 		return fmt.Errorf("expected 1 adjustment for %s, got %d", userName, len(l.OpenAdjustments))
 	}
 	a := l.OpenAdjustments[0]
-	if a.BaselineSettledDate != date || a.DeltaCents != -wantAbs {
+	if a.BaselineSettledDate != date || a.DeltaMinor != -wantAbs {
 		return fmt.Errorf("adjustment mismatch for %s: date=%s delta=%d (want %s, %d)",
-			userName, a.BaselineSettledDate, a.DeltaCents, date, -wantAbs)
+			userName, a.BaselineSettledDate, a.DeltaMinor, date, -wantAbs)
 	}
 	return nil
 }
@@ -2302,7 +2302,7 @@ func (sc *scenarioContext) thenSettledHistoryCheckpoints(userName, firstLabel, s
 		if cp.Settlement == nil {
 			return fmt.Errorf("%s checkpoint %s missing triggering settlement", userName, cp.Label)
 		}
-		wantAmt, err := parseDollarCents(row["amount"])
+		wantAmt, err := parseDollarMinor(row["amount"])
 		if err != nil {
 			return err
 		}
@@ -2310,7 +2310,7 @@ func (sc *scenarioContext) thenSettledHistoryCheckpoints(userName, firstLabel, s
 			cp.SettledDate != row["date"] ||
 			cp.Settlement.FromName != row["from"] ||
 			cp.Settlement.ToName != row["to"] ||
-			cp.Settlement.AmountCents != wantAmt ||
+			cp.Settlement.AmountMinor != wantAmt ||
 			cp.Settlement.Method != row["method"] {
 			return fmt.Errorf("checkpoint %d mismatch: got label=%s date=%s settlement=%+v; want %+v",
 				i, cp.Label, cp.SettledDate, cp.Settlement, row)
@@ -2324,11 +2324,11 @@ func (sc *scenarioContext) thenSettledPaymentsIncludeBoth(userName, cpLabel, amt
 	if err != nil {
 		return err
 	}
-	amt1, err := parseDollarCents(amt1Str)
+	amt1, err := parseDollarMinor(amt1Str)
 	if err != nil {
 		return err
 	}
-	amt2, err := parseDollarCents(amt2Str)
+	amt2, err := parseDollarMinor(amt2Str)
 	if err != nil {
 		return err
 	}
@@ -2339,17 +2339,17 @@ func (sc *scenarioContext) thenSettledPaymentsIncludeBoth(userName, cpLabel, amt
 	var match1ID, match2ID string
 	for _, st := range l.SettledSettlements {
 		if st.CheckpointLabel != cpLabel {
-			if (st.AmountCents == amt1 && st.Method == method1) || (st.AmountCents == amt2 && st.Method == method2) {
+			if (st.AmountMinor == amt1 && st.Method == method1) || (st.AmountMinor == amt2 && st.Method == method2) {
 				return fmt.Errorf("%s payment (%s %s) unexpectedly appeared under checkpoint %s instead of %s",
-					userName, ledger.FormatCents(st.AmountCents), st.Method, st.CheckpointLabel, cpLabel)
+					userName, ledger.FormatMinor(st.AmountMinor), st.Method, st.CheckpointLabel, cpLabel)
 			}
 			continue
 		}
-		if match1ID == "" && st.ID != match2ID && st.AmountCents == amt1 && st.Method == method1 {
+		if match1ID == "" && st.ID != match2ID && st.AmountMinor == amt1 && st.Method == method1 {
 			match1ID = st.ID
 			continue
 		}
-		if match2ID == "" && st.ID != match1ID && st.AmountCents == amt2 && st.Method == method2 {
+		if match2ID == "" && st.ID != match1ID && st.AmountMinor == amt2 && st.Method == method2 {
 			match2ID = st.ID
 			continue
 		}
@@ -2366,7 +2366,7 @@ func (sc *scenarioContext) thenSettledAdjustmentsInclude(userName, cpLabel, desc
 	if err != nil {
 		return err
 	}
-	wantDelta, err := parseDollarCents(deltaStr)
+	wantDelta, err := parseDollarMinor(deltaStr)
 	if err != nil {
 		return err
 	}
@@ -2375,7 +2375,7 @@ func (sc *scenarioContext) thenSettledAdjustmentsInclude(userName, cpLabel, desc
 		return err
 	}
 	for _, adj := range l.SettledAdjustments {
-		if adj.SettledCheckpointLabel == cpLabel && adj.Description == desc && adj.DeltaCents == wantDelta {
+		if adj.SettledCheckpointLabel == cpLabel && adj.Description == desc && adj.DeltaMinor == wantDelta {
 			return nil
 		}
 	}
@@ -2411,12 +2411,12 @@ func (sc *scenarioContext) whenUserOpensVenmoSettleUp(actorName string) error {
 }
 
 func (sc *scenarioContext) thenVenmoPrefilledAmountAndRecipient(amtStr, recipDisplay string) error {
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
-	if sc.lastVenmo.AmountCents != want {
-		return fmt.Errorf("venmo amount = %d, want %d", sc.lastVenmo.AmountCents, want)
+	if sc.lastVenmo.AmountMinor != want {
+		return fmt.Errorf("venmo amount = %d, want %d", sc.lastVenmo.AmountMinor, want)
 	}
 	wantFormatted := fmt.Sprintf("%d.%02d", want/100, want%100)
 	if sc.lastVenmo.AmountFormatted != wantFormatted {
@@ -2462,14 +2462,14 @@ func (sc *scenarioContext) whenUserMarksVenmoSettled(actorName string) error {
 		return fmt.Errorf("expected transfer suggestion for %s", actorName)
 	}
 	tr := l.SimplifiedTransfers[0]
-	return sc.recordSettlementAPI(actor.ID, tr.ToUserID, tr.AmountCents, "venmo", "2026-12-23", "")
+	return sc.recordSettlementAPI(actor.ID, tr.ToUserID, tr.AmountMinor, "venmo", "2026-12-23", "")
 }
 
 func (sc *scenarioContext) thenSettlementStampedAndZero(method, amtStr string) error {
 	if sc.lastSettlementMethod != method {
 		return fmt.Errorf("settlement method = %q, want %q", sc.lastSettlementMethod, method)
 	}
-	want, err := parseDollarCents(amtStr)
+	want, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -2485,8 +2485,8 @@ func (sc *scenarioContext) thenSettlementStampedAndZero(method, amtStr string) e
 		if l.LatestCheckpoint == nil {
 			return fmt.Errorf("expected stamped checkpoint for %s", name)
 		}
-		if l.YourBalanceCents != want {
-			return fmt.Errorf("%s balance = %s, want %s", name, ledger.FormatCents(l.YourBalanceCents), ledger.FormatCents(want))
+		if l.YourBalanceMinor != want {
+			return fmt.Errorf("%s balance = %s, want %s", name, ledger.FormatMinor(l.YourBalanceMinor), ledger.FormatMinor(want))
 		}
 	}
 	return nil
@@ -2614,7 +2614,7 @@ func (sc *scenarioContext) whenNonMemberRequestsGroupEndpoints(userName, groupNa
 	var seededRule api.RecurringRuleDTO
 	rc, rb, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring", gid), map[string]any{
 		"description":     "Member Rent",
-		"amount_cents":    100000,
+		"amount_minor":    100000,
 		"paid_by_user_id": sc.activeUserID,
 		"next_run_date":   "2026-12-01",
 	}, sc.activeUserID, &seededRule)
@@ -2638,7 +2638,7 @@ func (sc *scenarioContext) whenNonMemberRequestsGroupEndpoints(userName, groupNa
 		{http.MethodGet, fmt.Sprintf("/api/groups/%s/export?format=json", gid), nil},
 		{http.MethodGet, fmt.Sprintf("/api/groups/%s/recurring", gid), nil},
 		{http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring", gid), map[string]any{
-			"description": "Sneak Bill", "amount_cents": 1000, "paid_by_user_id": sc.activeUserID, "next_run_date": "2026-12-01",
+			"description": "Sneak Bill", "amount_minor": 1000, "paid_by_user_id": sc.activeUserID, "next_run_date": "2026-12-01",
 		}},
 		{http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/confirm", gid, seededRule.ID), map[string]any{
 			"expected_run_date": "2026-12-01",
@@ -2648,10 +2648,10 @@ func (sc *scenarioContext) whenNonMemberRequestsGroupEndpoints(userName, groupNa
 		}},
 		{http.MethodDelete, fmt.Sprintf("/api/groups/%s/recurring/%s", gid, seededRule.ID), nil},
 		{http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", gid), map[string]any{
-			"description": "Sneak", "expense_date": "2026-12-18", "amount_cents": 1000, "paid_by_user_id": u.ID,
+			"description": "Sneak", "expense_date": "2026-12-18", "amount_minor": 1000, "paid_by_user_id": u.ID,
 		}},
 		{http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", gid), map[string]any{
-			"from_user_id": u.ID, "to_user_id": sc.activeUserID, "amount_cents": 1000, "method": "venmo", "settled_date": "2026-12-18",
+			"from_user_id": u.ID, "to_user_id": sc.activeUserID, "amount_minor": 1000, "method": "venmo", "settled_date": "2026-12-18",
 		}},
 		{http.MethodPatch, fmt.Sprintf("/api/groups/%s/default-split", gid), map[string]any{
 			"default_split_mode": "equal", "default_split_config": map[string]any{},
@@ -2719,7 +2719,7 @@ func (sc *scenarioContext) givenReceiptAttachment(groupName, uri string) error {
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", gid), map[string]any{
 		"description":     "Receipt Expense",
 		"expense_date":    "2026-12-18",
-		"amount_cents":    2500,
+		"amount_minor":    2500,
 		"paid_by_user_id": alex.ID,
 		"receipt_uri":     uri,
 	}, alex.ID, &detail)
@@ -2785,7 +2785,7 @@ func (sc *scenarioContext) whenCheckDuplicates(actorName, desc, dateStr, amount 
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -2793,7 +2793,7 @@ func (sc *scenarioContext) whenCheckDuplicates(actorName, desc, dateStr, amount 
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/check-duplicates", sc.activeGroup), map[string]any{
 		"description":  desc,
 		"expense_date": dateStr,
-		"amount_cents": amt,
+		"amount_minor": amt,
 	}, actor.ID, &res)
 	if err != nil {
 		return err
@@ -2824,8 +2824,8 @@ func (sc *scenarioContext) thenDuplicateCheckWarns(expectedDesc string) error {
 		if m.DayDiff != 1 {
 			return fmt.Errorf("match day_diff = %d, want 1", m.DayDiff)
 		}
-		if m.AmountCents != 14200 {
-			return fmt.Errorf("match amount_cents = %d, want 14200", m.AmountCents)
+		if m.AmountMinor != 14200 {
+			return fmt.Errorf("match amount_minor = %d, want 14200", m.AmountMinor)
 		}
 		if m.ReasonLabel != "Same amount, 1 day apart, similar payee" {
 			return fmt.Errorf("match reason_label = %q, want %q", m.ReasonLabel, "Same amount, 1 day apart, similar payee")
@@ -2853,8 +2853,8 @@ func (sc *scenarioContext) thenDuplicateCheckWarnsWithReason(expectedDesc, expec
 		if m.ReasonLabel != expectedLabel {
 			return fmt.Errorf("match reason_label = %q, want %q", m.ReasonLabel, expectedLabel)
 		}
-		if m.AmountCents != sc.lastDupCheckAmount {
-			return fmt.Errorf("match amount_cents = %d, want %d", m.AmountCents, sc.lastDupCheckAmount)
+		if m.AmountMinor != sc.lastDupCheckAmount {
+			return fmt.Errorf("match amount_minor = %d, want %d", m.AmountMinor, sc.lastDupCheckAmount)
 		}
 		exDate, err := time.Parse("2006-01-02", m.ExpenseDate)
 		if err != nil {
@@ -2877,7 +2877,7 @@ func (sc *scenarioContext) whenConfirmAndSaveExpense(actorName, desc, dateStr, a
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amount)
+	amt, err := parseDollarMinor(amount)
 	if err != nil {
 		return err
 	}
@@ -2885,7 +2885,7 @@ func (sc *scenarioContext) whenConfirmAndSaveExpense(actorName, desc, dateStr, a
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    dateStr,
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 	}, actor.ID, &detail)
 	if err != nil {
@@ -2896,7 +2896,7 @@ func (sc *scenarioContext) whenConfirmAndSaveExpense(actorName, desc, dateStr, a
 	}
 	sc.lastExpense = &detail
 	sc.expensesByDesc[detail.Description] = detail.ID
-	sc.expenseRecords[detail.Description] = recordedExpense{ID: detail.ID, AmountCents: amt, ExpenseDate: dateStr}
+	sc.expenseRecords[detail.Description] = recordedExpense{ID: detail.ID, AmountMinor: amt, ExpenseDate: dateStr}
 	return nil
 }
 
@@ -2926,11 +2926,11 @@ func (sc *scenarioContext) thenBothExpensesExistInGroup(descA, descB, groupName 
 	if !okA || !okB {
 		return fmt.Errorf("missing recorded expense expectations for %q (ok=%t) or %q (ok=%t)", descA, okA, descB, okB)
 	}
-	if expA.ID != wantA.ID || expA.AmountCents != wantA.AmountCents || expA.ExpenseDate != wantA.ExpenseDate {
-		return fmt.Errorf("%q = (id=%s, %d, %s), want (id=%s, %d, %s)", descA, expA.ID, expA.AmountCents, expA.ExpenseDate, wantA.ID, wantA.AmountCents, wantA.ExpenseDate)
+	if expA.ID != wantA.ID || expA.AmountMinor != wantA.AmountMinor || expA.ExpenseDate != wantA.ExpenseDate {
+		return fmt.Errorf("%q = (id=%s, %d, %s), want (id=%s, %d, %s)", descA, expA.ID, expA.AmountMinor, expA.ExpenseDate, wantA.ID, wantA.AmountMinor, wantA.ExpenseDate)
 	}
-	if expB.ID != wantB.ID || expB.AmountCents != wantB.AmountCents || expB.ExpenseDate != wantB.ExpenseDate {
-		return fmt.Errorf("%q = (id=%s, %d, %s), want (id=%s, %d, %s)", descB, expB.ID, expB.AmountCents, expB.ExpenseDate, wantB.ID, wantB.AmountCents, wantB.ExpenseDate)
+	if expB.ID != wantB.ID || expB.AmountMinor != wantB.AmountMinor || expB.ExpenseDate != wantB.ExpenseDate {
+		return fmt.Errorf("%q = (id=%s, %d, %s), want (id=%s, %d, %s)", descB, expB.ID, expB.AmountMinor, expB.ExpenseDate, wantB.ID, wantB.AmountMinor, wantB.ExpenseDate)
 	}
 	return nil
 }

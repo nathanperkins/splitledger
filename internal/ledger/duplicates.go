@@ -144,15 +144,15 @@ func isOpaqueOrderCodeOrEmpty(rest string) bool {
 }
 
 // ExpenseFingerprint returns the lowercase hex SHA-256 fingerprint for a transaction:
-// sha256(dateISO + "|" + amountCents + "|" + NormalizeMerchantForMatch(description)).
+// sha256(dateISO + "|" + amountMinor + "|" + NormalizeMerchantForMatch(description)).
 // Returns "" when NormalizeMerchantForMatch(description) is empty so punctuation-only
 // descriptions never collide on exact_fingerprint.
-func ExpenseFingerprint(dateISO string, amountCents int64, description string) string {
+func ExpenseFingerprint(dateISO string, amountMinor int64, description string) string {
 	norm := NormalizeMerchantForMatch(description)
 	if norm == "" {
 		return ""
 	}
-	payload := strings.TrimSpace(dateISO) + "|" + strconv.FormatInt(amountCents, 10) + "|" + norm
+	payload := strings.TrimSpace(dateISO) + "|" + strconv.FormatInt(amountMinor, 10) + "|" + norm
 	sum := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(sum[:])
 }
@@ -240,7 +240,7 @@ type DuplicateCandidate struct {
 	Payee            string
 	Description      string
 	ExpenseDate      string
-	AmountCents      int64
+	AmountMinor      int64
 	Fingerprint      string
 	ExcludeExpenseID string
 }
@@ -251,7 +251,7 @@ type DuplicateExisting struct {
 	Payee             string
 	Description       string
 	ExpenseDate       string
-	AmountCents       int64
+	AmountMinor       int64
 	PaidByUserID      string
 	PaidByName        string
 	ImportFingerprint string
@@ -264,7 +264,7 @@ type DuplicateMatch struct {
 	Payee        string
 	Description  string
 	ExpenseDate  string
-	AmountCents  int64
+	AmountMinor  int64
 	PaidByUserID string
 	PaidByName   string
 	Reason       string
@@ -277,7 +277,7 @@ type RefundCandidate struct {
 	Payee       string
 	Description string
 	RefundDate  string
-	AmountCents int64
+	AmountMinor int64
 }
 
 // RefundParentMatch describes the suggested parent expense for a refund candidate.
@@ -286,7 +286,7 @@ type RefundParentMatch struct {
 	Payee        string
 	Description  string
 	ExpenseDate  string
-	AmountCents  int64
+	AmountMinor  int64
 	PaidByUserID string
 	PaidByName   string
 	DayDiff      int
@@ -304,7 +304,7 @@ func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExistin
 
 	fp := strings.TrimSpace(cand.Fingerprint)
 	if fp == "" && hasCandDate {
-		fp = ExpenseFingerprint(candDateStr, cand.AmountCents, candMatchText)
+		fp = ExpenseFingerprint(candDateStr, cand.AmountMinor, candMatchText)
 	}
 
 	matches := make([]DuplicateMatch, 0)
@@ -327,7 +327,7 @@ func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExistin
 		exFP := strings.TrimSpace(ex.ImportFingerprint)
 		isExact := fp != "" && exFP != "" && exFP == fp
 		isSameAmountDate := hasBothDates &&
-			ex.AmountCents == cand.AmountCents &&
+			ex.AmountMinor == cand.AmountMinor &&
 			absInt(dayDiff) <= DuplicateDateWindowDays
 
 		if !isExact && !isSameAmountDate {
@@ -345,7 +345,7 @@ func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExistin
 			Payee:        ex.Payee,
 			Description:  ex.Description,
 			ExpenseDate:  ex.ExpenseDate,
-			AmountCents:  ex.AmountCents,
+			AmountMinor:  ex.AmountMinor,
 			PaidByUserID: ex.PaidByUserID,
 			PaidByName:   ex.PaidByName,
 			Reason:       reason,
@@ -393,10 +393,10 @@ func duplicateReasonRank(reason string) int {
 }
 
 // SuggestRefundParent selects the best active parent expense for a refund candidate
-// matching amount <= parent.AmountCents, day diff (refund - parent) in [-3, +60],
+// matching amount <= parent.AmountMinor, day diff (refund - parent) in [-3, +60],
 // and normalized merchant token overlap >= 0.4.
 func SuggestRefundParent(cand RefundCandidate, existing []DuplicateExisting) *RefundParentMatch {
-	if cand.AmountCents <= 0 {
+	if cand.AmountMinor <= 0 {
 		return nil
 	}
 	candDate, ok := parseStrictISODate(strings.TrimSpace(cand.RefundDate))
@@ -407,7 +407,7 @@ func SuggestRefundParent(cand RefundCandidate, existing []DuplicateExisting) *Re
 
 	var best *RefundParentMatch
 	for _, ex := range existing {
-		if ex.Deleted || cand.AmountCents > ex.AmountCents {
+		if ex.Deleted || cand.AmountMinor > ex.AmountMinor {
 			continue
 		}
 		exDate, ok := parseStrictISODate(strings.TrimSpace(ex.ExpenseDate))
@@ -427,12 +427,12 @@ func SuggestRefundParent(cand RefundCandidate, existing []DuplicateExisting) *Re
 			Payee:        ex.Payee,
 			Description:  ex.Description,
 			ExpenseDate:  ex.ExpenseDate,
-			AmountCents:  ex.AmountCents,
+			AmountMinor:  ex.AmountMinor,
 			PaidByUserID: ex.PaidByUserID,
 			PaidByName:   ex.PaidByName,
 			DayDiff:      dayDiff,
 			OverlapScore: overlap,
-			AmountGap:    ex.AmountCents - cand.AmountCents,
+			AmountGap:    ex.AmountMinor - cand.AmountMinor,
 		}
 		if best == nil || compareRefundParentMatch(candidate, *best) < 0 {
 			cp := candidate

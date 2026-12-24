@@ -61,13 +61,13 @@ var (
 	errNonUSDCurrency = errors.New("non-USD currency is not supported")
 )
 
-var maxLedgerBig = big.NewInt(ledger.MaxLedgerAmountCents)
+var maxLedgerBig = big.NewInt(ledger.MaxLedgerAmountMinor)
 
 // ParsedRow is a single normalized candidate transaction extracted strictly in memory.
 type ParsedRow struct {
 	Date          string   `json:"date"`
 	Description   string   `json:"description"`
-	AmountCents   int64    `json:"amount_cents"`
+	AmountMinor   int64    `json:"amount_minor"`
 	IsRefund      bool     `json:"is_refund"`
 	CategoryHint  string   `json:"category_hint,omitempty"`
 	SuggestedTags []string `json:"suggested_tags,omitempty"`
@@ -228,11 +228,11 @@ func formatValidDate(year, month, day int) (string, bool) {
 	return fmt.Sprintf("%04d-%02d-%02d", year, month, day), true
 }
 
-// parseAmountCents parses USD currency strings like "$1,234.56", "($12.34)", "-45.10", "45.10-",
+// parseAmountMinor parses USD currency strings like "$1,234.56", "($12.34)", "-45.10", "45.10-",
 // or "12.00 CR" into signed integer cents using exact big.Int arithmetic (zero float rounding).
 // Rejects non-USD markers with errNonUSDCurrency and rejects ambiguous double-negation inputs.
-// Returns (signedCents, isCreditMarker, ok, err).
-func parseAmountCents(raw string) (int64, bool, bool, error) {
+// Returns (signedMinor, isCreditMarker, ok, err).
+func parseAmountMinor(raw string) (int64, bool, bool, error) {
 	s := strings.TrimSpace(strings.TrimPrefix(raw, "\xef\xbb\xbf"))
 	if s == "" {
 		return 0, false, false, nil

@@ -17,7 +17,7 @@ Each group provides a monthly summary view on the **Spending** tab focused on mo
 
 ## 2. Recurring Bills (Multi-Cadence)
 
-- When adding a normal (non-itemized) expense, a member can toggle **"Repeat"** and pick a **Frequency** (`weekly`, `biweekly`, `monthly` [default], `quarterly`, or `yearly`) to save a recurring rule inheriting that transaction's `payee`, `description`, `icon`, `category`, `tags[]`, `amount_cents`, `paid_by_user_id`, and split configuration (`split_mode = "default"` when using the group's default split, or storing the explicit `equal` / `exact` / `percent` / `shares` override), scheduled for the next cycle. API callers omitting `recurring_frequency` (or `frequency` on standalone rules) default to `monthly`. Standalone recurring rules can also be created directly.
+- When adding a normal (non-itemized) expense, a member can toggle **"Repeat"** and pick a **Frequency** (`weekly`, `biweekly`, `monthly` [default], `quarterly`, or `yearly`) to save a recurring rule inheriting that transaction's `payee`, `description`, `icon`, `category`, `tags[]`, `amount_minor`, `paid_by_user_id`, and split configuration (`split_mode = "default"` when using the group's default split, or storing the explicit `equal` / `exact` / `percent` / `shares` override), scheduled for the next cycle. API callers omitting `recurring_frequency` (or `frequency` on standalone rules) default to `monthly`. Standalone recurring rules can also be created directly.
 - **Deterministic date advancement & clamping:**
   - `weekly`: advances `next_run_date` by `+7` calendar days.
   - `biweekly`: advances `next_run_date` by `+14` calendar days.
@@ -35,7 +35,7 @@ Each group provides a monthly summary view on the **Spending** tab focused on mo
 
 - **Splitwise CSV Import:** Handled through the ephemeral statement import flow ([statement-import.md](./statement-import.md)), honoring Splitwise's `Category` column when present and letting users bring over opening balances or historical expenses.
 - **CSV Export:** Downloads `text/csv` containing expenses, `category`, `tags`, refunds, settlements, and checkpoint markers (with spreadsheet formula neutralization on free-text columns including `category`).
-- **JSON Backup Export:** Downloads a complete lossless backup (`schema_version: 1`) of the group including group `categories`, expense and snapshot `category` values, tags, metadata, splits, itemized lines, user checkpoints, settlement-user checkpoint links (`settlement_user_checkpoints`), settled snapshots, adjustments, recurring rules (`recurring_rules` including `frequency`), comments, raw and grouped reactions, and activity logs.
+- **JSON Backup Export:** Downloads a complete lossless backup (`schema_version: 2`) of the group including group `categories`, expense and snapshot `category` values, tags, metadata, splits, itemized lines, user checkpoints, settlement-user checkpoint links (`settlement_user_checkpoints`), settled snapshots, adjustments, recurring rules (`recurring_rules` including `frequency`), comments, raw and grouped reactions, and activity logs.
 
 ---
 
@@ -52,5 +52,5 @@ Each group provides a monthly summary view on the **Spending** tab focused on mo
   - Recurring bill becomes due (prompting group members to confirm or adjust the suggested bill)
 
 ### Target Schema
-- `recurring_rules(id, group_id, payee, description, icon, category, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, frequency, day_of_month, next_run_date, active, created_by, created_at, updated_at)`
+- `recurring_rules(id, group_id, payee, description, icon, category, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, frequency, day_of_month, next_run_date, active, created_by, created_at, updated_at)`
 - `push_subscriptions(id, user_id, endpoint UNIQUE, p256dh, auth_key, user_agent, created_at)`

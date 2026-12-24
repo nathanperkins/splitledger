@@ -32,12 +32,12 @@ Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`,
 ## 3. Duplicate Detection, Refund Matching & Auto-Tagging
 
 - **Shared universal engine:** Statement imports reuse the same merchant normalization, fingerprinting, and duplicate matching engine used by single manual expense entry and receipt scanning (see [ledger-and-settlements.md](./ledger-and-settlements.md)).
-- **Merchant normalization & fingerprint:** Lowercases text, strips card/processor prefixes (`POS`, `SQ *`, `TST*`, `PAYPAL *`, `AMZN MKTP US`, `DEBIT CARD`, `PURCHASE`, `CHECKCARD`, `ACH`), store numbers (`#0421`, `store 12`, `store #12`), apostrophes, and punctuation noise (preserving Unicode letters/digits), expands common abbreviations (`whse` → `wholesale`, `wholefds` → `whole foods`, `mkt` → `market`, `mktp` → `marketplace`, `tjs` / `trader joes` → `trader joe`, `amzn` → `amazon`), and computes `sha256(date|amount_cents|normalized_merchant)`.
+- **Merchant normalization & fingerprint:** Lowercases text, strips card/processor prefixes (`POS`, `SQ *`, `TST*`, `PAYPAL *`, `AMZN MKTP US`, `DEBIT CARD`, `PURCHASE`, `CHECKCARD`, `ACH`), store numbers (`#0421`, `store 12`, `store #12`), apostrophes, and punctuation noise (preserving Unicode letters/digits), expands common abbreviations (`whse` → `wholesale`, `wholefds` → `whole foods`, `mkt` → `market`, `mktp` → `marketplace`, `tjs` / `trader joes` → `trader joe`, `amzn` → `amazon`), and computes `sha256(date|amount_minor|normalized_merchant)`.
 - **Duplicate detection:** Flags a candidate expense or statement row (and defaults imported rows **unchecked**; warns non-blockingly in single-entry and receipt-scan dialogs) when either:
   - Its non-empty `fingerprint` matches an active expense's non-empty `import_fingerprint` (`exact_fingerprint`), or
-  - An active expense has the exact same `amount_cents` and date within `±3` days regardless of description/merchant — classified as `similar_expense` when normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`, or `same_amount_date` otherwise.
+  - An active expense has the exact same `amount_minor` and date within `±3` days regardless of description/merchant — classified as `similar_expense` when normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`, or `same_amount_date` otherwise.
 - **Matches are ranked strongest first:** `exact_fingerprint` → `similar_expense` → `same_amount_date`, then smallest `|day_diff|`, highest `overlap_score`, newest `expense_date`, and ascending `expense_id`.
-- **Refund detection:** Positive credits / return rows flag `is_refund = true` and suggest the best matching parent expense (overlap coefficient `|A ∩ B| / min(|A|, |B|) >= 0.4`, `amount_cents <= parent`, within `-3..+60` days).
+- **Refund detection:** Positive credits / return rows flag `is_refund = true` and suggest the best matching parent expense (overlap coefficient `|A ∩ B| / min(|A|, |B|) >= 0.4`, `amount_minor <= parent`, within `-3..+60` days).
 - **Auto-tagging & default split:** Each candidate row receives auto-suggested `tags[]` (from group merchant history including overlap fallback, local keyword rules, or opt-in AI extraction) and inherits the target group's **default split** unless edited in the draft.
 
 ---
@@ -55,4 +55,4 @@ Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`,
 
 ### Target Schema
 - `import_drafts(id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)`
-- `import_draft_rows(id, draft_id, row_date, payee, description, amount_cents, is_refund, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at)`
+- `import_draft_rows(id, draft_id, row_date, payee, description, amount_minor, is_refund, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at)`

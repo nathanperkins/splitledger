@@ -110,7 +110,7 @@ func newImportTestEnv(t *testing.T, enablePush bool) *importTestEnv {
 			Source:     statement.SourcePDF,
 			ParserMode: statement.ModeGeminiPDF,
 			Rows: []statement.ParsedRow{
-				{Date: "2026-12-20", Description: "BILT DINING", AmountCents: 4500, IsRefund: false, SuggestedTags: []string{"dining"}},
+				{Date: "2026-12-20", Description: "BILT DINING", AmountMinor: 4500, IsRefund: false, SuggestedTags: []string{"dining"}},
 			},
 		},
 	}
@@ -300,12 +300,12 @@ func (e *importTestEnv) doJSON(t *testing.T, method, path, userID string, body a
 	return resp, data
 }
 
-func (e *importTestEnv) seedExpense(t *testing.T, desc, date string, amountCents int64, tags []string) api.ExpenseDetailDTO {
+func (e *importTestEnv) seedExpense(t *testing.T, desc, date string, amountMinor int64, tags []string) api.ExpenseDetailDTO {
 	t.Helper()
 	resp, body := e.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", e.group.ID), e.alex.ID, map[string]any{
 		"description":     desc,
 		"expense_date":    date,
-		"amount_cents":    amountCents,
+		"amount_minor":    amountMinor,
 		"paid_by_user_id": e.alex.ID,
 		"tags":            tags,
 	})
@@ -488,7 +488,7 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 		t.Fatalf("unknown draft = %d, want 404", r404.StatusCode)
 	}
 
-	// PATCH validation edge cases: attaching parent to non-refund rejected (422), exact split mismatch on amount_cents change (422).
+	// PATCH validation edge cases: attaching parent to non-refund rejected (422), exact split mismatch on amount_minor change (422).
 	rBadParent, _ := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+draft.Rows[0].ID, env.alex.ID, map[string]any{
 		"suggested_parent_expense_id": tj.ID,
 	})
@@ -503,16 +503,16 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 	}
 	rExact, _ := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+draft.Rows[2].ID, env.alex.ID, map[string]any{
 		"split_mode":   "exact",
-		"split_config": map[string]any{"exact_cents": map[string]int64{env.alex.ID: 3000, env.sam.ID: 2500}},
+		"split_config": map[string]any{"exact_minor": map[string]int64{env.alex.ID: 3000, env.sam.ID: 2500}},
 	})
 	if rExact.StatusCode != http.StatusOK {
 		t.Fatalf("set valid exact split = %d, want 200", rExact.StatusCode)
 	}
 	rExactMismatch, _ := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+draft.Rows[2].ID, env.alex.ID, map[string]any{
-		"amount_cents": 6000,
+		"amount_minor": 6000,
 	})
 	if rExactMismatch.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("amount_cents change invalidating exact split = %d, want 422", rExactMismatch.StatusCode)
+		t.Fatalf("amount_minor change invalidating exact split = %d, want 422", rExactMismatch.StatusCode)
 	}
 	// Reset row 2 back to default split and uncheck it for partial commit.
 	if rReset, bReset := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+draft.Rows[2].ID, env.alex.ID, map[string]any{
@@ -675,7 +675,7 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 		t.Fatalf("expected same_amount_date after editing only description, got %+v", descEditedDraft.Rows[0])
 	}
 	rClearDup, bClearDup := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+reDraft.ID+"/rows/"+reDraft.Rows[0].ID, env.alex.ID, map[string]any{
-		"amount_cents": 1999,
+		"amount_minor": 1999,
 	})
 	if rClearDup.StatusCode != http.StatusOK {
 		t.Fatalf("patch clear dup failed (%d): %s", rClearDup.StatusCode, string(bClearDup))
@@ -810,7 +810,7 @@ func TestImports_ActiveDraftCapAndRateLimit429(t *testing.T) {
 		}
 		if _, err := env.q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
 			ID: fmt.Sprintf("dr_cap_%d", i), DraftID: dID, RowIndex: 0,
-			RowDate: "2026-12-20", Description: "Item", AmountCents: 100,
+			RowDate: "2026-12-20", Description: "Item", AmountMinor: 100,
 			TagsJson: "[]", PaidByUserID: env.alex.ID, SplitMode: "default",
 			SplitConfigJson: "{}", Fingerprint: "fp", Selected: 1,
 		}); err != nil {
@@ -871,7 +871,7 @@ func TestImports_ReplaceExistingDuplicateAndValidationErrors(t *testing.T) {
 	resp, body = e.doJSON(t, http.MethodPost, "/api/groups/"+e.group.ID+"/settlements", e.sam.ID, map[string]any{
 		"from_user_id": e.sam.ID,
 		"to_user_id":   e.alex.ID,
-		"amount_cents": 5000,
+		"amount_minor": 5000,
 		"method":       "venmo",
 		"settled_date": "2026-12-11",
 	})
@@ -895,7 +895,7 @@ func TestImports_ReplaceExistingDuplicateAndValidationErrors(t *testing.T) {
 	resp, body = e.doJSON(t, http.MethodPost, "/api/groups/"+otherGroup.ID+"/expenses", e.alex.ID, map[string]any{
 		"description":     "Other group expense",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    2500,
+		"amount_minor":    2500,
 		"paid_by_user_id": e.alex.ID,
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -950,7 +950,7 @@ func TestImports_ReplaceExistingDuplicateAndValidationErrors(t *testing.T) {
 
 	// Enable replace_existing on dupRow1 with updated amount ($108.00) and select it.
 	resp, body = e.doJSON(t, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+dupRow1.ID, e.alex.ID, map[string]any{
-		"amount_cents":       10800,
+		"amount_minor":       10800,
 		"replace_existing":   true,
 		"replace_expense_id": orig.ID,
 		"selected":           true,
@@ -1004,8 +1004,8 @@ func TestImports_ReplaceExistingDuplicateAndValidationErrors(t *testing.T) {
 	if replaced.ID != orig.ID {
 		t.Fatalf("replaced expense id = %s, want %s", replaced.ID, orig.ID)
 	}
-	if replaced.AmountCents != 10800 {
-		t.Fatalf("replaced amount_cents = %d, want 10800", replaced.AmountCents)
+	if replaced.AmountMinor != 10800 {
+		t.Fatalf("replaced amount_minor = %d, want 10800", replaced.AmountMinor)
 	}
 	if replaced.Category != "Groceries" {
 		t.Fatalf("expected curated category Groceries preserved, got %q", replaced.Category)
@@ -1019,7 +1019,7 @@ func TestImports_ReplaceExistingDuplicateAndValidationErrors(t *testing.T) {
 	if len(replaced.Reactions) != 1 || replaced.Reactions[0].Emoji != "🙌" {
 		t.Fatalf("expected reaction preserved, got %+v", replaced.Reactions)
 	}
-	if len(replaced.Adjustments) == 0 || replaced.Adjustments[0].DeltaCents != 400 {
+	if len(replaced.Adjustments) == 0 || replaced.Adjustments[0].DeltaMinor != 400 {
 		t.Fatalf("expected post-settlement adjustment delta 400, got %+v", replaced.Adjustments)
 	}
 
@@ -1446,5 +1446,75 @@ func TestImports_DraftRowMetadataValidationCommitAndReplace(t *testing.T) {
 		if ex.Description == "Atomic Sibling Coffee" {
 			t.Fatalf("expected sibling expense NOT created after rollback, found %+v", ex)
 		}
+	}
+}
+
+func TestImportLegacyExactCentsFallback(t *testing.T) {
+	e := newImportTestEnv(t, false)
+	ctx := context.Background()
+	now := db.NowRFC3339()
+
+	draft, err := e.q.CreateImportDraft(ctx, sqlc.CreateImportDraftParams{
+		ID:            "d_legacy_exact",
+		OwnerUserID:   e.alex.ID,
+		TargetGroupID: e.group.ID,
+		Source:        "generic",
+		ParserMode:    "local_csv",
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	legacyCfg := fmt.Sprintf(`{"exact_cents":{%q:500,%q:500}}`, e.alex.ID, e.sam.ID)
+	row, err := e.q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
+		ID:              "dr_legacy_exact",
+		DraftID:         draft.ID,
+		RowIndex:        0,
+		RowDate:         "2026-12-20",
+		Payee:           "Corner Store",
+		Description:     "Snacks",
+		Category:        "Groceries",
+		TagsJson:        "[]",
+		AmountMinor:     1000,
+		PaidByUserID:    e.alex.ID,
+		SplitMode:       "exact",
+		SplitConfigJson: legacyCfg,
+		Fingerprint:     "fp_legacy_exact",
+		Selected:        1,
+	})
+	if err != nil {
+		t.Fatalf("create draft row: %v", err)
+	}
+
+	// GET reads legacy exact_cents and exposes exact_minor only.
+	resp, body := e.doJSON(t, http.MethodGet, "/api/import-drafts/"+draft.ID, e.alex.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET draft status=%d body=%s", resp.StatusCode, string(body))
+	}
+	if strings.Contains(string(body), "exact_cents") || !strings.Contains(string(body), `"exact_minor"`) {
+		t.Fatalf("GET draft JSON should emit exact_minor only, got: %s", string(body))
+	}
+	var gotDraft api.ImportDraftDTO
+	if err := json.Unmarshal(body, &gotDraft); err != nil {
+		t.Fatalf("decode draft: %v", err)
+	}
+	if len(gotDraft.Rows) != 1 || gotDraft.Rows[0].SplitConfig.ExactMinor[e.alex.ID] != 500 || gotDraft.Rows[0].SplitConfig.ExactMinor[e.sam.ID] != 500 {
+		t.Fatalf("unexpected ExactMinor from legacy draft row: %+v", gotDraft.Rows)
+	}
+
+	// Re-saving via PATCH writes exact_minor only to SQLite.
+	resp, body = e.doJSON(t, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+row.ID, e.alex.ID, map[string]any{
+		"description": "Snacks updated",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH draft row status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var storedCfg string
+	if err := e.sqlDB.QueryRowContext(ctx, `SELECT split_config_json FROM import_draft_rows WHERE id = ?`, row.ID).Scan(&storedCfg); err != nil {
+		t.Fatalf("read stored split_config_json: %v", err)
+	}
+	if strings.Contains(storedCfg, "exact_cents") || !strings.Contains(storedCfg, `"exact_minor"`) {
+		t.Fatalf("re-saved split_config_json should contain exact_minor only, got: %s", storedCfg)
 	}
 }

@@ -47,14 +47,14 @@ func (sc *scenarioContext) givenUserRecordsConfirmedProportionalRefund(actorName
 	if !ok {
 		return fmt.Errorf("expense %q not found in scenario map", expDesc)
 	}
-	cents, err := parseDollarCents(amtStr)
+	cents, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", sc.activeGroup, expID), map[string]any{
 		"description":         refDesc,
 		"refund_date":         "2026-12-12",
-		"amount_cents":        cents,
+		"amount_minor":        cents,
 		"received_by_user_id": actor.ID,
 		"mode":                "proportional",
 		"status":              "confirmed",
@@ -74,14 +74,14 @@ func (sc *scenarioContext) whenUserReplacesDuplicateExpense(actorName, oldDesc, 
 	if !ok {
 		return fmt.Errorf("expense %q not found in scenario map", oldDesc)
 	}
-	cents, err := parseDollarCents(amtStr)
+	cents, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
 	var updated api.ExpenseDetailDTO
 	code, body, err := sc.doJSON(http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), map[string]any{
 		"description":     newDesc,
-		"amount_cents":    cents,
+		"amount_minor":    cents,
 		"paid_by_user_id": actor.ID,
 	}, actor.ID, &updated)
 	if err != nil || code != http.StatusOK {
@@ -192,7 +192,7 @@ func (sc *scenarioContext) thenReplacedExpenseKeepsIDAmountComment(desc, amtStr,
 	if !ok {
 		return fmt.Errorf("original expense %q not found", desc)
 	}
-	cents, err := parseDollarCents(amtStr)
+	cents, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -211,8 +211,8 @@ func (sc *scenarioContext) thenReplacedExpenseKeepsIDAmountComment(desc, amtStr,
 	if got.ID != origID {
 		return fmt.Errorf("persisted expense ID = %s, want %s", got.ID, origID)
 	}
-	if got.AmountCents != cents {
-		return fmt.Errorf("persisted amount_cents = %d, want %d", got.AmountCents, cents)
+	if got.AmountMinor != cents {
+		return fmt.Errorf("persisted amount_minor = %d, want %d", got.AmountMinor, cents)
 	}
 	for _, c := range got.Comments {
 		if c.Body == wantComment {
