@@ -176,23 +176,10 @@ func csrfOriginMiddleware(next http.Handler) http.Handler {
 func authCacheHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if p == "/api/auth/session" ||
-			p == "/api/auth/me" ||
-			p == "/api/auth/me/avatar" ||
-			p == "/api/auth/dev-users" ||
-			p == "/api/receipts/config" ||
-			strings.HasPrefix(p, "/api/push/") ||
-			strings.HasPrefix(p, "/api/invites/") ||
-			p == "/api/import-drafts" ||
-			strings.HasPrefix(p, "/api/import-drafts/") ||
-			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/invites")) ||
-			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/expenses/check-duplicates")) ||
-			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/imports/parse")) ||
-			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/imports/splitwise/inspect")) ||
-			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/imports/splitwise/parse")) {
+		if strings.HasPrefix(p, "/api/") && p != "/api/health" {
 			h := w.Header()
 			h.Set("Cache-Control", "private, no-store")
-			h.Add("Vary", "Cookie")
+			h.Set("Vary", "Cookie")
 		}
 		next.ServeHTTP(w, r)
 	})

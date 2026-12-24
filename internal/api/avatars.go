@@ -203,8 +203,7 @@ func (s *server) registerAvatarRoutes(r *chi.Mux) {
 }
 
 func (s *server) handleUploadMyAvatar(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Add("Vary", "Cookie")
+	// authCacheHeadersMiddleware already sets Cache-Control: private, no-store and Vary: Cookie.
 
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
@@ -350,9 +349,8 @@ func (s *server) handleUploadMyAvatar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleGetUserAvatar(w http.ResponseWriter, r *http.Request) {
-	// Default private cache header so 401/403/404 responses are never cached by intermediaries.
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Add("Vary", "Cookie")
+	// authCacheHeadersMiddleware already sets Cache-Control: private, no-store and Vary: Cookie;
+	// 200 OK responses override Cache-Control below.
 
 	caller, ok := auth.UserFromContext(r.Context())
 	if !ok {

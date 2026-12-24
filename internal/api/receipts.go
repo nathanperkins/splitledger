@@ -175,8 +175,7 @@ func (s *server) handleGetReceiptConfig(ctx context.Context, _ *struct{}) (*rece
 }
 
 func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Add("Vary", "Cookie")
+	// authCacheHeadersMiddleware already sets Cache-Control: private, no-store and Vary: Cookie.
 
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
