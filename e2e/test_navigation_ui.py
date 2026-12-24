@@ -339,7 +339,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.go_forward(wait_until="networkidle")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
-            page.goto(f"{base_url}/groups/{household_id}/settlements/cp1", wait_until="networkidle")
+            page.goto(f"{base_url}/groups/{household_id}", wait_until="networkidle")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
             page.goto(f"{base_url}/groups/{household_id}/spending?month=2026-13", wait_until="networkidle")

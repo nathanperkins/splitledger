@@ -243,6 +243,15 @@ func (s *server) registerSettlementRoutes(humaAPI huma.API) {
 	}, s.handleCreateSettlement)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-settlement-checkpoint-detail",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/settlements/checkpoints/{checkpointId}",
+		Summary:     "Get settlement cycle details",
+		Description: "Returns cycle metadata, previous/next links, linked payments (with total_payment_cents as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.",
+		Tags:        []string{"Ledger"},
+	}, s.handleGetSettlementCheckpointDetail)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "get-venmo-link",
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/venmo-link",

@@ -39,6 +39,7 @@ interface LedgerFeedProps {
   settledLoading: boolean;
   onToggleSettled: () => void;
   onOpenExpense: (expenseId: string) => void;
+  onOpenSettlement: (checkpointId: string) => void;
   onToggleReaction: (expenseId: string, emoji: string, currentlyReacted: boolean) => void;
   onConfirmRefund: (refundId: string) => void;
   confirmingRefundIds: ReadonlySet<string>;
@@ -297,6 +298,7 @@ export function LedgerFeed({
   settledLoading,
   onToggleSettled,
   onOpenExpense,
+  onOpenSettlement,
   onToggleReaction,
   onConfirmRefund,
   confirmingRefundIds,
@@ -787,10 +789,16 @@ export function LedgerFeed({
     return (
       <div className={`settlement-line${isLatest ? '' : ' settlement-line-history'}`}>
         <div className="settlement-divider" aria-hidden="true" />
-        <span className="settlement-pill">
+        <button
+          type="button"
+          className="settlement-pill settlement-pill-btn"
+          aria-label={`View details for settlement ${cp.label} on ${formatShortDate(cp.settled_date)}${paymentSummary ? `, ${paymentSummary}` : ''}`}
+          onClick={() => onOpenSettlement(cp.id)}
+        >
           <span aria-hidden="true">✓</span> Settled up · {formatShortDate(cp.settled_date)} ({cp.label})
           {paymentSummary ? ` · ${paymentSummary}` : ''}
-        </span>
+          <span className="settlement-pill-chevron" aria-hidden="true"> ›</span>
+        </button>
         <div className="settlement-divider" aria-hidden="true" />
       </div>
     );

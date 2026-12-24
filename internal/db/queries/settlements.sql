@@ -77,6 +77,22 @@ SELECT * FROM user_checkpoints
 WHERE group_id = ?
 ORDER BY user_id ASC, seq DESC;
 
+-- name: GetUserCheckpointInGroup :one
+SELECT * FROM user_checkpoints
+WHERE id = ? AND group_id = ?;
+
+-- name: ListSettledSettlementsForCheckpoint :many
+SELECT s.*
+FROM settlement_user_checkpoints suc
+INNER JOIN settlements s ON s.id = suc.settlement_id
+WHERE suc.user_checkpoint_id = ? AND s.group_id = ?
+ORDER BY s.settled_date DESC, s.created_at DESC, s.rowid DESC;
+
+-- name: ListSettledAdjustmentsForCheckpoint :many
+SELECT * FROM adjustments
+WHERE group_id = ? AND settled_checkpoint_id = ? AND affected_user_id = ?
+ORDER BY updated_at DESC, rowid DESC;
+
 -- name: CreateExpenseUserSnapshot :one
 INSERT INTO expense_user_snapshots (
     id, expense_id, user_checkpoint_id, user_id, description, icon, category, expense_date,

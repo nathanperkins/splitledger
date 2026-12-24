@@ -576,6 +576,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/settlements/checkpoints/{checkpointId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get settlement cycle details
+         * @description Returns cycle metadata, previous/next links, linked payments (with total_payment_cents as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.
+         */
+        get: operations["get-settlement-checkpoint-detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/spending": {
         parameters: {
             query?: never;
@@ -2155,6 +2175,57 @@ export interface components {
             to_name: string;
             to_user_id: string;
         };
+        SettlementCheckpointDetailResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SettlementCheckpointDetailResponse.json
+             */
+            readonly $schema?: string;
+            adjustments: components["schemas"]["SettlementDetailAdjustmentDTO"][] | null;
+            created_at: string;
+            expenses: components["schemas"]["SettlementDetailExpenseDTO"][] | null;
+            group_id: string;
+            id: string;
+            label: string;
+            /**
+             * Format: int64
+             * @description Signed net balance settled for the caller across expenses, refunds, and adjustments in this cycle
+             */
+            net_settled_cents: number;
+            next_checkpoint_id?: string;
+            payments: components["schemas"]["SettlementDTO"][] | null;
+            period_end_date: string;
+            period_start_date: string;
+            previous_checkpoint_id?: string;
+            refunds: components["schemas"]["SettlementDetailRefundDTO"][] | null;
+            /** Format: int64 */
+            seq: number;
+            settled_date: string;
+            spending: components["schemas"]["SettlementCycleSpendingDTO"];
+            /**
+             * Format: int64
+             * @description Unsigned gross transfer volume (sum of payment amount_cents) linked to this checkpoint
+             */
+            total_payment_cents: number;
+            user_id: string;
+        };
+        SettlementCycleSpendingDTO: {
+            active_category?: string;
+            active_tag?: string;
+            available_categories: string[] | null;
+            available_tags: string[] | null;
+            by_category: components["schemas"]["CategorySpendingDTO"][] | null;
+            by_tag: components["schemas"]["TagSpendingDTO"][] | null;
+            /** Format: int64 */
+            confirmed_refunds_cents: number;
+            /** Format: int64 */
+            gross_spend_cents: number;
+            /** Format: int64 */
+            net_spend_cents: number;
+            /** Format: int64 */
+            pending_refunds_cents: number;
+        };
         SettlementDTO: {
             /** Format: int64 */
             amount_cents: number;
@@ -2170,6 +2241,66 @@ export interface components {
             settled_date: string;
             to_name: string;
             to_user_id: string;
+        };
+        SettlementDetailAdjustmentDTO: {
+            baseline_checkpoint_label: string;
+            baseline_settled_date: string;
+            /** Format: int64 */
+            baseline_total_cents: number;
+            /** Format: int64 */
+            baseline_user_net_cents: number;
+            category: string;
+            /** Format: int64 */
+            delta_cents: number;
+            description: string;
+            expense_id: string;
+            icon: string;
+            id: string;
+            /** @enum {string} */
+            kind: "edit" | "reversal";
+            summary: string;
+            tags: string[] | null;
+            /** Format: int64 */
+            updated_total_cents: number;
+            /** Format: int64 */
+            updated_user_net_cents: number;
+        };
+        SettlementDetailExpenseDTO: {
+            category: string;
+            description: string;
+            expense_date: string;
+            expense_id: string;
+            has_been_edited: boolean;
+            icon: string;
+            /** Format: int64 */
+            owed_cents: number;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            snapshot_id: string;
+            tags: string[] | null;
+            /** Format: int64 */
+            total_cents: number;
+            /** Format: int64 */
+            user_net_cents: number;
+        };
+        SettlementDetailRefundDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            category: string;
+            /** Format: int64 */
+            credited_cents: number;
+            description: string;
+            expense_id: string;
+            parent_description: string;
+            received_by_name: string;
+            received_by_user_id: string;
+            refund_date: string;
+            refund_id: string;
+            snapshot_id: string;
+            status: string;
+            tags: string[] | null;
+            /** Format: int64 */
+            user_net_cents: number;
         };
         SkipRecurringInputBody: {
             /**
@@ -3558,6 +3689,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreateSettlementOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-settlement-checkpoint-detail": {
+        parameters: {
+            query?: {
+                /** @description Optional exclusive category filter (case-insensitive exact match) */
+                category?: string;
+                /** @description Optional tag filter */
+                tag?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description User settlement checkpoint identifier */
+                checkpointId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettlementCheckpointDetailResponse"];
                 };
             };
             /** @description Error */

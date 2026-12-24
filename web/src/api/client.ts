@@ -16,6 +16,16 @@ type RawRefundDTO = components['schemas']['RefundDTO'];
 type RawRefundableItemDTO = components['schemas']['RefundableItemDTO'];
 type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
 type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
+type RawSettlementCheckpointDetailResponse =
+  components['schemas']['SettlementCheckpointDetailResponse'];
+type RawSettlementDetailExpenseDTO =
+  components['schemas']['SettlementDetailExpenseDTO'];
+type RawSettlementDetailRefundDTO =
+  components['schemas']['SettlementDetailRefundDTO'];
+type RawSettlementDetailAdjustmentDTO =
+  components['schemas']['SettlementDetailAdjustmentDTO'];
+type RawSettlementCycleSpendingDTO =
+  components['schemas']['SettlementCycleSpendingDTO'];
 type RawRecurringRuleDTO = components['schemas']['RecurringRuleDTO'];
 type RawListRecurringResponse = components['schemas']['ListRecurringOutputBody'];
 type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurringOutputBody'];
@@ -140,6 +150,37 @@ export type SpendingSummaryDTO = Omit<
   by_category: CategorySpendingDTO[];
   by_tag: TagSpendingDTO[];
 };
+export type SettlementDetailExpenseDTO = Omit<RawSettlementDetailExpenseDTO, 'tags'> & {
+  tags: string[];
+};
+export type SettlementDetailRefundDTO = Omit<RawSettlementDetailRefundDTO, 'tags'> & {
+  tags: string[];
+};
+export type SettlementDetailAdjustmentDTO = Omit<
+  RawSettlementDetailAdjustmentDTO,
+  'tags'
+> & {
+  tags: string[];
+};
+export type SettlementCycleSpendingDTO = Omit<
+  RawSettlementCycleSpendingDTO,
+  'available_categories' | 'available_tags' | 'by_category' | 'by_tag'
+> & {
+  available_categories: string[];
+  available_tags: string[];
+  by_category: CategorySpendingDTO[];
+  by_tag: TagSpendingDTO[];
+};
+export type SettlementCheckpointDetailResponse = Omit<
+  RawSettlementCheckpointDetailResponse,
+  'payments' | 'expenses' | 'refunds' | 'adjustments' | 'spending'
+> & {
+  payments: SettlementDTO[];
+  expenses: SettlementDetailExpenseDTO[];
+  refunds: SettlementDetailRefundDTO[];
+  adjustments: SettlementDetailAdjustmentDTO[];
+  spending: SettlementCycleSpendingDTO;
+};
 export type RecurringRuleDTO = Omit<RawRecurringRuleDTO, 'tags'> & {
   tags: string[];
 };
@@ -258,6 +299,23 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   available_tags: raw.available_tags ?? [],
   by_category: raw.by_category ?? [],
   by_tag: raw.by_tag ?? [],
+});
+
+const normSettlementDetail = (
+  raw: RawSettlementCheckpointDetailResponse,
+): SettlementCheckpointDetailResponse => ({
+  ...raw,
+  payments: raw.payments ?? [],
+  expenses: (raw.expenses ?? []).map((e) => ({ ...e, tags: e.tags ?? [] })),
+  refunds: (raw.refunds ?? []).map((r) => ({ ...r, tags: r.tags ?? [] })),
+  adjustments: (raw.adjustments ?? []).map((a) => ({ ...a, tags: a.tags ?? [] })),
+  spending: {
+    ...raw.spending,
+    available_categories: raw.spending?.available_categories ?? [],
+    available_tags: raw.spending?.available_tags ?? [],
+    by_category: raw.spending?.by_category ?? [],
+    by_tag: raw.spending?.by_tag ?? [],
+  },
 });
 
 const normRecurringRule = (raw: RawRecurringRuleDTO): RecurringRuleDTO => ({
@@ -714,6 +772,28 @@ export const api = {
     return normSpending(
       await request<RawSpendingSummaryDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/spending?${qs.toString()}`,
+        { signal },
+      ),
+    );
+  },
+
+  getSettlementDetail: async (
+    groupId: string,
+    checkpointId: string,
+    params: { category?: string; tag?: string } = {},
+    signal?: AbortSignal,
+  ): Promise<SettlementCheckpointDetailResponse> => {
+    const qs = new URLSearchParams();
+    if (params.category && params.category.trim()) {
+      qs.set('category', params.category.trim());
+    }
+    if (params.tag && params.tag.trim()) {
+      qs.set('tag', params.tag.trim());
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return normSettlementDetail(
+      await request<RawSettlementCheckpointDetailResponse>(
+        `/api/groups/${encodeURIComponent(groupId)}/settlements/checkpoints/${encodeURIComponent(checkpointId)}${suffix}`,
         { signal },
       ),
     );
