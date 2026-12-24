@@ -62,7 +62,7 @@ Run the idempotent bootstrap script from the repo root (choose `us-west1`, `us-c
 ```
 
 This script:
-1. Enables `compute`, `storage`, `iam`, `artifactregistry`, `iap`, and `cloudresourcemanager` APIs.
+1. Enables `compute`, `storage`, `iam`, `iamcredentials`, `sts`, `artifactregistry`, `iap`, and `cloudresourcemanager` APIs.
 2. Creates a private, versioned `STANDARD` GCS bucket `<PROJECT_ID>-splitledger-tfstate`.
 3. Writes `deploy/terraform/backend.hcl` (gitignored).
 
@@ -72,6 +72,8 @@ This script:
 cd deploy/terraform
 cp terraform.tfvars.example terraform.tfvars
 # Edit terraform.tfvars and set project_id = "YOUR_PROJECT_ID" (and matching region/zone).
+# To enable automated GitHub Actions builds (Part 2), also set:
+#   github_repository = "OWNER/REPO"
 
 terraform init -backend-config=backend.hcl
 terraform plan
@@ -94,6 +96,7 @@ Note down these output values:
 - `artifact_registry_image` (e.g., `us-west1-docker.pkg.dev/YOUR_PROJECT_ID/splitledger/splitledger`)
 - `backup_bucket` (e.g., `YOUR_PROJECT_ID-splitledger-backups`)
 - `iap_ssh_command`
+- `github_wif_provider` and `github_actions_service_account` (populated when `github_repository` is set)
 
 > **IAP SSH access:** If you are using a non-owner IAM account, grant yourself `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin` on the project before running the `iap_ssh_command`.
 
@@ -101,7 +104,33 @@ Note down these output values:
 
 ## Part 2 — Build & Push the Container Image
 
-Build the image on your local machine (not on the 1 GB `e2-micro` VM) and push it to Artifact Registry:
+The Dockerfile builds the React PWA (`web/dist`), compiles a static pure-Go binary (`CGO_ENABLED=0`), bundles Litestream `v0.5.21`, and runs as non-root user `10001:10001` on Alpine Linux. Never build on the 1 GB `e2-micro` VM itself.
+
+### 2.1 Automated Builds via GitHub Actions (Recommended)
+
+[`.github/workflows/docker.yml`](../.github/workflows/docker.yml) builds the `linux/amd64` image on every relevant pull request (dry-run only) and pushes to Artifact Registry on pushes to `main` and `v*` tags using keyless GCP Workload Identity Federation (no long-lived service account keys).
+
+1. Set `github_repository = "OWNER/REPO"` in `deploy/terraform/terraform.tfvars` and run `terraform apply`. Terraform creates the Workload Identity Pool, OIDC provider (restricted to `OWNER/REPO` on `refs/heads/main` and `refs/tags/v*`), and a dedicated service account granted `roles/artifactregistry.writer` **only** on the SplitLedger Artifact Registry repository.
+2. In your GitHub repository under **Settings → Secrets and variables → Actions → Variables**, create these three repository variables using `terraform output`:
+
+| Variable | Terraform Output |
+|---|---|
+| `GCP_WIF_PROVIDER` | `terraform -chdir=deploy/terraform output -raw github_wif_provider` |
+| `GCP_WIF_SERVICE_ACCOUNT` | `terraform -chdir=deploy/terraform output -raw github_actions_service_account` |
+| `ARTIFACT_REGISTRY_IMAGE` | `terraform -chdir=deploy/terraform output -raw artifact_registry_image` |
+
+Until all three repository variables are set, pushes to `main` and `v*` tags still run a dry-run `linux/amd64` build and emit a notice instead of failing.
+
+**Tagging scheme:**
+- `:latest` — updated on pushes to the default branch (`main`).
+- `:sha-<short>` — pushed for every commit (used for pinning and rollbacks).
+- `:<version>` and `:<major>.<minor>` — pushed for `v*` semver tags (e.g., `v1.2.3` publishes `:1.2.3` and `:1.2`).
+
+Build provenance attestations are disabled (`provenance: false`) so extra attestation manifests do not count against Artifact Registry's `keep_count = 3` Always Free cleanup policy.
+
+### 2.2 Manual Local Build (Fallback)
+
+To build and push from your local machine instead of CI:
 
 ```bash
 # Return to repository root
@@ -114,8 +143,6 @@ gcloud auth configure-docker us-west1-docker.pkg.dev
 IMAGE="$(terraform -chdir=deploy/terraform output -raw artifact_registry_image):latest"
 docker buildx build --platform linux/amd64 -t "${IMAGE}" --push .
 ```
-
-The Dockerfile builds the React PWA (`web/dist`), compiles a static pure-Go binary (`CGO_ENABLED=0`), bundles Litestream `v0.5.21`, and runs as non-root user `10001:10001` on Alpine Linux.
 
 ---
 
@@ -277,19 +304,30 @@ sudo docker compose --env-file splitledger.env up -d
 
 ### Updating SplitLedger
 
-From your local machine:
+With GitHub Actions configured (Part 2.1), merging to `main` automatically builds and pushes `:latest` and `:sha-<short>` (and pushing a `v*` tag pushes semver tags alongside `:sha-<short>`).
 
-```bash
-IMAGE="$(terraform -chdir=deploy/terraform output -raw artifact_registry_image):latest"
-docker buildx build --platform linux/amd64 -t "${IMAGE}" --push .
-```
-
-On the VM:
+To deploy the latest image on the VM:
 
 ```bash
 cd /opt/splitledger
 sudo docker compose --env-file splitledger.env pull splitledger
 sudo docker compose --env-file splitledger.env up -d splitledger
+```
+
+To **pin or roll back** to a specific commit image (within the 3 most recent versions retained by Artifact Registry), edit `SPLITLEDGER_IMAGE` in `/opt/splitledger/splitledger.env` to use its `:sha-<short>` tag (for example, `...:sha-abc1234`), then pull and restart:
+
+```bash
+sudo nano /opt/splitledger/splitledger.env
+cd /opt/splitledger
+sudo docker compose --env-file splitledger.env pull splitledger
+sudo docker compose --env-file splitledger.env up -d splitledger
+```
+
+If deploying without GitHub Actions, build and push from your local machine first:
+
+```bash
+IMAGE="$(terraform -chdir=deploy/terraform output -raw artifact_registry_image):latest"
+docker buildx build --platform linux/amd64 -t "${IMAGE}" --push .
 ```
 
 SplitLedger handles `SIGTERM` gracefully (draining HTTP requests and closing SQLite cleanly), while Litestream flushes final WAL segments before exiting (`stop_grace_period: 30s`). Artifact Registry's cleanup policy deletes versions older than 24 hours except the 3 most recent versions (`keep-recent-versions`) so storage stays under the 0.5 GB free limit.

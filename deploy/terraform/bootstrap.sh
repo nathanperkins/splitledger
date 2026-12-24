@@ -37,6 +37,8 @@ gcloud services enable \
   compute.googleapis.com \
   storage.googleapis.com \
   iam.googleapis.com \
+  iamcredentials.googleapis.com \
+  sts.googleapis.com \
   artifactregistry.googleapis.com \
   iap.googleapis.com \
   cloudresourcemanager.googleapis.com \
