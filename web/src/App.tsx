@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import {
   api,
   type ActivityLogDTO,
   type GroupDetailDTO,
   type GroupSummaryDTO,
   type LedgerResponse,
+  type SpendingSummaryDTO,
   type UserDTO,
 } from './api/client';
+import { currentYearMonth } from './lib/dates';
 import { ActivityView } from './components/ActivityView';
 import { AddExpenseDialog } from './components/AddExpenseDialog';
 import { BalanceCard } from './components/BalanceCard';
@@ -19,13 +21,31 @@ import {
 import { ItemDetailView } from './components/ItemDetailView';
 import { LedgerFeed } from './components/LedgerFeed';
 import { SettleUpDialog } from './components/SettleUpDialog';
+import { SpendingView } from './components/SpendingView';
 
 type AuthState =
   | { kind: 'loading' }
   | { kind: 'signed_out'; devUsers: UserDTO[]; devAuthEnabled: boolean }
   | { kind: 'signed_in'; user: UserDTO; devUsers: UserDTO[]; devAuthEnabled: boolean };
 
-type ActiveTab = 'ledger' | 'activity';
+type ActiveTab = 'ledger' | 'spending' | 'activity';
+
+function extractRefundIdFromAudit(activity: ActivityLogDTO): string | null {
+  for (const raw of [activity.after_json, activity.before_json]) {
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw) as { refund_id?: unknown };
+      if (typeof parsed.refund_id === 'string' && parsed.refund_id.trim()) {
+        return parsed.refund_id.trim();
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  return null;
+}
 
 export function App() {
   const [auth, setAuth] = useState<AuthState>({ kind: 'loading' });
@@ -45,6 +65,15 @@ export function App() {
   const [knownTags, setKnownTags] = useState<string[]>([]);
   const [showSettled, setShowSettled] = useState(false);
   const [settledLoading, setSettledLoading] = useState(false);
+  const [confirmingRefundIds, setConfirmingRefundIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const confirmingRefundIdsRef = useRef<Set<string>>(new Set());
+
+  const [spendingMonth, setSpendingMonth] = useState(() => currentYearMonth());
+  const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
+  const [spendingLoading, setSpendingLoading] = useState(false);
+  const [spendingError, setSpendingError] = useState('');
 
   const [activities, setActivities] = useState<ActivityLogDTO[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
@@ -58,7 +87,10 @@ export function App() {
   const [profileOpen, setProfileOpen] = useState(false);
 
   const switchSeqRef = useRef(0);
+  const activeGroupIdRef = useRef(activeGroupId);
+  activeGroupIdRef.current = activeGroupId;
   const ledgerTabRef = useRef<HTMLButtonElement>(null);
+  const spendingTabRef = useRef<HTMLButtonElement>(null);
   const activityTabRef = useRef<HTMLButtonElement>(null);
 
   const bumpRefresh = useCallback(() => {
@@ -68,13 +100,17 @@ export function App() {
   const resetGroupViewState = useCallback(() => {
     setGroupDetail(null);
     setLedger(null);
+    setSpending(null);
     setActivities([]);
     setSelectedExpenseId(null);
     setSearchQuery('');
     setActiveTag('all');
     setKnownTags([]);
     setShowSettled(false);
+    confirmingRefundIdsRef.current.clear();
+    setConfirmingRefundIds(new Set());
     setLedgerError('');
+    setSpendingError('');
     setActivityError('');
   }, []);
 
@@ -252,6 +288,33 @@ export function App() {
     };
   }, [activeGroupAuthorized, activeGroupId, searchQuery, activeTag, showSettled, refreshTick]);
 
+  // Load monthly net spending summary when Spending tab is active.
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending') {
+      return;
+    }
+    const controller = new AbortController();
+    setSpendingLoading(true);
+    setSpendingError('');
+    api
+      .getSpending(activeGroupId, spendingMonth, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSpending(res);
+          setSpendingLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setSpendingError(
+            err instanceof Error ? err.message : 'Failed to load monthly spending.',
+          );
+          setSpendingLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [activeGroupAuthorized, activeGroupId, tab, spendingMonth, refreshTick]);
+
   // Load activity log when Activity tab is active.
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId || tab !== 'activity') {
@@ -378,20 +441,91 @@ export function App() {
     }
   };
 
-  const handleRestoreExpense = async (expenseId: string) => {
+  const handleConfirmFeedRefund = async (refundId: string) => {
+    if (!activeGroupId || confirmingRefundIdsRef.current.has(refundId)) {
+      return;
+    }
+    const targetGroupId = activeGroupId;
+    const startSeq = switchSeqRef.current;
+    confirmingRefundIdsRef.current.add(refundId);
+    setConfirmingRefundIds(new Set(confirmingRefundIdsRef.current));
+    setLedgerError('');
+    try {
+      await api.updateRefund(targetGroupId, refundId, { status: 'confirmed' });
+      if (
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== startSeq
+      ) {
+        return;
+      }
+      bumpRefresh();
+    } catch (err) {
+      if (
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === startSeq
+      ) {
+        setLedgerError(
+          err instanceof Error ? err.message : 'Failed to confirm refund credit.',
+        );
+      }
+    } finally {
+      confirmingRefundIdsRef.current.delete(refundId);
+      if (
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === startSeq
+      ) {
+        setConfirmingRefundIds(new Set(confirmingRefundIdsRef.current));
+      }
+    }
+  };
+
+  const handleRestoreActivity = async (activity: ActivityLogDTO) => {
     if (!activeGroupId) {
       return;
     }
-    await api.restoreExpense(activeGroupId, expenseId);
+    const targetGroupId = activeGroupId;
+    const startSeq = switchSeqRef.current;
+    if (activity.action === 'refund_deleted') {
+      const refundId = extractRefundIdFromAudit(activity);
+      if (!refundId) {
+        throw new Error('Unable to identify refund to restore.');
+      }
+      await api.restoreRefund(targetGroupId, refundId);
+    } else {
+      await api.restoreExpense(targetGroupId, activity.entity_id);
+    }
+    if (
+      activeGroupIdRef.current !== targetGroupId ||
+      switchSeqRef.current !== startSeq
+    ) {
+      return;
+    }
     bumpRefresh();
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    const order: ActiveTab[] = ['ledger', 'spending', 'activity'];
+    const refs: Record<ActiveTab, RefObject<HTMLButtonElement | null>> = {
+      ledger: ledgerTabRef,
+      spending: spendingTabRef,
+      activity: activityTabRef,
+    };
+    const idx = order.indexOf(tab);
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') {
+      nextIdx = (idx + 1) % order.length;
+    } else if (e.key === 'ArrowLeft') {
+      nextIdx = (idx - 1 + order.length) % order.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = order.length - 1;
+    }
+    if (nextIdx >= 0) {
       e.preventDefault();
-      const next: ActiveTab = tab === 'ledger' ? 'activity' : 'ledger';
+      const next = order[nextIdx];
       setTab(next);
-      (next === 'ledger' ? ledgerTabRef : activityTabRef).current?.focus();
+      refs[next].current?.focus();
     }
   };
 
@@ -625,6 +759,19 @@ export function App() {
                 Ledger
               </button>
               <button
+                ref={spendingTabRef}
+                id="tab-spending"
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={tab === 'spending'}
+                aria-controls="panel-spending"
+                tabIndex={tab === 'spending' ? 0 : -1}
+                onClick={() => setTab('spending')}
+              >
+                Spending
+              </button>
+              <button
                 ref={activityTabRef}
                 id="tab-activity"
                 type="button"
@@ -656,6 +803,8 @@ export function App() {
                     onToggleSettled={() => setShowSettled((prev) => !prev)}
                     onOpenExpense={(id) => setSelectedExpenseId(id)}
                     onToggleReaction={handleToggleFeedReaction}
+                    onConfirmRefund={handleConfirmFeedRefund}
+                    confirmingRefundIds={confirmingRefundIds}
                   />
                 ) : (
                   <div className="card">
@@ -665,13 +814,30 @@ export function App() {
                   </div>
                 )}
               </div>
+            ) : tab === 'spending' ? (
+              <div id="panel-spending" role="tabpanel" aria-labelledby="tab-spending">
+                <SpendingView
+                  month={spendingMonth}
+                  onChangeMonth={setSpendingMonth}
+                  summary={
+                    spending &&
+                    spending.group_id === activeGroupId &&
+                    spending.month === spendingMonth
+                      ? spending
+                      : null
+                  }
+                  loading={spendingLoading}
+                  error={spendingError}
+                />
+              </div>
             ) : (
               <div id="panel-activity" role="tabpanel" aria-labelledby="tab-activity">
                 <ActivityView
+                  key={`${activeGroupId ?? ''}:${user.id}`}
                   activities={activities}
                   loading={activityLoading}
                   error={activityError}
-                  onRestore={handleRestoreExpense}
+                  onRestore={handleRestoreActivity}
                   onOpenExpense={(id) => setSelectedExpenseId(id)}
                 />
               </div>

@@ -51,6 +51,15 @@ export function initAriaInvalidIn(root: ParentNode = document): void {
   });
 }
 
+export function resetFieldAriaInvalid(el: HTMLElement | null): void {
+  if (!el || !isFormControl(el)) {
+    return;
+  }
+  el.setAttribute('aria-invalid', 'false');
+  el.classList.remove('user-invalid-fallback', 'user-valid-fallback');
+  linkError(el, false);
+}
+
 export function initGlobalFormValidation(): void {
   if (initialized || typeof document === 'undefined') {
     return;

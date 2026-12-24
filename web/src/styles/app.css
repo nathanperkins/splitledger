@@ -407,9 +407,14 @@ body {
   gap: 0.25rem;
 }
 
-.chip:hover {
+.chip:hover:not(:disabled) {
   border-color: var(--color-accent);
   color: var(--color-text);
+}
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .chip[aria-pressed='true'],
@@ -1426,9 +1431,297 @@ dialog::backdrop {
   gap: 0.85rem;
 }
 
+/* Linked Refund Cards (Ledger & Item Detail) */
+.ledger-card-refund-pending {
+  border: 1.5px dashed var(--color-warn-border);
+  background-color: var(--color-surface);
+}
+
+.ledger-card-refund-confirmed {
+  border: 1.5px solid var(--color-ok-border);
+  background-color: var(--color-surface);
+}
+
+.refund-card-footer {
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--color-border);
+}
+
+.refund-detail-card {
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg);
+  display: grid;
+  gap: 0.5rem;
+}
+
+.refund-detail-pending {
+  border: 1.5px dashed var(--color-warn-border);
+}
+
+.refund-detail-confirmed {
+  border: 1px solid var(--color-ok-border);
+}
+
+.refund-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--color-border);
+}
+
+/* Add Refund Dialog */
+.field-label-text {
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.refund-parent-summary {
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+
+.refund-items-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.refund-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+}
+
+.refund-item-row.is-selected {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-soft);
+}
+
+.refund-item-row.is-exhausted {
+  opacity: 0.65;
+  background-color: var(--color-surface-subtle);
+}
+
+.refund-item-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  min-inline-size: 0;
+  flex: 1 1 14rem;
+  cursor: pointer;
+}
+
+.refund-item-check input[type='checkbox'] {
+  margin-top: 0.2rem;
+  flex-shrink: 0;
+}
+
+.refund-item-info {
+  display: grid;
+  gap: 0.15rem;
+  min-inline-size: 0;
+}
+
+.refund-item-name {
+  font-size: 0.875rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.refund-item-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
+}
+
+.refund-qty-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.refund-qty-label select.input {
+  inline-size: auto;
+  min-inline-size: 4.75rem;
+}
+
+.refund-item-est {
+  font-size: 0.85rem;
+  font-weight: 700;
+  min-inline-size: 4.25rem;
+  text-align: right;
+}
+
+.refund-preview-rows {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.2rem;
+}
+
+.refund-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+/* Monthly Net Spending View */
+.spending-header-card {
+  padding: clamp(0.875rem, 2.5vw, 1.15rem);
+}
+
+.spending-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.spending-title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 750;
+  line-height: 1.25;
+}
+
+.month-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.month-picker-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-inline-size: 8.5rem;
+  font-size: 0.85rem;
+  line-height: 1.2;
+}
+
+.month-picker-label .mono {
+  font-size: 0.72rem;
+}
+
+.spending-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 720px) {
+  .spending-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.spending-stat-card {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.875rem 1rem;
+}
+
+.spending-stat-card-net {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-soft);
+}
+
+.spending-stat-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  color: var(--color-muted);
+}
+
+.spending-stat-value {
+  font-size: clamp(1.15rem, 3vw, 1.45rem);
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.spending-stat-sub {
+  font-size: 0.72rem;
+  color: var(--color-muted);
+}
+
+.spending-tag-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.spending-tag-row {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.spending-tag-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  font-size: 0.85rem;
+}
+
+.spending-tag-name {
+  font-weight: 700;
+}
+
+.spending-tag-amounts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.spending-tag-callout {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.spending-bar-track {
+  block-size: 0.5rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.spending-bar-fill {
+  block-size: 100%;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-accent);
+  min-inline-size: 0.25rem;
+  transition: inline-size 160ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn,
-  .ledger-card {
+  .ledger-card,
+  .spending-bar-fill {
     transition: none;
   }
 }
@@ -1442,7 +1735,8 @@ dialog::backdrop {
     border-color: CanvasText;
   }
   .btn-primary,
-  .chip[aria-pressed='true'] {
+  .chip[aria-pressed='true'],
+  .spending-bar-fill {
     background-color: Highlight;
     color: HighlightText;
     border-color: Highlight;

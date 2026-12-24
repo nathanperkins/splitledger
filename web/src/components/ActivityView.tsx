@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ActivityLogDTO } from '../api/client';
 import { formatEventDate } from '../lib/dates';
 
@@ -6,8 +6,27 @@ interface ActivityViewProps {
   activities: ActivityLogDTO[];
   loading: boolean;
   error: string;
-  onRestore: (expenseId: string) => Promise<void>;
+  onRestore: (activity: ActivityLogDTO) => Promise<void>;
   onOpenExpense: (expenseId: string) => void;
+}
+
+function actionBadgeClass(action: string): string {
+  switch (action) {
+    case 'deleted':
+    case 'refund_deleted':
+      return 'badge-danger';
+    case 'settled':
+    case 'refund_confirmed':
+    case 'refund_restored':
+    case 'restored':
+      return 'badge-ok';
+    case 'edited':
+    case 'refund_created':
+    case 'refund_updated':
+      return 'badge-warn';
+    default:
+      return '';
+  }
 }
 
 export function ActivityView({
@@ -17,7 +36,8 @@ export function ActivityView({
   onRestore,
   onOpenExpense,
 }: ActivityViewProps) {
-  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoringIds, setRestoringIds] = useState<Set<string>>(() => new Set());
+  const restoringIdsRef = useRef<Set<string>>(new Set());
   const [restoreError, setRestoreError] = useState('');
 
   if (loading) {
@@ -46,6 +66,25 @@ export function ActivityView({
     );
   }
 
+  const handleRestoreClick = async (activity: ActivityLogDTO) => {
+    if (restoringIdsRef.current.has(activity.id)) {
+      return;
+    }
+    restoringIdsRef.current.add(activity.id);
+    setRestoringIds(new Set(restoringIdsRef.current));
+    setRestoreError('');
+    try {
+      await onRestore(activity);
+    } catch (err) {
+      setRestoreError(
+        err instanceof Error ? err.message : 'Failed to restore item.',
+      );
+    } finally {
+      restoringIdsRef.current.delete(activity.id);
+      setRestoringIds(new Set(restoringIdsRef.current));
+    }
+  };
+
   return (
     <section className="stack-sm" aria-label="Group activity log">
       <div className="section-label">
@@ -57,19 +96,15 @@ export function ActivityView({
         </div>
       )}
       {activities.map((a) => {
-        const badgeClass =
-          a.action === 'deleted'
-            ? 'badge-danger'
-            : a.action === 'settled'
-              ? 'badge-ok'
-              : a.action === 'edited'
-                ? 'badge-warn'
-                : 'badge';
+        const badgeClass = actionBadgeClass(a.action);
+        const isRestoring = restoringIds.has(a.id);
         return (
           <article key={a.id} className="activity-row">
             <div className="activity-main">
               <div className="flex-wrap">
-                <span className={`badge ${badgeClass}`}>{a.action}</span>
+                <span className={`badge ${badgeClass}`}>
+                  {a.action.replaceAll('_', ' ')}
+                </span>
                 <span className="activity-summary">{a.summary}</span>
               </div>
               <div className="activity-meta">
@@ -81,24 +116,10 @@ export function ActivityView({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={restoringId === a.entity_id}
-                  onClick={async () => {
-                    setRestoreError('');
-                    setRestoringId(a.entity_id);
-                    try {
-                      await onRestore(a.entity_id);
-                    } catch (err) {
-                      setRestoreError(
-                        err instanceof Error
-                          ? err.message
-                          : 'Failed to restore expense.',
-                      );
-                    } finally {
-                      setRestoringId(null);
-                    }
-                  }}
+                  disabled={isRestoring}
+                  onClick={() => void handleRestoreClick(a)}
                 >
-                  {restoringId === a.entity_id ? 'Restoring…' : 'Undo'}
+                  {isRestoring ? 'Restoring…' : 'Undo'}
                 </button>
               )}
               {a.entity_type === 'expense' && (
