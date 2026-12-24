@@ -733,6 +733,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 
 	// 1. Formula-payload expense with tags, metadata, initial comment, and repeat_monthly.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "=SUM(1,1)",
 		"description":     "=CMD|' /C calc'!A0",
 		"category":        "=EVILCAT",
 		"expense_date":    "2026-12-05",
@@ -870,7 +871,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse CSV: %v", err)
 	}
-	if len(records) < 2 || records[0][4] != "category" || records[0][5] != "tags" {
+	if len(records) < 2 || records[0][3] != "payee" || records[0][4] != "description" || records[0][5] != "category" || records[0][6] != "tags" {
 		t.Fatalf("unexpected CSV header: %v", records[0])
 	}
 	if strings.Contains(string(csvBody), "Deleted Noise Expense") || strings.Contains(string(csvBody), "Deleted Noise Refund") {
@@ -880,44 +881,47 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	for _, row := range records[1:] {
 		switch row[0] {
 		case "expense":
-			if strings.Contains(row[3], "CMD") {
+			if strings.Contains(row[4], "CMD") {
 				foundExp = true
-				if !strings.HasPrefix(row[3], "'=CMD") {
-					t.Errorf("expense description not neutralized: %q", row[3])
+				if row[3] != "'=SUM(1,1)" {
+					t.Errorf("expense payee not neutralized: %q", row[3])
 				}
-				if row[4] != "'=EVILCAT" {
-					t.Errorf("expense category starting with formula char not neutralized: %q", row[4])
+				if !strings.HasPrefix(row[4], "'=CMD") {
+					t.Errorf("expense description not neutralized: %q", row[4])
 				}
-				if !strings.HasPrefix(row[5], "'") {
-					t.Errorf("expense tags starting with formula char not neutralized: %q", row[5])
+				if row[5] != "'=EVILCAT" {
+					t.Errorf("expense category starting with formula char not neutralized: %q", row[5])
 				}
-				if row[6] != "1434" || row[7] != "14.34" {
-					t.Errorf("numeric columns altered: amount_cents=%q amount=%q", row[6], row[7])
+				if !strings.HasPrefix(row[6], "'") {
+					t.Errorf("expense tags starting with formula char not neutralized: %q", row[6])
+				}
+				if row[7] != "1434" || row[8] != "14.34" {
+					t.Errorf("numeric columns altered: amount_cents=%q amount=%q", row[7], row[8])
 				}
 			}
 		case "refund":
 			foundRef = true
-			if row[3] != "'-2+3" {
-				t.Errorf("refund description not neutralized: %q", row[3])
+			if row[4] != "'-2+3" {
+				t.Errorf("refund description not neutralized: %q", row[4])
 			}
-			if row[4] != "'=EVILCAT" {
-				t.Errorf("refund category not neutralized: %q", row[4])
+			if row[5] != "'=EVILCAT" {
+				t.Errorf("refund category not neutralized: %q", row[5])
 			}
-			if !strings.HasPrefix(row[12], "'=HYPERLINK") {
-				t.Errorf("refund note not neutralized: %q", row[12])
+			if !strings.HasPrefix(row[13], "'=HYPERLINK") {
+				t.Errorf("refund note not neutralized: %q", row[13])
 			}
-			if row[6] != "234" || row[7] != "2.34" {
-				t.Errorf("refund numeric columns altered: %q %q", row[6], row[7])
+			if row[7] != "234" || row[8] != "2.34" {
+				t.Errorf("refund numeric columns altered: %q %q", row[7], row[8])
 			}
 		case "settlement":
 			foundSt = true
-			if row[12] != "'@evil-note" {
-				t.Errorf("settlement note not neutralized: %q", row[12])
+			if row[13] != "'@evil-note" {
+				t.Errorf("settlement note not neutralized: %q", row[13])
 			}
 		case "settlement_line":
 			foundLine = true
-			if row[10] != "C1" {
-				t.Errorf("settlement_line status = %q, want C1", row[10])
+			if row[11] != "C1" {
+				t.Errorf("settlement_line status = %q, want C1", row[11])
 			}
 		}
 	}
@@ -957,6 +961,9 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	var sawItemized, sawDeletedExp, sawCommentReaction bool
 	for _, e := range backup.Expenses {
 		if e.ID == exp.ID {
+			if e.Payee != "=SUM(1,1)" {
+				t.Errorf("JSON backup altered payee: %q", e.Payee)
+			}
 			if e.Description != "=CMD|' /C calc'!A0" {
 				t.Errorf("JSON backup altered description: %q", e.Description)
 			}
@@ -993,10 +1000,20 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	if len(backup.Snapshots.ExpenseUserSnapshots) == 0 || len(backup.Snapshots.RefundUserSnapshots) == 0 {
 		t.Fatalf("JSON backup missing snapshots: exp=%d ref=%d", len(backup.Snapshots.ExpenseUserSnapshots), len(backup.Snapshots.RefundUserSnapshots))
 	}
+	sawFormulaSnapPayee := false
 	for _, sn := range backup.Snapshots.ExpenseUserSnapshots {
 		if sn.Category == "" {
 			t.Errorf("JSON backup snapshot %s missing category", sn.ID)
 		}
+		if sn.ExpenseID == exp.ID {
+			sawFormulaSnapPayee = true
+			if sn.Payee != "=SUM(1,1)" {
+				t.Errorf("JSON backup snapshot %s payee = %q, want =SUM(1,1)", sn.ID, sn.Payee)
+			}
+		}
+	}
+	if !sawFormulaSnapPayee {
+		t.Fatalf("JSON backup missing snapshot for formula expense %s", exp.ID)
 	}
 	if len(backup.Adjustments) != 2 {
 		t.Fatalf("expected 2 adjustments (Alex + Sam), got %d", len(backup.Adjustments))

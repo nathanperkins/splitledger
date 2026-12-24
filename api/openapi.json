@@ -354,9 +354,8 @@
             "type": "integer"
           },
           "description": {
-            "description": "Candidate expense description",
+            "description": "Optional candidate expense description",
             "maxLength": 200,
-            "minLength": 1,
             "type": "string"
           },
           "exclude_expense_id": {
@@ -368,10 +367,14 @@
             "description": "Candidate ISO date (YYYY-MM-DD)",
             "maxLength": 10,
             "type": "string"
+          },
+          "payee": {
+            "description": "Optional candidate payee name",
+            "maxLength": 120,
+            "type": "string"
           }
         },
         "required": [
-          "description",
           "expense_date",
           "amount_cents"
         ],
@@ -586,9 +589,8 @@
             "type": "string"
           },
           "description": {
-            "description": "Expense description",
+            "description": "Optional expense description (payee or description is required)",
             "maxLength": 200,
-            "minLength": 1,
             "type": "string"
           },
           "exact_cents": {
@@ -643,6 +645,11 @@
               "array",
               "null"
             ]
+          },
+          "payee": {
+            "description": "Optional payee name (payee or description is required)",
+            "maxLength": 120,
+            "type": "string"
           },
           "percents": {
             "additionalProperties": {
@@ -705,7 +712,6 @@
           }
         },
         "required": [
-          "description",
           "expense_date",
           "paid_by_user_id"
         ],
@@ -815,9 +821,8 @@
             "type": "integer"
           },
           "description": {
-            "description": "Recurring bill description",
+            "description": "Optional recurring bill description (payee or description is required)",
             "maxLength": 200,
-            "minLength": 1,
             "type": "string"
           },
           "exact_cents": {
@@ -854,6 +859,11 @@
               "array",
               "null"
             ]
+          },
+          "payee": {
+            "description": "Optional payee name (payee or description is required)",
+            "maxLength": 120,
+            "type": "string"
           },
           "percents": {
             "additionalProperties": {
@@ -895,7 +905,6 @@
           }
         },
         "required": [
-          "description",
           "amount_cents",
           "paid_by_user_id",
           "next_run_date"
@@ -1213,6 +1222,9 @@
           "paid_by_user_id": {
             "type": "string"
           },
+          "payee": {
+            "type": "string"
+          },
           "reason": {
             "enum": [
               "exact_fingerprint",
@@ -1227,6 +1239,7 @@
         },
         "required": [
           "expense_id",
+          "payee",
           "description",
           "expense_date",
           "amount_cents",
@@ -1577,6 +1590,9 @@
           "paid_by_user_id": {
             "type": "string"
           },
+          "payee": {
+            "type": "string"
+          },
           "reactions": {
             "items": {
               "$ref": "#/components/schemas/ReactionGroupDTO"
@@ -1657,6 +1673,7 @@
         "required": [
           "id",
           "group_id",
+          "payee",
           "description",
           "icon",
           "category",
@@ -1758,6 +1775,10 @@
               "array",
               "null"
             ]
+          },
+          "payee": {
+            "maxLength": 120,
+            "type": "string"
           },
           "percents": {
             "additionalProperties": {
@@ -1896,6 +1917,9 @@
           "paid_by_user_id": {
             "type": "string"
           },
+          "payee": {
+            "type": "string"
+          },
           "splits": {
             "additionalProperties": {
               "format": "int64",
@@ -1926,6 +1950,7 @@
           "checkpoint_label",
           "checkpoint_settled_date",
           "user_id",
+          "payee",
           "description",
           "icon",
           "category",
@@ -2419,6 +2444,9 @@
           "paid_by_user_id": {
             "type": "string"
           },
+          "payee": {
+            "type": "string"
+          },
           "row_date": {
             "type": "string"
           },
@@ -2463,6 +2491,7 @@
           "draft_id",
           "row_index",
           "row_date",
+          "payee",
           "description",
           "amount_cents",
           "is_refund",
@@ -3021,6 +3050,9 @@
           "paid_by_user_id": {
             "type": "string"
           },
+          "payee": {
+            "type": "string"
+          },
           "reactions": {
             "items": {
               "$ref": "#/components/schemas/ReactionGroupDTO"
@@ -3061,6 +3093,7 @@
         },
         "required": [
           "id",
+          "payee",
           "description",
           "icon",
           "category",
@@ -3106,7 +3139,7 @@
             "type": "string"
           },
           "description": {
-            "description": "Merchant or expense description",
+            "description": "Optional expense description (payee or description is required)",
             "maxLength": 200,
             "type": "string"
           },
@@ -3117,6 +3150,11 @@
           "paid_by_user_id": {
             "description": "Group member user ID paying (or receiving refund)",
             "maxLength": 128,
+            "type": "string"
+          },
+          "payee": {
+            "description": "Optional payee name (payee or description is required)",
+            "maxLength": 120,
             "type": "string"
           },
           "row_date": {
@@ -3457,6 +3495,9 @@
           "paid_by_user_id": {
             "type": "string"
           },
+          "payee": {
+            "type": "string"
+          },
           "split_config": {
             "$ref": "#/components/schemas/RecurringSplitConfigDTO"
           },
@@ -3486,6 +3527,7 @@
         "required": [
           "id",
           "group_id",
+          "payee",
           "description",
           "icon",
           "category",
@@ -3837,6 +3879,9 @@
           "paid_by_user_id": {
             "type": "string"
           },
+          "payee": {
+            "type": "string"
+          },
           "reactions": {
             "items": {
               "$ref": "#/components/schemas/ReactionGroupDTO"
@@ -3887,6 +3932,7 @@
           "checkpoint_seq",
           "checkpoint_label",
           "settled_date",
+          "payee",
           "description",
           "icon",
           "category",
@@ -4429,6 +4475,9 @@
           "paid_by_user_id": {
             "type": "string"
           },
+          "payee": {
+            "type": "string"
+          },
           "snapshot_id": {
             "type": "string"
           },
@@ -4453,6 +4502,7 @@
         "required": [
           "snapshot_id",
           "expense_id",
+          "payee",
           "description",
           "icon",
           "category",
@@ -7041,12 +7091,23 @@
             }
           },
           {
-            "description": "Expense description or merchant name",
+            "description": "Optional payee name",
+            "explode": false,
+            "in": "query",
+            "name": "payee",
+            "schema": {
+              "description": "Optional payee name",
+              "maxLength": 120,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional expense description",
             "explode": false,
             "in": "query",
             "name": "description",
             "schema": {
-              "description": "Expense description or merchant name",
+              "description": "Optional expense description",
               "maxLength": 200,
               "type": "string"
             }

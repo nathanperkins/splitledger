@@ -145,6 +145,7 @@ function formatModeLabel(mode: string): string {
 
 function formatHumanLabel(key: string): string {
   const known: Record<string, string> = {
+    payee: 'Payee',
     description: 'Description',
     expense_date: 'Date',
     refund_date: 'Refund date',
@@ -674,6 +675,8 @@ function ActivityDetailPanel({
       diffs = buildDiffRows(before, after, memberNames, totalMemberCount);
     }
     if (target) {
+      const payee = nonEmptyString(target.payee);
+      if (payee) rows.push({ key: 'payee', label: 'Payee', value: payee });
       const desc = nonEmptyString(target.description);
       if (desc) rows.push({ key: 'description', label: 'Description', value: desc });
       if (typeof target.amount_cents === 'number') {

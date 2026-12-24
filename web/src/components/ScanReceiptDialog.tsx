@@ -5,6 +5,7 @@ import {
   type ScanReceiptResponse,
 } from '../api/client';
 import { todayPlainDate } from '../lib/dates';
+import { formatExpenseTitle } from '../lib/expenseLabel';
 import {
   centsToInputValue,
   computeItemizedAllocationBigInt,
@@ -109,7 +110,8 @@ function ScanReceiptFlow({
   const [scan, setScan] = useState<ScanReceiptResponse | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
 
-  const [merchant, setMerchant] = useState('');
+  const [payee, setPayee] = useState('');
+  const [description, setDescription] = useState('');
   const [expenseDate, setExpenseDate] = useState(() => todayPlainDate());
   const [icon, setIcon] = useState('');
   const [category, setCategory] = useState('');
@@ -127,7 +129,7 @@ function ScanReceiptFlow({
   const switchSeqRef = useRef(0);
   const scanAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const merchantInputRef = useRef<HTMLInputElement>(null);
+  const payeeInputRef = useRef<HTMLInputElement>(null);
   const keepEditingBtnRef = useRef<HTMLButtonElement>(null);
   const scanningRef = useRef(false);
   const savingRef = useRef(false);
@@ -151,12 +153,12 @@ function ScanReceiptFlow({
     onDirtyChange(scan !== null && !saving);
   }, [scan, saving, onDirtyChange]);
 
-  // Move focus to Merchant input once a new scan replaces the upload dropzone.
+  // Move focus to Payee input once a new scan replaces the upload dropzone.
   useEffect(() => {
     if (scan && lastFocusedScanIdRef.current !== scan.attachment_id) {
       lastFocusedScanIdRef.current = scan.attachment_id;
       const frame = window.requestAnimationFrame(() => {
-        merchantInputRef.current?.focus();
+        payeeInputRef.current?.focus();
       });
       return () => window.cancelAnimationFrame(frame);
     }
@@ -172,7 +174,8 @@ function ScanReceiptFlow({
   const populateFromScan = (res: ScanReceiptResponse) => {
     setScan(res);
     setPreviewFailed(false);
-    setMerchant(res.merchant || 'Receipt');
+    setPayee(res.suggested_payee || res.merchant || 'Receipt');
+    setDescription(res.suggested_description || '');
     setExpenseDate(res.date || todayPlainDate());
     setIcon(res.icon || '🧾');
     const suggested = res.suggested_category?.trim() ?? '';
@@ -404,7 +407,8 @@ function ScanReceiptFlow({
 
   const dupCheck = useDuplicateCheck({
     groupId: group.id,
-    description: merchant,
+    payee,
+    description,
     expenseDate,
     amountCents: allocation?.grandTotalCents ?? null,
     enabled: scan !== null && !validationError,
@@ -415,10 +419,11 @@ function ScanReceiptFlow({
     if (!scan || scanningRef.current || savingRef.current) {
       return;
     }
-    const desc = merchant.trim();
-    if (!desc) {
-      setSubmitError('Please enter a merchant or description.');
-      merchantInputRef.current?.focus();
+    const trimmedPayee = payee.trim();
+    const desc = description.trim();
+    if (!trimmedPayee && !desc) {
+      setSubmitError('Enter a payee, a description, or both.');
+      payeeInputRef.current?.focus();
       return;
     }
     if (!expenseDate.trim()) {
@@ -452,7 +457,8 @@ function ScanReceiptFlow({
         return;
       }
       await api.createExpense(targetGroupId, {
-        description: desc,
+        payee: trimmedPayee || undefined,
+        description: desc || undefined,
         expense_date: expenseDate,
         icon: icon.trim() || undefined,
         category: category || undefined,
@@ -651,7 +657,7 @@ function ScanReceiptFlow({
           ) : (
             <img
               src={safePreviewSrc}
-              alt={`Uploaded receipt for ${merchant || scan.merchant}`}
+              alt={`Uploaded receipt for ${formatExpenseTitle(payee, description) || scan.merchant || 'receipt'}`}
               className="receipt-preview-img"
               onError={() => setPreviewFailed(true)}
             />
@@ -673,36 +679,51 @@ function ScanReceiptFlow({
         <div className="form-stack">
           <div className="form-row-2">
             <div className="field">
-              <label htmlFor={`${idPrefix}-merchant`}>Merchant / Description</label>
+              <label htmlFor={`${idPrefix}-payee`}>Payee (optional)</label>
               <input
-                ref={merchantInputRef}
-                id={`${idPrefix}-merchant`}
-                name="description"
+                ref={payeeInputRef}
+                id={`${idPrefix}-payee`}
+                name="payee"
                 type="text"
                 className="input"
-                required
+                maxLength={120}
                 disabled={saving || scanning}
                 data-initial-focus="true"
-                aria-invalid="false"
-                value={merchant}
-                onChange={(e) => setMerchant(e.target.value)}
+                placeholder="e.g. Trader Joe's"
+                value={payee}
+                onChange={(e) => setPayee(e.target.value)}
               />
             </div>
 
             <div className="field">
-              <label htmlFor={`${idPrefix}-date`}>Receipt Date</label>
+              <label htmlFor={`${idPrefix}-description`}>Description (optional)</label>
               <input
-                id={`${idPrefix}-date`}
-                name="expense_date"
-                type="date"
+                id={`${idPrefix}-description`}
+                name="description"
+                type="text"
                 className="input"
-                required
+                maxLength={200}
                 disabled={saving || scanning}
-                aria-invalid="false"
-                value={expenseDate}
-                onChange={(e) => setExpenseDate(e.target.value)}
+                placeholder="e.g. Weekly groceries"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
               />
             </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor={`${idPrefix}-date`}>Receipt Date</label>
+            <input
+              id={`${idPrefix}-date`}
+              name="expense_date"
+              type="date"
+              className="input"
+              required
+              disabled={saving || scanning}
+              aria-invalid="false"
+              value={expenseDate}
+              onChange={(e) => setExpenseDate(e.target.value)}
+            />
           </div>
 
           <div className="form-row-2">

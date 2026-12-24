@@ -48,13 +48,13 @@ WHERE id = ?;
 
 -- name: CreateImportDraftRow :one
 INSERT INTO import_draft_rows (
-    id, draft_id, row_index, row_date, description, amount_cents,
+    id, draft_id, row_index, row_date, payee, description, amount_cents,
     is_refund, category, tags_json, paid_by_user_id, split_mode, split_config_json,
     fingerprint, duplicate_of_expense_id, duplicate_reason,
     suggested_parent_expense_id, selected, committed_at,
     committed_expense_id, committed_refund_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetImportDraftRow :one
@@ -69,6 +69,7 @@ ORDER BY row_index ASC, rowid ASC;
 -- name: UpdateImportDraftRow :one
 UPDATE import_draft_rows
 SET row_date = ?,
+    payee = ?,
     description = ?,
     amount_cents = ?,
     is_refund = ?,

@@ -12,6 +12,7 @@ import type {
   SettlementDTO,
   UserCheckpointDTO,
 } from '../api/client';
+import { formatExpenseTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import {
   centsToInputValue,
   formatCents,
@@ -120,10 +121,16 @@ function RecurringSuggestionCard({
       <div className="card-main recurring-card-main">
         <div className="card-left">
           <div className="card-title-row">
-            <span id={headingId}>
-              <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
-              {rule.description}
-            </span>
+            {(() => {
+              const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
+              return (
+                <span id={headingId}>
+                  <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
+                  {primary}
+                  {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                </span>
+              );
+            })()}
             <span className="badge badge-accent">Recurring due</span>
             {rule.category && (
               <span className="badge badge-category">{rule.category}</span>
@@ -149,7 +156,7 @@ function RecurringSuggestionCard({
 
       <form
         className="card-footer recurring-card-footer"
-        aria-label={`Confirm or adjust ${rule.description}`}
+        aria-label={`Confirm or adjust ${formatExpenseTitle(rule.payee, rule.description)}`}
         noValidate
         onSubmit={handleSubmit}
       >
@@ -413,10 +420,16 @@ export function LedgerFeed({
           <div className="card-main">
             <div className="card-left">
               <div className="card-title-row">
-                <span>
-                  {exp.icon ? `${exp.icon} ` : ''}
-                  {exp.description}
-                </span>
+                {(() => {
+                  const { primary, secondary } = splitExpenseDisplay(exp.payee, exp.description);
+                  return (
+                    <span>
+                      {exp.icon ? `${exp.icon} ` : ''}
+                      {primary}
+                      {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                    </span>
+                  );
+                })()}
                 {exp.is_backdated && (
                   <span className="badge badge-warn">Backdated</span>
                 )}
@@ -581,10 +594,16 @@ export function LedgerFeed({
           <div className="card-main">
             <div className="card-left">
               <div className="card-title-row">
-                <span>
-                  {item.icon ? `${item.icon} ` : ''}
-                  {item.description}
-                </span>
+                {(() => {
+                  const { primary, secondary } = splitExpenseDisplay(item.payee, item.description);
+                  return (
+                    <span>
+                      {item.icon ? `${item.icon} ` : ''}
+                      {primary}
+                      {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                    </span>
+                  );
+                })()}
                 <span className="badge">Settled snapshot</span>
                 {item.category && (
                   <span className="badge badge-category">{item.category}</span>
@@ -955,13 +974,13 @@ export function LedgerFeed({
       <div className="filter-bar">
         <div className="filter-top-row">
           <label htmlFor="ledger-search" className="visually-hidden">
-            Search expenses, comments, or adjustments
+            Search payees, descriptions, comments, or adjustments
           </label>
           <input
             id="ledger-search"
             type="search"
             className="input search-input"
-            placeholder="Search descriptions or comments…"
+            placeholder="Search payees, descriptions, or comments…"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />

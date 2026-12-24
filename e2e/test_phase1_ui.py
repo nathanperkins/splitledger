@@ -79,7 +79,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(mpage.get_by_text("Your Balance ·")).to_be_visible()
             expect(mpage.locator(".balance-amount")).to_have_text("-$129.10")
             expect(mpage.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
-            expect(mpage.get_by_text("Adjustment · 🍣 Sushi Dinner")).to_be_visible()
+            expect(mpage.get_by_text("Adjustment · 🍣 Rintaro — Sushi Dinner")).to_be_visible()
             assert_no_horizontal_overflow(mpage, "mobile-household-sam")
             maybe_shot(mpage, shot_dir, "mobile-ledger.png", full_page=True)
 
@@ -145,7 +145,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert dialog.get_attribute("role") is None, "Native <dialog> must not set role=dialog"
             assert dialog.get_attribute("aria-modal") is None, "Native <dialog> must not set aria-modal"
             expect(dialog.get_by_role("button", name="Close")).to_be_visible()
-            expect(dialog.get_by_label("Description")).to_be_focused()
+            expect(dialog.get_by_label("Payee")).to_be_focused()
             invalid_count = dialog.evaluate("el => el.querySelectorAll(':user-invalid').length")
             assert invalid_count == 0, f"Unexpected :user-invalid fields on initial open: {invalid_count}"
             visible_errs = dialog.evaluate(
@@ -155,8 +155,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Submitting empty required fields triggers :user-invalid + aria-invalid="true" + visible .error-msg
             dialog.get_by_role("button", name="Add Expense").click()
-            desc_input = dialog.get_by_label("Description")
-            expect(desc_input).to_have_attribute("aria-invalid", "true")
+            amount_input = dialog.get_by_label("Amount ($)")
+            expect(amount_input).to_have_attribute("aria-invalid", "true")
             assert dialog.evaluate("el => el.querySelectorAll(':user-invalid').length") >= 1
             assert (
                 dialog.evaluate(
@@ -198,9 +198,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("button", name="← Back to Ledger").click()
 
             # Scenario 5: Click Sushi Dinner adjustment card -> intentional Edit -> Percent 60/40 + amount -> save -> revert
-            page.get_by_role("button", name="Adjustment · 🍣 Sushi Dinner").click()
+            page.get_by_role("button", name="Adjustment · 🍣 Rintaro — Sushi Dinner").click()
             expect(page.get_by_role("heading", name="Complete Item History")).to_be_visible()
-            expect(page.get_by_text("Dec 10 · Alex added Sushi Dinner")).to_be_visible()
+            expect(page.get_by_text("Dec 10 · Alex added Rintaro — Sushi Dinner")).to_be_visible()
             expect(page.get_by_text("Dec 15 · Settled in checkpoint C1")).to_be_visible()
             assert page.locator('input[type="range"]').count() == 0
             page.get_by_role("button", name="Edit").click()
@@ -220,13 +220,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_text("Adjusted +$20.00 above line")).to_be_visible()
 
             # Revert Sushi Dinner back to $100.00 baseline -> clears Adjustment card
-            page.get_by_role("button", name="Adjustment · 🍣 Sushi Dinner").click()
+            page.get_by_role("button", name="Adjustment · 🍣 Rintaro — Sushi Dinner").click()
             page.get_by_role("button", name="Edit").click()
             page.get_by_role("button", name="Revert $100.00").click()
             expect(page.get_by_text("Matches settled baseline")).to_be_visible()
             page.get_by_role("button", name="Save Changes").click()
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.get_by_text("Adjustment · 🍣 Sushi Dinner")).to_have_count(0)
+            expect(page.get_by_text("Adjustment · 🍣 Rintaro — Sushi Dinner")).to_have_count(0)
             expect(page.locator(".balance-amount")).to_have_text("+$121.10")
 
             # Scenario 6: Soft-delete Parking Ticket -> Activity tab -> Undo -> returns to Ledger

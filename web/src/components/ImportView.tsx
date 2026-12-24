@@ -22,6 +22,7 @@ import {
   type UpdateImportDraftRowInput,
 } from '../api/client';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
+import { formatExpenseTitle } from '../lib/expenseLabel';
 import {
   allocateByWeights,
   allocateExactBigInt,
@@ -60,6 +61,7 @@ interface ParentExpenseOption {
 
 interface RowFormState {
   selected: boolean;
+  payee: string;
   description: string;
   rowDate: string;
   amountDollars: string;
@@ -127,7 +129,7 @@ function buildParentExpenseOptions(res: LedgerResponse): ParentExpenseOption[] {
   for (const e of res.open_expenses) {
     byId.set(e.id, {
       id: e.id,
-      description: e.description,
+      description: formatExpenseTitle(e.payee, e.description),
       expenseDate: e.expense_date,
       amountCents: e.amount_cents,
       settled: false,
@@ -139,7 +141,7 @@ function buildParentExpenseOptions(res: LedgerResponse): ParentExpenseOption[] {
     }
     byId.set(s.expense_id, {
       id: s.expense_id,
-      description: s.description,
+      description: formatExpenseTitle(s.payee, s.description),
       expenseDate: s.expense_date,
       amountCents: s.adjusted_total_cents > 0 ? s.adjusted_total_cents : s.total_cents,
       settled: true,
@@ -203,6 +205,7 @@ function buildRowFormState(
 
   return {
     selected: row.selected,
+    payee: row.payee ?? '',
     description: row.description,
     rowDate: row.row_date,
     amountDollars: centsToInputValue(row.amount_cents),
@@ -345,9 +348,10 @@ function compileRowPatch(
   serverRow: ImportDraftRowDTO,
   members: GroupMemberDTO[],
 ): { payload?: UpdateImportDraftRowInput; error?: string } {
+  const payee = state.payee.trim();
   const description = state.description.trim();
-  if (!description) {
-    return { error: 'Description cannot be empty.' };
+  if (!payee && !description) {
+    return { error: 'Enter a payee, a description, or both.' };
   }
   const rowDate = state.rowDate.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(rowDate)) {
@@ -363,6 +367,7 @@ function compileRowPatch(
 
   const payload: UpdateImportDraftRowInput = {
     row_date: rowDate,
+    payee,
     description,
     amount_cents: amountCents,
     is_refund: state.isRefund,
@@ -406,6 +411,7 @@ function isRowDirty(
   }
   const baseline = buildRowFormState(server, members);
   if (
+    local.payee !== baseline.payee ||
     local.description !== baseline.description ||
     local.rowDate !== baseline.rowDate ||
     local.amountDollars !== baseline.amountDollars ||
@@ -982,7 +988,9 @@ export function ImportView({
         }));
       }
       setSavedRowIds((prev) => new Set(prev).add(row.id));
-      setStatusMessage(`Saved changes to "${compiled.payload.description}".`);
+      setStatusMessage(
+        `Saved changes to "${formatExpenseTitle(compiled.payload.payee, compiled.payload.description)}".`,
+      );
       onDraftsChanged();
       return updated;
     } catch (err) {
@@ -1132,6 +1140,9 @@ export function ImportView({
       if (isSelected) {
         selectedCount += 1;
         if (local) {
+          const localTitle =
+            formatExpenseTitle(local.payee, local.description) ||
+            formatExpenseTitle(row.payee, row.description);
           const compiled = compileRowPatch(local, row, group.members);
           if (compiled.error) {
             setRowErrors((prev) => ({
@@ -1139,7 +1150,7 @@ export function ImportView({
               [row.id]: compiled.error ?? 'Invalid row fields.',
             }));
             setDraftError(
-              `Fix validation errors on "${local.description || row.description}" before committing.`,
+              `Fix validation errors on "${localTitle}" before committing.`,
             );
             return;
           }
@@ -1149,7 +1160,7 @@ export function ImportView({
               [row.id]: 'Link a parent expense before committing this refund.',
             }));
             setDraftError(
-              `Refund row "${local.description || row.description}" must be linked to a parent expense before committing.`,
+              `Refund row "${localTitle}" must be linked to a parent expense before committing.`,
             );
             return;
           }
@@ -1159,7 +1170,7 @@ export function ImportView({
             [row.id]: 'Link a parent expense before committing this refund.',
           }));
           setDraftError(
-            `Refund row "${row.description}" must be linked to a parent expense before committing.`,
+            `Refund row "${formatExpenseTitle(row.payee, row.description)}" must be linked to a parent expense before committing.`,
           );
           return;
         }
@@ -1187,7 +1198,10 @@ export function ImportView({
             activeDraftIdRef.current === draftId &&
             draftSeqRef.current === draftSeq
           ) {
-            const label = rowFormsRef.current[row.id]?.description || row.description;
+            const lf = rowFormsRef.current[row.id];
+            const label =
+              (lf ? formatExpenseTitle(lf.payee, lf.description) : '') ||
+              formatExpenseTitle(row.payee, row.description);
             setDraftError(
               `Could not save changes to "${label}" before committing.`,
             );
@@ -1436,7 +1450,9 @@ export function ImportView({
       });
     };
 
-    const rowTitle = local.description || row.description;
+    const rowTitle =
+      formatExpenseTitle(local.payee, local.description) ||
+      formatExpenseTitle(row.payee, row.description);
 
     return (
       <div className="import-split-panel">
@@ -1935,7 +1951,9 @@ export function ImportView({
                   discarding ||
                   discardingRow ||
                   uploading;
-                const rowTitle = local.description || row.description;
+                const rowTitle =
+                  formatExpenseTitle(local.payee, local.description) ||
+                  formatExpenseTitle(row.payee, row.description);
 
                 const rowIdPrefix = `import-row-${row.id}`;
                 const checkId = `${rowIdPrefix}-selected`;
@@ -2036,12 +2054,33 @@ export function ImportView({
                     ) : (
                       <>
                         <div className="import-row-grid">
+                          <div className="field import-field-payee">
+                            <label htmlFor={`${descId}-payee`}>Payee</label>
+                            <input
+                              id={`${descId}-payee`}
+                              type="text"
+                              className="input input-compact"
+                              maxLength={120}
+                              placeholder="Optional"
+                              disabled={controlsDisabled}
+                              value={local.payee}
+                              onChange={(e) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  payee: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+
                           <div className="field import-field-desc">
                             <label htmlFor={descId}>Description</label>
                             <input
                               id={descId}
                               type="text"
                               className="input input-compact"
+                              maxLength={200}
+                              placeholder="Optional"
                               disabled={controlsDisabled}
                               value={local.description}
                               onChange={(e) =>

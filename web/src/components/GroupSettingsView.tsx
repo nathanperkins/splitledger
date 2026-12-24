@@ -5,6 +5,7 @@ import {
   type RecurringRuleDTO,
 } from '../api/client';
 import { formatDateWithYear } from '../lib/dates';
+import { splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatCents, formatNum } from '../lib/money';
 import {
   createInitialSplitDraft,
@@ -182,10 +183,16 @@ export function GroupSettingsView({
                 <div key={rule.id} className="recurring-row">
                   <div className="recurring-row-main">
                     <div className="card-title-row">
-                      <span>
-                        <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
-                        {rule.description}
-                      </span>
+                      {(() => {
+                        const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
+                        return (
+                          <span>
+                            <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
+                            {primary}
+                            {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                          </span>
+                        );
+                      })()}
                       {rule.is_due && (
                         <span className="badge badge-accent">Due now</span>
                       )}

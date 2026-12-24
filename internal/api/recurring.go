@@ -33,6 +33,7 @@ type RecurringSplitConfigDTO struct {
 type RecurringRuleDTO struct {
 	ID           string                  `json:"id"`
 	GroupID      string                  `json:"group_id"`
+	Payee        string                  `json:"payee"`
 	Description  string                  `json:"description"`
 	Icon         string                  `json:"icon"`
 	Category     string                  `json:"category"`
@@ -67,7 +68,8 @@ type listRecurringOutput struct {
 type createRecurringInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		Description  string             `json:"description" minLength:"1" maxLength:"200" doc:"Recurring bill description"`
+		Payee        string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
+		Description  string             `json:"description,omitempty" maxLength:"200" doc:"Optional recurring bill description (payee or description is required)"`
 		Icon         string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon"`
 		Category     string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
 		Tags         []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags"`
@@ -244,6 +246,7 @@ func recurringRuleToDTO(r sqlc.RecurringRule, memberNames map[string]string, asO
 	return RecurringRuleDTO{
 		ID:           r.ID,
 		GroupID:      r.GroupID,
+		Payee:        r.Payee,
 		Description:  r.Description,
 		Icon:         r.Icon,
 		Category:     cat,
@@ -394,9 +397,9 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 		return nil, err
 	}
 
-	desc := strings.TrimSpace(in.Body.Description)
-	if desc == "" {
-		return nil, huma.Error422UnprocessableEntity("description must not be empty")
+	payee, desc, err := validatePayeeAndDescription(in.Body.Payee, in.Body.Description)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 	if in.Body.AmountCents <= 0 || in.Body.AmountCents > ledger.MaxLedgerAmountCents {
 		return nil, huma.Error422UnprocessableEntity("amount_cents must be positive and within ledger bounds")
@@ -499,14 +502,18 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			if listErr != nil {
 				return listErr
 			}
-			suggestedCat, suggestedIcon := ledger.SuggestCategory(desc, normTags, buildCategoryHistory(exps), groupCats)
+			suggestedCat, suggestedIcon := ledger.SuggestCategoryFromFields(payee, desc, normTags, buildCategoryHistory(exps), groupCats)
 			category = suggestedCat
 			if icon == "" {
-				_, tagIcon := ledger.SuggestTags(desc, buildMerchantHistory(exps))
-				if tagIcon != "" && tagIcon != "🧾" {
-					icon = tagIcon
-				} else {
+				if suggestedIcon != "" && suggestedIcon != "🧾" {
 					icon = suggestedIcon
+				} else {
+					_, tagIcon := ledger.SuggestTags(expenseMatchKey(payee, desc), buildMerchantHistory(exps))
+					if tagIcon != "" && tagIcon != "🧾" {
+						icon = tagIcon
+					} else {
+						icon = suggestedIcon
+					}
 				}
 			}
 		}
@@ -516,7 +523,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			if listErr != nil {
 				return listErr
 			}
-			_, tagIcon := ledger.SuggestTags(desc, buildMerchantHistory(exps))
+			_, tagIcon := ledger.SuggestTags(expenseMatchKey(payee, desc), buildMerchantHistory(exps))
 			if tagIcon != "" && tagIcon != "🧾" {
 				icon = tagIcon
 			} else {
@@ -528,6 +535,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 		created, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
 			ID:              db.NewID(),
 			GroupID:         group.ID,
+			Payee:           payee,
 			Description:     desc,
 			Icon:            icon,
 			Category:        category,
@@ -555,7 +563,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			EntityID:    created.ID,
 			Action:      "recurring_created",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s set %s (%s) to repeat monthly", caller.Name, created.Description, ledger.FormatCents(created.AmountCents)),
+			Summary:     fmt.Sprintf("%s set %s (%s) to repeat monthly", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatCents(created.AmountCents)),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(recurringRuleToDTO(created, members.Names, asOf), "{}"), Valid: true},
 			CreatedAt:   now,
@@ -697,6 +705,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 		if _, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
 			ID:                expID,
 			GroupID:           group.ID,
+			Payee:             rule.Payee,
 			Description:       rule.Description,
 			Icon:              rule.Icon,
 			Category:          ruleCategory,
@@ -710,7 +719,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			TaxCents:          0,
 			TipCents:          0,
 			ReceiptUri:        sql.NullString{},
-			ImportFingerprint: nullableFingerprint(effectiveDate, splitRes.TotalCents, rule.Description),
+			ImportFingerprint: nullableFingerprint(effectiveDate, splitRes.TotalCents, expenseMatchKey(rule.Payee, rule.Description)),
 			DeletedAt:         sql.NullString{},
 			CreatedBy:         caller.ID,
 			CreatedAt:         now,
@@ -732,6 +741,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 		}
 
 		auditAfter := expenseAuditState{
+			Payee:        rule.Payee,
 			Description:  rule.Description,
 			ExpenseDate:  effectiveDate,
 			AmountCents:  splitRes.TotalCents,
@@ -741,7 +751,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			Category:     ruleCategory,
 			Tags:         tags,
 		}
-		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, rule.Description, ledger.FormatCents(splitRes.TotalCents))
+		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, expenseDisplayTitle(rule.Payee, rule.Description), ledger.FormatCents(splitRes.TotalCents))
 		pushBody = summary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
@@ -880,7 +890,7 @@ func (s *server) handleSkipRecurring(ctx context.Context, in *skipRecurringInput
 			EntityID:    advanced.ID,
 			Action:      "recurring_skipped",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s skipped recurring %s for %s", caller.Name, advanced.Description, rule.NextRunDate),
+			Summary:     fmt.Sprintf("%s skipped recurring %s for %s", caller.Name, expenseDisplayTitle(advanced.Payee, advanced.Description), rule.NextRunDate),
 			BeforeJson:  sql.NullString{String: marshalJSONString(recurringRuleToDTO(rule, members.Names, asOf), "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -953,7 +963,7 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 			EntityID:    stopped.ID,
 			Action:      "recurring_stopped",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s stopped monthly repeat for %s", caller.Name, stopped.Description),
+			Summary:     fmt.Sprintf("%s stopped monthly repeat for %s", caller.Name, expenseDisplayTitle(stopped.Payee, stopped.Description)),
 			BeforeJson:  sql.NullString{String: marshalJSONString(recurringRuleToDTO(rule, members.Names, asOf), "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
 			CreatedAt:   now,

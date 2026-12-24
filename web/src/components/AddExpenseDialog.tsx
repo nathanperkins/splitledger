@@ -68,6 +68,7 @@ function AddExpenseForm({
   onCancel: () => void;
   onCreated: () => void;
 }) {
+  const [payee, setPayee] = useState('');
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState('');
   const [iconTouched, setIconTouched] = useState(false);
@@ -87,9 +88,11 @@ function AddExpenseForm({
   const [repeatMonthly, setRepeatMonthly] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [missingNameError, setMissingNameError] = useState(false);
 
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+  const payeeInputRef = useRef<HTMLInputElement>(null);
   const activeGroupIdRef = useRef(group.id);
   activeGroupIdRef.current = group.id;
 
@@ -107,16 +110,24 @@ function AddExpenseForm({
 
   const dupCheck = useDuplicateCheck({
     groupId: group.id,
+    payee,
     description,
     expenseDate,
     amountCents: effectiveAmountCents,
   });
 
-  // Auto-suggest category, tags & icon as description is typed (until user edits them).
+  // Auto-suggest category, tags & icon as payee or description is typed (description beats payee).
   useEffect(() => {
+    const p = payee.trim();
     const q = description.trim();
-    if (q.length < 3) {
+    if (p.length < 3 && q.length < 3) {
       setSuggestedCategory('');
+      if (!tagsTouched) {
+        setTagsText('');
+      }
+      if (!iconTouched) {
+        setIcon('');
+      }
       return;
     }
     if (tagsTouched && iconTouched && category !== '') {
@@ -125,17 +136,17 @@ function AddExpenseForm({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       api
-        .suggestTags(group.id, q, controller.signal)
+        .suggestTags(group.id, q, controller.signal, p)
         .then((res) => {
           if (controller.signal.aborted) {
             return;
           }
           setSuggestedCategory(res.category ?? '');
-          if (!tagsTouched && res.tags.length > 0) {
+          if (!tagsTouched) {
             setTagsText(res.tags.join(', '));
           }
-          if (!iconTouched && res.icon) {
-            setIcon(res.icon);
+          if (!iconTouched) {
+            setIcon(res.icon || '');
           }
         })
         .catch(() => {
@@ -146,7 +157,7 @@ function AddExpenseForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [group.id, description, tagsTouched, iconTouched, category]);
+  }, [group.id, payee, description, tagsTouched, iconTouched, category]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -154,9 +165,13 @@ function AddExpenseForm({
       return;
     }
     setError('');
+    setMissingNameError(false);
+    const trimmedPayee = payee.trim();
     const desc = description.trim();
-    if (!desc) {
-      setError('Please enter a description.');
+    if (!trimmedPayee && !desc) {
+      setMissingNameError(true);
+      setError('Enter a payee, a description, or both.');
+      payeeInputRef.current?.focus();
       return;
     }
     const itemized = overrideSplit && splitDraft.mode === 'itemized';
@@ -187,7 +202,8 @@ function AddExpenseForm({
           return;
         }
         await api.createExpense(targetGroupId, {
-          description: desc,
+          payee: trimmedPayee || undefined,
+          description: desc || undefined,
           expense_date: expenseDate,
           icon: icon.trim() || undefined,
           category: category || undefined,
@@ -229,7 +245,8 @@ function AddExpenseForm({
         return;
       }
       await api.createExpense(targetGroupId, {
-        description: desc,
+        payee: trimmedPayee || undefined,
+        description: desc || undefined,
         expense_date: expenseDate,
         icon: icon.trim() || undefined,
         category: category || undefined,
@@ -274,39 +291,73 @@ function AddExpenseForm({
 
       <div className="form-row-2">
         <div className="field">
-          <label htmlFor="add-exp-desc">Description</label>
+          <label htmlFor="add-exp-payee">Payee (optional)</label>
+          <input
+            ref={payeeInputRef}
+            id="add-exp-payee"
+            type="text"
+            className="input"
+            placeholder="e.g. Target, Amazon, Blue Bottle"
+            maxLength={120}
+            data-initial-focus="true"
+            aria-invalid={missingNameError ? 'true' : 'false'}
+            aria-describedby="add-exp-payee-desc-hint"
+            value={payee}
+            onChange={(e) => {
+              const next = e.target.value;
+              setPayee(next);
+              if (next.trim() || description.trim()) {
+                setMissingNameError(false);
+                if (error === 'Enter a payee, a description, or both.') {
+                  setError('');
+                }
+              }
+            }}
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="add-exp-desc">Description (optional)</label>
           <input
             id="add-exp-desc"
             type="text"
             className="input"
-            placeholder="e.g. Trader Joe's, Dinner, PG&E"
-            required
-            data-initial-focus="true"
-            aria-invalid="false"
-            data-error="add-exp-desc-err"
+            placeholder="e.g. Ibuprofen & bandages, Weekly groceries"
+            maxLength={200}
+            aria-invalid={missingNameError ? 'true' : 'false'}
+            aria-describedby="add-exp-payee-desc-hint"
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDescription(next);
+              if (payee.trim() || next.trim()) {
+                setMissingNameError(false);
+                if (error === 'Enter a payee, a description, or both.') {
+                  setError('');
+                }
+              }
+            }}
           />
-          <div id="add-exp-desc-err" className="error-msg">
-            Please enter an expense description.
-          </div>
         </div>
+      </div>
+      <p id="add-exp-payee-desc-hint" className="hint" style={{ marginTop: '-0.5rem' }}>
+        Enter a payee, a description, or both. Description guides auto-category first.
+      </p>
 
-        <div className="field">
-          <label htmlFor="add-exp-date">Date</label>
-          <input
-            id="add-exp-date"
-            type="date"
-            className="input"
-            required
-            aria-invalid="false"
-            data-error="add-exp-date-err"
-            value={expenseDate}
-            onChange={(e) => setExpenseDate(e.target.value)}
-          />
-          <div id="add-exp-date-err" className="error-msg">
-            Please choose a valid calendar date.
-          </div>
+      <div className="field">
+        <label htmlFor="add-exp-date">Date</label>
+        <input
+          id="add-exp-date"
+          type="date"
+          className="input"
+          required
+          aria-invalid="false"
+          data-error="add-exp-date-err"
+          value={expenseDate}
+          onChange={(e) => setExpenseDate(e.target.value)}
+        />
+        <div id="add-exp-date-err" className="error-msg">
+          Please choose a valid calendar date.
         </div>
       </div>
 

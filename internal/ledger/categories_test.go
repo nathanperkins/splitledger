@@ -297,3 +297,98 @@ func TestSuggestCategoryPriorityAndSignals(t *testing.T) {
 		})
 	}
 }
+
+func TestSuggestCategoryFromFieldsDescriptionFirst(t *testing.T) {
+	starter := DefaultCategories()
+	withPets := append(DefaultCategories(), "Pets")
+
+	cases := []struct {
+		name     string
+		payee    string
+		desc     string
+		tags     []string
+		history  map[string]string
+		cats     []string
+		wantCat  string
+		wantIcon string
+	}{
+		{
+			name:     "description ibuprofen beats Target payee",
+			payee:    "Target",
+			desc:     "Ibuprofen & bandages",
+			cats:     starter,
+			wantCat:  "Health",
+			wantIcon: "🏥",
+		},
+		{
+			name:     "description yoga mat beats Amazon payee",
+			payee:    "Amazon",
+			desc:     "Yoga mat",
+			cats:     starter,
+			wantCat:  "Health",
+			wantIcon: "🏥",
+		},
+		{
+			name:     "description coffee beans beats Amazon payee",
+			payee:    "Amazon",
+			desc:     "Coffee beans",
+			cats:     starter,
+			wantCat:  "Dining",
+			wantIcon: "☕",
+		},
+		{
+			name:     "falls back to payee keyword when description has no match",
+			payee:    "Trader Joe's",
+			desc:     "Weekly run",
+			cats:     starter,
+			wantCat:  "Groceries",
+			wantIcon: "🛒",
+		},
+		{
+			name:     "payee-only falls back to payee keyword",
+			payee:    "Blue Bottle",
+			desc:     "",
+			cats:     starter,
+			wantCat:  "Dining",
+			wantIcon: "☕",
+		},
+		{
+			name:     "tags apply before history when neither field matches keywords",
+			payee:    "Local Shop",
+			desc:     "Monthly supply",
+			tags:     []string{"pets"},
+			history:  map[string]string{"Local Shop": "Shopping"},
+			cats:     withPets,
+			wantCat:  "Pets",
+			wantIcon: "🧾",
+		},
+		{
+			name:     "history prefers payee over description when no keyword or tag match",
+			payee:    "Chewy",
+			desc:     "AutoShip box",
+			history:  map[string]string{"Chewy": "Pets", "AutoShip box": "Shopping"},
+			cats:     withPets,
+			wantCat:  "Pets",
+			wantIcon: "🧾",
+		},
+		{
+			name:     "history falls back to description when payee empty",
+			payee:    "",
+			desc:     "Chewy AutoShip",
+			history:  map[string]string{"Chewy AutoShip": "Pets"},
+			cats:     withPets,
+			wantCat:  "Pets",
+			wantIcon: "🧾",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotCat, gotIcon := SuggestCategoryFromFields(tc.payee, tc.desc, tc.tags, tc.history, tc.cats)
+			if gotCat != tc.wantCat || gotIcon != tc.wantIcon {
+				t.Fatalf("SuggestCategoryFromFields(%q, %q, %v) = (%q, %q), want (%q, %q)",
+					tc.payee, tc.desc, tc.tags, gotCat, gotIcon, tc.wantCat, tc.wantIcon)
+			}
+		})
+	}
+}

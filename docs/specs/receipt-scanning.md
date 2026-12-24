@@ -12,9 +12,11 @@
 
 ## 2. Structured Extraction Output
 
-- `merchant` (string)
+- `merchant` / `suggested_payee` (string — pre-fills the expense's `Payee` input)
+- `suggested_description` (string — optional memo/purpose pre-fill alongside `Payee`)
 - `date` (`YYYY-MM-DD`, empty string if unreadable)
 - `icon` (single emoji matching merchant type)
+- `suggested_category` (string — auto-suggested using description-first category inference)
 - `suggested_tags[]` (1–3 lowercase freeform tags, merged with group merchant history & keyword rules)
 - `items[]`: `{ name, amount_cents, quantity }`
 - `tax_cents`, `tip_cents`, `total_cents`

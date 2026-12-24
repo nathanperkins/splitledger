@@ -278,6 +278,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	}
 
 	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/expenses", map[string]any{
+		"payee":           "PG&E",
 		"description":     "Electric Bill",
 		"icon":            "⚡",
 		"category":        "Utilities",
@@ -293,6 +294,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 
 	var sushi idResp
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
+		"payee":           "Rintaro",
 		"description":     "Sushi Dinner",
 		"icon":            "🍣",
 		"category":        "Dining",
@@ -350,6 +352,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 
 	// Backdated open expense (dated before 2026-12-15 settlement line).
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
+		"payee":           "SFMTA",
 		"description":     "Parking Ticket",
 		"icon":            "🅿️",
 		"category":        "Transport",
@@ -385,6 +388,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 
 	// Everyday open expenses.
 	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/expenses", map[string]any{
+		"payee":           "Blue Bottle",
 		"description":     "Coffee & Pastries",
 		"icon":            "☕",
 		"category":        "Dining",

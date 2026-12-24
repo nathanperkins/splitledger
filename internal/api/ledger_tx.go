@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -76,6 +77,7 @@ type ExpenseSnapshotDTO struct {
 	CheckpointLabel       string           `json:"checkpoint_label"`
 	CheckpointSettledDate string           `json:"checkpoint_settled_date"`
 	UserID                string           `json:"user_id"`
+	Payee                 string           `json:"payee"`
 	Description           string           `json:"description"`
 	Icon                  string           `json:"icon"`
 	Category              string           `json:"category"`
@@ -140,6 +142,7 @@ type HistoryEntryDTO struct {
 type ExpenseDetailDTO struct {
 	ID              string              `json:"id"`
 	GroupID         string              `json:"group_id"`
+	Payee           string              `json:"payee"`
 	Description     string              `json:"description"`
 	Icon            string              `json:"icon"`
 	Category        string              `json:"category"`
@@ -197,6 +200,7 @@ type EditPreviewResponse struct {
 }
 
 type expenseAuditState struct {
+	Payee         string           `json:"payee,omitempty"`
 	Description   string           `json:"description"`
 	ExpenseDate   string           `json:"expense_date"`
 	AmountCents   int64            `json:"amount_cents"`
@@ -527,6 +531,54 @@ func loadGroupDomainData(ctx context.Context, q *sqlc.Queries, groupID string) (
 	}, nil
 }
 
+const (
+	maxPayeeRunes       = 120
+	maxDescriptionRunes = 200
+)
+
+func validatePayeeAndDescription(payee, description string) (string, string, error) {
+	if containsControlChar(payee) {
+		return "", "", errors.New("payee must not contain control characters")
+	}
+	if containsControlChar(description) {
+		return "", "", errors.New("description must not contain control characters")
+	}
+	p := strings.TrimSpace(payee)
+	d := strings.TrimSpace(description)
+	if utf8.RuneCountInString(p) > maxPayeeRunes {
+		return "", "", fmt.Errorf("payee must be at most %d characters", maxPayeeRunes)
+	}
+	if utf8.RuneCountInString(d) > maxDescriptionRunes {
+		return "", "", fmt.Errorf("description must be at most %d characters", maxDescriptionRunes)
+	}
+	if p == "" && d == "" {
+		return "", "", errors.New("enter a payee, a description, or both")
+	}
+	return p, d, nil
+}
+
+func expenseDisplayTitle(payee, description string) string {
+	p := strings.TrimSpace(payee)
+	d := strings.TrimSpace(description)
+	if p != "" && d != "" {
+		if strings.EqualFold(p, d) {
+			return d
+		}
+		return p + " — " + d
+	}
+	if p != "" {
+		return p
+	}
+	return d
+}
+
+func expenseMatchKey(payee, description string) string {
+	if p := strings.TrimSpace(payee); p != "" {
+		return p
+	}
+	return strings.TrimSpace(description)
+}
+
 func buildMerchantHistory(exps []sqlc.Expense) map[string][]string {
 	history := make(map[string][]string)
 	seenKeys := make(map[string]struct{})
@@ -538,14 +590,14 @@ func buildMerchantHistory(exps []sqlc.Expense) map[string][]string {
 		if len(tags) == 0 {
 			continue
 		}
-		desc := strings.TrimSpace(exp.Description)
-		key := ledger.NormalizeMerchantKey(desc)
+		label := expenseMatchKey(exp.Payee, exp.Description)
+		key := ledger.NormalizeMerchantKey(label)
 		if key == "" {
 			continue
 		}
 		if _, exists := seenKeys[key]; !exists {
 			seenKeys[key] = struct{}{}
-			history[desc] = tags
+			history[label] = tags
 		}
 	}
 	return history
@@ -562,14 +614,14 @@ func buildCategoryHistory(exps []sqlc.Expense) map[string]string {
 		if cat == "" {
 			continue
 		}
-		desc := strings.TrimSpace(exp.Description)
-		key := ledger.NormalizeMerchantKey(desc)
+		label := expenseMatchKey(exp.Payee, exp.Description)
+		key := ledger.NormalizeMerchantKey(label)
 		if key == "" {
 			continue
 		}
 		if _, exists := seenKeys[key]; !exists {
 			seenKeys[key] = struct{}{}
-			history[desc] = cat
+			history[label] = cat
 		}
 	}
 	return history
@@ -938,7 +990,7 @@ func (s *server) reconcileAdjustmentsTx(
 		}
 
 		summary := formatAdjustmentSummary(
-			kind, exp.Description, snap.TotalCents, updatedTotal, delta,
+			kind, expenseDisplayTitle(exp.Payee, exp.Description), snap.TotalCents, updatedTotal, delta,
 			snap.UserID, exp.PaidByUserID, names,
 		)
 		if primaryDetail == "" || snap.UserID == exp.PaidByUserID {
@@ -1072,6 +1124,7 @@ func (s *server) stampCheckpointTx(
 			ExpenseID:        exp.ID,
 			UserCheckpointID: cp.ID,
 			UserID:           userID,
+			Payee:            exp.Payee,
 			Description:      exp.Description,
 			Icon:             exp.Icon,
 			Category:         exp.Category,
@@ -1111,6 +1164,7 @@ func (s *server) stampCheckpointTx(
 				ExpenseID:        exp.ID,
 				UserCheckpointID: cp.ID,
 				UserID:           userID,
+				Payee:            exp.Payee,
 				Description:      exp.Description,
 				Icon:             exp.Icon,
 				Category:         exp.Category,
@@ -1131,6 +1185,7 @@ func (s *server) stampCheckpointTx(
 				ExpenseID:        exp.ID,
 				UserCheckpointID: cp.ID,
 				UserID:           userID,
+				Payee:            exp.Payee,
 				Description:      exp.Description,
 				Icon:             exp.Icon,
 				Category:         exp.Category,
@@ -1283,7 +1338,7 @@ func adjustmentToDTO(
 		ID:                      adj.ID,
 		GroupID:                 adj.GroupID,
 		ExpenseID:               adj.ExpenseID,
-		Description:             exp.Description,
+		Description:             expenseDisplayTitle(exp.Payee, exp.Description),
 		Icon:                    exp.Icon,
 		AffectedUserID:          adj.AffectedUserID,
 		AffectedUserName:        names[adj.AffectedUserID],
@@ -1542,6 +1597,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			CheckpointLabel:       checkpointLabel(int(sn.CheckpointSeq)),
 			CheckpointSettledDate: sn.CheckpointSettledDate,
 			UserID:                sn.UserID,
+			Payee:                 sn.Payee,
 			Description:           sn.Description,
 			Icon:                  sn.Icon,
 			Category:              snapCat,
@@ -1670,6 +1726,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	return ExpenseDetailDTO{
 		ID:              exp.ID,
 		GroupID:         exp.GroupID,
+		Payee:           exp.Payee,
 		Description:     exp.Description,
 		Icon:            exp.Icon,
 		Category:        expCategory,

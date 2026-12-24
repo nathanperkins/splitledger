@@ -2652,19 +2652,30 @@ dialog::backdrop {
   border-radius: 0.25rem;
 }
 
+.detail-payee {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-muted);
+  margin-bottom: 0.15rem;
+}
+
 .import-row-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr) minmax(0, 0.8fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.55rem 0.65rem;
   min-inline-size: 0;
 }
 
-.import-field-desc {
+.import-field-payee {
   grid-column: span 1;
 }
 
+.import-field-desc {
+  grid-column: span 2;
+}
+
 .import-field-tags {
-  grid-column: span 1;
+  grid-column: span 2;
 }
 
 .import-split-panel {
@@ -2722,6 +2733,7 @@ dialog::backdrop {
     grid-template-columns: 1fr 1fr;
   }
 
+  .import-field-payee,
   .import-field-desc,
   .import-field-tags {
     grid-column: 1 / -1;

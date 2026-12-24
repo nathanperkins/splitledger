@@ -33,6 +33,7 @@ const (
 type BackupExpenseDTO struct {
 	ID                string              `json:"id"`
 	GroupID           string              `json:"group_id"`
+	Payee             string              `json:"payee"`
 	Description       string              `json:"description"`
 	Icon              string              `json:"icon"`
 	Category          string              `json:"category"`
@@ -83,6 +84,7 @@ type BackupExpenseSnapshotDTO struct {
 	ExpenseID        string           `json:"expense_id"`
 	UserCheckpointID string           `json:"user_checkpoint_id"`
 	UserID           string           `json:"user_id"`
+	Payee            string           `json:"payee"`
 	Description      string           `json:"description"`
 	Icon             string           `json:"icon"`
 	Category         string           `json:"category"`
@@ -393,6 +395,7 @@ func (s *server) writeCSVExportTx(
 				"expense",
 				exp.ExpenseDate,
 				exp.ID,
+				neutralizeCSVText(exp.Payee),
 				neutralizeCSVText(exp.Description),
 				neutralizeCSVText(expCat),
 				neutralizeCSVText(joinedTags),
@@ -425,6 +428,7 @@ func (s *server) writeCSVExportTx(
 				"refund",
 				r.RefundDate,
 				r.ID,
+				"",
 				neutralizeCSVText(r.Description),
 				neutralizeCSVText(expCategoryByID[r.ExpenseID]),
 				neutralizeCSVText(expTagsByID[r.ExpenseID]),
@@ -455,6 +459,7 @@ func (s *server) writeCSVExportTx(
 				"settlement",
 				st.SettledDate,
 				st.ID,
+				"",
 				neutralizeCSVText(desc),
 				"",
 				"",
@@ -485,6 +490,7 @@ func (s *server) writeCSVExportTx(
 				"settlement_line",
 				cp.SettledDate,
 				cp.ID,
+				"",
 				neutralizeCSVText(fmt.Sprintf("Settlement Line %s", label)),
 				"",
 				"",
@@ -520,6 +526,7 @@ func (s *server) writeCSVExportTx(
 		"record_type",
 		"date",
 		"id",
+		"payee",
 		"description",
 		"category",
 		"tags",
@@ -781,6 +788,7 @@ func (s *server) buildJSONBackupTx(
 		backupExps = append(backupExps, BackupExpenseDTO{
 			ID:                exp.ID,
 			GroupID:           exp.GroupID,
+			Payee:             exp.Payee,
 			Description:       exp.Description,
 			Icon:              exp.Icon,
 			Category:          expCat,
@@ -875,6 +883,7 @@ func (s *server) buildJSONBackupTx(
 			ExpenseID:        sn.ExpenseID,
 			UserCheckpointID: sn.UserCheckpointID,
 			UserID:           sn.UserID,
+			Payee:            sn.Payee,
 			Description:      sn.Description,
 			Icon:             sn.Icon,
 			Category:         snapCat,

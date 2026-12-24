@@ -208,7 +208,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	if len(fuzzyResp.Matches) != 1 || fuzzyResp.Matches[0].Reason != "similar_expense" || fuzzyResp.Matches[0].DayDiff != 3 {
 		t.Fatalf("expected 1 similar_expense match at +3 days, got %+v", fuzzyResp.Matches)
 	}
-	if fuzzyResp.Matches[0].ReasonLabel != "Same amount, 3 days apart, similar merchant" {
+	if fuzzyResp.Matches[0].ReasonLabel != "Same amount, 3 days apart, similar payee" {
 		t.Fatalf("unexpected fuzzy reason label: %q", fuzzyResp.Matches[0].ReasonLabel)
 	}
 

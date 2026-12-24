@@ -130,3 +130,15 @@ Feature: Expenses, Default Splits, Split Modes, Tags, Reactions, and Filtering
     When "Alex" removes custom category "Pets" from "Household"
     And "Alex" edits "Chewy AutoShip" from "$40.00" to "$45.00"
     Then "Chewy AutoShip" still has category "Pets"
+
+  Scenario: Payee and description are individually optional with description-first category inference
+    When "Alex" adds an expense with payee "Blue Bottle" and blank description for "$12.00" split equally
+    Then the latest expense in "Household" has payee "Blue Bottle" and description "" and category "Dining"
+    When "Alex" tries to add an expense with blank payee and blank description for "$10.00"
+    Then the request is rejected with status 422
+    When "Alex" adds an expense with payee "Target" and description "Ibuprofen & bandages" for "$18.50" split equally
+    Then the expense for "Ibuprofen & bandages" has payee "Target" and category "Health"
+    When "Alex" edits the payee of "Ibuprofen & bandages" to "CVS" and description to "First aid kit"
+    Then the expense for "First aid kit" has payee "CVS" and category "Health"
+    When "Alex" searches the ledger for "CVS"
+    Then only "First aid kit" is visible in the feed

@@ -2827,8 +2827,8 @@ func (sc *scenarioContext) thenDuplicateCheckWarns(expectedDesc string) error {
 		if m.AmountCents != 14200 {
 			return fmt.Errorf("match amount_cents = %d, want 14200", m.AmountCents)
 		}
-		if m.ReasonLabel != "Same amount, 1 day apart, similar merchant" {
-			return fmt.Errorf("match reason_label = %q, want %q", m.ReasonLabel, "Same amount, 1 day apart, similar merchant")
+		if m.ReasonLabel != "Same amount, 1 day apart, similar payee" {
+			return fmt.Errorf("match reason_label = %q, want %q", m.ReasonLabel, "Same amount, 1 day apart, similar payee")
 		}
 		return nil
 	}

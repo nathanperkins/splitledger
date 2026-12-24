@@ -47,11 +47,11 @@ Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`,
 - Scoped strictly to `owner_user_id`: any request from another user — including a partner in the same group — returns `403 Forbidden`.
 - Persists **indefinitely** across page reloads and sessions (no automatic expiration) until the owner explicitly commits or discards rows.
 - Supported draft actions:
-  - Edit description, date, amount, tags, paid-by, split mode/shares, or override duplicate checkboxes.
+  - Edit payee, description (at least one non-empty), date, amount, tags, paid-by, split mode/shares, or override duplicate checkboxes.
   - Link refund rows to an existing parent expense (or import as standalone credit).
   - Commit selected rows (partial commit supported; remaining uncommitted rows stay in the draft).
   - Discard individual rows or the entire draft.
 
 ### Target Schema
 - `import_drafts(id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)`
-- `import_draft_rows(id, draft_id, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at)`
+- `import_draft_rows(id, draft_id, row_date, payee, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at)`

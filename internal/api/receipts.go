@@ -107,22 +107,24 @@ func pruneOldTimes(times []time.Time, cutoff time.Time) []time.Time {
 
 // ScanReceiptResponse is returned by POST /api/groups/{groupId}/receipts/scan.
 type ScanReceiptResponse struct {
-	AttachmentID      string             `json:"attachment_id"`
-	ReceiptURI        string             `json:"receipt_uri"`
-	PreviewURL        string             `json:"preview_url"`
-	ContentType       string             `json:"content_type"`
-	SizeBytes         int64              `json:"size_bytes"`
-	Merchant          string             `json:"merchant"`
-	Date              string             `json:"date"`
-	Icon              string             `json:"icon"`
-	SuggestedCategory string             `json:"suggested_category"`
-	SuggestedTags     []string           `json:"suggested_tags"`
-	Items             []receipt.LineItem `json:"items"`
-	TaxCents          int64              `json:"tax_cents"`
-	TipCents          int64              `json:"tip_cents"`
-	TotalCents        int64              `json:"total_cents"`
-	ParserMode        string             `json:"parser_mode"`
-	Warnings          []string           `json:"warnings"`
+	AttachmentID         string             `json:"attachment_id"`
+	ReceiptURI           string             `json:"receipt_uri"`
+	PreviewURL           string             `json:"preview_url"`
+	ContentType          string             `json:"content_type"`
+	SizeBytes            int64              `json:"size_bytes"`
+	Merchant             string             `json:"merchant"`
+	SuggestedPayee       string             `json:"suggested_payee"`
+	SuggestedDescription string             `json:"suggested_description"`
+	Date                 string             `json:"date"`
+	Icon                 string             `json:"icon"`
+	SuggestedCategory    string             `json:"suggested_category"`
+	SuggestedTags        []string           `json:"suggested_tags"`
+	Items                []receipt.LineItem `json:"items"`
+	TaxCents             int64              `json:"tax_cents"`
+	TipCents             int64              `json:"tip_cents"`
+	TotalCents           int64              `json:"total_cents"`
+	ParserMode           string             `json:"parser_mode"`
+	Warnings             []string           `json:"warnings"`
 }
 
 func (s *server) registerReceiptRoutes(r *chi.Mux) {
@@ -308,30 +310,33 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
-	suggestedCategory, _ := ledger.SuggestCategory(
+	suggestedCategory, _ := ledger.SuggestCategoryFromFields(
 		extracted.Merchant,
+		"",
 		extracted.SuggestedTags,
 		buildCategoryHistory(activeExps),
 		groupCats,
 	)
 
 	resp := ScanReceiptResponse{
-		AttachmentID:      attachmentID,
-		ReceiptURI:        uri,
-		PreviewURL:        "/api/attachments/" + attachmentID,
-		ContentType:       sniffedType,
-		SizeBytes:         int64(len(data)),
-		Merchant:          extracted.Merchant,
-		Date:              extracted.Date,
-		Icon:              extracted.Icon,
-		SuggestedCategory: suggestedCategory,
-		SuggestedTags:     extracted.SuggestedTags,
-		Items:             extracted.Items,
-		TaxCents:          extracted.TaxCents,
-		TipCents:          extracted.TipCents,
-		TotalCents:        extracted.TotalCents,
-		ParserMode:        extracted.ParserMode,
-		Warnings:          extracted.Warnings,
+		AttachmentID:         attachmentID,
+		ReceiptURI:           uri,
+		PreviewURL:           "/api/attachments/" + attachmentID,
+		ContentType:          sniffedType,
+		SizeBytes:            int64(len(data)),
+		Merchant:             extracted.Merchant,
+		SuggestedPayee:       extracted.Merchant,
+		SuggestedDescription: "",
+		Date:                 extracted.Date,
+		Icon:                 extracted.Icon,
+		SuggestedCategory:    suggestedCategory,
+		SuggestedTags:        extracted.SuggestedTags,
+		Items:                extracted.Items,
+		TaxCents:             extracted.TaxCents,
+		TipCents:             extracted.TipCents,
+		TotalCents:           extracted.TotalCents,
+		ParserMode:           extracted.ParserMode,
+		Warnings:             extracted.Warnings,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
