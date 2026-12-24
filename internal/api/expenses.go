@@ -290,6 +290,11 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		if _, ok := members.Set[paidBy]; !ok {
 			return huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
 		}
+		if receiptURI.Valid {
+			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, receiptURI.String, ""); err != nil {
+				return err
+			}
+		}
 
 		mode, splitRes, dtoItems, err := computeSplitsForCreate(
 			group, members,
@@ -575,8 +580,8 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 		}
 		if in.Body.ReceiptURI != nil {
 			if rawURI := strings.TrimSpace(*in.Body.ReceiptURI); rawURI != "" {
-				if _, err := storage.ParseLocalURI(rawURI); err != nil {
-					return huma.Error422UnprocessableEntity(err.Error())
+				if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ReceiptUri.String); err != nil {
+					return err
 				}
 			}
 		}
@@ -802,8 +807,8 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			if rawURI == "" {
 				receiptURI = sql.NullString{}
 			} else {
-				if _, err := storage.ParseLocalURI(rawURI); err != nil {
-					return huma.Error422UnprocessableEntity(err.Error())
+				if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ReceiptUri.String); err != nil {
+					return err
 				}
 				receiptURI = sql.NullString{String: rawURI, Valid: true}
 			}

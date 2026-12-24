@@ -1,0 +1,533 @@
+package bdd_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"io"
+	"math"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"slices"
+	"strings"
+
+	"github.com/cucumber/godog"
+
+	"github.com/nathanperkins/splitledger/internal/api"
+	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/receipt"
+)
+
+var bddSampleJPEG []byte
+
+func init() {
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 252, G: 250, B: 245, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}); err != nil {
+		panic(err)
+	}
+	bddSampleJPEG = buf.Bytes()
+}
+
+type bddStubExtractor struct {
+	res receipt.ExtractionResult
+	err error
+}
+
+func (b bddStubExtractor) Extract(_ context.Context, _ receipt.ExtractRequest) (receipt.ExtractionResult, error) {
+	return b.res, b.err
+}
+
+type receiptItemDraft struct {
+	name            string
+	amountCents     int64
+	quantity        int
+	assignedUserIDs []string
+}
+
+func registerReceiptSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
+	ctx.Step(`^a group "([^"]*)" with members "([^"]*)" and "([^"]*)"$`, sc.givenTwoPersonGroup)
+	ctx.Step(`^"GEMINI_API_KEY" is not configured$`, sc.givenGeminiNotConfigured)
+	ctx.Step(`^"GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "([^"]+)"$`, sc.givenGeminiConfigured)
+	ctx.Step(`^Gemini returns items summing to "([^"]+)", tax "([^"]+)", tip "([^"]+)", printed total "([^"]+)", and suggested tags "([^"]+)"$`, sc.givenGeminiReturns)
+	ctx.Step(`^"([^"]+)" uploads a receipt photo "([^"]+)"(?: in the Scan Receipt modal)?$`, sc.whenUserUploadsReceipt)
+	ctx.Step(`^the uploaded image is saved via StorageAdapter with a scheme URI like "local://<id>\.jpg"$`, sc.thenUploadedImageSavedLocalJPEG)
+	ctx.Step(`^the UI loads the preview through the authenticated "/api/attachments/<id>" endpoint$`, sc.thenPreviewLoadsAuthenticated)
+	ctx.Step(`^the parser mode is marked "([^"]+)" with a clear banner explaining mock data is shown$`, sc.thenParserModeMockBanner)
+	ctx.Step(`^extracted line items, tax, tip, and suggested tags appear in an editable tap-to-assign list$`, sc.thenExtractedFieldsPresent)
+	ctx.Step(`^the parsed result includes parser mode "([^"]+)" and suggested tags "([^"]+)"$`, sc.thenParsedModeAndTags)
+	ctx.Step(`^a warning banner notifies the user of the "([^"]+)" difference from the printed total$`, sc.thenWarningMismatchAmount)
+	ctx.Step(`^"([^"]+)" assigns extracted receipt items:$`, sc.whenUserAssignsReceiptItems)
+	ctx.Step(`^saves the receipt as an expense paid by "([^"]+)"$`, sc.whenSavesReceiptExpense)
+	ctx.Step(`^the saved expense total is "([^"]+)" with its receipt_uri attached$`, sc.thenSavedExpenseTotalAndReceipt)
+	ctx.Step(`^"([^"]+)" owes "([^"]+)" \(\$([0-9.]+) subtotal \+ \$([0-9.]+) tax\) and "([^"]+)" owes "([^"]+)" \(\$([0-9.]+) subtotal \+ \$([0-9.]+) tax\)$`, sc.thenTwoUsersOweExactWithSubtotals)
+	ctx.Step(`^opening the expense later preserves the original line items and receipt image for editing$`, sc.thenReopenPreservesItemsAndImage)
+}
+
+func (sc *scenarioContext) uploadReceiptAPI(asUserID, filename string, data []byte) (*api.ScanReceiptResponse, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, filename))
+	hdr.Set("Content-Type", "image/jpeg")
+	part, err := mw.CreatePart(hdr)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := part.Write(data); err != nil {
+		return nil, err
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, sc.server.URL+fmt.Sprintf("/api/groups/%s/receipts/scan", sc.activeGroup), &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	c, err := sc.cookieFor(asUserID)
+	if err != nil {
+		return nil, err
+	}
+	req.AddCookie(c)
+
+	resp, err := sc.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	sc.lastStatus = resp.StatusCode
+	sc.lastBody = body
+	sc.lastResp = resp
+	if resp.StatusCode != http.StatusCreated {
+		return nil, fmt.Errorf("POST receipts/scan failed (%d): %s", resp.StatusCode, string(body))
+	}
+	var out api.ScanReceiptResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("decode ScanReceiptResponse: %w", err)
+	}
+	sc.lastScan = &out
+	return &out, nil
+}
+
+func (sc *scenarioContext) givenGeminiNotConfigured() error {
+	// Ensure a non-member exists before Then assertions so Then performs zero DB mutations.
+	if _, err := sc.ensureUser("", "Jordan", "", ""); err != nil {
+		return err
+	}
+	sc.receiptExtractor = receipt.NewScanner("", "")
+	return sc.restartRouterKeepingState()
+}
+
+func (sc *scenarioContext) givenGeminiConfigured(defaultModel string) error {
+	s := receipt.NewScanner("test-configured-key", "")
+	if s.Model() != defaultModel {
+		return fmt.Errorf("default GEMINI_MODEL = %q, want %q", s.Model(), defaultModel)
+	}
+	sc.configuredGeminiModel = s.Model()
+	return nil
+}
+
+func (sc *scenarioContext) givenGeminiReturns(itemsSumStr, taxStr, tipStr, printedTotalStr, tagsCSV string) error {
+	itemsSum, err := parseDollarCents(itemsSumStr)
+	if err != nil {
+		return err
+	}
+	taxCents, err := parseDollarCents(taxStr)
+	if err != nil {
+		return err
+	}
+	tipCents, err := parseDollarCents(tipStr)
+	if err != nil {
+		return err
+	}
+	printedTotal, err := parseDollarCents(printedTotalStr)
+	if err != nil {
+		return err
+	}
+	tags := strings.Split(tagsCSV, ",")
+	for i := range tags {
+		tags[i] = strings.TrimSpace(tags[i])
+	}
+	sc.receiptExtractor = bddStubExtractor{
+		res: receipt.ExtractionResult{
+			Merchant:      "Ramen Shop",
+			Date:          "2026-12-20",
+			Icon:          "🍽️",
+			SuggestedTags: tags,
+			Items: []receipt.LineItem{
+				{Name: "Ramen Dinner", AmountCents: itemsSum, Quantity: 1},
+			},
+			TaxCents:   taxCents,
+			TipCents:   tipCents,
+			TotalCents: printedTotal,
+			ParserMode: receipt.ModeGemini,
+		},
+	}
+	return sc.restartRouterKeepingState()
+}
+
+func (sc *scenarioContext) restartRouterKeepingState() error {
+	// Rebuild only the httptest router handler so existing users/groups/cookies remain intact.
+	if sc.server != nil {
+		sc.server.Close()
+	}
+	router, _ := api.NewRouter(api.Deps{
+		DB:       sc.sqlDB,
+		Queries:  sc.queries,
+		Sessions: sc.sessions,
+		OAuth:    auth.OAuthConfig{},
+		Storage:  sc.store,
+		Receipts: sc.receiptExtractor,
+		Env:      sc.env,
+		DevAuth:  true,
+	})
+	sc.server = newHTTPTestServer(router)
+	return nil
+}
+
+func (sc *scenarioContext) whenUserUploadsReceipt(userName, filename string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	_, err = sc.uploadReceiptAPI(u.ID, filename, bddSampleJPEG)
+	return err
+}
+
+func (sc *scenarioContext) thenUploadedImageSavedLocalJPEG() error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan response recorded")
+	}
+	if !strings.HasPrefix(sc.lastScan.ReceiptURI, "local://") || !strings.HasSuffix(sc.lastScan.ReceiptURI, ".jpg") {
+		return fmt.Errorf("receipt_uri = %q, want local://<id>.jpg", sc.lastScan.ReceiptURI)
+	}
+	rc, err := sc.store.Open(context.Background(), sc.lastScan.ReceiptURI)
+	if err != nil {
+		return fmt.Errorf("open stored receipt %q: %w", sc.lastScan.ReceiptURI, err)
+	}
+	defer func() { _ = rc.Close() }()
+	got, err := io.ReadAll(rc)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, bddSampleJPEG) {
+		return fmt.Errorf("stored bytes mismatch")
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenPreviewLoadsAuthenticated() error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan response recorded")
+	}
+	wantPrefix := "/api/attachments/" + sc.lastScan.AttachmentID
+	if sc.lastScan.PreviewURL != wantPrefix {
+		return fmt.Errorf("preview_url = %q, want %q", sc.lastScan.PreviewURL, wantPrefix)
+	}
+	unauthCode, _, unauthResp, err := sc.do(http.MethodGet, sc.lastScan.PreviewURL, nil, "")
+	if err != nil {
+		return err
+	}
+	if unauthCode != http.StatusUnauthorized {
+		return fmt.Errorf("unauthenticated preview = %d, want 401", unauthCode)
+	}
+	if unauthResp.Header.Get("Cache-Control") != "private, no-store" {
+		return fmt.Errorf("unauth Cache-Control = %q, want private, no-store", unauthResp.Header.Get("Cache-Control"))
+	}
+
+	jordan, err := sc.userByName("Jordan")
+	if err != nil {
+		return err
+	}
+	nonMemberCode, _, nonMemberResp, err := sc.do(http.MethodGet, sc.lastScan.PreviewURL, nil, jordan.ID)
+	if err != nil {
+		return err
+	}
+	if nonMemberCode != http.StatusForbidden {
+		return fmt.Errorf("non-member preview = %d, want 403", nonMemberCode)
+	}
+	if nonMemberResp.Header.Get("Cache-Control") != "private, no-store" {
+		return fmt.Errorf("non-member Cache-Control = %q, want private, no-store", nonMemberResp.Header.Get("Cache-Control"))
+	}
+
+	memberCode, body, resp, err := sc.do(http.MethodGet, sc.lastScan.PreviewURL, nil, sc.activeUserID)
+	if err != nil {
+		return err
+	}
+	if memberCode != http.StatusOK {
+		return fmt.Errorf("member preview = %d, want 200", memberCode)
+	}
+	if resp.Header.Get("Content-Type") != "image/jpeg" {
+		return fmt.Errorf("member Content-Type = %q, want image/jpeg", resp.Header.Get("Content-Type"))
+	}
+	if resp.Header.Get("Content-Security-Policy") != "default-src 'none'; sandbox" {
+		return fmt.Errorf("member CSP = %q, want default-src 'none'; sandbox", resp.Header.Get("Content-Security-Policy"))
+	}
+	if resp.Header.Get("Cache-Control") != "private, no-store" {
+		return fmt.Errorf("member Cache-Control = %q, want private, no-store", resp.Header.Get("Cache-Control"))
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		return fmt.Errorf("missing nosniff header on preview")
+	}
+	if !bytes.Equal(body, bddSampleJPEG) {
+		return fmt.Errorf("preview bytes mismatch")
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenParserModeMockBanner(mode string) error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan response recorded")
+	}
+	if sc.lastScan.ParserMode != mode {
+		return fmt.Errorf("parser_mode = %q, want %q", sc.lastScan.ParserMode, mode)
+	}
+	for _, w := range sc.lastScan.Warnings {
+		if strings.Contains(strings.ToLower(w), "mock") {
+			return nil
+		}
+	}
+	return fmt.Errorf("expected mock warning banner in %v", sc.lastScan.Warnings)
+}
+
+func (sc *scenarioContext) thenExtractedFieldsPresent() error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan response recorded")
+	}
+	if strings.TrimSpace(sc.lastScan.Merchant) == "" {
+		return fmt.Errorf("expected non-empty merchant")
+	}
+	if strings.TrimSpace(sc.lastScan.Date) == "" {
+		return fmt.Errorf("expected non-empty date")
+	}
+	if len(sc.lastScan.Items) == 0 {
+		return fmt.Errorf("expected non-empty extracted items")
+	}
+	for i, it := range sc.lastScan.Items {
+		if strings.TrimSpace(it.Name) == "" || it.AmountCents < 0 || it.Quantity < 1 {
+			return fmt.Errorf("invalid extracted item %d: %+v", i, it)
+		}
+	}
+	if sc.lastScan.TaxCents < 0 || sc.lastScan.TipCents < 0 {
+		return fmt.Errorf("invalid tax/tip: %+v", sc.lastScan)
+	}
+	if len(sc.lastScan.SuggestedTags) == 0 {
+		return fmt.Errorf("expected non-empty suggested tags")
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenParsedModeAndTags(mode, tagsCSV string) error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan response recorded")
+	}
+	if sc.lastScan.ParserMode != mode {
+		return fmt.Errorf("parser_mode = %q, want %q", sc.lastScan.ParserMode, mode)
+	}
+	for _, want := range strings.Split(tagsCSV, ",") {
+		tag := strings.TrimSpace(want)
+		if !slices.Contains(sc.lastScan.SuggestedTags, tag) {
+			return fmt.Errorf("suggested_tags %v missing %q", sc.lastScan.SuggestedTags, tag)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenWarningMismatchAmount(amount string) error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan response recorded")
+	}
+	for _, w := range sc.lastScan.Warnings {
+		if strings.Contains(w, amount) && strings.Contains(strings.ToLower(w), "printed total") {
+			return nil
+		}
+	}
+	return fmt.Errorf("expected mismatch warning with %q in %v", amount, sc.lastScan.Warnings)
+}
+
+func (sc *scenarioContext) whenUserAssignsReceiptItems(userName string, table *godog.Table) error {
+	if _, err := sc.userByName(userName); err != nil {
+		return err
+	}
+	if len(table.Rows) < 2 {
+		return fmt.Errorf("receipt items table requires header and at least one row")
+	}
+	items := make([]receiptItemDraft, 0, len(table.Rows)-1)
+	for _, row := range table.Rows[1:] {
+		name := strings.TrimSpace(row.Cells[0].Value)
+		priceCents, err := parseDollarCents(row.Cells[1].Value)
+		if err != nil {
+			return err
+		}
+		var assignees []string
+		for _, n := range parseCSVNames(row.Cells[2].Value) {
+			u, err := sc.userByName(n)
+			if err != nil {
+				return err
+			}
+			assignees = append(assignees, u.ID)
+		}
+		items = append(items, receiptItemDraft{
+			name:            name,
+			amountCents:     priceCents,
+			quantity:        1,
+			assignedUserIDs: assignees,
+		})
+	}
+	sc.receiptDraftItems = items
+	sc.receiptDraftActive = true
+	return nil
+}
+
+func (sc *scenarioContext) whenSavesReceiptExpense(payerName string) error {
+	payer, err := sc.userByName(payerName)
+	if err != nil {
+		return err
+	}
+	if sc.lastScan == nil {
+		if _, err := sc.uploadReceiptAPI(payer.ID, "target-receipt.jpg", bddSampleJPEG); err != nil {
+			return err
+		}
+	}
+	dtoItems := make([]map[string]any, 0, len(sc.receiptDraftItems))
+	for _, it := range sc.receiptDraftItems {
+		dtoItems = append(dtoItems, map[string]any{
+			"name":              it.name,
+			"amount_cents":      it.amountCents,
+			"quantity":          it.quantity,
+			"assigned_user_ids": it.assignedUserIDs,
+		})
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     sc.lastScan.Merchant,
+		"expense_date":    sc.lastScan.Date,
+		"tags":            sc.lastScan.SuggestedTags,
+		"paid_by_user_id": payer.ID,
+		"split_mode":      "itemized",
+		"tax_cents":       sc.receiptDraftTax,
+		"tip_cents":       sc.receiptDraftTip,
+		"receipt_uri":     sc.lastScan.ReceiptURI,
+		"items":           dtoItems,
+	}, sc.activeUserID, &detail)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create receipt expense failed (%d): %s", code, string(body))
+	}
+	sc.lastExpense = &detail
+	return nil
+}
+
+func (sc *scenarioContext) thenSavedExpenseTotalAndReceipt(totalStr string) error {
+	want, err := parseDollarCents(totalStr)
+	if err != nil {
+		return err
+	}
+	if sc.lastExpense == nil || sc.lastScan == nil {
+		return fmt.Errorf("missing saved expense or scan")
+	}
+	if sc.lastExpense.AmountCents != want {
+		return fmt.Errorf("expense amount_cents = %d, want %d", sc.lastExpense.AmountCents, want)
+	}
+	if sc.lastExpense.ReceiptURI != sc.lastScan.ReceiptURI {
+		return fmt.Errorf("expense receipt_uri = %q, want %q", sc.lastExpense.ReceiptURI, sc.lastScan.ReceiptURI)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenTwoUsersOweExactWithSubtotals(
+	name1, amt1Str, sub1Str, _ string,
+	name2, amt2Str, sub2Str, _ string,
+) error {
+	if sc.lastExpense == nil {
+		return fmt.Errorf("missing saved expense")
+	}
+	u1, err := sc.userByName(name1)
+	if err != nil {
+		return err
+	}
+	u2, err := sc.userByName(name2)
+	if err != nil {
+		return err
+	}
+	want1, err := parseDollarCents(amt1Str)
+	if err != nil {
+		return err
+	}
+	want2, err := parseDollarCents(amt2Str)
+	if err != nil {
+		return err
+	}
+	wantSub1, err := parseDollarCents(sub1Str)
+	if err != nil {
+		return err
+	}
+	wantSub2, err := parseDollarCents(sub2Str)
+	if err != nil {
+		return err
+	}
+
+	splitByUser := make(map[string]api.ExpenseSplitDTO, len(sc.lastExpense.Splits))
+	for _, sp := range sc.lastExpense.Splits {
+		splitByUser[sp.UserID] = sp
+	}
+	if splitByUser[u1.ID].OwedCents != want1 || splitByUser[u2.ID].OwedCents != want2 {
+		return fmt.Errorf("splits = %s:%d %s:%d, want %d %d", name1, splitByUser[u1.ID].OwedCents, name2, splitByUser[u2.ID].OwedCents, want1, want2)
+	}
+	// In itemized mode, ledger stores pre-tax subtotal in share_value.
+	if int64(math.Round(splitByUser[u1.ID].ShareValue)) != wantSub1 || int64(math.Round(splitByUser[u2.ID].ShareValue)) != wantSub2 {
+		return fmt.Errorf("subtotals (share_value) = %s:%.0f %s:%.0f, want %d %d",
+			name1, splitByUser[u1.ID].ShareValue, name2, splitByUser[u2.ID].ShareValue, wantSub1, wantSub2)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenReopenPreservesItemsAndImage() error {
+	if sc.lastExpense == nil || sc.lastScan == nil {
+		return fmt.Errorf("missing saved expense or scan")
+	}
+	reopened, err := sc.getExpense(sc.activeGroup, sc.lastExpense.ID, sc.activeUserID)
+	if err != nil {
+		return err
+	}
+	if len(reopened.Items) != len(sc.receiptDraftItems) {
+		return fmt.Errorf("reopened items len = %d, want %d", len(reopened.Items), len(sc.receiptDraftItems))
+	}
+	for i, want := range sc.receiptDraftItems {
+		got := reopened.Items[i]
+		gotAssignees := slices.Clone(got.AssignedUserIDs)
+		wantAssignees := slices.Clone(want.assignedUserIDs)
+		slices.Sort(gotAssignees)
+		slices.Sort(wantAssignees)
+		if got.Name != want.name || got.AmountCents != want.amountCents || got.Quantity != want.quantity || !slices.Equal(gotAssignees, wantAssignees) {
+			return fmt.Errorf("item %d mismatch: got %+v, want name=%q cents=%d qty=%d assignees=%v",
+				i, got, want.name, want.amountCents, want.quantity, want.assignedUserIDs)
+		}
+	}
+	if reopened.ReceiptURI != sc.lastScan.ReceiptURI {
+		return fmt.Errorf("reopened receipt_uri = %q, want %q", reopened.ReceiptURI, sc.lastScan.ReceiptURI)
+	}
+	id := strings.TrimPrefix(reopened.ReceiptURI, "local://")
+	code, body, _, err := sc.do(http.MethodGet, "/api/attachments/"+id, nil, sc.activeUserID)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK || !bytes.Equal(body, bddSampleJPEG) {
+		return fmt.Errorf("reopened receipt image fetch failed (%d, len=%d)", code, len(body))
+	}
+	return nil
+}

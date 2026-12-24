@@ -691,6 +691,40 @@ export const api = {
     return { rule: normRecurringRule(raw.rule) };
   },
 
+  scanReceipt: async (
+    groupId: string,
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<ScanReceiptResponse> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(
+      `/api/groups/${encodeURIComponent(groupId)}/receipts/scan`,
+      {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+      },
+    );
+    if (!res.ok) {
+      throw await readApiError(res, `Receipt scan failed (HTTP ${res.status})`);
+    }
+    const raw = (await res.json()) as ScanReceiptResponse;
+    const safePreviewUrl =
+      typeof raw.preview_url === 'string' && raw.preview_url.startsWith('/api/attachments/')
+        ? raw.preview_url
+        : '';
+    return {
+      ...raw,
+      preview_url: safePreviewUrl,
+      suggested_tags: raw.suggested_tags ?? [],
+      items: raw.items ?? [],
+      warnings: raw.warnings ?? [],
+    };
+  },
+
   exportUrl: (groupId: string, format: 'csv' | 'json'): string =>
     `/api/groups/${encodeURIComponent(groupId)}/export?format=${format}`,
 
@@ -705,37 +739,7 @@ export const api = {
       cache: 'no-store',
     });
     if (!res.ok) {
-      let message = `Export failed (HTTP ${res.status})`;
-      const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
-      if (contentType.includes('json')) {
-        try {
-          const parsed = (await res.json()) as Partial<ErrorModel> & {
-            error?: string;
-            message?: string;
-          };
-          if (parsed.detail && parsed.detail.trim()) {
-            message = parsed.detail.trim();
-          } else if (parsed.title && parsed.title.trim()) {
-            message = parsed.title.trim();
-          } else if (parsed.error && parsed.error.trim()) {
-            message = parsed.error.trim();
-          } else if (parsed.message && parsed.message.trim()) {
-            message = parsed.message.trim();
-          }
-        } catch {
-          // Keep HTTP fallback message
-        }
-      } else if (contentType.startsWith('text/plain')) {
-        try {
-          const text = (await res.text()).trim();
-          if (text) {
-            message = text.length > 200 ? `${text.slice(0, 200)}…` : text;
-          }
-        } catch {
-          // Keep HTTP fallback message
-        }
-      }
-      throw new ApiError(res.status, message);
+      throw await readApiError(res, `Export failed (HTTP ${res.status})`);
     }
 
     const fallbackName =
@@ -766,6 +770,76 @@ export const api = {
     return { filename };
   },
 };
+
+export interface ScanReceiptLineItem {
+  name: string;
+  amount_cents: number;
+  quantity: number;
+}
+
+export interface ScanReceiptResponse {
+  attachment_id: string;
+  receipt_uri: string;
+  preview_url: string;
+  content_type: string;
+  size_bytes: number;
+  merchant: string;
+  date: string;
+  icon: string;
+  suggested_tags: string[];
+  items: ScanReceiptLineItem[];
+  tax_cents: number;
+  tip_cents: number;
+  total_cents: number;
+  parser_mode: 'gemini' | 'mock';
+  warnings: string[];
+}
+
+async function readApiError(res: Response, fallback: string): Promise<ApiError> {
+  let message = fallback;
+  const details: string[] = [];
+  const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+  if (contentType.includes('json')) {
+    try {
+      const parsed = (await res.json()) as Partial<ErrorModel> & {
+        error?: unknown;
+        message?: unknown;
+      };
+      if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
+        message = parsed.detail.trim();
+      } else if (typeof parsed.title === 'string' && parsed.title.trim()) {
+        message = parsed.title.trim();
+      } else if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        message = parsed.error.trim();
+      } else if (typeof parsed.message === 'string' && parsed.message.trim()) {
+        message = parsed.message.trim();
+      }
+      if (Array.isArray(parsed.errors)) {
+        for (const e of parsed.errors) {
+          if (typeof e?.message === 'string' && e.message) {
+            const loc = typeof e.location === 'string' && e.location ? `${e.location}: ` : '';
+            details.push(`${loc}${e.message}`);
+          }
+        }
+        if (details.length > 0 && !(typeof parsed.detail === 'string' && parsed.detail.trim())) {
+          message = details[0];
+        }
+      }
+    } catch {
+      // Keep HTTP fallback message
+    }
+  } else if (contentType.startsWith('text/plain')) {
+    try {
+      const text = (await res.text()).trim();
+      if (text) {
+        message = text.length > 200 ? `${text.slice(0, 200)}…` : text;
+      }
+    } catch {
+      // Keep HTTP fallback message
+    }
+  }
+  return new ApiError(res.status, message, details);
+}
 
 function parseContentDispositionFilename(
   header: string | null,

@@ -1,0 +1,936 @@
+import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import {
+  api,
+  type GroupDetailDTO,
+  type ScanReceiptResponse,
+} from '../api/client';
+import { todayPlainDate } from '../lib/dates';
+import {
+  centsToInputValue,
+  computeItemizedAllocationBigInt,
+  formatCents,
+  parseDollarsToCents,
+  receiptPreviewUrl,
+} from '../lib/money';
+import { ModalDialog } from './ModalDialog';
+
+interface ScanReceiptDialogProps {
+  open: boolean;
+  onClose: () => void;
+  group: GroupDetailDTO;
+  currentUserId: string;
+  onCreated: () => void;
+}
+
+interface DraftReceiptItem {
+  key: string;
+  name: string;
+  dollars: string;
+  quantity: string;
+  assignedUserIds: string[];
+}
+
+export function ScanReceiptDialog({
+  open,
+  onClose,
+  group,
+  currentUserId,
+  onCreated,
+}: ScanReceiptDialogProps) {
+  const [isDirty, setIsDirty] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setIsDirty(false);
+      setConfirmDiscard(false);
+    }
+  }, [open, group.id]);
+
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      dirty={isDirty}
+      onCloseRequest={() => setConfirmDiscard(true)}
+      title="Scan Receipt"
+      subtitle="Upload or snap a receipt photo, tap who got each item, and split tax & tip proportionally"
+      xl
+    >
+      <ScanReceiptFlow
+        key={group.id}
+        group={group}
+        currentUserId={currentUserId}
+        confirmDiscard={confirmDiscard}
+        onKeepEditing={() => setConfirmDiscard(false)}
+        onRequestClose={() => {
+          if (isDirty) {
+            setConfirmDiscard(true);
+          } else {
+            onClose();
+          }
+        }}
+        onDiscard={onClose}
+        onDirtyChange={setIsDirty}
+        onCreated={onCreated}
+      />
+    </ModalDialog>
+  );
+}
+
+function ScanReceiptFlow({
+  group,
+  currentUserId,
+  confirmDiscard,
+  onKeepEditing,
+  onRequestClose,
+  onDiscard,
+  onDirtyChange,
+  onCreated,
+}: {
+  group: GroupDetailDTO;
+  currentUserId: string;
+  confirmDiscard: boolean;
+  onKeepEditing: () => void;
+  onRequestClose: () => void;
+  onDiscard: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+  onCreated: () => void;
+}) {
+  const fileInputId = useId();
+  const idPrefix = useId();
+  const discardMsgId = useId();
+  const memberIds = group.members.map((m) => m.id);
+
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState('');
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [scan, setScan] = useState<ScanReceiptResponse | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+
+  const [merchant, setMerchant] = useState('');
+  const [expenseDate, setExpenseDate] = useState(() => todayPlainDate());
+  const [icon, setIcon] = useState('');
+  const [tagsText, setTagsText] = useState('');
+  const [paidBy, setPaidBy] = useState(currentUserId);
+  const [taxDollars, setTaxDollars] = useState('0.00');
+  const [tipDollars, setTipDollars] = useState('0.00');
+  const [items, setItems] = useState<DraftReceiptItem[]>([]);
+
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+
+  const activeGroupIdRef = useRef(group.id);
+  activeGroupIdRef.current = group.id;
+  const switchSeqRef = useRef(0);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const merchantInputRef = useRef<HTMLInputElement>(null);
+  const keepEditingBtnRef = useRef<HTMLButtonElement>(null);
+  const scanningRef = useRef(false);
+  const savingRef = useRef(false);
+  const nextItemKeyRef = useRef(1);
+  const lastFocusedScanIdRef = useRef<string | null>(null);
+
+  const makeItemKey = () => {
+    const seq = nextItemKeyRef.current;
+    nextItemKeyRef.current += 1;
+    return `rcpt-item-${seq}`;
+  };
+
+  useEffect(() => {
+    return () => {
+      switchSeqRef.current += 1;
+      scanAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    onDirtyChange(scan !== null && !saving);
+  }, [scan, saving, onDirtyChange]);
+
+  // Move focus to Merchant input once a new scan replaces the upload dropzone.
+  useEffect(() => {
+    if (scan && lastFocusedScanIdRef.current !== scan.attachment_id) {
+      lastFocusedScanIdRef.current = scan.attachment_id;
+      const frame = window.requestAnimationFrame(() => {
+        merchantInputRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [scan]);
+
+  // Move focus to the safe action when dirty discard confirmation opens.
+  useEffect(() => {
+    if (confirmDiscard) {
+      keepEditingBtnRef.current?.focus();
+    }
+  }, [confirmDiscard]);
+
+  const populateFromScan = (res: ScanReceiptResponse) => {
+    setScan(res);
+    setPreviewFailed(false);
+    setMerchant(res.merchant || 'Receipt');
+    setExpenseDate(res.date || todayPlainDate());
+    setIcon(res.icon || '🧾');
+    setTagsText(res.suggested_tags.join(', '));
+    setPaidBy(currentUserId);
+    setTaxDollars(centsToInputValue(res.tax_cents));
+    setTipDollars(centsToInputValue(res.tip_cents));
+    setItems(
+      res.items.length > 0
+        ? res.items.map((it) => ({
+            key: makeItemKey(),
+            name: it.name,
+            dollars: centsToInputValue(it.amount_cents),
+            quantity: String(it.quantity || 1),
+            assignedUserIds: memberIds.slice(),
+          }))
+        : [
+            {
+              key: makeItemKey(),
+              name: '',
+              dollars: '',
+              quantity: '1',
+              assignedUserIds: memberIds.slice(),
+            },
+          ],
+    );
+    setSubmitError('');
+  };
+
+  const handleFileSelected = async (file: File | null | undefined) => {
+    if (!file || scanningRef.current || savingRef.current) {
+      return;
+    }
+    const targetGroupId = group.id;
+    const seq = ++switchSeqRef.current;
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+
+    scanningRef.current = true;
+    setScanning(true);
+    setScanError('');
+    setSubmitError('');
+    try {
+      const res = await api.scanReceipt(targetGroupId, file, controller.signal);
+      if (
+        controller.signal.aborted ||
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== seq
+      ) {
+        return;
+      }
+      populateFromScan(res);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== seq
+      ) {
+        return;
+      }
+      setScanError(
+        err instanceof Error ? err.message : 'Failed to scan receipt photo.',
+      );
+    } finally {
+      if (
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === seq
+      ) {
+        scanningRef.current = false;
+        setScanning(false);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+      }
+    }
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (scanningRef.current || savingRef.current) {
+      return;
+    }
+    setIsDragOver(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (scanningRef.current || savingRef.current) {
+      return;
+    }
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void handleFileSelected(file);
+    }
+  };
+
+  const toggleMember = (key: string, userId: string) => {
+    setItems((prev) =>
+      prev.map((row) => {
+        if (row.key !== key) {
+          return row;
+        }
+        const exists = row.assignedUserIds.includes(userId);
+        const nextIds = exists
+          ? row.assignedUserIds.filter((id) => id !== userId)
+          : [...row.assignedUserIds, userId];
+        return { ...row, assignedUserIds: nextIds };
+      }),
+    );
+  };
+
+  const toggleSharedAll = (key: string) => {
+    setItems((prev) =>
+      prev.map((row) => {
+        if (row.key !== key) {
+          return row;
+        }
+        const allSelected = memberIds.every((id) => row.assignedUserIds.includes(id));
+        return {
+          ...row,
+          assignedUserIds: allSelected
+            ? [currentUserId].filter((id) => memberIds.includes(id))
+            : memberIds.slice(),
+        };
+      }),
+    );
+  };
+
+  // Validate and compute live exact BigInt allocation preview.
+  let validationError = '';
+  const parsedItems: Array<{
+    name: string;
+    amountCents: number;
+    quantity: number;
+    assignedUserIds: string[];
+  }> = [];
+
+  if (scan) {
+    if (items.length === 0) {
+      validationError = 'Add at least one line item.';
+    }
+    for (const row of items) {
+      if (validationError) {
+        break;
+      }
+      const name = row.name.trim();
+      if (!name) {
+        validationError = 'Every line item needs a name.';
+        break;
+      }
+      const cents = parseDollarsToCents(row.dollars);
+      if (cents === null || cents < 0) {
+        validationError = `Enter a valid non-negative price for "${name}".`;
+        break;
+      }
+      const qtyRaw = row.quantity.trim();
+      if (!/^\d+$/.test(qtyRaw) || Number.parseInt(qtyRaw, 10) < 1) {
+        validationError = `Quantity for "${name}" must be at least 1.`;
+        break;
+      }
+      if (row.assignedUserIds.length === 0) {
+        validationError = `Tap at least one person for "${name}".`;
+        break;
+      }
+      parsedItems.push({
+        name,
+        amountCents: cents,
+        quantity: Number.parseInt(qtyRaw, 10),
+        assignedUserIds: row.assignedUserIds,
+      });
+    }
+  }
+
+  const parsedTaxCents = parseDollarsToCents(taxDollars.trim() || '0');
+  const parsedTipCents = parseDollarsToCents(tipDollars.trim() || '0');
+  if (scan && !validationError && (parsedTaxCents === null || parsedTipCents === null)) {
+    validationError = 'Tax and tip must be valid non-negative dollar amounts.';
+  }
+
+  let allocation = null as ReturnType<typeof computeItemizedAllocationBigInt> | null;
+  if (scan && !validationError && parsedTaxCents !== null && parsedTipCents !== null) {
+    try {
+      allocation = computeItemizedAllocationBigInt(
+        memberIds,
+        parsedItems,
+        parsedTaxCents,
+        parsedTipCents,
+      );
+    } catch (err) {
+      validationError =
+        err instanceof Error ? err.message : 'Invalid itemized allocation.';
+    }
+  }
+
+  if (scan && !validationError && allocation && allocation.grandTotalCents <= 0) {
+    validationError = 'Receipt total must be greater than $0.00.';
+  }
+
+  const printedTotalCents = scan?.total_cents ?? 0;
+  const mismatchDiffCents =
+    allocation && printedTotalCents > 0
+      ? printedTotalCents - allocation.grandTotalCents
+      : 0;
+
+  const extraWarnings = (scan?.warnings ?? []).filter(
+    (w) =>
+      !(
+        scan?.parser_mode === 'mock' &&
+        w.toLowerCase().includes('mock mode')
+      ) && !w.toLowerCase().includes('differ from printed total'),
+  );
+
+  const safePreviewSrc =
+    scan && scan.preview_url.startsWith('/api/attachments/')
+      ? scan.preview_url
+      : receiptPreviewUrl(scan?.receipt_uri);
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!scan || scanningRef.current || savingRef.current) {
+      return;
+    }
+    const desc = merchant.trim();
+    if (!desc) {
+      setSubmitError('Please enter a merchant or description.');
+      merchantInputRef.current?.focus();
+      return;
+    }
+    if (!expenseDate.trim()) {
+      setSubmitError('Please choose a valid receipt date.');
+      return;
+    }
+    if (validationError || !allocation || parsedTaxCents === null || parsedTipCents === null) {
+      setSubmitError(validationError || 'Please fix invalid line items before saving.');
+      return;
+    }
+
+    const tags = tagsText
+      .split(',')
+      .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
+      .filter(Boolean);
+
+    const targetGroupId = group.id;
+    const seq = ++switchSeqRef.current;
+    savingRef.current = true;
+    setSaving(true);
+    setSubmitError('');
+    try {
+      await api.createExpense(targetGroupId, {
+        description: desc,
+        expense_date: expenseDate,
+        icon: icon.trim() || undefined,
+        tags,
+        paid_by_user_id: paidBy,
+        split_mode: 'itemized',
+        amount_cents: allocation.grandTotalCents,
+        tax_cents: parsedTaxCents,
+        tip_cents: parsedTipCents,
+        receipt_uri: scan.receipt_uri,
+        items: parsedItems.map((it) => ({
+          name: it.name,
+          amount_cents: it.amountCents,
+          quantity: it.quantity,
+          assigned_user_ids: it.assignedUserIds,
+        })),
+      });
+      if (
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== seq
+      ) {
+        return;
+      }
+      onDirtyChange(false);
+      onCreated();
+    } catch (err) {
+      if (
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === seq
+      ) {
+        setSubmitError(
+          err instanceof Error ? err.message : 'Failed to save receipt expense.',
+        );
+      }
+    } finally {
+      if (
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === seq
+      ) {
+        savingRef.current = false;
+        setSaving(false);
+      }
+    }
+  };
+
+  if (!scan) {
+    return (
+      <div className="form-stack">
+        {scanError && (
+          <div className="alert alert-danger" role="alert">
+            {scanError}
+          </div>
+        )}
+
+        <div
+          className={`receipt-dropzone${isDragOver ? ' is-dragover' : ''}`}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          <div className="receipt-dropzone-icon" aria-hidden="true">
+            🧾
+          </div>
+          <p className="receipt-dropzone-title">
+            Drop a receipt photo here, or choose a file
+          </p>
+          <p className="hint" style={{ margin: 0 }}>
+            JPEG, PNG, or WebP up to 10 MiB. On mobile, opens your camera directly.
+          </p>
+          <input
+            ref={fileInputRef}
+            id={fileInputId}
+            name="receipt"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            capture="environment"
+            className="sr-only-file-input"
+            disabled={scanning}
+            data-initial-focus="true"
+            onChange={(e) => void handleFileSelected(e.target.files?.[0])}
+          />
+          <label htmlFor={fileInputId} className="btn btn-primary">
+            {scanning ? 'Scanning Receipt…' : 'Choose Receipt Photo'}
+          </label>
+        </div>
+
+        {scanning && (
+          <div className="alert" role="status" aria-live="polite">
+            Uploading image and extracting line items…
+          </div>
+        )}
+
+        <div className="form-actions">
+          <button type="button" className="btn" onClick={onRequestClose}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form className="form-stack" onSubmit={handleSave}>
+      {confirmDiscard && (
+        <div className="alert alert-warn discard-confirm-bar" role="alert">
+          <span id={discardMsgId}>
+            Discard this scanned receipt and your item assignments?
+          </span>
+          <div className="flex-wrap">
+            <button
+              ref={keepEditingBtnRef}
+              type="button"
+              className="btn btn-sm"
+              aria-describedby={discardMsgId}
+              onClick={onKeepEditing}
+            >
+              Keep editing
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              aria-describedby={discardMsgId}
+              onClick={onDiscard}
+            >
+              Discard receipt
+            </button>
+          </div>
+        </div>
+      )}
+
+      {scan.parser_mode === 'mock' && (
+        <div className="alert alert-warn" role="status">
+          <strong>Mock mode:</strong>{' '}
+          {(
+            scan.warnings.find((w) => w.toLowerCase().includes('mock')) ??
+            'GEMINI_API_KEY is not configured — showing sample extracted receipt items. Review and edit before saving.'
+          ).replace(/^mock mode:\s*/i, '')}
+        </div>
+      )}
+
+      {mismatchDiffCents !== 0 && allocation && (
+        <div className="alert alert-warn" role="status">
+          <strong>Total mismatch:</strong> Items + tax + tip (
+          <span className="mono tabular">{formatCents(allocation.grandTotalCents)}</span>) differ
+          from printed total (
+          <span className="mono tabular">{formatCents(printedTotalCents)}</span>) by{' '}
+          <strong className="mono tabular">
+            {formatCents(Math.abs(mismatchDiffCents))}
+          </strong>
+          . Please verify before saving.
+        </div>
+      )}
+
+      {extraWarnings.map((w) => (
+        <div key={w} className="alert alert-warn" role="status">
+          {w}
+        </div>
+      ))}
+
+      {scanError && (
+        <div className="alert alert-danger" role="alert">
+          {scanError}
+        </div>
+      )}
+      {submitError && (
+        <div className="alert alert-danger" role="alert">
+          {submitError}
+        </div>
+      )}
+
+      <div className="receipt-scan-layout">
+        <div className="receipt-preview-panel">
+          <div className="flex-between">
+            <span className="hint" style={{ fontWeight: 700 }}>
+              Receipt Photo
+            </span>
+            <input
+              ref={fileInputRef}
+              id={fileInputId}
+              name="receipt"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              capture="environment"
+              className="sr-only-file-input"
+              disabled={scanning || saving}
+              onChange={(e) => void handleFileSelected(e.target.files?.[0])}
+            />
+            <label htmlFor={fileInputId} className="btn btn-sm">
+              {scanning ? 'Scanning…' : 'Replace'}
+            </label>
+          </div>
+          {previewFailed || !safePreviewSrc ? (
+            <div className="receipt-preview-fallback hint">
+              Preview unavailable — receipt is still attached ({scan.attachment_id}).
+            </div>
+          ) : (
+            <img
+              src={safePreviewSrc}
+              alt={`Uploaded receipt for ${merchant || scan.merchant}`}
+              className="receipt-preview-img"
+              onError={() => setPreviewFailed(true)}
+            />
+          )}
+          {printedTotalCents > 0 && (
+            <div className="receipt-printed-meta tabular">
+              <span>Printed total</span>
+              <strong className="mono">{formatCents(printedTotalCents)}</strong>
+            </div>
+          )}
+          <div className="hint">
+            Parser:{' '}
+            <span className={`badge ${scan.parser_mode === 'mock' ? 'badge-warn' : 'badge-ok'}`}>
+              {scan.parser_mode}
+            </span>
+          </div>
+        </div>
+
+        <div className="form-stack">
+          <div className="form-row-2">
+            <div className="field">
+              <label htmlFor={`${idPrefix}-merchant`}>Merchant / Description</label>
+              <input
+                ref={merchantInputRef}
+                id={`${idPrefix}-merchant`}
+                name="description"
+                type="text"
+                className="input"
+                required
+                data-initial-focus="true"
+                aria-invalid="false"
+                value={merchant}
+                onChange={(e) => setMerchant(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor={`${idPrefix}-date`}>Receipt Date</label>
+              <input
+                id={`${idPrefix}-date`}
+                name="expense_date"
+                type="date"
+                className="input"
+                required
+                aria-invalid="false"
+                value={expenseDate}
+                onChange={(e) => setExpenseDate(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="form-row-2">
+            <div className="field">
+              <label htmlFor={`${idPrefix}-paid-by`}>Paid by</label>
+              <select
+                id={`${idPrefix}-paid-by`}
+                name="paid_by_user_id"
+                className="input"
+                value={paidBy}
+                onChange={(e) => setPaidBy(e.target.value)}
+              >
+                {group.members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                    {m.id === currentUserId ? ' (You)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor={`${idPrefix}-tags`}>Suggested Tags</label>
+              <input
+                id={`${idPrefix}-tags`}
+                name="tags"
+                type="text"
+                className="input"
+                placeholder="groceries, dining"
+                value={tagsText}
+                onChange={(e) => setTagsText(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="receipt-items-header">
+            <h2 className="history-heading" style={{ margin: 0 }}>
+              Extracted Line Items ({items.length})
+            </h2>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={scanning || saving}
+              onClick={() =>
+                setItems((prev) => [
+                  ...prev,
+                  {
+                    key: makeItemKey(),
+                    name: '',
+                    dollars: '',
+                    quantity: '1',
+                    assignedUserIds: memberIds.slice(),
+                  },
+                ])
+              }
+            >
+              + Add Item
+            </button>
+          </div>
+
+          <div className="split-grid">
+            {items.map((row, idx) => {
+              const itemLabel = row.name.trim() || `Item ${idx + 1}`;
+              const allSelected = memberIds.every((id) =>
+                row.assignedUserIds.includes(id),
+              );
+              return (
+                <fieldset key={row.key} className="itemized-row-card fieldset-plain">
+                  <legend className="visually-hidden">
+                    {itemLabel} details and assignees
+                  </legend>
+                  <div className="itemized-row-top">
+                    <input
+                      type="text"
+                      name={`item_name_${idx}`}
+                      className="input input-compact"
+                      placeholder="Item name"
+                      aria-label={`Item ${idx + 1} name`}
+                      value={row.name}
+                      onChange={(e) =>
+                        setItems((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key ? { ...r, name: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    />
+                    <input
+                      type="number"
+                      name={`item_price_${idx}`}
+                      step="0.01"
+                      min="0"
+                      className="input input-compact mono tabular"
+                      placeholder="Price $"
+                      aria-label={`${itemLabel} line total dollars`}
+                      value={row.dollars}
+                      onChange={(e) =>
+                        setItems((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key ? { ...r, dollars: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    />
+                    <input
+                      type="number"
+                      name={`item_qty_${idx}`}
+                      step="1"
+                      min="1"
+                      className="input input-compact mono tabular"
+                      placeholder="Qty"
+                      aria-label={`${itemLabel} quantity`}
+                      value={row.quantity}
+                      onChange={(e) =>
+                        setItems((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key ? { ...r, quantity: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      aria-label={`Remove ${itemLabel}`}
+                      disabled={items.length === 1 || saving || scanning}
+                      onClick={() =>
+                        setItems((prev) => prev.filter((r) => r.key !== row.key))
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <div className="receipt-chip-row" role="group" aria-label={`Assign ${itemLabel}`}>
+                    <span className="hint" aria-hidden="true">
+                      Split:
+                    </span>
+                    {group.members.map((m) => {
+                      const pressed = row.assignedUserIds.includes(m.id);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className="chip"
+                          aria-pressed={pressed}
+                          disabled={saving || scanning}
+                          onClick={() => toggleMember(row.key, m.id)}
+                        >
+                          {m.name}
+                        </button>
+                      );
+                    })}
+                    {group.members.length > 1 && (
+                      <button
+                        type="button"
+                        className="chip"
+                        aria-pressed={allSelected}
+                        disabled={saving || scanning}
+                        onClick={() => toggleSharedAll(row.key)}
+                      >
+                        Shared
+                      </button>
+                    )}
+                  </div>
+                </fieldset>
+              );
+            })}
+          </div>
+
+          <div className="form-row-2">
+            <div className="field">
+              <label htmlFor={`${idPrefix}-tax`}>Tax ($)</label>
+              <input
+                id={`${idPrefix}-tax`}
+                name="tax"
+                type="number"
+                step="0.01"
+                min="0"
+                className="input mono tabular"
+                value={taxDollars}
+                onChange={(e) => setTaxDollars(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor={`${idPrefix}-tip`}>Tip ($)</label>
+              <input
+                id={`${idPrefix}-tip`}
+                name="tip"
+                type="number"
+                step="0.01"
+                min="0"
+                className="input mono tabular"
+                value={tipDollars}
+                onChange={(e) => setTipDollars(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {validationError ? (
+            <div className="alert alert-danger" role="alert">
+              {validationError}
+            </div>
+          ) : allocation ? (
+            <div className="split-summary-box receipt-breakdown-box tabular" aria-live="polite">
+              <div className="flex-between">
+                <strong>Proportional Breakdown</strong>
+                <strong className="mono">
+                  Total: {formatCents(allocation.grandTotalCents)}
+                </strong>
+              </div>
+              <div className="receipt-breakdown-grid">
+                {group.members.map((m) => {
+                  const share = allocation.byUser[m.id] ?? {
+                    subtotalCents: 0,
+                    taxCents: 0,
+                    tipCents: 0,
+                    totalCents: 0,
+                  };
+                  return (
+                    <div key={m.id} className="receipt-breakdown-row">
+                      <span>
+                        <strong>{m.name}</strong>{' '}
+                        <span className="hint">
+                          ({formatCents(share.subtotalCents)}
+                          {share.taxCents > 0 ? ` + ${formatCents(share.taxCents)} tax` : ''}
+                          {share.tipCents > 0 ? ` + ${formatCents(share.tipCents)} tip` : ''})
+                        </span>
+                      </span>
+                      <strong className="mono">{formatCents(share.totalCents)}</strong>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="form-actions">
+        <button type="button" className="btn" disabled={saving} onClick={onRequestClose}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={saving || scanning}
+        >
+          {saving
+            ? 'Saving…'
+            : allocation
+              ? `Save Expense (${formatCents(allocation.grandTotalCents)})`
+              : 'Save Expense'}
+        </button>
+      </div>
+    </form>
+  );
+}

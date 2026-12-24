@@ -42,6 +42,16 @@ type Adjustment struct {
 	UpdatedAt            string         `json:"updated_at"`
 }
 
+type Attachment struct {
+	ID          string `json:"id"`
+	GroupID     string `json:"group_id"`
+	Uri         string `json:"uri"`
+	ContentType string `json:"content_type"`
+	SizeBytes   int64  `json:"size_bytes"`
+	UploadedBy  string `json:"uploaded_by"`
+	CreatedAt   string `json:"created_at"`
+}
+
 type Expense struct {
 	ID                string         `json:"id"`
 	GroupID           string         `json:"group_id"`

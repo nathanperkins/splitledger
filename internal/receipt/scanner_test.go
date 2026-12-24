@@ -1,0 +1,259 @@
+package receipt
+
+import (
+	"context"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+func TestScannerDefaultModelAndMode(t *testing.T) {
+	mock := NewScanner("", "")
+	if mock.Model() != "gemini-flash-latest" {
+		t.Fatalf("default model = %q, want gemini-flash-latest", mock.Model())
+	}
+	if mock.Mode() != ModeMock {
+		t.Fatalf("empty key mode = %q, want %q", mock.Mode(), ModeMock)
+	}
+
+	live := NewScanner("test-key", "  ")
+	if live.Model() != "gemini-flash-latest" {
+		t.Fatalf("blank model = %q, want gemini-flash-latest", live.Model())
+	}
+	if live.Mode() != ModeGemini {
+		t.Fatalf("configured key mode = %q, want %q", live.Mode(), ModeGemini)
+	}
+
+	custom := NewScanner("test-key", "gemini-2.5-pro")
+	if custom.Model() != "gemini-2.5-pro" {
+		t.Fatalf("custom model = %q, want gemini-2.5-pro", custom.Model())
+	}
+}
+
+func TestScannerMockExtractionDinnerRamenAndMismatchHint(t *testing.T) {
+	s := NewScanner("", "")
+	s.nowFn = func() time.Time { return time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC) }
+
+	res, err := s.Extract(context.Background(), ExtractRequest{
+		Data:            []byte{0xff, 0xd8, 0xff},
+		ContentType:     "image/jpeg",
+		Filename:        "target-receipt.jpg",
+		MerchantHistory: map[string][]string{"target": {"household", "essentials"}},
+	})
+	if err != nil {
+		t.Fatalf("mock Extract failed: %v", err)
+	}
+	if res.ParserMode != ModeMock {
+		t.Fatalf("parser_mode = %q, want mock", res.ParserMode)
+	}
+	if res.Merchant != "Target" || res.Date != "2026-12-24" {
+		t.Fatalf("unexpected merchant/date: %q %q", res.Merchant, res.Date)
+	}
+	if len(res.Items) != 2 || res.TaxCents != 400 || res.TipCents != 0 || res.TotalCents != 4400 {
+		t.Fatalf("unexpected mock items/totals: %+v", res)
+	}
+	if !slices.Contains(res.SuggestedTags, "essentials") || !slices.Contains(res.SuggestedTags, "groceries") {
+		t.Fatalf("expected merged tags, got %v", res.SuggestedTags)
+	}
+	if !hasWarningSubstring(res.Warnings, "mock") {
+		t.Fatalf("expected mock warning, got %v", res.Warnings)
+	}
+	if hasWarningSubstring(res.Warnings, "differ from printed total") {
+		t.Fatalf("did not expect mismatch warning for target-receipt.jpg, got %v", res.Warnings)
+	}
+
+	mismatch, err := s.Extract(context.Background(), ExtractRequest{
+		Data:        []byte{0xff, 0xd8, 0xff},
+		ContentType: "image/jpeg",
+		Filename:    "target-mismatch.jpg",
+	})
+	if err != nil {
+		t.Fatalf("mock mismatch Extract failed: %v", err)
+	}
+	if !hasWarningSubstring(mismatch.Warnings, "$2.00") || !hasWarningSubstring(mismatch.Warnings, "differ from printed total") {
+		t.Fatalf("expected $2.00 mismatch warning, got %v", mismatch.Warnings)
+	}
+
+	dinner, err := s.Extract(context.Background(), ExtractRequest{
+		Data:        []byte{0xff, 0xd8, 0xff},
+		ContentType: "image/jpeg",
+		Filename:    "dinner-ramen.jpg",
+	})
+	if err != nil {
+		t.Fatalf("mock dinner Extract failed: %v", err)
+	}
+	if dinner.Merchant != "Ramen House" || dinner.TotalCents != 7500 || dinner.TaxCents != 500 || dinner.TipCents != 1000 {
+		t.Fatalf("unexpected dinner mock result: %+v", dinner)
+	}
+
+	dinnerMismatch, err := s.Extract(context.Background(), ExtractRequest{
+		Data:        []byte{0xff, 0xd8, 0xff},
+		ContentType: "image/jpeg",
+		Filename:    "ramen-mismatch.jpg",
+	})
+	if err != nil {
+		t.Fatalf("mock ramen mismatch Extract failed: %v", err)
+	}
+	if dinnerMismatch.TotalCents != 7700 || !hasWarningSubstring(dinnerMismatch.Warnings, "$2.00") {
+		t.Fatalf("expected ramen mismatch $77.00 / $2.00 warning, got %+v", dinnerMismatch)
+	}
+}
+
+func TestScannerLiveGeminiSanitizationTagMergeAndMismatch(t *testing.T) {
+	s := NewScanner("fake-api-key", "")
+	var gotModel string
+	s.generateFn = func(_ context.Context, model string, _ ExtractRequest) ([]byte, error) {
+		gotModel = model
+		return []byte(`{
+			"merchant": "  Mensho Tokyo  ",
+			"date": "2026-02-30",
+			"icon": "",
+			"suggested_tags": ["#Dining", "Ramen"],
+			"items": [
+				{"name": "Tori Paitan", "amount_cents": 4000, "quantity": 0},
+				{"name": "Coupon", "amount_cents": -500, "quantity": 1},
+				{"name": "", "amount_cents": 2000, "quantity": 2},
+				{"name": "", "amount_cents": 0, "quantity": 1}
+			],
+			"tax_cents": 500,
+			"tip_cents": 1000,
+			"total_cents": 7700
+		}`), nil
+	}
+
+	res, err := s.Extract(context.Background(), ExtractRequest{
+		Data:            []byte("img"),
+		ContentType:     "image/jpeg",
+		MerchantHistory: map[string][]string{"mensho tokyo": {"sf", "ramen"}},
+	})
+	if err != nil {
+		t.Fatalf("live Extract failed: %v", err)
+	}
+	if gotModel != "gemini-flash-latest" {
+		t.Fatalf("model passed to Gemini = %q, want gemini-flash-latest", gotModel)
+	}
+	if res.ParserMode != ModeGemini {
+		t.Fatalf("parser_mode = %q, want gemini", res.ParserMode)
+	}
+	if res.Merchant != "Mensho Tokyo" {
+		t.Fatalf("merchant = %q, want Mensho Tokyo", res.Merchant)
+	}
+	if res.Date != "" {
+		t.Fatalf("invalid date 2026-02-30 should be cleared, got %q", res.Date)
+	}
+	if res.Icon != "🍽️" {
+		t.Fatalf("icon = %q, want 🍽️ from ledger.SuggestTags", res.Icon)
+	}
+	// History tags ("sf", "ramen") preserved ahead of Gemini tags ("dining").
+	wantTags := []string{"sf", "ramen", "dining"}
+	if !slices.Equal(res.SuggestedTags, wantTags) {
+		t.Fatalf("suggested_tags = %v, want %v", res.SuggestedTags, wantTags)
+	}
+	if len(res.Items) != 2 {
+		t.Fatalf("items len = %d, want 2 (got %+v)", len(res.Items), res.Items)
+	}
+	if res.Items[0].Quantity != 1 || res.Items[1].Name != "Item" || res.Items[1].Quantity != 2 {
+		t.Fatalf("unexpected sanitized items: %+v", res.Items)
+	}
+	if !hasWarningSubstring(res.Warnings, "negative line item") {
+		t.Fatalf("expected negative item warning, got %v", res.Warnings)
+	}
+	if !hasWarningSubstring(res.Warnings, "$2.00") || !hasWarningSubstring(res.Warnings, "$75.00") || !hasWarningSubstring(res.Warnings, "$77.00") {
+		t.Fatalf("expected $2.00 mismatch warning, got %v", res.Warnings)
+	}
+
+	// Ensure NormalizeAndCheck is idempotent.
+	again := NormalizeAndCheck(res, map[string][]string{"mensho tokyo": {"sf", "ramen"}})
+	if len(again.Warnings) != len(res.Warnings) {
+		t.Fatalf("NormalizeAndCheck duplicated warnings: before=%v after=%v", res.Warnings, again.Warnings)
+	}
+}
+
+func TestScannerOverflowBoundsStringCapsAndHistoryTagPriority(t *testing.T) {
+	longMerchant := strings.Repeat("é", 150) // 300 UTF-8 bytes
+	longItem := strings.Repeat("🍜", 80)      // 320 UTF-8 bytes
+	longIcon := strings.Repeat("🧾", 15)      // 60 UTF-8 bytes
+	longTag := strings.Repeat("t", 100)
+
+	res := NormalizeAndCheck(ExtractionResult{
+		Merchant:      longMerchant,
+		Date:          "2026-12-20",
+		Icon:          longIcon,
+		SuggestedTags: []string{"llm1", "llm2", "llm3", longTag},
+		Items: []LineItem{
+			{Name: longItem, AmountCents: math.MaxInt64, Quantity: 50000},
+			{Name: "Second", AmountCents: ledger.MaxLedgerAmountCents, Quantity: 2},
+		},
+		TaxCents:   ledger.MaxLedgerAmountCents + 10,
+		TipCents:   ledger.MaxLedgerAmountCents + 20,
+		TotalCents: 0,
+		ParserMode: ModeGemini,
+	}, map[string][]string{
+		strings.ToLower(truncateUTF8Bytes(longMerchant, maxMerchantLen)): {"hist1", "hist2", "hist3"},
+	})
+
+	if len(res.Merchant) > maxMerchantLen || !utf8.ValidString(res.Merchant) {
+		t.Fatalf("merchant not safely truncated: len=%d valid=%t", len(res.Merchant), utf8.ValidString(res.Merchant))
+	}
+	if len(res.Items[0].Name) > maxItemNameLen || !utf8.ValidString(res.Items[0].Name) {
+		t.Fatalf("item name not safely truncated: len=%d valid=%t", len(res.Items[0].Name), utf8.ValidString(res.Items[0].Name))
+	}
+	if len(res.Icon) > maxIconBytes || !utf8.ValidString(res.Icon) {
+		t.Fatalf("icon not safely truncated: len=%d valid=%t", len(res.Icon), utf8.ValidString(res.Icon))
+	}
+	if res.Items[0].AmountCents != ledger.MaxLedgerAmountCents || res.Items[0].Quantity != maxItemQuantity {
+		t.Fatalf("item 0 not capped: %+v", res.Items[0])
+	}
+	if res.TaxCents != ledger.MaxLedgerAmountCents || res.TipCents != ledger.MaxLedgerAmountCents || res.TotalCents != ledger.MaxLedgerAmountCents {
+		t.Fatalf("totals not capped safely: tax=%d tip=%d total=%d", res.TaxCents, res.TipCents, res.TotalCents)
+	}
+	if !hasWarningSubstring(res.Warnings, "exceeds maximum ledger limit") {
+		t.Fatalf("expected overflow warning, got %v", res.Warnings)
+	}
+	if !hasWarningSubstring(res.Warnings, "quantity exceeded") {
+		t.Fatalf("expected quantity cap warning, got %v", res.Warnings)
+	}
+	wantTags := []string{"hist1", "hist2", "hist3", "llm1", "llm2"}
+	if !slices.Equal(res.SuggestedTags, wantTags) {
+		t.Fatalf("history tags should take priority up to 5: got %v want %v", res.SuggestedTags, wantTags)
+	}
+}
+
+func TestScannerBadJSONAndNegativeTotals(t *testing.T) {
+	s := NewScanner("fake-api-key", "")
+	s.generateFn = func(_ context.Context, _ string, _ ExtractRequest) ([]byte, error) {
+		return []byte(`{not json`), nil
+	}
+	if _, err := s.Extract(context.Background(), ExtractRequest{Data: []byte("img"), ContentType: "image/jpeg"}); err == nil {
+		t.Fatal("expected error for malformed Gemini JSON")
+	}
+
+	s.generateFn = func(_ context.Context, _ string, _ ExtractRequest) ([]byte, error) {
+		return nil, errors.New("upstream unavailable")
+	}
+	if _, err := s.Extract(context.Background(), ExtractRequest{Data: []byte("img"), ContentType: "image/jpeg"}); err == nil || !strings.Contains(err.Error(), "upstream unavailable") {
+		t.Fatalf("expected upstream error, got %v", err)
+	}
+
+	clamped := NormalizeAndCheck(ExtractionResult{
+		Merchant:   "Corner Store",
+		Date:       "2026-12-20",
+		Items:      []LineItem{{Name: "Milk", AmountCents: 500, Quantity: 1}},
+		TaxCents:   -10,
+		TipCents:   -20,
+		TotalCents: -100,
+		ParserMode: ModeGemini,
+	}, nil)
+	if clamped.TaxCents != 0 || clamped.TipCents != 0 || clamped.TotalCents != 500 {
+		t.Fatalf("expected clamped totals (0,0,500), got %+v", clamped)
+	}
+	if len(clamped.Warnings) < 3 {
+		t.Fatalf("expected warnings for clamped negative totals, got %v", clamped.Warnings)
+	}
+}

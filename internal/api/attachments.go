@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"io"
@@ -20,6 +21,10 @@ func (s *server) registerAttachmentRoutes(r *chi.Mux) {
 }
 
 func (s *server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
+	// Set private cache headers upfront so 401/403/404 responses are never cached by intermediaries.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Cookie")
+
 	// Reject encoded/raw traversal attempts before any lookup or auth leak.
 	escaped := strings.ToLower(r.URL.EscapedPath())
 	if strings.Contains(escaped, "%2f") ||
@@ -52,28 +57,61 @@ func (s *server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	groupID, err := s.deps.Queries.GetExpenseGroupByReceiptURI(r.Context(), sql.NullString{String: uri, Valid: true})
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			http.Error(w, "attachment not found", http.StatusNotFound)
-			return
+	var (
+		authStatus = http.StatusOK
+		authMsg    string
+	)
+	err = s.runReadTx(r.Context(), func(ctx context.Context, q *sqlc.Queries) error {
+		var (
+			groupID   string
+			isDeleted bool
+		)
+		expRow, expErr := q.GetExpenseByReceiptURI(ctx, sql.NullString{String: uri, Valid: true})
+		if expErr == nil {
+			groupID = expRow.GroupID
+			isDeleted = expRow.DeletedAt.Valid
+		} else if errors.Is(expErr, sql.ErrNoRows) {
+			att, attErr := q.GetAttachmentByURI(ctx, uri)
+			if attErr != nil {
+				if errors.Is(attErr, sql.ErrNoRows) {
+					authStatus = http.StatusNotFound
+					authMsg = "attachment not found"
+					return nil
+				}
+				return attErr
+			}
+			groupID = att.GroupID
+		} else {
+			return expErr
 		}
-		log.Printf("lookup attachment group failed: %v", err)
-		http.Error(w, "failed to load attachment", http.StatusInternalServerError)
-		return
-	}
 
-	isMember, err := s.deps.Queries.IsGroupMember(r.Context(), sqlc.IsGroupMemberParams{
-		GroupID: groupID,
-		UserID:  user.ID,
+		// Always check membership before revealing whether a referenced expense is soft-deleted.
+		isMember, memErr := q.IsGroupMember(ctx, sqlc.IsGroupMemberParams{
+			GroupID: groupID,
+			UserID:  user.ID,
+		})
+		if memErr != nil {
+			return memErr
+		}
+		if !isMember {
+			authStatus = http.StatusForbidden
+			authMsg = "forbidden"
+			return nil
+		}
+		if isDeleted {
+			authStatus = http.StatusNotFound
+			authMsg = "attachment not found"
+			return nil
+		}
+		return nil
 	})
 	if err != nil {
-		log.Printf("check attachment membership failed: %v", err)
+		log.Printf("authorize attachment failed: %v", err)
 		http.Error(w, "failed to authorize attachment", http.StatusInternalServerError)
 		return
 	}
-	if !isMember {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if authStatus != http.StatusOK {
+		http.Error(w, authMsg, authStatus)
 		return
 	}
 
@@ -97,9 +135,10 @@ func (s *server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=300")
 	if contentType == "application/octet-stream" || contentType == "application/pdf" {
 		w.Header().Set("Content-Disposition", `attachment; filename="`+id+`"`)
+	} else {
+		w.Header().Set("Content-Disposition", `inline; filename="`+id+`"`)
 	}
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.Copy(w, rc); err != nil {

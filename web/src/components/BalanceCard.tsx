@@ -7,6 +7,7 @@ interface BalanceCardProps {
   ledger: LedgerResponse;
   currentUserId: string;
   onAddExpense: () => void;
+  onScanReceipt: () => void;
   onSettleUp: () => void;
   onOpenDefaultSplit: () => void;
   onOpenActivity: () => void;
@@ -43,6 +44,7 @@ export function BalanceCard({
   ledger,
   currentUserId,
   onAddExpense,
+  onScanReceipt,
   onSettleUp,
   onOpenDefaultSplit,
   onOpenActivity,
@@ -150,6 +152,9 @@ export function BalanceCard({
       <div className="quick-actions">
         <button type="button" className="btn btn-primary btn-sm" onClick={onAddExpense}>
           + Add Expense
+        </button>
+        <button type="button" className="btn btn-sm" onClick={onScanReceipt}>
+          Scan Receipt
         </button>
         <button type="button" className="btn btn-sm" onClick={onOpenDefaultSplit}>
           Default Split

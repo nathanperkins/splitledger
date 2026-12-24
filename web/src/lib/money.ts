@@ -104,3 +104,175 @@ export function allocateByWeights(totalCents: number, weights: Record<string, nu
 export function formatNum(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
 }
+
+/**
+ * Exact BigInt proportional allocation matching Go's ledger.AllocateExactWeights:
+ * leftover cents go to the largest exact remainders, tie-breaking by userID ascending.
+ */
+export function allocateExactBigInt(
+  totalCents: bigint,
+  weights: Record<string, bigint>,
+): Record<string, bigint> {
+  const keys = Object.keys(weights).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const out: Record<string, bigint> = {};
+  if (keys.length === 0 || totalCents <= 0n) {
+    for (const k of keys) {
+      out[k] = 0n;
+    }
+    return out;
+  }
+
+  let sumW = 0n;
+  for (const k of keys) {
+    const w = weights[k] ?? 0n;
+    if (w > 0n) {
+      sumW += w;
+    }
+  }
+  if (sumW <= 0n) {
+    for (const k of keys) {
+      out[k] = 0n;
+    }
+    return out;
+  }
+
+  let assigned = 0n;
+  const remainders: Array<{ id: string; rem: bigint }> = [];
+  for (const k of keys) {
+    const w = weights[k] ?? 0n;
+    const safeW = w > 0n ? w : 0n;
+    const num = totalCents * safeW;
+    const floor = num / sumW;
+    const rem = num % sumW;
+    out[k] = floor;
+    assigned += floor;
+    remainders.push({ id: k, rem });
+  }
+
+  remainders.sort((a, b) => {
+    if (b.rem !== a.rem) {
+      return b.rem > a.rem ? 1 : -1;
+    }
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+
+  const leftover = totalCents - assigned;
+  for (let i = 0n; i < leftover; i += 1n) {
+    const entry = remainders[Number(i)];
+    if (entry) {
+      out[entry.id] = (out[entry.id] ?? 0n) + 1n;
+    }
+  }
+  return out;
+}
+
+export interface ItemizedAllocationMember {
+  subtotalCents: number;
+  taxCents: number;
+  tipCents: number;
+  totalCents: number;
+}
+
+export interface ItemizedAllocationResult {
+  subtotalSumCents: number;
+  grandTotalCents: number;
+  byUser: Record<string, ItemizedAllocationMember>;
+}
+
+/**
+ * Computes itemized line-item splits plus proportional tax & tip allocation
+ * strictly in BigInt integer cents so previews match the Go backend to the penny.
+ * Throws if any amount is non-finite/negative, an item is unassigned, or an assignee
+ * is not in memberIds.
+ */
+export function computeItemizedAllocationBigInt(
+  memberIds: string[],
+  items: Array<{ amountCents: number; assignedUserIds: string[] }>,
+  taxCents: number,
+  tipCents: number,
+): ItemizedAllocationResult {
+  const memberSet = new Set(memberIds);
+  if (!Number.isSafeInteger(taxCents) || taxCents < 0) {
+    throw new Error('Tax cents must be a non-negative safe integer.');
+  }
+  if (!Number.isSafeInteger(tipCents) || tipCents < 0) {
+    throw new Error('Tip cents must be a non-negative safe integer.');
+  }
+
+  const subtotals: Record<string, bigint> = {};
+  for (const id of memberIds) {
+    subtotals[id] = 0n;
+  }
+  const allAssigned = new Set<string>();
+  let subtotalSum = 0n;
+
+  for (const item of items) {
+    if (!Number.isSafeInteger(item.amountCents) || item.amountCents < 0) {
+      throw new Error('Item amount cents must be a non-negative safe integer.');
+    }
+    const uniqueAssignees = Array.from(new Set(item.assignedUserIds));
+    if (uniqueAssignees.length === 0) {
+      throw new Error('Every line item must be assigned to at least one member.');
+    }
+    const lineBig = BigInt(item.amountCents);
+    const itemWeights: Record<string, bigint> = {};
+    for (const uid of uniqueAssignees) {
+      if (!memberSet.has(uid)) {
+        throw new Error(`Unknown group member "${uid}" in item assignment.`);
+      }
+      itemWeights[uid] = 1n;
+      allAssigned.add(uid);
+    }
+    const itemAlloc = allocateExactBigInt(lineBig, itemWeights);
+    for (const uid of uniqueAssignees) {
+      subtotals[uid] = (subtotals[uid] ?? 0n) + (itemAlloc[uid] ?? 0n);
+    }
+    subtotalSum += lineBig;
+  }
+
+  const taxBig = BigInt(taxCents);
+  const tipBig = BigInt(tipCents);
+  const propWeights: Record<string, bigint> =
+    subtotalSum === 0n
+      ? Object.fromEntries(Array.from(allAssigned).map((uid) => [uid, 1n]))
+      : subtotals;
+
+  const taxAlloc = allocateExactBigInt(taxBig, propWeights);
+  const tipAlloc = allocateExactBigInt(tipBig, propWeights);
+
+  const byUser: Record<string, ItemizedAllocationMember> = {};
+  for (const id of memberIds) {
+    const sub = subtotals[id] ?? 0n;
+    const tax = taxAlloc[id] ?? 0n;
+    const tip = tipAlloc[id] ?? 0n;
+    byUser[id] = {
+      subtotalCents: Number(sub),
+      taxCents: Number(tax),
+      tipCents: Number(tip),
+      totalCents: Number(sub + tax + tip),
+    };
+  }
+
+  return {
+    subtotalSumCents: Number(subtotalSum),
+    grandTotalCents: Number(subtotalSum + taxBig + tipBig),
+    byUser,
+  };
+}
+
+const VALID_ATTACHMENT_ID_RE = /^[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9]{1,8}$/;
+
+/**
+ * Validates a local://<id> receipt URI and returns its authenticated attachment URL,
+ * or null if missing or malformed.
+ */
+export function receiptPreviewUrl(uri: string | null | undefined): string | null {
+  if (typeof uri !== 'string' || !uri.startsWith('local://')) {
+    return null;
+  }
+  const id = uri.slice('local://'.length);
+  if (!VALID_ATTACHMENT_ID_RE.test(id)) {
+    return null;
+  }
+  return `/api/attachments/${encodeURIComponent(id)}`;
+}

@@ -53,8 +53,8 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 3 {
-		t.Fatalf("schema_migrations count = %d, want 3", count)
+	if count != 4 {
+		t.Fatalf("schema_migrations count = %d, want 4", count)
 	}
 }
 
@@ -510,6 +510,98 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, alex.ID); err == nil {
 		t.Fatal("expected ON DELETE RESTRICT error deleting user referenced by recurring_rules")
+	}
+
+	// attachments table CHECK, UNIQUE, and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO attachments (id, group_id, uri, content_type, size_bytes, uploaded_by, created_at)
+		VALUES ('att_zero.jpg', ?, 'local://att_zero.jpg', 'image/jpeg', 0, ?, ?)
+	`, group.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for attachments.size_bytes = 0")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO attachments (id, group_id, uri, content_type, size_bytes, uploaded_by, created_at)
+		VALUES ('att_neg.jpg', ?, 'local://att_neg.jpg', 'image/jpeg', -5, ?, ?)
+	`, group.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for negative attachments.size_bytes")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO attachments (id, group_id, uri, content_type, size_bytes, uploaded_by, created_at)
+		VALUES ('att_bad_group.jpg', 'g_missing', 'local://att_bad_group.jpg', 'image/jpeg', 12, ?, ?)
+	`, alex.ID, now); err == nil {
+		t.Fatal("expected FK constraint error for missing group_id on attachments")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO attachments (id, group_id, uri, content_type, size_bytes, uploaded_by, created_at)
+		VALUES ('att_bad_user.jpg', ?, 'local://att_bad_user.jpg', 'image/jpeg', 12, 'u_missing', ?)
+	`, group.ID, now); err == nil {
+		t.Fatal("expected FK constraint error for missing uploaded_by on attachments")
+	}
+	if _, err := q.CreateAttachment(ctx, sqlc.CreateAttachmentParams{
+		ID:          "att_ok.jpg",
+		GroupID:     group.ID,
+		Uri:         "local://att_ok.jpg",
+		ContentType: "image/jpeg",
+		SizeBytes:   256,
+		UploadedBy:  alex.ID,
+		CreatedAt:   now,
+	}); err != nil {
+		t.Fatalf("insert valid attachment: %v", err)
+	}
+	if _, err := q.CreateAttachment(ctx, sqlc.CreateAttachmentParams{
+		ID:          "att_dup_uri.jpg",
+		GroupID:     group.ID,
+		Uri:         "local://att_ok.jpg",
+		ContentType: "image/jpeg",
+		SizeBytes:   256,
+		UploadedBy:  alex.ID,
+		CreatedAt:   now,
+	}); err == nil {
+		t.Fatal("expected UNIQUE constraint error for duplicate attachments.uri")
+	}
+	// Clean delete helper works; verify group/user delete restriction via a second group/user.
+	if err := q.DeleteAttachmentByURI(ctx, "local://att_ok.jpg"); err != nil {
+		t.Fatalf("delete attachment by uri: %v", err)
+	}
+	if _, err := q.GetAttachmentByURI(ctx, "local://att_ok.jpg"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows after DeleteAttachmentByURI, got %v", err)
+	}
+	gOnlyAtt, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_only_att",
+		Name:                   "Attachment Group",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create g_only_att: %v", err)
+	}
+	uOnlyAtt, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_only_att",
+		Email:     "onlyatt@example.com",
+		Name:      "OnlyAtt",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create u_only_att: %v", err)
+	}
+	if _, err := q.CreateAttachment(ctx, sqlc.CreateAttachmentParams{
+		ID:          "att_restrict.jpg",
+		GroupID:     gOnlyAtt.ID,
+		Uri:         "local://att_restrict.jpg",
+		ContentType: "image/jpeg",
+		SizeBytes:   128,
+		UploadedBy:  uOnlyAtt.ID,
+		CreatedAt:   now,
+	}); err != nil {
+		t.Fatalf("insert att_restrict: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, gOnlyAtt.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting group referenced by attachments")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, uOnlyAtt.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting user referenced by attachments")
 	}
 }
 

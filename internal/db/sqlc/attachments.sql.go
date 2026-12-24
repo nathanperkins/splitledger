@@ -10,16 +10,95 @@ import (
 	"database/sql"
 )
 
-const getExpenseGroupByReceiptURI = `-- name: GetExpenseGroupByReceiptURI :one
-SELECT group_id
+const createAttachment = `-- name: CreateAttachment :one
+INSERT INTO attachments (
+    id, group_id, uri, content_type, size_bytes, uploaded_by, created_at
+) VALUES (
+    ?, ?, ?, ?, ?, ?, ?
+)
+RETURNING id, group_id, uri, content_type, size_bytes, uploaded_by, created_at
+`
+
+type CreateAttachmentParams struct {
+	ID          string `json:"id"`
+	GroupID     string `json:"group_id"`
+	Uri         string `json:"uri"`
+	ContentType string `json:"content_type"`
+	SizeBytes   int64  `json:"size_bytes"`
+	UploadedBy  string `json:"uploaded_by"`
+	CreatedAt   string `json:"created_at"`
+}
+
+func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (Attachment, error) {
+	row := q.db.QueryRowContext(ctx, createAttachment,
+		arg.ID,
+		arg.GroupID,
+		arg.Uri,
+		arg.ContentType,
+		arg.SizeBytes,
+		arg.UploadedBy,
+		arg.CreatedAt,
+	)
+	var i Attachment
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Uri,
+		&i.ContentType,
+		&i.SizeBytes,
+		&i.UploadedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const deleteAttachmentByURI = `-- name: DeleteAttachmentByURI :exec
+DELETE FROM attachments
+WHERE uri = ?
+`
+
+func (q *Queries) DeleteAttachmentByURI(ctx context.Context, uri string) error {
+	_, err := q.db.ExecContext(ctx, deleteAttachmentByURI, uri)
+	return err
+}
+
+const getAttachmentByURI = `-- name: GetAttachmentByURI :one
+SELECT id, group_id, uri, content_type, size_bytes, uploaded_by, created_at
+FROM attachments
+WHERE uri = ?
+`
+
+func (q *Queries) GetAttachmentByURI(ctx context.Context, uri string) (Attachment, error) {
+	row := q.db.QueryRowContext(ctx, getAttachmentByURI, uri)
+	var i Attachment
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Uri,
+		&i.ContentType,
+		&i.SizeBytes,
+		&i.UploadedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getExpenseByReceiptURI = `-- name: GetExpenseByReceiptURI :one
+SELECT id, group_id, deleted_at
 FROM expenses
-WHERE receipt_uri = ? AND deleted_at IS NULL
+WHERE receipt_uri = ?
 LIMIT 1
 `
 
-func (q *Queries) GetExpenseGroupByReceiptURI(ctx context.Context, receiptUri sql.NullString) (string, error) {
-	row := q.db.QueryRowContext(ctx, getExpenseGroupByReceiptURI, receiptUri)
-	var group_id string
-	err := row.Scan(&group_id)
-	return group_id, err
+type GetExpenseByReceiptURIRow struct {
+	ID        string         `json:"id"`
+	GroupID   string         `json:"group_id"`
+	DeletedAt sql.NullString `json:"deleted_at"`
+}
+
+func (q *Queries) GetExpenseByReceiptURI(ctx context.Context, receiptUri sql.NullString) (GetExpenseByReceiptURIRow, error) {
+	row := q.db.QueryRowContext(ctx, getExpenseByReceiptURI, receiptUri)
+	var i GetExpenseByReceiptURIRow
+	err := row.Scan(&i.ID, &i.GroupID, &i.DeletedAt)
+	return i, err
 }

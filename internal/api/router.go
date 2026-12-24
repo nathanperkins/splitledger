@@ -17,6 +17,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
@@ -28,6 +29,7 @@ type Deps struct {
 	Sessions *auth.SessionManager
 	OAuth    auth.OAuthConfig
 	Storage  storage.Adapter
+	Receipts receipt.Extractor
 	Env      string
 	DevAuth  bool
 }
@@ -36,6 +38,8 @@ type server struct {
 	deps           Deps
 	devAuthEnabled bool
 	isProd         bool
+	receiptSem     chan struct{}
+	receiptLimiter *receiptRateLimiter
 }
 
 // HealthResponse describes the JSON payload returned by GET /api/health.
@@ -68,6 +72,8 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		deps:           deps,
 		devAuthEnabled: deps.DevAuth && IsDevEnv(normEnv),
 		isProd:         isProd,
+		receiptSem:     make(chan struct{}, maxConcurrentReceiptScans),
+		receiptLimiter: newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
 	}
 
 	r := chi.NewRouter()
@@ -89,6 +95,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerRefundRoutes(humaAPI)
 	s.registerSettlementRoutes(humaAPI)
 	s.registerRecurringAndExportRoutes(humaAPI, r)
+	s.registerReceiptRoutes(r)
 	s.registerAttachmentRoutes(r)
 
 	return r, humaAPI
