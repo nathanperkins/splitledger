@@ -106,6 +106,41 @@ export function formatNum(n: number): string {
 }
 
 /**
+ * Parses a non-negative decimal string strictly into a scaled BigInt
+ * (e.g., "19.95" with scaleDecimals=6 -> 19950000n) without IEEE-754 float drift.
+ * Returns null if empty, negative, malformed, or has more than scaleDecimals fractional digits.
+ */
+export function parseScaledDecimalBigInt(raw: string, scaleDecimals = 6): bigint | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const match = /^(?:(\d+)(?:\.(\d*))?|\.(\d+))$/.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const intPart = match[1] ?? '0';
+  const fracPart = match[2] ?? match[3] ?? '';
+  if (fracPart.length > scaleDecimals) {
+    return null;
+  }
+  const paddedFrac = fracPart.padEnd(scaleDecimals, '0');
+  return BigInt(intPart) * 10n ** BigInt(scaleDecimals) + BigInt(paddedFrac || '0');
+}
+
+/**
+ * Formats a non-negative scaled BigInt back to a trimmed decimal string
+ * (e.g., 80050000n with scaleDecimals=6 -> "80.05").
+ */
+export function formatScaledDecimalBigInt(value: bigint, scaleDecimals = 6): string {
+  const safe = value < 0n ? 0n : value;
+  const scale = 10n ** BigInt(scaleDecimals);
+  const intPart = safe / scale;
+  const fracPart = (safe % scale).toString().padStart(scaleDecimals, '0').replace(/0+$/, '');
+  return fracPart ? `${intPart.toString()}.${fracPart}` : intPart.toString();
+}
+
+/**
  * Exact BigInt proportional allocation matching Go's ledger.AllocateExactWeights:
  * leftover cents go to the largest exact remainders, tie-breaking by userID ascending.
  */
