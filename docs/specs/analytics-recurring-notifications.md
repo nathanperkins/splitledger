@@ -16,8 +16,13 @@ Each group provides a monthly summary view showing:
 
 ## 2. Recurring Monthly Bills
 
-- Templates define: `description`, `icon`, `tags[]`, `amount_cents`, `paid_by_user_id`, optional split override (defaults to the group's **default split**), `day_of_month` (`1–28`), and `next_run_date` (`YYYY-MM-DD`).
-- Materializing due rules (`next_run_date <= today`) creates the expense above the settlement line and advances `next_run_date` by one calendar month atomically in a single transaction so running twice never produces duplicates.
+- When adding a normal (non-itemized) expense, a member can toggle **"Repeat monthly"** to save a recurring rule inheriting that transaction's `description`, `icon`, `tags[]`, `amount_cents`, `paid_by_user_id`, and split configuration (`split_mode = "default"` when using the group's default split, or storing the explicit `equal` / `exact` / `percent` / `shares` override), scheduled for the next calendar month. Standalone recurring rules can also be created directly.
+- **Month-end clamping (`1–31`):** Rules store the original `day_of_month` (`1–31`) and `next_run_date` (`YYYY-MM-DD`). Advancing to the next calendar month clamps `day_of_month` to the last day of that target month (e.g., Jan 31 → Feb 28/29 → Mar 31).
+- **Suggested-then-confirmed flow:** When a rule's due date arrives (`next_run_date <= today`), SplitLedger does **not** silently auto-post the expense. Instead, it surfaces a **Suggested Recurring Bill** card above the settlement line that contributes `$0.00` to balances until confirmed.
+- Either group member can act on a due suggestion:
+  - **Confirm** (optionally adjusting the amount, date, payer, or note if the bill changed) → atomically creates the expense above the settlement line (applying the group's *current* default split when `split_mode = "default"`) and advances `next_run_date` by one calendar month in a single transaction. Confirming the same due date a second time is rejected with `409 Conflict`, never creating a duplicate.
+  - **Skip** → advances `next_run_date` by one calendar month without creating an expense.
+  - **Stop repeating** → deactivates the rule (`active = 0`).
 
 ---
 
@@ -25,7 +30,7 @@ Each group provides a monthly summary view showing:
 
 - **Splitwise CSV Import:** Handled through the ephemeral statement import flow ([statement-import.md](./statement-import.md)), letting users bring over opening balances or historical expenses.
 - **CSV Export:** Downloads `text/csv` containing expenses, tags, refunds, settlements, and checkpoint markers.
-- **JSON Backup Export:** Downloads a complete lossless backup of the group including splits, itemized lines, user checkpoints, settled snapshots, adjustments, comments, reactions, and activity logs.
+- **JSON Backup Export:** Downloads a complete lossless backup of the group including tags, metadata, splits, itemized lines, user checkpoints, settlement-user checkpoint links (`settlement_user_checkpoints`), settled snapshots, adjustments, recurring rules (`recurring_rules`), comments, raw and grouped reactions, and activity logs.
 
 ---
 
@@ -39,7 +44,8 @@ Each group provides a monthly summary view showing:
   - Comment added or emoji reaction added
   - Refund logged or confirmed
   - Settlement payment recorded (noting when a settlement line checkpoint is stamped)
+  - Recurring monthly bill becomes due (prompting group members to confirm or adjust the suggested bill)
 
 ### Target Schema
-- `recurring_rules(id, group_id, description, icon, tags_json, amount_cents, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_at)`
+- `recurring_rules(id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at)`
 - `push_subscriptions(id, user_id, endpoint UNIQUE, p256dh, auth_key, user_agent, created_at)`

@@ -163,6 +163,7 @@ type ExpenseDetailDTO struct {
 	Refunds         []RefundDTO         `json:"refunds"`
 	RefundableItems []RefundableItemDTO `json:"refundable_items"`
 	History         []HistoryEntryDTO   `json:"history"`
+	RecurringRuleID string              `json:"recurring_rule_id,omitempty"`
 }
 
 // EditPreviewDTO describes the post-settlement impact of an edit for one affected member.

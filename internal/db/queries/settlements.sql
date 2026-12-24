@@ -29,6 +29,13 @@ VALUES (?, ?, ?);
 SELECT * FROM settlement_user_checkpoints
 WHERE settlement_id = ?;
 
+-- name: ListGroupSettlementUserCheckpoints :many
+SELECT suc.*
+FROM settlement_user_checkpoints suc
+INNER JOIN settlements s ON s.id = suc.settlement_id
+WHERE s.group_id = ?
+ORDER BY s.settled_date ASC, s.created_at ASC, suc.user_id ASC;
+
 -- name: CreateUserCheckpoint :one
 INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -105,6 +112,13 @@ INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ? AND s.expense_id = ?
 ORDER BY uc.seq ASC, s.created_at ASC, s.rowid ASC;
 
+-- name: ListGroupExpenseSnapshots :many
+SELECT s.*
+FROM expense_user_snapshots s
+INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
+WHERE uc.group_id = ?
+ORDER BY uc.seq ASC, s.created_at ASC, s.rowid ASC;
+
 -- name: CreateAdjustment :one
 INSERT INTO adjustments (
     id, group_id, expense_id, affected_user_id, kind,
@@ -150,6 +164,11 @@ ORDER BY affected_user_id ASC;
 -- name: ListAdjustmentsForExpense :many
 SELECT * FROM adjustments
 WHERE group_id = ? AND expense_id = ?
+ORDER BY created_at ASC, rowid ASC;
+
+-- name: ListGroupAdjustments :many
+SELECT * FROM adjustments
+WHERE group_id = ?
 ORDER BY created_at ASC, rowid ASC;
 
 -- name: GetOpenAdjustmentForExpenseUser :one

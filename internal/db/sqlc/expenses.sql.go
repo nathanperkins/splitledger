@@ -563,6 +563,44 @@ func (q *Queries) ListGroupComments(ctx context.Context, groupID string) ([]Expe
 	return items, nil
 }
 
+const listGroupExpenseItems = `-- name: ListGroupExpenseItems :many
+SELECT ei.id, ei.expense_id, ei.name, ei.amount_cents, ei.quantity, ei.assigned_user_ids_json
+FROM expense_items ei
+INNER JOIN expenses e ON e.id = ei.expense_id
+WHERE e.group_id = ?
+ORDER BY ei.expense_id ASC, ei.rowid ASC
+`
+
+func (q *Queries) ListGroupExpenseItems(ctx context.Context, groupID string) ([]ExpenseItem, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupExpenseItems, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpenseItem{}
+	for rows.Next() {
+		var i ExpenseItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExpenseID,
+			&i.Name,
+			&i.AmountCents,
+			&i.Quantity,
+			&i.AssignedUserIdsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGroupExpenseSplits = `-- name: ListGroupExpenseSplits :many
 SELECT es.id, es.expense_id, es.user_id, es.owed_cents, es.share_value
 FROM expense_splits es

@@ -111,6 +111,7 @@ type LedgerResponse struct {
 	Balances            []MemberBalanceDTO      `json:"balances"`
 	SimplifiedTransfers []TransferSuggestionDTO `json:"simplified_transfers"`
 	LatestCheckpoint    *UserCheckpointDTO      `json:"latest_checkpoint,omitempty"`
+	DueRecurring        []RecurringRuleDTO      `json:"due_recurring"`
 	OpenExpenses        []OpenExpenseSummaryDTO `json:"open_expenses"`
 	OpenRefunds         []RefundDTO             `json:"open_refunds"`
 	OpenAdjustments     []AdjustmentDTO         `json:"open_adjustments"`
@@ -142,6 +143,7 @@ type getLedgerInput struct {
 	Q              string `query:"q" maxLength:"200" doc:"Case-insensitive search query"`
 	Tag            string `query:"tag" maxLength:"64" doc:"Exact tag filter"`
 	IncludeSettled bool   `query:"include_settled" doc:"Include settled items beneath checkpoints"`
+	AsOf           string `query:"as_of" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC"`
 }
 
 type getLedgerOutput struct {
@@ -699,6 +701,30 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 	}
 
+	asOf, err := resolveAsOfDate(in.AsOf)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	dueRecurringRows, err := q.ListDueRecurringRules(ctx, sqlc.ListDueRecurringRulesParams{
+		GroupID:     group.ID,
+		NextRunDate: asOf,
+	})
+	if err != nil {
+		log.Printf("ledger load due recurring rules failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load due recurring bills")
+	}
+	dueRecurring := make([]RecurringRuleDTO, 0, len(dueRecurringRows))
+	for _, rr := range dueRecurringRows {
+		tags := parseTagsJSON(rr.TagsJson)
+		if !matchesTagFilter(tags, normTag) {
+			continue
+		}
+		if qLower != "" && !matchesQueryFilter(qLower, rr.Description) {
+			continue
+		}
+		dueRecurring = append(dueRecurring, recurringRuleToDTO(rr, members.Names, asOf))
+	}
+
 	return &getLedgerOutput{
 		Body: LedgerResponse{
 			GroupID:             group.ID,
@@ -708,6 +734,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			Balances:            balDTOs,
 			SimplifiedTransfers: transferDTOs,
 			LatestCheckpoint:    latestCP,
+			DueRecurring:        dueRecurring,
 			OpenExpenses:        openExpenses,
 			OpenRefunds:         openRefunds,
 			OpenAdjustments:     openAdjustments,

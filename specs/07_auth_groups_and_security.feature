@@ -21,7 +21,7 @@ Feature: Auth, Access Control, Responsive PWA Layout, and Accessibility
   Scenario: Non-members cannot view or modify another group's ledger
     Given a group "Household" containing only "Alex" and "Sam"
     And an authenticated user "Jordan" who is NOT a member of "Household"
-    When "Jordan" requests "Household"'s ledger, activity log, or CSV export
+    When "Jordan" requests "Household"'s ledger, activity log, recurring bills, or CSV/JSON exports
     Then every request is rejected with HTTP 403 Forbidden
 
   @api

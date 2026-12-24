@@ -84,6 +84,38 @@ func TestRefundsFeatures(t *testing.T) {
 	}
 }
 
+func TestPhase2ExtrasFeatures(t *testing.T) {
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			sc := newScenarioContext(t)
+			ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+				if err := sc.startServer("development", true, auth.OAuthConfig{}); err != nil {
+					return c, err
+				}
+				return c, nil
+			})
+			ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+				sc.cleanup()
+				return c, nil
+			})
+			registerSteps(ctx, sc)
+			registerRefundSteps(ctx, sc)
+			registerPhase2ExtrasSteps(ctx, sc)
+		},
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"../../specs/06_venmo_recurring_spending_push.feature"},
+			Tags:     "@phase2 && @api",
+			Strict:   true,
+			TestingT: t,
+		},
+	}
+
+	if suite.Run() != 0 {
+		t.Fatal("non-zero status returned, failed to run phase2 extras feature tests")
+	}
+}
+
 type pendingItemized struct {
 	description string
 	date        string
@@ -129,10 +161,19 @@ type scenarioContext struct {
 	activeUserID string
 
 	expensesByDesc       map[string]string
+	recurringByDesc      map[string]string
 	commentsByBody       map[string]string
 	cpLabels             map[string]map[string]string // label -> userID -> checkpointID
 	lastExpense          *api.ExpenseDetailDTO
 	lastRefund           *api.RefundDTO
+	lastRecurring        *api.RecurringRuleDTO
+	lastDueSuggestions   []api.RecurringRuleDTO
+	lastSpending         *api.SpendingSummaryDTO
+	lastExportCT         string
+	lastExportHeaders    http.Header
+	lastExportBody       []byte
+	lastBackup           *api.GroupBackupExport
+	lastCheckedUser      string
 	lastPreview          *api.EditPreviewResponse
 	lastLedger           *api.LedgerResponse
 	lastTagSuggest       *tagSuggestResp
@@ -150,18 +191,21 @@ type scenarioContext struct {
 	lastSettlementMethod string
 	oauthState           *http.Cookie
 	env                  string
+	balanceBeforeDue     map[string]int64
 }
 
 func newScenarioContext(t *testing.T) *scenarioContext {
 	return &scenarioContext{
-		t:              t,
-		usersByName:    make(map[string]sqlc.User),
-		usersByID:      make(map[string]sqlc.User),
-		groupsByName:   make(map[string]string),
-		expensesByDesc: make(map[string]string),
-		commentsByBody: make(map[string]string),
-		cpLabels:       make(map[string]map[string]string),
-		allowSeedOwed:  true,
+		t:                t,
+		usersByName:      make(map[string]sqlc.User),
+		usersByID:        make(map[string]sqlc.User),
+		groupsByName:     make(map[string]string),
+		expensesByDesc:   make(map[string]string),
+		recurringByDesc:  make(map[string]string),
+		commentsByBody:   make(map[string]string),
+		cpLabels:         make(map[string]map[string]string),
+		balanceBeforeDue: make(map[string]int64),
+		allowSeedOwed:    true,
 	}
 }
 

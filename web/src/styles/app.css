@@ -1718,6 +1718,117 @@ dialog::backdrop {
   transition: inline-size 160ms ease;
 }
 
+/* Suggested Recurring Bills (Ledger & Spending) */
+.checkbox-pill:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.error-msg-shown {
+  display: block;
+}
+
+.ledger-card-recurring {
+  border: 1.5px dashed var(--color-accent);
+  background-color: var(--color-surface);
+}
+
+@media (max-width: 520px) {
+  .recurring-card-main {
+    flex-wrap: wrap;
+  }
+
+  .recurring-card-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    inline-size: 100%;
+    text-align: left;
+    gap: 0.25rem 0.5rem;
+    padding-top: 0.25rem;
+    border-top: 1px dashed var(--color-border);
+  }
+}
+
+.recurring-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--color-border);
+}
+
+.recurring-amount-field {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.recurring-amount-label {
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--color-muted);
+  white-space: nowrap;
+  padding-top: 0.4rem;
+}
+
+.recurring-amount-control {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.recurring-amount-input {
+  inline-size: 6.25rem;
+}
+
+.recurring-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.spending-header-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.export-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.recurring-list {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.recurring-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+
+.recurring-row-main {
+  min-inline-size: 0;
+  flex: 1 1 13rem;
+  display: grid;
+  gap: 0.15rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn,
   .ledger-card,

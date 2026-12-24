@@ -198,6 +198,9 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		if l.SettledCount != 3 {
 			t.Errorf("Household %s settled_count = %d, want 3", name, l.SettledCount)
 		}
+		if len(l.DueRecurring) != 1 || l.DueRecurring[0].Description != "Sonic Fiber Internet" || l.DueRecurring[0].AmountCents != 5000 {
+			t.Errorf("Household %s unexpected due_recurring: %+v", name, l.DueRecurring)
+		}
 	}
 
 	// Verify soft-deleted duplicate coffee expense is restorable in Activity Log.

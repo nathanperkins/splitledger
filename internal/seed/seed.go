@@ -528,6 +528,20 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		return grp.ID, fmt.Errorf("seed Amazon pending refund: %w", err)
 	}
 
+	// Due suggested recurring monthly bill ($50.00, $0.00 balance impact until confirmed).
+	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/recurring", map[string]any{
+		"description":     "Sonic Fiber Internet",
+		"icon":            "🌐",
+		"tags":            []string{"utilities", "internet"},
+		"amount_cents":    5000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "default",
+		"day_of_month":    1,
+		"next_run_date":   "2026-12-01",
+	}, http.StatusCreated, nil); err != nil {
+		return grp.ID, fmt.Errorf("seed Sonic Fiber Internet recurring rule: %w", err)
+	}
+
 	return grp.ID, nil
 }
 

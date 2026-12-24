@@ -92,3 +92,10 @@ GROUP BY rs.refund_id;
 SELECT CAST(COUNT(*) AS INTEGER) AS snapshot_count
 FROM refund_user_snapshots
 WHERE refund_id = ?;
+
+-- name: ListGroupRefundSnapshots :many
+SELECT rs.*
+FROM refund_user_snapshots rs
+INNER JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
+WHERE uc.group_id = ?
+ORDER BY uc.seq ASC, rs.created_at ASC, rs.rowid ASC;

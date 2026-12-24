@@ -21,13 +21,17 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     Then a Settlement Line checkpoint is stamped via "venmo" and balances hit "$0.00"
 
   @phase2 @api
-  Scenario: Recurring monthly bills inherit the group default split and materialize idempotently
-    Given "Alex" creates a recurring rule "Sonic Fiber Internet" for "$50.00" due on day "1" next run "2026-12-01"
-    When due recurring bills are executed on "2026-12-23"
-    Then one expense "Sonic Fiber Internet" for "$50.00" dated "2026-12-01" is created
+  Scenario: Recurring monthly bills surface as due suggestions, confirm idempotently with optional adjustments, and support skip
+    Given "Alex" adds an expense "Sonic Fiber Internet" on "2026-11-01" for "$50.00" with "Repeat monthly" enabled
+    When "Sam" checks due recurring bills on "2026-12-23"
+    Then "Sonic Fiber Internet" for "$50.00" appears as a due suggestion dated "2026-12-01" with "$0.00" balance impact
+    When "Sam" confirms the suggested "Sonic Fiber Internet" bill for "2026-12-01" adjusted to "$55.00"
+    Then one expense "Sonic Fiber Internet" for "$55.00" dated "2026-12-01" is created
     And the rule's next_run_date advances to "2027-01-01"
-    When due recurring bills are executed a second time on "2026-12-23"
-    Then no duplicate expense is created
+    When "Sam" attempts to confirm "Sonic Fiber Internet" for "2026-12-01" a second time
+    Then the duplicate confirmation is rejected with HTTP 409 Conflict and no duplicate expense is created
+    When "Alex" skips the suggested "Sonic Fiber Internet" bill for "2027-01-01"
+    Then the rule's next_run_date advances to "2027-02-01" without creating a new expense
 
   @phase2 @api
   Scenario: Monthly net spending subtracts confirmed refunds and avoids double-counting multi-tagged items

@@ -537,6 +537,54 @@ func (q *Queries) ListGroupActivityLogs(ctx context.Context, groupID string) ([]
 	return items, nil
 }
 
+const listGroupAdjustments = `-- name: ListGroupAdjustments :many
+SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
+WHERE group_id = ?
+ORDER BY created_at ASC, rowid ASC
+`
+
+func (q *Queries) ListGroupAdjustments(ctx context.Context, groupID string) ([]Adjustment, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupAdjustments, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Adjustment{}
+	for rows.Next() {
+		var i Adjustment
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.ExpenseID,
+			&i.AffectedUserID,
+			&i.Kind,
+			&i.BaselineCheckpointID,
+			&i.BaselineTotalCents,
+			&i.BaselineUserNetCents,
+			&i.BaselineSplitsJson,
+			&i.UpdatedTotalCents,
+			&i.UpdatedUserNetCents,
+			&i.UpdatedSplitsJson,
+			&i.DeltaCents,
+			&i.Summary,
+			&i.SettledCheckpointID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGroupCheckpoints = `-- name: ListGroupCheckpoints :many
 SELECT id, group_id, user_id, settlement_id, seq, settled_date, created_at FROM user_checkpoints
 WHERE group_id = ?
@@ -561,6 +609,82 @@ func (q *Queries) ListGroupCheckpoints(ctx context.Context, groupID string) ([]U
 			&i.SettledDate,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupExpenseSnapshots = `-- name: ListGroupExpenseSnapshots :many
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at
+FROM expense_user_snapshots s
+INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
+WHERE uc.group_id = ?
+ORDER BY uc.seq ASC, s.created_at ASC, s.rowid ASC
+`
+
+func (q *Queries) ListGroupExpenseSnapshots(ctx context.Context, groupID string) ([]ExpenseUserSnapshot, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupExpenseSnapshots, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpenseUserSnapshot{}
+	for rows.Next() {
+		var i ExpenseUserSnapshot
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExpenseID,
+			&i.UserCheckpointID,
+			&i.UserID,
+			&i.Description,
+			&i.Icon,
+			&i.ExpenseDate,
+			&i.TotalCents,
+			&i.PaidByUserID,
+			&i.OwedCents,
+			&i.UserNetCents,
+			&i.SplitsJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupSettlementUserCheckpoints = `-- name: ListGroupSettlementUserCheckpoints :many
+SELECT suc.settlement_id, suc.user_id, suc.user_checkpoint_id
+FROM settlement_user_checkpoints suc
+INNER JOIN settlements s ON s.id = suc.settlement_id
+WHERE s.group_id = ?
+ORDER BY s.settled_date ASC, s.created_at ASC, suc.user_id ASC
+`
+
+func (q *Queries) ListGroupSettlementUserCheckpoints(ctx context.Context, groupID string) ([]SettlementUserCheckpoint, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupSettlementUserCheckpoints, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SettlementUserCheckpoint{}
+	for rows.Next() {
+		var i SettlementUserCheckpoint
+		if err := rows.Scan(&i.SettlementID, &i.UserID, &i.UserCheckpointID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

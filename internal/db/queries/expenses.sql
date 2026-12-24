@@ -87,6 +87,13 @@ SELECT * FROM expense_items
 WHERE expense_id = ?
 ORDER BY rowid ASC;
 
+-- name: ListGroupExpenseItems :many
+SELECT ei.*
+FROM expense_items ei
+INNER JOIN expenses e ON e.id = ei.expense_id
+WHERE e.group_id = ?
+ORDER BY ei.expense_id ASC, ei.rowid ASC;
+
 -- name: CreateExpenseComment :one
 INSERT INTO expense_comments (id, expense_id, user_id, body, created_at)
 VALUES (?, ?, ?, ?, ?)
