@@ -77,7 +77,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mgroups_nav = mpage.get_by_role("group", name="Groups")
             expect(mgroups_nav.get_by_role("button", name="Household")).to_be_visible()
             expect(mpage.get_by_text("Your Balance ·")).to_be_visible()
-            expect(mpage.locator(".balance-amount")).to_have_text("-$129.10")
+            expect(mpage.locator(".balance-amount")).to_have_text("-$158.10")
             expect(mpage.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
             expect(mpage.get_by_text("Adjustment · 🍣 Rintaro — Sushi Dinner")).to_be_visible()
             assert_no_horizontal_overflow(mpage, "mobile-household-sam")
@@ -108,15 +108,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             groups_nav = page.get_by_role("group", name="Groups")
             expect(groups_nav.get_by_role("button", name="Household")).to_be_visible()
             expect(page.get_by_text("Your Balance ·")).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("+$129.10")
-            expect(page.get_by_text("Open sum: +$129.10 ✓ matches balance")).to_be_visible()
+            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+            expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
             expect(page.get_by_role("button", name="Record Payment")).to_be_visible()
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_have_count(0)
             expect(page.get_by_text("Percent (Alex 60% / Sam 40%)")).to_be_visible()
             assert_no_horizontal_overflow(page, "desktop-household-alex")
 
             # Settled items hidden behind "Show more (N settled items)" by default
-            show_more_btn = page.get_by_role("button", name="Show more (3 settled items)")
+            show_more_btn = page.get_by_role("button", name="Show more (13 settled items)")
             expect(show_more_btn).to_be_visible()
             expect(page.get_by_text("Settled snapshot")).to_have_count(0)
             maybe_shot(page, shot_dir, "desktop-ledger-light.png", full_page=True)
@@ -175,11 +175,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.get_by_role("button", name="Add Expense").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
             expect(page.get_by_text("E2E Bakery Run")).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("+$134.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$163.10")
             page.get_by_role("button", name="E2E Bakery Run").click()
             page.get_by_role("button", name="Delete").click()
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$129.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
 
             # Scenario 4: Click Trader Joe's Weekly Run -> read-only detail (NO slider!) + comment composer order
             page.get_by_role("button", name="Trader Joe's Weekly Run").click()
@@ -201,7 +201,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("button", name="Adjustment · 🍣 Rintaro — Sushi Dinner").click()
             expect(page.get_by_role("heading", name="Complete Item History")).to_be_visible()
             expect(page.get_by_text("Dec 10 · Alex added Rintaro — Sushi Dinner")).to_be_visible()
-            expect(page.get_by_text("Dec 15 · Settled in checkpoint C1")).to_be_visible()
+            expect(page.get_by_text("Dec 15 · Settled in checkpoint C3")).to_be_visible()
             assert page.locator('input[type="range"]').count() == 0
             page.get_by_role("button", name="Edit").click()
             page.get_by_label("Total ($)").fill("120.00")
@@ -216,7 +216,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Verify ledger updated and settled snapshot stays locked below line at $100.00
             page.get_by_role("button", name="← Back to Ledger").click()
             expect(page.get_by_text("-$2.00").first).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("+$119.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$148.10")
             expect(page.get_by_text("Adjusted +$20.00 above line")).to_be_visible()
 
             # Revert Sushi Dinner back to $100.00 baseline -> clears Adjustment card
@@ -227,14 +227,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("button", name="Save Changes").click()
             page.get_by_role("button", name="← Back to Ledger").click()
             expect(page.get_by_text("Adjustment · 🍣 Rintaro — Sushi Dinner")).to_have_count(0)
-            expect(page.locator(".balance-amount")).to_have_text("+$121.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$150.10")
 
             # Scenario 6: Soft-delete Parking Ticket -> Activity tab -> Undo -> returns to Ledger
             page.get_by_role("button", name="Parking Ticket").click()
             page.get_by_role("button", name="Delete").click()
             page.get_by_role("button", name="← Back to Ledger").click()
             expect(page.get_by_text("Parking Ticket")).to_have_count(0)
-            expect(page.locator(".balance-amount")).to_have_text("+$111.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$140.10")
 
             page.get_by_role("tab", name="Activity").click()
             parking_row = page.locator(".activity-row").filter(has_text="Parking Ticket").first
@@ -243,7 +243,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(parking_row.get_by_role("button", name="Undo")).to_have_count(0)
             page.get_by_role("tab", name="Ledger").click()
             expect(page.get_by_text("Parking Ticket")).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("+$121.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$150.10")
 
             # Scenario 2: Switch to Tahoe Trip -> Sam -> All settled up & personal settlement line
             groups_nav.get_by_role("button", name="Tahoe Trip").click()
@@ -255,14 +255,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Switch back to Household as Sam for Settle Up Venmo check
             groups_nav.get_by_role("button", name="Household").click()
-            expect(page.locator(".balance-amount")).to_have_text("-$121.10")
+            expect(page.locator(".balance-amount")).to_have_text("-$150.10")
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
 
             # Scenario 7: Settle Up (Venmo) dialog shows prefilled amount, deep link, desktop fallback + rel
             page.get_by_role("button", name="Settle Up (Venmo)").click()
             settle_dialog = page.locator("dialog[open]")
             expect(settle_dialog).to_be_visible()
-            expect(settle_dialog.get_by_label("Amount ($)")).to_have_value("121.10")
+            expect(settle_dialog.get_by_label("Amount ($)")).to_have_value("150.10")
             app_link = settle_dialog.get_by_role("link", name="Open Venmo App")
             web_link = settle_dialog.get_by_role("link", name="Open Venmo Web")
             expect(app_link).to_be_visible()
@@ -271,7 +271,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             href_web = web_link.get_attribute("href") or ""
             rel_web = web_link.get_attribute("rel") or ""
             assert href_app.startswith("venmo://paycharge?"), f"Unexpected deep link: {href_app}"
-            assert "121.10" in href_app, f"Missing amount in deep link: {href_app}"
+            assert "150.10" in href_app, f"Missing amount in deep link: {href_app}"
             assert href_web.startswith("https://venmo.com/"), f"Unexpected web URL: {href_web}"
             assert "noopener" in rel_web and "noreferrer" in rel_web, f"Missing rel attributes: {rel_web}"
             page.keyboard.press("Escape")

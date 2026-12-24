@@ -326,10 +326,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         assert_no_horizontal_overflow(page, "desktop-import-draft-review")
         maybe_shot(page, shot_dir, "desktop-import-draft-review.png", full_page=True)
 
-        # Grab draft ID via API for cross-user 403 check later.
+        # Grab draft ID via API for cross-user 403 check later (filtering past seeded demo draft).
         st, drafts_resp = api_json(page, "GET", f"/api/import-drafts?group_id={group_id}")
-        assert st == 200 and len(drafts_resp.get("drafts") or []) == 1
-        draft_id = drafts_resp["drafts"][0]["id"]
+        citi_drafts = [d for d in (drafts_resp.get("drafts") or []) if d.get("filename_hint") == "citi-december.csv"]
+        assert st == 200 and len(citi_drafts) == 1
+        draft_id = citi_drafts[0]["id"]
 
         # 5. Edit BLUE BOTTLE COFFEE -> Blue Bottle Morning Latte, tags -> coffee, dining,
         # AND override Split mode to Shares (Alex: 2, Sam: 0) -> save -> assert Sam stays 0 -> reload -> verify persistence!
@@ -351,9 +352,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(bb_by_id.get_by_label("Sam shares")).to_have_value("0")
 
         page.reload(wait_until="networkidle")
-        expect(page.get_by_role("tab", name="Import")).to_contain_text("1")
+        expect(page.get_by_role("tab", name="Import")).to_contain_text("2")
         page.get_by_role("tab", name="Import").click()
-        panel.get_by_role("button", name="Open Draft", exact=False).click()
+        panel.get_by_role("button", name="Open Draft citi-december.csv").click()
         expect(review_card).to_be_visible()
         resumed_bb = review_card.locator(".import-row-card").filter(has_text="Blue Bottle Morning Latte")
         expect(resumed_bb).to_be_visible()
@@ -382,7 +383,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         page.get_by_role("button", name="Alex", exact=False).first.click()
         expect(page.get_by_role("button", name="Alex (You)")).to_be_visible()
         page.get_by_role("tab", name="Import").click()
-        panel.get_by_role("button", name="Open Draft", exact=False).click()
+        panel.get_by_role("button", name="Open Draft citi-december.csv").click()
         expect(review_card).to_be_visible()
 
         # 7. Mobile 390x844 layout check & screenshot BEFORE committing, then commit selected and inspect Ledger.
@@ -392,7 +393,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         mpage.goto(base_url, wait_until="networkidle")
         mpage.get_by_role("button", name="Alex", exact=False).first.click()
         mpage.get_by_role("tab", name="Import").click()
-        mpage.get_by_role("button", name="Open Draft", exact=False).click()
+        mpage.get_by_role("button", name="Open Draft citi-december.csv").click()
         expect(mpage.locator(".import-review-card")).to_be_visible()
         assert_no_horizontal_overflow(mpage, "mobile-import-draft-review")
         maybe_shot(mpage, shot_dir, "mobile-import-draft-review.png", full_page=True)
@@ -413,7 +414,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(costco_row.get_by_label("Description")).to_be_enabled()
         page.reload(wait_until="networkidle")
         page.get_by_role("tab", name="Import").click()
-        panel.get_by_role("button", name="Open Draft", exact=False).click()
+        panel.get_by_role("button", name="Open Draft citi-december.csv").click()
         expect(review_card.locator(".import-row-card.is-committed")).to_have_count(2)
         expect(review_card.locator(".import-row-card").filter(has_text="COSTCO WHSE #0421").get_by_label("Description")).to_be_enabled()
 

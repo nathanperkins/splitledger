@@ -94,26 +94,26 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     "button", name="Household"
                 )
             ).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("-$129.10")
+            expect(page.locator(".balance-amount")).to_have_text("-$158.10")
 
-            # Click the C1 settlement line on Ledger -> opens Settlement Details page.
+            # Click the C3 settlement line on Ledger -> opens Settlement Details page.
             top_line_btn = page.locator(".settlement-line button.settlement-pill-btn").first
             expect(top_line_btn).to_be_visible()
             expect(top_line_btn).to_contain_text(
-                "Settled up · Dec 15 (C1) · You paid Alex $90.00 via Venmo"
+                "Settled up · Dec 15 (C3) · You paid Alex $90.00 via Venmo"
             )
             top_line_btn.click()
 
-            expect(page.get_by_role("heading", name="Settlement C1")).to_be_visible()
+            expect(page.get_by_role("heading", name="Settlement C3")).to_be_visible()
             expect(page).to_have_url(re.compile(r"/groups/[^/]+/settlements/[^/]+$"))
-            expect(page).to_have_title(re.compile(r"^Settlement C1 · Household · SplitLedger$"))
+            expect(page).to_have_title(re.compile(r"^Settlement C3 · Household · SplitLedger$"))
             expect(page.get_by_text("You paid Alex")).to_be_visible()
             expect(page.get_by_role("heading", name="Category Breakdown")).to_be_visible()
             expect(page.get_by_role("heading", name="Tag Breakdown")).to_be_visible()
             expect(page.get_by_role("heading", name=re.compile(r"^Settled Items \(\d+\)$"))).to_be_visible()
 
-            c1_url = page.url
-            group_id = re.search(r"/groups/([^/]+)/settlements/", c1_url).group(1)  # type: ignore[union-attr]
+            c3_url = page.url
+            group_id = re.search(r"/groups/([^/]+)/settlements/", c3_url).group(1)  # type: ignore[union-attr]
 
             # Check initial gross spend value and settled item count.
             settled_heading = page.get_by_role("heading", name=re.compile(r"^Settled Items \(\d+\)$"))
@@ -144,7 +144,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(settled_heading).to_have_text(initial_heading_text)
             expect(gross_spend_val).to_have_text(initial_gross_spend)
 
-            # Interactive Tag filtering (seeded C1 always has tags).
+            # Interactive Tag filtering (seeded C3 always has tags).
             tag_group = page.get_by_role("group", name="Filter settlement spending by tag")
             tag_buttons = tag_group.get_by_role("button")
             expect(tag_buttons.first).to_be_visible()
@@ -170,19 +170,19 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(back_to_settlement_btn).to_be_visible()
             expect(page).to_have_url(re.compile(r"/groups/[^/]+/expenses/[^/]+$"))
             back_to_settlement_btn.click()
-            expect(page).to_have_url(c1_url)
-            expect(page.get_by_role("heading", name="Settlement C1")).to_be_visible()
+            expect(page).to_have_url(c3_url)
+            expect(page.get_by_role("heading", name="Settlement C3")).to_be_visible()
 
             # 4. Browser Back / Forward / hard reload preserves Settlement Details view cleanly.
             page.go_back()
             expect(page).to_have_url(re.compile(r"/groups/[^/]+/ledger$"))
             page.go_forward()
-            expect(page).to_have_url(c1_url)
-            expect(page.get_by_role("heading", name="Settlement C1")).to_be_visible()
+            expect(page).to_have_url(c3_url)
+            expect(page.get_by_role("heading", name="Settlement C3")).to_be_visible()
 
             page.reload(wait_until="networkidle")
-            expect(page).to_have_url(c1_url)
-            expect(page.get_by_role("heading", name="Settlement C1")).to_be_visible()
+            expect(page).to_have_url(c3_url)
+            expect(page.get_by_role("heading", name="Settlement C3")).to_be_visible()
 
             # 5. Activity tab -> View Settlement button opens Settlement Details with "← Back to Activity".
             page.get_by_role("button", name="← Back to Ledger").click()
@@ -197,7 +197,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             view_settlement_btn = page.get_by_role("button", name=re.compile(r"View Settlement"))
             expect(view_settlement_btn).to_be_visible()
             view_settlement_btn.click()
-            expect(page.get_by_role("heading", name="Settlement C1")).to_be_visible()
+            expect(page.get_by_role("heading", name="Settlement C3")).to_be_visible()
             expect(page.get_by_role("button", name="← Back to Activity")).to_be_visible()
             page.get_by_role("button", name="← Back to Activity").click()
             expect(page).to_have_url(re.compile(r"/groups/[^/]+/activity$"))
@@ -235,9 +235,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             dark_page = dark_ctx.new_page()
             attach_error_listeners(dark_page, console_errors, page_errors)
-            dark_page.goto(c1_url, wait_until="networkidle")
+            dark_page.goto(c3_url, wait_until="networkidle")
             dark_page.get_by_role("button", name="Sam").click()
-            expect(dark_page.get_by_role("heading", name="Settlement C1")).to_be_visible()
+            expect(dark_page.get_by_role("heading", name="Settlement C3")).to_be_visible()
             assert_no_horizontal_overflow(dark_page, "desktop-settlement-details-dark")
             maybe_shot(dark_page, shot_dir, "desktop-settlement-details-dark.png")
             dark_ctx.close()
@@ -248,9 +248,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             mob_page = mob_ctx.new_page()
             attach_error_listeners(mob_page, console_errors, page_errors)
-            mob_page.goto(c1_url, wait_until="networkidle")
+            mob_page.goto(c3_url, wait_until="networkidle")
             mob_page.get_by_role("button", name="Sam").click()
-            expect(mob_page.get_by_role("heading", name="Settlement C1")).to_be_visible()
+            expect(mob_page.get_by_role("heading", name="Settlement C3")).to_be_visible()
             assert_no_horizontal_overflow(mob_page, "mobile-settlement-details")
             maybe_shot(mob_page, shot_dir, "mobile-settlement-details.png")
             mob_ctx.close()

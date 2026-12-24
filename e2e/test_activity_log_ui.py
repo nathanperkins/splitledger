@@ -167,7 +167,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(exp_panel).to_contain_text("$45.00")
             assert_no_raw_json(exp_panel.inner_text(), "expense detail")
 
-            # 1d. Verify seeded settlement entry expands cleanly with Alex: C1, Sam: C1
+            # 1d. Verify seeded settlement entry expands cleanly with Alex: C3, Sam: C3
             settled_row = page.locator(".activity-row").filter(
                 has=page.locator(".badge", has_text=re.compile(r"^settled$"))
             ).first
@@ -178,7 +178,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(settled_panel).to_contain_text("Settlement Details")
             expect(settled_panel).to_contain_text("→")
             expect(settled_panel).to_contain_text("Venmo")
-            expect(settled_panel).to_contain_text("Alex: C1, Sam: C1")
+            expect(settled_panel).to_contain_text("Alex: C3, Sam: C3")
             expect(settled_panel.get_by_role("button", name=re.compile(r"^View on Ledger for "))).to_be_visible()
             assert_no_raw_json(settled_panel.inner_text(), "settlement detail")
 

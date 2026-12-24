@@ -102,8 +102,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.goto(base_url, wait_until="networkidle")
             page.get_by_role("button", name="Alex").click()
 
-            expect(page.locator(".balance-amount")).to_have_text("+$129.10")
-            expect(page.get_by_text("Open sum: +$129.10 ✓ matches balance")).to_be_visible()
+            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+            expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
 
             # Both seeded open refunds appear above the Dec 15 settlement line
             pending_card = page.locator(".ledger-card-refund-pending").filter(
@@ -144,15 +144,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_role("heading", name="🛒 Trader Joe's Groceries")).to_be_visible()
             expect(page.get_by_role("heading", name="Linked Refunds (1)")).to_be_visible()
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$129.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
 
             # Check Spending BEFORE confirming Yoga Mat -> Pending Returns shows $44.00
             page.get_by_role("tab", name="Spending").click()
             expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             navigate_spending_to_month(page, "2026-12")
-            expect(stat_card(page, "Gross Spend")).to_contain_text("$579.20")
+            expect(stat_card(page, "Gross Spend")).to_contain_text("$800.60")
             expect(stat_card(page, "Confirmed Refunds")).to_contain_text("-$18.00")
-            expect(stat_card(page, "Net Spend")).to_contain_text("$561.20")
+            expect(stat_card(page, "Net Spend")).to_contain_text("$782.60")
             expect(stat_card(page, "Pending Returns")).to_contain_text("$44.00")
             assert_no_horizontal_overflow(page, "desktop-spending-before-confirm")
 
@@ -163,8 +163,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # --- 2. One-tap Confirm credit on pending Yoga Mat refund ($44.00) ---
             pending_card.get_by_role("button", name="Confirm credit").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$85.10")
-            expect(page.get_by_text("Open sum: +$85.10 ✓ matches balance")).to_be_visible()
+            expect(page.locator(".balance-amount")).to_have_text("+$114.10")
+            expect(page.get_by_text("Open sum: +$114.10 ✓ matches balance")).to_be_visible()
             confirmed_yoga = page.locator(".ledger-card-refund-confirmed").filter(
                 has_text="Refund: Yoga Mat (Amazon Order)"
             )
@@ -246,10 +246,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_role("heading", name="Linked Refunds (2)")).to_be_visible()
             expect(soap_row).to_contain_text("1 of 2 remaining")
 
-            # Return to Ledger -> balance updates +$85.10 -> +$74.10
+            # Return to Ledger -> balance updates +$114.10 -> +$103.10
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$74.10")
-            expect(page.get_by_text("Open sum: +$74.10 ✓ matches balance")).to_be_visible()
+            expect(page.locator(".balance-amount")).to_have_text("+$103.10")
+            expect(page.get_by_text("Open sum: +$103.10 ✓ matches balance")).to_be_visible()
 
             # --- 4. Verify Activity Undo for a deleted refund ---
             amazon_card = page.locator(".ledger-card").filter(has_text="📦 Amazon Order").first
@@ -260,7 +260,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_role("heading", name="Linked Refunds (1)")).to_be_visible()
             expect(soap_row).to_contain_text("2 of 2 remaining")
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$85.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$114.10")
 
             page.get_by_role("tab", name="Activity").click()
             deleted_refund_row = page.locator(".activity-row").filter(has_text="deleted refund").first
@@ -268,21 +268,21 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             deleted_refund_row.get_by_role("button", name="Undo").click()
             expect(deleted_refund_row.get_by_role("button", name="Undo")).to_have_count(0)
             page.get_by_role("tab", name="Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$74.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$103.10")
 
             # --- 5. Spending tab (2026-12) light & dark mode + empty month navigation ---
             page.get_by_role("tab", name="Spending").click()
             navigate_spending_to_month(page, "2026-12")
-            expect(stat_card(page, "Gross Spend")).to_contain_text("$579.20")
+            expect(stat_card(page, "Gross Spend")).to_contain_text("$800.60")
             expect(stat_card(page, "Confirmed Refunds")).to_contain_text("-$84.00")
-            expect(stat_card(page, "Net Spend")).to_contain_text("$495.20")
+            expect(stat_card(page, "Net Spend")).to_contain_text("$716.60")
             expect(stat_card(page, "Pending Returns")).to_contain_text("$0.00")
 
             groceries_bar = page.locator(".spending-tag-row").filter(has_text="#groceries")
             household_bar = page.locator(".spending-tag-row").filter(has_text="#household")
-            expect(groceries_bar).to_contain_text("$166.20")
+            expect(groceries_bar).to_contain_text("$254.20")
             expect(groceries_bar).to_contain_text("(after -$18.00 refund)")
-            expect(household_bar).to_contain_text("$129.00")
+            expect(household_bar).to_contain_text("$217.00")
             expect(household_bar).to_contain_text("(after -$66.00 refund)")
             assert_no_horizontal_overflow(page, "desktop-spending-light")
             maybe_shot(page, shot_dir, "desktop-spending-light.png", full_page=True)
@@ -300,11 +300,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 "() => getComputedStyle(document.body).backgroundColor === 'rgb(250, 247, 242)'"
             )
 
-            # Empty month state via Previous month button
-            page.get_by_role("button", name="Previous month").click()
-            expect(page.get_by_text("2026-11", exact=True)).to_be_visible()
-            expect(page.get_by_text("No expenses or refunds recorded for November 2026")).to_be_visible()
-            page.get_by_role("button", name="Next month").click()
+            # Empty month state via Previous month button (Oct & Nov 2026 are seeded; Sep 2026 is empty)
+            navigate_spending_to_month(page, "2026-09")
+            expect(page.get_by_text("2026-09", exact=True)).to_be_visible()
+            expect(page.get_by_text("No expenses or refunds recorded for September 2026")).to_be_visible()
+            navigate_spending_to_month(page, "2026-12")
             expect(page.get_by_text("2026-12", exact=True)).to_be_visible()
 
             # --- 6. Mobile viewport check (390x844, light mode, open refunds + Spending, zero overflow) ---
@@ -313,13 +313,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             attach_error_listeners(mpage, console_errors, page_errors)
             mpage.goto(base_url, wait_until="networkidle")
             mpage.get_by_role("button", name="Alex").click()
-            expect(mpage.locator(".balance-amount")).to_have_text("+$74.10")
+            expect(mpage.locator(".balance-amount")).to_have_text("+$103.10")
             expect(mpage.locator(".ledger-card-refund-confirmed").first).to_be_visible()
             assert_no_horizontal_overflow(mpage, "mobile-ledger-refunds")
 
             mpage.get_by_role("tab", name="Spending").click()
             navigate_spending_to_month(mpage, "2026-12")
-            expect(stat_card(mpage, "Net Spend")).to_contain_text("$495.20")
+            expect(stat_card(mpage, "Net Spend")).to_contain_text("$716.60")
             expect(mpage.locator(".spending-tag-row").filter(has_text="#groceries")).to_be_visible()
             assert_no_horizontal_overflow(mpage, "mobile-spending")
             maybe_shot(mpage, shot_dir, "mobile-refunds-and-spending.png", full_page=True)
@@ -328,7 +328,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # --- 7. Settle up as Sam with confirmed refunds -> verify settled_refunds snapshots below line ---
             page.get_by_role("tab", name="Ledger").click()
             page.get_by_role("group", name="Switch demo user").get_by_role("button", name="Sam").click()
-            expect(page.locator(".balance-amount")).to_have_text("-$74.10")
+            expect(page.locator(".balance-amount")).to_have_text("-$103.10")
             page.get_by_role("button", name="Settle Up (Venmo)").click()
             settle_dialog = page.locator("dialog[open]")
             expect(settle_dialog).to_be_visible()
@@ -337,7 +337,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("dialog[open]")).to_have_count(0)
 
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
-            expect(page.get_by_text("✓ Settled up · Dec 23 (C2)")).to_be_visible()
+            expect(page.get_by_text("✓ Settled up · Dec 23 (C4)")).to_be_visible()
             show_more_btn = page.get_by_role("button", name=re.compile(r"Show more \(\d+ settled items\)"))
             expect(show_more_btn).to_be_visible()
             show_more_btn.click()

@@ -235,7 +235,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Verify group_updated and default_split_updated diffs in Activity Log.
             page.get_by_role("tab", name="Activity").click()
             expect(page.locator("#panel-activity")).to_be_visible()
-            grp_row = page.locator(".activity-row").filter(has_text="updated group settings")
+            grp_row = page.locator(".activity-row").filter(
+                has_text="updated group settings (name, icon, simplify debts)"
+            )
             expect(grp_row).to_be_visible()
             grp_row.get_by_role("button", name=re.compile(r"^View details for ")).click()
             grp_panel = grp_row.locator(".activity-detail-panel")

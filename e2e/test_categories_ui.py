@@ -96,38 +96,39 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("button", name="Alex", exact=False).first.click()
             expect(page.locator(".balance-card")).to_be_visible()
 
-            # 1a. Open Group Settings -> verify starter categories and add custom category "Pets".
+            # 1a. Open Group Settings -> verify starter + seeded Pets categories (12) and add custom category "Hobbies".
             page.get_by_role("tab", name="Settings").click()
             settings_panel = page.locator("#panel-settings")
             expect(settings_panel.get_by_role("heading", name="Categories")).to_be_visible()
 
             cat_list = settings_panel.get_by_role("list", name="Group categories")
-            expect(cat_list.locator(".settings-category-chip")).to_have_count(11)
+            expect(cat_list.locator(".settings-category-chip")).to_have_count(12)
             expect(cat_list.locator(".settings-category-name", has_text="Groceries")).to_be_visible()
+            expect(cat_list.locator(".settings-category-name", has_text="Pets")).to_be_visible()
             expect(cat_list.locator(".settings-category-name", has_text="Other")).to_be_visible()
             expect(cat_list.get_by_role("button", name="Remove Other category")).to_have_count(0)
 
             add_cat_input = settings_panel.get_by_label("Add Category")
-            add_cat_input.fill("Pets")
+            add_cat_input.fill("Hobbies")
             settings_panel.get_by_role("button", name="+ Add Category").click()
-            expect(settings_panel.get_by_role("status").filter(has_text='Added category "Pets".')).to_be_visible()
-            expect(cat_list.locator(".settings-category-chip")).to_have_count(12)
-            expect(cat_list.get_by_role("button", name="Remove Pets category")).to_be_visible()
+            expect(settings_panel.get_by_role("status").filter(has_text='Added category "Hobbies".')).to_be_visible()
+            expect(cat_list.locator(".settings-category-chip")).to_have_count(13)
+            expect(cat_list.get_by_role("button", name="Remove Hobbies category")).to_be_visible()
 
             # Duplicate category validation rejects case-insensitive match client-side.
-            add_cat_input.fill("pets")
+            add_cat_input.fill("hobbies")
             settings_panel.get_by_role("button", name="+ Add Category").click()
-            expect(settings_panel.get_by_role("alert")).to_contain_text('Category "pets" already exists')
+            expect(settings_panel.get_by_role("alert")).to_contain_text('Category "hobbies" already exists')
             expect(add_cat_input).to_have_attribute("aria-invalid", "true")
             expect(add_cat_input).to_be_focused()
             add_cat_input.fill("")
 
-            # Reload and verify "Pets" persists.
+            # Reload and verify "Hobbies" persists.
             page.reload(wait_until="networkidle")
             settings_panel = page.locator("#panel-settings")
             cat_list = settings_panel.get_by_role("list", name="Group categories")
-            expect(cat_list.locator(".settings-category-chip")).to_have_count(12)
-            expect(cat_list.locator(".settings-category-name", has_text="Pets")).to_be_visible()
+            expect(cat_list.locator(".settings-category-chip")).to_have_count(13)
+            expect(cat_list.locator(".settings-category-name", has_text="Hobbies")).to_be_visible()
             assert_no_horizontal_overflow(page, "desktop-light-settings-categories")
             page.mouse.move(0, 0)
             maybe_shot(page, shot_dir, "desktop-categories-settings-light.png", full_page=True)
@@ -140,7 +141,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             grp_row.get_by_role("button", name=re.compile(r"^View details for ")).click()
             grp_panel = grp_row.locator(".activity-detail-panel")
             expect(grp_panel).to_contain_text("Categories")
-            expect(grp_panel).to_contain_text("Pets")
+            expect(grp_panel).to_contain_text("Hobbies")
 
             # 1c. Switch to Ledger -> add an Auto-category expense ("Trader Joe's Groceries" -> Groceries).
             page.get_by_role("tab", name="Ledger").click()
@@ -160,34 +161,34 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(tj_card).to_be_visible()
             expect(tj_card.locator(".badge-category")).to_have_text("Groceries")
 
-            # 1d. Add an expense with custom category "Pets" + freeform tag "#vet".
+            # 1d. Add an expense with custom category "Hobbies" + freeform tag "#paint".
             page.locator(".balance-card").get_by_role("button", name="+ Add Expense").click()
             add_dialog = page.locator("dialog[open]")
             expect(add_dialog).to_be_visible()
-            add_dialog.get_by_label("Description").fill("Neighborhood Vet Checkup")
+            add_dialog.get_by_label("Description").fill("Watercolor Paint Kit")
             add_dialog.get_by_label("Amount ($)").fill("65.00")
-            add_dialog.locator("#add-exp-category").select_option("Pets")
-            add_dialog.get_by_label("Tags (optional, comma-separated)").fill("vet")
+            add_dialog.locator("#add-exp-category").select_option("Hobbies")
+            add_dialog.get_by_label("Tags (optional, comma-separated)").fill("paint")
             add_dialog.get_by_role("button", name="Add Expense").click()
             expect(add_dialog).to_have_count(0)
 
-            vet_card = page.locator(".ledger-card").filter(has_text="Neighborhood Vet Checkup").first
-            expect(vet_card).to_be_visible()
-            expect(vet_card.locator(".badge-category")).to_have_text("Pets")
-            expect(vet_card.locator(".badge").filter(has_text="#vet")).to_be_visible()
+            hobby_card = page.locator(".ledger-card").filter(has_text="Watercolor Paint Kit").first
+            expect(hobby_card).to_be_visible()
+            expect(hobby_card.locator(".badge-category")).to_have_text("Hobbies")
+            expect(hobby_card.locator(".badge").filter(has_text="#paint")).to_be_visible()
             assert_no_horizontal_overflow(page, "desktop-light-ledger-categories")
             page.mouse.move(0, 0)
             maybe_shot(page, shot_dir, "desktop-categories-ledger-light.png", full_page=True)
 
-            # 1e. Filter Ledger by Category "Pets" and clear back to all.
+            # 1e. Filter Ledger by Category "Hobbies" and clear back to all.
             cat_filter = page.locator("#ledger-category-filter")
-            cat_filter.select_option("Pets")
-            expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Neighborhood Vet Checkup")).to_be_visible()
+            cat_filter.select_option("Hobbies")
+            expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Watercolor Paint Kit")).to_be_visible()
             expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Trader Joe's Groceries")).to_have_count(0)
 
             cat_filter.select_option("all")
             expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Trader Joe's Groceries")).to_be_visible()
-            expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Neighborhood Vet Checkup")).to_be_visible()
+            expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Watercolor Paint Kit")).to_be_visible()
 
             # 1f. Spending tab: verify Category Breakdown + Tag Breakdown, light & dark shots, interactive filtering.
             page.get_by_role("tab", name="Spending").click()
@@ -198,9 +199,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             cat_chip_group = spending_panel.get_by_role("group", name="Filter spending by category")
             tag_chip_group = spending_panel.get_by_role("group", name="Filter spending by tag")
-            expect(cat_chip_group.get_by_role("button", name="Pets", exact=True)).to_be_visible()
+            expect(cat_chip_group.get_by_role("button", name="Hobbies", exact=True)).to_be_visible()
             expect(cat_chip_group.get_by_role("button", name="Groceries", exact=True)).to_be_visible()
-            expect(tag_chip_group.get_by_role("button", name="#vet", exact=True)).to_be_visible()
+            expect(tag_chip_group.get_by_role("button", name="#paint", exact=True)).to_be_visible()
 
             net_stat = spending_panel.locator(".spending-stat-card-net .spending-stat-value")
             unfiltered_net = net_stat.inner_text()
@@ -218,25 +219,25 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.emulate_media(color_scheme="light")
             page.wait_for_function("() => getComputedStyle(document.body).backgroundColor !== 'rgb(22, 20, 18)'")
 
-            # Filter Spending by Category "Pets" -> Net Spend becomes $65.00 while other chips remain selectable.
-            pets_chip = cat_chip_group.get_by_role("button", name="Pets", exact=True)
-            pets_chip.click()
-            expect(pets_chip).to_have_attribute("aria-pressed", "true")
+            # Filter Spending by Category "Hobbies" -> Net Spend becomes $65.00 while other chips remain selectable.
+            hobbies_chip = cat_chip_group.get_by_role("button", name="Hobbies", exact=True)
+            hobbies_chip.click()
+            expect(hobbies_chip).to_have_attribute("aria-pressed", "true")
             expect(net_stat).to_have_text("$65.00")
             expect(spending_panel.get_by_role("button", name="Clear filters")).to_be_visible()
             # Filter chips stay populated across the full unfiltered month.
             expect(cat_chip_group.get_by_role("button", name="Groceries", exact=True)).to_be_visible()
 
-            # Combine with Tag filter "#vet" -> still $65.00.
-            vet_chip = tag_chip_group.get_by_role("button", name="#vet", exact=True)
-            vet_chip.click()
-            expect(vet_chip).to_have_attribute("aria-pressed", "true")
+            # Combine with Tag filter "#paint" -> still $65.00.
+            paint_chip = tag_chip_group.get_by_role("button", name="#paint", exact=True)
+            paint_chip.click()
+            expect(paint_chip).to_have_attribute("aria-pressed", "true")
             expect(net_stat).to_have_text("$65.00")
 
             # Clear filters -> restores full unfiltered Net Spend.
             spending_panel.get_by_role("button", name="Clear filters").click()
-            expect(pets_chip).to_have_attribute("aria-pressed", "false")
-            expect(vet_chip).to_have_attribute("aria-pressed", "false")
+            expect(hobbies_chip).to_have_attribute("aria-pressed", "false")
+            expect(paint_chip).to_have_attribute("aria-pressed", "false")
             expect(spending_panel.get_by_role("button", name="Clear filters")).to_have_count(0)
             expect(net_stat).to_have_text(unfiltered_net)
 
@@ -247,19 +248,19 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             tag_breakdown_card = spending_panel.locator("article.card").filter(
                 has=page.get_by_role("heading", name="Tag Breakdown")
             )
-            pets_cat_bar = cat_breakdown_card.locator(".spending-bar-btn").filter(has_text="Pets").first
-            pets_cat_bar.click()
-            expect(pets_cat_bar).to_have_attribute("aria-pressed", "true")
+            hobbies_cat_bar = cat_breakdown_card.locator(".spending-bar-btn").filter(has_text="Hobbies").first
+            hobbies_cat_bar.click()
+            expect(hobbies_cat_bar).to_have_attribute("aria-pressed", "true")
             expect(net_stat).to_have_text("$65.00")
 
-            vet_tag_bar = tag_breakdown_card.locator(".spending-bar-btn").filter(has_text="#vet").first
-            vet_tag_bar.click()
-            expect(vet_tag_bar).to_have_attribute("aria-pressed", "true")
+            paint_tag_bar = tag_breakdown_card.locator(".spending-bar-btn").filter(has_text="#paint").first
+            paint_tag_bar.click()
+            expect(paint_tag_bar).to_have_attribute("aria-pressed", "true")
             expect(net_stat).to_have_text("$65.00")
 
             spending_panel.get_by_role("button", name="Clear filters").click()
-            expect(pets_cat_bar).to_have_attribute("aria-pressed", "false")
-            expect(vet_tag_bar).to_have_attribute("aria-pressed", "false")
+            expect(hobbies_cat_bar).to_have_attribute("aria-pressed", "false")
+            expect(paint_tag_bar).to_have_attribute("aria-pressed", "false")
             expect(net_stat).to_have_text(unfiltered_net)
 
             # 1g. Edit an expense's category in ItemDetailView ("Trader Joe's Groceries": Groceries -> Dining).
@@ -278,50 +279,50 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 page.locator(".ledger-card").filter(has_text="Trader Joe's Groceries").first.locator(".badge-category")
             ).to_have_text("Dining")
 
-            # 1h. Remove custom category "Pets" from Group Settings, then edit an unrelated field on
-            #     "Neighborhood Vet Checkup" to verify its archived "Pets" category is preserved!
+            # 1h. Remove custom category "Hobbies" from Group Settings, then edit an unrelated field on
+            #     "Watercolor Paint Kit" to verify its archived "Hobbies" category is preserved!
             page.get_by_role("tab", name="Settings").click()
             settings_panel = page.locator("#panel-settings")
-            settings_panel.get_by_role("button", name="Remove Pets category").click()
-            expect(settings_panel.get_by_role("status").filter(has_text='Removed category "Pets".')).to_be_visible()
-            expect(settings_panel.get_by_role("button", name="Remove Pets category")).to_have_count(0)
+            settings_panel.get_by_role("button", name="Remove Hobbies category").click()
+            expect(settings_panel.get_by_role("status").filter(has_text='Removed category "Hobbies".')).to_be_visible()
+            expect(settings_panel.get_by_role("button", name="Remove Hobbies category")).to_have_count(0)
 
             page.get_by_role("tab", name="Ledger").click()
-            vet_card = page.locator(".ledger-card").filter(has_text="Neighborhood Vet Checkup").first
-            expect(vet_card.locator(".badge-category")).to_have_text("Pets")
-            page.get_by_role("button", name="Neighborhood Vet Checkup").first.click()
+            hobby_card = page.locator(".ledger-card").filter(has_text="Watercolor Paint Kit").first
+            expect(hobby_card.locator(".badge-category")).to_have_text("Hobbies")
+            page.get_by_role("button", name="Watercolor Paint Kit").first.click()
             expect(page.get_by_role("heading", name="Complete Item History")).to_be_visible()
             page.get_by_role("button", name="Edit", exact=True).click()
 
             edit_cat_select = page.locator("#edit-category")
-            expect(edit_cat_select).to_have_value("Pets")
-            expect(edit_cat_select.locator('option[value="Pets"]')).to_have_text("Pets (archived)")
+            expect(edit_cat_select).to_have_value("Hobbies")
+            expect(edit_cat_select.locator('option[value="Hobbies"]')).to_have_text("Hobbies (archived)")
 
-            # Change description without touching category -> category stays "Pets".
-            page.get_by_label("Description").fill("Neighborhood Vet Follow-up")
+            # Change description without touching category -> category stays "Hobbies".
+            page.get_by_label("Description").fill("Watercolor Brushes & Kit")
             page.get_by_role("button", name="Save Changes").click()
             expect(page.get_by_text("Edit Expense, Payer & Split")).to_have_count(0)
-            expect(page.get_by_role("heading", name="Neighborhood Vet Follow-up")).to_be_visible()
-            expect(page.locator(".badge-category").first).to_have_text("Pets")
+            expect(page.get_by_role("heading", name="Watercolor Brushes & Kit")).to_be_visible()
+            expect(page.locator(".badge-category").first).to_have_text("Hobbies")
             page.get_by_role("button", name="← Back to Ledger").click()
 
-            updated_vet = page.locator(".ledger-card").filter(has_text="Neighborhood Vet Follow-up").first
-            expect(updated_vet).to_be_visible()
-            expect(updated_vet.locator(".badge-category")).to_have_text("Pets")
+            updated_hobby = page.locator(".ledger-card").filter(has_text="Watercolor Brushes & Kit").first
+            expect(updated_hobby).to_be_visible()
+            expect(updated_hobby.locator(".badge-category")).to_have_text("Hobbies")
 
-            # Verify removed category "Pets" still appears in SpendingView for the older expense.
+            # Verify removed category "Hobbies" still appears in SpendingView for the older expense.
             page.get_by_role("tab", name="Spending").click()
             spending_panel = page.locator("#panel-spending")
             expect(spending_panel.get_by_role("heading", name="Category Breakdown")).to_be_visible()
             cat_breakdown_card = spending_panel.locator("article.card").filter(
                 has=page.get_by_role("heading", name="Category Breakdown")
             )
-            expect(cat_breakdown_card.locator(".spending-bar-btn").filter(has_text="Pets").first).to_contain_text(
+            expect(cat_breakdown_card.locator(".spending-bar-btn").filter(has_text="Hobbies").first).to_contain_text(
                 "$65.00"
             )
             expect(
                 spending_panel.get_by_role("group", name="Filter spending by category").get_by_role(
-                    "button", name="Pets", exact=True
+                    "button", name="Hobbies", exact=True
                 )
             ).to_be_visible()
 

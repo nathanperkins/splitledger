@@ -75,27 +75,27 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.goto(base_url, wait_until="networkidle")
             page.get_by_role("button", name="Sam").click()
             expect(page.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("-$129.10")
+            expect(page.locator(".balance-amount")).to_have_text("-$158.10")
 
-            # Verify C1 top settlement line already shows its triggering payment summary and is not masked by role="separator".
+            # Verify C3 top settlement line already shows its triggering payment summary and is not masked by role="separator".
             top_line = page.locator(".settlement-line").first
             assert top_line.get_attribute("role") is None, "settlement-line must not use role=separator"
-            expect(top_line).to_contain_text("Settled up · Dec 15 (C1) · You paid Alex $90.00 via Venmo")
+            expect(top_line).to_contain_text("Settled up · Dec 15 (C3) · You paid Alex $90.00 via Venmo")
 
-            # 1. Record an earlier partial payment ($29.10 via Zelle) -> stays open, no C2 yet.
+            # 1. Record an earlier partial payment ($58.10 via Zelle) -> stays open, no C4 yet.
             page.get_by_role("button", name="Settle Up (Venmo)").click()
             dialog = page.locator("dialog[open]")
             expect(dialog).to_be_visible()
-            dialog.locator("#settle-amount").fill("29.10")
+            dialog.locator("#settle-amount").fill("58.10")
             dialog.locator("#settle-method").select_option("zelle")
             dialog.locator("#settle-date").fill("2026-12-22")
             dialog.locator("#settle-note").fill("Partial Zelle transfer")
             dialog.get_by_role("button", name="Mark as Settled").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
             expect(page.locator(".balance-amount")).to_have_text("-$100.00")
-            expect(page.locator(".ledger-card-settlement").filter(has_text="$29.10")).to_be_visible()
+            expect(page.locator(".ledger-card-settlement").filter(has_text="$58.10")).to_be_visible()
 
-            # 2. Record final closing payment ($100.00 via Bank) -> stamps C2 closing BOTH payments + settled adjustment.
+            # 2. Record final closing payment ($100.00 via Bank) -> stamps C4 closing BOTH payments + settled adjustment.
             page.get_by_role("button", name="Settle Up (Venmo)").click()
             dialog = page.locator("dialog[open]")
             expect(dialog).to_be_visible()
@@ -107,11 +107,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("dialog[open]")).to_have_count(0)
 
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
-            c2_line = page.locator(".settlement-line").first
-            expect(c2_line).to_contain_text("Settled up · Dec 23 (C2) · You paid Alex $100.00 via Bank")
+            c4_line = page.locator(".settlement-line").first
+            expect(c4_line).to_contain_text("Settled up · Dec 23 (C4) · You paid Alex $100.00 via Bank")
 
-            # 3. Expand Show more with exact count (9 settled items = 8 expenses + 1 confirmed refund).
-            show_more_btn = page.get_by_role("button", name="Show more (9 settled items) ▾")
+            # 3. Expand Show more with exact count (22 settled items = 13 prior + 8 open expenses + 1 confirmed refund).
+            show_more_btn = page.get_by_role("button", name="Show more (22 settled items) ▾")
             expect(show_more_btn).to_be_visible()
             expect(show_more_btn).to_have_attribute("aria-expanded", "false")
             show_more_btn.click()
@@ -121,39 +121,41 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(hide_btn).to_have_attribute("aria-expanded", "true")
 
             cycle_sections = page.locator(".settled-cycle-group")
-            expect(cycle_sections).to_have_count(2)
-            expect(cycle_sections.nth(0)).to_have_attribute("data-cycle-label", "C2")
-            expect(cycle_sections.nth(1)).to_have_attribute("data-cycle-label", "C1")
+            expect(cycle_sections).to_have_count(4)
+            expect(cycle_sections.nth(0)).to_have_attribute("data-cycle-label", "C4")
+            expect(cycle_sections.nth(1)).to_have_attribute("data-cycle-label", "C3")
+            expect(cycle_sections.nth(2)).to_have_attribute("data-cycle-label", "C2")
+            expect(cycle_sections.nth(3)).to_have_attribute("data-cycle-label", "C1")
 
-            c2_section = cycle_sections.nth(0)
-            c1_section = cycle_sections.nth(1)
+            c4_section = cycle_sections.nth(0)
+            c3_section = cycle_sections.nth(1)
 
-            # C2 section has both closing $100.00 Bank payment (no duplicated date!) and earlier $29.10 Zelle payment.
-            c2_bank = c2_section.locator(".ledger-card-settlement-closed").filter(has_text="$100.00")
-            c2_zelle = c2_section.locator(".ledger-card-settlement-closed").filter(has_text="$29.10")
-            expect(c2_bank).to_contain_text("Settled in C2")
-            expect(c2_bank).to_contain_text("Closed cycle C2")
-            assert "Closed cycle C2 (Dec 23)" not in c2_bank.inner_text(), (
-                f"Expected no duplicated date on same-day closing payment, got: {c2_bank.inner_text()!r}"
+            # C4 section has both closing $100.00 Bank payment (no duplicated date!) and earlier $58.10 Zelle payment.
+            c4_bank = c4_section.locator(".ledger-card-settlement-closed").filter(has_text="$100.00")
+            c4_zelle = c4_section.locator(".ledger-card-settlement-closed").filter(has_text="$58.10")
+            expect(c4_bank).to_contain_text("Settled in C4")
+            expect(c4_bank).to_contain_text("Closed cycle C4")
+            assert "Closed cycle C4 (Dec 23)" not in c4_bank.inner_text(), (
+                f"Expected no duplicated date on same-day closing payment, got: {c4_bank.inner_text()!r}"
             )
-            expect(c2_zelle).to_contain_text("Earlier payment closed in C2 (Dec 23)")
+            expect(c4_zelle).to_contain_text("Earlier payment closed in C4 (Dec 23)")
 
-            # C2 has settled Sushi Dinner adjustment, Target Household, and confirmed refund.
-            expect(c2_section.locator(".ledger-card-adj-settled").filter(has_text="Sushi Dinner")).to_contain_text("Settled in C2")
-            expect(c2_section.locator(".ledger-card-settled").filter(has_text="Target Household")).to_be_visible()
-            expect(c2_section.locator(".ledger-card-settled").filter(has_text="Returned spoiled avocados & olive oil")).to_be_visible()
+            # C4 has settled Sushi Dinner adjustment, Target Household, and confirmed refund.
+            expect(c4_section.locator(".ledger-card-adj-settled").filter(has_text="Sushi Dinner")).to_contain_text("Settled in C4")
+            expect(c4_section.locator(".ledger-card-settled").filter(has_text="Target Household")).to_be_visible()
+            expect(c4_section.locator(".ledger-card-settled").filter(has_text="Returned spoiled avocados & olive oil")).to_be_visible()
 
             # Assert NO cross-cycle duplication.
-            expect(c2_section.get_by_text("Trader Joe's Groceries")).to_have_count(0)
-            expect(c2_section.get_by_text("Electric Bill")).to_have_count(0)
-            expect(c1_section.get_by_text("Target Household")).to_have_count(0)
-            expect(c1_section.get_by_text("Returned spoiled avocados & olive oil")).to_have_count(0)
+            expect(c4_section.get_by_text("Trader Joe's Groceries")).to_have_count(0)
+            expect(c4_section.get_by_text("Electric Bill")).to_have_count(0)
+            expect(c3_section.get_by_text("Target Household")).to_have_count(0)
+            expect(c3_section.get_by_text("Returned spoiled avocados & olive oil")).to_have_count(0)
 
-            # C1 section has its own settlement line divider, closing $90.00 Venmo payment, and untouched C1 items.
-            expect(c1_section.locator(".settlement-line")).to_contain_text("Settled up · Dec 15 (C1) · You paid Alex $90.00 via Venmo")
-            expect(c1_section.locator(".ledger-card-settlement-closed").filter(has_text="$90.00")).to_contain_text("Settled in C1")
-            expect(c1_section.locator(".ledger-card-settled").filter(has_text="Trader Joe's Groceries")).to_be_visible()
-            expect(c1_section.locator(".ledger-card-settled").filter(has_text="Electric Bill")).to_be_visible()
+            # C3 section has its own settlement line divider, closing $90.00 Venmo payment, and untouched C3 items.
+            expect(c3_section.locator(".settlement-line")).to_contain_text("Settled up · Dec 15 (C3) · You paid Alex $90.00 via Venmo")
+            expect(c3_section.locator(".ledger-card-settlement-closed").filter(has_text="$90.00")).to_contain_text("Settled in C3")
+            expect(c3_section.locator(".ledger-card-settled").filter(has_text="Trader Joe's Groceries")).to_be_visible()
+            expect(c3_section.locator(".ledger-card-settled").filter(has_text="Electric Bill")).to_be_visible()
 
             assert_no_horizontal_overflow(page, "desktop-multi-settlement-light")
             maybe_shot(page, shot_dir, "desktop-multi-settlement-ledger.png", full_page=True)
@@ -170,32 +172,32 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
 
             # 5. Click settled Sushi Dinner adjustment -> opens unified Item Detail & History view.
-            c2_section.locator(".ledger-card-adj-settled").filter(has_text="Sushi Dinner").click()
+            c4_section.locator(".ledger-card-adj-settled").filter(has_text="Sushi Dinner").click()
             expect(page.get_by_role("heading", name="Complete Item History")).to_be_visible()
-            expect(page.get_by_text("Settled in checkpoint C1")).to_be_visible()
-            expect(page.get_by_text("Settled in checkpoint C2")).to_be_visible()
+            expect(page.get_by_text("Settled in checkpoint C3")).to_be_visible()
+            expect(page.get_by_text("Settled in checkpoint C4")).to_be_visible()
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".settled-cycle-group")).to_have_count(2)
+            expect(page.locator(".settled-cycle-group")).to_have_count(4)
 
-            # 6. Tag filter (#groceries) hides closed settlement payments; search filter "zelle" matches only C2.
+            # 6. Tag filter (#groceries) hides closed settlement payments; search filter "zelle" matches only C4.
             page.get_by_role("group", name="Filter by tag").get_by_role("button", name="#groceries").click()
             expect(page.locator(".ledger-card-settlement-closed")).to_have_count(0)
             expect(page.locator(".ledger-card-settled").filter(has_text="Trader Joe's Groceries")).to_be_visible()
             page.get_by_role("group", name="Filter by tag").get_by_role("button", name="#all").click()
-            expect(page.locator(".ledger-card-settlement-closed")).to_have_count(3)
+            expect(page.locator(".ledger-card-settlement-closed")).to_have_count(5)
 
             search_box = page.locator("#ledger-search")
             search_box.fill("zelle")
             expect(page.locator(".settled-cycle-group")).to_have_count(1)
-            expect(page.locator(".settled-cycle-group").first).to_have_attribute("data-cycle-label", "C2")
+            expect(page.locator(".settled-cycle-group").first).to_have_attribute("data-cycle-label", "C4")
             expect(page.locator(".ledger-card-settlement-closed")).to_have_count(1)
-            expect(page.locator(".ledger-card-settlement-closed")).to_contain_text("$29.10")
+            expect(page.locator(".ledger-card-settlement-closed")).to_contain_text("$58.10")
             search_box.fill("")
-            expect(page.locator(".settled-cycle-group")).to_have_count(2)
+            expect(page.locator(".settled-cycle-group")).to_have_count(4)
 
             # 7. Collapse round-trip (Hide settled items -> aria-expanded=false & cards removed).
             page.get_by_role("button", name="Hide settled items ▴").click()
-            collapsed_btn = page.get_by_role("button", name="Show more (9 settled items) ▾")
+            collapsed_btn = page.get_by_role("button", name="Show more (22 settled items) ▾")
             expect(collapsed_btn).to_be_visible()
             expect(collapsed_btn).to_have_attribute("aria-expanded", "false")
             expect(page.locator(".settled-cycle-group")).to_have_count(0)
@@ -204,7 +206,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("group", name="Switch demo user").get_by_role("button", name="Alex", exact=True).click()
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
             expect(page.locator(".settlement-line").first).to_contain_text("Sam paid you $100.00 via Bank")
-            page.get_by_role("button", name="Show more (9 settled items) ▾").click()
+            page.get_by_role("button", name="Show more (22 settled items) ▾").click()
             expect(page.locator(".settled-cycle-group").nth(1).locator(".settlement-line")).to_contain_text("Sam paid you $90.00 via Venmo")
             expect(page.locator(".ledger-card-settlement-closed").first).to_contain_text("Sam paid you")
             ctx.close()
@@ -216,11 +218,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mpage.goto(base_url, wait_until="networkidle")
             mpage.get_by_role("button", name="Sam").click()
             expect(mpage.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
-            mpage.get_by_role("button", name="Show more (9 settled items) ▾").click()
-            expect(mpage.locator(".settled-cycle-group")).to_have_count(2)
-            expect(mpage.locator(".settlement-line")).to_have_count(2)
-            expect(mpage.locator(".settlement-line").nth(0)).to_contain_text("C2")
-            expect(mpage.locator(".settlement-line").nth(1)).to_contain_text("C1")
+            mpage.get_by_role("button", name="Show more (22 settled items) ▾").click()
+            expect(mpage.locator(".settled-cycle-group")).to_have_count(4)
+            expect(mpage.locator(".settlement-line")).to_have_count(4)
+            expect(mpage.locator(".settlement-line").nth(0)).to_contain_text("C4")
+            expect(mpage.locator(".settlement-line").nth(1)).to_contain_text("C3")
+            expect(mpage.locator(".settlement-line").nth(2)).to_contain_text("C2")
+            expect(mpage.locator(".settlement-line").nth(3)).to_contain_text("C1")
             assert_no_horizontal_overflow(mpage, "mobile-multi-settlement")
             maybe_shot(mpage, shot_dir, "mobile-multi-settlement-ledger.png", full_page=True)
             mctx.close()

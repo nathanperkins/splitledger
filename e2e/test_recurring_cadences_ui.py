@@ -172,7 +172,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # 5. Verify Activity tab displays Frequency + weekday Schedule cleanly on recurring_created entries.
             page.get_by_role("tab", name="Activity").click()
             expect(page.locator("#panel-activity")).to_be_visible()
-            biweekly_act = page.locator(".activity-row").filter(has_text="to repeat biweekly")
+            biweekly_act = page.locator(".activity-row").filter(has_text="Lawn Crew").filter(has_text="to repeat biweekly")
             expect(biweekly_act).to_be_visible()
             biweekly_act.locator("button[aria-expanded]").click()
             biweekly_panel = biweekly_act.locator(".activity-detail-panel")
