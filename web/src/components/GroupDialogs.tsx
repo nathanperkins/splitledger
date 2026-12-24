@@ -1,5 +1,12 @@
-import { useState, type FormEvent } from 'react';
-import { api, type GroupDetailDTO, type UserDTO } from '../api/client';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, type GroupDetailDTO, type PushConfigDTO, type UserDTO } from '../api/client';
+import {
+  applicationServerKeyMatches,
+  getExistingPushSubscription,
+  getPushSupportInfo,
+  serializePushSubscription,
+  urlBase64ToUint8Array,
+} from '../lib/push';
 import { ModalDialog } from './ModalDialog';
 import {
   createInitialSplitDraft,
@@ -461,6 +468,223 @@ export function ProfileSettingsDialog({
   );
 }
 
+function PushNotificationsSection({ userId }: { userId: string }) {
+  const [pushConfig, setPushConfig] = useState<PushConfigDTO | null>(null);
+  const [configError, setConfigError] = useState('');
+  const [subscribed, setSubscribed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [toggleError, setToggleError] = useState('');
+  const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => getPushSupportInfo().permission,
+  );
+  const support = getPushSupportInfo();
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setConfigError('');
+    setToggleError('');
+    api
+      .getPushConfig(controller.signal)
+      .then((cfg) => {
+        if (mountedRef.current && !controller.signal.aborted && userIdRef.current === userId) {
+          setPushConfig(cfg);
+        }
+      })
+      .catch((err) => {
+        if (mountedRef.current && !controller.signal.aborted && userIdRef.current === userId) {
+          setConfigError(
+            err instanceof Error ? err.message : 'Unable to check notification status.',
+          );
+        }
+      });
+
+    if (support.supported) {
+      getExistingPushSubscription()
+        .then((sub) => {
+          if (mountedRef.current && !controller.signal.aborted && userIdRef.current === userId) {
+            setSubscribed(sub !== null);
+            setPermission(getPushSupportInfo().permission);
+          }
+        })
+        .catch(() => {
+          // Ignore passive subscription probe errors.
+        });
+    }
+
+    return () => controller.abort();
+  }, [userId, support.supported]);
+
+  const handleEnable = async () => {
+    if (busyRef.current || !pushConfig?.enabled || !pushConfig.vapid_public_key) {
+      return;
+    }
+    const startUserId = userId;
+    busyRef.current = true;
+    setBusy(true);
+    setToggleError('');
+    try {
+      const nextPermission = await Notification.requestPermission();
+      if (!mountedRef.current || userIdRef.current !== startUserId) {
+        return;
+      }
+      setPermission(nextPermission);
+      if (nextPermission !== 'granted') {
+        if (nextPermission === 'denied') {
+          setToggleError('Notifications are blocked in your browser settings.');
+        }
+        return;
+      }
+      const reg =
+        (await navigator.serviceWorker.getRegistration('/')) ??
+        (await navigator.serviceWorker.register('/sw.js'));
+      await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      let createdFreshSub = false;
+      if (sub && !applicationServerKeyMatches(sub.options?.applicationServerKey, pushConfig.vapid_public_key)) {
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(pushConfig.vapid_public_key),
+        });
+        createdFreshSub = true;
+      }
+      try {
+        await api.subscribePush(serializePushSubscription(sub));
+      } catch (err) {
+        if (createdFreshSub) {
+          await sub.unsubscribe().catch(() => {});
+        }
+        throw err;
+      }
+      if (mountedRef.current && userIdRef.current === startUserId) {
+        setSubscribed(true);
+      }
+    } catch (err) {
+      if (mountedRef.current && userIdRef.current === startUserId) {
+        setToggleError(
+          err instanceof Error ? err.message : 'Failed to enable notifications.',
+        );
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current && userIdRef.current === startUserId) {
+        setBusy(false);
+      }
+    }
+  };
+
+  const handleDisable = async () => {
+    if (busyRef.current) {
+      return;
+    }
+    const startUserId = userId;
+    busyRef.current = true;
+    setBusy(true);
+    setToggleError('');
+    try {
+      const sub = await getExistingPushSubscription();
+      if (sub) {
+        await api.unsubscribePush(sub.endpoint);
+        await sub.unsubscribe();
+      }
+      if (mountedRef.current && userIdRef.current === startUserId) {
+        setSubscribed(false);
+      }
+    } catch (err) {
+      if (mountedRef.current && userIdRef.current === startUserId) {
+        setToggleError(
+          err instanceof Error ? err.message : 'Failed to disable notifications.',
+        );
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current && userIdRef.current === startUserId) {
+        setBusy(false);
+      }
+    }
+  };
+
+  let statusText = 'Checking status…';
+  let canEnable = false;
+  if (configError) {
+    statusText = 'Unable to check status';
+  } else if (pushConfig && !pushConfig.enabled) {
+    statusText = 'Server push not configured';
+  } else if (support.isIOS && !support.isStandalone) {
+    statusText = 'Add to Home Screen to enable';
+  } else if (!support.supported) {
+    statusText = 'Not supported in this browser';
+  } else if (permission === 'denied') {
+    statusText = 'Blocked in browser settings';
+  } else if (subscribed) {
+    statusText = 'Enabled on this device';
+  } else if (pushConfig) {
+    statusText = 'Off';
+    canEnable = true;
+  }
+
+  return (
+    <section className="notifications-section" aria-labelledby="profile-notifications-heading">
+      <div className="notifications-row">
+        <div>
+          <h2 id="profile-notifications-heading" className="notifications-title">
+            Notifications
+          </h2>
+          <p className="notifications-status" role="status">
+            {statusText}
+          </p>
+        </div>
+        {subscribed ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={() => void handleDisable()}
+          >
+            {busy ? 'Disabling…' : 'Disable Notifications'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy || !canEnable}
+            onClick={() => void handleEnable()}
+          >
+            {busy ? 'Enabling…' : 'Enable Notifications'}
+          </button>
+        )}
+      </div>
+      {configError && (
+        <div className="alert alert-danger" role="alert">
+          {configError}
+        </div>
+      )}
+      {toggleError && (
+        <div className="alert alert-danger" role="alert">
+          {toggleError}
+        </div>
+      )}
+      <p className="hint" style={{ margin: 0 }}>
+        On iPhone/iPad, tap Share → Add to Home Screen first to enable push notifications.
+      </p>
+    </section>
+  );
+}
+
 function ProfileSettingsForm({
   user,
   onCancel,
@@ -535,6 +759,8 @@ function ProfileSettingsForm({
           onChange={(e) => setVenmoHandle(e.target.value)}
         />
       </div>
+
+      <PushNotificationsSection userId={user.id} />
 
       <div className="flex-between" style={{ paddingTop: '0.5rem', borderTop: '1px solid var(--color-border)' }}>
         <button type="button" className="btn btn-danger btn-sm" onClick={onLogout}>

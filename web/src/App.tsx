@@ -21,6 +21,8 @@ import {
   DefaultSplitDialog,
   ProfileSettingsDialog,
 } from './components/GroupDialogs';
+import { InviteAcceptView } from './components/InviteAcceptView';
+import { InvitePartnerDialog } from './components/InvitePartnerDialog';
 import { ItemDetailView } from './components/ItemDetailView';
 import { LedgerFeed } from './components/LedgerFeed';
 import { ModalDialog } from './components/ModalDialog';
@@ -34,6 +36,69 @@ type AuthState =
   | { kind: 'signed_in'; user: UserDTO; devUsers: UserDTO[]; devAuthEnabled: boolean };
 
 type ActiveTab = 'ledger' | 'spending' | 'activity';
+
+const INVITE_PATH_RE = /^\/invite\/([^/]+)\/?$/;
+const PENDING_INVITE_KEY = 'splitledger.pending_invite';
+
+function clearPendingInviteStorage() {
+  try {
+    window.sessionStorage.removeItem(PENDING_INVITE_KEY);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function extractInviteToken(pathname: string): string | null {
+  const m = INVITE_PATH_RE.exec(pathname);
+  if (!m) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(m[1]).trim() || null;
+  } catch {
+    return m[1].trim() || null;
+  }
+}
+
+function readInitialInviteToken(): string | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const direct = extractInviteToken(window.location.pathname);
+  if (direct) {
+    clearPendingInviteStorage();
+    return direct;
+  }
+  if (window.location.pathname === '/') {
+    try {
+      const saved = window.sessionStorage.getItem(PENDING_INVITE_KEY);
+      window.sessionStorage.removeItem(PENDING_INVITE_KEY);
+      if (saved) {
+        const token = extractInviteToken(saved);
+        if (token) {
+          window.history.replaceState({}, '', saved);
+          return token;
+        }
+      }
+    } catch {
+      // Ignore storage access errors.
+    }
+  }
+  return null;
+}
+
+function readInitialDeepLink(): { groupId: string | null; expenseId: string | null } | null {
+  if (typeof window === 'undefined' || window.location.pathname !== '/') {
+    return null;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const groupId = params.get('group')?.trim() || null;
+  const expenseId = params.get('expense')?.trim() || null;
+  if (!groupId && !expenseId) {
+    return null;
+  }
+  return { groupId, expenseId };
+}
 
 function extractRefundIdFromAudit(activity: ActivityLogDTO): string | null {
   for (const raw of [activity.after_json, activity.before_json]) {
@@ -55,6 +120,10 @@ function extractRefundIdFromAudit(activity: ActivityLogDTO): string | null {
 export function App() {
   const [auth, setAuth] = useState<AuthState>({ kind: 'loading' });
   const [authError, setAuthError] = useState('');
+  const [inviteToken, setInviteToken] = useState<string | null>(() => readInitialInviteToken());
+  const pendingDeepLinkRef = useRef<{ groupId: string | null; expenseId: string | null } | null>(
+    readInitialDeepLink(),
+  );
 
   const [groups, setGroups] = useState<GroupSummaryDTO[]>([]);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
@@ -103,6 +172,7 @@ export function App() {
   const [settleUpOpen, setSettleUpOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [defaultSplitOpen, setDefaultSplitOpen] = useState(false);
+  const [invitePartnerOpen, setInvitePartnerOpen] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -142,6 +212,7 @@ export function App() {
     setSelectedExpenseId(null);
     setStopConfirmTarget(null);
     setScanReceiptOpen(false);
+    setInvitePartnerOpen(false);
     setSearchQuery('');
     setActiveTag('all');
     setKnownTags([]);
@@ -233,12 +304,33 @@ export function App() {
           a.created_at.localeCompare(b.created_at),
         );
         setGroups(sorted);
-        setActiveGroupId((prev) => {
-          if (prev && sorted.some((g) => g.id === prev)) {
-            return prev;
+        const deepLink = pendingDeepLinkRef.current;
+        if (deepLink) {
+          pendingDeepLinkRef.current = null;
+          if (deepLink.groupId && sorted.some((g) => g.id === deepLink.groupId)) {
+            setActiveGroupId(deepLink.groupId);
+            if (deepLink.expenseId) {
+              setSelectedExpenseId(deepLink.expenseId);
+            }
+          } else {
+            setActiveGroupId((prev) => {
+              if (prev && sorted.some((g) => g.id === prev)) {
+                return prev;
+              }
+              return sorted[0]?.id ?? null;
+            });
           }
-          return sorted[0]?.id ?? null;
-        });
+          if (window.location.pathname === '/' && window.location.search) {
+            window.history.replaceState({}, '', '/');
+          }
+        } else {
+          setActiveGroupId((prev) => {
+            if (prev && sorted.some((g) => g.id === prev)) {
+              return prev;
+            }
+            return sorted[0]?.id ?? null;
+          });
+        }
         setGroupsReadyForUser(currentUserId);
       })
       .catch((err) => {
@@ -482,7 +574,14 @@ export function App() {
     setSettleUpOpen(false);
     setNewGroupOpen(false);
     setDefaultSplitOpen(false);
+    setInvitePartnerOpen(false);
     setAddMemberOpen(false);
+    setInviteToken(null);
+    pendingDeepLinkRef.current = null;
+    clearPendingInviteStorage();
+    if (window.location.pathname.startsWith('/invite/')) {
+      window.history.replaceState({}, '', '/');
+    }
     resetGroupViewState();
     setGroupsReadyForUser(null);
     setGroups([]);
@@ -805,7 +904,19 @@ export function App() {
               </div>
             </div>
           ) : (
-            <a className="btn btn-primary" href="/api/auth/google/login">
+            <a
+              className="btn btn-primary"
+              href="/api/auth/google/login"
+              onClick={() => {
+                if (inviteToken) {
+                  try {
+                    window.sessionStorage.setItem(PENDING_INVITE_KEY, `/invite/${inviteToken}`);
+                  } catch {
+                    // Ignore storage access errors.
+                  }
+                }
+              }}
+            >
               Sign in with Google
             </a>
           )}
@@ -815,6 +926,38 @@ export function App() {
   }
 
   const user = auth.user;
+
+  if (inviteToken) {
+    return (
+      <InviteAcceptView
+        token={inviteToken}
+        userName={user.name}
+        onJoined={(joinedGroup) => {
+          clearPendingInviteStorage();
+          switchSeqRef.current += 1;
+          resetGroupViewState();
+          setGroupDetail(joinedGroup);
+          setGroups((prev) =>
+            prev.some((g) => g.id === joinedGroup.id) ? prev : [...prev, joinedGroup],
+          );
+          setActiveGroupId(joinedGroup.id);
+          setGroupsReadyForUser(user.id);
+          setInviteToken(null);
+          window.history.replaceState({}, '', '/');
+          switchTab('ledger');
+          bumpRefresh();
+        }}
+        onGoHome={() => {
+          clearPendingInviteStorage();
+          setInviteToken(null);
+          window.history.replaceState({}, '', '/');
+        }}
+        onLogout={() => {
+          void handleLogout();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app-container">
@@ -930,6 +1073,7 @@ export function App() {
                 onScanReceipt={() => setScanReceiptOpen(true)}
                 onSettleUp={() => setSettleUpOpen(true)}
                 onOpenDefaultSplit={() => setDefaultSplitOpen(true)}
+                onInvitePartner={() => setInvitePartnerOpen(true)}
                 onOpenActivity={() => switchTab('activity')}
               />
             )}
@@ -1106,6 +1250,12 @@ export function App() {
               setDefaultSplitOpen(false);
               setAddMemberOpen(true);
             }}
+          />
+
+          <InvitePartnerDialog
+            open={invitePartnerOpen}
+            onClose={() => setInvitePartnerOpen(false)}
+            group={syncedGroup}
           />
 
           <AddMemberDialog

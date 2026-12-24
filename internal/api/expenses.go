@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -14,6 +15,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
@@ -277,12 +279,19 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 	commentText := strings.TrimSpace(in.Body.Comment)
 	icon := strings.TrimSpace(in.Body.Icon)
 
-	var detail ExpenseDetailDTO
+	var (
+		detail    ExpenseDetailDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
 			return err
@@ -388,6 +397,8 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			Splits:       splitRes.OwedByUser,
 			Tags:         normTags,
 		}
+		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, desc, ledger.FormatCents(splitRes.TotalCents))
+		pushBody = summary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -395,7 +406,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			EntityID:    expID,
 			Action:      "created",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s added %s (%s)", caller.Name, desc, ledger.FormatCents(splitRes.TotalCents)),
+			Summary:     summary,
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -497,6 +508,13 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		log.Printf("create expense failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to create expense")
 	}
+
+	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+		Title: groupName,
+		Body:  pushBody,
+		URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(detail.ID),
+		Tag:   "expense-" + detail.ID,
+	})
 
 	return &expenseDetailOutput{Body: detail}, nil
 }
@@ -713,12 +731,19 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 		return nil, err
 	}
 
-	var detail ExpenseDetailDTO
+	var (
+		detail    ExpenseDetailDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		existing, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      in.ExpenseID,
 			GroupID: group.ID,
@@ -960,6 +985,10 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			summary = fmt.Sprintf("%s edited %s (%s → %s)",
 				caller.Name, desc, ledger.FormatCents(existing.AmountCents), ledger.FormatCents(updated.AmountCents))
 		}
+		pushBody = summary
+		if adjDelta != 0 || adjDetail != "" {
+			pushBody = fmt.Sprintf("%s — post-settlement adjustment above the settlement line", summary)
+		}
 		afterState := expenseAuditState{
 			Description:   updated.Description,
 			ExpenseDate:   updated.ExpenseDate,
@@ -998,6 +1027,13 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 		return nil, huma.Error500InternalServerError("failed to update expense")
 	}
 
+	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+		Title: groupName,
+		Body:  pushBody,
+		URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(detail.ID),
+		Tag:   "expense-" + detail.ID,
+	})
+
 	return &expenseDetailOutput{Body: detail}, nil
 }
 
@@ -1006,12 +1042,19 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 		return nil, err
 	}
 
-	var detail ExpenseDetailDTO
+	var (
+		detail    ExpenseDetailDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		existing, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      in.ExpenseID,
 			GroupID: group.ID,
@@ -1073,6 +1116,11 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			return err
 		}
 
+		summary := fmt.Sprintf("%s deleted %s (%s)", caller.Name, deleted.Description, ledger.FormatCents(existing.AmountCents))
+		if adjDelta != 0 || adjDetail != "" {
+			pushBody = fmt.Sprintf("%s — post-settlement adjustment reversal above the settlement line", summary)
+		}
+
 		beforeState := expenseAuditState{
 			Description:  existing.Description,
 			ExpenseDate:  existing.ExpenseDate,
@@ -1099,7 +1147,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			EntityID:    deleted.ID,
 			Action:      "deleted",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s deleted %s (%s)", caller.Name, deleted.Description, ledger.FormatCents(existing.AmountCents)),
+			Summary:     summary,
 			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -1117,6 +1165,15 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 		}
 		log.Printf("delete expense failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to delete expense")
+	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  pushBody,
+			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(detail.ID),
+			Tag:   "expense-" + detail.ID,
+		})
 	}
 
 	return &expenseDetailOutput{Body: detail}, nil
@@ -1231,14 +1288,19 @@ func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput
 
 	var (
 		created    sqlc.ExpenseComment
+		callerID   string
 		callerName string
+		groupName  string
+		expDesc    string
 	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		callerID = caller.ID
 		callerName = caller.Name
+		groupName = group.Name
 
 		exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      in.ExpenseID,
@@ -1253,6 +1315,7 @@ func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput
 		if exp.DeletedAt.Valid {
 			return huma.Error409Conflict("cannot comment on a deleted expense")
 		}
+		expDesc = exp.Description
 
 		now := db.NowRFC3339()
 		c, err := q.CreateExpenseComment(ctx, sqlc.CreateExpenseCommentParams{
@@ -1291,6 +1354,13 @@ func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput
 		return nil, huma.Error500InternalServerError("failed to add comment")
 	}
 
+	s.notifyGroup(ctx, in.GroupID, callerID, push.Message{
+		Title: groupName,
+		Body:  fmt.Sprintf("%s commented on %s: %s", callerName, expDesc, truncateRunes(body, 120)),
+		URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(created.ExpenseID),
+		Tag:   "comment-" + created.ExpenseID,
+	})
+
 	return &createCommentOutput{
 		Body: ExpenseCommentDTO{
 			ID:        created.ID,
@@ -1304,32 +1374,34 @@ func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput
 	}, nil
 }
 
-func verifyReactionTargetInGroup(ctx context.Context, q *sqlc.Queries, groupID, entityType, entityID string) error {
+func verifyReactionTargetInGroup(ctx context.Context, q *sqlc.Queries, groupID, entityType, entityID string) (string, string, error) {
 	switch entityType {
 	case "expense":
-		if _, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+		exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      entityID,
 			GroupID: groupID,
-		}); err != nil {
+		})
+		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return huma.Error404NotFound("expense not found in group")
+				return "", "", huma.Error404NotFound("expense not found in group")
 			}
-			return err
+			return "", "", err
 		}
-		return nil
+		return exp.Description, exp.ID, nil
 	case "comment":
-		if _, err := q.GetExpenseCommentInGroup(ctx, sqlc.GetExpenseCommentInGroupParams{
+		c, err := q.GetExpenseCommentInGroup(ctx, sqlc.GetExpenseCommentInGroupParams{
 			ID:      entityID,
 			GroupID: groupID,
-		}); err != nil {
+		})
+		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return huma.Error404NotFound("comment not found in group")
+				return "", "", huma.Error404NotFound("comment not found in group")
 			}
-			return err
+			return "", "", err
 		}
-		return nil
+		return "a comment", c.ExpenseID, nil
 	default:
-		return huma.Error422UnprocessableEntity("entity_type must be expense or comment")
+		return "", "", huma.Error422UnprocessableEntity("entity_type must be expense or comment")
 	}
 }
 
@@ -1344,16 +1416,30 @@ func (s *server) handleAddReaction(ctx context.Context, in *reactionInput) (*rea
 		return nil, huma.Error422UnprocessableEntity("emoji must not be empty")
 	}
 
-	var reactions []ReactionGroupDTO
+	var (
+		reactions     []ReactionGroupDTO
+		actorID       string
+		actorName     string
+		groupName     string
+		targetLabel   string
+		expenseID     string
+		reactionAdded bool
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
-		if err := verifyReactionTargetInGroup(ctx, q, group.ID, entityType, entityID); err != nil {
+		actorID = caller.ID
+		actorName = caller.Name
+		groupName = group.Name
+		label, expID, err := verifyReactionTargetInGroup(ctx, q, group.ID, entityType, entityID)
+		if err != nil {
 			return err
 		}
-		if err := q.AddReaction(ctx, sqlc.AddReactionParams{
+		targetLabel = label
+		expenseID = expID
+		inserted, err := q.AddReaction(ctx, sqlc.AddReactionParams{
 			ID:         db.NewID(),
 			GroupID:    group.ID,
 			EntityType: entityType,
@@ -1361,9 +1447,11 @@ func (s *server) handleAddReaction(ctx context.Context, in *reactionInput) (*rea
 			UserID:     caller.ID,
 			Emoji:      emoji,
 			CreatedAt:  db.NowRFC3339(),
-		}); err != nil {
+		})
+		if err != nil {
 			return err
 		}
+		reactionAdded = inserted > 0
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
 			return err
@@ -1386,6 +1474,15 @@ func (s *server) handleAddReaction(ctx context.Context, in *reactionInput) (*rea
 		}
 		log.Printf("add reaction failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to add reaction")
+	}
+
+	if reactionAdded {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  fmt.Sprintf("%s reacted %s to %s", actorName, emoji, targetLabel),
+			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(expenseID),
+			Tag:   "reaction-" + expenseID,
+		})
 	}
 
 	out := &reactionOutput{}
@@ -1412,7 +1509,7 @@ func (s *server) handleDeleteReaction(ctx context.Context, in *reactionInput) (*
 		if err != nil {
 			return err
 		}
-		if err := verifyReactionTargetInGroup(ctx, q, group.ID, entityType, entityID); err != nil {
+		if _, _, err := verifyReactionTargetInGroup(ctx, q, group.ID, entityType, entityID); err != nil {
 			return err
 		}
 		if err := q.DeleteReaction(ctx, sqlc.DeleteReactionParams{

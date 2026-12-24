@@ -320,6 +320,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create single-use group invite link
+         * @description Generates a cryptographically random 7-day single-use invite token. Only its SHA-256 hash is stored.
+         */
+        post: operations["create-group-invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/ledger": {
         parameters: {
             query?: never;
@@ -612,10 +632,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/invites/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview group invite
+         * @description Returns safe preview metadata and validity status for an invite link.
+         */
+        get: operations["get-invite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/invites/{token}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept group invite
+         * @description Atomically consumes a valid single-use invite link and adds the caller to the group.
+         */
+        post: operations["accept-invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/push/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Web Push configuration
+         * @description Returns whether Web Push is enabled on the server and its VAPID public key.
+         */
+        get: operations["get-push-config"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/push/subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Subscribe device to Web Push
+         * @description Registers or updates a Web Push subscription owned by the authenticated user.
+         */
+        post: operations["subscribe-push"];
+        /**
+         * Unsubscribe device from Web Push
+         * @description Removes a Web Push subscription owned by the authenticated user.
+         */
+        delete: operations["unsubscribe-push"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AcceptInviteOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AcceptInviteOutputBody.json
+             */
+            readonly $schema?: string;
+            group: components["schemas"]["GroupDetailDTO"];
+        };
         ActivityLogDTO: {
             action: string;
             actor_name: string;
@@ -1243,6 +1356,20 @@ export interface components {
             /** @description Whether Simplify Debts is enabled */
             simplify_debts: boolean;
         };
+        GroupInviteCreatedDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/GroupInviteCreatedDTO.json
+             */
+            readonly $schema?: string;
+            expires_at: string;
+            group_id: string;
+            group_name: string;
+            id: string;
+            invite_url: string;
+            token: string;
+        };
         GroupMemberDTO: {
             avatar_url: string;
             email: string;
@@ -1297,6 +1424,21 @@ export interface components {
             event: string;
             id: string;
             summary: string;
+        };
+        InvitePreviewDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/InvitePreviewDTO.json
+             */
+            readonly $schema?: string;
+            already_member: boolean;
+            expires_at: string;
+            group_icon: string;
+            group_name: string;
+            invited_by_name: string;
+            /** @enum {string} */
+            status: "valid" | "expired" | "used" | "revoked";
         };
         LedgerResponse: {
             /**
@@ -1361,6 +1503,15 @@ export interface components {
             user_id: string;
             venmo_handle: string;
         };
+        OkOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/OkOutputBody.json
+             */
+            readonly $schema?: string;
+            ok: boolean;
+        };
         OpenExpenseSummaryDTO: {
             /** Format: int64 */
             amount_cents: number;
@@ -1404,6 +1555,36 @@ export interface components {
              * @enum {string}
              */
             status?: "pending" | "confirmed";
+        };
+        PushConfigDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PushConfigDTO.json
+             */
+            readonly $schema?: string;
+            /** @description Whether server-side Web Push delivery is configured */
+            enabled: boolean;
+            /** @description Base64url-encoded VAPID public key when enabled */
+            vapid_public_key: string;
+        };
+        PushKeysDTO: {
+            /** @description Client authentication secret */
+            auth: string;
+            /** @description Client P-256 ECDH public key */
+            p256dh: string;
+        };
+        PushSubscriptionDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PushSubscriptionDTO.json
+             */
+            readonly $schema?: string;
+            created_at: string;
+            endpoint: string;
+            id: string;
+            updated_at: string;
         };
         ReactionBody: {
             /**
@@ -1658,6 +1839,18 @@ export interface components {
             /** Format: int64 */
             pending_refunds_cents: number;
         };
+        SubscribePushInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SubscribePushInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description HTTPS Web Push endpoint URL */
+            endpoint: string;
+            /** @description Web Push encryption keys */
+            keys: components["schemas"]["PushKeysDTO"];
+        };
         TagSpendingDTO: {
             /** Format: int64 */
             confirmed_refunds_cents: number;
@@ -1687,6 +1880,16 @@ export interface components {
             to_name: string;
             to_user_id: string;
             to_venmo_handle: string;
+        };
+        UnsubscribePushInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UnsubscribePushInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description HTTPS Web Push endpoint URL to remove */
+            endpoint: string;
         };
         UpdateDefaultSplitInputBody: {
             /**
@@ -2406,6 +2609,38 @@ export interface operations {
             };
         };
     };
+    "create-group-invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupInviteCreatedDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-group-ledger": {
         parameters: {
             query?: {
@@ -3003,6 +3238,167 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque single-use invite token */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePreviewDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "accept-invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque single-use invite token */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptInviteOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-push-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushConfigDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "subscribe-push": {
+        parameters: {
+            query?: never;
+            header?: {
+                "User-Agent"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscribePushInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSubscriptionDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "unsubscribe-push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnsubscribePushInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOutputBody"];
                 };
             };
             /** @description Error */

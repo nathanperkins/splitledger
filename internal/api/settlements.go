@@ -17,6 +17,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 // MemberBalanceDTO represents one member's lifetime net balance in a group.
@@ -772,12 +773,17 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		newCheckpoints []UserCheckpointDTO
 		balDTOs        []MemberBalanceDTO
 		transferDTOs   []TransferSuggestionDTO
+		actorID        string
+		groupName      string
+		pushBody       string
 	)
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
 			return err
@@ -830,6 +836,10 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 
 		summary := fmt.Sprintf("%s paid %s %s via %s",
 			members.Names[fromID], members.Names[toID], ledger.FormatCents(st.AmountCents), st.Method)
+		pushBody = summary
+		if len(newCheckpoints) > 0 {
+			pushBody = fmt.Sprintf("%s — Settlement Line checkpoint stamped", summary)
+		}
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -869,6 +879,13 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		log.Printf("create settlement failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to record settlement")
 	}
+
+	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+		Title: groupName,
+		Body:  pushBody,
+		URL:   "/",
+		Tag:   "settlement-" + createdSt.ID,
+	})
 
 	out := &createSettlementOutput{}
 	out.Body.Settlement = createdSt

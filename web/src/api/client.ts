@@ -45,6 +45,11 @@ export type RefundItemInputDTO = components['schemas']['RefundItemInputDTO'];
 export type SettledRefundDTO = RawSettledRefundDTO;
 export type TagSpendingDTO = components['schemas']['TagSpendingDTO'];
 export type ConfirmRecurringInput = components['schemas']['ConfirmRecurringInputBody'];
+export type PushConfigDTO = components['schemas']['PushConfigDTO'];
+export type PushSubscriptionDTO = components['schemas']['PushSubscriptionDTO'];
+export type SubscribePushInput = components['schemas']['SubscribePushInputBody'];
+export type GroupInviteCreatedDTO = components['schemas']['GroupInviteCreatedDTO'];
+export type InvitePreviewDTO = components['schemas']['InvitePreviewDTO'];
 export type ErrorModel = components['schemas']['ErrorModel'];
 
 export type GroupSummaryDTO = Omit<RawGroupSummaryDTO, 'default_split_config'> & {
@@ -768,6 +773,42 @@ export const api = {
     }
     window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     return { filename };
+  },
+
+  getPushConfig: (signal?: AbortSignal) =>
+    request<PushConfigDTO>('/api/push/config', { signal }),
+
+  subscribePush: (body: SubscribePushInput) =>
+    request<PushSubscriptionDTO>('/api/push/subscribe', {
+      method: 'POST',
+      body,
+    }),
+
+  unsubscribePush: (endpoint: string) => {
+    const body: components['schemas']['UnsubscribePushInputBody'] = { endpoint };
+    return request<components['schemas']['OkOutputBody']>('/api/push/subscribe', {
+      method: 'DELETE',
+      body,
+    });
+  },
+
+  createGroupInvite: (groupId: string) =>
+    request<GroupInviteCreatedDTO>(
+      `/api/groups/${encodeURIComponent(groupId)}/invites`,
+      { method: 'POST' },
+    ),
+
+  getInvite: (token: string, signal?: AbortSignal) =>
+    request<InvitePreviewDTO>(`/api/invites/${encodeURIComponent(token)}`, {
+      signal,
+    }),
+
+  acceptInvite: async (token: string): Promise<{ group: GroupDetailDTO }> => {
+    const raw = await request<components['schemas']['AcceptInviteOutputBody']>(
+      `/api/invites/${encodeURIComponent(token)}/accept`,
+      { method: 'POST' },
+    );
+    return { group: normGroupDetail(raw.group) };
   },
 };
 

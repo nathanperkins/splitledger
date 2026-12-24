@@ -181,3 +181,29 @@ export function formatEventDate(rfc3339OrDate: string): string {
   }
   return trimmed.slice(0, 10);
 }
+
+export function formatEventDateWithYear(rfc3339OrDate: string): string {
+  const trimmed = rfc3339OrDate.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return formatDateWithYear(trimmed);
+  }
+  const temporal = getTemporal();
+  if (temporal) {
+    try {
+      const instant = temporal.Instant.from(trimmed);
+      const tz = temporal.Now.timeZoneId();
+      const localDate = instant.toZonedDateTimeISO(tz).toPlainDate();
+      return localDate.toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    } catch {
+      return formatDateWithYear(trimmed.slice(0, 10));
+    }
+  }
+  return formatDateWithYear(trimmed.slice(0, 10));
+}

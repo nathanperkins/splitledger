@@ -10,7 +10,7 @@ import (
 	"database/sql"
 )
 
-const addReaction = `-- name: AddReaction :exec
+const addReaction = `-- name: AddReaction :execrows
 INSERT OR IGNORE INTO reactions (id, group_id, entity_type, entity_id, user_id, emoji, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?)
 `
@@ -25,8 +25,8 @@ type AddReactionParams struct {
 	CreatedAt  string `json:"created_at"`
 }
 
-func (q *Queries) AddReaction(ctx context.Context, arg AddReactionParams) error {
-	_, err := q.db.ExecContext(ctx, addReaction,
+func (q *Queries) AddReaction(ctx context.Context, arg AddReactionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, addReaction,
 		arg.ID,
 		arg.GroupID,
 		arg.EntityType,
@@ -35,7 +35,10 @@ func (q *Queries) AddReaction(ctx context.Context, arg AddReactionParams) error 
 		arg.Emoji,
 		arg.CreatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const createExpense = `-- name: CreateExpense :one

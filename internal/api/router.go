@@ -17,6 +17,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
@@ -30,16 +31,20 @@ type Deps struct {
 	OAuth    auth.OAuthConfig
 	Storage  storage.Adapter
 	Receipts receipt.Extractor
+	Push     *push.Service
 	Env      string
 	DevAuth  bool
 }
 
 type server struct {
-	deps           Deps
-	devAuthEnabled bool
-	isProd         bool
-	receiptSem     chan struct{}
-	receiptLimiter *receiptRateLimiter
+	deps                Deps
+	devAuthEnabled      bool
+	isProd              bool
+	receiptSem          chan struct{}
+	receiptLimiter      *receiptRateLimiter
+	pushSubLimiter      *receiptRateLimiter
+	inviteCreateLimiter *receiptRateLimiter
+	inviteAccessLimiter *receiptRateLimiter
 }
 
 // HealthResponse describes the JSON payload returned by GET /api/health.
@@ -69,11 +74,14 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	normEnv := strings.ToLower(strings.TrimSpace(deps.Env))
 	isProd := normEnv == "production"
 	s := &server{
-		deps:           deps,
-		devAuthEnabled: deps.DevAuth && IsDevEnv(normEnv),
-		isProd:         isProd,
-		receiptSem:     make(chan struct{}, maxConcurrentReceiptScans),
-		receiptLimiter: newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
+		deps:                deps,
+		devAuthEnabled:      deps.DevAuth && IsDevEnv(normEnv),
+		isProd:              isProd,
+		receiptSem:          make(chan struct{}, maxConcurrentReceiptScans),
+		receiptLimiter:      newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
+		pushSubLimiter:      newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
+		inviteCreateLimiter: newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
+		inviteAccessLimiter: newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
 	}
 
 	r := chi.NewRouter()
@@ -91,6 +99,8 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerHealthRoutes(humaAPI)
 	s.registerAuthRoutes(r, humaAPI)
 	s.registerGroupRoutes(humaAPI)
+	s.registerInviteRoutes(humaAPI)
+	s.registerPushRoutes(humaAPI)
 	s.registerExpenseRoutes(humaAPI)
 	s.registerRefundRoutes(humaAPI)
 	s.registerSettlementRoutes(humaAPI)
@@ -138,8 +148,13 @@ func csrfOriginMiddleware(next http.Handler) http.Handler {
 
 func authCacheHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/auth/session", "/api/auth/me", "/api/auth/dev-users":
+		p := r.URL.Path
+		if p == "/api/auth/session" ||
+			p == "/api/auth/me" ||
+			p == "/api/auth/dev-users" ||
+			strings.HasPrefix(p, "/api/push/") ||
+			strings.HasPrefix(p, "/api/invites/") ||
+			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/invites")) {
 			h := w.Header()
 			h.Set("Cache-Control", "private, no-store")
 			h.Add("Vary", "Cookie")
