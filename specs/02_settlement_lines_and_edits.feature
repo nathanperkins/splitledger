@@ -112,3 +112,20 @@ Feature: Per-User Settlement Lines and Post-Settlement Edits
     And "Alex"'s settled payments under "C2" include both "$18.00" via "venmo" and "$10.00" via "zelle"
     And "Alex"'s settled adjustments under "C2" include "Sushi Dinner" with delta "+$8.00"
     And the open cycle sum equals each user's lifetime net balance
+
+  Scenario: Replacing a duplicate open expense preserves ID, comments, linked refunds, and history
+    Given "Sam" adds a comment "Keep this note" on "Sushi Dinner"
+    And "Alex" records a confirmed "$20.00" proportional refund "Partial Credit" on "Sushi Dinner"
+    When "Alex" replaces duplicate expense "Sushi Dinner" with amount "$110.00" and description "Sushi Dinner Updated"
+    Then "Sushi Dinner Updated" keeps the original expense ID of "Sushi Dinner"
+    And "Sushi Dinner Updated" still has comment "Keep this note", 1 linked refund, and an "edited" history entry
+
+  Scenario: Replacing a duplicate settled expense creates an adjustment above the settlement line
+    Given "Sam" settles "$30.00" via "venmo" on "2026-12-15" creating checkpoint "C1"
+    When "Alex" replaces duplicate expense "Sushi Dinner" with amount "$120.00" and description "Sushi Dinner"
+    Then above checkpoint "C1", one Adjustment card for "Sushi Dinner" shows:
+      | field             | value             |
+      | Already settled   | $100.00 ($50.00)  |
+      | Updated to        | $120.00 ($60.00)  |
+      | Will settle next  | +$10.00           |
+    And "Sam" owes "Alex" "$10.00"

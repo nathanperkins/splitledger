@@ -51,10 +51,11 @@ INSERT INTO import_draft_rows (
     id, draft_id, row_index, row_date, payee, description, amount_cents,
     is_refund, category, tags_json, paid_by_user_id, split_mode, split_config_json,
     fingerprint, duplicate_of_expense_id, duplicate_reason,
+    replace_existing, replace_expense_id,
     suggested_parent_expense_id, selected, committed_at,
     committed_expense_id, committed_refund_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetImportDraftRow :one
@@ -81,6 +82,8 @@ SET row_date = ?,
     fingerprint = ?,
     duplicate_of_expense_id = ?,
     duplicate_reason = ?,
+    replace_existing = ?,
+    replace_expense_id = ?,
     suggested_parent_expense_id = ?,
     selected = ?
 WHERE id = ? AND draft_id = ? AND committed_at IS NULL

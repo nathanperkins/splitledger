@@ -183,6 +183,8 @@ type ImportDraftRow struct {
 	CommittedRefundID        sql.NullString `json:"committed_refund_id"`
 	Category                 string         `json:"category"`
 	Payee                    string         `json:"payee"`
+	ReplaceExisting          int64          `json:"replace_existing"`
+	ReplaceExpenseID         sql.NullString `json:"replace_expense_id"`
 }
 
 type PushSubscription struct {

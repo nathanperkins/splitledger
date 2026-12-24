@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type DuplicateMatchDTO } from '../api/client';
-import { formatDateWithYear } from '../lib/dates';
+import {
+  api,
+  type DuplicateMatchDTO,
+  type EditPreviewResponse,
+  type ExpenseDetailDTO,
+} from '../api/client';
+import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { formatExpenseTitle } from '../lib/expenseLabel';
-import { formatCents } from '../lib/money';
+import { formatCents, formatSignedCents } from '../lib/money';
 
 interface UseDuplicateCheckOptions {
   groupId: string;
@@ -224,12 +229,18 @@ interface DuplicateWarningBannerProps {
   matches: DuplicateMatchDTO[];
   confirmLabel: string;
   blockedOnSubmit: boolean;
+  onReplace?: (match: DuplicateMatchDTO) => void;
+  replacingId?: string | null;
+  disabled?: boolean;
 }
 
 export function DuplicateWarningBanner({
   matches,
   confirmLabel,
   blockedOnSubmit,
+  onReplace,
+  replacingId = null,
+  disabled = false,
 }: DuplicateWarningBannerProps) {
   if (matches.length === 0) {
     return null;
@@ -249,26 +260,298 @@ export function DuplicateWarningBanner({
         </strong>
       </div>
       <ul className="dup-warning-list">
-        {matches.map((m) => (
-          <li key={m.expense_id} className="dup-warning-item">
-            <div className="dup-warning-main">
-              <strong>{formatExpenseTitle(m.payee, m.description)}</strong>
-              <span className="dup-warning-meta">
-                {formatDateWithYear(m.expense_date)} · Paid by {m.paid_by_name}
-              </span>
-            </div>
-            <div className="dup-warning-main">
-              <strong className="mono tabular">{formatCents(m.amount_cents)}</strong>
-              <span className="dup-warning-meta">{m.reason_label}</span>
-            </div>
-          </li>
-        ))}
+        {matches.map((m) => {
+          const title = formatExpenseTitle(m.payee, m.description);
+          return (
+            <li key={m.expense_id} className="dup-warning-item">
+              <div className="dup-warning-main">
+                <strong>{title}</strong>
+                <span className="dup-warning-meta">
+                  {formatDateWithYear(m.expense_date)} · Paid by {m.paid_by_name}
+                </span>
+              </div>
+              <div className="dup-warning-side">
+                <div className="dup-warning-main">
+                  <strong className="mono tabular">{formatCents(m.amount_cents)}</strong>
+                  <span className="dup-warning-meta">{m.reason_label}</span>
+                </div>
+                {onReplace && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    aria-label={`Replace ${title}`}
+                    disabled={disabled || replacingId !== null}
+                    onClick={() => onReplace(m)}
+                  >
+                    {replacingId === m.expense_id ? 'Loading…' : 'Replace'}
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ul>
       <p className="dup-warning-hint">
-        {blockedOnSubmit
-          ? `Submission paused — review the match above, then click "${confirmLabel}" to save it anyway.`
-          : `Review the match above before saving, or click "${confirmLabel}" to add it as a separate expense.`}
+        {onReplace
+          ? blockedOnSubmit
+            ? `Submission paused — review the match above, replace it in place, or click "${confirmLabel}" to save it separately.`
+            : `Review the match above, replace it in place, or click "${confirmLabel}" to add it as a separate expense.`
+          : blockedOnSubmit
+            ? `Submission paused — review the match above, then click "${confirmLabel}" to save it anyway.`
+            : `Review the match above before saving, or click "${confirmLabel}" to add it as a separate expense.`}
       </p>
+    </div>
+  );
+}
+
+export interface ReplacePreviewValues {
+  payee: string;
+  description: string;
+  expenseDate: string;
+  amountCents: number;
+  paidByName: string;
+  categoryLabel: string;
+  splitLabel: string;
+  preservesMetadata: boolean;
+}
+
+interface ReplaceExpenseConfirmPanelProps {
+  existing: ExpenseDetailDTO;
+  incoming: ReplacePreviewValues;
+  preview: EditPreviewResponse | null;
+  previewError: string;
+  submitError: string;
+  submitting: boolean;
+  onBack: () => void;
+  onConfirm: () => void;
+  /** Receipt scan replacement control (only passed by ScanReceiptDialog). */
+  receiptOption?:
+    | { kind: 'attach_new' }
+    | { kind: 'keep_existing'; replace: boolean; onToggle: (next: boolean) => void };
+  draftCommentSkipped?: boolean;
+}
+
+export function ReplaceExpenseConfirmPanel({
+  existing,
+  incoming,
+  preview,
+  previewError,
+  submitError,
+  submitting,
+  onBack,
+  onConfirm,
+  receiptOption,
+  draftCommentSkipped = false,
+}: ReplaceExpenseConfirmPanelProps) {
+  const backBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    backBtnRef.current?.focus();
+  }, []);
+
+  const oldTitle = formatExpenseTitle(existing.payee, existing.description);
+  const newTitle = formatExpenseTitle(incoming.payee, incoming.description);
+  const activeRefunds = existing.refunds.filter((r) => !r.deleted_at);
+  const hasComments = existing.comments.length > 0;
+  const hasReactions = existing.reactions.length > 0;
+  const hasReceipt = Boolean(existing.receipt_uri);
+  const hasMetadata = Boolean(existing.metadata && Object.keys(existing.metadata).length > 0);
+  const itemizedWillClear =
+    existing.split_mode === 'itemized' && incoming.splitLabel !== 'itemized';
+
+  const preservedParts: string[] = ['history'];
+  preservedParts.push(
+    hasComments
+      ? `${existing.comments.length} ${existing.comments.length === 1 ? 'comment' : 'comments'}`
+      : 'comments',
+  );
+  preservedParts.push(hasReactions ? 'reactions' : 'reactions');
+  preservedParts.push(
+    activeRefunds.length > 0
+      ? `${activeRefunds.length} linked ${activeRefunds.length === 1 ? 'refund' : 'refunds'}`
+      : 'linked refunds',
+  );
+  if (incoming.preservesMetadata) {
+    preservedParts.push(hasMetadata ? 'existing metadata' : 'metadata');
+  }
+  if (hasReceipt && (!receiptOption || (receiptOption.kind === 'keep_existing' && !receiptOption.replace))) {
+    preservedParts.push('existing receipt photo');
+  }
+
+  const settledPreviews = preview?.previews ?? [];
+  const callerAdj = preview?.caller_preview;
+  const anySettledAdj = settledPreviews.find((p) => p.creates_or_updates_adjustment);
+  const activeAdj = callerAdj?.creates_or_updates_adjustment ? callerAdj : anySettledAdj;
+  const removesAdj =
+    !activeAdj &&
+    (Boolean(callerAdj?.removes_existing_adjustment) ||
+      settledPreviews.some((p) => p.removes_existing_adjustment));
+
+  return (
+    <div className="form-stack replace-confirm-panel">
+      <div className="replace-confirm-header">
+        <strong>Replace existing expense?</strong>
+        <p className="hint" style={{ margin: 0 }}>
+          Updates <strong>{oldTitle}</strong> in place instead of creating a duplicate.
+        </p>
+      </div>
+
+      {submitError && (
+        <div className="alert alert-danger" role="alert">
+          {submitError}
+        </div>
+      )}
+
+      {previewError && (
+        <div className="alert alert-danger" role="alert">
+          {previewError}
+        </div>
+      )}
+
+      <div className="replace-diff-grid" aria-label="Changes summary">
+        <div className="replace-diff-row">
+          <span className="replace-diff-label">Title</span>
+          <span className="replace-diff-values">
+            <span className="muted">{oldTitle}</span>
+            <span aria-hidden="true"> → </span>
+            <strong>{newTitle}</strong>
+          </span>
+        </div>
+        <div className="replace-diff-row">
+          <span className="replace-diff-label">Date</span>
+          <span className="replace-diff-values tabular">
+            <span className="muted">{formatDateWithYear(existing.expense_date)}</span>
+            <span aria-hidden="true"> → </span>
+            <strong>{formatDateWithYear(incoming.expenseDate)}</strong>
+          </span>
+        </div>
+        <div className="replace-diff-row">
+          <span className="replace-diff-label">Amount</span>
+          <span className="replace-diff-values tabular mono">
+            <span className="muted">{formatCents(existing.amount_cents)}</span>
+            <span aria-hidden="true"> → </span>
+            <strong>{formatCents(incoming.amountCents)}</strong>
+          </span>
+        </div>
+        <div className="replace-diff-row">
+          <span className="replace-diff-label">Paid by</span>
+          <span className="replace-diff-values">
+            <span className="muted">{existing.paid_by_name}</span>
+            <span aria-hidden="true"> → </span>
+            <strong>{incoming.paidByName}</strong>
+          </span>
+        </div>
+        <div className="replace-diff-row">
+          <span className="replace-diff-label">Category</span>
+          <span className="replace-diff-values">
+            <span className="muted">{existing.category || 'Other'}</span>
+            <span aria-hidden="true"> → </span>
+            <strong>{incoming.categoryLabel}</strong>
+          </span>
+        </div>
+        <div className="replace-diff-row">
+          <span className="replace-diff-label">Split</span>
+          <span className="replace-diff-values">
+            <span className="muted">{existing.split_mode}</span>
+            <span aria-hidden="true"> → </span>
+            <strong>{incoming.splitLabel}</strong>
+          </span>
+        </div>
+      </div>
+
+      {preview && !previewError && (
+        <div
+          className={`preview-box ${
+            activeAdj
+              ? 'preview-box-warn'
+              : removesAdj
+                ? 'preview-box-ok'
+                : ''
+          }`}
+        >
+          {activeAdj ? (
+            <>
+              <strong>
+                Post-settlement impact ({activeAdj.baseline_checkpoint_label} ·{' '}
+                {formatShortDate(activeAdj.baseline_settled_date)} stays locked):
+              </strong>
+              <span className="tabular">
+                Already settled{' '}
+                <strong>{formatCents(activeAdj.already_settled_total_cents)}</strong> → Updated to{' '}
+                <strong>{formatCents(activeAdj.updated_total_cents)}</strong> → Will settle next{' '}
+                <strong
+                  className={
+                    activeAdj.will_settle_next_delta_cents >= 0 ? 'tone-pos' : 'tone-neg'
+                  }
+                >
+                  {formatSignedCents(activeAdj.will_settle_next_delta_cents)}
+                </strong>
+              </span>
+            </>
+          ) : removesAdj ? (
+            <strong className="tone-pos">
+              Matches settled baseline — replacing will remove the open Adjustment card.
+            </strong>
+          ) : (
+            <span className="muted">
+              Unsettled expense — updates directly in place above your settlement line.
+            </span>
+          )}
+          <span className="muted tabular">
+            New shares:{' '}
+            {preview.updated_splits
+              .map((s) => `${s.user_name} ${formatCents(s.owed_cents)}`)
+              .join(' · ')}
+          </span>
+        </div>
+      )}
+
+      {itemizedWillClear && (
+        <div className="alert alert-warn" role="status">
+          <strong>Itemized split:</strong> This expense currently has{' '}
+          {existing.items.length} line {existing.items.length === 1 ? 'item' : 'items'}.
+          Replacing with a non-itemized split will clear those line items (unless blocked by active item refunds).
+        </div>
+      )}
+
+      <div className="import-info-note">
+        <strong>Preserved:</strong> {preservedParts.join(', ')}.
+        {draftCommentSkipped ? ' Your draft initial comment will not be posted on replace.' : ''}
+        {receiptOption?.kind === 'attach_new'
+          ? ' Your scanned receipt photo will be attached to this expense.'
+          : ''}
+      </div>
+
+      {receiptOption?.kind === 'keep_existing' && (
+        <label className="checkbox-pill">
+          <input
+            type="checkbox"
+            checked={receiptOption.replace}
+            disabled={submitting}
+            onChange={(e) => receiptOption.onToggle(e.target.checked)}
+          />
+          <span>Replace existing receipt photo with this scan</span>
+        </label>
+      )}
+
+      <div className="form-actions">
+        <button
+          ref={backBtnRef}
+          type="button"
+          className="btn"
+          disabled={submitting}
+          onClick={onBack}
+        >
+          Back
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={submitting || Boolean(previewError) || !preview}
+          onClick={onConfirm}
+        >
+          {submitting ? 'Replacing…' : 'Confirm Replace'}
+        </button>
+      </div>
     </div>
   );
 }

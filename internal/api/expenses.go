@@ -843,16 +843,330 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 	return &editPreviewOutput{Body: resp}, nil
 }
 
+type expenseUpdateResult struct {
+	Detail    ExpenseDetailDTO
+	Updated   sqlc.Expense
+	PushBody  string
+	AdjDelta  int64
+	AdjDetail string
+}
+
+func (s *server) applyExpenseUpdateTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	caller *sqlc.User,
+	group sqlc.Group,
+	existing sqlc.Expense,
+	fields expenseEditFieldsBody,
+	summarySuffix string,
+) (expenseUpdateResult, error) {
+	if existing.DeletedAt.Valid {
+		return expenseUpdateResult{}, huma.Error409Conflict("cannot edit a deleted expense")
+	}
+
+	members, err := loadGroupMembersData(ctx, q, group.ID)
+	if err != nil {
+		return expenseUpdateResult{}, err
+	}
+	existingSplits, err := q.ListExpenseSplits(ctx, existing.ID)
+	if err != nil {
+		return expenseUpdateResult{}, err
+	}
+	existingItems, err := q.ListExpenseItems(ctx, existing.ID)
+	if err != nil {
+		return expenseUpdateResult{}, err
+	}
+
+	rawPayee := existing.Payee
+	if fields.Payee != nil {
+		rawPayee = *fields.Payee
+	}
+	rawDesc := existing.Description
+	if fields.Description != nil {
+		rawDesc = *fields.Description
+	}
+	payee, desc, err := validatePayeeAndDescription(rawPayee, rawDesc)
+	if err != nil {
+		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	expDate := existing.ExpenseDate
+	if fields.ExpenseDate != nil {
+		parsed, err := validateISODate(*fields.ExpenseDate)
+		if err != nil {
+			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		}
+		expDate = parsed
+	}
+
+	icon := existing.Icon
+	if fields.Icon != nil {
+		icon = strings.TrimSpace(*fields.Icon)
+	}
+
+	existingCategory := strings.TrimSpace(existing.Category)
+	if existingCategory == "" {
+		existingCategory = ledger.DefaultFallbackCategory
+	}
+	category, err := resolvePatchedCategory(fields.Category, existingCategory, parseGroupCategoriesJSON(group.CategoriesJson))
+	if err != nil {
+		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	tags := parseTagsJSON(existing.TagsJson)
+	if fields.Tags != nil {
+		validatedTags, err := validateTags(fields.Tags)
+		if err != nil {
+			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		}
+		tags = validatedTags
+	}
+
+	metadata := parseMetadataJSON(existing.MetadataJson)
+	if fields.Metadata != nil {
+		validatedMeta, err := validateMetadata(fields.Metadata)
+		if err != nil {
+			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		}
+		metadata = validatedMeta
+	}
+
+	currency, err := validateCurrencyPtr(fields.Currency, existing.Currency)
+	if err != nil {
+		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	paidBy := existing.PaidByUserID
+	if fields.PaidByUserID != nil {
+		p := strings.TrimSpace(*fields.PaidByUserID)
+		if _, ok := members.Set[p]; !ok {
+			return expenseUpdateResult{}, huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
+		}
+		paidBy = p
+	}
+
+	receiptURI := existing.ReceiptUri
+	if fields.ReceiptURI != nil {
+		rawURI := strings.TrimSpace(*fields.ReceiptURI)
+		if rawURI == "" {
+			receiptURI = sql.NullString{}
+		} else {
+			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ReceiptUri.String); err != nil {
+				return expenseUpdateResult{}, err
+			}
+			receiptURI = sql.NullString{String: rawURI, Valid: true}
+		}
+	}
+
+	mode, splitRes, dtoItems, taxCents, tipCents, itemsReplaced, err := computeSplitsForPatch(
+		existing, existingSplits, existingItems, members, splitPatchParams{
+			AmountCents:  fields.AmountCents,
+			SplitMode:    fields.SplitMode,
+			Participants: fields.Participants,
+			ExactCents:   fields.ExactCents,
+			Percents:     fields.Percents,
+			Shares:       fields.Shares,
+			Items:        fields.Items,
+			TaxCents:     fields.TaxCents,
+			TipCents:     fields.TipCents,
+		},
+	)
+	if err != nil {
+		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	// Protect active items-mode refunds against losing referenced items, lowering
+	// quantity below already-refunded amounts, or switching away from itemized mode.
+	if existing.SplitMode == string(ledger.SplitItemized) && (mode != string(ledger.SplitItemized) || itemsReplaced) {
+		expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
+			GroupID:   group.ID,
+			ExpenseID: existing.ID,
+		})
+		if err != nil {
+			return expenseUpdateResult{}, err
+		}
+		hasActiveItemRefund := false
+		priorItemQty := make(map[string]int)
+		for _, r := range expRefunds {
+			if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
+				continue
+			}
+			hasActiveItemRefund = true
+			for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
+				priorItemQty[sel.ExpenseItemID] += sel.Quantity
+			}
+		}
+		if hasActiveItemRefund {
+			if mode != string(ledger.SplitItemized) {
+				return expenseUpdateResult{}, huma.Error409Conflict("cannot switch split_mode away from itemized while active item refunds exist")
+			}
+			newItemByID := make(map[string]ExpenseItemDTO, len(dtoItems))
+			for _, it := range dtoItems {
+				newItemByID[it.ID] = it
+			}
+			for _, oldIt := range existingItems {
+				refundedQty := priorItemQty[oldIt.ID]
+				if refundedQty == 0 {
+					continue
+				}
+				newIt, ok := newItemByID[oldIt.ID]
+				if !ok {
+					return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot delete item %q while %d unit(s) are refunded", oldIt.Name, refundedQty))
+				}
+				if newIt.Quantity < refundedQty {
+					return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
+				}
+			}
+		}
+	}
+
+	beforeOwed := make(map[string]int64, len(existingSplits))
+	for _, sp := range existingSplits {
+		beforeOwed[sp.UserID] = sp.OwedCents
+	}
+	beforeState := expenseAuditState{
+		Payee:        existing.Payee,
+		Description:  existing.Description,
+		ExpenseDate:  existing.ExpenseDate,
+		AmountCents:  existing.AmountCents,
+		PaidByUserID: existing.PaidByUserID,
+		SplitMode:    existing.SplitMode,
+		Splits:       beforeOwed,
+		Category:     existingCategory,
+		Tags:         parseTagsJSON(existing.TagsJson),
+	}
+
+	now := db.NowRFC3339()
+	updated, err := q.UpdateExpense(ctx, sqlc.UpdateExpenseParams{
+		Payee:             payee,
+		Description:       desc,
+		Icon:              icon,
+		Category:          category,
+		TagsJson:          marshalJSONString(tags, "[]"),
+		MetadataJson:      marshalJSONString(metadata, "{}"),
+		ExpenseDate:       expDate,
+		AmountCents:       splitRes.TotalCents,
+		Currency:          currency,
+		PaidByUserID:      paidBy,
+		SplitMode:         mode,
+		TaxCents:          taxCents,
+		TipCents:          tipCents,
+		ReceiptUri:        receiptURI,
+		ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalCents, expenseMatchKey(payee, desc)),
+		UpdatedAt:         now,
+		ID:                existing.ID,
+		GroupID:           group.ID,
+	})
+	if err != nil {
+		if isSQLiteUniqueConstraintError(err) {
+			return expenseUpdateResult{}, huma.Error409Conflict("receipt_uri is already attached to another expense")
+		}
+		return expenseUpdateResult{}, err
+	}
+
+	if err := q.DeleteExpenseSplits(ctx, existing.ID); err != nil {
+		return expenseUpdateResult{}, err
+	}
+	for _, sh := range splitRes.Shares {
+		if err := q.InsertExpenseSplit(ctx, sqlc.InsertExpenseSplitParams{
+			ID:         db.NewID(),
+			ExpenseID:  existing.ID,
+			UserID:     sh.UserID,
+			OwedCents:  sh.OwedCents,
+			ShareValue: sh.ShareValue,
+		}); err != nil {
+			return expenseUpdateResult{}, err
+		}
+	}
+
+	if itemsReplaced {
+		if err := q.DeleteExpenseItems(ctx, existing.ID); err != nil {
+			return expenseUpdateResult{}, err
+		}
+		for _, it := range dtoItems {
+			if err := q.InsertExpenseItem(ctx, sqlc.InsertExpenseItemParams{
+				ID:                  it.ID,
+				ExpenseID:           existing.ID,
+				Name:                it.Name,
+				AmountCents:         it.AmountCents,
+				Quantity:            int64(it.Quantity),
+				AssignedUserIdsJson: marshalJSONString(it.AssignedUserIDs, "[]"),
+			}); err != nil {
+				return expenseUpdateResult{}, err
+			}
+		}
+	}
+
+	adjDelta, adjDetail, err := s.reconcileAdjustmentsTx(
+		ctx, q, group.ID, updated, splitRes.OwedByUser, caller.ID, ledger.AdjustmentEdit, members.Names, now,
+	)
+	if err != nil {
+		return expenseUpdateResult{}, err
+	}
+
+	title := expenseDisplayTitle(payee, desc)
+	summary := fmt.Sprintf("%s edited %s", caller.Name, title)
+	if existing.AmountCents != updated.AmountCents {
+		summary = fmt.Sprintf("%s edited %s (%s → %s)",
+			caller.Name, title, ledger.FormatCents(existing.AmountCents), ledger.FormatCents(updated.AmountCents))
+	}
+	if summarySuffix != "" {
+		summary += summarySuffix
+	}
+	pushBody := summary
+	if adjDelta != 0 || adjDetail != "" {
+		pushBody = fmt.Sprintf("%s — post-settlement adjustment above the settlement line", summary)
+	}
+	afterState := expenseAuditState{
+		Payee:         updated.Payee,
+		Description:   updated.Description,
+		ExpenseDate:   updated.ExpenseDate,
+		AmountCents:   updated.AmountCents,
+		PaidByUserID:  updated.PaidByUserID,
+		SplitMode:     updated.SplitMode,
+		Splits:        splitRes.OwedByUser,
+		Category:      updated.Category,
+		Tags:          tags,
+		AdjDeltaCents: adjDelta,
+		AdjDetail:     adjDetail,
+	}
+	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		ID:          db.NewID(),
+		GroupID:     group.ID,
+		EntityType:  "expense",
+		EntityID:    updated.ID,
+		Action:      "edited",
+		ActorUserID: caller.ID,
+		Summary:     summary,
+		BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+		AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+		CreatedAt:   now,
+	}); err != nil {
+		return expenseUpdateResult{}, err
+	}
+
+	detail, err := s.loadExpenseDetailTx(ctx, q, group.ID, updated.ID, caller.ID)
+	if err != nil {
+		return expenseUpdateResult{}, err
+	}
+	return expenseUpdateResult{
+		Detail:    detail,
+		Updated:   updated,
+		PushBody:  pushBody,
+		AdjDelta:  adjDelta,
+		AdjDetail: adjDetail,
+	}, nil
+}
+
 func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput) (*expenseDetailOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
 
 	var (
-		detail    ExpenseDetailDTO
+		res       expenseUpdateResult
 		actorID   string
 		groupName string
-		pushBody  string
 	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
@@ -871,289 +1185,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			}
 			return err
 		}
-		if existing.DeletedAt.Valid {
-			return huma.Error409Conflict("cannot edit a deleted expense")
-		}
-
-		members, err := loadGroupMembersData(ctx, q, group.ID)
-		if err != nil {
-			return err
-		}
-		existingSplits, err := q.ListExpenseSplits(ctx, existing.ID)
-		if err != nil {
-			return err
-		}
-		existingItems, err := q.ListExpenseItems(ctx, existing.ID)
-		if err != nil {
-			return err
-		}
-
-		rawPayee := existing.Payee
-		if in.Body.Payee != nil {
-			rawPayee = *in.Body.Payee
-		}
-		rawDesc := existing.Description
-		if in.Body.Description != nil {
-			rawDesc = *in.Body.Description
-		}
-		payee, desc, err := validatePayeeAndDescription(rawPayee, rawDesc)
-		if err != nil {
-			return huma.Error422UnprocessableEntity(err.Error())
-		}
-
-		expDate := existing.ExpenseDate
-		if in.Body.ExpenseDate != nil {
-			parsed, err := validateISODate(*in.Body.ExpenseDate)
-			if err != nil {
-				return huma.Error422UnprocessableEntity(err.Error())
-			}
-			expDate = parsed
-		}
-
-		icon := existing.Icon
-		if in.Body.Icon != nil {
-			icon = strings.TrimSpace(*in.Body.Icon)
-		}
-
-		existingCategory := strings.TrimSpace(existing.Category)
-		if existingCategory == "" {
-			existingCategory = ledger.DefaultFallbackCategory
-		}
-		category, err := resolvePatchedCategory(in.Body.Category, existingCategory, parseGroupCategoriesJSON(group.CategoriesJson))
-		if err != nil {
-			return huma.Error422UnprocessableEntity(err.Error())
-		}
-
-		tags := parseTagsJSON(existing.TagsJson)
-		if in.Body.Tags != nil {
-			validatedTags, err := validateTags(in.Body.Tags)
-			if err != nil {
-				return huma.Error422UnprocessableEntity(err.Error())
-			}
-			tags = validatedTags
-		}
-
-		metadata := parseMetadataJSON(existing.MetadataJson)
-		if in.Body.Metadata != nil {
-			validatedMeta, err := validateMetadata(in.Body.Metadata)
-			if err != nil {
-				return huma.Error422UnprocessableEntity(err.Error())
-			}
-			metadata = validatedMeta
-		}
-
-		currency, err := validateCurrencyPtr(in.Body.Currency, existing.Currency)
-		if err != nil {
-			return huma.Error422UnprocessableEntity(err.Error())
-		}
-
-		paidBy := existing.PaidByUserID
-		if in.Body.PaidByUserID != nil {
-			p := strings.TrimSpace(*in.Body.PaidByUserID)
-			if _, ok := members.Set[p]; !ok {
-				return huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
-			}
-			paidBy = p
-		}
-
-		receiptURI := existing.ReceiptUri
-		if in.Body.ReceiptURI != nil {
-			rawURI := strings.TrimSpace(*in.Body.ReceiptURI)
-			if rawURI == "" {
-				receiptURI = sql.NullString{}
-			} else {
-				if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ReceiptUri.String); err != nil {
-					return err
-				}
-				receiptURI = sql.NullString{String: rawURI, Valid: true}
-			}
-		}
-
-		mode, splitRes, dtoItems, taxCents, tipCents, itemsReplaced, err := computeSplitsForPatch(
-			existing, existingSplits, existingItems, members, splitPatchParams{
-				AmountCents:  in.Body.AmountCents,
-				SplitMode:    in.Body.SplitMode,
-				Participants: in.Body.Participants,
-				ExactCents:   in.Body.ExactCents,
-				Percents:     in.Body.Percents,
-				Shares:       in.Body.Shares,
-				Items:        in.Body.Items,
-				TaxCents:     in.Body.TaxCents,
-				TipCents:     in.Body.TipCents,
-			},
-		)
-		if err != nil {
-			return huma.Error422UnprocessableEntity(err.Error())
-		}
-
-		// Protect active items-mode refunds against losing referenced items, lowering
-		// quantity below already-refunded amounts, or switching away from itemized mode.
-		if existing.SplitMode == string(ledger.SplitItemized) && (mode != string(ledger.SplitItemized) || itemsReplaced) {
-			expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
-				GroupID:   group.ID,
-				ExpenseID: existing.ID,
-			})
-			if err != nil {
-				return err
-			}
-			hasActiveItemRefund := false
-			priorItemQty := make(map[string]int)
-			for _, r := range expRefunds {
-				if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
-					continue
-				}
-				hasActiveItemRefund = true
-				for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
-					priorItemQty[sel.ExpenseItemID] += sel.Quantity
-				}
-			}
-			if hasActiveItemRefund {
-				if mode != string(ledger.SplitItemized) {
-					return huma.Error409Conflict("cannot switch split_mode away from itemized while active item refunds exist")
-				}
-				newItemByID := make(map[string]ExpenseItemDTO, len(dtoItems))
-				for _, it := range dtoItems {
-					newItemByID[it.ID] = it
-				}
-				for _, oldIt := range existingItems {
-					refundedQty := priorItemQty[oldIt.ID]
-					if refundedQty == 0 {
-						continue
-					}
-					newIt, ok := newItemByID[oldIt.ID]
-					if !ok {
-						return huma.Error409Conflict(fmt.Sprintf("cannot delete item %q while %d unit(s) are refunded", oldIt.Name, refundedQty))
-					}
-					if newIt.Quantity < refundedQty {
-						return huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
-					}
-				}
-			}
-		}
-
-		beforeOwed := make(map[string]int64, len(existingSplits))
-		for _, sp := range existingSplits {
-			beforeOwed[sp.UserID] = sp.OwedCents
-		}
-		beforeState := expenseAuditState{
-			Payee:        existing.Payee,
-			Description:  existing.Description,
-			ExpenseDate:  existing.ExpenseDate,
-			AmountCents:  existing.AmountCents,
-			PaidByUserID: existing.PaidByUserID,
-			SplitMode:    existing.SplitMode,
-			Splits:       beforeOwed,
-			Category:     existingCategory,
-			Tags:         parseTagsJSON(existing.TagsJson),
-		}
-
-		now := db.NowRFC3339()
-		updated, err := q.UpdateExpense(ctx, sqlc.UpdateExpenseParams{
-			Payee:             payee,
-			Description:       desc,
-			Icon:              icon,
-			Category:          category,
-			TagsJson:          marshalJSONString(tags, "[]"),
-			MetadataJson:      marshalJSONString(metadata, "{}"),
-			ExpenseDate:       expDate,
-			AmountCents:       splitRes.TotalCents,
-			Currency:          currency,
-			PaidByUserID:      paidBy,
-			SplitMode:         mode,
-			TaxCents:          taxCents,
-			TipCents:          tipCents,
-			ReceiptUri:        receiptURI,
-			ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalCents, expenseMatchKey(payee, desc)),
-			UpdatedAt:         now,
-			ID:                existing.ID,
-			GroupID:           group.ID,
-		})
-		if err != nil {
-			if isSQLiteUniqueConstraintError(err) {
-				return huma.Error409Conflict("receipt_uri is already attached to another expense")
-			}
-			return err
-		}
-
-		if err := q.DeleteExpenseSplits(ctx, existing.ID); err != nil {
-			return err
-		}
-		for _, sh := range splitRes.Shares {
-			if err := q.InsertExpenseSplit(ctx, sqlc.InsertExpenseSplitParams{
-				ID:         db.NewID(),
-				ExpenseID:  existing.ID,
-				UserID:     sh.UserID,
-				OwedCents:  sh.OwedCents,
-				ShareValue: sh.ShareValue,
-			}); err != nil {
-				return err
-			}
-		}
-
-		if itemsReplaced {
-			if err := q.DeleteExpenseItems(ctx, existing.ID); err != nil {
-				return err
-			}
-			for _, it := range dtoItems {
-				if err := q.InsertExpenseItem(ctx, sqlc.InsertExpenseItemParams{
-					ID:                  it.ID,
-					ExpenseID:           existing.ID,
-					Name:                it.Name,
-					AmountCents:         it.AmountCents,
-					Quantity:            int64(it.Quantity),
-					AssignedUserIdsJson: marshalJSONString(it.AssignedUserIDs, "[]"),
-				}); err != nil {
-					return err
-				}
-			}
-		}
-
-		adjDelta, adjDetail, err := s.reconcileAdjustmentsTx(
-			ctx, q, group.ID, updated, splitRes.OwedByUser, caller.ID, ledger.AdjustmentEdit, members.Names, now,
-		)
-		if err != nil {
-			return err
-		}
-
-		title := expenseDisplayTitle(payee, desc)
-		summary := fmt.Sprintf("%s edited %s", caller.Name, title)
-		if existing.AmountCents != updated.AmountCents {
-			summary = fmt.Sprintf("%s edited %s (%s → %s)",
-				caller.Name, title, ledger.FormatCents(existing.AmountCents), ledger.FormatCents(updated.AmountCents))
-		}
-		pushBody = summary
-		if adjDelta != 0 || adjDetail != "" {
-			pushBody = fmt.Sprintf("%s — post-settlement adjustment above the settlement line", summary)
-		}
-		afterState := expenseAuditState{
-			Payee:         updated.Payee,
-			Description:   updated.Description,
-			ExpenseDate:   updated.ExpenseDate,
-			AmountCents:   updated.AmountCents,
-			PaidByUserID:  updated.PaidByUserID,
-			SplitMode:     updated.SplitMode,
-			Splits:        splitRes.OwedByUser,
-			Category:      updated.Category,
-			Tags:          tags,
-			AdjDeltaCents: adjDelta,
-			AdjDetail:     adjDetail,
-		}
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
-			ID:          db.NewID(),
-			GroupID:     group.ID,
-			EntityType:  "expense",
-			EntityID:    updated.ID,
-			Action:      "edited",
-			ActorUserID: caller.ID,
-			Summary:     summary,
-			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
-			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
-			CreatedAt:   now,
-		}); err != nil {
-			return err
-		}
-
-		detail, err = s.loadExpenseDetailTx(ctx, q, group.ID, updated.ID, caller.ID)
+		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "")
 		return err
 	})
 	if err != nil {
@@ -1167,12 +1199,12 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
-		Body:  pushBody,
-		URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(detail.ID),
-		Tag:   "expense-" + detail.ID,
+		Body:  res.PushBody,
+		URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(res.Detail.ID),
+		Tag:   "expense-" + res.Detail.ID,
 	})
 
-	return &expenseDetailOutput{Body: detail}, nil
+	return &expenseDetailOutput{Body: res.Detail}, nil
 }
 
 func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) (*expenseDetailOutput, error) {

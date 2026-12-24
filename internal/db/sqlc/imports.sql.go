@@ -93,11 +93,12 @@ INSERT INTO import_draft_rows (
     id, draft_id, row_index, row_date, payee, description, amount_cents,
     is_refund, category, tags_json, paid_by_user_id, split_mode, split_config_json,
     fingerprint, duplicate_of_expense_id, duplicate_reason,
+    replace_existing, replace_expense_id,
     suggested_parent_expense_id, selected, committed_at,
     committed_expense_id, committed_refund_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee, replace_existing, replace_expense_id
 `
 
 type CreateImportDraftRowParams struct {
@@ -117,6 +118,8 @@ type CreateImportDraftRowParams struct {
 	Fingerprint              string         `json:"fingerprint"`
 	DuplicateOfExpenseID     sql.NullString `json:"duplicate_of_expense_id"`
 	DuplicateReason          string         `json:"duplicate_reason"`
+	ReplaceExisting          int64          `json:"replace_existing"`
+	ReplaceExpenseID         sql.NullString `json:"replace_expense_id"`
 	SuggestedParentExpenseID sql.NullString `json:"suggested_parent_expense_id"`
 	Selected                 int64          `json:"selected"`
 	CommittedAt              sql.NullString `json:"committed_at"`
@@ -142,6 +145,8 @@ func (q *Queries) CreateImportDraftRow(ctx context.Context, arg CreateImportDraf
 		arg.Fingerprint,
 		arg.DuplicateOfExpenseID,
 		arg.DuplicateReason,
+		arg.ReplaceExisting,
+		arg.ReplaceExpenseID,
 		arg.SuggestedParentExpenseID,
 		arg.Selected,
 		arg.CommittedAt,
@@ -171,6 +176,8 @@ func (q *Queries) CreateImportDraftRow(ctx context.Context, arg CreateImportDraf
 		&i.CommittedRefundID,
 		&i.Category,
 		&i.Payee,
+		&i.ReplaceExisting,
+		&i.ReplaceExpenseID,
 	)
 	return i, err
 }
@@ -226,7 +233,7 @@ func (q *Queries) GetImportDraftByID(ctx context.Context, id string) (ImportDraf
 }
 
 const getImportDraftRow = `-- name: GetImportDraftRow :one
-SELECT id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee FROM import_draft_rows
+SELECT id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee, replace_existing, replace_expense_id FROM import_draft_rows
 WHERE id = ? AND draft_id = ?
 `
 
@@ -260,12 +267,14 @@ func (q *Queries) GetImportDraftRow(ctx context.Context, arg GetImportDraftRowPa
 		&i.CommittedRefundID,
 		&i.Category,
 		&i.Payee,
+		&i.ReplaceExisting,
+		&i.ReplaceExpenseID,
 	)
 	return i, err
 }
 
 const listImportDraftRows = `-- name: ListImportDraftRows :many
-SELECT id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee FROM import_draft_rows
+SELECT id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee, replace_existing, replace_expense_id FROM import_draft_rows
 WHERE draft_id = ?
 ORDER BY row_index ASC, rowid ASC
 `
@@ -301,6 +310,8 @@ func (q *Queries) ListImportDraftRows(ctx context.Context, draftID string) ([]Im
 			&i.CommittedRefundID,
 			&i.Category,
 			&i.Payee,
+			&i.ReplaceExisting,
+			&i.ReplaceExpenseID,
 		); err != nil {
 			return nil, err
 		}
@@ -407,7 +418,7 @@ SET committed_at = ?,
     committed_refund_id = ?,
     selected = 0
 WHERE id = ? AND draft_id = ? AND committed_at IS NULL
-RETURNING id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee
+RETURNING id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee, replace_existing, replace_expense_id
 `
 
 type MarkImportDraftRowCommittedParams struct {
@@ -449,6 +460,8 @@ func (q *Queries) MarkImportDraftRowCommitted(ctx context.Context, arg MarkImpor
 		&i.CommittedRefundID,
 		&i.Category,
 		&i.Payee,
+		&i.ReplaceExisting,
+		&i.ReplaceExpenseID,
 	)
 	return i, err
 }
@@ -484,10 +497,12 @@ SET row_date = ?,
     fingerprint = ?,
     duplicate_of_expense_id = ?,
     duplicate_reason = ?,
+    replace_existing = ?,
+    replace_expense_id = ?,
     suggested_parent_expense_id = ?,
     selected = ?
 WHERE id = ? AND draft_id = ? AND committed_at IS NULL
-RETURNING id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee
+RETURNING id, draft_id, row_index, row_date, description, amount_cents, is_refund, tags_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, category, payee, replace_existing, replace_expense_id
 `
 
 type UpdateImportDraftRowParams struct {
@@ -504,6 +519,8 @@ type UpdateImportDraftRowParams struct {
 	Fingerprint              string         `json:"fingerprint"`
 	DuplicateOfExpenseID     sql.NullString `json:"duplicate_of_expense_id"`
 	DuplicateReason          string         `json:"duplicate_reason"`
+	ReplaceExisting          int64          `json:"replace_existing"`
+	ReplaceExpenseID         sql.NullString `json:"replace_expense_id"`
 	SuggestedParentExpenseID sql.NullString `json:"suggested_parent_expense_id"`
 	Selected                 int64          `json:"selected"`
 	ID                       string         `json:"id"`
@@ -525,6 +542,8 @@ func (q *Queries) UpdateImportDraftRow(ctx context.Context, arg UpdateImportDraf
 		arg.Fingerprint,
 		arg.DuplicateOfExpenseID,
 		arg.DuplicateReason,
+		arg.ReplaceExisting,
+		arg.ReplaceExpenseID,
 		arg.SuggestedParentExpenseID,
 		arg.Selected,
 		arg.ID,
@@ -553,6 +572,8 @@ func (q *Queries) UpdateImportDraftRow(ctx context.Context, arg UpdateImportDraf
 		&i.CommittedRefundID,
 		&i.Category,
 		&i.Payee,
+		&i.ReplaceExisting,
+		&i.ReplaceExpenseID,
 	)
 	return i, err
 }

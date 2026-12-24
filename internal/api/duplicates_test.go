@@ -405,3 +405,169 @@ func TestConfirmRecurringPersistsImportFingerprint(t *testing.T) {
 		t.Fatalf("recurring expense import_fingerprint = %+v, want %q", row.ImportFingerprint, wantFP)
 	}
 }
+
+func TestDuplicateReplaceOpenPreservesHistoryAndMetadata(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	group := mustCreateGroup(t, h, "Home", []string{"sam@example.com"}, true, h.alex.ID)
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	samCookie := h.sessionCookie(t, h.sam.ID)
+
+	// Create original expense with metadata, comment, reaction, and linked refund.
+	createRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", group.ID), map[string]any{
+		"payee":           "Trader Joe's",
+		"description":     "Groceries",
+		"expense_date":    "2026-12-10",
+		"amount_cents":    10000,
+		"category":        "Groceries",
+		"tags":            []string{"weekly"},
+		"metadata":        map[string]string{"order_id": "TJ-999"},
+		"paid_by_user_id": h.alex.ID,
+	}, alexCookie)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create expense = %d, want 201 (%s)", createRec.Code, createRec.Body.String())
+	}
+	var orig api.ExpenseDetailDTO
+	if err := json.NewDecoder(createRec.Body).Decode(&orig); err != nil {
+		t.Fatalf("decode orig: %v", err)
+	}
+
+	// Add comment, reaction, and linked refund.
+	cRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/comments", group.ID, orig.ID), map[string]any{
+		"body": "Keep this receipt note",
+	}, samCookie)
+	if cRec.Code != http.StatusCreated {
+		t.Fatalf("create comment = %d, want 201 (%s)", cRec.Code, cRec.Body.String())
+	}
+	rRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/reactions", group.ID), map[string]any{
+		"entity_type": "expense",
+		"entity_id":   orig.ID,
+		"emoji":       "🛒",
+	}, samCookie)
+	if rRec.Code != http.StatusOK {
+		t.Fatalf("add reaction = %d, want 200 (%s)", rRec.Code, rRec.Body.String())
+	}
+	refRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", group.ID, orig.ID), map[string]any{
+		"description":         "Returned cheese",
+		"refund_date":         "2026-12-11",
+		"amount_cents":        1500,
+		"received_by_user_id": h.alex.ID,
+		"mode":                "proportional",
+		"status":              "confirmed",
+	}, alexCookie)
+	if refRec.Code != http.StatusCreated {
+		t.Fatalf("create refund = %d, want 201 (%s)", refRec.Code, refRec.Body.String())
+	}
+
+	// Replace in place via PATCH (omitting metadata and category so existing values stay intact).
+	patchRec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", group.ID, orig.ID), map[string]any{
+		"payee":           "Trader Joe's",
+		"description":     "Groceries & snacks",
+		"expense_date":    "2026-12-10",
+		"amount_cents":    11200,
+		"paid_by_user_id": h.alex.ID,
+	}, alexCookie)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("replace patch = %d, want 200 (%s)", patchRec.Code, patchRec.Body.String())
+	}
+	var updated api.ExpenseDetailDTO
+	if err := json.NewDecoder(patchRec.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode updated: %v", err)
+	}
+	if updated.ID != orig.ID {
+		t.Fatalf("id changed: got %s, want %s", updated.ID, orig.ID)
+	}
+	if updated.AmountCents != 11200 || updated.Description != "Groceries & snacks" {
+		t.Fatalf("expected updated amount/description, got %d / %q", updated.AmountCents, updated.Description)
+	}
+	if updated.Category != "Groceries" {
+		t.Fatalf("expected category preserved as Groceries, got %q", updated.Category)
+	}
+	if updated.Metadata["order_id"] != "TJ-999" {
+		t.Fatalf("expected metadata preserved, got %+v", updated.Metadata)
+	}
+	if len(updated.Comments) != 1 || updated.Comments[0].Body != "Keep this receipt note" {
+		t.Fatalf("expected comment preserved, got %+v", updated.Comments)
+	}
+	if len(updated.Reactions) != 1 || updated.Reactions[0].Emoji != "🛒" {
+		t.Fatalf("expected reaction preserved, got %+v", updated.Reactions)
+	}
+	if len(updated.Refunds) != 1 || updated.Refunds[0].AmountCents != 1500 {
+		t.Fatalf("expected linked refund preserved, got %+v", updated.Refunds)
+	}
+	var sawEdited bool
+	for _, hItem := range updated.History {
+		if hItem.Event == "edited" {
+			sawEdited = true
+		}
+	}
+	if !sawEdited {
+		t.Fatalf("expected edited activity log entry in history, got %+v", updated.History)
+	}
+}
+
+func TestDuplicateReplaceSettledCreatesAdjustment(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	group := mustCreateGroup(t, h, "Home", []string{"sam@example.com"}, true, h.alex.ID)
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	samCookie := h.sessionCookie(t, h.sam.ID)
+
+	createRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", group.ID), map[string]any{
+		"payee":           "Target",
+		"description":     "Household supplies",
+		"expense_date":    "2026-12-01",
+		"amount_cents":    8000,
+		"paid_by_user_id": h.alex.ID,
+	}, alexCookie)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create expense = %d, want 201 (%s)", createRec.Code, createRec.Body.String())
+	}
+	var orig api.ExpenseDetailDTO
+	if err := json.NewDecoder(createRec.Body).Decode(&orig); err != nil {
+		t.Fatalf("decode orig: %v", err)
+	}
+
+	// Settle up completely so the expense sits below a settlement line.
+	settleRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", group.ID), map[string]any{
+		"from_user_id": h.sam.ID,
+		"to_user_id":   h.alex.ID,
+		"amount_cents": 4000,
+		"method":       "venmo",
+		"settled_date": "2026-12-05",
+	}, samCookie)
+	if settleRec.Code != http.StatusCreated {
+		t.Fatalf("settle = %d, want 201 (%s)", settleRec.Code, settleRec.Body.String())
+	}
+
+	// Preview edit before replacing.
+	prevRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", group.ID, orig.ID), map[string]any{
+		"amount_cents": 10000,
+	}, alexCookie)
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("preview-edit = %d, want 200 (%s)", prevRec.Code, prevRec.Body.String())
+	}
+	var prev api.EditPreviewResponse
+	if err := json.NewDecoder(prevRec.Body).Decode(&prev); err != nil {
+		t.Fatalf("decode preview: %v", err)
+	}
+	if prev.CallerPreview == nil || !prev.CallerPreview.CreatesOrUpdatesAdjustment {
+		t.Fatalf("expected post-settlement adjustment preview, got %+v", prev)
+	}
+	if prev.CallerPreview.AlreadySettledTotalCents != 8000 || prev.CallerPreview.UpdatedTotalCents != 10000 || prev.CallerPreview.WillSettleNextDeltaCents != 1000 {
+		t.Fatalf("unexpected preview delta: %+v", prev.CallerPreview)
+	}
+
+	// Confirm replace via PATCH.
+	patchRec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", group.ID, orig.ID), map[string]any{
+		"amount_cents": 10000,
+	}, alexCookie)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("replace patch = %d, want 200 (%s)", patchRec.Code, patchRec.Body.String())
+	}
+	var updated api.ExpenseDetailDTO
+	if err := json.NewDecoder(patchRec.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode updated: %v", err)
+	}
+	if len(updated.Adjustments) == 0 || updated.Adjustments[0].DeltaCents != 1000 {
+		t.Fatalf("expected adjustment delta 1000, got %+v", updated.Adjustments)
+	}
+}

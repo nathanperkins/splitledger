@@ -450,11 +450,21 @@
           "remaining_uncommitted_count": {
             "format": "int64",
             "type": "integer"
+          },
+          "replaced_expenses": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseDetailDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
           "draft",
           "committed_expenses",
+          "replaced_expenses",
           "committed_refunds",
           "remaining_uncommitted_count",
           "cleared"
@@ -2447,6 +2457,15 @@
           "payee": {
             "type": "string"
           },
+          "replace_existing": {
+            "type": "boolean"
+          },
+          "replace_expense_description": {
+            "type": "string"
+          },
+          "replace_expense_id": {
+            "type": "string"
+          },
           "row_date": {
             "type": "string"
           },
@@ -2501,6 +2520,7 @@
           "split_mode",
           "split_config",
           "fingerprint",
+          "replace_existing",
           "selected"
         ],
         "type": "object"
@@ -3155,6 +3175,15 @@
           "payee": {
             "description": "Optional payee name (payee or description is required)",
             "maxLength": 120,
+            "type": "string"
+          },
+          "replace_existing": {
+            "description": "When true, committing this expense row updates replace_expense_id in place instead of creating a new expense",
+            "type": "boolean"
+          },
+          "replace_expense_id": {
+            "description": "Target existing expense ID to replace on commit (empty string clears)",
+            "maxLength": 128,
             "type": "string"
           },
           "row_date": {

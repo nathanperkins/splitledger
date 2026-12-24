@@ -47,6 +47,7 @@ func TestFeatures(t *testing.T) {
 			registerSteps(ctx, sc)
 			registerCategorySteps(ctx, sc)
 			registerPayeeSteps(ctx, sc)
+			registerDuplicateReplaceSteps(ctx, sc)
 		},
 		Options: &godog.Options{
 			Format:   "pretty",
@@ -216,6 +217,7 @@ func TestStatementImportFeatures(t *testing.T) {
 			})
 			registerSteps(ctx, sc)
 			registerStatementImportSteps(ctx, sc)
+			registerDuplicateReplaceSteps(ctx, sc)
 		},
 		Options: &godog.Options{
 			Format:   "pretty",
