@@ -213,10 +213,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             rec_row.locator(".activity-detail-panel").get_by_role(
                 "button", name=re.compile(r"^View Expense for ")
             ).click()
-            expect(page.get_by_role("button", name="← Back to Ledger")).to_be_visible()
+            expect(page.get_by_role("button", name="← Back to Activity")).to_be_visible()
             expect(page.get_by_role("heading", name=re.compile("Trash Service"))).to_be_visible()
             expect(page.locator("main")).to_contain_text("$45.00")
-            page.get_by_role("button", name="← Back to Ledger").click()
+            page.get_by_role("button", name="← Back to Activity").click()
 
             # Re-open Activity tab and click "View in Spending" -> jumps to and focuses Recurring Bills in viewport
             page.get_by_role("tab", name="Activity").click()

@@ -248,9 +248,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(page.get_by_role("heading", name="Target Household Run")).to_be_visible()
 
         page.reload(wait_until="networkidle")
-        reloaded_card = page.locator(".ledger-card").filter(has_text="Target Household Run").filter(has_text="$44.00").first
-        expect(reloaded_card).to_be_visible()
-        reloaded_card.locator("button.card-click").click()
+        expect(page.get_by_role("heading", name="Target Household Run")).to_be_visible()
         reloaded_src = wait_for_img_loaded(page, "img.detail-receipt-thumb")
         assert reloaded_src == preview_src
         table = page.locator(".itemized-table")

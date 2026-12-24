@@ -33,6 +33,7 @@ interface ItemDetailViewProps {
   members: GroupMemberDTO[];
   currentUserId: string;
   currentUserName: string;
+  backLabel?: string;
   onBack: () => void;
   onMutated: () => void;
 }
@@ -105,6 +106,7 @@ export function ItemDetailView({
   members,
   currentUserId,
   currentUserName,
+  backLabel = 'Back to Ledger',
   onBack,
   onMutated,
 }: ItemDetailViewProps) {
@@ -510,7 +512,7 @@ export function ItemDetailView({
     return (
       <section className="card detail-card">
         <button type="button" className="btn btn-sm" onClick={onBack}>
-          ← Back to Ledger
+          ← {backLabel}
         </button>
         <p className="muted">Loading expense details…</p>
       </section>
@@ -521,7 +523,7 @@ export function ItemDetailView({
     return (
       <section className="card detail-card">
         <button type="button" className="btn btn-sm" onClick={onBack}>
-          ← Back to Ledger
+          ← {backLabel}
         </button>
         <div className="alert alert-danger" role="alert">
           {loadError || 'Expense not found.'}
@@ -549,7 +551,7 @@ export function ItemDetailView({
     <div className="stack-md">
       <div>
         <button type="button" className="btn btn-sm" onClick={onBack}>
-          ← Back to Ledger
+          ← {backLabel}
         </button>
       </div>
 
