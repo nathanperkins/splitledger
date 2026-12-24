@@ -49,6 +49,7 @@ type BackupExpenseDTO struct {
 	TipMinor          int64               `json:"tip_minor"`
 	ReceiptURI        string              `json:"receipt_uri,omitempty"`
 	ImportFingerprint string              `json:"import_fingerprint,omitempty"`
+	RecurringRuleID   string              `json:"recurring_rule_id,omitempty"`
 	DeletedAt         string              `json:"deleted_at,omitempty"`
 	CreatedBy         string              `json:"created_by"`
 	CreatedAt         string              `json:"created_at"`
@@ -761,12 +762,15 @@ func (s *server) buildJSONBackupTx(
 		if comments == nil {
 			comments = []ExpenseCommentDTO{}
 		}
-		var receiptURI, importFP, deletedAt string
+		var receiptURI, importFP, recurringRuleID, deletedAt string
 		if exp.ReceiptUri.Valid {
 			receiptURI = exp.ReceiptUri.String
 		}
 		if exp.ImportFingerprint.Valid {
 			importFP = exp.ImportFingerprint.String
+		}
+		if exp.RecurringRuleID.Valid {
+			recurringRuleID = exp.RecurringRuleID.String
 		}
 		if exp.DeletedAt.Valid {
 			deletedAt = exp.DeletedAt.String
@@ -794,6 +798,7 @@ func (s *server) buildJSONBackupTx(
 			TipMinor:          exp.TipMinor,
 			ReceiptURI:        receiptURI,
 			ImportFingerprint: importFP,
+			RecurringRuleID:   recurringRuleID,
 			DeletedAt:         deletedAt,
 			CreatedBy:         exp.CreatedBy,
 			CreatedAt:         exp.CreatedAt,
@@ -912,9 +917,15 @@ func (s *server) buildJSONBackupTx(
 	}
 
 	asOf := time.Now().UTC().Format("2006-01-02")
+	recurringCounts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+	if err != nil {
+		return GroupBackupExport{}, err
+	}
 	backupRecurring := make([]RecurringRuleDTO, 0, len(recurringRows))
 	for _, rr := range recurringRows {
-		backupRecurring = append(backupRecurring, recurringRuleToDTO(rr, memberNames, asOf))
+		dto := recurringRuleToDTO(rr, memberNames, asOf)
+		dto.InstanceCount = recurringCounts[rr.ID]
+		backupRecurring = append(backupRecurring, dto)
 	}
 
 	backupActs := make([]ActivityLogDTO, 0, len(actRows))

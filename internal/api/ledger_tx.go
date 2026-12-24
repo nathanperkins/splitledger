@@ -1826,12 +1826,15 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	})
 
 	domExp := expenseModelToDomain(exp, splitRows)
-	var receiptURI, deletedAt string
+	var receiptURI, deletedAt, recurringRuleID string
 	if exp.ReceiptUri.Valid {
 		receiptURI = exp.ReceiptUri.String
 	}
 	if exp.DeletedAt.Valid {
 		deletedAt = exp.DeletedAt.String
+	}
+	if exp.RecurringRuleID.Valid {
+		recurringRuleID = exp.RecurringRuleID.String
 	}
 
 	expCategory := strings.TrimSpace(exp.Category)
@@ -1872,5 +1875,6 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		Refunds:         refunds,
 		RefundableItems: refundableItems,
 		History:         history,
+		RecurringRuleID: recurringRuleID,
 	}, nil
 }

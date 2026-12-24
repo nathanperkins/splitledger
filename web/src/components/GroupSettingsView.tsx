@@ -31,6 +31,7 @@ interface GroupSettingsViewProps {
   recurringRules: RecurringRuleDTO[];
   recurringLoading: boolean;
   recurringError: string;
+  onOpenRecurring: (ruleId: string, options?: { edit?: boolean }) => void;
   onStopRecurring: (rule: RecurringRuleDTO) => void;
   busyRecurringIds: ReadonlySet<string>;
 }
@@ -71,10 +72,12 @@ export function GroupSettingsView({
   recurringRules,
   recurringLoading,
   recurringError,
+  onOpenRecurring,
   onStopRecurring,
   busyRecurringIds,
 }: GroupSettingsViewProps) {
   const activeRecurring = recurringRules.filter((r) => r.active);
+  const stoppedRecurring = recurringRules.filter((r) => !r.active);
 
   return (
     <section className="stack-md" aria-label="Group settings">
@@ -201,23 +204,27 @@ export function GroupSettingsView({
               const weekdayLabel = !showAnchorDay
                 ? formatFrequencyWeekdayLabel(rule.frequency, rule.next_run_date)
                 : '';
+              const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
+              const ruleLabel = secondary ? `${primary} — ${secondary}` : primary;
               return (
-                <div key={rule.id} className="recurring-row">
-                  <div className="recurring-row-main">
+                <div key={rule.id} className="recurring-row recurring-row-clickable">
+                  <button
+                    type="button"
+                    className="recurring-row-main recurring-row-trigger"
+                    onClick={() => onOpenRecurring(rule.id)}
+                  >
                     <div className="card-title-row">
-                      {(() => {
-                        const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
-                        return (
-                          <span>
-                            <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
-                            {primary}
-                            {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
-                          </span>
-                        );
-                      })()}
+                      <span>
+                        <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
+                        {primary}
+                        {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                      </span>
                       <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
                       {rule.is_due && (
                         <span className="badge badge-accent">Due now</span>
+                      )}
+                      {rule.instance_count > 0 && (
+                        <span className="badge tabular">{rule.instance_count} linked</span>
                       )}
                       {rule.category && (
                         <span className="badge badge-category">{rule.category}</span>
@@ -237,18 +244,71 @@ export function GroupSettingsView({
                           : ''}{' '}
                       · Next: {formatDateWithYear(rule.next_run_date)}
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    disabled={busy}
-                    onClick={() => onStopRecurring(rule)}
-                  >
-                    {busy ? 'Stopping…' : 'Stop repeating'}
                   </button>
+                  <div className="recurring-row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label={`Edit ${ruleLabel}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenRecurring(rule.id, { edit: true });
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={busy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStopRecurring(rule);
+                      }}
+                    >
+                      {busy ? 'Stopping…' : 'Stop repeating'}
+                    </button>
+                  </div>
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {stoppedRecurring.length > 0 && (
+          <div className="recurring-stopped-section stack-sm">
+            <h3 className="recurring-stopped-heading">
+              Stopped Recurring Bills ({stoppedRecurring.length})
+            </h3>
+            <div className="recurring-list">
+              {stoppedRecurring.map((rule) => {
+                const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
+                return (
+                  <button
+                    key={rule.id}
+                    type="button"
+                    className="recurring-stopped-row recurring-row-trigger"
+                    onClick={() => onOpenRecurring(rule.id)}
+                  >
+                    <div className="card-title-row">
+                      <span>
+                        <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
+                        {primary}
+                        {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                      </span>
+                      <span className="badge badge-warn">Stopped</span>
+                      <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
+                      {rule.instance_count > 0 && (
+                        <span className="badge tabular">{rule.instance_count} linked</span>
+                      )}
+                    </div>
+                    <div className="card-meta">
+                      {formatMinor(rule.amount_minor)} · Paid by {rule.paid_by_name}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </section>

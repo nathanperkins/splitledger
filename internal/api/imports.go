@@ -1666,6 +1666,7 @@ func (s *server) commitImportExpenseRowTx(
 		TipMinor:          0,
 		ReceiptUri:        sql.NullString{},
 		ImportFingerprint: fpNull,
+		RecurringRuleID:   sql.NullString{},
 		DeletedAt:         sql.NullString{},
 		CreatedBy:         caller.ID,
 		CreatedAt:         now,

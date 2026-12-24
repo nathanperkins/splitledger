@@ -530,6 +530,56 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		taxMinor := in.Body.TaxMinor
 		tipMinor := in.Body.TipMinor
 
+		var createdRule *sqlc.RecurringRule
+		if in.Body.RepeatMonthly {
+			frequency, err := ledger.ValidateRecurringFrequency(in.Body.RecurringFrequency)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			dayOfMonth, err := dayOfMonthFromISODate(expDate)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			nextRunDate, err := ledger.AdvanceRecurringDate(expDate, dayOfMonth, frequency)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			ruleSplitMode, ruleSplitCfg := buildRecurringSplitConfig(
+				in.Body.SplitMode, mode, splitRes,
+				in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
+			)
+			ruleRow, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
+				ID:              db.NewID(),
+				GroupID:         group.ID,
+				Payee:           payee,
+				Description:     desc,
+				Icon:            icon,
+				Category:        category,
+				TagsJson:        marshalJSONString(normTags, "[]"),
+				AmountMinor:     splitRes.TotalMinor,
+				Currency:        currency,
+				PaidByUserID:    paidBy,
+				SplitMode:       ruleSplitMode,
+				SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
+				Frequency:       frequency,
+				DayOfMonth:      int64(dayOfMonth),
+				NextRunDate:     nextRunDate,
+				Active:          1,
+				CreatedBy:       caller.ID,
+				CreatedAt:       now,
+				UpdatedAt:       now,
+			})
+			if err != nil {
+				return err
+			}
+			createdRule = &ruleRow
+		}
+
+		var recurringRuleIDNull sql.NullString
+		if createdRule != nil {
+			recurringRuleIDNull = sql.NullString{String: createdRule.ID, Valid: true}
+		}
+
 		if _, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
 			ID:                expID,
 			GroupID:           group.ID,
@@ -548,6 +598,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			TipMinor:          tipMinor,
 			ReceiptUri:        receiptURI,
 			ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalMinor, expenseMatchKey(payee, desc)),
+			RecurringRuleID:   recurringRuleIDNull,
 			DeletedAt:         sql.NullString{},
 			CreatedBy:         caller.ID,
 			CreatedAt:         now,
@@ -614,54 +665,14 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			return err
 		}
 
-		var createdRecurringRuleID string
-		if in.Body.RepeatMonthly {
-			frequency, err := ledger.ValidateRecurringFrequency(in.Body.RecurringFrequency)
-			if err != nil {
-				return huma.Error422UnprocessableEntity(err.Error())
-			}
-			dayOfMonth, err := dayOfMonthFromISODate(expDate)
-			if err != nil {
-				return huma.Error422UnprocessableEntity(err.Error())
-			}
-			nextRunDate, err := ledger.AdvanceRecurringDate(expDate, dayOfMonth, frequency)
-			if err != nil {
-				return huma.Error422UnprocessableEntity(err.Error())
-			}
-			ruleSplitMode, ruleSplitCfg := buildRecurringSplitConfig(
-				in.Body.SplitMode, mode, splitRes,
-				in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
-			)
-			createdRule, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
-				ID:              db.NewID(),
-				GroupID:         group.ID,
-				Payee:           payee,
-				Description:     desc,
-				Icon:            icon,
-				Category:        category,
-				TagsJson:        marshalJSONString(normTags, "[]"),
-				AmountMinor:     splitRes.TotalMinor,
-				Currency:        currency,
-				PaidByUserID:    paidBy,
-				SplitMode:       ruleSplitMode,
-				SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
-				Frequency:       frequency,
-				DayOfMonth:      int64(dayOfMonth),
-				NextRunDate:     nextRunDate,
-				Active:          1,
-				CreatedBy:       caller.ID,
-				CreatedAt:       now,
-				UpdatedAt:       now,
-			})
-			if err != nil {
-				return err
-			}
-			createdRecurringRuleID = createdRule.ID
+		if createdRule != nil {
+			ruleDTO := recurringRuleToDTO(*createdRule, members.Names, "")
+			ruleDTO.InstanceCount = 1
 			recurringAudit := struct {
 				RecurringRuleDTO
 				SourceExpenseID string `json:"source_expense_id"`
 			}{
-				RecurringRuleDTO: recurringRuleToDTO(createdRule, members.Names, ""),
+				RecurringRuleDTO: ruleDTO,
 				SourceExpenseID:  expID,
 			}
 			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
@@ -671,7 +682,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				EntityID:    createdRule.ID,
 				Action:      "recurring_created",
 				ActorUserID: caller.ID,
-				Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, ledger.FormatMinor(splitRes.TotalMinor), frequency),
+				Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, ledger.FormatMinor(splitRes.TotalMinor), createdRule.Frequency),
 				BeforeJson:  sql.NullString{},
 				AfterJson:   sql.NullString{String: marshalJSONString(recurringAudit, "{}"), Valid: true},
 				CreatedAt:   now,
@@ -711,7 +722,6 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		if err != nil {
 			return err
 		}
-		detail.RecurringRuleID = createdRecurringRuleID
 		return nil
 	})
 	if err != nil {

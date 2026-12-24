@@ -22,6 +22,8 @@ import {
   parseLocation,
   parseValidYearMonth,
   readHistoryBackCheckpointId,
+  readHistoryBackExpenseId,
+  readHistoryBackRuleId,
   readHistoryBackTo,
   readHistoryDepth,
   savePendingRoute,
@@ -49,6 +51,7 @@ import { InvitePartnerDialog } from './components/InvitePartnerDialog';
 import { ItemDetailView } from './components/ItemDetailView';
 import { LedgerFeed } from './components/LedgerFeed';
 import { ModalDialog } from './components/ModalDialog';
+import { RecurringDetailView } from './components/RecurringDetailView';
 import { SettlementDetailView } from './components/SettlementDetailView';
 import { ScanReceiptDialog } from './components/ScanReceiptDialog';
 import { SettleUpDialog } from './components/SettleUpDialog';
@@ -113,9 +116,9 @@ function extractRefundIdFromAudit(activity: ActivityLogDTO): string | null {
   return null;
 }
 
-function computeBackLabel(state: unknown): string {
+function computeBackLabel(state: unknown, fallbackLabel = 'Back to Ledger'): string {
   if (readHistoryDepth(state) === 0) {
-    return 'Back to Ledger';
+    return fallbackLabel;
   }
   const backTo = readHistoryBackTo(state);
   if (backTo === 'activity') {
@@ -123,6 +126,15 @@ function computeBackLabel(state: unknown): string {
   }
   if (backTo === 'settlement') {
     return 'Back to Settlement';
+  }
+  if (backTo === 'recurring') {
+    return 'Back to Recurring Bill';
+  }
+  if (backTo === 'settings') {
+    return 'Back to Settings';
+  }
+  if (backTo === 'expense') {
+    return 'Back to Expense';
   }
   if (backTo === 'ledger') {
     return 'Back to Ledger';
@@ -166,6 +178,16 @@ export function App() {
   const [selectedCheckpointId, setSelectedCheckpointId] = useState<string | null>(() =>
     initialRoute.kind === 'settlement' ? initialRoute.checkpointId : null,
   );
+  const [selectedRecurringRuleId, setSelectedRecurringRuleId] = useState<string | null>(() =>
+    initialRoute.kind === 'recurring' ? initialRoute.ruleId : null,
+  );
+  const [recurringInitialEdit, setRecurringInitialEdit] = useState(false);
+  const [recurringRuleTitle, setRecurringRuleTitle] = useState('');
+  const [recurringBackLabel, setRecurringBackLabel] = useState<string>(() =>
+    typeof window !== 'undefined'
+      ? computeBackLabel(window.history.state, 'Back to Settings')
+      : 'Back to Settings',
+  );
   const [settlementLabel, setSettlementLabel] = useState<string>('');
   const [expenseBackLabel, setExpenseBackLabel] = useState<string>(() =>
     typeof window !== 'undefined' ? computeBackLabel(window.history.state) : 'Back to Ledger',
@@ -195,7 +217,7 @@ export function App() {
   const busyRecurringIdsRef = useRef<Set<string>>(new Set());
   const [stopConfirmTarget, setStopConfirmTarget] = useState<{
     rule: RecurringRuleDTO;
-    source: 'ledger' | 'settings';
+    source: 'ledger' | 'settings' | 'recurring';
   } | null>(null);
 
   const [spendingMonth, setSpendingMonth] = useState(() =>
@@ -284,7 +306,13 @@ export function App() {
   const navigate = useCallback(
     (
       route: AppRoute,
-      options?: { replace?: boolean; backTo?: ExpenseBackOrigin; backCheckpointId?: string },
+      options?: {
+        replace?: boolean;
+        backTo?: ExpenseBackOrigin;
+        backCheckpointId?: string;
+        backRuleId?: string;
+        backExpenseId?: string;
+      },
     ) => {
       if (typeof window === 'undefined') {
         return;
@@ -298,7 +326,13 @@ export function App() {
         navDepthRef.current = depth;
         if (target !== current || !isAppHistoryState(window.history.state)) {
           window.history.replaceState(
-            makeHistoryState(depth, options?.backTo, options?.backCheckpointId),
+            makeHistoryState(
+              depth,
+              options?.backTo,
+              options?.backCheckpointId,
+              options?.backRuleId,
+              options?.backExpenseId,
+            ),
             '',
             target,
           );
@@ -311,7 +345,13 @@ export function App() {
       const nextDepth = readHistoryDepth(window.history.state) + 1;
       navDepthRef.current = nextDepth;
       window.history.pushState(
-        makeHistoryState(nextDepth, options?.backTo, options?.backCheckpointId),
+        makeHistoryState(
+          nextDepth,
+          options?.backTo,
+          options?.backCheckpointId,
+          options?.backRuleId,
+          options?.backExpenseId,
+        ),
         '',
         target,
       );
@@ -362,21 +402,32 @@ export function App() {
   );
 
   const handleOpenExpense = useCallback(
-    (expenseId: string, origin: ExpenseBackOrigin, backCheckpointId?: string) => {
+    (
+      expenseId: string,
+      origin: ExpenseBackOrigin,
+      backCheckpointId?: string,
+      backRuleId?: string,
+    ) => {
       const gid = activeGroupIdRef.current;
       setSelectedExpenseId(expenseId);
       setSelectedCheckpointId(null);
+      setSelectedRecurringRuleId(null);
+      setRecurringInitialEdit(false);
       setExpenseBackLabel(
         origin === 'activity'
           ? 'Back to Activity'
           : origin === 'settlement'
             ? 'Back to Settlement'
-            : 'Back to Ledger',
+            : origin === 'recurring'
+              ? 'Back to Recurring Bill'
+              : origin === 'settings'
+                ? 'Back to Settings'
+                : 'Back to Ledger',
       );
       if (gid) {
         navigate(
           { kind: 'expense', groupId: gid, expenseId },
-          { backTo: origin, backCheckpointId },
+          { backTo: origin, backCheckpointId, backRuleId },
         );
       }
     },
@@ -392,6 +443,7 @@ export function App() {
     }
     const backTo = readHistoryBackTo(window.history.state);
     const backCheckpointId = readHistoryBackCheckpointId(window.history.state);
+    const backRuleId = readHistoryBackRuleId(window.history.state);
     setSelectedExpenseId(null);
     setExpenseBackLabel('Back to Ledger');
     if (backTo === 'settlement' && backCheckpointId && gid) {
@@ -400,13 +452,81 @@ export function App() {
       navigate({ kind: 'settlement', groupId: gid, checkpointId: backCheckpointId });
       return;
     }
-    applyTabState(backTo === 'activity' ? 'activity' : 'ledger');
+    if (backTo === 'recurring' && backRuleId && gid) {
+      setSelectedRecurringRuleId(backRuleId);
+      setRecurringBackLabel('Back to Settings');
+      navigate({ kind: 'recurring', groupId: gid, ruleId: backRuleId });
+      return;
+    }
+    const fallbackTab: ActiveTab =
+      backTo === 'activity' ? 'activity' : backTo === 'settings' ? 'settings' : 'ledger';
+    applyTabState(fallbackTab);
     if (gid) {
       navigate({
         kind: 'tab',
         groupId: gid,
-        tab: backTo === 'activity' ? 'activity' : 'ledger',
+        tab: fallbackTab,
       });
+    }
+  }, [applyTabState, navigate]);
+
+  const handleOpenRecurring = useCallback(
+    (
+      ruleId: string,
+      options?: { edit?: boolean; origin?: ExpenseBackOrigin; backExpenseId?: string },
+    ) => {
+      const gid = activeGroupIdRef.current;
+      const origin: ExpenseBackOrigin =
+        options?.origin ?? (tabRef.current === 'activity' ? 'activity' : tabRef.current === 'settings' ? 'settings' : 'ledger');
+      setSelectedExpenseId(null);
+      setSelectedCheckpointId(null);
+      setSettlementLabel('');
+      setSelectedRecurringRuleId(ruleId);
+      setRecurringInitialEdit(Boolean(options?.edit));
+      setRecurringRuleTitle('');
+      setRecurringBackLabel(
+        origin === 'activity'
+          ? 'Back to Activity'
+          : origin === 'settings'
+            ? 'Back to Settings'
+            : origin === 'expense'
+              ? 'Back to Expense'
+              : 'Back to Ledger',
+      );
+      if (gid) {
+        navigate(
+          { kind: 'recurring', groupId: gid, ruleId },
+          { backTo: origin, backExpenseId: options?.backExpenseId },
+        );
+      }
+    },
+    [navigate],
+  );
+
+  const handleBackFromRecurring = useCallback(() => {
+    const gid = activeGroupIdRef.current;
+    const depth = readHistoryDepth(window.history.state);
+    if (depth > 0 || navDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    const backTo = readHistoryBackTo(window.history.state);
+    const backExpenseId = readHistoryBackExpenseId(window.history.state);
+    setSelectedRecurringRuleId(null);
+    setRecurringInitialEdit(false);
+    setRecurringRuleTitle('');
+    setRecurringBackLabel('Back to Settings');
+    if (backTo === 'expense' && backExpenseId && gid) {
+      setSelectedExpenseId(backExpenseId);
+      setExpenseBackLabel('Back to Ledger');
+      navigate({ kind: 'expense', groupId: gid, expenseId: backExpenseId });
+      return;
+    }
+    const fallbackTab: ActiveTab =
+      backTo === 'activity' ? 'activity' : backTo === 'ledger' ? 'ledger' : 'settings';
+    applyTabState(fallbackTab);
+    if (gid) {
+      navigate({ kind: 'tab', groupId: gid, tab: fallbackTab });
     }
   }, [applyTabState, navigate]);
 
@@ -414,6 +534,8 @@ export function App() {
     (checkpointId: string, origin: 'ledger' | 'activity') => {
       const gid = activeGroupIdRef.current;
       setSelectedExpenseId(null);
+      setSelectedRecurringRuleId(null);
+      setRecurringInitialEdit(false);
       setSelectedCheckpointId(checkpointId);
       setSettlementLabel('');
       setSettlementBackLabel(origin === 'activity' ? 'Back to Activity' : 'Back to Ledger');
@@ -431,6 +553,8 @@ export function App() {
     (checkpointId: string) => {
       const gid = activeGroupIdRef.current;
       setSelectedExpenseId(null);
+      setSelectedRecurringRuleId(null);
+      setRecurringInitialEdit(false);
       setSelectedCheckpointId(checkpointId);
       setSettlementLabel('');
       if (gid) {
@@ -505,6 +629,9 @@ export function App() {
   const handleViewRecurring = useCallback(() => {
     setSelectedExpenseId(null);
     setSelectedCheckpointId(null);
+    setSelectedRecurringRuleId(null);
+    setRecurringInitialEdit(false);
+    setRecurringRuleTitle('');
     setSettlementLabel('');
     pendingScrollToRecurringRef.current = true;
     switchTab('settings');
@@ -547,7 +674,8 @@ export function App() {
     !inviteToken &&
     Boolean(activeGroupId) &&
     !selectedExpenseId &&
-    !selectedCheckpointId;
+    !selectedCheckpointId &&
+    !selectedRecurringRuleId;
 
   useEffect(() => {
     if (!tabBarVisible || pendingScrollToRecurringRef.current) {
@@ -581,9 +709,13 @@ export function App() {
     setImportDraftsError('');
     setSelectedExpenseId(null);
     setSelectedCheckpointId(null);
+    setSelectedRecurringRuleId(null);
+    setRecurringInitialEdit(false);
+    setRecurringRuleTitle('');
     setSettlementLabel('');
     setExpenseBackLabel('Back to Ledger');
     setSettlementBackLabel('Back to Ledger');
+    setRecurringBackLabel('Back to Settings');
     setStopConfirmTarget(null);
     setScanReceiptOpen(false);
     setInvitePartnerOpen(false);
@@ -744,6 +876,7 @@ export function App() {
       let nextTab: ActiveTab = 'ledger';
       let nextExpenseId: string | null = null;
       let nextCheckpointId: string | null = null;
+      let nextRecurringRuleId: string | null = null;
       let nextMonth: string | null = null;
       let canonicalRoute: AppRoute | null = null;
 
@@ -755,6 +888,10 @@ export function App() {
       } else if (parsed.kind === 'settlement') {
         nextTab = 'ledger';
         nextCheckpointId = parsed.checkpointId;
+        canonicalRoute = parsed;
+      } else if (parsed.kind === 'recurring') {
+        nextTab = 'settings';
+        nextRecurringRuleId = parsed.ruleId;
         canonicalRoute = parsed;
       } else if (parsed.kind === 'tab') {
         nextTab = parsed.tab;
@@ -796,6 +933,7 @@ export function App() {
           nextTab = 'ledger';
           nextExpenseId = null;
           nextCheckpointId = null;
+          nextRecurringRuleId = null;
           nextMonth = null;
           canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
         }
@@ -820,6 +958,8 @@ export function App() {
       setTab(nextTab);
       setSelectedExpenseId(nextExpenseId);
       setSelectedCheckpointId(nextCheckpointId);
+      setSelectedRecurringRuleId(nextRecurringRuleId);
+      setRecurringInitialEdit(false);
       if (nextExpenseId) {
         setExpenseBackLabel(computeBackLabel(event.state ?? window.history.state));
       } else {
@@ -830,6 +970,14 @@ export function App() {
       } else {
         setSettlementLabel('');
         setSettlementBackLabel('Back to Ledger');
+      }
+      if (nextRecurringRuleId) {
+        setRecurringBackLabel(
+          computeBackLabel(event.state ?? window.history.state, 'Back to Settings'),
+        );
+      } else {
+        setRecurringRuleTitle('');
+        setRecurringBackLabel('Back to Settings');
       }
       if (nextMonth) {
         setSpendingMonth(nextMonth);
@@ -906,6 +1054,7 @@ export function App() {
         let targetTab: ActiveTab = 'ledger';
         let targetExpenseId: string | null = null;
         let targetCheckpointId: string | null = null;
+        let targetRecurringRuleId: string | null = null;
         let targetMonth: string | undefined;
         let canonicalRoute: AppRoute = {
           kind: 'tab',
@@ -941,6 +1090,10 @@ export function App() {
             targetTab = 'ledger';
             targetCheckpointId = currentRoute.checkpointId;
             canonicalRoute = currentRoute;
+          } else if (currentRoute.kind === 'recurring') {
+            targetTab = 'settings';
+            targetRecurringRuleId = currentRoute.ruleId;
+            canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'tab') {
             targetTab = currentRoute.tab;
             targetMonth =
@@ -965,6 +1118,7 @@ export function App() {
         }
         setSelectedExpenseId(targetExpenseId);
         setSelectedCheckpointId(targetCheckpointId);
+        setSelectedRecurringRuleId(targetRecurringRuleId);
         if (targetExpenseId) {
           setExpenseBackLabel(computeBackLabel(window.history.state));
         } else {
@@ -975,6 +1129,14 @@ export function App() {
         } else {
           setSettlementLabel('');
           setSettlementBackLabel('Back to Ledger');
+        }
+        if (targetRecurringRuleId) {
+          setRecurringBackLabel(
+            computeBackLabel(window.history.state, 'Back to Settings'),
+          );
+        } else {
+          setRecurringRuleTitle('');
+          setRecurringBackLabel('Back to Settings');
         }
         if (targetMonth !== undefined) {
           setSpendingMonth(targetMonth);
@@ -1178,9 +1340,13 @@ export function App() {
     refreshTick,
   ]);
 
-  // Load active recurring bills when Settings tab is active.
+  // Load recurring bills when Settings tab, expense detail, or recurring detail is active.
   useEffect(() => {
-    if (!activeGroupAuthorized || !activeGroupId || tab !== 'settings') {
+    const needsRecurring =
+      tab === 'settings' ||
+      selectedExpenseId !== null ||
+      selectedRecurringRuleId !== null;
+    if (!activeGroupAuthorized || !activeGroupId || !needsRecurring) {
       return;
     }
     const targetGroupId = activeGroupId;
@@ -1211,7 +1377,14 @@ export function App() {
         }
       });
     return () => controller.abort();
-  }, [activeGroupAuthorized, activeGroupId, tab, refreshTick]);
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    tab,
+    selectedExpenseId,
+    selectedRecurringRuleId,
+    refreshTick,
+  ]);
 
   // Load activity log when Activity tab is active.
   useEffect(() => {
@@ -1438,7 +1611,7 @@ export function App() {
 
   const runRecurringAction = async (
     ruleId: string,
-    source: 'ledger' | 'settings',
+    source: 'ledger' | 'settings' | 'recurring',
     action: (groupId: string) => Promise<void>,
     fallbackMsg: string,
   ) => {
@@ -1471,7 +1644,8 @@ export function App() {
         switchSeqRef.current === startSeq
       ) {
         const msg = err instanceof Error ? err.message : fallbackMsg;
-        const routeToSettings = source === 'settings' || tabRef.current === 'settings';
+        const routeToSettings =
+          source === 'settings' || source === 'recurring' || tabRef.current === 'settings';
         if (routeToSettings) {
           setRecurringError(msg);
           if (err instanceof ApiError && err.status === 409) {
@@ -1640,15 +1814,19 @@ export function App() {
         ? settlementLabel
           ? `Settlement ${settlementLabel}`
           : 'Settlement'
-        : tab === 'ledger'
-          ? 'Ledger'
-          : tab === 'spending'
-            ? 'Spending'
-            : tab === 'activity'
-              ? 'Activity'
-              : tab === 'import'
-                ? 'Import'
-                : 'Settings';
+        : selectedRecurringRuleId
+          ? recurringRuleTitle
+            ? `${recurringRuleTitle} (Recurring)`
+            : 'Recurring Bill'
+          : tab === 'ledger'
+            ? 'Ledger'
+            : tab === 'spending'
+              ? 'Spending'
+              : tab === 'activity'
+                ? 'Activity'
+                : tab === 'import'
+                  ? 'Import'
+                  : 'Settings';
     document.title = groupName
       ? `${viewLabel} · ${groupName} · SplitLedger`
       : `${viewLabel} · SplitLedger`;
@@ -1660,6 +1838,8 @@ export function App() {
     groups,
     selectedExpenseId,
     selectedCheckpointId,
+    selectedRecurringRuleId,
+    recurringRuleTitle,
     settlementLabel,
     tab,
   ]);
@@ -1926,10 +2106,17 @@ export function App() {
                 ? groupSuggestions.metadataKeys
                 : []
             }
+            recurringRules={syncedRecurringRules}
             currentUserId={user.id}
             currentUserName={user.name}
             backLabel={expenseBackLabel}
             onBack={handleBackFromExpense}
+            onOpenRecurring={(rid) =>
+              handleOpenRecurring(rid, {
+                origin: 'expense',
+                backExpenseId: selectedExpenseId,
+              })
+            }
             onMutated={bumpRefresh}
           />
         ) : selectedCheckpointId && syncedGroup ? (
@@ -1946,6 +2133,33 @@ export function App() {
               handleOpenExpense(expenseId, 'settlement', selectedCheckpointId)
             }
             onLoadedLabel={setSettlementLabel}
+          />
+        ) : selectedRecurringRuleId && syncedGroup ? (
+          <RecurringDetailView
+            key={`${syncedGroup.id}:${selectedRecurringRuleId}`}
+            groupId={syncedGroup.id}
+            ruleId={selectedRecurringRuleId}
+            members={syncedGroup.members}
+            groupCategories={syncedGroup.categories}
+            suggestedTags={
+              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
+            }
+            currentUserId={user.id}
+            backLabel={recurringBackLabel}
+            initialEdit={recurringInitialEdit}
+            onInitialEditConsumed={() => setRecurringInitialEdit(false)}
+            onBack={handleBackFromRecurring}
+            onOpenExpense={(expenseId) =>
+              handleOpenExpense(expenseId, 'recurring', undefined, selectedRecurringRuleId)
+            }
+            onStopRecurring={(rule) =>
+              setStopConfirmTarget({ rule, source: 'recurring' })
+            }
+            busyRecurringIds={busyRecurringIds}
+            externalError={recurringError}
+            onMutated={bumpRefresh}
+            onLoadedTitle={setRecurringRuleTitle}
+            refreshTick={refreshTick}
           />
         ) : (
           <>
@@ -2081,6 +2295,9 @@ export function App() {
                     onStopRecurring={(rule) =>
                       setStopConfirmTarget({ rule, source: 'ledger' })
                     }
+                    onOpenRecurring={(rid, opts) =>
+                      handleOpenRecurring(rid, { ...opts, origin: 'ledger' })
+                    }
                     busyRecurringIds={busyRecurringIds}
                   />
                 ) : (
@@ -2131,6 +2348,9 @@ export function App() {
                   onOpenSettlement={(cpId) => handleOpenSettlement(cpId, 'activity')}
                   onViewLedger={() => switchTab('ledger')}
                   onViewRecurring={handleViewRecurring}
+                  onOpenRecurring={(rid) =>
+                    handleOpenRecurring(rid, { origin: 'activity' })
+                  }
                 />
               </div>
             ) : tab === 'import' ? (
@@ -2185,6 +2405,9 @@ export function App() {
                     recurringRules={syncedRecurringRules}
                     recurringLoading={recurringLoading}
                     recurringError={recurringError}
+                    onOpenRecurring={(rid, opts) =>
+                      handleOpenRecurring(rid, { ...opts, origin: 'settings' })
+                    }
                     onStopRecurring={(rule) =>
                       setStopConfirmTarget({ rule, source: 'settings' })
                     }

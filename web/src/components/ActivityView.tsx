@@ -34,6 +34,7 @@ interface ActivityViewProps {
   onOpenSettlement: (checkpointId: string) => void;
   onViewLedger: () => void;
   onViewRecurring: () => void;
+  onOpenRecurring?: (ruleId: string) => void;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -49,12 +50,15 @@ function actionBadgeClass(action: string): string {
     case 'refund_restored':
     case 'restored':
     case 'recurring_created':
+    case 'recurring_linked':
     case 'member_joined':
       return 'badge-ok';
     case 'edited':
     case 'refund_created':
     case 'refund_updated':
     case 'recurring_skipped':
+    case 'recurring_updated':
+    case 'recurring_unlinked':
     case 'default_split_updated':
     case 'group_updated':
       return 'badge-warn';
@@ -602,6 +606,7 @@ function ActivityDetailPanel({
   onOpenSettlement,
   onViewLedger,
   onViewRecurring,
+  onOpenRecurring,
 }: {
   activity: ActivityLogDTO;
   panelId: string;
@@ -613,6 +618,7 @@ function ActivityDetailPanel({
   onOpenSettlement: (checkpointId: string) => void;
   onViewLedger: () => void;
   onViewRecurring: () => void;
+  onOpenRecurring?: (ruleId: string) => void;
 }) {
   const before = parseJsonRecord(activity.before_json);
   const after = parseJsonRecord(activity.after_json);
@@ -621,8 +627,21 @@ function ActivityDetailPanel({
   const isSettlement = isSettlementActivity(activity);
   const isDefaultSplit = activity.action === 'default_split_updated';
   const isGroupUpdated = activity.action === 'group_updated';
+  const isRecurringLinkEvent =
+    activity.action === 'recurring_linked' || activity.action === 'recurring_unlinked';
   const sourceExpenseId = isRecurring
-    ? extractParentExpenseId(activity, before, after)
+    ? isRecurringLinkEvent
+      ? nonEmptyString(after?.expense_id) ??
+        nonEmptyString(before?.expense_id) ??
+        (activity.entity_type === 'expense' ? activity.entity_id : null)
+      : extractParentExpenseId(activity, before, after)
+    : null;
+  const targetRecurringRuleId = isRecurring
+    ? nonEmptyString(after?.recurring_rule_id) ??
+      nonEmptyString(before?.recurring_rule_id) ??
+      (activity.entity_type === 'recurring' && activity.entity_id.trim()
+        ? activity.entity_id.trim()
+        : null)
     : null;
 
   let heading = 'Activity Details';
@@ -970,6 +989,16 @@ function ActivityDetailPanel({
               View Expense
             </button>
           )}
+          {isRecurring && targetRecurringRuleId && onOpenRecurring && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              aria-label={`Open recurring rule for ${activity.summary}`}
+              onClick={() => onOpenRecurring(targetRecurringRuleId)}
+            >
+              Open Recurring Rule
+            </button>
+          )}
           {isRecurring && (
             <button
               type="button"
@@ -1025,6 +1054,7 @@ export function ActivityView({
   onOpenSettlement,
   onViewLedger,
   onViewRecurring,
+  onOpenRecurring,
 }: ActivityViewProps) {
   const [restoringIds, setRestoringIds] = useState<Set<string>>(() => new Set());
   const restoringIdsRef = useRef<Set<string>>(new Set());
@@ -1263,6 +1293,7 @@ export function ActivityView({
                 onOpenSettlement={onOpenSettlement}
                 onViewLedger={onViewLedger}
                 onViewRecurring={onViewRecurring}
+                onOpenRecurring={onOpenRecurring}
               />
             )}
           </article>

@@ -267,6 +267,30 @@
         ],
         "type": "object"
       },
+      "AttachExpenseToRecurringInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AttachExpenseToRecurringInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expense_id": {
+            "description": "Existing expense ID to attach to this recurring rule",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "expense_id"
+        ],
+        "type": "object"
+      },
       "AuthSessionOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2980,6 +3004,61 @@
         ],
         "type": "object"
       },
+      "LinkableExpenseDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "current_recurring_rule_id": {
+            "type": "string"
+          },
+          "current_recurring_rule_title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "payee",
+          "description",
+          "icon",
+          "category",
+          "expense_date",
+          "amount_minor",
+          "currency",
+          "paid_by_user_id",
+          "paid_by_name"
+        ],
+        "type": "object"
+      },
       "ListGroupsOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -3031,6 +3110,33 @@
         },
         "required": [
           "drafts"
+        ],
+        "type": "object"
+      },
+      "ListLinkableExpensesOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListLinkableExpensesOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expenses": {
+            "items": {
+              "$ref": "#/components/schemas/LinkableExpenseDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expenses"
         ],
         "type": "object"
       },
@@ -3651,6 +3757,93 @@
         ],
         "type": "object"
       },
+      "RecurringExpenseLinkOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RecurringExpenseLinkOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expense": {
+            "$ref": "#/components/schemas/ExpenseDetailDTO"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/RecurringRuleDTO"
+          }
+        },
+        "required": [
+          "expense",
+          "rule"
+        ],
+        "type": "object"
+      },
+      "RecurringInstanceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_settled": {
+            "type": "boolean"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          },
+          "split_mode": {
+            "type": "string"
+          },
+          "user_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "payee",
+          "description",
+          "icon",
+          "category",
+          "expense_date",
+          "amount_minor",
+          "currency",
+          "paid_by_user_id",
+          "paid_by_name",
+          "split_mode",
+          "user_net_minor",
+          "is_settled"
+        ],
+        "type": "object"
+      },
       "RecurringRuleDTO": {
         "additionalProperties": false,
         "properties": {
@@ -3707,6 +3900,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "instance_count": {
+            "format": "int64",
+            "type": "integer"
           },
           "is_due": {
             "type": "boolean"
@@ -3768,9 +3965,45 @@
           "next_run_date",
           "active",
           "is_due",
+          "instance_count",
           "created_by",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "RecurringRuleDetailDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RecurringRuleDetailDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "instances": {
+            "items": {
+              "$ref": "#/components/schemas/RecurringInstanceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "rule": {
+            "$ref": "#/components/schemas/RecurringRuleDTO"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/RecurringStatsDTO"
+          }
+        },
+        "required": [
+          "rule",
+          "instances",
+          "stats"
         ],
         "type": "object"
       },
@@ -3833,6 +4066,62 @@
             "type": "object"
           }
         },
+        "type": "object"
+      },
+      "RecurringStatsDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "average_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "delta_from_prev_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_previous": {
+            "type": "boolean"
+          },
+          "instance_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "latest_date": {
+            "type": "string"
+          },
+          "latest_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "min_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "previous_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "instance_count",
+          "total_minor",
+          "average_minor",
+          "min_minor",
+          "max_minor",
+          "latest_minor",
+          "latest_date",
+          "previous_minor",
+          "delta_from_prev_minor",
+          "has_previous"
+        ],
         "type": "object"
       },
       "RefundDTO": {
@@ -5188,6 +5477,137 @@
             "description": "Updated Venmo handle (empty string clears it)",
             "maxLength": 64,
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateRecurringInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateRecurringInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_minor": {
+            "description": "Optional updated expected amount in cents",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "category": {
+            "description": "Optional updated exclusive category",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "currency": {
+            "description": "Optional updated ISO currency code",
+            "maxLength": 8,
+            "type": "string"
+          },
+          "day_of_month": {
+            "description": "Optional updated anchor day of month (1..31)",
+            "format": "int64",
+            "maximum": 31,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "description": {
+            "description": "Optional updated description",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "exact_minor": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Exact cent amounts per user ID",
+            "type": "object"
+          },
+          "frequency": {
+            "description": "Optional updated recurrence cadence",
+            "enum": [
+              "weekly",
+              "biweekly",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "icon": {
+            "description": "Optional updated emoji icon",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "next_run_date": {
+            "description": "Optional updated next due ISO date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "description": "Optional updated usual payer user ID",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "participants": {
+            "description": "Participant IDs for equal splits",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "payee": {
+            "description": "Optional updated payee name",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "percents": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Percentages per user ID (summing to 100)",
+            "type": "object"
+          },
+          "shares": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Positive share weights per user ID",
+            "type": "object"
+          },
+          "split_mode": {
+            "description": "Optional updated split mode",
+            "enum": [
+              "default",
+              "equal",
+              "exact",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          },
+          "tags": {
+            "description": "Optional replacement tags list",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -6828,6 +7248,131 @@
         "tags": [
           "Recurring"
         ]
+      },
+      "get": {
+        "description": "Returns an active or stopped recurring bill rule along with linked expense instances and cost trend statistics.",
+        "operationId": "get-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional ISO date (YYYY-MM-DD) used to evaluate due state; defaults to today UTC",
+            "explode": false,
+            "in": "query",
+            "name": "as_of",
+            "schema": {
+              "description": "Optional ISO date (YYYY-MM-DD) used to evaluate due state; defaults to today UTC",
+              "maxLength": 10,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringRuleDetailDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get recurring bill detail and instance history",
+        "tags": [
+          "Recurring"
+        ]
+      },
+      "patch": {
+        "description": "Non-retroactively updates an active recurring bill rule without modifying previously posted expenses.",
+        "operationId": "update-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRecurringInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringRuleWrappedOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update recurring bill rule",
+        "tags": [
+          "Recurring"
+        ]
       }
     },
     "/api/groups/{groupId}/recurring/{ruleId}/confirm": {
@@ -6889,6 +7434,199 @@
           }
         },
         "summary": "Confirm suggested recurring bill",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}/expenses": {
+      "post": {
+        "description": "Associates an existing non-deleted group expense with this recurring rule without affecting balances or checkpoints.",
+        "operationId": "attach-expense-to-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachExpenseToRecurringInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringExpenseLinkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Attach an existing expense to a recurring rule",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}/expenses/{expenseId}": {
+      "delete": {
+        "description": "Unlinks a linked expense from this recurring rule without deleting the expense or affecting balances.",
+        "operationId": "detach-expense-from-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Linked expense identifier",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Linked expense identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringExpenseLinkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Detach an expense from a recurring rule",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}/linkable-expenses": {
+      "get": {
+        "description": "Returns up to 50 non-deleted expenses in the group not currently attached to this recurring rule.",
+        "operationId": "list-linkable-recurring-expenses",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional case-insensitive filter matching payee, description, date, or amount",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Optional case-insensitive filter matching payee, description, date, or amount",
+              "maxLength": 120,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListLinkableExpensesOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List linkable expenses for a recurring rule",
         "tags": [
           "Recurring"
         ]

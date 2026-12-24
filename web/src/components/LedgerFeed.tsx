@@ -49,6 +49,7 @@ interface LedgerFeedProps {
   onConfirmRecurring: (rule: RecurringRuleDTO, amountMinor: number) => void;
   onSkipRecurring: (rule: RecurringRuleDTO) => void;
   onStopRecurring: (rule: RecurringRuleDTO) => void;
+  onOpenRecurring: (ruleId: string, options?: { edit?: boolean }) => void;
   busyRecurringIds: ReadonlySet<string>;
 }
 
@@ -65,6 +66,7 @@ function RecurringSuggestionCard({
   onConfirm,
   onSkip,
   onStop,
+  onOpen,
 }: {
   rule: RecurringRuleDTO;
   paidByLabel: string;
@@ -72,6 +74,7 @@ function RecurringSuggestionCard({
   onConfirm: (rule: RecurringRuleDTO, amountMinor: number) => void;
   onSkip: (rule: RecurringRuleDTO) => void;
   onStop: (rule: RecurringRuleDTO) => void;
+  onOpen: (ruleId: string, options?: { edit?: boolean }) => void;
 }) {
   const [amountInput, setAmountInput] = useState(() =>
     minorToInputValue(rule.amount_minor),
@@ -126,11 +129,16 @@ function RecurringSuggestionCard({
             {(() => {
               const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
               return (
-                <span id={headingId}>
+                <button
+                  type="button"
+                  id={headingId}
+                  className="recurring-card-title-btn"
+                  onClick={() => onOpen(rule.id)}
+                >
                   <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
                   {primary}
                   {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
-                </span>
+                </button>
               );
             })()}
             <span className="badge badge-accent">Recurring due</span>
@@ -217,6 +225,13 @@ function RecurringSuggestionCard({
             onClick={() => onSkip(rule)}
           >
             Skip
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => onOpen(rule.id)}
+          >
+            Details / Edit
           </button>
           <button
             type="button"
@@ -318,6 +333,7 @@ export function LedgerFeed({
   onConfirmRecurring,
   onSkipRecurring,
   onStopRecurring,
+  onOpenRecurring,
   busyRecurringIds,
 }: LedgerFeedProps) {
   const memberNames = Object.fromEntries(members.map((m) => [m.id, m.name]));
@@ -1088,6 +1104,7 @@ export function LedgerFeed({
               onConfirm={onConfirmRecurring}
               onSkip={onSkipRecurring}
               onStop={onStopRecurring}
+              onOpen={onOpenRecurring}
             />
           ))}
           {ledger.open_adjustments.map(renderAdjustmentCard)}

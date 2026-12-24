@@ -2,10 +2,10 @@
 INSERT INTO expenses (
     id, group_id, payee, description, icon, category, tags_json, metadata_json,
     expense_date, amount_minor, currency, paid_by_user_id, split_mode,
-    tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at,
+    tax_minor, tip_minor, receipt_uri, import_fingerprint, recurring_rule_id, deleted_at,
     created_by, created_at, updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetExpenseByID :one
@@ -33,6 +33,13 @@ SET payee = ?,
     import_fingerprint = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ?
+RETURNING *;
+
+-- name: SetExpenseRecurringRule :one
+UPDATE expenses
+SET recurring_rule_id = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
 RETURNING *;
 
 -- name: SoftDeleteExpense :one

@@ -37,3 +37,33 @@ SET active = 0,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND active = 1
 RETURNING *;
+
+-- name: UpdateRecurringRule :one
+UPDATE recurring_rules
+SET payee = ?,
+    description = ?,
+    icon = ?,
+    category = ?,
+    tags_json = ?,
+    amount_minor = ?,
+    currency = ?,
+    paid_by_user_id = ?,
+    split_mode = ?,
+    split_config_json = ?,
+    frequency = ?,
+    day_of_month = ?,
+    next_run_date = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ?
+RETURNING *;
+
+-- name: ListRecurringRuleExpenses :many
+SELECT * FROM expenses
+WHERE group_id = ? AND recurring_rule_id = ? AND deleted_at IS NULL
+ORDER BY expense_date DESC, created_at DESC, rowid DESC;
+
+-- name: CountGroupRecurringRuleInstances :many
+SELECT recurring_rule_id, COUNT(*) AS instance_count
+FROM expenses
+WHERE group_id = ? AND recurring_rule_id IS NOT NULL AND deleted_at IS NULL
+GROUP BY recurring_rule_id;

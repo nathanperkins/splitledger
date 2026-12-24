@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
+	"math/big"
 	"net/http"
 	"slices"
 	"strings"
@@ -31,27 +33,82 @@ type RecurringSplitConfigDTO struct {
 
 // RecurringRuleDTO describes a recurring bill schedule and due suggestion.
 type RecurringRuleDTO struct {
-	ID           string                  `json:"id"`
-	GroupID      string                  `json:"group_id"`
-	Payee        string                  `json:"payee"`
-	Description  string                  `json:"description"`
-	Icon         string                  `json:"icon"`
-	Category     string                  `json:"category"`
-	Tags         []string                `json:"tags"`
-	AmountMinor  int64                   `json:"amount_minor"`
-	Currency     string                  `json:"currency"`
-	PaidByUserID string                  `json:"paid_by_user_id"`
-	PaidByName   string                  `json:"paid_by_name"`
-	SplitMode    string                  `json:"split_mode" enum:"default,equal,exact,percent,shares"`
-	SplitConfig  RecurringSplitConfigDTO `json:"split_config"`
-	Frequency    string                  `json:"frequency" enum:"weekly,biweekly,monthly,quarterly,yearly"`
-	DayOfMonth   int                     `json:"day_of_month"`
-	NextRunDate  string                  `json:"next_run_date"`
-	Active       bool                    `json:"active"`
-	IsDue        bool                    `json:"is_due"`
-	CreatedBy    string                  `json:"created_by"`
-	CreatedAt    string                  `json:"created_at"`
-	UpdatedAt    string                  `json:"updated_at"`
+	ID            string                  `json:"id"`
+	GroupID       string                  `json:"group_id"`
+	Payee         string                  `json:"payee"`
+	Description   string                  `json:"description"`
+	Icon          string                  `json:"icon"`
+	Category      string                  `json:"category"`
+	Tags          []string                `json:"tags"`
+	AmountMinor   int64                   `json:"amount_minor"`
+	Currency      string                  `json:"currency"`
+	PaidByUserID  string                  `json:"paid_by_user_id"`
+	PaidByName    string                  `json:"paid_by_name"`
+	SplitMode     string                  `json:"split_mode" enum:"default,equal,exact,percent,shares"`
+	SplitConfig   RecurringSplitConfigDTO `json:"split_config"`
+	Frequency     string                  `json:"frequency" enum:"weekly,biweekly,monthly,quarterly,yearly"`
+	DayOfMonth    int                     `json:"day_of_month"`
+	NextRunDate   string                  `json:"next_run_date"`
+	Active        bool                    `json:"active"`
+	IsDue         bool                    `json:"is_due"`
+	InstanceCount int                     `json:"instance_count"`
+	CreatedBy     string                  `json:"created_by"`
+	CreatedAt     string                  `json:"created_at"`
+	UpdatedAt     string                  `json:"updated_at"`
+}
+
+// RecurringInstanceDTO represents a non-deleted expense linked to a recurring rule.
+type RecurringInstanceDTO struct {
+	ID           string `json:"id"`
+	Payee        string `json:"payee"`
+	Description  string `json:"description"`
+	Icon         string `json:"icon"`
+	Category     string `json:"category"`
+	ExpenseDate  string `json:"expense_date"`
+	AmountMinor  int64  `json:"amount_minor"`
+	Currency     string `json:"currency"`
+	PaidByUserID string `json:"paid_by_user_id"`
+	PaidByName   string `json:"paid_by_name"`
+	SplitMode    string `json:"split_mode"`
+	UserNetMinor int64  `json:"user_net_minor"`
+	IsSettled    bool   `json:"is_settled"`
+}
+
+// RecurringStatsDTO aggregates cost history and latest trend for linked instances.
+type RecurringStatsDTO struct {
+	InstanceCount      int    `json:"instance_count"`
+	TotalMinor         int64  `json:"total_minor"`
+	AverageMinor       int64  `json:"average_minor"`
+	MinMinor           int64  `json:"min_minor"`
+	MaxMinor           int64  `json:"max_minor"`
+	LatestMinor        int64  `json:"latest_minor"`
+	LatestDate         string `json:"latest_date"`
+	PreviousMinor      int64  `json:"previous_minor"`
+	DeltaFromPrevMinor int64  `json:"delta_from_prev_minor"`
+	HasPrevious        bool   `json:"has_previous"`
+}
+
+// RecurringRuleDetailDTO returns a recurring rule together with linked history and stats.
+type RecurringRuleDetailDTO struct {
+	Rule      RecurringRuleDTO       `json:"rule"`
+	Instances []RecurringInstanceDTO `json:"instances"`
+	Stats     RecurringStatsDTO      `json:"stats"`
+}
+
+// LinkableExpenseDTO represents a non-deleted expense eligible to attach to a recurring rule.
+type LinkableExpenseDTO struct {
+	ID                        string `json:"id"`
+	Payee                     string `json:"payee"`
+	Description               string `json:"description"`
+	Icon                      string `json:"icon"`
+	Category                  string `json:"category"`
+	ExpenseDate               string `json:"expense_date"`
+	AmountMinor               int64  `json:"amount_minor"`
+	Currency                  string `json:"currency"`
+	PaidByUserID              string `json:"paid_by_user_id"`
+	PaidByName                string `json:"paid_by_name"`
+	CurrentRecurringRuleID    string `json:"current_recurring_rule_id,omitempty"`
+	CurrentRecurringRuleTitle string `json:"current_recurring_rule_title,omitempty"`
 }
 
 type listRecurringInput struct {
@@ -63,6 +120,72 @@ type listRecurringOutput struct {
 	Body struct {
 		Rules          []RecurringRuleDTO `json:"rules"`
 		DueSuggestions []RecurringRuleDTO `json:"due_suggestions"`
+	}
+}
+
+type getRecurringInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
+	AsOf    string `query:"as_of" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) used to evaluate due state; defaults to today UTC"`
+}
+
+type recurringRuleDetailOutput struct {
+	Body RecurringRuleDetailDTO
+}
+
+type updateRecurringInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
+	Body    struct {
+		Payee        *string            `json:"payee,omitempty" maxLength:"120" doc:"Optional updated payee name"`
+		Description  *string            `json:"description,omitempty" maxLength:"200" doc:"Optional updated description"`
+		Icon         *string            `json:"icon,omitempty" maxLength:"32" doc:"Optional updated emoji icon"`
+		Category     *string            `json:"category,omitempty" maxLength:"40" doc:"Optional updated exclusive category"`
+		Tags         []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional replacement tags list"`
+		AmountMinor  *int64             `json:"amount_minor,omitempty" minimum:"1" doc:"Optional updated expected amount in cents"`
+		Currency     *string            `json:"currency,omitempty" maxLength:"8" doc:"Optional updated ISO currency code"`
+		PaidByUserID *string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Optional updated usual payer user ID"`
+		SplitMode    *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Optional updated split mode"`
+		Participants []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
+		ExactMinor   map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
+		Percents     map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
+		Shares       map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
+		Frequency    *string            `json:"frequency,omitempty" enum:"weekly,biweekly,monthly,quarterly,yearly" doc:"Optional updated recurrence cadence"`
+		DayOfMonth   *int               `json:"day_of_month,omitempty" minimum:"1" maximum:"31" doc:"Optional updated anchor day of month (1..31)"`
+		NextRunDate  *string            `json:"next_run_date,omitempty" maxLength:"10" doc:"Optional updated next due ISO date (YYYY-MM-DD)"`
+	}
+}
+
+type listLinkableExpensesInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
+	Query   string `query:"q" maxLength:"120" doc:"Optional case-insensitive filter matching payee, description, date, or amount"`
+}
+
+type listLinkableExpensesOutput struct {
+	Body struct {
+		Expenses []LinkableExpenseDTO `json:"expenses"`
+	}
+}
+
+type attachExpenseToRecurringInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
+	Body    struct {
+		ExpenseID string `json:"expense_id" minLength:"1" maxLength:"128" doc:"Existing expense ID to attach to this recurring rule"`
+	}
+}
+
+type detachExpenseFromRecurringInput struct {
+	GroupID   string `path:"groupId" doc:"Group identifier"`
+	RuleID    string `path:"ruleId" doc:"Recurring rule identifier"`
+	ExpenseID string `path:"expenseId" doc:"Linked expense identifier"`
+}
+
+type recurringExpenseLinkOutput struct {
+	Body struct {
+		Expense ExpenseDetailDTO `json:"expense"`
+		Rule    RecurringRuleDTO `json:"rule"`
 	}
 }
 
@@ -141,6 +264,15 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 	}, s.handleListRecurring)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-recurring-rule",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/recurring/{ruleId}",
+		Summary:     "Get recurring bill detail and instance history",
+		Description: "Returns an active or stopped recurring bill rule along with linked expense instances and cost trend statistics.",
+		Tags:        []string{"Recurring"},
+	}, s.handleGetRecurringRule)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID:   "create-recurring-rule",
 		Method:        http.MethodPost,
 		Path:          "/api/groups/{groupId}/recurring",
@@ -149,6 +281,42 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 		Description:   "Creates a recurring bill schedule (weekly, biweekly, monthly, quarterly, or yearly) that surfaces as a suggested bill on each due date.",
 		Tags:          []string{"Recurring"},
 	}, s.handleCreateRecurring)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "update-recurring-rule",
+		Method:      http.MethodPatch,
+		Path:        "/api/groups/{groupId}/recurring/{ruleId}",
+		Summary:     "Update recurring bill rule",
+		Description: "Non-retroactively updates an active recurring bill rule without modifying previously posted expenses.",
+		Tags:        []string{"Recurring"},
+	}, s.handleUpdateRecurringRule)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "list-linkable-recurring-expenses",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/recurring/{ruleId}/linkable-expenses",
+		Summary:     "List linkable expenses for a recurring rule",
+		Description: "Returns up to 50 non-deleted expenses in the group not currently attached to this recurring rule.",
+		Tags:        []string{"Recurring"},
+	}, s.handleListLinkableExpenses)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "attach-expense-to-recurring-rule",
+		Method:      http.MethodPost,
+		Path:        "/api/groups/{groupId}/recurring/{ruleId}/expenses",
+		Summary:     "Attach an existing expense to a recurring rule",
+		Description: "Associates an existing non-deleted group expense with this recurring rule without affecting balances or checkpoints.",
+		Tags:        []string{"Recurring"},
+	}, s.handleAttachExpenseToRecurring)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "detach-expense-from-recurring-rule",
+		Method:      http.MethodDelete,
+		Path:        "/api/groups/{groupId}/recurring/{ruleId}/expenses/{expenseId}",
+		Summary:     "Detach an expense from a recurring rule",
+		Description: "Unlinks a linked expense from this recurring rule without deleting the expense or affecting balances.",
+		Tags:        []string{"Recurring"},
+	}, s.handleDetachExpenseFromRecurring)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID:   "confirm-recurring-rule",
@@ -336,6 +504,75 @@ func computeSplitsForRecurringConfirm(
 	return mode, res, err
 }
 
+func loadRecurringInstanceCountsTx(ctx context.Context, q *sqlc.Queries, groupID string) (map[string]int, error) {
+	rows, err := q.CountGroupRecurringRuleInstances(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(rows))
+	for _, row := range rows {
+		if row.RecurringRuleID.Valid {
+			counts[row.RecurringRuleID.String] = int(row.InstanceCount)
+		}
+	}
+	return counts, nil
+}
+
+func isAnchoredRecurringFrequency(freq string) bool {
+	return freq == ledger.RecurringFrequencyMonthly ||
+		freq == ledger.RecurringFrequencyQuarterly ||
+		freq == ledger.RecurringFrequencyYearly
+}
+
+func computeRecurringStats(instances []RecurringInstanceDTO) RecurringStatsDTO {
+	if len(instances) == 0 {
+		return RecurringStatsDTO{}
+	}
+	total := new(big.Int)
+	minAmt := instances[0].AmountMinor
+	maxAmt := instances[0].AmountMinor
+	for _, inst := range instances {
+		total.Add(total, big.NewInt(inst.AmountMinor))
+		if inst.AmountMinor < minAmt {
+			minAmt = inst.AmountMinor
+		}
+		if inst.AmountMinor > maxAmt {
+			maxAmt = inst.AmountMinor
+		}
+	}
+	avg := new(big.Int).Quo(total, big.NewInt(int64(len(instances))))
+	totalMinor := int64(math.MaxInt64)
+	if total.IsInt64() {
+		totalMinor = total.Int64()
+	}
+	avgMinor := int64(math.MaxInt64)
+	if avg.IsInt64() {
+		avgMinor = avg.Int64()
+	}
+	stats := RecurringStatsDTO{
+		InstanceCount: len(instances),
+		TotalMinor:    totalMinor,
+		AverageMinor:  avgMinor,
+		MinMinor:      minAmt,
+		MaxMinor:      maxAmt,
+		LatestMinor:   instances[0].AmountMinor,
+		LatestDate:    instances[0].ExpenseDate,
+	}
+	if len(instances) >= 2 {
+		stats.HasPrevious = true
+		stats.PreviousMinor = instances[1].AmountMinor
+		stats.DeltaFromPrevMinor = instances[0].AmountMinor - instances[1].AmountMinor
+	}
+	return stats
+}
+
+type recurringLinkAuditState struct {
+	ExpenseID             string `json:"expense_id"`
+	RecurringRuleID       string `json:"recurring_rule_id,omitempty"`
+	RecurringRuleTitle    string `json:"recurring_rule_title,omitempty"`
+	PreviousRecurringRule string `json:"previous_recurring_rule_id,omitempty"`
+}
+
 func (s *server) handleListRecurring(ctx context.Context, in *listRecurringInput) (*listRecurringOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
@@ -359,10 +596,15 @@ func (s *server) handleListRecurring(ctx context.Context, in *listRecurringInput
 		if err != nil {
 			return err
 		}
+		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
 		rulesDTO = make([]RecurringRuleDTO, 0, len(rows))
 		dueDTO = []RecurringRuleDTO{}
 		for _, r := range rows {
 			dto := recurringRuleToDTO(r, members.Names, asOf)
+			dto.InstanceCount = counts[r.ID]
 			rulesDTO = append(rulesDTO, dto)
 			if dto.IsDue {
 				dueDTO = append(dueDTO, dto)
@@ -382,6 +624,695 @@ func (s *server) handleListRecurring(ctx context.Context, in *listRecurringInput
 	out := &listRecurringOutput{}
 	out.Body.Rules = rulesDTO
 	out.Body.DueSuggestions = dueDTO
+	return out, nil
+}
+
+func (s *server) handleGetRecurringRule(ctx context.Context, in *getRecurringInput) (*recurringRuleDetailOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	asOf, err := resolveAsOfDate(in.AsOf)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	var detail RecurringRuleDetailDTO
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
+			ID:      in.RuleID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("recurring bill not found")
+			}
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		expRows, err := q.ListRecurringRuleExpenses(ctx, sqlc.ListRecurringRuleExpensesParams{
+			GroupID:         group.ID,
+			RecurringRuleID: sql.NullString{String: rule.ID, Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		splitsByExp := make(map[string][]sqlc.ExpenseSplit, len(expRows))
+		for _, sp := range splitRows {
+			splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], sp)
+		}
+		latestSnaps, err := q.ListLatestSnapshotsForUser(ctx, sqlc.ListLatestSnapshotsForUserParams{
+			GroupID: group.ID,
+			UserID:  caller.ID,
+		})
+		if err != nil {
+			return err
+		}
+		settledExpIDs := make(map[string]struct{}, len(latestSnaps))
+		for _, sn := range latestSnaps {
+			settledExpIDs[sn.ExpenseID] = struct{}{}
+		}
+
+		instances := make([]RecurringInstanceDTO, 0, len(expRows))
+		for _, exp := range expRows {
+			domExp := expenseModelToDomain(exp, splitsByExp[exp.ID])
+			cat := strings.TrimSpace(exp.Category)
+			if cat == "" {
+				cat = ledger.DefaultFallbackCategory
+			}
+			_, isSettled := settledExpIDs[exp.ID]
+			instances = append(instances, RecurringInstanceDTO{
+				ID:           exp.ID,
+				Payee:        exp.Payee,
+				Description:  exp.Description,
+				Icon:         exp.Icon,
+				Category:     cat,
+				ExpenseDate:  exp.ExpenseDate,
+				AmountMinor:  exp.AmountMinor,
+				Currency:     exp.Currency,
+				PaidByUserID: exp.PaidByUserID,
+				PaidByName:   members.Names[exp.PaidByUserID],
+				SplitMode:    exp.SplitMode,
+				UserNetMinor: ledger.ExpenseUserNet(domExp, caller.ID),
+				IsSettled:    isSettled,
+			})
+		}
+
+		ruleDTO := recurringRuleToDTO(rule, members.Names, asOf)
+		ruleDTO.InstanceCount = len(instances)
+		detail = RecurringRuleDetailDTO{
+			Rule:      ruleDTO,
+			Instances: instances,
+			Stats:     computeRecurringStats(instances),
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("get recurring rule failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load recurring bill")
+	}
+	return &recurringRuleDetailOutput{Body: detail}, nil
+}
+
+func (s *server) handleUpdateRecurringRule(ctx context.Context, in *updateRecurringInput) (*recurringRuleWrappedOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	asOf := time.Now().UTC().Format("2006-01-02")
+
+	var updatedRule RecurringRuleDTO
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
+			ID:      in.RuleID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("recurring bill not found")
+			}
+			return err
+		}
+		if rule.Active != 1 {
+			return huma.Error409Conflict("stopped recurring bills cannot be edited")
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+
+		mergedPayee := rule.Payee
+		if in.Body.Payee != nil {
+			mergedPayee = *in.Body.Payee
+		}
+		mergedDesc := rule.Description
+		if in.Body.Description != nil {
+			mergedDesc = *in.Body.Description
+		}
+		payee, desc, err := validatePayeeAndDescription(mergedPayee, mergedDesc)
+		if err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
+		}
+
+		amountMinor := rule.AmountMinor
+		if in.Body.AmountMinor != nil {
+			if *in.Body.AmountMinor <= 0 || *in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
+				return huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
+			}
+			amountMinor = *in.Body.AmountMinor
+		}
+
+		currency := rule.Currency
+		if in.Body.Currency != nil {
+			currency, err = validateCurrencyPtr(in.Body.Currency, ledger.DefaultCurrency)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		}
+
+		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+		category, err := resolvePatchedCategory(in.Body.Category, rule.Category, groupCats)
+		if err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
+		}
+
+		tags := parseTagsJSON(rule.TagsJson)
+		if in.Body.Tags != nil {
+			tags, err = validateTags(in.Body.Tags)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		}
+
+		icon := rule.Icon
+		if in.Body.Icon != nil {
+			icon = strings.TrimSpace(*in.Body.Icon)
+		}
+		if icon == "" {
+			icon = ledger.DefaultCategoryIcon(category)
+		}
+
+		paidBy := rule.PaidByUserID
+		if in.Body.PaidByUserID != nil {
+			paidBy = strings.TrimSpace(*in.Body.PaidByUserID)
+		}
+		if _, ok := members.Set[paidBy]; !ok {
+			return huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
+		}
+
+		existingFreq, err := ledger.ValidateRecurringFrequency(rule.Frequency)
+		if err != nil {
+			existingFreq = ledger.RecurringFrequencyMonthly
+		}
+		frequency := existingFreq
+		if in.Body.Frequency != nil {
+			frequency, err = ledger.ValidateRecurringFrequency(*in.Body.Frequency)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		}
+
+		nextRunDate := rule.NextRunDate
+		if in.Body.NextRunDate != nil {
+			nextRunDate, err = validateISODate(*in.Body.NextRunDate)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		}
+
+		var dayOfMonth int
+		if in.Body.DayOfMonth != nil {
+			dayOfMonth = *in.Body.DayOfMonth
+			if dayOfMonth < 1 || dayOfMonth > 31 {
+				return huma.Error422UnprocessableEntity("day_of_month must be between 1 and 31")
+			}
+		} else if isAnchoredRecurringFrequency(frequency) && !isAnchoredRecurringFrequency(existingFreq) {
+			dayOfMonth, err = dayOfMonthFromISODate(nextRunDate)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		} else {
+			dayOfMonth = int(rule.DayOfMonth)
+			if dayOfMonth < 1 || dayOfMonth > 31 {
+				dayOfMonth, err = dayOfMonthFromISODate(nextRunDate)
+				if err != nil {
+					return huma.Error422UnprocessableEntity(err.Error())
+				}
+			}
+		}
+
+		reqSplitMode := rule.SplitMode
+		if in.Body.SplitMode != nil {
+			reqSplitMode = strings.TrimSpace(*in.Body.SplitMode)
+		}
+		switch reqSplitMode {
+		case "default", "equal", "exact", "percent", "shares":
+		default:
+			return huma.Error422UnprocessableEntity(fmt.Sprintf("invalid split_mode %q", reqSplitMode))
+		}
+
+		var ruleSplitMode string
+		var ruleSplitCfg RecurringSplitConfigDTO
+		if reqSplitMode == "default" {
+			ruleSplitMode = "default"
+			ruleSplitCfg = RecurringSplitConfigDTO{}
+		} else {
+			participants := in.Body.Participants
+			exactMinor := in.Body.ExactMinor
+			percents := in.Body.Percents
+			shares := in.Body.Shares
+			if reqSplitMode == rule.SplitMode {
+				existingCfg := parseRecurringSplitConfigJSON(rule.SplitConfigJson)
+				if participants == nil {
+					participants = existingCfg.Participants
+				}
+				if exactMinor == nil {
+					exactMinor = existingCfg.ExactMinor
+				}
+				if percents == nil {
+					percents = existingCfg.Percents
+				}
+				if shares == nil {
+					shares = existingCfg.Shares
+				}
+			}
+			resolvedMode, splitRes, _, err := computeSplitsForCreate(
+				group, members, amountMinor, reqSplitMode,
+				participants, exactMinor, percents, shares,
+				nil, 0, 0,
+			)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			ruleSplitMode, ruleSplitCfg = buildRecurringSplitConfig(
+				reqSplitMode, resolvedMode, splitRes,
+				participants, exactMinor, percents, shares,
+			)
+		}
+
+		now := db.NowRFC3339()
+		updated, err := q.UpdateRecurringRule(ctx, sqlc.UpdateRecurringRuleParams{
+			Payee:           payee,
+			Description:     desc,
+			Icon:            icon,
+			Category:        category,
+			TagsJson:        marshalJSONString(tags, "[]"),
+			AmountMinor:     amountMinor,
+			Currency:        currency,
+			PaidByUserID:    paidBy,
+			SplitMode:       ruleSplitMode,
+			SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
+			Frequency:       frequency,
+			DayOfMonth:      int64(dayOfMonth),
+			NextRunDate:     nextRunDate,
+			UpdatedAt:       now,
+			ID:              rule.ID,
+			GroupID:         group.ID,
+		})
+		if err != nil {
+			return err
+		}
+
+		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		beforeDTO := recurringRuleToDTO(rule, members.Names, asOf)
+		beforeDTO.InstanceCount = counts[rule.ID]
+		updatedRule = recurringRuleToDTO(updated, members.Names, asOf)
+		updatedRule.InstanceCount = counts[updated.ID]
+
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "recurring",
+			EntityID:    updated.ID,
+			Action:      "recurring_updated",
+			ActorUserID: caller.ID,
+			Summary:     fmt.Sprintf("%s updated recurring %s", caller.Name, expenseDisplayTitle(updated.Payee, updated.Description)),
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeDTO, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("update recurring rule failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to update recurring bill")
+	}
+
+	out := &recurringRuleWrappedOutput{}
+	out.Body.Rule = updatedRule
+	return out, nil
+}
+
+const maxLinkableExpenses = 50
+
+func (s *server) handleListLinkableExpenses(ctx context.Context, in *listLinkableExpensesInput) (*listLinkableExpensesOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	qLower := strings.ToLower(strings.TrimSpace(in.Query))
+
+	var items []LinkableExpenseDTO
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
+			ID:      in.RuleID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("recurring bill not found")
+			}
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		rules, err := q.ListGroupRecurringRules(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		ruleTitles := make(map[string]string, len(rules))
+		for _, r := range rules {
+			ruleTitles[r.ID] = expenseDisplayTitle(r.Payee, r.Description)
+		}
+		exps, err := q.ListGroupActiveExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		items = make([]LinkableExpenseDTO, 0, min(len(exps), maxLinkableExpenses))
+		for _, exp := range exps {
+			if exp.RecurringRuleID.Valid && exp.RecurringRuleID.String == rule.ID {
+				continue
+			}
+			if qLower != "" {
+				amtFormatted := ledger.FormatMinor(exp.AmountMinor)
+				amtDecimal := formatDecimalDollars(exp.AmountMinor)
+				if !matchesQueryFilter(qLower, exp.Payee, exp.Description, exp.ExpenseDate, amtFormatted, amtDecimal) {
+					continue
+				}
+			}
+			cat := strings.TrimSpace(exp.Category)
+			if cat == "" {
+				cat = ledger.DefaultFallbackCategory
+			}
+			var curRuleID, curRuleTitle string
+			if exp.RecurringRuleID.Valid && exp.RecurringRuleID.String != "" {
+				curRuleID = exp.RecurringRuleID.String
+				curRuleTitle = ruleTitles[curRuleID]
+			}
+			items = append(items, LinkableExpenseDTO{
+				ID:                        exp.ID,
+				Payee:                     exp.Payee,
+				Description:               exp.Description,
+				Icon:                      exp.Icon,
+				Category:                  cat,
+				ExpenseDate:               exp.ExpenseDate,
+				AmountMinor:               exp.AmountMinor,
+				Currency:                  exp.Currency,
+				PaidByUserID:              exp.PaidByUserID,
+				PaidByName:                members.Names[exp.PaidByUserID],
+				CurrentRecurringRuleID:    curRuleID,
+				CurrentRecurringRuleTitle: curRuleTitle,
+			})
+			if len(items) >= maxLinkableExpenses {
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("list linkable recurring expenses failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to list linkable expenses")
+	}
+	out := &listLinkableExpensesOutput{}
+	out.Body.Expenses = items
+	return out, nil
+}
+
+func (s *server) handleAttachExpenseToRecurring(ctx context.Context, in *attachExpenseToRecurringInput) (*recurringExpenseLinkOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	expenseID := strings.TrimSpace(in.Body.ExpenseID)
+	if expenseID == "" {
+		return nil, huma.Error422UnprocessableEntity("expense_id is required")
+	}
+	asOf := time.Now().UTC().Format("2006-01-02")
+
+	var (
+		expenseDetail ExpenseDetailDTO
+		ruleDTO       RecurringRuleDTO
+	)
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
+			ID:      in.RuleID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("recurring bill not found")
+			}
+			return err
+		}
+		exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      expenseID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("expense not found")
+			}
+			return err
+		}
+		if exp.DeletedAt.Valid {
+			return huma.Error409Conflict("cannot link a deleted expense to a recurring bill")
+		}
+
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+
+		// Idempotent re-attach: return 200 OK without duplicating activity logs.
+		if exp.RecurringRuleID.Valid && exp.RecurringRuleID.String == rule.ID {
+			counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+			if err != nil {
+				return err
+			}
+			expenseDetail, err = s.loadExpenseDetailTx(ctx, q, group.ID, exp.ID, caller.ID)
+			if err != nil {
+				return err
+			}
+			ruleDTO = recurringRuleToDTO(rule, members.Names, asOf)
+			ruleDTO.InstanceCount = counts[rule.ID]
+			return nil
+		}
+
+		prevRuleID := ""
+		prevRuleTitle := ""
+		if exp.RecurringRuleID.Valid && exp.RecurringRuleID.String != "" {
+			prevRuleID = exp.RecurringRuleID.String
+			if prevRule, getErr := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
+				ID:      prevRuleID,
+				GroupID: group.ID,
+			}); getErr == nil {
+				prevRuleTitle = expenseDisplayTitle(prevRule.Payee, prevRule.Description)
+			}
+		}
+
+		now := db.NowRFC3339()
+		if _, err := q.SetExpenseRecurringRule(ctx, sqlc.SetExpenseRecurringRuleParams{
+			RecurringRuleID: sql.NullString{String: rule.ID, Valid: true},
+			UpdatedAt:       now,
+			ID:              exp.ID,
+			GroupID:         group.ID,
+		}); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error409Conflict("cannot link a deleted expense to a recurring bill")
+			}
+			return err
+		}
+
+		ruleTitle := expenseDisplayTitle(rule.Payee, rule.Description)
+		beforeAudit := recurringLinkAuditState{
+			ExpenseID:          exp.ID,
+			RecurringRuleID:    prevRuleID,
+			RecurringRuleTitle: prevRuleTitle,
+		}
+		afterAudit := recurringLinkAuditState{
+			ExpenseID:             exp.ID,
+			RecurringRuleID:       rule.ID,
+			RecurringRuleTitle:    ruleTitle,
+			PreviousRecurringRule: prevRuleID,
+		}
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    exp.ID,
+			Action:      "recurring_linked",
+			ActorUserID: caller.ID,
+			Summary:     fmt.Sprintf("%s linked %s to recurring %s", caller.Name, expenseDisplayTitle(exp.Payee, exp.Description), ruleTitle),
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+
+		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		expenseDetail, err = s.loadExpenseDetailTx(ctx, q, group.ID, exp.ID, caller.ID)
+		if err != nil {
+			return err
+		}
+		ruleDTO = recurringRuleToDTO(rule, members.Names, asOf)
+		ruleDTO.InstanceCount = counts[rule.ID]
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("attach expense to recurring rule failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to link expense to recurring bill")
+	}
+
+	out := &recurringExpenseLinkOutput{}
+	out.Body.Expense = expenseDetail
+	out.Body.Rule = ruleDTO
+	return out, nil
+}
+
+func (s *server) handleDetachExpenseFromRecurring(ctx context.Context, in *detachExpenseFromRecurringInput) (*recurringExpenseLinkOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	asOf := time.Now().UTC().Format("2006-01-02")
+
+	var (
+		expenseDetail ExpenseDetailDTO
+		ruleDTO       RecurringRuleDTO
+	)
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
+			ID:      in.RuleID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("recurring bill not found")
+			}
+			return err
+		}
+		exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      in.ExpenseID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("expense not found")
+			}
+			return err
+		}
+		if exp.DeletedAt.Valid {
+			return huma.Error409Conflict("cannot unlink a deleted expense")
+		}
+		if !exp.RecurringRuleID.Valid || exp.RecurringRuleID.String != rule.ID {
+			return huma.Error409Conflict("expense is not linked to this recurring bill")
+		}
+
+		now := db.NowRFC3339()
+		if _, err := q.SetExpenseRecurringRule(ctx, sqlc.SetExpenseRecurringRuleParams{
+			RecurringRuleID: sql.NullString{},
+			UpdatedAt:       now,
+			ID:              exp.ID,
+			GroupID:         group.ID,
+		}); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error409Conflict("cannot unlink a deleted expense")
+			}
+			return err
+		}
+
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		ruleTitle := expenseDisplayTitle(rule.Payee, rule.Description)
+		beforeAudit := recurringLinkAuditState{
+			ExpenseID:          exp.ID,
+			RecurringRuleID:    rule.ID,
+			RecurringRuleTitle: ruleTitle,
+		}
+		afterAudit := recurringLinkAuditState{
+			ExpenseID:             exp.ID,
+			PreviousRecurringRule: rule.ID,
+		}
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    exp.ID,
+			Action:      "recurring_unlinked",
+			ActorUserID: caller.ID,
+			Summary:     fmt.Sprintf("%s unlinked %s from recurring %s", caller.Name, expenseDisplayTitle(exp.Payee, exp.Description), ruleTitle),
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+
+		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		expenseDetail, err = s.loadExpenseDetailTx(ctx, q, group.ID, exp.ID, caller.ID)
+		if err != nil {
+			return err
+		}
+		ruleDTO = recurringRuleToDTO(rule, members.Names, asOf)
+		ruleDTO.InstanceCount = counts[rule.ID]
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("detach expense from recurring rule failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to unlink expense from recurring bill")
+	}
+
+	out := &recurringExpenseLinkOutput{}
+	out.Body.Expense = expenseDetail
+	out.Body.Rule = ruleDTO
 	return out, nil
 }
 
@@ -718,6 +1649,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			TipMinor:          0,
 			ReceiptUri:        sql.NullString{},
 			ImportFingerprint: nullableFingerprint(effectiveDate, splitRes.TotalMinor, expenseMatchKey(rule.Payee, rule.Description)),
+			RecurringRuleID:   sql.NullString{String: rule.ID, Valid: true},
 			DeletedAt:         sql.NullString{},
 			CreatedBy:         caller.ID,
 			CreatedAt:         now,
@@ -793,12 +1725,16 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			}
 		}
 
+		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
 		expenseDetail, err = s.loadExpenseDetailTx(ctx, q, group.ID, expID, caller.ID)
 		if err != nil {
 			return err
 		}
-		expenseDetail.RecurringRuleID = advanced.ID
 		updatedRule = recurringRuleToDTO(advanced, members.Names, asOf)
+		updatedRule.InstanceCount = counts[advanced.ID]
 		return nil
 	})
 	if err != nil {
@@ -880,7 +1816,14 @@ func (s *server) handleSkipRecurring(ctx context.Context, in *skipRecurringInput
 		if err != nil {
 			return err
 		}
+		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		beforeRule := recurringRuleToDTO(rule, members.Names, asOf)
+		beforeRule.InstanceCount = counts[rule.ID]
 		updatedRule = recurringRuleToDTO(advanced, members.Names, asOf)
+		updatedRule.InstanceCount = counts[advanced.ID]
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -889,7 +1832,7 @@ func (s *server) handleSkipRecurring(ctx context.Context, in *skipRecurringInput
 			Action:      "recurring_skipped",
 			ActorUserID: caller.ID,
 			Summary:     fmt.Sprintf("%s skipped recurring %s for %s", caller.Name, expenseDisplayTitle(advanced.Payee, advanced.Description), rule.NextRunDate),
-			BeforeJson:  sql.NullString{String: marshalJSONString(recurringRuleToDTO(rule, members.Names, asOf), "{}"), Valid: true},
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeRule, "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
 			CreatedAt:   now,
 		}); err != nil {
@@ -953,7 +1896,14 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 		if err != nil {
 			return err
 		}
+		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		beforeRule := recurringRuleToDTO(rule, members.Names, asOf)
+		beforeRule.InstanceCount = counts[rule.ID]
 		updatedRule = recurringRuleToDTO(stopped, members.Names, asOf)
+		updatedRule.InstanceCount = counts[stopped.ID]
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -962,7 +1912,7 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 			Action:      "recurring_stopped",
 			ActorUserID: caller.ID,
 			Summary:     fmt.Sprintf("%s stopped %s repeat for %s", caller.Name, updatedRule.Frequency, expenseDisplayTitle(stopped.Payee, stopped.Description)),
-			BeforeJson:  sql.NullString{String: marshalJSONString(recurringRuleToDTO(rule, members.Names, asOf), "{}"), Valid: true},
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeRule, "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
 			CreatedAt:   now,
 		}); err != nil {

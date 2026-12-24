@@ -43,6 +43,19 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     And the rule's next_run_date advances to "2027-05-30"
 
   @phase2 @api
+  Scenario: Recurring rules support non-retroactive editing, instance history stats, and attaching or detaching existing expenses
+    Given "Alex" adds an expense "PG&E" on "2026-10-18" for "$96.00" with "Repeat monthly" enabled
+    And "Sam" checks due recurring bills on "2026-11-20"
+    When "Sam" confirms the suggested "PG&E" bill for "2026-11-18" adjusted to "$112.00"
+    And "Alex" updates the recurring "PG&E" rule amount to "$105.00" and frequency to "quarterly"
+    Then the recurring "PG&E" rule has amount "$105.00" and frequency "quarterly" while the earlier "$96.00" and "$112.00" expenses remain unchanged
+    When "Alex" adds "PG&E" expense of "$88.00" tagged "utilities" in "2026-12"
+    And "Alex" attaches expense "PG&E" dated "2026-12-10" to recurring rule "PG&E"
+    Then viewing recurring rule "PG&E" shows 3 linked instances totaling "$296.00"
+    When "Alex" detaches expense "PG&E" dated "2026-12-10" from recurring rule "PG&E"
+    Then viewing recurring rule "PG&E" shows 2 linked instances totaling "$208.00"
+
+  @phase2 @api
   Scenario: Monthly net spending subtracts confirmed refunds and avoids double-counting multi-tagged items
     Given "Alex" adds "Costco" expense of "$200.00" tagged "groceries,household" in "2026-12"
     And "Alex" adds a confirmed "$30.00" refund linked to "Costco" in "2026-12"
