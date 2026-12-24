@@ -71,6 +71,8 @@ function AddExpenseForm({
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState('');
   const [iconTouched, setIconTouched] = useState(false);
+  const [category, setCategory] = useState('');
+  const [suggestedCategory, setSuggestedCategory] = useState('');
   const [tagsText, setTagsText] = useState('');
   const [tagsTouched, setTagsTouched] = useState(false);
   const [expenseDate, setExpenseDate] = useState(() => todayPlainDate());
@@ -110,10 +112,14 @@ function AddExpenseForm({
     amountCents: effectiveAmountCents,
   });
 
-  // Auto-suggest tags & icon as description is typed (until user edits them).
+  // Auto-suggest category, tags & icon as description is typed (until user edits them).
   useEffect(() => {
     const q = description.trim();
-    if (q.length < 3 || (tagsTouched && iconTouched)) {
+    if (q.length < 3) {
+      setSuggestedCategory('');
+      return;
+    }
+    if (tagsTouched && iconTouched && category !== '') {
       return;
     }
     const controller = new AbortController();
@@ -124,6 +130,7 @@ function AddExpenseForm({
           if (controller.signal.aborted) {
             return;
           }
+          setSuggestedCategory(res.category ?? '');
           if (!tagsTouched && res.tags.length > 0) {
             setTagsText(res.tags.join(', '));
           }
@@ -139,7 +146,7 @@ function AddExpenseForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [group.id, description, tagsTouched, iconTouched]);
+  }, [group.id, description, tagsTouched, iconTouched, category]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -183,6 +190,7 @@ function AddExpenseForm({
           description: desc,
           expense_date: expenseDate,
           icon: icon.trim() || undefined,
+          category: category || undefined,
           tags,
           metadata,
           amount_cents: amountCents!,
@@ -224,6 +232,7 @@ function AddExpenseForm({
         description: desc,
         expense_date: expenseDate,
         icon: icon.trim() || undefined,
+        category: category || undefined,
         tags,
         metadata,
         amount_cents: compiled.payload.amount_cents,
@@ -352,19 +361,26 @@ function AddExpenseForm({
 
       <div className="form-row-2">
         <div className="field">
-          <label htmlFor="add-exp-tags">Tags (auto-suggested)</label>
-          <input
-            id="add-exp-tags"
-            type="text"
+          <label htmlFor="add-exp-category">Category</label>
+          <select
+            id="add-exp-category"
+            name="category"
             className="input"
-            placeholder="groceries, household"
             aria-invalid="false"
-            value={tagsText}
-            onChange={(e) => {
-              setTagsTouched(true);
-              setTagsText(e.target.value);
-            }}
-          />
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            <option value="">
+              {suggestedCategory
+                ? `Auto (suggest: ${suggestedCategory})`
+                : 'Auto (suggest)'}
+            </option>
+            {group.categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="field">
@@ -383,6 +399,22 @@ function AddExpenseForm({
             }}
           />
         </div>
+      </div>
+
+      <div className="field">
+        <label htmlFor="add-exp-tags">Tags (optional, comma-separated)</label>
+        <input
+          id="add-exp-tags"
+          type="text"
+          className="input"
+          placeholder="groceries, weekly, vet"
+          aria-invalid="false"
+          value={tagsText}
+          onChange={(e) => {
+            setTagsTouched(true);
+            setTagsText(e.target.value);
+          }}
+        />
       </div>
 
       <div className="field">

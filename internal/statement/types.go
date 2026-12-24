@@ -69,6 +69,7 @@ type ParsedRow struct {
 	Description   string   `json:"description"`
 	AmountCents   int64    `json:"amount_cents"`
 	IsRefund      bool     `json:"is_refund"`
+	CategoryHint  string   `json:"category_hint,omitempty"`
 	SuggestedTags []string `json:"suggested_tags,omitempty"`
 }
 

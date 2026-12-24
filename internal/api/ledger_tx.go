@@ -78,6 +78,7 @@ type ExpenseSnapshotDTO struct {
 	UserID                string           `json:"user_id"`
 	Description           string           `json:"description"`
 	Icon                  string           `json:"icon"`
+	Category              string           `json:"category"`
 	ExpenseDate           string           `json:"expense_date"`
 	TotalCents            int64            `json:"total_cents"`
 	PaidByUserID          string           `json:"paid_by_user_id"`
@@ -141,6 +142,7 @@ type ExpenseDetailDTO struct {
 	GroupID         string              `json:"group_id"`
 	Description     string              `json:"description"`
 	Icon            string              `json:"icon"`
+	Category        string              `json:"category"`
 	Tags            []string            `json:"tags"`
 	Metadata        map[string]string   `json:"metadata"`
 	ExpenseDate     string              `json:"expense_date"`
@@ -201,6 +203,7 @@ type expenseAuditState struct {
 	PaidByUserID  string           `json:"paid_by_user_id"`
 	SplitMode     string           `json:"split_mode"`
 	Splits        map[string]int64 `json:"splits"`
+	Category      string           `json:"category,omitempty"`
 	Tags          []string         `json:"tags,omitempty"`
 	Deleted       bool             `json:"deleted,omitempty"`
 	AdjDeltaCents int64            `json:"adjustment_delta_cents,omitempty"`
@@ -543,6 +546,30 @@ func buildMerchantHistory(exps []sqlc.Expense) map[string][]string {
 		if _, exists := seenKeys[key]; !exists {
 			seenKeys[key] = struct{}{}
 			history[desc] = tags
+		}
+	}
+	return history
+}
+
+func buildCategoryHistory(exps []sqlc.Expense) map[string]string {
+	history := make(map[string]string)
+	seenKeys := make(map[string]struct{})
+	for _, exp := range exps {
+		if exp.DeletedAt.Valid {
+			continue
+		}
+		cat := strings.TrimSpace(exp.Category)
+		if cat == "" {
+			continue
+		}
+		desc := strings.TrimSpace(exp.Description)
+		key := ledger.NormalizeMerchantKey(desc)
+		if key == "" {
+			continue
+		}
+		if _, exists := seenKeys[key]; !exists {
+			seenKeys[key] = struct{}{}
+			history[desc] = cat
 		}
 	}
 	return history
@@ -1047,6 +1074,7 @@ func (s *server) stampCheckpointTx(
 			UserID:           userID,
 			Description:      exp.Description,
 			Icon:             exp.Icon,
+			Category:         exp.Category,
 			ExpenseDate:      exp.ExpenseDate,
 			TotalCents:       exp.AmountCents,
 			PaidByUserID:     exp.PaidByUserID,
@@ -1085,6 +1113,7 @@ func (s *server) stampCheckpointTx(
 				UserID:           userID,
 				Description:      exp.Description,
 				Icon:             exp.Icon,
+				Category:         exp.Category,
 				ExpenseDate:      exp.ExpenseDate,
 				TotalCents:       0,
 				PaidByUserID:     exp.PaidByUserID,
@@ -1104,6 +1133,7 @@ func (s *server) stampCheckpointTx(
 				UserID:           userID,
 				Description:      exp.Description,
 				Icon:             exp.Icon,
+				Category:         exp.Category,
 				ExpenseDate:      exp.ExpenseDate,
 				TotalCents:       exp.AmountCents,
 				PaidByUserID:     exp.PaidByUserID,
@@ -1497,6 +1527,13 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		if sn.UserID != callerID {
 			continue
 		}
+		snapCat := strings.TrimSpace(sn.Category)
+		if snapCat == "" {
+			snapCat = strings.TrimSpace(exp.Category)
+		}
+		if snapCat == "" {
+			snapCat = ledger.DefaultFallbackCategory
+		}
 		dto := ExpenseSnapshotDTO{
 			ID:                    sn.ID,
 			ExpenseID:             sn.ExpenseID,
@@ -1507,6 +1544,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			UserID:                sn.UserID,
 			Description:           sn.Description,
 			Icon:                  sn.Icon,
+			Category:              snapCat,
 			ExpenseDate:           sn.ExpenseDate,
 			TotalCents:            sn.TotalCents,
 			PaidByUserID:          sn.PaidByUserID,
@@ -1624,11 +1662,17 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		deletedAt = exp.DeletedAt.String
 	}
 
+	expCategory := strings.TrimSpace(exp.Category)
+	if expCategory == "" {
+		expCategory = ledger.DefaultFallbackCategory
+	}
+
 	return ExpenseDetailDTO{
 		ID:              exp.ID,
 		GroupID:         exp.GroupID,
 		Description:     exp.Description,
 		Icon:            exp.Icon,
+		Category:        expCategory,
 		Tags:            parseTagsJSON(exp.TagsJson),
 		Metadata:        parseMetadataJSON(exp.MetadataJson),
 		ExpenseDate:     exp.ExpenseDate,

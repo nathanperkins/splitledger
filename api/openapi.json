@@ -303,6 +303,38 @@
         ],
         "type": "object"
       },
+      "CategorySpendingDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "confirmed_refunds_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_spend_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "net_spend_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "category",
+          "gross_spend_cents",
+          "confirmed_refunds_cents",
+          "net_spend_cents",
+          "pending_refunds_cents"
+        ],
+        "type": "object"
+      },
       "CheckDuplicatesInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -538,6 +570,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "category": {
+            "description": "Optional exclusive category (auto-suggested if omitted)",
+            "maxLength": 40,
+            "type": "string"
+          },
           "comment": {
             "description": "Optional initial comment",
             "maxLength": 2000,
@@ -759,6 +796,11 @@
             "format": "int64",
             "minimum": 1,
             "type": "integer"
+          },
+          "category": {
+            "description": "Optional exclusive category (auto-suggested if omitted)",
+            "maxLength": 40,
+            "type": "string"
           },
           "currency": {
             "description": "ISO currency code (defaults to USD)",
@@ -1460,6 +1502,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "category": {
+            "type": "string"
+          },
           "comments": {
             "items": {
               "$ref": "#/components/schemas/ExpenseCommentDTO"
@@ -1614,6 +1659,7 @@
           "group_id",
           "description",
           "icon",
+          "category",
           "tags",
           "metadata",
           "expense_date",
@@ -1655,6 +1701,10 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "category": {
+            "maxLength": 40,
+            "type": "string"
           },
           "currency": {
             "maxLength": 8,
@@ -1805,6 +1855,9 @@
       "ExpenseSnapshotDTO": {
         "additionalProperties": false,
         "properties": {
+          "category": {
+            "type": "string"
+          },
           "checkpoint_label": {
             "type": "string"
           },
@@ -1875,6 +1928,7 @@
           "user_id",
           "description",
           "icon",
+          "category",
           "expense_date",
           "total_cents",
           "paid_by_user_id",
@@ -1923,6 +1977,16 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "categories": {
+            "description": "Ordered list of exclusive categories available in this group",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "created_at": {
             "description": "Creation timestamp (RFC3339)",
@@ -1975,6 +2039,7 @@
           "default_split_mode",
           "default_split_config",
           "simplify_debts",
+          "categories",
           "created_at"
         ],
         "type": "object"
@@ -2063,6 +2128,16 @@
       "GroupSummaryDTO": {
         "additionalProperties": false,
         "properties": {
+          "categories": {
+            "description": "Ordered list of exclusive categories available in this group",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "created_at": {
             "description": "Creation timestamp (RFC3339)",
             "type": "string"
@@ -2104,6 +2179,7 @@
           "default_split_mode",
           "default_split_config",
           "simplify_debts",
+          "categories",
           "created_at"
         ],
         "type": "object"
@@ -2301,6 +2377,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "category": {
+            "type": "string"
+          },
           "committed_at": {
             "type": "string"
           },
@@ -2387,6 +2466,7 @@
           "description",
           "amount_cents",
           "is_refund",
+          "category",
           "tags",
           "paid_by_user_id",
           "split_mode",
@@ -2901,6 +2981,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "category": {
+            "type": "string"
+          },
           "comment_count": {
             "format": "int64",
             "type": "integer"
@@ -2980,6 +3063,7 @@
           "id",
           "description",
           "icon",
+          "category",
           "tags",
           "metadata",
           "expense_date",
@@ -3015,6 +3099,11 @@
             "format": "int64",
             "minimum": 1,
             "type": "integer"
+          },
+          "category": {
+            "description": "Exclusive category for this row",
+            "maxLength": 40,
+            "type": "string"
           },
           "description": {
             "description": "Merchant or expense description",
@@ -3328,6 +3417,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "category": {
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
           },
@@ -3396,6 +3488,7 @@
           "group_id",
           "description",
           "icon",
+          "category",
           "tags",
           "amount_cents",
           "currency",
@@ -3702,6 +3795,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "category": {
+            "type": "string"
+          },
           "checkpoint_id": {
             "type": "string"
           },
@@ -3793,6 +3889,7 @@
           "settled_date",
           "description",
           "icon",
+          "category",
           "tags",
           "expense_date",
           "total_cents",
@@ -4064,6 +4161,39 @@
             "readOnly": true,
             "type": "string"
           },
+          "active_category": {
+            "type": "string"
+          },
+          "active_tag": {
+            "type": "string"
+          },
+          "available_categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "available_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "by_category": {
+            "items": {
+              "$ref": "#/components/schemas/CategorySpendingDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "by_tag": {
             "items": {
               "$ref": "#/components/schemas/TagSpendingDTO"
@@ -4099,10 +4229,13 @@
         "required": [
           "group_id",
           "month",
+          "available_categories",
+          "available_tags",
           "gross_spend_cents",
           "confirmed_refunds_cents",
           "net_spend_cents",
           "pending_refunds_cents",
+          "by_category",
           "by_tag"
         ],
         "type": "object"
@@ -4180,6 +4313,9 @@
             "readOnly": true,
             "type": "string"
           },
+          "category": {
+            "type": "string"
+          },
           "icon": {
             "type": "string"
           },
@@ -4194,6 +4330,7 @@
           }
         },
         "required": [
+          "category",
           "tags",
           "icon"
         ],
@@ -4299,6 +4436,14 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "categories": {
+            "description": "Updated group category list (always includes Other)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
           },
           "icon": {
             "description": "Updated optional emoji icon (empty string clears it)",
@@ -5568,6 +5713,17 @@
             }
           },
           {
+            "description": "Exact category filter (case-insensitive)",
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "description": "Exact category filter (case-insensitive)",
+              "maxLength": 40,
+              "type": "string"
+            }
+          },
+          {
             "description": "Exact tag filter",
             "explode": false,
             "in": "query",
@@ -6324,6 +6480,28 @@
             "schema": {
               "description": "Month formatted as YYYY-MM",
               "maxLength": 7,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional exact category filter (case-insensitive)",
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "description": "Optional exact category filter (case-insensitive)",
+              "maxLength": 40,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional exact tag filter",
+            "explode": false,
+            "in": "query",
+            "name": "tag",
+            "schema": {
+              "description": "Optional exact tag filter",
+              "maxLength": 64,
               "type": "string"
             }
           }

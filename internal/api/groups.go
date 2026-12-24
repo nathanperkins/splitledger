@@ -38,6 +38,7 @@ type GroupSummaryDTO struct {
 	DefaultSplitMode   string                `json:"default_split_mode" enum:"equal,percent,shares" doc:"Default split mode (equal, percent, shares)"`
 	DefaultSplitConfig DefaultSplitConfigDTO `json:"default_split_config" doc:"Default split rule parameters"`
 	SimplifyDebts      bool                  `json:"simplify_debts" doc:"Whether Simplify Debts is enabled"`
+	Categories         []string              `json:"categories" doc:"Ordered list of exclusive categories available in this group"`
 	CreatedAt          string                `json:"created_at" doc:"Creation timestamp (RFC3339)"`
 }
 
@@ -87,9 +88,10 @@ type groupPathInput struct {
 type updateGroupInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		Name          *string `json:"name,omitempty" maxLength:"120" doc:"Updated group display name"`
-		Icon          *string `json:"icon,omitempty" maxLength:"32" doc:"Updated optional emoji icon (empty string clears it)"`
-		SimplifyDebts *bool   `json:"simplify_debts,omitempty" doc:"Whether Simplify Debts is enabled"`
+		Name          *string   `json:"name,omitempty" maxLength:"120" doc:"Updated group display name"`
+		Icon          *string   `json:"icon,omitempty" maxLength:"32" doc:"Updated optional emoji icon (empty string clears it)"`
+		SimplifyDebts *bool     `json:"simplify_debts,omitempty" doc:"Whether Simplify Debts is enabled"`
+		Categories    *[]string `json:"categories,omitempty" maxItems:"50" doc:"Updated group category list (always includes Other)"`
 	}
 }
 
@@ -199,6 +201,17 @@ func (s *server) requireGroupMember(ctx context.Context, groupID string) (*sqlc.
 	return user, group, nil
 }
 
+func parseGroupCategoriesJSON(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return ledger.DefaultCategories()
+	}
+	var cats []string
+	if err := json.Unmarshal([]byte(raw), &cats); err != nil || len(cats) == 0 {
+		return ledger.DefaultCategories()
+	}
+	return cats
+}
+
 func groupSummaryFromModel(g sqlc.Group) GroupSummaryDTO {
 	var cfg DefaultSplitConfigDTO
 	if strings.TrimSpace(g.DefaultSplitConfigJson) != "" {
@@ -211,6 +224,7 @@ func groupSummaryFromModel(g sqlc.Group) GroupSummaryDTO {
 		DefaultSplitMode:   g.DefaultSplitMode,
 		DefaultSplitConfig: cfg,
 		SimplifyDebts:      g.SimplifyDebts == 1,
+		Categories:         parseGroupCategoriesJSON(g.CategoriesJson),
 		CreatedAt:          g.CreatedAt,
 	}
 }
@@ -402,9 +416,10 @@ func (s *server) handleGetGroup(ctx context.Context, in *groupPathInput) (*group
 }
 
 type groupDetailsAuditState struct {
-	Name          string `json:"name"`
-	Icon          string `json:"icon"`
-	SimplifyDebts bool   `json:"simplify_debts"`
+	Name          string   `json:"name"`
+	Icon          string   `json:"icon"`
+	SimplifyDebts bool     `json:"simplify_debts"`
+	Categories    []string `json:"categories,omitempty"`
 }
 
 func containsControlChar(s string) bool {
@@ -462,6 +477,14 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		}
 		validatedIcon = &trimmed
 	}
+	var validatedCategories []string
+	if in.Body.Categories != nil {
+		norm, err := ledger.NormalizeGroupCategories(*in.Body.Categories)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		validatedCategories = norm
+	}
 
 	var detail GroupDetailDTO
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -486,6 +509,12 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 			newSimplify = *in.Body.SimplifyDebts
 		}
 
+		oldCategories := parseGroupCategoriesJSON(group.CategoriesJson)
+		newCategories := oldCategories
+		if in.Body.Categories != nil {
+			newCategories = validatedCategories
+		}
+
 		var changedFields []string
 		if newName != group.Name {
 			changedFields = append(changedFields, "name")
@@ -495,6 +524,9 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		}
 		if newSimplify != oldSimplify {
 			changedFields = append(changedFields, "simplify debts")
+		}
+		if !slices.Equal(oldCategories, newCategories) {
+			changedFields = append(changedFields, "categories")
 		}
 
 		if len(changedFields) == 0 {
@@ -507,10 +539,11 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 			simplifyInt = 1
 		}
 		updated, err := q.UpdateGroupDetails(ctx, sqlc.UpdateGroupDetailsParams{
-			Name:          newName,
-			Icon:          newIcon,
-			SimplifyDebts: simplifyInt,
-			ID:            group.ID,
+			Name:           newName,
+			Icon:           newIcon,
+			SimplifyDebts:  simplifyInt,
+			CategoriesJson: marshalJSONString(newCategories, "[]"),
+			ID:             group.ID,
 		})
 		if err != nil {
 			return err
@@ -520,11 +553,13 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 			Name:          group.Name,
 			Icon:          group.Icon,
 			SimplifyDebts: oldSimplify,
+			Categories:    oldCategories,
 		}
 		afterState := groupDetailsAuditState{
 			Name:          updated.Name,
 			Icon:          updated.Icon,
 			SimplifyDebts: updated.SimplifyDebts == 1,
+			Categories:    parseGroupCategoriesJSON(updated.CategoriesJson),
 		}
 		summary := fmt.Sprintf("%s updated group settings (%s)", caller.Name, strings.Join(changedFields, ", "))
 

@@ -35,6 +35,7 @@ type RecurringRuleDTO struct {
 	GroupID      string                  `json:"group_id"`
 	Description  string                  `json:"description"`
 	Icon         string                  `json:"icon"`
+	Category     string                  `json:"category"`
 	Tags         []string                `json:"tags"`
 	AmountCents  int64                   `json:"amount_cents"`
 	Currency     string                  `json:"currency"`
@@ -68,6 +69,7 @@ type createRecurringInput struct {
 	Body    struct {
 		Description  string             `json:"description" minLength:"1" maxLength:"200" doc:"Recurring bill description"`
 		Icon         string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon"`
+		Category     string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
 		Tags         []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags"`
 		AmountCents  int64              `json:"amount_cents" minimum:"1" doc:"Expected monthly amount in cents"`
 		Currency     *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD)"`
@@ -235,11 +237,16 @@ func parseRecurringSplitConfigJSON(raw string) RecurringSplitConfigDTO {
 func recurringRuleToDTO(r sqlc.RecurringRule, memberNames map[string]string, asOf string) RecurringRuleDTO {
 	active := r.Active == 1
 	isDue := active && asOf != "" && r.NextRunDate <= asOf
+	cat := strings.TrimSpace(r.Category)
+	if cat == "" {
+		cat = ledger.DefaultFallbackCategory
+	}
 	return RecurringRuleDTO{
 		ID:           r.ID,
 		GroupID:      r.GroupID,
 		Description:  r.Description,
 		Icon:         r.Icon,
+		Category:     cat,
 		Tags:         parseTagsJSON(r.TagsJson),
 		AmountCents:  r.AmountCents,
 		Currency:     r.Currency,
@@ -466,12 +473,55 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			)
 		}
 
-		if icon == "" {
-			activeExps, err := q.ListGroupActiveExpenses(ctx, group.ID)
-			if err != nil {
-				return err
+		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+		var activeExps []sqlc.Expense
+		loadActiveExps := func() ([]sqlc.Expense, error) {
+			if activeExps != nil {
+				return activeExps, nil
 			}
-			_, icon = ledger.SuggestTags(desc, buildMerchantHistory(activeExps))
+			rows, listErr := q.ListGroupActiveExpenses(ctx, group.ID)
+			if listErr != nil {
+				return nil, listErr
+			}
+			activeExps = rows
+			return activeExps, nil
+		}
+
+		var category string
+		if strings.TrimSpace(in.Body.Category) != "" {
+			resolved, catErr := ledger.ResolveCategory(in.Body.Category, groupCats)
+			if catErr != nil {
+				return huma.Error422UnprocessableEntity(catErr.Error())
+			}
+			category = resolved
+		} else {
+			exps, listErr := loadActiveExps()
+			if listErr != nil {
+				return listErr
+			}
+			suggestedCat, suggestedIcon := ledger.SuggestCategory(desc, normTags, buildCategoryHistory(exps), groupCats)
+			category = suggestedCat
+			if icon == "" {
+				_, tagIcon := ledger.SuggestTags(desc, buildMerchantHistory(exps))
+				if tagIcon != "" && tagIcon != "🧾" {
+					icon = tagIcon
+				} else {
+					icon = suggestedIcon
+				}
+			}
+		}
+
+		if icon == "" {
+			exps, listErr := loadActiveExps()
+			if listErr != nil {
+				return listErr
+			}
+			_, tagIcon := ledger.SuggestTags(desc, buildMerchantHistory(exps))
+			if tagIcon != "" && tagIcon != "🧾" {
+				icon = tagIcon
+			} else {
+				icon = ledger.DefaultCategoryIcon(category)
+			}
 		}
 
 		now := db.NowRFC3339()
@@ -480,6 +530,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			GroupID:         group.ID,
 			Description:     desc,
 			Icon:            icon,
+			Category:        category,
 			TagsJson:        marshalJSONString(normTags, "[]"),
 			AmountCents:     in.Body.AmountCents,
 			Currency:        currency,
@@ -639,11 +690,16 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 
 		expID := db.NewID()
 		tags := parseTagsJSON(rule.TagsJson)
+		ruleCategory := strings.TrimSpace(rule.Category)
+		if ruleCategory == "" {
+			ruleCategory = ledger.DefaultFallbackCategory
+		}
 		if _, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
 			ID:                expID,
 			GroupID:           group.ID,
 			Description:       rule.Description,
 			Icon:              rule.Icon,
+			Category:          ruleCategory,
 			TagsJson:          rule.TagsJson,
 			MetadataJson:      "{}",
 			ExpenseDate:       effectiveDate,
@@ -682,6 +738,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			PaidByUserID: effectivePaidBy,
 			SplitMode:    mode,
 			Splits:       splitRes.OwedByUser,
+			Category:     ruleCategory,
 			Tags:         tags,
 		}
 		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, rule.Description, ledger.FormatCents(splitRes.TotalCents))

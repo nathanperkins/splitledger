@@ -722,10 +722,11 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	}
 	gA := grp.ID
 	if _, err := queries.UpdateGroupDetails(context.Background(), sqlc.UpdateGroupDetailsParams{
-		Name:          "Café \"Home\"\r\nLedger",
-		Icon:          grp.Icon,
-		SimplifyDebts: 1,
-		ID:            gA,
+		Name:           "Café \"Home\"\r\nLedger",
+		Icon:           grp.Icon,
+		SimplifyDebts:  1,
+		CategoriesJson: marshalJSONString(append(grp.Categories, "=EVILCAT"), "[]"),
+		ID:             gA,
 	}); err != nil {
 		t.Fatalf("seed legacy CRLF group name: %v", err)
 	}
@@ -733,6 +734,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	// 1. Formula-payload expense with tags, metadata, initial comment, and repeat_monthly.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "=CMD|' /C calc'!A0",
+		"category":        "=EVILCAT",
 		"expense_date":    "2026-12-05",
 		"amount_cents":    1234,
 		"paid_by_user_id": alex.ID,
@@ -868,6 +870,9 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse CSV: %v", err)
 	}
+	if len(records) < 2 || records[0][4] != "category" || records[0][5] != "tags" {
+		t.Fatalf("unexpected CSV header: %v", records[0])
+	}
 	if strings.Contains(string(csvBody), "Deleted Noise Expense") || strings.Contains(string(csvBody), "Deleted Noise Refund") {
 		t.Fatalf("CSV export should exclude soft-deleted expenses and refunds")
 	}
@@ -880,11 +885,14 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 				if !strings.HasPrefix(row[3], "'=CMD") {
 					t.Errorf("expense description not neutralized: %q", row[3])
 				}
-				if !strings.HasPrefix(row[4], "'") {
-					t.Errorf("expense tags starting with formula char not neutralized: %q", row[4])
+				if row[4] != "'=EVILCAT" {
+					t.Errorf("expense category starting with formula char not neutralized: %q", row[4])
 				}
-				if row[5] != "1434" || row[6] != "14.34" {
-					t.Errorf("numeric columns altered: amount_cents=%q amount=%q", row[5], row[6])
+				if !strings.HasPrefix(row[5], "'") {
+					t.Errorf("expense tags starting with formula char not neutralized: %q", row[5])
+				}
+				if row[6] != "1434" || row[7] != "14.34" {
+					t.Errorf("numeric columns altered: amount_cents=%q amount=%q", row[6], row[7])
 				}
 			}
 		case "refund":
@@ -892,21 +900,24 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 			if row[3] != "'-2+3" {
 				t.Errorf("refund description not neutralized: %q", row[3])
 			}
-			if !strings.HasPrefix(row[11], "'=HYPERLINK") {
-				t.Errorf("refund note not neutralized: %q", row[11])
+			if row[4] != "'=EVILCAT" {
+				t.Errorf("refund category not neutralized: %q", row[4])
 			}
-			if row[5] != "234" || row[6] != "2.34" {
-				t.Errorf("refund numeric columns altered: %q %q", row[5], row[6])
+			if !strings.HasPrefix(row[12], "'=HYPERLINK") {
+				t.Errorf("refund note not neutralized: %q", row[12])
+			}
+			if row[6] != "234" || row[7] != "2.34" {
+				t.Errorf("refund numeric columns altered: %q %q", row[6], row[7])
 			}
 		case "settlement":
 			foundSt = true
-			if row[11] != "'@evil-note" {
-				t.Errorf("settlement note not neutralized: %q", row[11])
+			if row[12] != "'@evil-note" {
+				t.Errorf("settlement note not neutralized: %q", row[12])
 			}
 		case "settlement_line":
 			foundLine = true
-			if row[9] != "C1" {
-				t.Errorf("settlement_line status = %q, want C1", row[9])
+			if row[10] != "C1" {
+				t.Errorf("settlement_line status = %q, want C1", row[10])
 			}
 		}
 	}
@@ -949,12 +960,18 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 			if e.Description != "=CMD|' /C calc'!A0" {
 				t.Errorf("JSON backup altered description: %q", e.Description)
 			}
+			if e.Category != "=EVILCAT" {
+				t.Errorf("JSON backup expense category = %q, want =EVILCAT", e.Category)
+			}
 			if len(e.Comments) == 1 && len(e.Comments[0].Reactions) == 1 {
 				sawCommentReaction = true
 			}
 		}
 		if len(e.Items) == 1 && e.Items[0].Name == "Apples" {
 			sawItemized = true
+			if e.Category != "Groceries" {
+				t.Errorf("JSON backup itemized Market category = %q, want Groceries", e.Category)
+			}
 		}
 		if e.ID == delExp.ID && e.DeletedAt != "" {
 			sawDeletedExp = true
@@ -976,11 +993,19 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	if len(backup.Snapshots.ExpenseUserSnapshots) == 0 || len(backup.Snapshots.RefundUserSnapshots) == 0 {
 		t.Fatalf("JSON backup missing snapshots: exp=%d ref=%d", len(backup.Snapshots.ExpenseUserSnapshots), len(backup.Snapshots.RefundUserSnapshots))
 	}
+	for _, sn := range backup.Snapshots.ExpenseUserSnapshots {
+		if sn.Category == "" {
+			t.Errorf("JSON backup snapshot %s missing category", sn.ID)
+		}
+	}
 	if len(backup.Adjustments) != 2 {
 		t.Fatalf("expected 2 adjustments (Alex + Sam), got %d", len(backup.Adjustments))
 	}
 	if len(backup.RecurringRules) != 1 || len(backup.ActivityLogs) == 0 {
 		t.Fatalf("JSON backup missing recurring rules or activity logs: rules=%d logs=%d", len(backup.RecurringRules), len(backup.ActivityLogs))
+	}
+	if backup.RecurringRules[0].Category != "=EVILCAT" {
+		t.Errorf("JSON backup recurring rule category = %q, want =EVILCAT", backup.RecurringRules[0].Category)
 	}
 }
 

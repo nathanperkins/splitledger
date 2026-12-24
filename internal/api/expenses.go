@@ -26,8 +26,9 @@ type tagSuggestInput struct {
 
 type tagSuggestOutput struct {
 	Body struct {
-		Tags []string `json:"tags"`
-		Icon string   `json:"icon"`
+		Category string   `json:"category"`
+		Tags     []string `json:"tags"`
+		Icon     string   `json:"icon"`
 	}
 }
 
@@ -46,6 +47,7 @@ type createExpenseInput struct {
 		Description   string             `json:"description" minLength:"1" maxLength:"200" doc:"Expense description"`
 		ExpenseDate   string             `json:"expense_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
 		Icon          string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon (auto-suggested if omitted)"`
+		Category      string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
 		Tags          []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags (max 20, <= 64 bytes each)"`
 		Metadata      map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
 		AmountCents   int64              `json:"amount_cents,omitempty" minimum:"0" doc:"Total amount in cents (optional only for itemized mode)"`
@@ -69,6 +71,7 @@ type expenseEditFieldsBody struct {
 	Description  *string            `json:"description,omitempty" maxLength:"200"`
 	ExpenseDate  *string            `json:"expense_date,omitempty" maxLength:"10"`
 	Icon         *string            `json:"icon,omitempty" maxLength:"32"`
+	Category     *string            `json:"category,omitempty" maxLength:"40"`
 	Tags         []string           `json:"tags,omitempty" maxItems:"20"`
 	Metadata     map[string]string  `json:"metadata,omitempty"`
 	AmountCents  *int64             `json:"amount_cents,omitempty" minimum:"0"`
@@ -220,6 +223,24 @@ func (s *server) registerExpenseRoutes(humaAPI huma.API) {
 	}, s.handleDeleteReaction)
 }
 
+func resolvePatchedCategory(requested *string, existingRaw string, groupCats []string) (string, error) {
+	existingCat := strings.TrimSpace(existingRaw)
+	if existingCat == "" {
+		existingCat = ledger.DefaultFallbackCategory
+	}
+	if requested == nil {
+		return existingCat, nil
+	}
+	raw := *requested
+	if !containsControlChar(raw) {
+		cleaned := strings.Join(strings.Fields(raw), " ")
+		if cleaned != "" && strings.EqualFold(cleaned, existingCat) {
+			return existingCat, nil
+		}
+	}
+	return ledger.ResolveCategory(raw, groupCats)
+}
+
 func (s *server) handleSuggestTags(ctx context.Context, in *tagSuggestInput) (*tagSuggestOutput, error) {
 	_, group, err := s.requireGroupMember(ctx, in.GroupID)
 	if err != nil {
@@ -235,7 +256,13 @@ func (s *server) handleSuggestTags(ctx context.Context, in *tagSuggestInput) (*t
 	if tags == nil {
 		tags = []string{}
 	}
+	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+	category, catIcon := ledger.SuggestCategory(in.Description, tags, buildCategoryHistory(exps), groupCats)
+	if icon == "" || icon == "🧾" {
+		icon = catIcon
+	}
 	out := &tagSuggestOutput{}
+	out.Body.Category = category
 	out.Body.Tags = tags
 	out.Body.Icon = icon
 	return out, nil
@@ -319,12 +346,55 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			return huma.Error422UnprocessableEntity("repeat_monthly is not supported for itemized expenses")
 		}
 
-		if icon == "" {
-			activeExps, err := q.ListGroupActiveExpenses(ctx, group.ID)
-			if err != nil {
-				return err
+		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+		var activeExps []sqlc.Expense
+		loadActiveExps := func() ([]sqlc.Expense, error) {
+			if activeExps != nil {
+				return activeExps, nil
 			}
-			_, icon = ledger.SuggestTags(desc, buildMerchantHistory(activeExps))
+			rows, listErr := q.ListGroupActiveExpenses(ctx, group.ID)
+			if listErr != nil {
+				return nil, listErr
+			}
+			activeExps = rows
+			return activeExps, nil
+		}
+
+		var category string
+		if strings.TrimSpace(in.Body.Category) != "" {
+			resolved, catErr := ledger.ResolveCategory(in.Body.Category, groupCats)
+			if catErr != nil {
+				return huma.Error422UnprocessableEntity(catErr.Error())
+			}
+			category = resolved
+		} else {
+			exps, listErr := loadActiveExps()
+			if listErr != nil {
+				return listErr
+			}
+			suggestedCat, suggestedIcon := ledger.SuggestCategory(desc, normTags, buildCategoryHistory(exps), groupCats)
+			category = suggestedCat
+			if icon == "" {
+				_, tagIcon := ledger.SuggestTags(desc, buildMerchantHistory(exps))
+				if tagIcon != "" && tagIcon != "🧾" {
+					icon = tagIcon
+				} else {
+					icon = suggestedIcon
+				}
+			}
+		}
+
+		if icon == "" {
+			exps, listErr := loadActiveExps()
+			if listErr != nil {
+				return listErr
+			}
+			_, tagIcon := ledger.SuggestTags(desc, buildMerchantHistory(exps))
+			if tagIcon != "" && tagIcon != "🧾" {
+				icon = tagIcon
+			} else {
+				icon = ledger.DefaultCategoryIcon(category)
+			}
 		}
 
 		now := db.NowRFC3339()
@@ -341,6 +411,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			GroupID:           group.ID,
 			Description:       desc,
 			Icon:              icon,
+			Category:          category,
 			TagsJson:          marshalJSONString(normTags, "[]"),
 			MetadataJson:      marshalJSONString(metadata, "{}"),
 			ExpenseDate:       expDate,
@@ -395,6 +466,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			PaidByUserID: paidBy,
 			SplitMode:    mode,
 			Splits:       splitRes.OwedByUser,
+			Category:     category,
 			Tags:         normTags,
 		}
 		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, desc, ledger.FormatCents(splitRes.TotalCents))
@@ -433,6 +505,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				GroupID:         group.ID,
 				Description:     desc,
 				Icon:            icon,
+				Category:        category,
 				TagsJson:        marshalJSONString(normTags, "[]"),
 				AmountCents:     splitRes.TotalCents,
 				Currency:        currency,
@@ -592,6 +665,11 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 		}
 		if _, err := validateCurrencyPtr(in.Body.Currency, existing.Currency); err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
+		}
+		if in.Body.Category != nil {
+			if _, err := resolvePatchedCategory(in.Body.Category, existing.Category, parseGroupCategoriesJSON(group.CategoriesJson)); err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
 		}
 		if in.Body.Tags != nil {
 			if _, err := validateTags(in.Body.Tags); err != nil {
@@ -801,6 +879,15 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			icon = strings.TrimSpace(*in.Body.Icon)
 		}
 
+		existingCategory := strings.TrimSpace(existing.Category)
+		if existingCategory == "" {
+			existingCategory = ledger.DefaultFallbackCategory
+		}
+		category, err := resolvePatchedCategory(in.Body.Category, existingCategory, parseGroupCategoriesJSON(group.CategoriesJson))
+		if err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
+		}
+
 		tags := parseTagsJSON(existing.TagsJson)
 		if in.Body.Tags != nil {
 			validatedTags, err := validateTags(in.Body.Tags)
@@ -919,6 +1006,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			PaidByUserID: existing.PaidByUserID,
 			SplitMode:    existing.SplitMode,
 			Splits:       beforeOwed,
+			Category:     existingCategory,
 			Tags:         parseTagsJSON(existing.TagsJson),
 		}
 
@@ -926,6 +1014,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 		updated, err := q.UpdateExpense(ctx, sqlc.UpdateExpenseParams{
 			Description:       desc,
 			Icon:              icon,
+			Category:          category,
 			TagsJson:          marshalJSONString(tags, "[]"),
 			MetadataJson:      marshalJSONString(metadata, "{}"),
 			ExpenseDate:       expDate,
@@ -1004,6 +1093,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			PaidByUserID:  updated.PaidByUserID,
 			SplitMode:     updated.SplitMode,
 			Splits:        splitRes.OwedByUser,
+			Category:      updated.Category,
 			Tags:          tags,
 			AdjDeltaCents: adjDelta,
 			AdjDetail:     adjDetail,
@@ -1136,6 +1226,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			PaidByUserID: existing.PaidByUserID,
 			SplitMode:    existing.SplitMode,
 			Splits:       owed,
+			Category:     existing.Category,
 		}
 		afterState := expenseAuditState{
 			Description:   deleted.Description,
@@ -1144,6 +1235,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			PaidByUserID:  deleted.PaidByUserID,
 			SplitMode:     deleted.SplitMode,
 			Splits:        map[string]int64{},
+			Category:      deleted.Category,
 			Deleted:       true,
 			AdjDeltaCents: adjDelta,
 			AdjDetail:     adjDetail,
@@ -1252,6 +1344,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			PaidByUserID:  restored.PaidByUserID,
 			SplitMode:     restored.SplitMode,
 			Splits:        owed,
+			Category:      restored.Category,
 			AdjDeltaCents: adjDelta,
 			AdjDetail:     adjDetail,
 		}

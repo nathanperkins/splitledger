@@ -163,6 +163,8 @@ function formatHumanLabel(key: string): string {
     default_split_config: 'Default split rule',
     splits: 'Splits',
     credited_by_user: 'Credited splits',
+    category: 'Category',
+    categories: 'Categories',
     tags: 'Tags',
     mode: 'Mode',
     status: 'Status',
@@ -603,6 +605,14 @@ function ActivityDetailPanel({
           ? 'On'
           : 'Off'
         : '—';
+    const formatCatList = (val: unknown): string => {
+      if (!Array.isArray(val) || val.length === 0) {
+        return '—';
+      }
+      return val.map((v) => String(v)).join(', ');
+    };
+    const beforeCategories = formatCatList(before?.categories);
+    const afterCategories = formatCatList(after?.categories);
     const candidateDiffs: DiffRow[] = [
       { key: 'name', label: 'Name', before: beforeName, after: afterName },
       { key: 'icon', label: 'Icon', before: beforeIcon, after: afterIcon },
@@ -612,6 +622,12 @@ function ActivityDetailPanel({
         before: beforeSimplify,
         after: afterSimplify,
       },
+      {
+        key: 'categories',
+        label: 'Categories',
+        before: beforeCategories,
+        after: afterCategories,
+      },
     ];
     diffs = candidateDiffs.filter((d) => d.before !== d.after);
     if (diffs.length === 0) {
@@ -619,6 +635,9 @@ function ActivityDetailPanel({
         { key: 'name', label: 'Name', value: afterName },
         { key: 'icon', label: 'Icon', value: afterIcon },
         { key: 'simplify_debts', label: 'Simplify Debts', value: afterSimplify },
+        ...(afterCategories !== '—'
+          ? [{ key: 'categories', label: 'Categories', value: afterCategories }]
+          : []),
       ];
     }
   } else if (isDefaultSplit && (before || after)) {

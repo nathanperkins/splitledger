@@ -20,6 +20,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
 )
 
 const (
@@ -34,6 +35,7 @@ type BackupExpenseDTO struct {
 	GroupID           string              `json:"group_id"`
 	Description       string              `json:"description"`
 	Icon              string              `json:"icon"`
+	Category          string              `json:"category"`
 	Tags              []string            `json:"tags"`
 	Metadata          map[string]string   `json:"metadata"`
 	ExpenseDate       string              `json:"expense_date"`
@@ -83,6 +85,7 @@ type BackupExpenseSnapshotDTO struct {
 	UserID           string           `json:"user_id"`
 	Description      string           `json:"description"`
 	Icon             string           `json:"icon"`
+	Category         string           `json:"category"`
 	ExpenseDate      string           `json:"expense_date"`
 	TotalCents       int64            `json:"total_cents"`
 	PaidByUserID     string           `json:"paid_by_user_id"`
@@ -362,6 +365,7 @@ func (s *server) writeCSVExportTx(
 	}
 
 	expTagsByID := make(map[string]string, len(exps))
+	expCategoryByID := make(map[string]string, len(exps))
 	rows := make([]csvExportRow, 0, len(exps)+len(refunds)+len(settlements)+len(checkpoints))
 
 	for i, exp := range exps {
@@ -372,6 +376,11 @@ func (s *server) writeCSVExportTx(
 		}
 		joinedTags := strings.Join(parseTagsJSON(exp.TagsJson), ",")
 		expTagsByID[exp.ID] = joinedTags
+		expCat := strings.TrimSpace(exp.Category)
+		if expCat == "" {
+			expCat = ledger.DefaultFallbackCategory
+		}
+		expCategoryByID[exp.ID] = expCat
 		if exp.DeletedAt.Valid {
 			continue
 		}
@@ -385,6 +394,7 @@ func (s *server) writeCSVExportTx(
 				exp.ExpenseDate,
 				exp.ID,
 				neutralizeCSVText(exp.Description),
+				neutralizeCSVText(expCat),
 				neutralizeCSVText(joinedTags),
 				strconv.FormatInt(exp.AmountCents, 10),
 				formatDecimalDollars(exp.AmountCents),
@@ -416,6 +426,7 @@ func (s *server) writeCSVExportTx(
 				r.RefundDate,
 				r.ID,
 				neutralizeCSVText(r.Description),
+				neutralizeCSVText(expCategoryByID[r.ExpenseID]),
 				neutralizeCSVText(expTagsByID[r.ExpenseID]),
 				strconv.FormatInt(r.AmountCents, 10),
 				formatDecimalDollars(r.AmountCents),
@@ -446,6 +457,7 @@ func (s *server) writeCSVExportTx(
 				st.ID,
 				neutralizeCSVText(desc),
 				"",
+				"",
 				strconv.FormatInt(st.AmountCents, 10),
 				formatDecimalDollars(st.AmountCents),
 				"USD",
@@ -474,6 +486,7 @@ func (s *server) writeCSVExportTx(
 				cp.SettledDate,
 				cp.ID,
 				neutralizeCSVText(fmt.Sprintf("Settlement Line %s", label)),
+				"",
 				"",
 				"0",
 				"0.00",
@@ -508,6 +521,7 @@ func (s *server) writeCSVExportTx(
 		"date",
 		"id",
 		"description",
+		"category",
 		"tags",
 		"amount_cents",
 		"amount",
@@ -760,11 +774,16 @@ func (s *server) buildJSONBackupTx(
 		if exp.DeletedAt.Valid {
 			deletedAt = exp.DeletedAt.String
 		}
+		expCat := strings.TrimSpace(exp.Category)
+		if expCat == "" {
+			expCat = ledger.DefaultFallbackCategory
+		}
 		backupExps = append(backupExps, BackupExpenseDTO{
 			ID:                exp.ID,
 			GroupID:           exp.GroupID,
 			Description:       exp.Description,
 			Icon:              exp.Icon,
+			Category:          expCat,
 			Tags:              parseTagsJSON(exp.TagsJson),
 			Metadata:          parseMetadataJSON(exp.MetadataJson),
 			ExpenseDate:       exp.ExpenseDate,
@@ -847,6 +866,10 @@ func (s *server) buildJSONBackupTx(
 				return GroupBackupExport{}, err
 			}
 		}
+		snapCat := strings.TrimSpace(sn.Category)
+		if snapCat == "" {
+			snapCat = ledger.DefaultFallbackCategory
+		}
 		expSnaps = append(expSnaps, BackupExpenseSnapshotDTO{
 			ID:               sn.ID,
 			ExpenseID:        sn.ExpenseID,
@@ -854,6 +877,7 @@ func (s *server) buildJSONBackupTx(
 			UserID:           sn.UserID,
 			Description:      sn.Description,
 			Icon:             sn.Icon,
+			Category:         snapCat,
 			ExpenseDate:      sn.ExpenseDate,
 			TotalCents:       sn.TotalCents,
 			PaidByUserID:     sn.PaidByUserID,

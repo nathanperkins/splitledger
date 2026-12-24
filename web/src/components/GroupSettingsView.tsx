@@ -77,8 +77,14 @@ export function GroupSettingsView({
         onGroupUpdated={onGroupUpdated}
       />
 
+      <CategoriesSettingsCard
+        key={`cats-${group.id}`}
+        group={group}
+        onGroupUpdated={onGroupUpdated}
+      />
+
       <DefaultSplitSettingsCard
-        key={group.id}
+        key={`split-${group.id}`}
         group={group}
         onGroupUpdated={onGroupUpdated}
       />
@@ -182,6 +188,9 @@ export function GroupSettingsView({
                       </span>
                       {rule.is_due && (
                         <span className="badge badge-accent">Due now</span>
+                      )}
+                      {rule.category && (
+                        <span className="badge badge-category">{rule.category}</span>
                       )}
                       {rule.tags.map((t) => (
                         <span key={t} className="badge">
@@ -625,6 +634,239 @@ function DefaultSplitSettingsCard({
           <button type="submit" className="btn btn-primary" disabled={saving}>
             {saving ? 'Saving…' : 'Save Default'}
           </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+const MAX_GROUP_CATEGORIES = 50;
+const MAX_CATEGORY_RUNES = 40;
+
+function hasControlChar(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if ((code >= 0x00 && code <= 0x1f) || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function CategoriesSettingsCard({
+  group,
+  onGroupUpdated,
+}: {
+  group: GroupDetailDTO;
+  onGroupUpdated: (group: GroupDetailDTO) => void;
+}) {
+  const inputId = useId();
+  const hintId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const [newCategory, setNewCategory] = useState('');
+  const [inputInvalid, setInputInvalid] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [savedMsg, setSavedMsg] = useState('');
+
+  const categories = group.categories.length > 0 ? group.categories : ['Other'];
+
+  const persistCategories = async (
+    nextList: string[],
+    successMessage: string,
+  ): Promise<boolean> => {
+    if (savingRef.current) {
+      return false;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setError('');
+    setSavedMsg('');
+    try {
+      const updated = await api.updateGroup(group.id, {
+        categories: nextList,
+      });
+      if (!mountedRef.current) {
+        return true;
+      }
+      setSavedMsg(successMessage);
+      onGroupUpdated(updated);
+      return true;
+    } catch (err) {
+      if (!mountedRef.current) {
+        return false;
+      }
+      setError(
+        err instanceof Error ? err.message : 'Failed to update categories.',
+      );
+      return false;
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) {
+        setSaving(false);
+      }
+    }
+  };
+
+  const handleAdd = async (e: FormEvent) => {
+    e.preventDefault();
+    if (savingRef.current) {
+      return;
+    }
+    setError('');
+    setSavedMsg('');
+    if (hasControlChar(newCategory)) {
+      setInputInvalid(true);
+      setError('Category name must not contain control characters.');
+      inputRef.current?.focus();
+      return;
+    }
+    const cleaned = newCategory.trim().replace(/\s+/g, ' ');
+    if (!cleaned) {
+      setInputInvalid(true);
+      setError('Enter a category name to add.');
+      inputRef.current?.focus();
+      return;
+    }
+    if (Array.from(cleaned).length > MAX_CATEGORY_RUNES) {
+      setInputInvalid(true);
+      setError(`Category name must be at most ${MAX_CATEGORY_RUNES} characters.`);
+      inputRef.current?.focus();
+      return;
+    }
+    if (categories.some((c) => c.toLowerCase() === cleaned.toLowerCase())) {
+      setInputInvalid(true);
+      setError(`Category "${cleaned}" already exists in this group.`);
+      inputRef.current?.focus();
+      return;
+    }
+    if (categories.length >= MAX_GROUP_CATEGORIES) {
+      setInputInvalid(true);
+      setError(`A group can have at most ${MAX_GROUP_CATEGORIES} categories.`);
+      inputRef.current?.focus();
+      return;
+    }
+
+    setInputInvalid(false);
+    // Insert custom categories right before "Other" when "Other" is last so "Other" stays at the end.
+    const otherIdx = categories.findIndex((c) => c.toLowerCase() === 'other');
+    const nextList =
+      otherIdx === categories.length - 1
+        ? [...categories.slice(0, otherIdx), cleaned, categories[otherIdx]]
+        : [...categories, cleaned];
+    const ok = await persistCategories(nextList, `Added category "${cleaned}".`);
+    if (ok && mountedRef.current) {
+      setNewCategory('');
+    }
+  };
+
+  const handleRemove = async (target: string) => {
+    if (target.toLowerCase() === 'other') {
+      return;
+    }
+    const nextList = categories.filter((c) => c !== target);
+    await persistCategories(nextList, `Removed category "${target}".`);
+  };
+
+  return (
+    <section className="card stack-md" aria-labelledby="settings-categories-heading">
+      <div className="flex-between" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+        <div style={{ minWidth: 0 }}>
+          <h2 id="settings-categories-heading" className="settings-heading">
+            Categories
+          </h2>
+          <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+            Every expense belongs to one exclusive category alongside optional freeform #tags. Removing a category preserves it on older expenses.
+          </p>
+        </div>
+        <span className="hint tabular" style={{ flexShrink: 0 }}>
+          {categories.length}/{MAX_GROUP_CATEGORIES}
+        </span>
+      </div>
+
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
+
+      <ul className="settings-category-list" role="list" aria-label="Group categories">
+        {categories.map((cat) => {
+          const isOther = cat.toLowerCase() === 'other';
+          return (
+            <li key={cat} className="settings-category-chip">
+              <span className="settings-category-name">{cat}</span>
+              {isOther ? (
+                <span className="settings-category-default">default</span>
+              ) : (
+                <button
+                  type="button"
+                  className="settings-category-remove"
+                  aria-label={`Remove ${cat} category`}
+                  disabled={saving}
+                  onClick={() => void handleRemove(cat)}
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      <form
+        className="form-stack"
+        aria-labelledby="settings-categories-heading"
+        noValidate
+        onSubmit={handleAdd}
+      >
+        <div className="settings-category-add-row">
+          <div className="field" style={{ flex: '1 1 14rem' }}>
+            <label htmlFor={inputId}>Add Category</label>
+            <input
+              ref={inputRef}
+              id={inputId}
+              name="category"
+              type="text"
+              className="input"
+              maxLength={MAX_CATEGORY_RUNES}
+              placeholder="e.g. Pets, Childcare, Subscriptions"
+              aria-invalid={inputInvalid}
+              aria-describedby={hintId}
+              disabled={saving}
+              value={newCategory}
+              onChange={(e) => {
+                setNewCategory(e.target.value);
+                setInputInvalid(false);
+                setError('');
+                setSavedMsg('');
+              }}
+            />
+            <span id={hintId} className="hint">
+              1–{MAX_CATEGORY_RUNES} characters. &ldquo;Other&rdquo; is always kept as the fallback.
+            </span>
+          </div>
+          <button
+            type="submit"
+            className="btn btn-primary settings-category-add-btn"
+            disabled={saving}
+          >
+            {saving ? 'Saving…' : '+ Add Category'}
+          </button>
+        </div>
+
+        <div className="settings-saved-status" role="status" aria-live="polite">
+          {savedMsg}
         </div>
       </form>
     </section>

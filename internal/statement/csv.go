@@ -317,11 +317,17 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 		return ParsedRow{}, csvSkipNone, false
 	}
 
-	var tags []string
-	if m.source == SourceSplitwise && category != "" {
+	var (
+		tags         []string
+		categoryHint string
+	)
+	if category != "" {
 		lowCat := strings.ToLower(strings.TrimSpace(category))
-		if lowCat != "general" && lowCat != "payment" && lowCat != "payments" && lowCat != "other" {
-			tags = normalizeParserTags([]string{category})
+		if lowCat != "general" && lowCat != "payment" && lowCat != "payments" {
+			categoryHint = truncateRunes(collapseSpaces(category), 40)
+			if m.source == SourceSplitwise && lowCat != "other" {
+				tags = normalizeParserTags([]string{category})
+			}
 		}
 	}
 
@@ -330,6 +336,7 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 		Description:   desc,
 		AmountCents:   amountCents,
 		IsRefund:      isRefund,
+		CategoryHint:  categoryHint,
 		SuggestedTags: tags,
 	}, csvSkipNone, true
 }

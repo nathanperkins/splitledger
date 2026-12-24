@@ -49,6 +49,15 @@
   --palette-danger-border-light: #dc2626;
   --palette-danger-border-dark: #b91c1c;
 
+  --palette-category-bg-light: #eef2ff;
+  --palette-category-bg-dark: #1f2438;
+  --palette-category-fg-light: #3730a3;
+  --palette-category-fg-dark: #c7d2fe;
+  --palette-category-border-light: #a5b4fc;
+  --palette-category-border-dark: #4f5d8a;
+  --palette-category-bar-light: #4338ca;
+  --palette-category-bar-dark: #818cf8;
+
   /* Semantic tokens (light default + prefers-color-scheme fallback) */
   --color-bg: var(--palette-bg-light);
   --color-surface: var(--palette-surface-light);
@@ -70,6 +79,10 @@
   --color-danger-bg: var(--palette-danger-bg-light);
   --color-danger-fg: var(--palette-danger-fg-light);
   --color-danger-border: var(--palette-danger-border-light);
+  --color-category-bg: var(--palette-category-bg-light);
+  --color-category-fg: var(--palette-category-fg-light);
+  --color-category-border: var(--palette-category-border-light);
+  --color-category-bar: var(--palette-category-bar-light);
 
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
@@ -111,6 +124,10 @@
     --color-danger-bg: var(--palette-danger-bg-dark);
     --color-danger-fg: var(--palette-danger-fg-dark);
     --color-danger-border: var(--palette-danger-border-dark);
+    --color-category-bg: var(--palette-category-bg-dark);
+    --color-category-fg: var(--palette-category-fg-dark);
+    --color-category-border: var(--palette-category-border-dark);
+    --color-category-bar: var(--palette-category-bar-dark);
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
   }
 }
@@ -157,6 +174,22 @@
     --color-danger-border: light-dark(
       var(--palette-danger-border-light),
       var(--palette-danger-border-dark)
+    );
+    --color-category-bg: light-dark(
+      var(--palette-category-bg-light),
+      var(--palette-category-bg-dark)
+    );
+    --color-category-fg: light-dark(
+      var(--palette-category-fg-light),
+      var(--palette-category-fg-dark)
+    );
+    --color-category-border: light-dark(
+      var(--palette-category-border-light),
+      var(--palette-category-border-dark)
+    );
+    --color-category-bar: light-dark(
+      var(--palette-category-bar-light),
+      var(--palette-category-bar-dark)
     );
   }
 }
@@ -2831,6 +2864,180 @@ dialog::backdrop {
   overflow-wrap: anywhere;
 }
 
+/* Exclusive Category Badges, Settings, Ledger Filter & Spending Breakdowns */
+.badge-category {
+  background-color: var(--color-category-bg);
+  border-color: var(--color-category-border);
+  color: var(--color-category-fg);
+  font-weight: 650;
+}
+
+.ledger-category-select {
+  flex: 0 1 12.5rem;
+  min-inline-size: 9.5rem;
+  max-inline-size: 100%;
+}
+
+@media (max-width: 520px) {
+  .ledger-category-select {
+    flex: 1 1 100%;
+  }
+}
+
+.settings-category-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.settings-category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.45rem 0.25rem 0.7rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-category-border);
+  background-color: var(--color-category-bg);
+  color: var(--color-category-fg);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  max-inline-size: 100%;
+}
+
+.settings-category-name {
+  overflow-wrap: anywhere;
+}
+
+.settings-category-default {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  opacity: 0.85;
+  padding-inline-end: 0.25rem;
+}
+
+.settings-category-remove {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.settings-category-remove:hover:not(:disabled) {
+  background-color: var(--color-surface);
+  border-color: var(--color-category-border);
+}
+
+.settings-category-remove:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.settings-category-remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.settings-category-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.settings-category-add-btn {
+  margin-block-start: 1.65rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .settings-category-add-btn {
+    margin-block-start: 0;
+    inline-size: 100%;
+  }
+}
+
+.spending-filters-card {
+  padding: 0.85rem 1rem;
+}
+
+.spending-filter-heading {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.spending-filter-group {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.spending-filter-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+}
+
+.chip-category {
+  border-color: var(--color-category-border);
+}
+
+.chip-category[aria-pressed='true'] {
+  background-color: var(--color-category-bg);
+  border-color: var(--color-category-bar);
+  color: var(--color-category-fg);
+}
+
+.spending-bar-btn {
+  appearance: none;
+  width: 100%;
+  text-align: start;
+  font: inherit;
+  color: inherit;
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.45rem 0.55rem;
+  margin-inline: -0.55rem;
+  inline-size: calc(100% + 1.1rem);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.spending-bar-btn:hover {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border);
+}
+
+.spending-bar-btn.is-selected {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-accent);
+}
+
+.spending-bar-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.spending-bar-fill-category {
+  background-color: var(--color-category-bar);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn,
   .ledger-card,
@@ -2846,14 +3053,23 @@ dialog::backdrop {
   .ledger-card,
   .top-header,
   .switcher-bar,
+  .badge-category,
+  .settings-category-chip,
   dialog {
     border-color: CanvasText;
   }
   .btn-primary,
   .chip[aria-pressed='true'],
+  .spending-bar-btn.is-selected,
   .spending-bar-fill {
     background-color: Highlight;
     color: HighlightText;
     border-color: Highlight;
+  }
+  .spending-bar-btn.is-selected .spending-bar-fill {
+    background-color: HighlightText;
+  }
+  .spending-bar-btn.is-selected .spending-bar-track {
+    border-color: HighlightText;
   }
 }

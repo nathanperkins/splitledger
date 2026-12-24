@@ -156,6 +156,8 @@ export function App() {
     typeof window !== 'undefined' ? computeBackLabel(window.history.state) : 'Back to Ledger',
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState('all');
+  const [knownCategories, setKnownCategories] = useState<string[]>([]);
   const [activeTag, setActiveTag] = useState('all');
   const [knownTags, setKnownTags] = useState<string[]>([]);
   const [showSettled, setShowSettled] = useState(false);
@@ -178,6 +180,8 @@ export function App() {
       ? initialRoute.month
       : currentYearMonth(),
   );
+  const [spendingCategory, setSpendingCategory] = useState('');
+  const [spendingTag, setSpendingTag] = useState('');
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
   const [spendingLoading, setSpendingLoading] = useState(false);
   const [spendingError, setSpendingError] = useState('');
@@ -452,6 +456,8 @@ export function App() {
     setLedger(null);
     setSpending(null);
     setSpendingMonth(currentYearMonth());
+    setSpendingCategory('');
+    setSpendingTag('');
     setRecurringRulesState(null);
     setActivities([]);
     setImportDraftsState(null);
@@ -463,6 +469,8 @@ export function App() {
     setScanReceiptOpen(false);
     setInvitePartnerOpen(false);
     setSearchQuery('');
+    setActiveCategory('all');
+    setKnownCategories([]);
     setActiveTag('all');
     setKnownTags([]);
     setShowSettled(false);
@@ -877,7 +885,7 @@ export function App() {
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, refreshTick]);
 
-  // Load ledger feed (with optional search/tag/include_settled).
+  // Load ledger feed (with optional search/category/tag/include_settled).
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId) {
       return;
@@ -890,7 +898,12 @@ export function App() {
       api
         .getLedger(
           activeGroupId,
-          { q: searchQuery, tag: activeTag, includeSettled: showSettled },
+          {
+            q: searchQuery,
+            category: activeCategory,
+            tag: activeTag,
+            includeSettled: showSettled,
+          },
           controller.signal,
         )
         .then((res) => {
@@ -917,6 +930,22 @@ export function App() {
             }
             return Array.from(set).sort();
           });
+          setKnownCategories((prev) => {
+            const map = new Map<string, string>();
+            for (const c of prev) {
+              map.set(c.toLowerCase(), c);
+            }
+            for (const r of res.due_recurring) {
+              if (r.category) map.set(r.category.toLowerCase(), r.category);
+            }
+            for (const e of res.open_expenses) {
+              if (e.category) map.set(e.category.toLowerCase(), e.category);
+            }
+            for (const s of res.settled_items) {
+              if (s.category) map.set(s.category.toLowerCase(), s.category);
+            }
+            return Array.from(map.values());
+          });
         })
         .catch((err) => {
           if (controller.signal.aborted) {
@@ -933,7 +962,15 @@ export function App() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [activeGroupAuthorized, activeGroupId, searchQuery, activeTag, showSettled, refreshTick]);
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    searchQuery,
+    activeCategory,
+    activeTag,
+    showSettled,
+    refreshTick,
+  ]);
 
   // Load monthly net spending summary when Spending tab is active.
   useEffect(() => {
@@ -944,7 +981,12 @@ export function App() {
     setSpendingLoading(true);
     setSpendingError('');
     api
-      .getSpending(activeGroupId, spendingMonth, controller.signal)
+      .getSpending(
+        activeGroupId,
+        spendingMonth,
+        { category: spendingCategory, tag: spendingTag },
+        controller.signal,
+      )
       .then((res) => {
         if (!controller.signal.aborted) {
           setSpending(res);
@@ -960,7 +1002,15 @@ export function App() {
         }
       });
     return () => controller.abort();
-  }, [activeGroupAuthorized, activeGroupId, tab, spendingMonth, refreshTick]);
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    tab,
+    spendingMonth,
+    spendingCategory,
+    spendingTag,
+    refreshTick,
+  ]);
 
   // Load active recurring bills when Settings tab is active.
   useEffect(() => {
@@ -1686,6 +1736,7 @@ export function App() {
             groupId={syncedGroup.id}
             expenseId={selectedExpenseId}
             members={syncedGroup.members}
+            groupCategories={syncedGroup.categories}
             currentUserId={user.id}
             currentUserName={user.name}
             backLabel={expenseBackLabel}
@@ -1799,6 +1850,17 @@ export function App() {
                     currentUserId={user.id}
                     searchQuery={searchQuery}
                     onSearchChange={setSearchQuery}
+                    activeCategory={activeCategory}
+                    onCategoryChange={setActiveCategory}
+                    availableCategories={Array.from(
+                      new Map(
+                        [
+                          ...syncedGroup.categories,
+                          ...knownCategories,
+                          ...(activeCategory !== 'all' ? [activeCategory] : []),
+                        ].map((c) => [c.toLowerCase(), c]),
+                      ).values(),
+                    )}
                     activeTag={activeTag}
                     onTagChange={setActiveTag}
                     availableTags={knownTags}
@@ -1830,6 +1892,14 @@ export function App() {
                   groupId={syncedGroup?.id ?? null}
                   month={spendingMonth}
                   onChangeMonth={handleChangeSpendingMonth}
+                  activeCategory={spendingCategory}
+                  activeTag={spendingTag}
+                  onSelectCategory={setSpendingCategory}
+                  onSelectTag={setSpendingTag}
+                  onClearFilters={() => {
+                    setSpendingCategory('');
+                    setSpendingTag('');
+                  }}
                   summary={
                     spending &&
                     spending.group_id === activeGroupId &&

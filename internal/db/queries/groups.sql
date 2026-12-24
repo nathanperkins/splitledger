@@ -24,7 +24,8 @@ RETURNING *;
 UPDATE groups
 SET name = ?,
     icon = ?,
-    simplify_debts = ?
+    simplify_debts = ?,
+    categories_json = ?
 WHERE id = ?
 RETURNING *;
 

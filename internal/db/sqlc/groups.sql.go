@@ -34,7 +34,7 @@ func (q *Queries) AddGroupMember(ctx context.Context, arg AddGroupMemberParams) 
 const createGroup = `-- name: CreateGroup :one
 INSERT INTO groups (id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?)
-RETURNING id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at
+RETURNING id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at, categories_json
 `
 
 type CreateGroupParams struct {
@@ -66,12 +66,13 @@ func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) (Group
 		&i.DefaultSplitConfigJson,
 		&i.SimplifyDebts,
 		&i.CreatedAt,
+		&i.CategoriesJson,
 	)
 	return i, err
 }
 
 const getGroupByID = `-- name: GetGroupByID :one
-SELECT id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at FROM groups WHERE id = ?
+SELECT id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at, categories_json FROM groups WHERE id = ?
 `
 
 func (q *Queries) GetGroupByID(ctx context.Context, id string) (Group, error) {
@@ -85,6 +86,7 @@ func (q *Queries) GetGroupByID(ctx context.Context, id string) (Group, error) {
 		&i.DefaultSplitConfigJson,
 		&i.SimplifyDebts,
 		&i.CreatedAt,
+		&i.CategoriesJson,
 	)
 	return i, err
 }
@@ -158,7 +160,7 @@ func (q *Queries) ListGroupMembers(ctx context.Context, groupID string) ([]ListG
 }
 
 const listGroupsForUser = `-- name: ListGroupsForUser :many
-SELECT g.id, g.name, g.icon, g.default_split_mode, g.default_split_config_json, g.simplify_debts, g.created_at
+SELECT g.id, g.name, g.icon, g.default_split_mode, g.default_split_config_json, g.simplify_debts, g.created_at, g.categories_json
 FROM groups g
 INNER JOIN group_members gm ON gm.group_id = g.id
 WHERE gm.user_id = ?
@@ -182,6 +184,7 @@ func (q *Queries) ListGroupsForUser(ctx context.Context, userID string) ([]Group
 			&i.DefaultSplitConfigJson,
 			&i.SimplifyDebts,
 			&i.CreatedAt,
+			&i.CategoriesJson,
 		); err != nil {
 			return nil, err
 		}
@@ -201,7 +204,7 @@ UPDATE groups
 SET default_split_mode = ?,
     default_split_config_json = ?
 WHERE id = ?
-RETURNING id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at
+RETURNING id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at, categories_json
 `
 
 type UpdateGroupDefaultSplitParams struct {
@@ -221,6 +224,7 @@ func (q *Queries) UpdateGroupDefaultSplit(ctx context.Context, arg UpdateGroupDe
 		&i.DefaultSplitConfigJson,
 		&i.SimplifyDebts,
 		&i.CreatedAt,
+		&i.CategoriesJson,
 	)
 	return i, err
 }
@@ -229,16 +233,18 @@ const updateGroupDetails = `-- name: UpdateGroupDetails :one
 UPDATE groups
 SET name = ?,
     icon = ?,
-    simplify_debts = ?
+    simplify_debts = ?,
+    categories_json = ?
 WHERE id = ?
-RETURNING id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at
+RETURNING id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at, categories_json
 `
 
 type UpdateGroupDetailsParams struct {
-	Name          string `json:"name"`
-	Icon          string `json:"icon"`
-	SimplifyDebts int64  `json:"simplify_debts"`
-	ID            string `json:"id"`
+	Name           string `json:"name"`
+	Icon           string `json:"icon"`
+	SimplifyDebts  int64  `json:"simplify_debts"`
+	CategoriesJson string `json:"categories_json"`
+	ID             string `json:"id"`
 }
 
 func (q *Queries) UpdateGroupDetails(ctx context.Context, arg UpdateGroupDetailsParams) (Group, error) {
@@ -246,6 +252,7 @@ func (q *Queries) UpdateGroupDetails(ctx context.Context, arg UpdateGroupDetails
 		arg.Name,
 		arg.Icon,
 		arg.SimplifyDebts,
+		arg.CategoriesJson,
 		arg.ID,
 	)
 	var i Group
@@ -257,6 +264,7 @@ func (q *Queries) UpdateGroupDetails(ctx context.Context, arg UpdateGroupDetails
 		&i.DefaultSplitConfigJson,
 		&i.SimplifyDebts,
 		&i.CreatedAt,
+		&i.CategoriesJson,
 	)
 	return i, err
 }

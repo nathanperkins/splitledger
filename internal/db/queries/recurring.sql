@@ -1,10 +1,10 @@
 -- name: CreateRecurringRule :one
 INSERT INTO recurring_rules (
-    id, group_id, description, icon, tags_json, amount_cents, currency,
+    id, group_id, description, icon, category, tags_json, amount_cents, currency,
     paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date,
     active, created_by, created_at, updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetRecurringRuleInGroup :one

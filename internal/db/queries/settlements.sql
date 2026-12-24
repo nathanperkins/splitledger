@@ -79,10 +79,10 @@ ORDER BY user_id ASC, seq DESC;
 
 -- name: CreateExpenseUserSnapshot :one
 INSERT INTO expense_user_snapshots (
-    id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date,
+    id, expense_id, user_checkpoint_id, user_id, description, icon, category, expense_date,
     total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: ListSnapshotsForCheckpoint :many
