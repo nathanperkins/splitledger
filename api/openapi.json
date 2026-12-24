@@ -622,7 +622,7 @@
             "type": "string"
           },
           "items": {
-            "description": "Line items for itemized splits",
+            "description": "Optional line items (used for split math in itemized mode; stored for visibility and item refunds in any mode)",
             "items": {
               "$ref": "#/components/schemas/ExpenseItemDTO"
             },
@@ -720,13 +720,13 @@
             ]
           },
           "tax_cents": {
-            "description": "Tax amount in cents for itemized splits",
+            "description": "Optional tax amount in cents",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "tip_cents": {
-            "description": "Tip amount in cents for itemized splits",
+            "description": "Optional tip amount in cents",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -1876,7 +1876,6 @@
               "type": "string"
             },
             "maxItems": 50,
-            "minItems": 1,
             "type": [
               "array",
               "null"
@@ -1900,8 +1899,7 @@
         "required": [
           "name",
           "amount_cents",
-          "quantity",
-          "assigned_user_ids"
+          "quantity"
         ],
         "type": "object"
       },
@@ -3535,6 +3533,42 @@
           "entity_type",
           "entity_id",
           "reactions"
+        ],
+        "type": "object"
+      },
+      "ReceiptConfigOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ReceiptConfigOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "extraction_mode": {
+            "description": "Extraction mode used when the user opts in to parsing",
+            "enum": [
+              "gemini",
+              "mock"
+            ],
+            "type": "string"
+          },
+          "gemini_configured": {
+            "description": "Whether a live Gemini API key is configured on the server",
+            "type": "boolean"
+          },
+          "gemini_model": {
+            "description": "Configured Gemini model name when live extraction is enabled",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gemini_configured",
+          "gemini_model",
+          "extraction_mode"
         ],
         "type": "object"
       },
@@ -7946,6 +7980,38 @@
         "summary": "Subscribe device to Web Push",
         "tags": [
           "Push"
+        ]
+      }
+    },
+    "/api/receipts/config": {
+      "get": {
+        "description": "Reports whether live Gemini extraction is configured on the server or whether opt-in parsing runs in deterministic mock mode.",
+        "operationId": "get-receipt-config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptConfigOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get receipt scanner configuration",
+        "tags": [
+          "Receipts"
         ]
       }
     }

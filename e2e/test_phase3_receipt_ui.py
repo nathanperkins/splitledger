@@ -157,6 +157,12 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         )
         maybe_shot(page, shot_dir, "desktop-scan-receipt-empty.png", full_page=False)
 
+        # Verify Gemini opt-in checkbox starts unchecked, then opt in before uploading target-receipt.jpg.
+        opt_in = dialog.locator('input[type="checkbox"][name="allow_gemini"]')
+        expect(opt_in).not_to_be_checked()
+        opt_in.check()
+        expect(opt_in).to_be_checked()
+
         # Upload target-receipt.jpg -> mock extraction + authenticated preview + Payee focus.
         file_input.set_input_files(str(target_jpg))
         preview_src = wait_for_img_loaded(page, "dialog[open] img.receipt-preview-img")
@@ -167,12 +173,20 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         mock_text = mock_banner.text_content() or ""
         assert mock_text.count("Mock mode:") == 1, f"Duplicate Mock mode prefix: {mock_text!r}"
 
+        # Default split mode stays group default (Equal) while extracted line items are stored.
+        split_group = dialog.get_by_role("group", name="Split mode")
+        expect(split_group.get_by_role("button", name="Equal")).to_have_attribute("aria-pressed", "true")
+
         expect(dialog.locator('input[name="payee"]')).to_have_value("Target")
         expect(dialog.locator('input[name="tags"]')).to_have_value("groceries, household")
         expect(dialog.locator('input[name="tax"]')).to_have_value("4.00")
         expect(dialog.locator('input[name="tip"]')).to_have_value("0.00")
         expect(dialog.locator('input[name="item_name_0"]')).to_have_value("Dish Soap")
         expect(dialog.locator('input[name="item_name_1"]')).to_have_value("Running Hat")
+
+        # Switch to Itemized mode for per-item assignment and proportional tax math.
+        split_group.get_by_role("button", name="Itemized").click()
+        expect(split_group.get_by_role("button", name="Itemized")).to_have_attribute("aria-pressed", "true")
 
         # Test unassigned item validation error, then reassign Running Hat solely to Sam.
         hat_group = dialog.get_by_role("group", name="Assign Running Hat")
@@ -272,6 +286,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
         mdialog = mpage.locator("dialog[open]")
         expect(mdialog).to_be_visible()
+        mdialog.locator('input[type="checkbox"][name="allow_gemini"]').check()
         mdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(mismatch_jpg))
         wait_for_img_loaded(mpage, "dialog[open] img.receipt-preview-img")
 

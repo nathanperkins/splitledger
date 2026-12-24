@@ -56,9 +56,12 @@ func registerReceiptSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^"GEMINI_API_KEY" is not configured$`, sc.givenGeminiNotConfigured)
 	ctx.Step(`^"GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "([^"]+)"$`, sc.givenGeminiConfigured)
 	ctx.Step(`^Gemini returns items summing to "([^"]+)", tax "([^"]+)", tip "([^"]+)", printed total "([^"]+)", and suggested tags "([^"]+)"$`, sc.givenGeminiReturns)
+	ctx.Step(`^"([^"]+)" uploads a receipt photo "([^"]+)" without Gemini opt-in$`, sc.whenUserUploadsReceiptAttachOnly)
+	ctx.Step(`^"([^"]+)" uploads a receipt photo "([^"]+)" with Gemini opt-in$`, sc.whenUserUploadsReceipt)
 	ctx.Step(`^"([^"]+)" uploads a receipt photo "([^"]+)"(?: in the Scan Receipt modal)?$`, sc.whenUserUploadsReceipt)
 	ctx.Step(`^the uploaded image is saved via StorageAdapter with a scheme URI like "local://<id>\.jpg"$`, sc.thenUploadedImageSavedLocalJPEG)
 	ctx.Step(`^the UI loads the preview through the authenticated "/api/attachments/<id>" endpoint$`, sc.thenPreviewLoadsAuthenticated)
+	ctx.Step(`^the parser mode is marked "attach_only" with no extracted line items$`, sc.thenParserModeAttachOnly)
 	ctx.Step(`^the parser mode is marked "([^"]+)" with a clear banner explaining mock data is shown$`, sc.thenParserModeMockBanner)
 	ctx.Step(`^extracted line items, tax, tip, and suggested tags appear in an editable tap-to-assign list$`, sc.thenExtractedFieldsPresent)
 	ctx.Step(`^the parsed result includes parser mode "([^"]+)" and suggested tags "([^"]+)"$`, sc.thenParsedModeAndTags)
@@ -68,11 +71,19 @@ func registerReceiptSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^the saved expense total is "([^"]+)" with its receipt_uri attached$`, sc.thenSavedExpenseTotalAndReceipt)
 	ctx.Step(`^"([^"]+)" owes "([^"]+)" \(\$([0-9.]+) subtotal \+ \$([0-9.]+) tax\) and "([^"]+)" owes "([^"]+)" \(\$([0-9.]+) subtotal \+ \$([0-9.]+) tax\)$`, sc.thenTwoUsersOweExactWithSubtotals)
 	ctx.Step(`^opening the expense later preserves the original line items and receipt image for editing$`, sc.thenReopenPreservesItemsAndImage)
+	ctx.Step(`^"([^"]+)" saves an equal split expense of "([^"]+)" paid by "([^"]+)" with tax "([^"]+)", tip "([^"]+)", and stored line items:$`, sc.whenSavesEqualExpenseWithStoredItems)
+	ctx.Step(`^"([^"]+)" logs an items refund for "([^"]+)" quantity (\d+)$`, sc.whenLogsItemsRefundByName)
+	ctx.Step(`^the refund amount is "([^"]+)" credited "([^"]+)" to "([^"]+)" and "([^"]+)" to "([^"]+)"$`, sc.thenRefundCreditedAmounts)
 }
 
-func (sc *scenarioContext) uploadReceiptAPI(asUserID, filename string, data []byte) (*api.ScanReceiptResponse, error) {
+func (sc *scenarioContext) uploadReceiptAPI(asUserID, filename string, data []byte, allowGemini bool) (*api.ScanReceiptResponse, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
+	if allowGemini {
+		if err := mw.WriteField("allow_gemini", "true"); err != nil {
+			return nil, err
+		}
+	}
 	hdr := make(textproto.MIMEHeader)
 	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, filename))
 	hdr.Set("Content-Type", "image/jpeg")
@@ -197,13 +208,35 @@ func (sc *scenarioContext) restartRouterKeepingState() error {
 	return nil
 }
 
+func (sc *scenarioContext) whenUserUploadsReceiptAttachOnly(userName, filename string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	_, err = sc.uploadReceiptAPI(u.ID, filename, bddSampleJPEG, false)
+	return err
+}
+
 func (sc *scenarioContext) whenUserUploadsReceipt(userName, filename string) error {
 	u, err := sc.userByName(userName)
 	if err != nil {
 		return err
 	}
-	_, err = sc.uploadReceiptAPI(u.ID, filename, bddSampleJPEG)
+	_, err = sc.uploadReceiptAPI(u.ID, filename, bddSampleJPEG, true)
 	return err
+}
+
+func (sc *scenarioContext) thenParserModeAttachOnly() error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan response recorded")
+	}
+	if sc.lastScan.ParserMode != receipt.ModeAttachOnly {
+		return fmt.Errorf("parser_mode = %q, want %q", sc.lastScan.ParserMode, receipt.ModeAttachOnly)
+	}
+	if len(sc.lastScan.Items) != 0 {
+		return fmt.Errorf("expected 0 extracted items for attach_only, got %d", len(sc.lastScan.Items))
+	}
+	return nil
 }
 
 func (sc *scenarioContext) thenUploadedImageSavedLocalJPEG() error {
@@ -397,7 +430,7 @@ func (sc *scenarioContext) whenSavesReceiptExpense(payerName string) error {
 		return err
 	}
 	if sc.lastScan == nil {
-		if _, err := sc.uploadReceiptAPI(payer.ID, "target-receipt.jpg", bddSampleJPEG); err != nil {
+		if _, err := sc.uploadReceiptAPI(payer.ID, "target-receipt.jpg", bddSampleJPEG, true); err != nil {
 			return err
 		}
 	}
@@ -528,6 +561,150 @@ func (sc *scenarioContext) thenReopenPreservesItemsAndImage() error {
 	}
 	if code != http.StatusOK || !bytes.Equal(body, bddSampleJPEG) {
 		return fmt.Errorf("reopened receipt image fetch failed (%d, len=%d)", code, len(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenSavesEqualExpenseWithStoredItems(actorName, totalStr, paidByName, taxStr, tipStr string, table *godog.Table) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	paidBy, err := sc.userByName(paidByName)
+	if err != nil {
+		return err
+	}
+	totalCents, err := parseDollarCents(totalStr)
+	if err != nil {
+		return err
+	}
+	taxCents, err := parseDollarCents(taxStr)
+	if err != nil {
+		return err
+	}
+	tipCents, err := parseDollarCents(tipStr)
+	if err != nil {
+		return err
+	}
+	items := make([]map[string]any, 0, len(table.Rows)-1)
+	for _, row := range table.Rows[1:] {
+		name := strings.TrimSpace(row.Cells[0].Value)
+		amt, parseErr := parseDollarCents(row.Cells[1].Value)
+		if parseErr != nil {
+			return parseErr
+		}
+		var qty int
+		if _, err := fmt.Sscanf(strings.TrimSpace(row.Cells[2].Value), "%d", &qty); err != nil {
+			return err
+		}
+		items = append(items, map[string]any{
+			"name":         name,
+			"amount_cents": amt,
+			"quantity":     qty,
+		})
+	}
+	alex, err := sc.userByName("Alex")
+	if err != nil {
+		return err
+	}
+	sam, err := sc.userByName("Sam")
+	if err != nil {
+		return err
+	}
+	code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"payee":           "Target",
+		"expense_date":    "2026-12-20",
+		"amount_cents":    totalCents,
+		"paid_by_user_id": paidBy.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"tax_cents":       taxCents,
+		"tip_cents":       tipCents,
+		"items":           items,
+	}, actor.ID)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create equal expense with stored items failed (%d): %s", code, string(body))
+	}
+	var out api.ExpenseDetailDTO
+	if err := json.Unmarshal(body, &out); err != nil {
+		return err
+	}
+	sc.lastExpense = &out
+	return nil
+}
+
+func (sc *scenarioContext) whenLogsItemsRefundByName(actorName, itemName string, qty int) error {
+	if sc.lastExpense == nil {
+		return fmt.Errorf("no saved expense")
+	}
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	var itemID string
+	for _, it := range sc.lastExpense.Items {
+		if it.Name == itemName {
+			itemID = it.ID
+			break
+		}
+	}
+	if itemID == "" {
+		return fmt.Errorf("item %q not found on expense %s", itemName, sc.lastExpense.ID)
+	}
+	code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", sc.activeGroup, sc.lastExpense.ID), map[string]any{
+		"refund_date": "2026-12-21",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items": []map[string]any{
+			{"expense_item_id": itemID, "quantity": qty},
+		},
+	}, actor.ID)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create items refund failed (%d): %s", code, string(body))
+	}
+	var out api.RefundDTO
+	if err := json.Unmarshal(body, &out); err != nil {
+		return err
+	}
+	sc.lastRefund = &out
+	return nil
+}
+
+func (sc *scenarioContext) thenRefundCreditedAmounts(totalStr, amt1Str, name1, amt2Str, name2 string) error {
+	if sc.lastRefund == nil {
+		return fmt.Errorf("no refund recorded")
+	}
+	wantTotal, err := parseDollarCents(totalStr)
+	if err != nil {
+		return err
+	}
+	want1, err := parseDollarCents(amt1Str)
+	if err != nil {
+		return err
+	}
+	want2, err := parseDollarCents(amt2Str)
+	if err != nil {
+		return err
+	}
+	u1, err := sc.userByName(name1)
+	if err != nil {
+		return err
+	}
+	u2, err := sc.userByName(name2)
+	if err != nil {
+		return err
+	}
+	if sc.lastRefund.AmountCents != wantTotal {
+		return fmt.Errorf("refund amount_cents = %d, want %d", sc.lastRefund.AmountCents, wantTotal)
+	}
+	if sc.lastRefund.CreditedByUser[u1.ID] != want1 || sc.lastRefund.CreditedByUser[u2.ID] != want2 {
+		return fmt.Errorf("refund credited = %v, want %s=%d %s=%d", sc.lastRefund.CreditedByUser, name1, want1, name2, want2)
 	}
 	return nil
 }

@@ -27,6 +27,9 @@ const (
 	// ModeMock indicates offline deterministic mock extraction was used.
 	ModeMock = "mock"
 
+	// ModeAttachOnly indicates the receipt photo was stored without running extraction.
+	ModeAttachOnly = "attach_only"
+
 	// MockWarningText is surfaced whenever GEMINI_API_KEY is unset and mock data is returned.
 	MockWarningText = "Mock mode: GEMINI_API_KEY is not configured — showing sample extracted receipt items. Review and edit before saving."
 

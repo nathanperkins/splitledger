@@ -81,10 +81,10 @@ function AddRefundForm({
   onCancel: () => void;
   onCreated: () => void;
 }) {
-  const isItemizedParent =
-    expense.split_mode === 'itemized' && expense.refundable_items.length > 0;
+  const hasStoredItems = expense.refundable_items.length > 0;
+  const isItemizedSplit = expense.split_mode === 'itemized';
   const hasRefundableItems =
-    isItemizedParent &&
+    hasStoredItems &&
     expense.refundable_items.some((it) => it.remaining_quantity > 0);
   const hasActiveRefunds = expense.refunds.length > 0;
 
@@ -325,7 +325,7 @@ function AddRefundForm({
   };
 
   const modeTabs: Array<{ id: RefundMode; label: string; disabled?: boolean }> = [];
-  if (isItemizedParent) {
+  if (hasStoredItems) {
     modeTabs.push({
       id: 'items',
       label: 'Select Items',
@@ -396,11 +396,13 @@ function AddRefundForm({
         )}
       </div>
 
-      {mode === 'items' && isItemizedParent && (
+      {mode === 'items' && hasStoredItems && (
         <div className="stack-sm">
           <fieldset className="fieldset-plain">
             <legend className="hint" style={{ marginBottom: '0.5rem' }}>
-              Select returned item(s) — each item credits strictly according to its original split plus proportional tax &amp; tip:
+              {isItemizedSplit
+                ? 'Select returned item(s) — each item credits strictly according to its original split plus proportional tax & tip:'
+                : `Select returned item(s) — refunds split according to the parent expense's original ${expense.split_mode} split plus proportional tax & tip:`}
             </legend>
             <div className="refund-items-list">
               {expense.refundable_items.map((it) => {
@@ -414,9 +416,10 @@ function AddRefundForm({
                 const estLineTotal = exhausted
                   ? 0
                   : computeSingleItemDefaultCents(expense, it, qty);
-                const assignees = it.assigned_user_ids
-                  .map((uid) => memberNames[uid] ?? uid)
-                  .join(' & ');
+                const splitLabel =
+                  isItemizedSplit && it.assigned_user_ids.length > 0
+                    ? `Assigned to ${it.assigned_user_ids.map((uid) => memberNames[uid] ?? uid).join(' & ')}`
+                    : `Split via original ${expense.split_mode} split`;
 
                 return (
                   <div
@@ -439,7 +442,19 @@ function AddRefundForm({
                           {it.quantity > 1
                             ? `${formatCents(unitCents)} each (${formatCents(it.amount_cents)} line)`
                             : formatCents(it.amount_cents)}{' '}
-                          · Assigned to <strong>{assignees}</strong> ·{' '}
+                          · {isItemizedSplit && it.assigned_user_ids.length > 0 ? (
+                            <>
+                              Assigned to{' '}
+                              <strong>
+                                {it.assigned_user_ids
+                                  .map((uid) => memberNames[uid] ?? uid)
+                                  .join(' & ')}
+                              </strong>
+                            </>
+                          ) : (
+                            splitLabel
+                          )}{' '}
+                          ·{' '}
                           {exhausted ? (
                             <span className="badge badge-ok">Refunded</span>
                           ) : (

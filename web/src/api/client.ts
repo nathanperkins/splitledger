@@ -906,12 +906,16 @@ export const api = {
     return { rule: normRecurringRule(raw.rule) };
   },
 
+  getReceiptConfig: (signal?: AbortSignal): Promise<ReceiptConfigDTO> =>
+    request<ReceiptConfigDTO>('/api/receipts/config', { signal }),
+
   scanReceipt: async (
     groupId: string,
     file: File,
-    signal?: AbortSignal,
+    options?: { allowGemini?: boolean; signal?: AbortSignal },
   ): Promise<ScanReceiptResponse> => {
     const formData = new FormData();
+    formData.append('allow_gemini', options?.allowGemini ? 'true' : 'false');
     formData.append('file', file);
     const res = await fetch(
       `/api/groups/${encodeURIComponent(groupId)}/receipts/scan`,
@@ -920,7 +924,7 @@ export const api = {
         body: formData,
         credentials: 'same-origin',
         cache: 'no-store',
-        signal,
+        signal: options?.signal,
       },
     );
     if (!res.ok) {
@@ -1124,6 +1128,8 @@ export const api = {
     ),
 };
 
+export type ReceiptConfigDTO = components['schemas']['ReceiptConfigOutputBody'];
+
 export interface ScanReceiptLineItem {
   name: string;
   amount_cents: number;
@@ -1147,7 +1153,7 @@ export interface ScanReceiptResponse {
   tax_cents: number;
   tip_cents: number;
   total_cents: number;
-  parser_mode: 'gemini' | 'mock';
+  parser_mode: 'attach_only' | 'gemini' | 'mock';
   warnings: string[];
 }
 

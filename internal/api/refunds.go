@@ -522,6 +522,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 
 		splitRes, err := ledger.ComputeRefundSplits(ledger.RefundSplitInput{
 			Mode:              mode,
+			ParentSplitMode:   ledger.SplitMode(parent.SplitMode),
 			ParentAmountCents: parent.AmountCents,
 			ParentOwedByUser:  parentOwed,
 			ParentItems:       parentItems,

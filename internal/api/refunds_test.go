@@ -629,3 +629,172 @@ func TestRefundAPI_DeletedParentGuards(t *testing.T) {
 		t.Fatalf("restore refund on deleted parent status=%d want 409", resp.StatusCode)
 	}
 }
+
+func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
+	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
+
+	// 1. Equal split expense with stored items[] (empty/omitted assigned_user_ids)
+	//    AND discounted total ($38.00) differing from items ($40.00) + tax ($4.00) = $44.00.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "Target",
+		"description":     "Household run with coupon",
+		"expense_date":    "2026-12-05",
+		"amount_cents":    3800,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"tax_cents":       400,
+		"tip_cents":       0,
+		"items": []map[string]any{
+			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{}},
+			{"name": "Running Hat", "amount_cents": 3000, "quantity": 1},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create equal with items status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var eqExp ExpenseDetailDTO
+	if err := json.Unmarshal(body, &eqExp); err != nil {
+		t.Fatalf("unmarshal equal expense: %v", err)
+	}
+	if len(eqExp.Items) != 2 || eqExp.TaxCents != 400 || eqExp.AmountCents != 3800 {
+		t.Fatalf("unexpected equal expense items/tax/amount: items=%d tax=%d amount=%d", len(eqExp.Items), eqExp.TaxCents, eqExp.AmountCents)
+	}
+	if eqExp.Items[0].AssignedUserIDs == nil || len(eqExp.Items[0].AssignedUserIDs) != 0 {
+		t.Fatalf("expected non-nil empty assigned_user_ids, got %#v", eqExp.Items[0].AssignedUserIDs)
+	}
+
+	// 2. Single-item refund on equal split expense splits 50/50 using parent owed_cents (incl. proportional tax: $10 + $1 = $11 -> $5.50 / $5.50).
+	soapID := eqExp.Items[0].ID
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+eqExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items":       []map[string]any{{"expense_item_id": soapID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create item refund on equal status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var eqRef RefundDTO
+	_ = json.Unmarshal(body, &eqRef)
+	if eqRef.AmountCents != 1100 || eqRef.CreditedByUser[alex.ID] != 550 || eqRef.CreditedByUser[sam.ID] != 550 {
+		t.Fatalf("unexpected equal item refund: amount=%d credited=%v", eqRef.AmountCents, eqRef.CreditedByUser)
+	}
+
+	// 3. Clearing items: [] on equal expense with active item refund -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+eqExp.ID, map[string]any{
+		"items": []map[string]any{},
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("clearing refunded items on equal status=%d want 409", resp.StatusCode)
+	}
+
+	// 3b. Lowering refunded item's amount_cents below already-refunded cents (1100) -> 409.
+	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+eqExp.ID, map[string]any{
+		"items": []map[string]any{
+			{"id": soapID, "name": "Dish Soap", "amount_cents": 500, "quantity": 1},
+			{"id": eqExp.Items[1].ID, "name": "Running Hat", "amount_cents": 3000, "quantity": 1},
+		},
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("lowering refunded item amount_cents status=%d want 409", resp.StatusCode)
+	}
+
+	// 3c. Whitespace around assigned_user_ids is trimmed on non-itemized stored items.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "TrimTest",
+		"expense_date":    "2026-12-06",
+		"amount_cents":    1000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"items": []map[string]any{
+			{"name": "Brush", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{" " + alex.ID + " "}},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create trim test expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var trimExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &trimExp)
+	if len(trimExp.Items) != 1 || len(trimExp.Items[0].AssignedUserIDs) != 1 || trimExp.Items[0].AssignedUserIDs[0] != alex.ID {
+		t.Fatalf("expected trimmed assigned_user_ids [%q], got %#v", alex.ID, trimExp.Items[0].AssignedUserIDs)
+	}
+
+	// 4. 60/40 percent split expense with stored items[] splits item refund 60/40.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "Costco",
+		"expense_date":    "2026-12-07",
+		"amount_cents":    10000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "percent",
+		"percents":        map[string]float64{alex.ID: 60, sam.ID: 40},
+		"tax_cents":       0,
+		"items": []map[string]any{
+			{"name": "Bulk Paper Towels", "amount_cents": 2500, "quantity": 1},
+			{"name": "Coffee Beans", "amount_cents": 7500, "quantity": 1},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create percent with items status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var pctExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &pctExp)
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+pctExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-08",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items":       []map[string]any{{"expense_item_id": pctExp.Items[0].ID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create item refund on percent status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var pctRef RefundDTO
+	_ = json.Unmarshal(body, &pctRef)
+	if pctRef.AmountCents != 2500 || pctRef.CreditedByUser[alex.ID] != 1500 || pctRef.CreditedByUser[sam.ID] != 1000 {
+		t.Fatalf("unexpected 60/40 item refund: amount=%d credited=%v", pctRef.AmountCents, pctRef.CreditedByUser)
+	}
+
+	// 5. Switching itemized -> equal (with no active item refunds) keeps stored items unless explicitly cleared.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "Grocery",
+		"expense_date":    "2026-12-09",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "itemized",
+		"tax_cents":       200,
+		"items": []map[string]any{
+			{"name": "Apples", "amount_cents": 800, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
+			{"name": "Bread", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create itemized status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var itemExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &itemExp)
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+itemExp.ID, map[string]any{
+		"split_mode":   "equal",
+		"amount_cents": 2000,
+		"participants": []string{alex.ID, sam.ID},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("switch itemized -> equal status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var switched ExpenseDetailDTO
+	_ = json.Unmarshal(body, &switched)
+	if len(switched.Items) != 2 || switched.TaxCents != 200 {
+		t.Fatalf("expected items and tax preserved on switch to equal, got items=%d tax=%d", len(switched.Items), switched.TaxCents)
+	}
+	// Explicitly clearing items: [] removes them.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+itemExp.ID, map[string]any{
+		"items": []map[string]any{},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("explicit clear items status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var cleared ExpenseDetailDTO
+	_ = json.Unmarshal(body, &cleared)
+	if len(cleared.Items) != 0 {
+		t.Fatalf("expected items cleared when items: [] passed, got %d", len(cleared.Items))
+	}
+}

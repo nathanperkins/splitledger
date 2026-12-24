@@ -349,6 +349,7 @@ interface SplitEditorProps {
   amountCents: number | null;
   allowedModes?: SplitMode[];
   idPrefix: string;
+  hideItemizedBody?: boolean;
 }
 
 const MODE_LABELS: Record<SplitMode, string> = {
@@ -366,6 +367,7 @@ export function SplitEditor({
   amountCents,
   allowedModes = ['equal', 'percent', 'exact', 'shares', 'itemized'],
   idPrefix,
+  hideItemizedBody = false,
 }: SplitEditorProps) {
   const compiled = compileSplitDraft(draft, members, amountCents);
 
@@ -557,7 +559,7 @@ export function SplitEditor({
         </div>
       )}
 
-      {draft.mode === 'itemized' && (
+      {draft.mode === 'itemized' && !hideItemizedBody && (
         <div className="split-grid">
           {draft.items.map((row, idx) => {
             const itemLabel = row.name.trim() || `Item ${idx + 1}`;
@@ -718,23 +720,25 @@ export function SplitEditor({
         </div>
       )}
 
-      {compiled.breakdown ? (
-        <div className="split-summary-box tabular">
-          {members
-            .filter(
-              (m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal',
-            )
-            .map((m) => `${m.name}: ${formatCents(compiled.breakdown?.[m.id] ?? 0)}`)
-            .join(' · ')}
-          {compiled.totalCents !== undefined && draft.mode === 'itemized'
-            ? ` (Total: ${formatCents(compiled.totalCents)})`
-            : ''}
-        </div>
-      ) : compiled.error && (amountCents !== null || draft.mode === 'itemized') ? (
-        <div className="alert alert-danger" role="alert">
-          {compiled.error}
-        </div>
-      ) : null}
+      {!(hideItemizedBody && draft.mode === 'itemized') && (
+        compiled.breakdown ? (
+          <div className="split-summary-box tabular">
+            {members
+              .filter(
+                (m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal',
+              )
+              .map((m) => `${m.name}: ${formatCents(compiled.breakdown?.[m.id] ?? 0)}`)
+              .join(' · ')}
+            {compiled.totalCents !== undefined && draft.mode === 'itemized'
+              ? ` (Total: ${formatCents(compiled.totalCents)})`
+              : ''}
+          </div>
+        ) : compiled.error && (amountCents !== null || draft.mode === 'itemized') ? (
+          <div className="alert alert-danger" role="alert">
+            {compiled.error}
+          </div>
+        ) : null
+      )}
     </div>
   );
 }
