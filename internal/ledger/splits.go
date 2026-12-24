@@ -31,11 +31,11 @@ func (m SplitMode) Valid() bool {
 }
 
 // ExpenseItem represents a single line item inside an itemized expense.
-// AmountCents is the line total in cents.
+// AmountMinor is the line total in cents.
 type ExpenseItem struct {
 	ID              string
 	Name            string
-	AmountCents     int64
+	AmountMinor     int64
 	Quantity        int
 	AssignedUserIDs []string
 }
@@ -43,27 +43,27 @@ type ExpenseItem struct {
 // SplitInput holds the parameters for computing expense splits.
 type SplitInput struct {
 	Mode           SplitMode
-	AmountCents    int64
+	AmountMinor    int64
 	Participants   []string
-	ExactCents     map[string]int64
+	ExactMinor     map[string]int64
 	Percents       map[string]float64
 	Shares         map[string]float64
 	Items          []ExpenseItem
-	TaxCents       int64
-	TipCents       int64
+	TaxMinor       int64
+	TipMinor       int64
 	AllowedMembers map[string]struct{}
 }
 
 // SplitShare is a single participant's calculated share of an expense.
 type SplitShare struct {
 	UserID     string
-	OwedCents  int64
+	OwedMinor  int64
 	ShareValue float64
 }
 
 // SplitResult is the validated, exact-sum result of computing expense splits.
 type SplitResult struct {
-	TotalCents int64
+	TotalMinor int64
 	Shares     []SplitShare
 	OwedByUser map[string]int64
 }
@@ -81,14 +81,14 @@ var (
 	percentTolerance = big.NewRat(5, 100) // ±0.05%
 )
 
-// ComputeSplits validates in and returns exact cent allocations whose sum equals TotalCents.
+// ComputeSplits validates in and returns exact cent allocations whose sum equals TotalMinor.
 func ComputeSplits(in SplitInput) (SplitResult, error) {
 	if !in.Mode.Valid() {
 		return SplitResult{}, fmt.Errorf("invalid split mode %q", in.Mode)
 	}
 
 	var (
-		totalCents  int64
+		totalMinor  int64
 		owedByUser  map[string]int64
 		shareValues map[string]float64
 		err         error
@@ -96,26 +96,26 @@ func ComputeSplits(in SplitInput) (SplitResult, error) {
 
 	switch in.Mode {
 	case SplitEqual:
-		totalCents, owedByUser, shareValues, err = computeEqualSplits(in)
+		totalMinor, owedByUser, shareValues, err = computeEqualSplits(in)
 	case SplitExact:
-		totalCents, owedByUser, shareValues, err = computeExactSplits(in)
+		totalMinor, owedByUser, shareValues, err = computeExactSplits(in)
 	case SplitPercent:
-		totalCents, owedByUser, shareValues, err = computePercentSplits(in)
+		totalMinor, owedByUser, shareValues, err = computePercentSplits(in)
 	case SplitShares:
-		totalCents, owedByUser, shareValues, err = computeShareSplits(in)
+		totalMinor, owedByUser, shareValues, err = computeShareSplits(in)
 	case SplitItemized:
-		totalCents, owedByUser, shareValues, err = computeItemizedSplits(in)
+		totalMinor, owedByUser, shareValues, err = computeItemizedSplits(in)
 	}
 	if err != nil {
 		return SplitResult{}, err
 	}
 
-	return buildSplitResult(totalCents, owedByUser, shareValues), nil
+	return buildSplitResult(totalMinor, owedByUser, shareValues), nil
 }
 
 func computeEqualSplits(in SplitInput) (int64, map[string]int64, map[string]float64, error) {
-	if in.AmountCents <= 0 {
-		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountCents)
+	if in.AmountMinor <= 0 {
+		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountMinor)
 	}
 	if len(in.Participants) == 0 {
 		return 0, nil, nil, errors.New("equal split requires at least one participant")
@@ -134,25 +134,25 @@ func computeEqualSplits(in SplitInput) (int64, map[string]int64, map[string]floa
 		shareValues[userID] = 1
 	}
 
-	owed, err := AllocateExactWeights(in.AmountCents, weights)
+	owed, err := AllocateExactWeights(in.AmountMinor, weights)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	return in.AmountCents, owed, shareValues, nil
+	return in.AmountMinor, owed, shareValues, nil
 }
 
 func computeExactSplits(in SplitInput) (int64, map[string]int64, map[string]float64, error) {
-	if in.AmountCents <= 0 {
-		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountCents)
+	if in.AmountMinor <= 0 {
+		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountMinor)
 	}
-	if len(in.ExactCents) == 0 {
+	if len(in.ExactMinor) == 0 {
 		return 0, nil, nil, errors.New("exact split requires at least one entry")
 	}
 
 	sum := new(big.Int)
-	owed := make(map[string]int64, len(in.ExactCents))
-	shareValues := make(map[string]float64, len(in.ExactCents))
-	for userID, cents := range in.ExactCents {
+	owed := make(map[string]int64, len(in.ExactMinor))
+	shareValues := make(map[string]float64, len(in.ExactMinor))
+	for userID, cents := range in.ExactMinor {
 		if err := validateMember(userID, in.AllowedMembers); err != nil {
 			return 0, nil, nil, fmt.Errorf("exact split member: %w", err)
 		}
@@ -164,22 +164,22 @@ func computeExactSplits(in SplitInput) (int64, map[string]int64, map[string]floa
 		sum.Add(sum, big.NewInt(cents))
 	}
 
-	expected := big.NewInt(in.AmountCents)
+	expected := big.NewInt(in.AmountMinor)
 	if sum.Cmp(expected) != 0 {
-		return 0, nil, nil, fmt.Errorf("exact splits must sum to %s (got %s)", FormatCents(in.AmountCents), formatBigCents(sum))
+		return 0, nil, nil, fmt.Errorf("exact splits must sum to %s (got %s)", FormatMinor(in.AmountMinor), formatBigMinor(sum))
 	}
-	return in.AmountCents, owed, shareValues, nil
+	return in.AmountMinor, owed, shareValues, nil
 }
 
 func computePercentSplits(in SplitInput) (int64, map[string]int64, map[string]float64, error) {
-	if in.AmountCents <= 0 {
-		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountCents)
+	if in.AmountMinor <= 0 {
+		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountMinor)
 	}
 	if err := validatePercents(in.Percents, in.AllowedMembers); err != nil {
 		return 0, nil, nil, err
 	}
 
-	owed, err := AllocateFloatWeights(in.AmountCents, in.Percents)
+	owed, err := AllocateFloatWeights(in.AmountMinor, in.Percents)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -187,18 +187,18 @@ func computePercentSplits(in SplitInput) (int64, map[string]int64, map[string]fl
 	for userID, p := range in.Percents {
 		shareValues[userID] = p
 	}
-	return in.AmountCents, owed, shareValues, nil
+	return in.AmountMinor, owed, shareValues, nil
 }
 
 func computeShareSplits(in SplitInput) (int64, map[string]int64, map[string]float64, error) {
-	if in.AmountCents <= 0 {
-		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountCents)
+	if in.AmountMinor <= 0 {
+		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountMinor)
 	}
 	if err := validateShares(in.Shares, in.AllowedMembers); err != nil {
 		return 0, nil, nil, err
 	}
 
-	owed, err := AllocateFloatWeights(in.AmountCents, in.Shares)
+	owed, err := AllocateFloatWeights(in.AmountMinor, in.Shares)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -206,21 +206,21 @@ func computeShareSplits(in SplitInput) (int64, map[string]int64, map[string]floa
 	for userID, s := range in.Shares {
 		shareValues[userID] = s
 	}
-	return in.AmountCents, owed, shareValues, nil
+	return in.AmountMinor, owed, shareValues, nil
 }
 
 func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]float64, error) {
-	if in.AmountCents < 0 {
-		return 0, nil, nil, fmt.Errorf("amount must be non-negative, got %d", in.AmountCents)
+	if in.AmountMinor < 0 {
+		return 0, nil, nil, fmt.Errorf("amount must be non-negative, got %d", in.AmountMinor)
 	}
 	if len(in.Items) == 0 {
 		return 0, nil, nil, errors.New("itemized split requires at least one item")
 	}
-	if in.TaxCents < 0 {
-		return 0, nil, nil, fmt.Errorf("tax cents must be non-negative, got %d", in.TaxCents)
+	if in.TaxMinor < 0 {
+		return 0, nil, nil, fmt.Errorf("tax cents must be non-negative, got %d", in.TaxMinor)
 	}
-	if in.TipCents < 0 {
-		return 0, nil, nil, fmt.Errorf("tip cents must be non-negative, got %d", in.TipCents)
+	if in.TipMinor < 0 {
+		return 0, nil, nil, fmt.Errorf("tip cents must be non-negative, got %d", in.TipMinor)
 	}
 
 	preTaxSubtotal := make(map[string]int64)
@@ -228,8 +228,8 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 	subtotalBig := new(big.Int)
 
 	for i, item := range in.Items {
-		if item.AmountCents < 0 {
-			return 0, nil, nil, fmt.Errorf("item %d (%q) amount must be non-negative, got %d", i, item.Name, item.AmountCents)
+		if item.AmountMinor < 0 {
+			return 0, nil, nil, fmt.Errorf("item %d (%q) amount must be non-negative, got %d", i, item.Name, item.AmountMinor)
 		}
 		if item.Quantity < 1 {
 			return 0, nil, nil, fmt.Errorf("item %d (%q) quantity must be at least 1, got %d", i, item.Name, item.Quantity)
@@ -253,18 +253,18 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 			}
 		}
 
-		itemAlloc, err := AllocateExactWeights(item.AmountCents, itemWeights)
+		itemAlloc, err := AllocateExactWeights(item.AmountMinor, itemWeights)
 		if err != nil {
 			return 0, nil, nil, fmt.Errorf("item %d (%q): %w", i, item.Name, err)
 		}
 		for userID, cents := range itemAlloc {
 			preTaxSubtotal[userID] += cents
 		}
-		subtotalBig.Add(subtotalBig, big.NewInt(item.AmountCents))
+		subtotalBig.Add(subtotalBig, big.NewInt(item.AmountMinor))
 	}
 
-	computedTotalBig := new(big.Int).Add(subtotalBig, big.NewInt(in.TaxCents))
-	computedTotalBig.Add(computedTotalBig, big.NewInt(in.TipCents))
+	computedTotalBig := new(big.Int).Add(subtotalBig, big.NewInt(in.TaxMinor))
+	computedTotalBig.Add(computedTotalBig, big.NewInt(in.TipMinor))
 	if computedTotalBig.Sign() <= 0 {
 		return 0, nil, nil, errors.New("itemized grand total must be positive")
 	}
@@ -272,8 +272,8 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 		return 0, nil, nil, errors.New("itemized grand total overflows int64")
 	}
 	computedTotal := computedTotalBig.Int64()
-	if in.AmountCents > 0 && in.AmountCents != computedTotal {
-		return 0, nil, nil, fmt.Errorf("itemized amount %s does not match computed grand total %s", FormatCents(in.AmountCents), FormatCents(computedTotal))
+	if in.AmountMinor > 0 && in.AmountMinor != computedTotal {
+		return 0, nil, nil, fmt.Errorf("itemized amount %s does not match computed grand total %s", FormatMinor(in.AmountMinor), FormatMinor(computedTotal))
 	}
 
 	// Allocate tax and tip proportionally to pre-tax subtotals, or equally if subtotal is zero.
@@ -285,11 +285,11 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 		}
 	}
 
-	taxAlloc, err := AllocateExactWeights(in.TaxCents, propWeights)
+	taxAlloc, err := AllocateExactWeights(in.TaxMinor, propWeights)
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("tax allocation: %w", err)
 	}
-	tipAlloc, err := AllocateExactWeights(in.TipCents, propWeights)
+	tipAlloc, err := AllocateExactWeights(in.TipMinor, propWeights)
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("tip allocation: %w", err)
 	}
@@ -333,9 +333,9 @@ func ValidateDefaultSplitConfig(cfg DefaultSplitConfig, groupMemberIDs []string)
 	}
 }
 
-// ApplyDefaultSplit computes splits for amountCents using cfg and groupMemberIDs.
+// ApplyDefaultSplit computes splits for amountMinor using cfg and groupMemberIDs.
 // If cfg.Mode is equal and cfg.Participants is empty, all groupMemberIDs participate.
-func ApplyDefaultSplit(cfg DefaultSplitConfig, groupMemberIDs []string, amountCents int64) (SplitResult, error) {
+func ApplyDefaultSplit(cfg DefaultSplitConfig, groupMemberIDs []string, amountMinor int64) (SplitResult, error) {
 	if err := ValidateDefaultSplitConfig(cfg, groupMemberIDs); err != nil {
 		return SplitResult{}, err
 	}
@@ -346,7 +346,7 @@ func ApplyDefaultSplit(cfg DefaultSplitConfig, groupMemberIDs []string, amountCe
 
 	in := SplitInput{
 		Mode:           cfg.Mode,
-		AmountCents:    amountCents,
+		AmountMinor:    amountMinor,
 		AllowedMembers: allowed,
 	}
 	switch cfg.Mode {
@@ -444,7 +444,7 @@ func buildMemberSet(memberIDs []string) (map[string]struct{}, error) {
 	return set, nil
 }
 
-func buildSplitResult(totalCents int64, owedByUser map[string]int64, shareValues map[string]float64) SplitResult {
+func buildSplitResult(totalMinor int64, owedByUser map[string]int64, shareValues map[string]float64) SplitResult {
 	userIDs := make([]string, 0, len(owedByUser))
 	for userID := range owedByUser {
 		userIDs = append(userIDs, userID)
@@ -458,21 +458,21 @@ func buildSplitResult(totalCents int64, owedByUser map[string]int64, shareValues
 		owedCopy[userID] = owed
 		shares[i] = SplitShare{
 			UserID:     userID,
-			OwedCents:  owed,
+			OwedMinor:  owed,
 			ShareValue: shareValues[userID],
 		}
 	}
 
 	return SplitResult{
-		TotalCents: totalCents,
+		TotalMinor: totalMinor,
 		Shares:     shares,
 		OwedByUser: owedCopy,
 	}
 }
 
-func formatBigCents(v *big.Int) string {
+func formatBigMinor(v *big.Int) string {
 	if v.IsInt64() {
-		return FormatCents(v.Int64())
+		return FormatMinor(v.Int64())
 	}
 	neg := v.Sign() < 0
 	abs := new(big.Int).Abs(v)

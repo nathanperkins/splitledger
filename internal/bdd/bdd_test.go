@@ -202,7 +202,7 @@ func TestStatementImportFeatures(t *testing.T) {
 						Source:     statement.SourcePDF,
 						ParserMode: statement.ModeGeminiPDF,
 						Rows: []statement.ParsedRow{
-							{Date: "2026-12-20", Description: "BILT DINING", AmountCents: 4500, IsRefund: false, SuggestedTags: []string{"dining"}},
+							{Date: "2026-12-20", Description: "BILT DINING", AmountMinor: 4500, IsRefund: false, SuggestedTags: []string{"dining"}},
 						},
 					},
 				}
@@ -243,7 +243,7 @@ type pendingItemized struct {
 type venmoResponse struct {
 	Handle          string `json:"handle"`
 	RecipientName   string `json:"recipient_name"`
-	AmountCents     int64  `json:"amount_cents"`
+	AmountMinor     int64  `json:"amount_minor"`
 	AmountFormatted string `json:"amount_formatted"`
 	Note            string `json:"note"`
 	MobileDeepLink  string `json:"mobile_deep_link"`
@@ -263,7 +263,7 @@ type reactionsResp struct {
 
 type recordedExpense struct {
 	ID          string
-	AmountCents int64
+	AmountMinor int64
 	ExpenseDate string
 }
 
@@ -590,7 +590,7 @@ func (sc *scenarioContext) getExpense(groupID, expenseID, userID string) (*api.E
 	return &res, nil
 }
 
-func (sc *scenarioContext) recordSettlementAPI(fromID, toID string, amountCents int64, method, date, label string) error {
+func (sc *scenarioContext) recordSettlementAPI(fromID, toID string, amountMinor int64, method, date, label string) error {
 	var res struct {
 		Settlement     api.SettlementDTO       `json:"settlement"`
 		NewCheckpoints []api.UserCheckpointDTO `json:"new_checkpoints"`
@@ -598,7 +598,7 @@ func (sc *scenarioContext) recordSettlementAPI(fromID, toID string, amountCents 
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", sc.activeGroup), map[string]any{
 		"from_user_id": fromID,
 		"to_user_id":   toID,
-		"amount_cents": amountCents,
+		"amount_minor": amountMinor,
 		"method":       method,
 		"settled_date": date,
 	}, fromID, &res)
@@ -621,7 +621,7 @@ func (sc *scenarioContext) recordSettlementAPI(fromID, toID string, amountCents 
 	return nil
 }
 
-func parseDollarCents(raw string) (int64, error) {
+func parseDollarMinor(raw string) (int64, error) {
 	s := strings.TrimSpace(raw)
 	neg := false
 	switch {

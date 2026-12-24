@@ -87,7 +87,7 @@ func (sc *scenarioContext) whenUserAddsExpenseWithCategoryAndTags(actorName, des
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (sc *scenarioContext) whenUserAddsExpenseWithCategoryAndTags(actorName, des
 		"description":     desc,
 		"category":        category,
 		"expense_date":    "2026-12-18",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"tags":            tags,
 	}, actor.ID, &detail)
@@ -119,7 +119,7 @@ func (sc *scenarioContext) whenUserAddsExpenseWithAutoCategory(actorName, desc, 
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (sc *scenarioContext) whenUserAddsExpenseWithAutoCategory(actorName, desc, 
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-19",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 	}, actor.ID, &detail)
 	if err != nil || code != http.StatusCreated {
@@ -183,7 +183,7 @@ func (sc *scenarioContext) givenAddCategorizedExpenseInMonth(actorName, desc, am
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func (sc *scenarioContext) givenAddCategorizedExpenseInMonth(actorName, desc, am
 		"description":     desc,
 		"category":        category,
 		"expense_date":    month + "-10",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"tags":            tags,
 	}, actor.ID, &detail)
@@ -219,7 +219,7 @@ func (sc *scenarioContext) thenCategoryBreakdownReportsTable(tbl *godog.Table) e
 		byCat[c.Category] = c
 	}
 	for _, row := range tableToMaps(tbl) {
-		wantNet, err := parseDollarCents(row["net"])
+		wantNet, err := parseDollarMinor(row["net"])
 		if err != nil {
 			return err
 		}
@@ -227,8 +227,8 @@ func (sc *scenarioContext) thenCategoryBreakdownReportsTable(tbl *godog.Table) e
 		if !ok {
 			return fmt.Errorf("category %q missing from by_category (%+v)", row["category"], sc.lastSpending.ByCategory)
 		}
-		if got.NetSpendCents != wantNet {
-			return fmt.Errorf("category %q net = %d, want %d", row["category"], got.NetSpendCents, wantNet)
+		if got.NetSpendMinor != wantNet {
+			return fmt.Errorf("category %q net = %d, want %d", row["category"], got.NetSpendMinor, wantNet)
 		}
 	}
 	return nil
@@ -255,12 +255,12 @@ func (sc *scenarioContext) thenFilteredSpendingMatches(netStr, wantCatsCSV, want
 	if sc.lastSpending == nil {
 		return fmt.Errorf("no spending summary in context")
 	}
-	wantNet, err := parseDollarCents(netStr)
+	wantNet, err := parseDollarMinor(netStr)
 	if err != nil {
 		return err
 	}
-	if sc.lastSpending.NetSpendCents != wantNet {
-		return fmt.Errorf("filtered NetSpend = %d, want %d", sc.lastSpending.NetSpendCents, wantNet)
+	if sc.lastSpending.NetSpendMinor != wantNet {
+		return fmt.Errorf("filtered NetSpend = %d, want %d", sc.lastSpending.NetSpendMinor, wantNet)
 	}
 	wantCats := strings.Split(wantCatsCSV, ",")
 	if !slices.Equal(sc.lastSpending.AvailableCategories, wantCats) {

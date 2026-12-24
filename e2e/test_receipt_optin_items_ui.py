@@ -276,14 +276,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
                         payee: 'Target',
                         description: 'Coupon Receipt Cap Test',
                         expense_date: '2026-12-20',
-                        amount_cents: 3800,
+                        amount_minor: 3800,
                         paid_by_user_id: alex.id,
                         split_mode: 'equal',
                         participants: memberIds,
-                        tax_cents: 400,
+                        tax_minor: 400,
                         items: [
-                            {name: 'Dish Soap', amount_cents: 1000, quantity: 1},
-                            {name: 'Running Hat', amount_cents: 3000, quantity: 1},
+                            {name: 'Dish Soap', amount_minor: 1000, quantity: 1},
+                            {name: 'Running Hat', amount_minor: 3000, quantity: 1},
                         ],
                     }),
                 });

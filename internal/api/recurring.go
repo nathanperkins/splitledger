@@ -24,7 +24,7 @@ import (
 // RecurringSplitConfigDTO stores optional explicit split parameters when split_mode != "default".
 type RecurringSplitConfigDTO struct {
 	Participants []string           `json:"participants,omitempty" doc:"Participant user IDs for equal splits"`
-	ExactCents   map[string]int64   `json:"exact_cents,omitempty" doc:"Exact cent amounts per user ID"`
+	ExactMinor   map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
 	Percents     map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
 	Shares       map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
 }
@@ -38,7 +38,7 @@ type RecurringRuleDTO struct {
 	Icon         string                  `json:"icon"`
 	Category     string                  `json:"category"`
 	Tags         []string                `json:"tags"`
-	AmountCents  int64                   `json:"amount_cents"`
+	AmountMinor  int64                   `json:"amount_minor"`
 	Currency     string                  `json:"currency"`
 	PaidByUserID string                  `json:"paid_by_user_id"`
 	PaidByName   string                  `json:"paid_by_name"`
@@ -74,12 +74,12 @@ type createRecurringInput struct {
 		Icon         string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon"`
 		Category     string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
 		Tags         []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags"`
-		AmountCents  int64              `json:"amount_cents" minimum:"1" doc:"Expected bill amount in cents"`
+		AmountMinor  int64              `json:"amount_minor" minimum:"1" doc:"Expected bill amount in cents"`
 		Currency     *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD)"`
 		PaidByUserID string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the usual payer"`
 		SplitMode    string             `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Split mode (defaults to group default)"`
 		Participants []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
-		ExactCents   map[string]int64   `json:"exact_cents,omitempty" doc:"Exact cent amounts per user ID"`
+		ExactMinor   map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
 		Percents     map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
 		Shares       map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
 		Frequency    string             `json:"frequency,omitempty" enum:"weekly,biweekly,monthly,quarterly,yearly" doc:"Recurrence cadence (defaults to monthly)"`
@@ -103,7 +103,7 @@ type confirmRecurringInput struct {
 	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
 	Body    struct {
 		ExpectedRunDate string  `json:"expected_run_date" minLength:"10" maxLength:"10" doc:"Required idempotency guard matching the rule's current next_run_date (YYYY-MM-DD)"`
-		AmountCents     *int64  `json:"amount_cents,omitempty" minimum:"1" doc:"Optional adjusted amount in cents for this occurrence"`
+		AmountMinor     *int64  `json:"amount_minor,omitempty" minimum:"1" doc:"Optional adjusted amount in cents for this occurrence"`
 		ExpenseDate     *string `json:"expense_date,omitempty" maxLength:"10" doc:"Optional expense ISO date (defaults to rule's next_run_date)"`
 		PaidByUserID    *string `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Optional payer override for this occurrence"`
 		Note            string  `json:"note,omitempty" maxLength:"500" doc:"Optional note recorded as an initial comment"`
@@ -212,6 +212,15 @@ func parseRecurringSplitConfigJSON(raw string) RecurringSplitConfigDTO {
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return RecurringSplitConfigDTO{}
 	}
+	if len(cfg.ExactMinor) == 0 && strings.Contains(raw, "exact_cents") {
+		// Legacy read fallback for split_config_json blobs written before migration 014.
+		var legacy struct {
+			ExactCents map[string]int64 `json:"exact_cents"`
+		}
+		if err := json.Unmarshal([]byte(raw), &legacy); err == nil && len(legacy.ExactCents) > 0 {
+			cfg.ExactMinor = legacy.ExactCents
+		}
+	}
 	return cfg
 }
 
@@ -234,7 +243,7 @@ func recurringRuleToDTO(r sqlc.RecurringRule, memberNames map[string]string, asO
 		Icon:         r.Icon,
 		Category:     cat,
 		Tags:         parseTagsJSON(r.TagsJson),
-		AmountCents:  r.AmountCents,
+		AmountMinor:  r.AmountMinor,
 		Currency:     r.Currency,
 		PaidByUserID: r.PaidByUserID,
 		PaidByName:   memberNames[r.PaidByUserID],
@@ -256,7 +265,7 @@ func buildRecurringSplitConfig(
 	resolvedMode string,
 	splitRes ledger.SplitResult,
 	participants []string,
-	exactCents map[string]int64,
+	exactMinor map[string]int64,
 	percents map[string]float64,
 	shares map[string]float64,
 ) (string, RecurringSplitConfigDTO) {
@@ -276,10 +285,10 @@ func buildRecurringSplitConfig(
 			}
 		}
 	case string(ledger.SplitExact):
-		if len(exactCents) > 0 {
-			cfg.ExactCents = exactCents
+		if len(exactMinor) > 0 {
+			cfg.ExactMinor = exactMinor
 		} else {
-			cfg.ExactCents = splitRes.OwedByUser
+			cfg.ExactMinor = splitRes.OwedByUser
 		}
 	case string(ledger.SplitPercent):
 		cfg.Percents = percents
@@ -307,8 +316,8 @@ func computeSplitsForRecurringConfirm(
 	// When an exact-split recurring bill's amount is adjusted on confirmation,
 	// scale the exact shares proportionally via exact BigInt weights so large
 	// amounts never lose precision and zero-cent entries are preserved.
-	if rule.SplitMode == string(ledger.SplitExact) && effectiveAmount != rule.AmountCents {
-		scaled, err := ledger.AllocateExactWeights(effectiveAmount, cfg.ExactCents)
+	if rule.SplitMode == string(ledger.SplitExact) && effectiveAmount != rule.AmountMinor {
+		scaled, err := ledger.AllocateExactWeights(effectiveAmount, cfg.ExactMinor)
 		if err != nil {
 			return "", ledger.SplitResult{}, err
 		}
@@ -321,7 +330,7 @@ func computeSplitsForRecurringConfirm(
 
 	mode, res, _, err := computeSplitsForCreate(
 		group, members, effectiveAmount, rule.SplitMode,
-		cfg.Participants, cfg.ExactCents, cfg.Percents, cfg.Shares,
+		cfg.Participants, cfg.ExactMinor, cfg.Percents, cfg.Shares,
 		nil, 0, 0,
 	)
 	return mode, res, err
@@ -385,8 +394,8 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
-	if in.Body.AmountCents <= 0 || in.Body.AmountCents > ledger.MaxLedgerAmountCents {
-		return nil, huma.Error422UnprocessableEntity("amount_cents must be positive and within ledger bounds")
+	if in.Body.AmountMinor <= 0 || in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
+		return nil, huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
 	}
 	currency, err := validateCurrencyPtr(in.Body.Currency, ledger.DefaultCurrency)
 	if err != nil {
@@ -451,8 +460,8 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			ruleSplitCfg = RecurringSplitConfigDTO{}
 		} else {
 			resolvedMode, splitRes, _, err := computeSplitsForCreate(
-				group, members, in.Body.AmountCents, reqSplitMode,
-				in.Body.Participants, in.Body.ExactCents, in.Body.Percents, in.Body.Shares,
+				group, members, in.Body.AmountMinor, reqSplitMode,
+				in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
 				nil, 0, 0,
 			)
 			if err != nil {
@@ -460,7 +469,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			}
 			ruleSplitMode, ruleSplitCfg = buildRecurringSplitConfig(
 				reqSplitMode, resolvedMode, splitRes,
-				in.Body.Participants, in.Body.ExactCents, in.Body.Percents, in.Body.Shares,
+				in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
 			)
 		}
 
@@ -528,7 +537,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			Icon:            icon,
 			Category:        category,
 			TagsJson:        marshalJSONString(normTags, "[]"),
-			AmountCents:     in.Body.AmountCents,
+			AmountMinor:     in.Body.AmountMinor,
 			Currency:        currency,
 			PaidByUserID:    paidBy,
 			SplitMode:       ruleSplitMode,
@@ -552,7 +561,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			EntityID:    created.ID,
 			Action:      "recurring_created",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatCents(created.AmountCents), frequency),
+			Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatMinor(created.AmountMinor), frequency),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(recurringRuleToDTO(created, members.Names, asOf), "{}"), Valid: true},
 			CreatedAt:   now,
@@ -584,9 +593,9 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity("expected_run_date is required: " + err.Error())
 	}
-	if in.Body.AmountCents != nil {
-		if *in.Body.AmountCents <= 0 || *in.Body.AmountCents > ledger.MaxLedgerAmountCents {
-			return nil, huma.Error422UnprocessableEntity("amount_cents must be positive and within ledger bounds")
+	if in.Body.AmountMinor != nil {
+		if *in.Body.AmountMinor <= 0 || *in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
+			return nil, huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
 		}
 	}
 	overrideDate := ""
@@ -644,9 +653,9 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			return err
 		}
 
-		effectiveAmount := rule.AmountCents
-		if in.Body.AmountCents != nil {
-			effectiveAmount = *in.Body.AmountCents
+		effectiveAmount := rule.AmountMinor
+		if in.Body.AmountMinor != nil {
+			effectiveAmount = *in.Body.AmountMinor
 		}
 		effectiveDate := rule.NextRunDate
 		if overrideDate != "" {
@@ -701,14 +710,14 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			TagsJson:          rule.TagsJson,
 			MetadataJson:      "{}",
 			ExpenseDate:       effectiveDate,
-			AmountCents:       splitRes.TotalCents,
+			AmountMinor:       splitRes.TotalMinor,
 			Currency:          rule.Currency,
 			PaidByUserID:      effectivePaidBy,
 			SplitMode:         mode,
-			TaxCents:          0,
-			TipCents:          0,
+			TaxMinor:          0,
+			TipMinor:          0,
 			ReceiptUri:        sql.NullString{},
-			ImportFingerprint: nullableFingerprint(effectiveDate, splitRes.TotalCents, expenseMatchKey(rule.Payee, rule.Description)),
+			ImportFingerprint: nullableFingerprint(effectiveDate, splitRes.TotalMinor, expenseMatchKey(rule.Payee, rule.Description)),
 			DeletedAt:         sql.NullString{},
 			CreatedBy:         caller.ID,
 			CreatedAt:         now,
@@ -722,7 +731,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 				ID:         db.NewID(),
 				ExpenseID:  expID,
 				UserID:     sh.UserID,
-				OwedCents:  sh.OwedCents,
+				OwedMinor:  sh.OwedMinor,
 				ShareValue: sh.ShareValue,
 			}); err != nil {
 				return err
@@ -733,14 +742,14 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			Payee:        rule.Payee,
 			Description:  rule.Description,
 			ExpenseDate:  effectiveDate,
-			AmountCents:  splitRes.TotalCents,
+			AmountMinor:  splitRes.TotalMinor,
 			PaidByUserID: effectivePaidBy,
 			SplitMode:    mode,
 			Splits:       splitRes.OwedByUser,
 			Category:     ruleCategory,
 			Tags:         tags,
 		}
-		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, expenseDisplayTitle(rule.Payee, rule.Description), ledger.FormatCents(splitRes.TotalCents))
+		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, expenseDisplayTitle(rule.Payee, rule.Description), ledger.FormatMinor(splitRes.TotalMinor))
 		pushBody = summary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),

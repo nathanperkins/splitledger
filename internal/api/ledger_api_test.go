@@ -50,7 +50,7 @@ func TestCrossGroupIDORBlockedForExpensesCommentsAndReactions(t *testing.T) {
 	expA := mustCreateExpense(t, h, groupA.ID, h.alex.ID, map[string]any{
 		"description":     "Private A",
 		"expense_date":    "2026-12-18",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": h.alex.ID,
 		"comment":         "Secret comment A",
 	})
@@ -66,10 +66,10 @@ func TestCrossGroupIDORBlockedForExpensesCommentsAndReactions(t *testing.T) {
 	if rec := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", groupB.ID, expA.ID), nil, alexCookie); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-group GET expense = %d, want 404", rec.Code)
 	}
-	if rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", groupB.ID, expA.ID), map[string]any{"amount_cents": 6000}, alexCookie); rec.Code != http.StatusNotFound {
+	if rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", groupB.ID, expA.ID), map[string]any{"amount_minor": 6000}, alexCookie); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-group preview-edit = %d, want 404", rec.Code)
 	}
-	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", groupB.ID, expA.ID), map[string]any{"amount_cents": 6000}, alexCookie); rec.Code != http.StatusNotFound {
+	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", groupB.ID, expA.ID), map[string]any{"amount_minor": 6000}, alexCookie); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-group PATCH expense = %d, want 404", rec.Code)
 	}
 	if rec := h.doJSON(t, http.MethodDelete, fmt.Sprintf("/api/groups/%s/expenses/%s", groupB.ID, expA.ID), nil, alexCookie); rec.Code != http.StatusNotFound {
@@ -101,7 +101,7 @@ func TestCrossGroupIDORBlockedForExpensesCommentsAndReactions(t *testing.T) {
 	if rec := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", groupA.ID, expA.ID), nil, jordanCookie); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-member GET expense = %d, want 403", rec.Code)
 	}
-	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", groupA.ID, expA.ID), map[string]any{"amount_cents": 1000}, jordanCookie); rec.Code != http.StatusForbidden {
+	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", groupA.ID, expA.ID), map[string]any{"amount_minor": 1000}, jordanCookie); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-member PATCH expense = %d, want 403", rec.Code)
 	}
 	if rec := h.doJSON(t, http.MethodDelete, fmt.Sprintf("/api/groups/%s/expenses/%s", groupA.ID, expA.ID), nil, jordanCookie); rec.Code != http.StatusForbidden {
@@ -118,13 +118,13 @@ func TestPatchAmountPreservesPercentAndSharesAndRejectsExactMismatch(t *testing.
 	pctExp := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Rent",
 		"expense_date":    "2026-12-01",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "percent",
 		"percents":        map[string]float64{h.alex.ID: 70, h.sam.ID: 30},
 	})
 	rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, pctExp.ID), map[string]any{
-		"amount_cents": 20000,
+		"amount_minor": 20000,
 	}, alexCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH percent amount = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
@@ -135,7 +135,7 @@ func TestPatchAmountPreservesPercentAndSharesAndRejectsExactMismatch(t *testing.
 	}
 	owedPct := map[string]int64{}
 	for _, sp := range pctUpdated.Splits {
-		owedPct[sp.UserID] = sp.OwedCents
+		owedPct[sp.UserID] = sp.OwedMinor
 	}
 	if owedPct[h.alex.ID] != 14000 || owedPct[h.sam.ID] != 6000 {
 		t.Fatalf("percent ratios not preserved: %+v", owedPct)
@@ -145,13 +145,13 @@ func TestPatchAmountPreservesPercentAndSharesAndRejectsExactMismatch(t *testing.
 	shExp := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Utilities",
 		"expense_date":    "2026-12-02",
-		"amount_cents":    4000,
+		"amount_minor":    4000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "shares",
 		"shares":          map[string]float64{h.alex.ID: 3, h.sam.ID: 1},
 	})
 	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, shExp.ID), map[string]any{
-		"amount_cents": 8000,
+		"amount_minor": 8000,
 	}, alexCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH shares amount = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
@@ -162,23 +162,23 @@ func TestPatchAmountPreservesPercentAndSharesAndRejectsExactMismatch(t *testing.
 	}
 	owedSh := map[string]int64{}
 	for _, sp := range shUpdated.Splits {
-		owedSh[sp.UserID] = sp.OwedCents
+		owedSh[sp.UserID] = sp.OwedMinor
 	}
 	if owedSh[h.alex.ID] != 6000 || owedSh[h.sam.ID] != 2000 {
 		t.Fatalf("share ratios not preserved: %+v", owedSh)
 	}
 
-	// Exact $50: editing amount to $60 without matching exact_cents rejects with 422.
+	// Exact $50: editing amount to $60 without matching exact_minor rejects with 422.
 	exExp := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Exact Split",
 		"expense_date":    "2026-12-03",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "exact",
-		"exact_cents":     map[string]int64{h.alex.ID: 3000, h.sam.ID: 2000},
+		"exact_minor":     map[string]int64{h.alex.ID: 3000, h.sam.ID: 2000},
 	})
 	badRec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exExp.ID), map[string]any{
-		"amount_cents": 6000,
+		"amount_minor": 6000,
 	}, alexCookie)
 	if badRec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("PATCH exact mismatch = %d, want 422 (body=%s)", badRec.Code, badRec.Body.String())
@@ -193,7 +193,7 @@ func TestOpenCycleNetInvariantUnderSearchAndTagFilters(t *testing.T) {
 	mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Trader Joe's",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    6000,
+		"amount_minor":    6000,
 		"paid_by_user_id": h.alex.ID,
 		"tags":            []string{"groceries"},
 		"comment":         "bought oatmilk",
@@ -201,7 +201,7 @@ func TestOpenCycleNetInvariantUnderSearchAndTagFilters(t *testing.T) {
 	mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Pizza Night",
 		"expense_date":    "2026-12-11",
-		"amount_cents":    4000,
+		"amount_minor":    4000,
 		"paid_by_user_id": h.alex.ID,
 		"tags":            []string{"dining"},
 	})
@@ -237,8 +237,8 @@ func TestOpenCycleNetInvariantUnderSearchAndTagFilters(t *testing.T) {
 					t.Fatalf("open_expenses[%d].description = %q, want %q", i, l.OpenExpenses[i].Description, wantDesc)
 				}
 			}
-			if l.YourBalanceCents != 5000 || l.OpenCycleNetCents != 5000 {
-				t.Fatalf("invariant broken: your_balance=%d open_cycle_net=%d (want 5000)", l.YourBalanceCents, l.OpenCycleNetCents)
+			if l.YourBalanceMinor != 5000 || l.OpenCycleNetMinor != 5000 {
+				t.Fatalf("invariant broken: your_balance=%d open_cycle_net=%d (want 5000)", l.YourBalanceMinor, l.OpenCycleNetMinor)
 			}
 		})
 	}
@@ -253,7 +253,7 @@ func TestInvalidISODateAndLifecycleGuards(t *testing.T) {
 		rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{
 			"description":     "Bad Date",
 			"expense_date":    badDate,
-			"amount_cents":    1000,
+			"amount_minor":    1000,
 			"paid_by_user_id": h.alex.ID,
 		}, alexCookie)
 		if rec.Code != http.StatusUnprocessableEntity {
@@ -265,7 +265,7 @@ func TestInvalidISODateAndLifecycleGuards(t *testing.T) {
 	rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{
 		"description":     "Bad URI",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    1000,
+		"amount_minor":    1000,
 		"paid_by_user_id": h.alex.ID,
 		"receipt_uri":     "file:///etc/passwd",
 	}, alexCookie)
@@ -277,7 +277,7 @@ func TestInvalidISODateAndLifecycleGuards(t *testing.T) {
 	stRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 500,
+		"amount_minor": 500,
 		"method":       "venmo",
 		"settled_date": "2026-02-30",
 	}, alexCookie)
@@ -289,7 +289,7 @@ func TestInvalidISODateAndLifecycleGuards(t *testing.T) {
 	exp := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Lifecycle",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    2000,
+		"amount_minor":    2000,
 		"paid_by_user_id": h.alex.ID,
 	})
 	if r := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/restore", g.ID, exp.ID), nil, alexCookie); r.Code != http.StatusConflict {
@@ -301,7 +301,7 @@ func TestInvalidISODateAndLifecycleGuards(t *testing.T) {
 	if r := h.doJSON(t, http.MethodDelete, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), nil, alexCookie); r.Code != http.StatusConflict {
 		t.Fatalf("second delete = %d, want 409", r.Code)
 	}
-	if r := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), map[string]any{"amount_cents": 3000}, alexCookie); r.Code != http.StatusConflict {
+	if r := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), map[string]any{"amount_minor": 3000}, alexCookie); r.Code != http.StatusConflict {
 		t.Fatalf("edit deleted = %d, want 409", r.Code)
 	}
 	if r := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/comments", g.ID, exp.ID), map[string]any{"body": "nope"}, alexCookie); r.Code != http.StatusConflict {
@@ -341,7 +341,7 @@ func TestUnauthenticatedAndNonMemberMatrixAcrossPhase1Routes(t *testing.T) {
 	exp := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description":     "Dinner",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    3000,
+		"amount_minor":    3000,
 		"paid_by_user_id": h.alex.ID,
 		"comment":         "yummy",
 	})
@@ -354,17 +354,17 @@ func TestUnauthenticatedAndNonMemberMatrixAcrossPhase1Routes(t *testing.T) {
 		body   any
 	}{
 		{"tags suggest", http.MethodGet, fmt.Sprintf("/api/groups/%s/tags/suggest?description=coffee", g.ID), nil},
-		{"create expense", http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{"description": "X", "expense_date": "2026-12-10", "amount_cents": 100, "paid_by_user_id": h.alex.ID}},
+		{"create expense", http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{"description": "X", "expense_date": "2026-12-10", "amount_minor": 100, "paid_by_user_id": h.alex.ID}},
 		{"get expense", http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), nil},
-		{"preview edit", http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", g.ID, exp.ID), map[string]any{"amount_cents": 4000}},
-		{"update expense", http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), map[string]any{"amount_cents": 4000}},
+		{"preview edit", http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", g.ID, exp.ID), map[string]any{"amount_minor": 4000}},
+		{"update expense", http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), map[string]any{"amount_minor": 4000}},
 		{"delete expense", http.MethodDelete, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), nil},
 		{"restore expense", http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/restore", g.ID, exp.ID), nil},
 		{"create comment", http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/comments", g.ID, exp.ID), map[string]any{"body": "hi"}},
 		{"add reaction", http.MethodPost, fmt.Sprintf("/api/groups/%s/reactions", g.ID), map[string]any{"entity_type": "comment", "entity_id": commentID, "emoji": "🎉"}},
 		{"delete reaction", http.MethodDelete, fmt.Sprintf("/api/groups/%s/reactions", g.ID), map[string]any{"entity_type": "comment", "entity_id": commentID, "emoji": "🎉"}},
 		{"get ledger", http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger", g.ID), nil},
-		{"create settlement", http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{"from_user_id": h.sam.ID, "to_user_id": h.alex.ID, "amount_cents": 1500, "method": "venmo", "settled_date": "2026-12-12"}},
+		{"create settlement", http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{"from_user_id": h.sam.ID, "to_user_id": h.alex.ID, "amount_minor": 1500, "method": "venmo", "settled_date": "2026-12-12"}},
 		{"venmo link", http.MethodGet, fmt.Sprintf("/api/groups/%s/venmo-link?to_user_id=%s", g.ID, h.alex.ID), nil},
 		{"activity", http.MethodGet, fmt.Sprintf("/api/groups/%s/activity", g.ID), nil},
 	}
@@ -395,7 +395,7 @@ func TestVenmoLinkEdgeCases(t *testing.T) {
 	alexCookie := h.sessionCookie(t, h.alex.ID)
 
 	// No venmo handle configured on Alex -> 422.
-	noHandle := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/venmo-link?to_user_id=%s&amount_cents=500", g.ID, h.alex.ID), nil, samCookie)
+	noHandle := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/venmo-link?to_user_id=%s&amount_minor=500", g.ID, h.alex.ID), nil, samCookie)
 	if noHandle.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("missing venmo handle = %d, want 422", noHandle.Code)
 	}
@@ -414,20 +414,20 @@ func TestVenmoLinkEdgeCases(t *testing.T) {
 	// Pairwise expenses: Alex pays $60 split equally with Sam ($30 owed); Sam pays $10 split equally with Alex ($5 owed).
 	// Meanwhile Jordan owes Alex $40. Pairwise Sam -> Alex MUST be $25.00.
 	mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
-		"description": "A-S", "expense_date": "2026-12-01", "amount_cents": 6000,
+		"description": "A-S", "expense_date": "2026-12-01", "amount_minor": 6000,
 		"paid_by_user_id": h.alex.ID, "split_mode": "equal", "participants": []string{h.alex.ID, h.sam.ID},
 	})
 	mustCreateExpense(t, h, g.ID, h.sam.ID, map[string]any{
-		"description": "S-A", "expense_date": "2026-12-02", "amount_cents": 1000,
+		"description": "S-A", "expense_date": "2026-12-02", "amount_minor": 1000,
 		"paid_by_user_id": h.sam.ID, "split_mode": "equal", "participants": []string{h.alex.ID, h.sam.ID},
 	})
 	mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
-		"description": "A-J", "expense_date": "2026-12-03", "amount_cents": 8000,
+		"description": "A-J", "expense_date": "2026-12-03", "amount_minor": 8000,
 		"paid_by_user_id": h.alex.ID, "split_mode": "equal", "participants": []string{h.alex.ID, h.jordan.ID},
 	})
 
 	var pwResp struct {
-		AmountCents    int64  `json:"amount_cents"`
+		AmountMinor    int64  `json:"amount_minor"`
 		MobileDeepLink string `json:"mobile_deep_link"`
 		DesktopURL     string `json:"desktop_url"`
 	}
@@ -438,20 +438,20 @@ func TestVenmoLinkEdgeCases(t *testing.T) {
 	if err := json.NewDecoder(pwRec.Body).Decode(&pwResp); err != nil {
 		t.Fatalf("decode pairwise venmo: %v", err)
 	}
-	if pwResp.AmountCents != 2500 {
-		t.Fatalf("pairwise amount = %d, want 2500", pwResp.AmountCents)
+	if pwResp.AmountMinor != 2500 {
+		t.Fatalf("pairwise amount = %d, want 2500", pwResp.AmountMinor)
 	}
 
-	// Explicit amount_cents override + special-char note encoding.
-	ovrRec := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/venmo-link?to_user_id=%s&amount_cents=1234&note=Food%%20%%26%%20drinks%%3F", g.ID, h.alex.ID), nil, samCookie)
+	// Explicit amount_minor override + special-char note encoding.
+	ovrRec := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/venmo-link?to_user_id=%s&amount_minor=1234&note=Food%%20%%26%%20drinks%%3F", g.ID, h.alex.ID), nil, samCookie)
 	if ovrRec.Code != http.StatusOK {
 		t.Fatalf("override venmo link = %d, want 200 (body=%s)", ovrRec.Code, ovrRec.Body.String())
 	}
 	if err := json.NewDecoder(ovrRec.Body).Decode(&pwResp); err != nil {
 		t.Fatalf("decode override venmo: %v", err)
 	}
-	if pwResp.AmountCents != 1234 {
-		t.Fatalf("override amount = %d, want 1234", pwResp.AmountCents)
+	if pwResp.AmountMinor != 1234 {
+		t.Fatalf("override amount = %d, want 1234", pwResp.AmountMinor)
 	}
 	if !strings.Contains(pwResp.MobileDeepLink, "note=Food%20%26%20drinks%3F") {
 		t.Fatalf("unexpected encoded mobile note: %s", pwResp.MobileDeepLink)
@@ -467,13 +467,13 @@ func TestServerGeneratedItemIDsAndValidationBounds(t *testing.T) {
 	exp1 := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description": "Itemized 1", "expense_date": "2026-12-10", "paid_by_user_id": h.alex.ID, "split_mode": "itemized",
 		"items": []map[string]any{
-			{"id": "fixed-id", "name": "Ramen", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{h.alex.ID}},
+			{"id": "fixed-id", "name": "Ramen", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{h.alex.ID}},
 		},
 	})
 	exp2 := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
 		"description": "Itemized 2", "expense_date": "2026-12-11", "paid_by_user_id": h.alex.ID, "split_mode": "itemized",
 		"items": []map[string]any{
-			{"id": "fixed-id", "name": "Sushi", "amount_cents": 1200, "quantity": 1, "assigned_user_ids": []string{h.sam.ID}},
+			{"id": "fixed-id", "name": "Sushi", "amount_minor": 1200, "quantity": 1, "assigned_user_ids": []string{h.sam.ID}},
 		},
 	})
 	if exp1.Items[0].ID == "fixed-id" || exp2.Items[0].ID == "fixed-id" || exp1.Items[0].ID == exp2.Items[0].ID {
@@ -483,7 +483,7 @@ func TestServerGeneratedItemIDsAndValidationBounds(t *testing.T) {
 	// Non-USD and whitespace-only currency rejected with 422 on create, patch, and preview-edit.
 	for _, badCurr := range []string{"EUR", "   "} {
 		if r := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{
-			"description": "Curr", "expense_date": "2026-12-10", "amount_cents": 1000, "paid_by_user_id": h.alex.ID, "currency": badCurr,
+			"description": "Curr", "expense_date": "2026-12-10", "amount_minor": 1000, "paid_by_user_id": h.alex.ID, "currency": badCurr,
 		}, alexCookie); r.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("create currency %q = %d, want 422", badCurr, r.Code)
 		}
@@ -517,12 +517,12 @@ func TestServerGeneratedItemIDsAndValidationBounds(t *testing.T) {
 		tooManyTags[i] = fmt.Sprintf("t%d", i)
 	}
 	if r := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{
-		"description": "Many Tags", "expense_date": "2026-12-10", "amount_cents": 1000, "paid_by_user_id": h.alex.ID, "tags": tooManyTags,
+		"description": "Many Tags", "expense_date": "2026-12-10", "amount_minor": 1000, "paid_by_user_id": h.alex.ID, "tags": tooManyTags,
 	}, alexCookie); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("21 tags = %d, want 422", r.Code)
 	}
 	if r := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{
-		"description": "Long Tag", "expense_date": "2026-12-10", "amount_cents": 1000, "paid_by_user_id": h.alex.ID, "tags": []string{strings.Repeat("a", 65)},
+		"description": "Long Tag", "expense_date": "2026-12-10", "amount_minor": 1000, "paid_by_user_id": h.alex.ID, "tags": []string{strings.Repeat("a", 65)},
 	}, alexCookie); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("65-byte tag = %d, want 422", r.Code)
 	}
@@ -533,17 +533,17 @@ func TestServerGeneratedItemIDsAndValidationBounds(t *testing.T) {
 		tooManyMeta[fmt.Sprintf("k%d", i)] = "v"
 	}
 	if r := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{
-		"description": "Many Meta", "expense_date": "2026-12-10", "amount_cents": 1000, "paid_by_user_id": h.alex.ID, "metadata": tooManyMeta,
+		"description": "Many Meta", "expense_date": "2026-12-10", "amount_minor": 1000, "paid_by_user_id": h.alex.ID, "metadata": tooManyMeta,
 	}, alexCookie); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("31 metadata entries = %d, want 422", r.Code)
 	}
 	if r := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{
-		"description": "Blank Meta Key", "expense_date": "2026-12-10", "amount_cents": 1000, "paid_by_user_id": h.alex.ID, "metadata": map[string]string{"   ": "v"},
+		"description": "Blank Meta Key", "expense_date": "2026-12-10", "amount_minor": 1000, "paid_by_user_id": h.alex.ID, "metadata": map[string]string{"   ": "v"},
 	}, alexCookie); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("blank metadata key = %d, want 422", r.Code)
 	}
 	if r := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", g.ID), map[string]any{
-		"description": "Long Meta Val", "expense_date": "2026-12-10", "amount_cents": 1000, "paid_by_user_id": h.alex.ID, "metadata": map[string]string{"k": strings.Repeat("x", 501)},
+		"description": "Long Meta Val", "expense_date": "2026-12-10", "amount_minor": 1000, "paid_by_user_id": h.alex.ID, "metadata": map[string]string{"k": strings.Repeat("x", 501)},
 	}, alexCookie); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("501-byte metadata val = %d, want 422", r.Code)
 	}

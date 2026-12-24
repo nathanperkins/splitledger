@@ -119,7 +119,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:         "exp-exact",
 			Description:       "Costco Wholesale",
 			ExpenseDate:       "2026-12-20",
-			AmountCents:       14200,
+			AmountMinor:       14200,
 			PaidByUserID:      "u-alex",
 			PaidByName:        "Alex",
 			ImportFingerprint: costcoFP,
@@ -128,7 +128,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:    "exp-d1",
 			Description:  "Costco Wholesale Run",
 			ExpenseDate:  "2026-12-19",
-			AmountCents:  14200,
+			AmountMinor:  14200,
 			PaidByUserID: "u-sam",
 			PaidByName:   "Sam",
 		},
@@ -136,7 +136,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:    "exp-d3-plus",
 			Description:  "COSTCO WHSE #10",
 			ExpenseDate:  "2026-12-23",
-			AmountCents:  14200,
+			AmountMinor:  14200,
 			PaidByUserID: "u-alex",
 			PaidByName:   "Alex",
 		},
@@ -144,7 +144,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:    "exp-d3-minus",
 			Description:  "COSTCO WHSE #11",
 			ExpenseDate:  "2026-12-17",
-			AmountCents:  14200,
+			AmountMinor:  14200,
 			PaidByUserID: "u-alex",
 			PaidByName:   "Alex",
 		},
@@ -152,7 +152,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:    "exp-d4-out",
 			Description:  "COSTCO WHSE #12",
 			ExpenseDate:  "2026-12-24",
-			AmountCents:  14200,
+			AmountMinor:  14200,
 			PaidByUserID: "u-alex",
 			PaidByName:   "Alex",
 		},
@@ -160,7 +160,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:    "exp-d4-before",
 			Description:  "COSTCO WHSE #13",
 			ExpenseDate:  "2026-12-16",
-			AmountCents:  14200,
+			AmountMinor:  14200,
 			PaidByUserID: "u-alex",
 			PaidByName:   "Alex",
 		},
@@ -168,7 +168,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:    "exp-diff-amt",
 			Description:  "Costco Wholesale",
 			ExpenseDate:  "2026-12-20",
-			AmountCents:  14201,
+			AmountMinor:  14201,
 			PaidByUserID: "u-alex",
 			PaidByName:   "Alex",
 		},
@@ -176,7 +176,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:         "exp-deleted",
 			Description:       "Costco Wholesale",
 			ExpenseDate:       "2026-12-20",
-			AmountCents:       14200,
+			AmountMinor:       14200,
 			PaidByUserID:      "u-alex",
 			PaidByName:        "Alex",
 			ImportFingerprint: costcoFP,
@@ -186,7 +186,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:    "exp-low-overlap",
 			Description:  "Blue Mountain Hike Club",
 			ExpenseDate:  "2026-12-20",
-			AmountCents:  14200,
+			AmountMinor:  14200,
 			PaidByUserID: "u-alex",
 			PaidByName:   "Alex",
 		},
@@ -196,7 +196,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 		matches := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "POS COSTCO WHSE #0421",
 			ExpenseDate: "2026-12-20",
-			AmountCents: 14200,
+			AmountMinor: 14200,
 		}, existing)
 		wantIDs := []string{"exp-exact", "exp-d1", "exp-d3-plus", "exp-d3-minus", "exp-low-overlap"}
 		gotIDs := make([]string, len(matches))
@@ -223,18 +223,18 @@ func TestFindPossibleDuplicates(t *testing.T) {
 	t.Run("3-tier ranking prioritizes reason tier over closer date", func(t *testing.T) {
 		costcoExactFP := ExpenseFingerprint("2026-12-20", 5619, "Trader Joe's")
 		ranked := []DuplicateExisting{
-			{ExpenseID: "tier2-same-day", Description: "Groceries for dinner", ExpenseDate: "2026-12-20", AmountCents: 5619},
-			{ExpenseID: "tier1-3d-away", Description: "TJ's Market", ExpenseDate: "2026-12-17", AmountCents: 5619},
-			{ExpenseID: "tier1-1d-away", Description: "Trader Joe's Market", ExpenseDate: "2026-12-21", AmountCents: 5619},
-			{ExpenseID: "tier0-exact", Description: "Trader Joe's", ExpenseDate: "2026-12-20", AmountCents: 5619, ImportFingerprint: costcoExactFP},
-			{ExpenseID: "tier2-1d-away", Description: "Unrelated Hardware Store", ExpenseDate: "2026-12-21", AmountCents: 5619},
-			{ExpenseID: "out-4d", Description: "Unrelated Too Far", ExpenseDate: "2026-12-24", AmountCents: 5619},
-			{ExpenseID: "diff-amt", Description: "Trader Joe's", ExpenseDate: "2026-12-20", AmountCents: 5620},
+			{ExpenseID: "tier2-same-day", Description: "Groceries for dinner", ExpenseDate: "2026-12-20", AmountMinor: 5619},
+			{ExpenseID: "tier1-3d-away", Description: "TJ's Market", ExpenseDate: "2026-12-17", AmountMinor: 5619},
+			{ExpenseID: "tier1-1d-away", Description: "Trader Joe's Market", ExpenseDate: "2026-12-21", AmountMinor: 5619},
+			{ExpenseID: "tier0-exact", Description: "Trader Joe's", ExpenseDate: "2026-12-20", AmountMinor: 5619, ImportFingerprint: costcoExactFP},
+			{ExpenseID: "tier2-1d-away", Description: "Unrelated Hardware Store", ExpenseDate: "2026-12-21", AmountMinor: 5619},
+			{ExpenseID: "out-4d", Description: "Unrelated Too Far", ExpenseDate: "2026-12-24", AmountMinor: 5619},
+			{ExpenseID: "diff-amt", Description: "Trader Joe's", ExpenseDate: "2026-12-20", AmountMinor: 5620},
 		}
 		matches := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "Trader Joe's",
 			ExpenseDate: "2026-12-20",
-			AmountCents: 5619,
+			AmountMinor: 5619,
 		}, ranked)
 		wantIDs := []string{"tier0-exact", "tier1-1d-away", "tier1-3d-away", "tier2-same-day", "tier2-1d-away"}
 		gotIDs := make([]string, len(matches))
@@ -260,12 +260,12 @@ func TestFindPossibleDuplicates(t *testing.T) {
 
 	t.Run("exact 0.4 overlap boundary classifies as similar_expense while 2/6 falls back to same_amount_date", func(t *testing.T) {
 		boundary := []DuplicateExisting{
-			{ExpenseID: "eq-04", Description: "Alpha Beta Zeta Eta Theta Iota", ExpenseDate: "2026-12-20", AmountCents: 1000},
+			{ExpenseID: "eq-04", Description: "Alpha Beta Zeta Eta Theta Iota", ExpenseDate: "2026-12-20", AmountMinor: 1000},
 		}
 		matchesEq := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "Alpha Beta Gamma Delta Epsilon",
 			ExpenseDate: "2026-12-20",
-			AmountCents: 1000,
+			AmountMinor: 1000,
 		}, boundary)
 		if len(matchesEq) != 1 || matchesEq[0].ExpenseID != "eq-04" || matchesEq[0].Reason != DuplicateReasonSimilarExpense {
 			t.Fatalf("expected eq-04 as similar_expense at 2/5=0.4 overlap, got %+v", matchesEq)
@@ -274,7 +274,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 		matchesBelow := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "Alpha Beta Gamma Delta Epsilon Kappa",
 			ExpenseDate: "2026-12-20",
-			AmountCents: 1000,
+			AmountMinor: 1000,
 		}, boundary)
 		if len(matchesBelow) != 1 || matchesBelow[0].ExpenseID != "eq-04" || matchesBelow[0].Reason != DuplicateReasonSameAmountDate {
 			t.Fatalf("expected eq-04 as same_amount_date at 2/6=0.333 overlap, got %+v", matchesBelow)
@@ -283,12 +283,12 @@ func TestFindPossibleDuplicates(t *testing.T) {
 
 	t.Run("empty normalized merchant never collides on exact_fingerprint", func(t *testing.T) {
 		emptyExisting := []DuplicateExisting{
-			{ExpenseID: "empty-1", Description: "### 123", ExpenseDate: "2026-12-20", AmountCents: 500, ImportFingerprint: ""},
+			{ExpenseID: "empty-1", Description: "### 123", ExpenseDate: "2026-12-20", AmountMinor: 500, ImportFingerprint: ""},
 		}
 		matches := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "---",
 			ExpenseDate: "2026-12-20",
-			AmountCents: 500,
+			AmountMinor: 500,
 		}, emptyExisting)
 		if len(matches) != 1 || matches[0].Reason != DuplicateReasonSameAmountDate {
 			t.Fatalf("expected same_amount_date (not exact_fingerprint) for empty normalized merchant, got %+v", matches)
@@ -299,7 +299,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 		matches := FindPossibleDuplicates(DuplicateCandidate{
 			Description:      "POS COSTCO WHSE #0421",
 			ExpenseDate:      "2026-12-20",
-			AmountCents:      14200,
+			AmountMinor:      14200,
 			ExcludeExpenseID: "exp-exact",
 		}, existing)
 		for _, m := range matches {
@@ -313,7 +313,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 		matches := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "Costco",
 			ExpenseDate: "not-a-date",
-			AmountCents: 14200,
+			AmountMinor: 14200,
 		}, existing)
 		if len(matches) != 0 {
 			t.Fatalf("expected 0 matches for invalid candidate date, got %+v", matches)
@@ -323,7 +323,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 		matchesFP := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "Costco",
 			ExpenseDate: "",
-			AmountCents: 14200,
+			AmountMinor: 14200,
 			Fingerprint: costcoFP,
 		}, existing)
 		if len(matchesFP) != 1 || matchesFP[0].ExpenseID != "exp-exact" {
@@ -335,12 +335,12 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseID:   "bad-date",
 			Description: "Costco",
 			ExpenseDate: "2026-99-99",
-			AmountCents: 14200,
+			AmountMinor: 14200,
 		}}
 		if got := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "Costco",
 			ExpenseDate: "2026-12-20",
-			AmountCents: 14200,
+			AmountMinor: 14200,
 		}, badExisting); len(got) != 0 {
 			t.Fatalf("expected 0 matches against invalid existing date, got %+v", got)
 		}
@@ -348,14 +348,14 @@ func TestFindPossibleDuplicates(t *testing.T) {
 
 	t.Run("deterministic tie-breaking by overlap then newest date then ascending ID", func(t *testing.T) {
 		tied := []DuplicateExisting{
-			{ExpenseID: "b", Description: "Costco Wholesale", ExpenseDate: "2026-12-20", AmountCents: 5000},
-			{ExpenseID: "a", Description: "Costco Wholesale", ExpenseDate: "2026-12-20", AmountCents: 5000},
-			{ExpenseID: "c", Description: "Costco Other Stuff", ExpenseDate: "2026-12-20", AmountCents: 5000},
+			{ExpenseID: "b", Description: "Costco Wholesale", ExpenseDate: "2026-12-20", AmountMinor: 5000},
+			{ExpenseID: "a", Description: "Costco Wholesale", ExpenseDate: "2026-12-20", AmountMinor: 5000},
+			{ExpenseID: "c", Description: "Costco Other Stuff", ExpenseDate: "2026-12-20", AmountMinor: 5000},
 		}
 		matches := FindPossibleDuplicates(DuplicateCandidate{
 			Description: "Costco Wholesale",
 			ExpenseDate: "2026-12-20",
-			AmountCents: 5000,
+			AmountMinor: 5000,
 		}, tied)
 		want := []string{"a", "b", "c"}
 		got := []string{matches[0].ExpenseID, matches[1].ExpenseID, matches[2].ExpenseID}
@@ -367,21 +367,21 @@ func TestFindPossibleDuplicates(t *testing.T) {
 
 func TestSuggestRefundParent(t *testing.T) {
 	existing := []DuplicateExisting{
-		{ExpenseID: "too-old", Description: "Amazon Order", ExpenseDate: "2026-10-20", AmountCents: 10000},
-		{ExpenseID: "edge-60", Description: "Amazon Order", ExpenseDate: "2026-10-21", AmountCents: 10000},
-		{ExpenseID: "edge-minus-3", Description: "Amazon Order", ExpenseDate: "2026-12-23", AmountCents: 10000},
-		{ExpenseID: "too-future", Description: "Amazon Order", ExpenseDate: "2026-12-24", AmountCents: 10000},
-		{ExpenseID: "too-small", Description: "Amazon Order", ExpenseDate: "2026-12-19", AmountCents: 2499},
-		{ExpenseID: "deleted", Description: "Amazon Order", ExpenseDate: "2026-12-20", AmountCents: 2500, Deleted: true},
-		{ExpenseID: "wider-gap", Description: "Amazon Order", ExpenseDate: "2026-12-20", AmountCents: 8000},
-		{ExpenseID: "lower-overlap", Description: "AMZN Order Supplies", ExpenseDate: "2026-12-19", AmountCents: 2500},
-		{ExpenseID: "best-match", Description: "AMZN Order", ExpenseDate: "2026-12-18", AmountCents: 2500},
+		{ExpenseID: "too-old", Description: "Amazon Order", ExpenseDate: "2026-10-20", AmountMinor: 10000},
+		{ExpenseID: "edge-60", Description: "Amazon Order", ExpenseDate: "2026-10-21", AmountMinor: 10000},
+		{ExpenseID: "edge-minus-3", Description: "Amazon Order", ExpenseDate: "2026-12-23", AmountMinor: 10000},
+		{ExpenseID: "too-future", Description: "Amazon Order", ExpenseDate: "2026-12-24", AmountMinor: 10000},
+		{ExpenseID: "too-small", Description: "Amazon Order", ExpenseDate: "2026-12-19", AmountMinor: 2499},
+		{ExpenseID: "deleted", Description: "Amazon Order", ExpenseDate: "2026-12-20", AmountMinor: 2500, Deleted: true},
+		{ExpenseID: "wider-gap", Description: "Amazon Order", ExpenseDate: "2026-12-20", AmountMinor: 8000},
+		{ExpenseID: "lower-overlap", Description: "AMZN Order Supplies", ExpenseDate: "2026-12-19", AmountMinor: 2500},
+		{ExpenseID: "best-match", Description: "AMZN Order", ExpenseDate: "2026-12-18", AmountMinor: 2500},
 	}
 
 	got := SuggestRefundParent(RefundCandidate{
 		Description: "AMZN MKTP Order",
 		RefundDate:  "2026-12-20",
-		AmountCents: 2500,
+		AmountMinor: 2500,
 	}, existing)
 	if got == nil {
 		t.Fatalf("expected refund parent match, got nil")
@@ -395,13 +395,13 @@ func TestSuggestRefundParent(t *testing.T) {
 
 	// Tie-break prefers past purchase (+2) over future date (-2) at equal |dayDiff|.
 	pastVsFuture := []DuplicateExisting{
-		{ExpenseID: "future", Description: "Amazon Order", ExpenseDate: "2026-12-22", AmountCents: 5000},
-		{ExpenseID: "past", Description: "Amazon Order", ExpenseDate: "2026-12-18", AmountCents: 5000},
+		{ExpenseID: "future", Description: "Amazon Order", ExpenseDate: "2026-12-22", AmountMinor: 5000},
+		{ExpenseID: "past", Description: "Amazon Order", ExpenseDate: "2026-12-18", AmountMinor: 5000},
 	}
 	if gotPF := SuggestRefundParent(RefundCandidate{
 		Description: "Amazon Order",
 		RefundDate:  "2026-12-20",
-		AmountCents: 5000,
+		AmountMinor: 5000,
 	}, pastVsFuture); gotPF == nil || gotPF.ExpenseID != "past" {
 		t.Fatalf("expected past purchase to win equal |dayDiff| tie-break, got %+v", gotPF)
 	}
@@ -411,7 +411,7 @@ func TestSuggestRefundParent(t *testing.T) {
 	gotBoundary := SuggestRefundParent(RefundCandidate{
 		Description: "Amazon Order",
 		RefundDate:  "2026-12-20",
-		AmountCents: 5000,
+		AmountMinor: 5000,
 	}, boundaryOnly)
 	if gotBoundary == nil || gotBoundary.ExpenseID != "edge-minus-3" {
 		t.Fatalf("expected edge-minus-3 to win boundary tie-break, got %+v", gotBoundary)
@@ -421,7 +421,7 @@ func TestSuggestRefundParent(t *testing.T) {
 	if got := SuggestRefundParent(RefundCandidate{
 		Description: "Amazon Order",
 		RefundDate:  "2026-12-20",
-		AmountCents: 5000,
+		AmountMinor: 5000,
 	}, tooOldOnly); got != nil {
 		t.Fatalf("expected nil for +61 day old expense, got %+v", got)
 	}
@@ -430,7 +430,7 @@ func TestSuggestRefundParent(t *testing.T) {
 	if got := SuggestRefundParent(RefundCandidate{
 		Description: "Amazon Order",
 		RefundDate:  "2026-12-20",
-		AmountCents: 5000,
+		AmountMinor: 5000,
 	}, edge60Only); got == nil || got.ExpenseID != "edge-60" {
 		t.Fatalf("expected edge-60 to match at +60 days, got %+v", got)
 	}
@@ -439,16 +439,16 @@ func TestSuggestRefundParent(t *testing.T) {
 	if got := SuggestRefundParent(RefundCandidate{
 		Description: "Amazon Order",
 		RefundDate:  "2026-12-20",
-		AmountCents: 5000,
+		AmountMinor: 5000,
 	}, tooFutureOnly); got != nil {
 		t.Fatalf("expected nil for -4 day future expense, got %+v", got)
 	}
 
 	// Invalid inputs fail safely.
-	if got := SuggestRefundParent(RefundCandidate{Description: "Amazon", RefundDate: "bad", AmountCents: 100}, existing); got != nil {
+	if got := SuggestRefundParent(RefundCandidate{Description: "Amazon", RefundDate: "bad", AmountMinor: 100}, existing); got != nil {
 		t.Fatalf("expected nil for invalid date")
 	}
-	if got := SuggestRefundParent(RefundCandidate{Description: "Amazon", RefundDate: "2026-12-20", AmountCents: 0}, existing); got != nil {
+	if got := SuggestRefundParent(RefundCandidate{Description: "Amazon", RefundDate: "2026-12-20", AmountMinor: 0}, existing); got != nil {
 		t.Fatalf("expected nil for zero amount")
 	}
 }

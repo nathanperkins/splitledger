@@ -157,11 +157,11 @@
             },
             "type": "object"
           },
-          "baseline_total_cents": {
+          "baseline_total_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "baseline_user_net_cents": {
+          "baseline_user_net_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -171,7 +171,7 @@
           "created_by": {
             "type": "string"
           },
-          "delta_cents": {
+          "delta_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -229,11 +229,11 @@
             },
             "type": "object"
           },
-          "updated_total_cents": {
+          "updated_total_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "updated_user_net_cents": {
+          "updated_user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -253,13 +253,13 @@
           "baseline_checkpoint_seq",
           "baseline_checkpoint_label",
           "baseline_settled_date",
-          "baseline_total_cents",
-          "baseline_user_net_cents",
+          "baseline_total_minor",
+          "baseline_user_net_minor",
           "baseline_splits",
-          "updated_total_cents",
-          "updated_user_net_cents",
+          "updated_total_minor",
+          "updated_user_net_minor",
           "updated_splits",
-          "delta_cents",
+          "delta_minor",
           "summary",
           "created_by",
           "created_at",
@@ -309,29 +309,29 @@
           "category": {
             "type": "string"
           },
-          "confirmed_refunds_cents": {
+          "confirmed_refunds_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "gross_spend_cents": {
+          "gross_spend_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "net_spend_cents": {
+          "net_spend_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "pending_refunds_cents": {
+          "pending_refunds_minor": {
             "format": "int64",
             "type": "integer"
           }
         },
         "required": [
           "category",
-          "gross_spend_cents",
-          "confirmed_refunds_cents",
-          "net_spend_cents",
-          "pending_refunds_cents"
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor"
         ],
         "type": "object"
       },
@@ -347,7 +347,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "description": "Candidate amount in cents",
             "format": "int64",
             "minimum": 1,
@@ -376,7 +376,7 @@
         },
         "required": [
           "expense_date",
-          "amount_cents"
+          "amount_minor"
         ],
         "type": "object"
       },
@@ -483,7 +483,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "description": "Optional adjusted amount in cents for this occurrence",
             "format": "int64",
             "minimum": 1,
@@ -577,7 +577,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "description": "Total amount in cents (optional only for itemized mode)",
             "format": "int64",
             "minimum": 0,
@@ -603,7 +603,7 @@
             "maxLength": 200,
             "type": "string"
           },
-          "exact_cents": {
+          "exact_minor": {
             "additionalProperties": {
               "format": "int64",
               "type": "integer"
@@ -719,13 +719,13 @@
               "null"
             ]
           },
-          "tax_cents": {
+          "tax_minor": {
             "description": "Optional tax amount in cents",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
-          "tip_cents": {
+          "tip_minor": {
             "description": "Optional tip amount in cents",
             "format": "int64",
             "minimum": 0,
@@ -818,7 +818,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "description": "Expected bill amount in cents",
             "format": "int64",
             "minimum": 1,
@@ -846,7 +846,7 @@
             "maxLength": 200,
             "type": "string"
           },
-          "exact_cents": {
+          "exact_minor": {
             "additionalProperties": {
               "format": "int64",
               "type": "integer"
@@ -937,7 +937,7 @@
           }
         },
         "required": [
-          "amount_cents",
+          "amount_minor",
           "paid_by_user_id",
           "next_run_date"
         ],
@@ -955,7 +955,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "description": "Refund amount in cents (optional for full and items modes)",
             "format": "int64",
             "minimum": 0,
@@ -1042,7 +1042,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "description": "Settlement amount in cents",
             "format": "int64",
             "minimum": 1,
@@ -1084,7 +1084,7 @@
         "required": [
           "from_user_id",
           "to_user_id",
-          "amount_cents",
+          "amount_minor",
           "method",
           "settled_date"
         ],
@@ -1227,7 +1227,7 @@
       "DuplicateMatchDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -1274,7 +1274,7 @@
           "payee",
           "description",
           "expense_date",
-          "amount_cents",
+          "amount_minor",
           "paid_by_user_id",
           "paid_by_name",
           "reason",
@@ -1293,11 +1293,11 @@
           "affected_user_name": {
             "type": "string"
           },
-          "already_settled_total_cents": {
+          "already_settled_total_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "already_settled_user_net_cents": {
+          "already_settled_user_net_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -1316,15 +1316,15 @@
           "removes_existing_adjustment": {
             "type": "boolean"
           },
-          "updated_total_cents": {
+          "updated_total_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "updated_user_net_cents": {
+          "updated_user_net_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "will_settle_next_delta_cents": {
+          "will_settle_next_delta_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -1335,11 +1335,11 @@
           "baseline_checkpoint_id",
           "baseline_checkpoint_label",
           "baseline_settled_date",
-          "already_settled_total_cents",
-          "already_settled_user_net_cents",
-          "updated_total_cents",
-          "updated_user_net_cents",
-          "will_settle_next_delta_cents",
+          "already_settled_total_minor",
+          "already_settled_user_net_minor",
+          "updated_total_minor",
+          "updated_user_net_minor",
+          "will_settle_next_delta_minor",
           "creates_or_updates_adjustment",
           "removes_existing_adjustment"
         ],
@@ -1369,7 +1369,7 @@
               "null"
             ]
           },
-          "updated_amount_cents": {
+          "updated_amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -1384,7 +1384,7 @@
           }
         },
         "required": [
-          "updated_amount_cents",
+          "updated_amount_minor",
           "updated_splits",
           "previews"
         ],
@@ -1543,7 +1543,7 @@
               "null"
             ]
           },
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -1686,18 +1686,18 @@
               "null"
             ]
           },
-          "tax_cents": {
+          "tax_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "tip_cents": {
+          "tip_minor": {
             "format": "int64",
             "type": "integer"
           },
           "updated_at": {
             "type": "string"
           },
-          "user_net_cents": {
+          "user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -1712,17 +1712,17 @@
           "tags",
           "metadata",
           "expense_date",
-          "amount_cents",
+          "amount_minor",
           "currency",
           "paid_by_user_id",
           "paid_by_name",
           "split_mode",
-          "tax_cents",
-          "tip_cents",
+          "tax_minor",
+          "tip_minor",
           "created_by",
           "created_at",
           "updated_at",
-          "user_net_cents",
+          "user_net_minor",
           "splits",
           "items",
           "comments",
@@ -1746,7 +1746,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -1763,7 +1763,7 @@
             "maxLength": 200,
             "type": "string"
           },
-          "exact_cents": {
+          "exact_minor": {
             "additionalProperties": {
               "format": "int64",
               "type": "integer"
@@ -1850,12 +1850,12 @@
               "null"
             ]
           },
-          "tax_cents": {
+          "tax_minor": {
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
-          "tip_cents": {
+          "tip_minor": {
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -1866,7 +1866,7 @@
       "ExpenseItemDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -1898,7 +1898,7 @@
         },
         "required": [
           "name",
-          "amount_cents",
+          "amount_minor",
           "quantity"
         ],
         "type": "object"
@@ -1937,7 +1937,7 @@
           "id": {
             "type": "string"
           },
-          "owed_cents": {
+          "owed_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -1957,7 +1957,7 @@
             },
             "type": "object"
           },
-          "total_cents": {
+          "total_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -1967,7 +1967,7 @@
           "user_id": {
             "type": "string"
           },
-          "user_net_cents": {
+          "user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -1985,11 +1985,11 @@
           "icon",
           "category",
           "expense_date",
-          "total_cents",
+          "total_minor",
           "paid_by_user_id",
           "paid_by_name",
-          "owed_cents",
-          "user_net_cents",
+          "owed_minor",
+          "user_net_minor",
           "splits",
           "created_at"
         ],
@@ -1998,7 +1998,7 @@
       "ExpenseSplitDTO": {
         "additionalProperties": false,
         "properties": {
-          "owed_cents": {
+          "owed_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -2016,7 +2016,7 @@
         "required": [
           "user_id",
           "user_name",
-          "owed_cents",
+          "owed_minor",
           "share_value"
         ],
         "type": "object"
@@ -2479,7 +2479,7 @@
       "ImportDraftRowDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -2589,7 +2589,7 @@
           "row_date",
           "payee",
           "description",
-          "amount_cents",
+          "amount_minor",
           "is_refund",
           "category",
           "tags",
@@ -2696,7 +2696,7 @@
       "ImportSplitConfig": {
         "additionalProperties": false,
         "properties": {
-          "exact_cents": {
+          "exact_minor": {
             "additionalProperties": {
               "format": "int64",
               "type": "integer"
@@ -2830,7 +2830,7 @@
               "null"
             ]
           },
-          "open_cycle_net_cents": {
+          "open_cycle_net_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -2913,15 +2913,15 @@
           "simplify_debts": {
             "type": "boolean"
           },
-          "your_balance_cents": {
+          "your_balance_minor": {
             "format": "int64",
             "type": "integer"
           }
         },
         "required": [
           "group_id",
-          "your_balance_cents",
-          "open_cycle_net_cents",
+          "your_balance_minor",
+          "open_cycle_net_minor",
           "simplify_debts",
           "balances",
           "simplified_transfers",
@@ -3054,7 +3054,7 @@
       "MemberBalanceDTO": {
         "additionalProperties": false,
         "properties": {
-          "balance_cents": {
+          "balance_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -3076,7 +3076,7 @@
           "name",
           "email",
           "venmo_handle",
-          "balance_cents"
+          "balance_minor"
         ],
         "type": "object"
       },
@@ -3104,7 +3104,7 @@
       "OpenExpenseSummaryDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -3184,7 +3184,7 @@
           "updated_at": {
             "type": "string"
           },
-          "user_net_cents": {
+          "user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -3198,12 +3198,12 @@
           "tags",
           "metadata",
           "expense_date",
-          "amount_cents",
+          "amount_minor",
           "currency",
           "paid_by_user_id",
           "paid_by_name",
           "split_mode",
-          "user_net_cents",
+          "user_net_minor",
           "is_backdated",
           "comment_count",
           "reactions",
@@ -3225,7 +3225,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "description": "Positive amount in cents",
             "format": "int64",
             "minimum": 1,
@@ -3601,7 +3601,7 @@
           "active": {
             "type": "boolean"
           },
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -3692,7 +3692,7 @@
           "icon",
           "category",
           "tags",
-          "amount_cents",
+          "amount_minor",
           "currency",
           "paid_by_user_id",
           "paid_by_name",
@@ -3733,7 +3733,7 @@
       "RecurringSplitConfigDTO": {
         "additionalProperties": false,
         "properties": {
-          "exact_cents": {
+          "exact_minor": {
             "additionalProperties": {
               "format": "int64",
               "type": "integer"
@@ -3782,7 +3782,7 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -3866,7 +3866,7 @@
           "updated_at": {
             "type": "string"
           },
-          "user_net_cents": {
+          "user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -3878,7 +3878,7 @@
           "expense_description",
           "description",
           "refund_date",
-          "amount_cents",
+          "amount_minor",
           "currency",
           "received_by_user_id",
           "received_by_name",
@@ -3887,7 +3887,7 @@
           "credited_by_user",
           "status",
           "note",
-          "user_net_cents",
+          "user_net_minor",
           "is_backdated",
           "is_settled",
           "created_by",
@@ -3899,7 +3899,7 @@
       "RefundItemDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -3917,7 +3917,7 @@
         "required": [
           "expense_item_id",
           "quantity",
-          "amount_cents"
+          "amount_minor"
         ],
         "type": "object"
       },
@@ -3944,7 +3944,7 @@
       "RefundableItemDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -3979,7 +3979,7 @@
         "required": [
           "expense_item_id",
           "name",
-          "amount_cents",
+          "amount_minor",
           "quantity",
           "refunded_quantity",
           "remaining_quantity",
@@ -3990,11 +3990,11 @@
       "SettledItemDTO": {
         "additionalProperties": false,
         "properties": {
-          "adjusted_delta_cents": {
+          "adjusted_delta_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "adjusted_total_cents": {
+          "adjusted_total_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4030,7 +4030,7 @@
           "open_adjustment_id": {
             "type": "string"
           },
-          "owed_cents": {
+          "owed_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4077,11 +4077,11 @@
               "null"
             ]
           },
-          "total_cents": {
+          "total_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "user_net_cents": {
+          "user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -4099,13 +4099,13 @@
           "category",
           "tags",
           "expense_date",
-          "total_cents",
+          "total_minor",
           "paid_by_user_id",
           "paid_by_name",
-          "owed_cents",
-          "user_net_cents",
-          "adjusted_delta_cents",
-          "adjusted_total_cents",
+          "owed_minor",
+          "user_net_minor",
+          "adjusted_delta_minor",
+          "adjusted_total_minor",
           "removed_above_line",
           "comment_count",
           "reactions",
@@ -4116,7 +4116,7 @@
       "SettledRefundDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4137,7 +4137,7 @@
             },
             "type": "object"
           },
-          "credited_cents": {
+          "credited_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4165,7 +4165,7 @@
           "snapshot_id": {
             "type": "string"
           },
-          "user_net_cents": {
+          "user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -4180,11 +4180,11 @@
           "settled_date",
           "description",
           "refund_date",
-          "amount_cents",
+          "amount_minor",
           "received_by_user_id",
           "received_by_name",
-          "credited_cents",
-          "user_net_cents",
+          "credited_minor",
+          "user_net_minor",
           "credited_by_user"
         ],
         "type": "object"
@@ -4192,7 +4192,7 @@
       "SettledSettlementDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4256,7 +4256,7 @@
           "from_name",
           "to_user_id",
           "to_name",
-          "amount_cents",
+          "amount_minor",
           "method",
           "note",
           "settled_date",
@@ -4311,7 +4311,7 @@
           "label": {
             "type": "string"
           },
-          "net_settled_cents": {
+          "net_settled_minor": {
             "description": "Signed net balance settled for the caller across expenses, refunds, and adjustments in this cycle",
             "format": "int64",
             "type": "integer"
@@ -4356,8 +4356,8 @@
           "spending": {
             "$ref": "#/components/schemas/SettlementCycleSpendingDTO"
           },
-          "total_payment_cents": {
-            "description": "Unsigned gross transfer volume (sum of payment amount_cents) linked to this checkpoint",
+          "total_payment_minor": {
+            "description": "Unsigned gross transfer volume (sum of payment amount_minor) linked to this checkpoint",
             "format": "int64",
             "type": "integer"
           },
@@ -4375,8 +4375,8 @@
           "created_at",
           "period_start_date",
           "period_end_date",
-          "net_settled_cents",
-          "total_payment_cents",
+          "net_settled_minor",
+          "total_payment_minor",
           "payments",
           "expenses",
           "refunds",
@@ -4430,19 +4430,19 @@
               "null"
             ]
           },
-          "confirmed_refunds_cents": {
+          "confirmed_refunds_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "gross_spend_cents": {
+          "gross_spend_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "net_spend_cents": {
+          "net_spend_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "pending_refunds_cents": {
+          "pending_refunds_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -4450,10 +4450,10 @@
         "required": [
           "available_categories",
           "available_tags",
-          "gross_spend_cents",
-          "confirmed_refunds_cents",
-          "net_spend_cents",
-          "pending_refunds_cents",
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor",
           "by_category",
           "by_tag"
         ],
@@ -4462,7 +4462,7 @@
       "SettlementDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4513,7 +4513,7 @@
           "from_name",
           "to_user_id",
           "to_name",
-          "amount_cents",
+          "amount_minor",
           "method",
           "note",
           "settled_date",
@@ -4531,18 +4531,18 @@
           "baseline_settled_date": {
             "type": "string"
           },
-          "baseline_total_cents": {
+          "baseline_total_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "baseline_user_net_cents": {
+          "baseline_user_net_minor": {
             "format": "int64",
             "type": "integer"
           },
           "category": {
             "type": "string"
           },
-          "delta_cents": {
+          "delta_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4577,11 +4577,11 @@
               "null"
             ]
           },
-          "updated_total_cents": {
+          "updated_total_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "updated_user_net_cents": {
+          "updated_user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -4596,11 +4596,11 @@
           "kind",
           "baseline_checkpoint_label",
           "baseline_settled_date",
-          "baseline_total_cents",
-          "baseline_user_net_cents",
-          "updated_total_cents",
-          "updated_user_net_cents",
-          "delta_cents",
+          "baseline_total_minor",
+          "baseline_user_net_minor",
+          "updated_total_minor",
+          "updated_user_net_minor",
+          "delta_minor",
           "summary"
         ],
         "type": "object"
@@ -4626,7 +4626,7 @@
           "icon": {
             "type": "string"
           },
-          "owed_cents": {
+          "owed_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4651,11 +4651,11 @@
               "null"
             ]
           },
-          "total_cents": {
+          "total_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "user_net_cents": {
+          "user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -4669,11 +4669,11 @@
           "category",
           "tags",
           "expense_date",
-          "total_cents",
+          "total_minor",
           "paid_by_user_id",
           "paid_by_name",
-          "owed_cents",
-          "user_net_cents",
+          "owed_minor",
+          "user_net_minor",
           "has_been_edited"
         ],
         "type": "object"
@@ -4681,14 +4681,14 @@
       "SettlementDetailRefundDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
           "category": {
             "type": "string"
           },
-          "credited_cents": {
+          "credited_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4728,7 +4728,7 @@
               "null"
             ]
           },
-          "user_net_cents": {
+          "user_net_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -4742,11 +4742,11 @@
           "category",
           "tags",
           "refund_date",
-          "amount_cents",
+          "amount_minor",
           "received_by_user_id",
           "received_by_name",
-          "credited_cents",
-          "user_net_cents",
+          "credited_minor",
+          "user_net_minor",
           "status"
         ],
         "type": "object"
@@ -4829,11 +4829,11 @@
               "null"
             ]
           },
-          "confirmed_refunds_cents": {
+          "confirmed_refunds_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "gross_spend_cents": {
+          "gross_spend_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4843,11 +4843,11 @@
           "month": {
             "type": "string"
           },
-          "net_spend_cents": {
+          "net_spend_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "pending_refunds_cents": {
+          "pending_refunds_minor": {
             "format": "int64",
             "type": "integer"
           }
@@ -4857,10 +4857,10 @@
           "month",
           "available_categories",
           "available_tags",
-          "gross_spend_cents",
-          "confirmed_refunds_cents",
-          "net_spend_cents",
-          "pending_refunds_cents",
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor",
           "by_category",
           "by_tag"
         ],
@@ -4898,19 +4898,19 @@
       "TagSpendingDTO": {
         "additionalProperties": false,
         "properties": {
-          "confirmed_refunds_cents": {
+          "confirmed_refunds_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "gross_spend_cents": {
+          "gross_spend_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "net_spend_cents": {
+          "net_spend_minor": {
             "format": "int64",
             "type": "integer"
           },
-          "pending_refunds_cents": {
+          "pending_refunds_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4920,10 +4920,10 @@
         },
         "required": [
           "tag",
-          "gross_spend_cents",
-          "confirmed_refunds_cents",
-          "net_spend_cents",
-          "pending_refunds_cents"
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor"
         ],
         "type": "object"
       },
@@ -4965,7 +4965,7 @@
       "TransferSuggestionDTO": {
         "additionalProperties": false,
         "properties": {
-          "amount_cents": {
+          "amount_minor": {
             "format": "int64",
             "type": "integer"
           },
@@ -4991,7 +4991,7 @@
           "to_user_id",
           "to_name",
           "to_venmo_handle",
-          "amount_cents"
+          "amount_minor"
         ],
         "type": "object"
       },
@@ -5241,12 +5241,12 @@
             "readOnly": true,
             "type": "string"
           },
-          "amount_cents": {
-            "format": "int64",
-            "type": "integer"
-          },
           "amount_formatted": {
             "type": "string"
+          },
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
           },
           "desktop_url": {
             "type": "string"
@@ -5267,7 +5267,7 @@
         "required": [
           "handle",
           "recipient_name",
-          "amount_cents",
+          "amount_minor",
           "amount_formatted",
           "note",
           "mobile_deep_link",
@@ -7006,7 +7006,7 @@
     },
     "/api/groups/{groupId}/refunds/{refundId}/restore": {
       "post": {
-        "description": "Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities allow it.",
+        "description": "Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities and cumulative refundable dollar balance allow it.",
         "operationId": "restore-refund",
         "parameters": [
           {
@@ -7114,7 +7114,7 @@
     },
     "/api/groups/{groupId}/settlements/checkpoints/{checkpointId}": {
       "get": {
-        "description": "Returns cycle metadata, previous/next links, linked payments (with total_payment_cents as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.",
+        "description": "Returns cycle metadata, previous/next links, linked payments (with total_payment_minor as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.",
         "operationId": "get-settlement-checkpoint-detail",
         "parameters": [
           {
@@ -7405,7 +7405,7 @@
             "description": "Optional explicit payment amount in cents",
             "explode": false,
             "in": "query",
-            "name": "amount_cents",
+            "name": "amount_minor",
             "schema": {
               "description": "Optional explicit payment amount in cents",
               "format": "int64",

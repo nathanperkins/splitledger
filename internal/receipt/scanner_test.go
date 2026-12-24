@@ -55,7 +55,7 @@ func TestScannerMockExtractionDinnerRamenAndMismatchHint(t *testing.T) {
 	if res.Merchant != "Target" || res.Date != "2026-12-24" {
 		t.Fatalf("unexpected merchant/date: %q %q", res.Merchant, res.Date)
 	}
-	if len(res.Items) != 2 || res.TaxCents != 400 || res.TipCents != 0 || res.TotalCents != 4400 {
+	if len(res.Items) != 2 || res.TaxMinor != 400 || res.TipMinor != 0 || res.TotalMinor != 4400 {
 		t.Fatalf("unexpected mock items/totals: %+v", res)
 	}
 	if !slices.Contains(res.SuggestedTags, "essentials") || !slices.Contains(res.SuggestedTags, "groceries") {
@@ -88,7 +88,7 @@ func TestScannerMockExtractionDinnerRamenAndMismatchHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mock dinner Extract failed: %v", err)
 	}
-	if dinner.Merchant != "Ramen House" || dinner.TotalCents != 7500 || dinner.TaxCents != 500 || dinner.TipCents != 1000 {
+	if dinner.Merchant != "Ramen House" || dinner.TotalMinor != 7500 || dinner.TaxMinor != 500 || dinner.TipMinor != 1000 {
 		t.Fatalf("unexpected dinner mock result: %+v", dinner)
 	}
 
@@ -100,7 +100,7 @@ func TestScannerMockExtractionDinnerRamenAndMismatchHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mock ramen mismatch Extract failed: %v", err)
 	}
-	if dinnerMismatch.TotalCents != 7700 || !hasWarningSubstring(dinnerMismatch.Warnings, "$2.00") {
+	if dinnerMismatch.TotalMinor != 7700 || !hasWarningSubstring(dinnerMismatch.Warnings, "$2.00") {
 		t.Fatalf("expected ramen mismatch $77.00 / $2.00 warning, got %+v", dinnerMismatch)
 	}
 }
@@ -116,14 +116,14 @@ func TestScannerLiveGeminiSanitizationTagMergeAndMismatch(t *testing.T) {
 			"icon": "",
 			"suggested_tags": ["#Dining", "Ramen"],
 			"items": [
-				{"name": "Tori Paitan", "amount_cents": 4000, "quantity": 0},
-				{"name": "Coupon", "amount_cents": -500, "quantity": 1},
-				{"name": "", "amount_cents": 2000, "quantity": 2},
-				{"name": "", "amount_cents": 0, "quantity": 1}
+				{"name": "Tori Paitan", "amount_minor": 4000, "quantity": 0},
+				{"name": "Coupon", "amount_minor": -500, "quantity": 1},
+				{"name": "", "amount_minor": 2000, "quantity": 2},
+				{"name": "", "amount_minor": 0, "quantity": 1}
 			],
-			"tax_cents": 500,
-			"tip_cents": 1000,
-			"total_cents": 7700
+			"tax_minor": 500,
+			"tip_minor": 1000,
+			"total_minor": 7700
 		}`), nil
 	}
 
@@ -187,12 +187,12 @@ func TestScannerOverflowBoundsStringCapsAndHistoryTagPriority(t *testing.T) {
 		Icon:          longIcon,
 		SuggestedTags: []string{"llm1", "llm2", "llm3", longTag},
 		Items: []LineItem{
-			{Name: longItem, AmountCents: math.MaxInt64, Quantity: 50000},
-			{Name: "Second", AmountCents: ledger.MaxLedgerAmountCents, Quantity: 2},
+			{Name: longItem, AmountMinor: math.MaxInt64, Quantity: 50000},
+			{Name: "Second", AmountMinor: ledger.MaxLedgerAmountMinor, Quantity: 2},
 		},
-		TaxCents:   ledger.MaxLedgerAmountCents + 10,
-		TipCents:   ledger.MaxLedgerAmountCents + 20,
-		TotalCents: 0,
+		TaxMinor:   ledger.MaxLedgerAmountMinor + 10,
+		TipMinor:   ledger.MaxLedgerAmountMinor + 20,
+		TotalMinor: 0,
 		ParserMode: ModeGemini,
 	}, map[string][]string{
 		strings.ToLower(truncateUTF8Bytes(longMerchant, maxMerchantLen)): {"hist1", "hist2", "hist3"},
@@ -207,11 +207,11 @@ func TestScannerOverflowBoundsStringCapsAndHistoryTagPriority(t *testing.T) {
 	if len(res.Icon) > maxIconBytes || !utf8.ValidString(res.Icon) {
 		t.Fatalf("icon not safely truncated: len=%d valid=%t", len(res.Icon), utf8.ValidString(res.Icon))
 	}
-	if res.Items[0].AmountCents != ledger.MaxLedgerAmountCents || res.Items[0].Quantity != maxItemQuantity {
+	if res.Items[0].AmountMinor != ledger.MaxLedgerAmountMinor || res.Items[0].Quantity != maxItemQuantity {
 		t.Fatalf("item 0 not capped: %+v", res.Items[0])
 	}
-	if res.TaxCents != ledger.MaxLedgerAmountCents || res.TipCents != ledger.MaxLedgerAmountCents || res.TotalCents != ledger.MaxLedgerAmountCents {
-		t.Fatalf("totals not capped safely: tax=%d tip=%d total=%d", res.TaxCents, res.TipCents, res.TotalCents)
+	if res.TaxMinor != ledger.MaxLedgerAmountMinor || res.TipMinor != ledger.MaxLedgerAmountMinor || res.TotalMinor != ledger.MaxLedgerAmountMinor {
+		t.Fatalf("totals not capped safely: tax=%d tip=%d total=%d", res.TaxMinor, res.TipMinor, res.TotalMinor)
 	}
 	if !hasWarningSubstring(res.Warnings, "exceeds maximum ledger limit") {
 		t.Fatalf("expected overflow warning, got %v", res.Warnings)
@@ -244,13 +244,13 @@ func TestScannerBadJSONAndNegativeTotals(t *testing.T) {
 	clamped := NormalizeAndCheck(ExtractionResult{
 		Merchant:   "Corner Store",
 		Date:       "2026-12-20",
-		Items:      []LineItem{{Name: "Milk", AmountCents: 500, Quantity: 1}},
-		TaxCents:   -10,
-		TipCents:   -20,
-		TotalCents: -100,
+		Items:      []LineItem{{Name: "Milk", AmountMinor: 500, Quantity: 1}},
+		TaxMinor:   -10,
+		TipMinor:   -20,
+		TotalMinor: -100,
 		ParserMode: ModeGemini,
 	}, nil)
-	if clamped.TaxCents != 0 || clamped.TipCents != 0 || clamped.TotalCents != 500 {
+	if clamped.TaxMinor != 0 || clamped.TipMinor != 0 || clamped.TotalMinor != 500 {
 		t.Fatalf("expected clamped totals (0,0,500), got %+v", clamped)
 	}
 	if len(clamped.Warnings) < 3 {

@@ -120,9 +120,9 @@ type ScanReceiptResponse struct {
 	SuggestedCategory    string             `json:"suggested_category"`
 	SuggestedTags        []string           `json:"suggested_tags"`
 	Items                []receipt.LineItem `json:"items"`
-	TaxCents             int64              `json:"tax_cents"`
-	TipCents             int64              `json:"tip_cents"`
-	TotalCents           int64              `json:"total_cents"`
+	TaxMinor             int64              `json:"tax_minor"`
+	TipMinor             int64              `json:"tip_minor"`
+	TotalMinor           int64              `json:"total_minor"`
 	ParserMode           string             `json:"parser_mode"`
 	Warnings             []string           `json:"warnings"`
 }
@@ -428,9 +428,9 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		SuggestedCategory:    suggestedCategory,
 		SuggestedTags:        extracted.SuggestedTags,
 		Items:                extracted.Items,
-		TaxCents:             extracted.TaxCents,
-		TipCents:             extracted.TipCents,
-		TotalCents:           extracted.TotalCents,
+		TaxMinor:             extracted.TaxMinor,
+		TipMinor:             extracted.TipMinor,
+		TotalMinor:           extracted.TotalMinor,
 		ParserMode:           extracted.ParserMode,
 		Warnings:             extracted.Warnings,
 	}

@@ -7,14 +7,14 @@ import {
 } from '../api/client';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { formatExpenseTitle } from '../lib/expenseLabel';
-import { formatCents, formatSignedCents } from '../lib/money';
+import { formatMinor, formatSignedMinor } from '../lib/money';
 
 interface UseDuplicateCheckOptions {
   groupId: string;
   payee?: string;
   description: string;
   expenseDate: string;
-  amountCents: number | null;
+  amountMinor: number | null;
   excludeExpenseId?: string;
   enabled?: boolean;
 }
@@ -36,7 +36,7 @@ export function useDuplicateCheck({
   payee = '',
   description,
   expenseDate,
-  amountCents,
+  amountMinor,
   excludeExpenseId,
   enabled = true,
 }: UseDuplicateCheckOptions) {
@@ -44,7 +44,7 @@ export function useDuplicateCheck({
   const normDesc = description.trim();
   const normDate = expenseDate.trim();
   const validAmount =
-    amountCents !== null && Number.isFinite(amountCents) && amountCents > 0;
+    amountMinor !== null && Number.isFinite(amountMinor) && amountMinor > 0;
   const canCheck =
     enabled &&
     (normPayee.length >= 1 || normDesc.length >= 1) &&
@@ -52,7 +52,7 @@ export function useDuplicateCheck({
     validAmount;
 
   const tupleKey = canCheck
-    ? `${groupId}\0${normPayee}\0${normDesc}\0${normDate}\0${amountCents}\0${excludeExpenseId ?? ''}`
+    ? `${groupId}\0${normPayee}\0${normDesc}\0${normDate}\0${amountMinor}\0${excludeExpenseId ?? ''}`
     : '';
 
   const [matches, setMatches] = useState<DuplicateMatchDTO[]>([]);
@@ -101,7 +101,7 @@ export function useDuplicateCheck({
             payee: normPayee || undefined,
             description: normDesc || undefined,
             expense_date: normDate,
-            amount_cents: amountCents!,
+            amount_minor: amountMinor!,
             exclude_expense_id: excludeExpenseId,
           },
           controller.signal,
@@ -140,7 +140,7 @@ export function useDuplicateCheck({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [canCheck, tupleKey, groupId, normPayee, normDesc, normDate, amountCents, excludeExpenseId]);
+  }, [canCheck, tupleKey, groupId, normPayee, normDesc, normDate, amountMinor, excludeExpenseId]);
 
   const activeMatches = canCheck && checkedKey === tupleKey ? matches : [];
   const blockedOnSubmit = canCheck && blockedKey === tupleKey && activeMatches.length > 0;
@@ -174,7 +174,7 @@ export function useDuplicateCheck({
           payee: normPayee || undefined,
           description: normDesc || undefined,
           expense_date: normDate,
-          amount_cents: amountCents!,
+          amount_minor: amountMinor!,
           exclude_expense_id: excludeExpenseId,
         },
         controller.signal,
@@ -212,7 +212,7 @@ export function useDuplicateCheck({
     normPayee,
     normDesc,
     normDate,
-    amountCents,
+    amountMinor,
     excludeExpenseId,
   ]);
 
@@ -272,7 +272,7 @@ export function DuplicateWarningBanner({
               </div>
               <div className="dup-warning-side">
                 <div className="dup-warning-main">
-                  <strong className="mono tabular">{formatCents(m.amount_cents)}</strong>
+                  <strong className="mono tabular">{formatMinor(m.amount_minor)}</strong>
                   <span className="dup-warning-meta">{m.reason_label}</span>
                 </div>
                 {onReplace && (
@@ -308,7 +308,7 @@ export interface ReplacePreviewValues {
   payee: string;
   description: string;
   expenseDate: string;
-  amountCents: number;
+  amountMinor: number;
   paidByName: string;
   categoryLabel: string;
   splitLabel: string;
@@ -427,9 +427,9 @@ export function ReplaceExpenseConfirmPanel({
         <div className="replace-diff-row">
           <span className="replace-diff-label">Amount</span>
           <span className="replace-diff-values tabular mono">
-            <span className="muted">{formatCents(existing.amount_cents)}</span>
+            <span className="muted">{formatMinor(existing.amount_minor)}</span>
             <span aria-hidden="true"> → </span>
-            <strong>{formatCents(incoming.amountCents)}</strong>
+            <strong>{formatMinor(incoming.amountMinor)}</strong>
           </span>
         </div>
         <div className="replace-diff-row">
@@ -476,14 +476,14 @@ export function ReplaceExpenseConfirmPanel({
               </strong>
               <span className="tabular">
                 Already settled{' '}
-                <strong>{formatCents(activeAdj.already_settled_total_cents)}</strong> → Updated to{' '}
-                <strong>{formatCents(activeAdj.updated_total_cents)}</strong> → Will settle next{' '}
+                <strong>{formatMinor(activeAdj.already_settled_total_minor)}</strong> → Updated to{' '}
+                <strong>{formatMinor(activeAdj.updated_total_minor)}</strong> → Will settle next{' '}
                 <strong
                   className={
-                    activeAdj.will_settle_next_delta_cents >= 0 ? 'tone-pos' : 'tone-neg'
+                    activeAdj.will_settle_next_delta_minor >= 0 ? 'tone-pos' : 'tone-neg'
                   }
                 >
-                  {formatSignedCents(activeAdj.will_settle_next_delta_cents)}
+                  {formatSignedMinor(activeAdj.will_settle_next_delta_minor)}
                 </strong>
               </span>
             </>
@@ -499,7 +499,7 @@ export function ReplaceExpenseConfirmPanel({
           <span className="muted tabular">
             New shares:{' '}
             {preview.updated_splits
-              .map((s) => `${s.user_name} ${formatCents(s.owed_cents)}`)
+              .map((s) => `${s.user_name} ${formatMinor(s.owed_minor)}`)
               .join(' · ')}
           </span>
         </div>

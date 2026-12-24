@@ -59,7 +59,7 @@ func TestRecurringAuthCrossGroupIDORAndValidation(t *testing.T) {
 	// Create recurring rule in Group B (owned by Eve).
 	resp, body := doRefundReq(t, ts, sessions, eve.ID, http.MethodPost, "/api/groups/"+gB+"/recurring", map[string]any{
 		"description":     "Group B Rent",
-		"amount_cents":    200000,
+		"amount_minor":    200000,
 		"paid_by_user_id": eve.ID,
 		"day_of_month":    1,
 		"next_run_date":   "2026-12-01",
@@ -79,7 +79,7 @@ func TestRecurringAuthCrossGroupIDORAndValidation(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/groups/" + gA + "/recurring", nil},
 		{http.MethodPost, "/api/groups/" + gA + "/recurring", map[string]any{
-			"description": "Unauth", "amount_cents": 1000, "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
+			"description": "Unauth", "amount_minor": 1000, "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
 		}},
 		{http.MethodPost, "/api/groups/" + gA + "/recurring/" + ruleB.ID + "/confirm", map[string]any{
 			"expected_run_date": "2026-12-01",
@@ -104,7 +104,7 @@ func TestRecurringAuthCrossGroupIDORAndValidation(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/groups/" + gA + "/recurring", nil},
 		{http.MethodPost, "/api/groups/" + gA + "/recurring", map[string]any{
-			"description": "Sneak", "amount_cents": 1000, "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
+			"description": "Sneak", "amount_minor": 1000, "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
 		}},
 		{http.MethodPost, "/api/groups/" + gA + "/recurring/" + ruleB.ID + "/confirm", map[string]any{
 			"expected_run_date": "2026-12-01",
@@ -149,7 +149,7 @@ func TestRecurringAuthCrossGroupIDORAndValidation(t *testing.T) {
 		"split_mode":      "itemized",
 		"repeat_monthly":  true,
 		"items": []map[string]any{
-			{"name": "Item 1", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"name": "Item 1", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{alex.ID, sam.ID}},
 		},
 	})
 	if r.StatusCode != http.StatusUnprocessableEntity {
@@ -160,7 +160,7 @@ func TestRecurringAuthCrossGroupIDORAndValidation(t *testing.T) {
 	r, b = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "End of Time Bill",
 		"expense_date":    "9999-12-31",
-		"amount_cents":    1000,
+		"amount_minor":    1000,
 		"paid_by_user_id": alex.ID,
 		"repeat_monthly":  true,
 	})
@@ -178,26 +178,26 @@ func TestRecurringAuthCrossGroupIDORAndValidation(t *testing.T) {
 		body map[string]any
 	}{
 		{"empty description", map[string]any{
-			"description": "   ", "amount_cents": 1000, "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
+			"description": "   ", "amount_minor": 1000, "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
 		}},
 		{"non-member payer", map[string]any{
-			"description": "Bill", "amount_cents": 1000, "paid_by_user_id": eve.ID, "next_run_date": "2026-12-01",
+			"description": "Bill", "amount_minor": 1000, "paid_by_user_id": eve.ID, "next_run_date": "2026-12-01",
 		}},
 		{"non-USD currency", map[string]any{
-			"description": "Bill", "amount_cents": 1000, "currency": "EUR", "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
+			"description": "Bill", "amount_minor": 1000, "currency": "EUR", "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
 		}},
-		{"exact_cents mismatch", map[string]any{
-			"description": "Bill", "amount_cents": 1000, "paid_by_user_id": alex.ID, "split_mode": "exact",
-			"exact_cents": map[string]int64{alex.ID: 600, sam.ID: 300}, "next_run_date": "2026-12-01",
+		{"exact_minor mismatch", map[string]any{
+			"description": "Bill", "amount_minor": 1000, "paid_by_user_id": alex.ID, "split_mode": "exact",
+			"exact_minor": map[string]int64{alex.ID: 600, sam.ID: 300}, "next_run_date": "2026-12-01",
 		}},
 		{"invalid calendar date 2026-02-29", map[string]any{
-			"description": "Bill", "amount_cents": 1000, "paid_by_user_id": alex.ID, "next_run_date": "2026-02-29",
+			"description": "Bill", "amount_minor": 1000, "paid_by_user_id": alex.ID, "next_run_date": "2026-02-29",
 		}},
-		{"amount exceeds MaxLedgerAmountCents", map[string]any{
-			"description": "Bill", "amount_cents": ledger.MaxLedgerAmountCents + 1, "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
+		{"amount exceeds MaxLedgerAmountMinor", map[string]any{
+			"description": "Bill", "amount_minor": ledger.MaxLedgerAmountMinor + 1, "paid_by_user_id": alex.ID, "next_run_date": "2026-12-01",
 		}},
 		{"more than 20 tags", map[string]any{
-			"description": "Bill", "amount_cents": 1000, "paid_by_user_id": alex.ID, "tags": tooManyTags, "next_run_date": "2026-12-01",
+			"description": "Bill", "amount_minor": 1000, "paid_by_user_id": alex.ID, "tags": tooManyTags, "next_run_date": "2026-12-01",
 		}},
 	}
 	for _, tc := range badCreateCases {
@@ -237,10 +237,10 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
 		"description":     "Gym Pass",
 		"tags":            []string{"fitness", "monthly"},
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "exact",
-		"exact_cents":     map[string]int64{alex.ID: 5000, sam.ID: 0},
+		"exact_minor":     map[string]int64{alex.ID: 5000, sam.ID: 0},
 		"day_of_month":    15,
 		"next_run_date":   "2026-12-15",
 	})
@@ -309,7 +309,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	// Confirm exact rule with adjusted amount ($55.00), paid_by_user_id override (Sam), expense_date override, and note -> preserves 0-cent entry for Sam!
 	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/"+gymRule.ID+"/confirm", map[string]any{
 		"expected_run_date": "2026-12-15",
-		"amount_cents":      5500,
+		"amount_minor":      5500,
 		"expense_date":      "2026-12-16",
 		"paid_by_user_id":   sam.ID,
 		"note":              "Annual rate bump",
@@ -332,7 +332,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	}
 	gymOwed := map[string]int64{}
 	for _, sp := range gymConf.Expense.Splits {
-		gymOwed[sp.UserID] = sp.OwedCents
+		gymOwed[sp.UserID] = sp.OwedMinor
 	}
 	if gymOwed[alex.ID] != 5500 || gymOwed[sam.ID] != 0 {
 		t.Fatalf("exact 0-cent preservation failed: %v", gymOwed)
@@ -359,10 +359,10 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	// 2. Adjusted exact split with uneven BigInt rounding (3000/2000 -> 5501: 3301 + 2200 = 5501).
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
 		"description":     "Uneven Exact Bill",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "exact",
-		"exact_cents":     map[string]int64{alex.ID: 3000, sam.ID: 2000},
+		"exact_minor":     map[string]int64{alex.ID: 3000, sam.ID: 2000},
 		"next_run_date":   "2026-12-10",
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -372,7 +372,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	_ = json.Unmarshal(body, &unevenRule)
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/"+unevenRule.ID+"/confirm", map[string]any{
 		"expected_run_date": "2026-12-10",
-		"amount_cents":      5501,
+		"amount_minor":      5501,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("confirm uneven exact status=%d body=%s", resp.StatusCode, string(body))
@@ -383,7 +383,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	_ = json.Unmarshal(body, &unevenConf)
 	var sum int64
 	for _, sp := range unevenConf.Expense.Splits {
-		sum += sp.OwedCents
+		sum += sp.OwedMinor
 	}
 	if sum != 5501 {
 		t.Fatalf("uneven exact adjusted split sum = %d, want 5501 (%+v)", sum, unevenConf.Expense.Splits)
@@ -392,7 +392,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	// 3. Adjusted percent (70/30) and shares (2:1) recurring confirmations.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
 		"description":     "Percent Bill",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "percent",
 		"percents":        map[string]float64{alex.ID: 70, sam.ID: 30},
@@ -405,7 +405,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	_ = json.Unmarshal(body, &pctRule)
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/"+pctRule.ID+"/confirm", map[string]any{
 		"expected_run_date": "2026-12-10",
-		"amount_cents":      20000,
+		"amount_minor":      20000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("confirm percent rule status=%d body=%s", resp.StatusCode, string(body))
@@ -416,7 +416,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	_ = json.Unmarshal(body, &pctConf)
 	pctOwed := map[string]int64{}
 	for _, sp := range pctConf.Expense.Splits {
-		pctOwed[sp.UserID] = sp.OwedCents
+		pctOwed[sp.UserID] = sp.OwedMinor
 	}
 	if pctOwed[alex.ID] != 14000 || pctOwed[sam.ID] != 6000 {
 		t.Fatalf("percent adjusted splits = %v, want alex=14000 sam=6000", pctOwed)
@@ -424,7 +424,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
 		"description":     "Shares Bill",
-		"amount_cents":    9000,
+		"amount_minor":    9000,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "shares",
 		"shares":          map[string]float64{alex.ID: 2, sam.ID: 1},
@@ -437,7 +437,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	_ = json.Unmarshal(body, &shRule)
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/"+shRule.ID+"/confirm", map[string]any{
 		"expected_run_date": "2026-12-10",
-		"amount_cents":      12000,
+		"amount_minor":      12000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("confirm shares rule status=%d body=%s", resp.StatusCode, string(body))
@@ -448,7 +448,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	_ = json.Unmarshal(body, &shConf)
 	shOwed := map[string]int64{}
 	for _, sp := range shConf.Expense.Splits {
-		shOwed[sp.UserID] = sp.OwedCents
+		shOwed[sp.UserID] = sp.OwedMinor
 	}
 	if shOwed[alex.ID] != 8000 || shOwed[sam.ID] != 4000 {
 		t.Fatalf("shares adjusted splits = %v, want alex=8000 sam=4000", shOwed)
@@ -457,7 +457,7 @@ func TestRecurringConfirmSkipGuardsAdjustmentsAndLedgerFilters(t *testing.T) {
 	// 4. Year 9999-12-31 confirm & skip rejected cleanly with 422.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
 		"description":     "Far Future Bill",
-		"amount_cents":    1000,
+		"amount_minor":    1000,
 		"paid_by_user_id": alex.ID,
 		"next_run_date":   "9999-12-31",
 	})
@@ -485,7 +485,7 @@ func TestRecurringDefaultSplitInheritanceMonthEndAndStop(t *testing.T) {
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "Month-End Rent",
 		"expense_date":    "2026-01-31",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": alex.ID,
 		"tags":            []string{"housing"},
 		"repeat_monthly":  true,
@@ -534,7 +534,7 @@ func TestRecurringDefaultSplitInheritanceMonthEndAndStop(t *testing.T) {
 	}
 	owed := make(map[string]int64)
 	for _, sp := range conf.Expense.Splits {
-		owed[sp.UserID] = sp.OwedCents
+		owed[sp.UserID] = sp.OwedMinor
 	}
 	if owed[alex.ID] != 6000 || owed[sam.ID] != 4000 {
 		t.Fatalf("confirmed splits = %v, want alex=6000 sam=4000", owed)
@@ -620,7 +620,7 @@ func TestRecurringConcurrentDoubleConfirmAndSkipRace(t *testing.T) {
 
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+grp.ID+"/recurring", map[string]any{
 		"description":     "Sonic Fiber",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": alex.ID,
 		"day_of_month":    1,
 		"next_run_date":   "2026-12-01",
@@ -737,7 +737,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 		"description":     "=CMD|' /C calc'!A0",
 		"category":        "=EVILCAT",
 		"expense_date":    "2026-12-05",
-		"amount_cents":    1234,
+		"amount_minor":    1234,
 		"paid_by_user_id": alex.ID,
 		"tags":            []string{"+formula", "@tag"},
 		"metadata":        map[string]string{"ref": "INV-99"},
@@ -772,9 +772,9 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 		"expense_date":    "2026-12-06",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       100,
+		"tax_minor":       100,
 		"items": []map[string]any{
-			{"name": "Apples", "amount_cents": 1000, "quantity": 2, "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"name": "Apples", "amount_minor": 1000, "quantity": 2, "assigned_user_ids": []string{alex.ID, sam.ID}},
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -785,7 +785,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "Deleted Noise Expense",
 		"expense_date":    "2026-12-06",
-		"amount_cents":    999,
+		"amount_minor":    999,
 		"paid_by_user_id": alex.ID,
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -803,7 +803,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 		"refund_date":  "2026-12-06",
 		"mode":         "proportional",
 		"status":       "confirmed",
-		"amount_cents": 234,
+		"amount_minor": 234,
 		"note":         "=HYPERLINK(\"http://evil\")",
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -814,7 +814,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 		"refund_date":  "2026-12-06",
 		"mode":         "proportional",
 		"status":       "pending",
-		"amount_cents": 100,
+		"amount_minor": 100,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create deleted refund status=%d body=%s", resp.StatusCode, string(body))
@@ -829,7 +829,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+gA+"/settlements", map[string]any{
 		"from_user_id": sam.ID,
 		"to_user_id":   alex.ID,
-		"amount_cents": 1050,
+		"amount_minor": 1050,
 		"method":       "venmo",
 		"note":         "@evil-note",
 		"settled_date": "2026-12-07",
@@ -840,7 +840,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 
 	// 6. Post-settlement edit creating an adjustment.
 	if r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+exp.ID, map[string]any{
-		"amount_cents": 1434,
+		"amount_minor": 1434,
 	}); r.StatusCode != http.StatusOK {
 		t.Fatalf("post-settlement edit status=%d body=%s", r.StatusCode, string(b))
 	}
@@ -896,7 +896,7 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 					t.Errorf("expense tags starting with formula char not neutralized: %q", row[6])
 				}
 				if row[7] != "1434" || row[8] != "14.34" {
-					t.Errorf("numeric columns altered: amount_cents=%q amount=%q", row[7], row[8])
+					t.Errorf("numeric columns altered: amount_minor=%q amount=%q", row[7], row[8])
 				}
 			}
 		case "refund":
@@ -948,8 +948,8 @@ func TestCSVFormulaNeutralizationAndJSONBackupCompleteness(t *testing.T) {
 	if err := json.Unmarshal(jsonBody, &backup); err != nil {
 		t.Fatalf("decode JSON backup: %v", err)
 	}
-	if backup.SchemaVersion != 1 {
-		t.Errorf("schema_version = %d, want 1", backup.SchemaVersion)
+	if backup.SchemaVersion != 2 {
+		t.Errorf("schema_version = %d, want 2", backup.SchemaVersion)
 	}
 	if backup.ExportedAt == "" || backup.Group.ID != gA || len(backup.Members) != 2 {
 		t.Fatalf("unexpected backup header: %+v", backup.Group)
@@ -1049,5 +1049,77 @@ func TestNeutralizeCSVText(t *testing.T) {
 		if got := neutralizeCSVText(tc.in); got != tc.want {
 			t.Errorf("neutralizeCSVText(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestRecurringLegacyExactCentsFallback(t *testing.T) {
+	// Unit check: legacy exact_cents parses into ExactMinor and re-serializes as exact_minor only.
+	parsed := parseRecurringSplitConfigJSON(`{"exact_cents":{"u1":500,"u2":500}}`)
+	if parsed.ExactMinor["u1"] != 500 || parsed.ExactMinor["u2"] != 500 {
+		t.Fatalf("parseRecurringSplitConfigJSON legacy = %+v, want u1=500 u2=500", parsed)
+	}
+	rawOut, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatalf("marshal parsed recurring config: %v", err)
+	}
+	if !strings.Contains(string(rawOut), `"exact_minor"`) || strings.Contains(string(rawOut), "exact_cents") {
+		t.Fatalf("re-serialized recurring config = %s, want exact_minor only", string(rawOut))
+	}
+
+	// API check: seeded pre-014 recurring rule with exact_cents loads as exact_minor and confirms cleanly.
+	ts, sessions, q, alex, sam, _, gA, _ := setupRefundAPITest(t)
+	ctx := context.Background()
+	now := db.NowRFC3339()
+	rule, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
+		ID:              "rr_legacy_exact",
+		GroupID:         gA,
+		Payee:           "Legacy Utility",
+		Description:     "Water",
+		Icon:            "💧",
+		Category:        "Utilities",
+		TagsJson:        "[]",
+		AmountMinor:     1000,
+		Currency:        "USD",
+		PaidByUserID:    alex.ID,
+		SplitMode:       "exact",
+		SplitConfigJson: fmt.Sprintf(`{"exact_cents":{%q:300,%q:700}}`, alex.ID, sam.ID),
+		Frequency:       "monthly",
+		DayOfMonth:      1,
+		NextRunDate:     "2026-12-01",
+		Active:          1,
+		CreatedBy:       alex.ID,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	})
+	if err != nil {
+		t.Fatalf("seed legacy recurring rule: %v", err)
+	}
+
+	// Confirm the due recurring rule using its legacy exact_cents split config.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/"+rule.ID+"/confirm", map[string]any{
+		"expected_run_date": "2026-12-01",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("confirm legacy exact recurring rule status=%d body=%s", resp.StatusCode, string(body))
+	}
+	if strings.Contains(string(body), "exact_cents") {
+		t.Fatalf("confirm response leaked exact_cents: %s", string(body))
+	}
+	var confirmed struct {
+		Expense ExpenseDetailDTO `json:"expense"`
+		Rule    RecurringRuleDTO `json:"rule"`
+	}
+	if err := json.Unmarshal(body, &confirmed); err != nil {
+		t.Fatalf("decode confirm response: %v", err)
+	}
+	splitMap := map[string]int64{}
+	for _, sp := range confirmed.Expense.Splits {
+		splitMap[sp.UserID] = sp.OwedMinor
+	}
+	if splitMap[alex.ID] != 300 || splitMap[sam.ID] != 700 {
+		t.Fatalf("confirmed splits = %+v, want %s=300 %s=700", splitMap, alex.ID, sam.ID)
+	}
+	if confirmed.Rule.SplitConfig.ExactMinor[alex.ID] != 300 || confirmed.Rule.SplitConfig.ExactMinor[sam.ID] != 700 {
+		t.Fatalf("confirmed rule split_config = %+v, want exact_minor 300/700", confirmed.Rule.SplitConfig)
 	}
 }

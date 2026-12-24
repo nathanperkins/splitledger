@@ -547,7 +547,7 @@ export interface paths {
         put?: never;
         /**
          * Restore refund
-         * @description Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities allow it.
+         * @description Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities and cumulative refundable dollar balance allow it.
          */
         post: operations["restore-refund"];
         delete?: never;
@@ -585,7 +585,7 @@ export interface paths {
         };
         /**
          * Get settlement cycle details
-         * @description Returns cycle metadata, previous/next links, linked payments (with total_payment_cents as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.
+         * @description Returns cycle metadata, previous/next links, linked payments (with total_payment_minor as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.
          */
         get: operations["get-settlement-checkpoint-detail"];
         put?: never;
@@ -948,13 +948,13 @@ export interface components {
                 [key: string]: number;
             };
             /** Format: int64 */
-            baseline_total_cents: number;
+            baseline_total_minor: number;
             /** Format: int64 */
-            baseline_user_net_cents: number;
+            baseline_user_net_minor: number;
             created_at: string;
             created_by: string;
             /** Format: int64 */
-            delta_cents: number;
+            delta_minor: number;
             description: string;
             expense_id: string;
             group_id: string;
@@ -975,9 +975,9 @@ export interface components {
                 [key: string]: number;
             };
             /** Format: int64 */
-            updated_total_cents: number;
+            updated_total_minor: number;
             /** Format: int64 */
-            updated_user_net_cents: number;
+            updated_user_net_minor: number;
         };
         AuthSessionOutputBody: {
             /**
@@ -998,13 +998,13 @@ export interface components {
         CategorySpendingDTO: {
             category: string;
             /** Format: int64 */
-            confirmed_refunds_cents: number;
+            confirmed_refunds_minor: number;
             /** Format: int64 */
-            gross_spend_cents: number;
+            gross_spend_minor: number;
             /** Format: int64 */
-            net_spend_cents: number;
+            net_spend_minor: number;
             /** Format: int64 */
-            pending_refunds_cents: number;
+            pending_refunds_minor: number;
         };
         CheckDuplicatesInputBody: {
             /**
@@ -1017,7 +1017,7 @@ export interface components {
              * Format: int64
              * @description Candidate amount in cents
              */
-            amount_cents: number;
+            amount_minor: number;
             /** @description Optional candidate expense description */
             description?: string;
             /** @description Optional expense ID to exclude when editing */
@@ -1063,7 +1063,7 @@ export interface components {
              * Format: int64
              * @description Optional adjusted amount in cents for this occurrence
              */
-            amount_cents?: number;
+            amount_minor?: number;
             /** @description Required idempotency guard matching the rule's current next_run_date (YYYY-MM-DD) */
             expected_run_date: string;
             /** @description Optional expense ISO date (defaults to rule's next_run_date) */
@@ -1104,7 +1104,7 @@ export interface components {
              * Format: int64
              * @description Total amount in cents (optional only for itemized mode)
              */
-            amount_cents?: number;
+            amount_minor?: number;
             /** @description Optional exclusive category (auto-suggested if omitted) */
             category?: string;
             /** @description Optional initial comment */
@@ -1114,7 +1114,7 @@ export interface components {
             /** @description Optional expense description (payee or description is required) */
             description?: string;
             /** @description Exact cent amounts per user ID */
-            exact_cents?: {
+            exact_minor?: {
                 [key: string]: number;
             };
             /** @description ISO date (YYYY-MM-DD) */
@@ -1161,12 +1161,12 @@ export interface components {
              * Format: int64
              * @description Optional tax amount in cents
              */
-            tax_cents?: number;
+            tax_minor?: number;
             /**
              * Format: int64
              * @description Optional tip amount in cents
              */
-            tip_cents?: number;
+            tip_minor?: number;
         };
         CreateGroupInputBody: {
             /**
@@ -1204,7 +1204,7 @@ export interface components {
              * Format: int64
              * @description Expected bill amount in cents
              */
-            amount_cents: number;
+            amount_minor: number;
             /** @description Optional exclusive category (auto-suggested if omitted) */
             category?: string;
             /** @description ISO currency code (defaults to USD) */
@@ -1217,7 +1217,7 @@ export interface components {
             /** @description Optional recurring bill description (payee or description is required) */
             description?: string;
             /** @description Exact cent amounts per user ID */
-            exact_cents?: {
+            exact_minor?: {
                 [key: string]: number;
             };
             /**
@@ -1262,7 +1262,7 @@ export interface components {
              * Format: int64
              * @description Refund amount in cents (optional for full and items modes)
              */
-            amount_cents?: number;
+            amount_minor?: number;
             /** @description ISO currency code (defaults to USD; only USD supported) */
             currency?: string;
             /** @description Explicit per-member credit cents for custom mode */
@@ -1301,7 +1301,7 @@ export interface components {
              * Format: int64
              * @description Settlement amount in cents
              */
-            amount_cents: number;
+            amount_minor: number;
             /** @description Sender user ID */
             from_user_id: string;
             /**
@@ -1364,7 +1364,7 @@ export interface components {
         };
         DuplicateMatchDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             /** Format: int64 */
             day_diff: number;
             description: string;
@@ -1383,20 +1383,20 @@ export interface components {
             affected_user_id: string;
             affected_user_name: string;
             /** Format: int64 */
-            already_settled_total_cents: number;
+            already_settled_total_minor: number;
             /** Format: int64 */
-            already_settled_user_net_cents: number;
+            already_settled_user_net_minor: number;
             baseline_checkpoint_id: string;
             baseline_checkpoint_label: string;
             baseline_settled_date: string;
             creates_or_updates_adjustment: boolean;
             removes_existing_adjustment: boolean;
             /** Format: int64 */
-            updated_total_cents: number;
+            updated_total_minor: number;
             /** Format: int64 */
-            updated_user_net_cents: number;
+            updated_user_net_minor: number;
             /** Format: int64 */
-            will_settle_next_delta_cents: number;
+            will_settle_next_delta_minor: number;
         };
         EditPreviewResponse: {
             /**
@@ -1408,7 +1408,7 @@ export interface components {
             caller_preview?: components["schemas"]["EditPreviewDTO"];
             previews: components["schemas"]["EditPreviewDTO"][] | null;
             /** Format: int64 */
-            updated_amount_cents: number;
+            updated_amount_minor: number;
             updated_splits: components["schemas"]["ExpenseSplitDTO"][] | null;
         };
         ErrorDetail: {
@@ -1482,7 +1482,7 @@ export interface components {
             readonly $schema?: string;
             adjustments: components["schemas"]["AdjustmentDTO"][] | null;
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             category: string;
             comments: components["schemas"]["ExpenseCommentDTO"][] | null;
             created_at: string;
@@ -1514,12 +1514,12 @@ export interface components {
             splits: components["schemas"]["ExpenseSplitDTO"][] | null;
             tags: string[] | null;
             /** Format: int64 */
-            tax_cents: number;
+            tax_minor: number;
             /** Format: int64 */
-            tip_cents: number;
+            tip_minor: number;
             updated_at: string;
             /** Format: int64 */
-            user_net_cents: number;
+            user_net_minor: number;
         };
         ExpenseEditFieldsBody: {
             /**
@@ -1529,11 +1529,11 @@ export interface components {
              */
             readonly $schema?: string;
             /** Format: int64 */
-            amount_cents?: number;
+            amount_minor?: number;
             category?: string;
             currency?: string;
             description?: string;
-            exact_cents?: {
+            exact_minor?: {
                 [key: string]: number;
             };
             expense_date?: string;
@@ -1556,13 +1556,13 @@ export interface components {
             split_mode?: "equal" | "exact" | "percent" | "shares" | "itemized";
             tags?: string[] | null;
             /** Format: int64 */
-            tax_cents?: number;
+            tax_minor?: number;
             /** Format: int64 */
-            tip_cents?: number;
+            tip_minor?: number;
         };
         ExpenseItemDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             assigned_user_ids?: string[] | null;
             id?: string;
             name: string;
@@ -1582,7 +1582,7 @@ export interface components {
             icon: string;
             id: string;
             /** Format: int64 */
-            owed_cents: number;
+            owed_minor: number;
             paid_by_name: string;
             paid_by_user_id: string;
             payee: string;
@@ -1590,15 +1590,15 @@ export interface components {
                 [key: string]: number;
             };
             /** Format: int64 */
-            total_cents: number;
+            total_minor: number;
             user_checkpoint_id: string;
             user_id: string;
             /** Format: int64 */
-            user_net_cents: number;
+            user_net_minor: number;
         };
         ExpenseSplitDTO: {
             /** Format: int64 */
-            owed_cents: number;
+            owed_minor: number;
             /** Format: double */
             share_value: number;
             user_id: string;
@@ -1750,7 +1750,7 @@ export interface components {
         };
         ImportDraftRowDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             category: string;
             committed_at?: string;
             committed_expense_id?: string;
@@ -1807,7 +1807,7 @@ export interface components {
             warnings: string[] | null;
         };
         ImportSplitConfig: {
-            exact_cents?: {
+            exact_minor?: {
                 [key: string]: number;
             };
             participants?: string[] | null;
@@ -1847,7 +1847,7 @@ export interface components {
             latest_checkpoint?: components["schemas"]["UserCheckpointDTO"];
             open_adjustments: components["schemas"]["AdjustmentDTO"][] | null;
             /** Format: int64 */
-            open_cycle_net_cents: number;
+            open_cycle_net_minor: number;
             open_expenses: components["schemas"]["OpenExpenseSummaryDTO"][] | null;
             open_refunds: components["schemas"]["RefundDTO"][] | null;
             open_settlements: components["schemas"]["SettlementDTO"][] | null;
@@ -1860,7 +1860,7 @@ export interface components {
             simplified_transfers: components["schemas"]["TransferSuggestionDTO"][] | null;
             simplify_debts: boolean;
             /** Format: int64 */
-            your_balance_cents: number;
+            your_balance_minor: number;
         };
         ListGroupsOutputBody: {
             /**
@@ -1901,7 +1901,7 @@ export interface components {
         };
         MemberBalanceDTO: {
             /** Format: int64 */
-            balance_cents: number;
+            balance_minor: number;
             email: string;
             name: string;
             user_id: string;
@@ -1918,7 +1918,7 @@ export interface components {
         };
         OpenExpenseSummaryDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             category: string;
             /** Format: int64 */
             comment_count: number;
@@ -1941,7 +1941,7 @@ export interface components {
             tags: string[] | null;
             updated_at: string;
             /** Format: int64 */
-            user_net_cents: number;
+            user_net_minor: number;
         };
         PatchImportDraftRowInputBody: {
             /**
@@ -1954,7 +1954,7 @@ export interface components {
              * Format: int64
              * @description Positive amount in cents
              */
-            amount_cents?: number;
+            amount_minor?: number;
             /** @description Exclusive category for this row */
             category?: string;
             /** @description Optional expense description (payee or description is required) */
@@ -2100,7 +2100,7 @@ export interface components {
             readonly $schema?: string;
             active: boolean;
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             category: string;
             created_at: string;
             created_by: string;
@@ -2135,7 +2135,7 @@ export interface components {
         };
         RecurringSplitConfigDTO: {
             /** @description Exact cent amounts per user ID */
-            exact_cents?: {
+            exact_minor?: {
                 [key: string]: number;
             };
             /** @description Participant user IDs for equal splits */
@@ -2157,7 +2157,7 @@ export interface components {
              */
             readonly $schema?: string;
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             created_at: string;
             created_by: string;
             credited_by_user: {
@@ -2183,11 +2183,11 @@ export interface components {
             status: "pending" | "confirmed";
             updated_at: string;
             /** Format: int64 */
-            user_net_cents: number;
+            user_net_minor: number;
         };
         RefundItemDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             expense_item_id: string;
             name?: string;
             /** Format: int64 */
@@ -2200,7 +2200,7 @@ export interface components {
         };
         RefundableItemDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             assigned_user_ids: string[] | null;
             expense_item_id: string;
             name: string;
@@ -2213,9 +2213,9 @@ export interface components {
         };
         SettledItemDTO: {
             /** Format: int64 */
-            adjusted_delta_cents: number;
+            adjusted_delta_minor: number;
             /** Format: int64 */
-            adjusted_total_cents: number;
+            adjusted_total_minor: number;
             category: string;
             checkpoint_id: string;
             checkpoint_label: string;
@@ -2229,7 +2229,7 @@ export interface components {
             icon: string;
             open_adjustment_id?: string;
             /** Format: int64 */
-            owed_cents: number;
+            owed_minor: number;
             paid_by_name: string;
             paid_by_user_id: string;
             payee: string;
@@ -2242,13 +2242,13 @@ export interface components {
             };
             tags: string[] | null;
             /** Format: int64 */
-            total_cents: number;
+            total_minor: number;
             /** Format: int64 */
-            user_net_cents: number;
+            user_net_minor: number;
         };
         SettledRefundDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             checkpoint_id: string;
             checkpoint_label: string;
             /** Format: int64 */
@@ -2257,7 +2257,7 @@ export interface components {
                 [key: string]: number;
             };
             /** Format: int64 */
-            credited_cents: number;
+            credited_minor: number;
             description: string;
             expense_id: string;
             received_by_name: string;
@@ -2267,11 +2267,11 @@ export interface components {
             settled_date: string;
             snapshot_id: string;
             /** Format: int64 */
-            user_net_cents: number;
+            user_net_minor: number;
         };
         SettledSettlementDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             checkpoint_id: string;
             checkpoint_label: string;
             /** Format: int64 */
@@ -2307,7 +2307,7 @@ export interface components {
              * Format: int64
              * @description Signed net balance settled for the caller across expenses, refunds, and adjustments in this cycle
              */
-            net_settled_cents: number;
+            net_settled_minor: number;
             next_checkpoint_id?: string;
             payments: components["schemas"]["SettlementDTO"][] | null;
             period_end_date: string;
@@ -2320,9 +2320,9 @@ export interface components {
             spending: components["schemas"]["SettlementCycleSpendingDTO"];
             /**
              * Format: int64
-             * @description Unsigned gross transfer volume (sum of payment amount_cents) linked to this checkpoint
+             * @description Unsigned gross transfer volume (sum of payment amount_minor) linked to this checkpoint
              */
-            total_payment_cents: number;
+            total_payment_minor: number;
             user_id: string;
         };
         SettlementCycleSpendingDTO: {
@@ -2333,17 +2333,17 @@ export interface components {
             by_category: components["schemas"]["CategorySpendingDTO"][] | null;
             by_tag: components["schemas"]["TagSpendingDTO"][] | null;
             /** Format: int64 */
-            confirmed_refunds_cents: number;
+            confirmed_refunds_minor: number;
             /** Format: int64 */
-            gross_spend_cents: number;
+            gross_spend_minor: number;
             /** Format: int64 */
-            net_spend_cents: number;
+            net_spend_minor: number;
             /** Format: int64 */
-            pending_refunds_cents: number;
+            pending_refunds_minor: number;
         };
         SettlementDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             created_at: string;
             created_by: string;
             from_name: string;
@@ -2361,12 +2361,12 @@ export interface components {
             baseline_checkpoint_label: string;
             baseline_settled_date: string;
             /** Format: int64 */
-            baseline_total_cents: number;
+            baseline_total_minor: number;
             /** Format: int64 */
-            baseline_user_net_cents: number;
+            baseline_user_net_minor: number;
             category: string;
             /** Format: int64 */
-            delta_cents: number;
+            delta_minor: number;
             description: string;
             expense_id: string;
             icon: string;
@@ -2376,9 +2376,9 @@ export interface components {
             summary: string;
             tags: string[] | null;
             /** Format: int64 */
-            updated_total_cents: number;
+            updated_total_minor: number;
             /** Format: int64 */
-            updated_user_net_cents: number;
+            updated_user_net_minor: number;
         };
         SettlementDetailExpenseDTO: {
             category: string;
@@ -2388,23 +2388,23 @@ export interface components {
             has_been_edited: boolean;
             icon: string;
             /** Format: int64 */
-            owed_cents: number;
+            owed_minor: number;
             paid_by_name: string;
             paid_by_user_id: string;
             payee: string;
             snapshot_id: string;
             tags: string[] | null;
             /** Format: int64 */
-            total_cents: number;
+            total_minor: number;
             /** Format: int64 */
-            user_net_cents: number;
+            user_net_minor: number;
         };
         SettlementDetailRefundDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             category: string;
             /** Format: int64 */
-            credited_cents: number;
+            credited_minor: number;
             description: string;
             expense_id: string;
             parent_description: string;
@@ -2416,7 +2416,7 @@ export interface components {
             status: string;
             tags: string[] | null;
             /** Format: int64 */
-            user_net_cents: number;
+            user_net_minor: number;
         };
         SkipRecurringInputBody: {
             /**
@@ -2442,15 +2442,15 @@ export interface components {
             by_category: components["schemas"]["CategorySpendingDTO"][] | null;
             by_tag: components["schemas"]["TagSpendingDTO"][] | null;
             /** Format: int64 */
-            confirmed_refunds_cents: number;
+            confirmed_refunds_minor: number;
             /** Format: int64 */
-            gross_spend_cents: number;
+            gross_spend_minor: number;
             group_id: string;
             month: string;
             /** Format: int64 */
-            net_spend_cents: number;
+            net_spend_minor: number;
             /** Format: int64 */
-            pending_refunds_cents: number;
+            pending_refunds_minor: number;
         };
         SubscribePushInputBody: {
             /**
@@ -2466,13 +2466,13 @@ export interface components {
         };
         TagSpendingDTO: {
             /** Format: int64 */
-            confirmed_refunds_cents: number;
+            confirmed_refunds_minor: number;
             /** Format: int64 */
-            gross_spend_cents: number;
+            gross_spend_minor: number;
             /** Format: int64 */
-            net_spend_cents: number;
+            net_spend_minor: number;
             /** Format: int64 */
-            pending_refunds_cents: number;
+            pending_refunds_minor: number;
             tag: string;
         };
         TagSuggestOutputBody: {
@@ -2488,7 +2488,7 @@ export interface components {
         };
         TransferSuggestionDTO: {
             /** Format: int64 */
-            amount_cents: number;
+            amount_minor: number;
             from_name: string;
             from_user_id: string;
             to_name: string;
@@ -2598,9 +2598,9 @@ export interface components {
              * @example https://example.com/schemas/VenmoLinkOutputBody.json
              */
             readonly $schema?: string;
-            /** Format: int64 */
-            amount_cents: number;
             amount_formatted: string;
+            /** Format: int64 */
+            amount_minor: number;
             desktop_url: string;
             handle: string;
             mobile_deep_link: string;
@@ -3983,7 +3983,7 @@ export interface operations {
                 /** @description Recipient group member user ID */
                 to_user_id?: string;
                 /** @description Optional explicit payment amount in cents */
-                amount_cents?: number;
+                amount_minor?: number;
                 /** @description Optional Venmo payment note */
                 note?: string;
             };

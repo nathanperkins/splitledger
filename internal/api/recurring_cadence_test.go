@@ -15,7 +15,7 @@ func TestRecurringCadencesAPIAllFiveAndExport(t *testing.T) {
 		"payee":           "Legacy Utility",
 		"description":     "Monthly plan",
 		"expense_date":    "2026-01-31",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": alex.ID,
 		"repeat_monthly":  true,
 	})
@@ -34,7 +34,7 @@ func TestRecurringCadencesAPIAllFiveAndExport(t *testing.T) {
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":         "Bad Freq",
 		"expense_date":        "2026-01-15",
-		"amount_cents":        1000,
+		"amount_minor":        1000,
 		"paid_by_user_id":     alex.ID,
 		"repeat_monthly":      true,
 		"recurring_frequency": "daily",
@@ -44,7 +44,7 @@ func TestRecurringCadencesAPIAllFiveAndExport(t *testing.T) {
 	}
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
 		"description":     "Bad Rule",
-		"amount_cents":    1000,
+		"amount_minor":    1000,
 		"paid_by_user_id": alex.ID,
 		"frequency":       "custom",
 		"next_run_date":   "2026-02-01",
@@ -132,7 +132,7 @@ func TestRecurringCadencesAPIAllFiveAndExport(t *testing.T) {
 				resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 					"payee":               tc.payee,
 					"expense_date":        tc.startDate,
-					"amount_cents":        4000,
+					"amount_minor":        4000,
 					"paid_by_user_id":     alex.ID,
 					"repeat_monthly":      true,
 					"recurring_frequency": tc.freq,
@@ -148,7 +148,7 @@ func TestRecurringCadencesAPIAllFiveAndExport(t *testing.T) {
 			} else {
 				resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
 					"payee":           tc.payee,
-					"amount_cents":    4000,
+					"amount_minor":    4000,
 					"paid_by_user_id": alex.ID,
 					"frequency":       tc.freq,
 					"day_of_month":    tc.anchorDay,
@@ -244,7 +244,7 @@ func TestRecurringCadencesAPIAllFiveAndExport(t *testing.T) {
 		})
 	}
 
-	// 4. Verify JSON backup export includes frequency on recurring_rules with schema_version=1.
+	// 4. Verify JSON backup export includes frequency on recurring_rules with schema_version=2.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/export?format=json", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("export json status=%d body=%s", resp.StatusCode, string(body))
@@ -253,8 +253,8 @@ func TestRecurringCadencesAPIAllFiveAndExport(t *testing.T) {
 	if err := json.Unmarshal(body, &backup); err != nil {
 		t.Fatalf("decode backup: %v", err)
 	}
-	if backup.SchemaVersion != 1 {
-		t.Fatalf("schema_version=%d want 1", backup.SchemaVersion)
+	if backup.SchemaVersion != 2 {
+		t.Fatalf("schema_version=%d want 2", backup.SchemaVersion)
 	}
 	seenFreq := map[string]bool{}
 	for _, rr := range backup.RecurringRules {

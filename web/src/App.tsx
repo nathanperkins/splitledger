@@ -12,7 +12,7 @@ import {
   type UserDTO,
 } from './api/client';
 import { currentYearMonth, formatDateWithYear } from './lib/dates';
-import { formatCents } from './lib/money';
+import { formatMinor } from './lib/money';
 import {
   buildRoutePath,
   clearPendingRoute,
@@ -1497,14 +1497,14 @@ export function App() {
     }
   };
 
-  const handleConfirmRecurring = (rule: RecurringRuleDTO, amountCents: number) => {
+  const handleConfirmRecurring = (rule: RecurringRuleDTO, amountMinor: number) => {
     void runRecurringAction(
       rule.id,
       'ledger',
       async (gid) => {
         await api.confirmRecurring(gid, rule.id, {
           expected_run_date: rule.next_run_date,
-          amount_cents: amountCents,
+          amount_minor: amountMinor,
         });
       },
       'Failed to confirm recurring bill.',
@@ -2297,7 +2297,7 @@ export function App() {
           <div className="form-stack">
             <p style={{ margin: 0, fontSize: '0.9rem' }}>
               <strong>{formatExpenseTitle(stopConfirmTarget.rule.payee, stopConfirmTarget.rule.description)}</strong> (
-              {formatCents(stopConfirmTarget.rule.amount_cents)}/{formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no
+              {formatMinor(stopConfirmTarget.rule.amount_minor)}/{formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no
               longer appear as a suggested recurring bill. Existing expenses in
               your ledger will not be affected.
             </p>

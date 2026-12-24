@@ -30,7 +30,7 @@ func (sc *scenarioContext) whenUserAddsPayeeAndDescExpense(actorName, payee, des
 	if err != nil {
 		return err
 	}
-	cents, err := parseDollarCents(amountStr)
+	cents, err := parseDollarMinor(amountStr)
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func (sc *scenarioContext) whenUserAddsPayeeAndDescExpense(actorName, payee, des
 		"payee":           payee,
 		"description":     desc,
 		"expense_date":    "2026-12-20",
-		"amount_cents":    cents,
+		"amount_minor":    cents,
 		"paid_by_user_id": actor.ID,
 	}, actor.ID, &out)
 	sc.lastStatus = code
@@ -61,7 +61,7 @@ func (sc *scenarioContext) whenUserTriesBlankPayeeAndDesc(actorName, amountStr s
 	if err != nil {
 		return err
 	}
-	cents, err := parseDollarCents(amountStr)
+	cents, err := parseDollarMinor(amountStr)
 	if err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func (sc *scenarioContext) whenUserTriesBlankPayeeAndDesc(actorName, amountStr s
 		"payee":           "   ",
 		"description":     "",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    cents,
+		"amount_minor":    cents,
 		"paid_by_user_id": actor.ID,
 		"split_mode":      "equal",
 	}, actor.ID, nil)

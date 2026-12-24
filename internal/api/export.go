@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	backupSchemaVersion     = 1
+	backupSchemaVersion     = 2
 	maxExportRowsPerSection = 100_000
 	maxExportBytes          = 50 << 20 // 50 MiB
 )
@@ -40,13 +40,13 @@ type BackupExpenseDTO struct {
 	Tags              []string            `json:"tags"`
 	Metadata          map[string]string   `json:"metadata"`
 	ExpenseDate       string              `json:"expense_date"`
-	AmountCents       int64               `json:"amount_cents"`
+	AmountMinor       int64               `json:"amount_minor"`
 	Currency          string              `json:"currency"`
 	PaidByUserID      string              `json:"paid_by_user_id"`
 	PaidByName        string              `json:"paid_by_name"`
 	SplitMode         string              `json:"split_mode"`
-	TaxCents          int64               `json:"tax_cents"`
-	TipCents          int64               `json:"tip_cents"`
+	TaxMinor          int64               `json:"tax_minor"`
+	TipMinor          int64               `json:"tip_minor"`
 	ReceiptURI        string              `json:"receipt_uri,omitempty"`
 	ImportFingerprint string              `json:"import_fingerprint,omitempty"`
 	DeletedAt         string              `json:"deleted_at,omitempty"`
@@ -89,10 +89,10 @@ type BackupExpenseSnapshotDTO struct {
 	Icon             string           `json:"icon"`
 	Category         string           `json:"category"`
 	ExpenseDate      string           `json:"expense_date"`
-	TotalCents       int64            `json:"total_cents"`
+	TotalMinor       int64            `json:"total_minor"`
 	PaidByUserID     string           `json:"paid_by_user_id"`
-	OwedCents        int64            `json:"owed_cents"`
-	UserNetCents     int64            `json:"user_net_cents"`
+	OwedMinor        int64            `json:"owed_minor"`
+	UserNetMinor     int64            `json:"user_net_minor"`
 	Splits           map[string]int64 `json:"splits"`
 	CreatedAt        string           `json:"created_at"`
 }
@@ -106,10 +106,10 @@ type BackupRefundSnapshotDTO struct {
 	UserID           string           `json:"user_id"`
 	Description      string           `json:"description"`
 	RefundDate       string           `json:"refund_date"`
-	AmountCents      int64            `json:"amount_cents"`
+	AmountMinor      int64            `json:"amount_minor"`
 	ReceivedByUserID string           `json:"received_by_user_id"`
-	CreditedCents    int64            `json:"credited_cents"`
-	UserNetCents     int64            `json:"user_net_cents"`
+	CreditedMinor    int64            `json:"credited_minor"`
+	UserNetMinor     int64            `json:"user_net_minor"`
 	CreditedByUser   map[string]int64 `json:"credited_by_user"`
 	CreatedAt        string           `json:"created_at"`
 }
@@ -399,8 +399,8 @@ func (s *server) writeCSVExportTx(
 				neutralizeCSVText(exp.Description),
 				neutralizeCSVText(expCat),
 				neutralizeCSVText(joinedTags),
-				strconv.FormatInt(exp.AmountCents, 10),
-				formatDecimalDollars(exp.AmountCents),
+				strconv.FormatInt(exp.AmountMinor, 10),
+				formatDecimalDollars(exp.AmountMinor),
 				exp.Currency,
 				neutralizeCSVText(members.Names[exp.PaidByUserID]),
 				"active",
@@ -432,8 +432,8 @@ func (s *server) writeCSVExportTx(
 				neutralizeCSVText(r.Description),
 				neutralizeCSVText(expCategoryByID[r.ExpenseID]),
 				neutralizeCSVText(expTagsByID[r.ExpenseID]),
-				strconv.FormatInt(r.AmountCents, 10),
-				formatDecimalDollars(r.AmountCents),
+				strconv.FormatInt(r.AmountMinor, 10),
+				formatDecimalDollars(r.AmountMinor),
 				r.Currency,
 				neutralizeCSVText(members.Names[r.ReceivedByUserID]),
 				r.Status,
@@ -463,8 +463,8 @@ func (s *server) writeCSVExportTx(
 				neutralizeCSVText(desc),
 				"",
 				"",
-				strconv.FormatInt(st.AmountCents, 10),
-				formatDecimalDollars(st.AmountCents),
+				strconv.FormatInt(st.AmountMinor, 10),
+				formatDecimalDollars(st.AmountMinor),
 				"USD",
 				neutralizeCSVText(members.Names[st.FromUserID]),
 				st.Method,
@@ -530,7 +530,7 @@ func (s *server) writeCSVExportTx(
 		"description",
 		"category",
 		"tags",
-		"amount_cents",
+		"amount_minor",
 		"amount",
 		"currency",
 		"paid_or_received_by",
@@ -686,7 +686,7 @@ func (s *server) buildJSONBackupTx(
 		splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], ExpenseSplitDTO{
 			UserID:     sp.UserID,
 			UserName:   memberNames[sp.UserID],
-			OwedCents:  sp.OwedCents,
+			OwedMinor:  sp.OwedMinor,
 			ShareValue: sp.ShareValue,
 		})
 	}
@@ -697,7 +697,7 @@ func (s *server) buildJSONBackupTx(
 		itemsByExp[it.ExpenseID] = append(itemsByExp[it.ExpenseID], ExpenseItemDTO{
 			ID:              it.ID,
 			Name:            it.Name,
-			AmountCents:     it.AmountCents,
+			AmountMinor:     it.AmountMinor,
 			Quantity:        int(it.Quantity),
 			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 		})
@@ -787,13 +787,13 @@ func (s *server) buildJSONBackupTx(
 			Tags:              parseTagsJSON(exp.TagsJson),
 			Metadata:          parseMetadataJSON(exp.MetadataJson),
 			ExpenseDate:       exp.ExpenseDate,
-			AmountCents:       exp.AmountCents,
+			AmountMinor:       exp.AmountMinor,
 			Currency:          exp.Currency,
 			PaidByUserID:      exp.PaidByUserID,
 			PaidByName:        memberNames[exp.PaidByUserID],
 			SplitMode:         exp.SplitMode,
-			TaxCents:          exp.TaxCents,
-			TipCents:          exp.TipCents,
+			TaxMinor:          exp.TaxMinor,
+			TipMinor:          exp.TipMinor,
 			ReceiptURI:        receiptURI,
 			ImportFingerprint: importFP,
 			DeletedAt:         deletedAt,
@@ -834,7 +834,7 @@ func (s *server) buildJSONBackupTx(
 			FromName:    memberNames[st.FromUserID],
 			ToUserID:    st.ToUserID,
 			ToName:      memberNames[st.ToUserID],
-			AmountCents: st.AmountCents,
+			AmountMinor: st.AmountMinor,
 			Method:      st.Method,
 			Note:        st.Note,
 			SettledDate: st.SettledDate,
@@ -880,10 +880,10 @@ func (s *server) buildJSONBackupTx(
 			Icon:             sn.Icon,
 			Category:         snapCat,
 			ExpenseDate:      sn.ExpenseDate,
-			TotalCents:       sn.TotalCents,
+			TotalMinor:       sn.TotalMinor,
 			PaidByUserID:     sn.PaidByUserID,
-			OwedCents:        sn.OwedCents,
-			UserNetCents:     sn.UserNetCents,
+			OwedMinor:        sn.OwedMinor,
+			UserNetMinor:     sn.UserNetMinor,
 			Splits:           parseSplitsJSON(sn.SplitsJson),
 			CreatedAt:        sn.CreatedAt,
 		})
@@ -899,10 +899,10 @@ func (s *server) buildJSONBackupTx(
 			UserID:           rs.UserID,
 			Description:      rs.Description,
 			RefundDate:       rs.RefundDate,
-			AmountCents:      rs.AmountCents,
+			AmountMinor:      rs.AmountMinor,
 			ReceivedByUserID: rs.ReceivedByUserID,
-			CreditedCents:    rs.CreditedCents,
-			UserNetCents:     rs.UserNetCents,
+			CreditedMinor:    rs.CreditedMinor,
+			UserNetMinor:     rs.UserNetMinor,
 			CreditedByUser:   parseSplitsJSON(rs.SplitsJson),
 			CreatedAt:        rs.CreatedAt,
 		})

@@ -115,12 +115,12 @@ def ensure_seed_expenses(page: Page) -> str:
     open_exps = ledger.get("open_expenses") or []
     settled_items = ledger.get("settled_items") or []
 
-    def has_expense(desc: str, date: str, amount_cents: int) -> bool:
+    def has_expense(desc: str, date: str, amount_minor: int) -> bool:
         for e in open_exps:
             if (
                 e.get("description") == desc
                 and e.get("expense_date") == date
-                and e.get("amount_cents") == amount_cents
+                and e.get("amount_minor") == amount_minor
             ):
                 return True
         for s in settled_items:
@@ -128,7 +128,7 @@ def ensure_seed_expenses(page: Page) -> str:
                 not s.get("removed_above_line")
                 and s.get("description") == desc
                 and s.get("expense_date") == date
-                and s.get("total_cents") == amount_cents
+                and s.get("total_minor") == amount_minor
             ):
                 return True
         return False
@@ -141,7 +141,7 @@ def ensure_seed_expenses(page: Page) -> str:
             {
                 "description": "Costco Wholesale Run",
                 "expense_date": "2026-12-20",
-                "amount_cents": 14200,
+                "amount_minor": 14200,
                 "paid_by_user_id": alex_id,
                 "split_mode": "equal",
                 "participants": member_ids,
@@ -158,7 +158,7 @@ def ensure_seed_expenses(page: Page) -> str:
             {
                 "description": "Trader Joe's Groceries",
                 "expense_date": "2026-12-05",
-                "amount_cents": 12000,
+                "amount_minor": 12000,
                 "paid_by_user_id": alex_id,
                 "split_mode": "equal",
                 "participants": member_ids,

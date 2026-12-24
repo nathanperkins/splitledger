@@ -502,7 +502,7 @@ func parsePDFTextLine(line string) (row ParsedRow, skipPayment bool, ok bool) {
 		return ParsedRow{}, true, false
 	}
 
-	signed, isCreditMarker, hasAmt, err := parseAmountCents(m[3])
+	signed, isCreditMarker, hasAmt, err := parseAmountMinor(m[3])
 	if err != nil || !hasAmt || signed == 0 {
 		return ParsedRow{}, false, false
 	}
@@ -510,14 +510,14 @@ func parsePDFTextLine(line string) (row ParsedRow, skipPayment bool, ok bool) {
 		return ParsedRow{
 			Date:        dateISO,
 			Description: desc,
-			AmountCents: -signed,
+			AmountMinor: -signed,
 			IsRefund:    true,
 		}, false, true
 	}
 	return ParsedRow{
 		Date:        dateISO,
 		Description: desc,
-		AmountCents: signed,
+		AmountMinor: signed,
 		IsRefund:    isCreditMarker,
 	}, false, true
 }
@@ -638,7 +638,7 @@ func statementPDFResponseSchema() *genai.Schema {
 							Type:        genai.TypeString,
 							Description: "Merchant or transaction description.",
 						},
-						"amount_cents": {
+						"amount_minor": {
 							Type:        genai.TypeInteger,
 							Minimum:     &minOne,
 							Description: "Positive transaction amount in integer USD cents.",
@@ -653,7 +653,7 @@ func statementPDFResponseSchema() *genai.Schema {
 							Items:       &genai.Schema{Type: genai.TypeString},
 						},
 					},
-					Required: []string{"date", "description", "amount_cents", "is_refund"},
+					Required: []string{"date", "description", "amount_minor", "is_refund"},
 				},
 			},
 			"warnings": {
@@ -673,7 +673,7 @@ func (e *GeminiPDFExtractor) callGemini(ctx context.Context, req PDFExtractReque
 	}
 
 	autoCont := false
-	prompt := "Extract every purchase and merchant refund/credit transaction from this bank or credit card statement PDF. Return date (YYYY-MM-DD), description, positive integer amount_cents (USD cents), is_refund (true for merchant returns/credits, false for purchases), and optional concise lowercase suggested_tags. Skip autopay, online payment, and bill-payment rows."
+	prompt := "Extract every purchase and merchant refund/credit transaction from this bank or credit card statement PDF. Return date (YYYY-MM-DD), description, positive integer amount_minor (USD cents), is_refund (true for merchant returns/credits, false for purchases), and optional concise lowercase suggested_tags. Skip autopay, online payment, and bill-payment rows."
 	contents := []*genai.Content{
 		genai.NewContentFromParts([]*genai.Part{
 			genai.NewPartFromText(prompt),
@@ -701,7 +701,7 @@ type geminiPDFPayload struct {
 	Transactions []struct {
 		Date          string          `json:"date"`
 		Description   string          `json:"description"`
-		AmountCents   json.RawMessage `json:"amount_cents"`
+		AmountMinor   json.RawMessage `json:"amount_minor"`
 		IsRefund      bool            `json:"is_refund"`
 		SuggestedTags []string        `json:"suggested_tags"`
 	} `json:"transactions"`
@@ -739,7 +739,7 @@ func sanitizeGeminiPDFJSON(raw []byte) (ParseResult, error) {
 			skippedPayments++
 			continue
 		}
-		amt, validAmt := parseBoundedJSONCents(tx.AmountCents)
+		amt, validAmt := parseBoundedJSONMinor(tx.AmountMinor)
 		if !validAmt {
 			skippedInvalid++
 			continue
@@ -751,7 +751,7 @@ func sanitizeGeminiPDFJSON(raw []byte) (ParseResult, error) {
 		rows = append(rows, ParsedRow{
 			Date:          dateISO,
 			Description:   desc,
-			AmountCents:   amt,
+			AmountMinor:   amt,
 			IsRefund:      tx.IsRefund,
 			SuggestedTags: normalizeParserTags(tx.SuggestedTags),
 		})
@@ -776,7 +776,7 @@ func sanitizeGeminiPDFJSON(raw []byte) (ParseResult, error) {
 	}, nil
 }
 
-func parseBoundedJSONCents(raw json.RawMessage) (int64, bool) {
+func parseBoundedJSONMinor(raw json.RawMessage) (int64, bool) {
 	s := strings.TrimSpace(string(raw))
 	if s == "" || s == "null" {
 		return 0, false
@@ -800,14 +800,14 @@ func mockPDFExtract(now time.Time) ParseResult {
 			{
 				Date:          d,
 				Description:   "BLUE BOTTLE COFFEE",
-				AmountCents:   1475,
+				AmountMinor:   1475,
 				IsRefund:      false,
 				SuggestedTags: []string{"coffee", "dining"},
 			},
 			{
 				Date:          d,
 				Description:   "TRADER JOE'S #122",
-				AmountCents:   6420,
+				AmountMinor:   6420,
 				IsRefund:      false,
 				SuggestedTags: []string{"groceries"},
 			},

@@ -48,7 +48,7 @@ WHERE id = ?;
 
 -- name: CreateImportDraftRow :one
 INSERT INTO import_draft_rows (
-    id, draft_id, row_index, row_date, payee, description, amount_cents,
+    id, draft_id, row_index, row_date, payee, description, amount_minor,
     is_refund, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json,
     fingerprint, duplicate_of_expense_id, duplicate_reason,
     replace_existing, replace_expense_id,
@@ -72,7 +72,7 @@ UPDATE import_draft_rows
 SET row_date = ?,
     payee = ?,
     description = ?,
-    amount_cents = ?,
+    amount_minor = ?,
     is_refund = ?,
     category = ?,
     tags_json = ?,

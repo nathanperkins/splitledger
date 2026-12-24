@@ -7,7 +7,7 @@ import {
   type VenmoLinkResponse,
 } from '../api/client';
 import { todayPlainDate } from '../lib/dates';
-import { centsToInputValue, formatCents, parseDollarsToCents } from '../lib/money';
+import { minorToInputValue, formatMinor, parseDecimalToMinor } from '../lib/money';
 import { ModalDialog } from './ModalDialog';
 
 interface SettleUpDialogProps {
@@ -31,7 +31,7 @@ export function SettleUpDialog({
     <ModalDialog
       open={open}
       onClose={onClose}
-      title={ledger.your_balance_cents < 0 ? 'Settle Up (Venmo)' : 'Record Payment'}
+      title={ledger.your_balance_minor < 0 ? 'Settle Up (Venmo)' : 'Record Payment'}
       subtitle="Pay externally, then mark as settled to stamp your personal settlement line when balance hits $0.00."
     >
       <SettleUpForm
@@ -75,8 +75,8 @@ function SettleUpForm({
   );
   const [amountDollars, setAmountDollars] = useState(() =>
     defaultTransfer
-      ? centsToInputValue(defaultTransfer.amount_cents)
-      : centsToInputValue(Math.abs(ledger.your_balance_cents) || 0),
+      ? minorToInputValue(defaultTransfer.amount_minor)
+      : minorToInputValue(Math.abs(ledger.your_balance_minor) || 0),
   );
   const [method, setMethod] = useState<'venmo' | 'zelle' | 'cash' | 'bank'>('venmo');
   const [settledDate, setSettledDate] = useState(() => todayPlainDate());
@@ -86,12 +86,12 @@ function SettleUpForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const amountCents = parseDollarsToCents(amountDollars) ?? 0;
+  const amountMinor = parseDecimalToMinor(amountDollars) ?? 0;
 
   useEffect(() => {
     setVenmoLink(null);
     setVenmoErr('');
-    if (method !== 'venmo' || !toUserId || amountCents <= 0 || fromUserId !== currentUserId) {
+    if (method !== 'venmo' || !toUserId || amountMinor <= 0 || fromUserId !== currentUserId) {
       return;
     }
     const controller = new AbortController();
@@ -99,7 +99,7 @@ function SettleUpForm({
       api
         .getVenmoLink(
           group.id,
-          { toUserId, amountCents, note },
+          { toUserId, amountMinor, note },
           controller.signal,
         )
         .then((res) => {
@@ -138,7 +138,7 @@ function SettleUpForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [group.id, method, fromUserId, toUserId, amountCents, note, currentUserId]);
+  }, [group.id, method, fromUserId, toUserId, amountMinor, note, currentUserId]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -147,7 +147,7 @@ function SettleUpForm({
       setError('Sender and recipient must be different members.');
       return;
     }
-    if (amountCents <= 0) {
+    if (amountMinor <= 0) {
       setError('Enter a payment amount greater than $0.00.');
       return;
     }
@@ -156,7 +156,7 @@ function SettleUpForm({
       await api.createSettlement(group.id, {
         from_user_id: fromUserId,
         to_user_id: toUserId,
-        amount_cents: amountCents,
+        amount_minor: amountMinor,
         method,
         note: note.trim() || undefined,
         settled_date: settledDate,
@@ -194,10 +194,10 @@ function SettleUpForm({
                 onClick={() => {
                   setFromUserId(tr.from_user_id);
                   setToUserId(tr.to_user_id);
-                  setAmountDollars(centsToInputValue(tr.amount_cents));
+                  setAmountDollars(minorToInputValue(tr.amount_minor));
                 }}
               >
-                {tr.from_name} → {tr.to_name} ({formatCents(tr.amount_cents)})
+                {tr.from_name} → {tr.to_name} ({formatMinor(tr.amount_minor)})
               </button>
             ))}
           </div>

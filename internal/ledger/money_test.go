@@ -5,9 +5,35 @@ import (
 	"testing"
 )
 
-func TestFormatCents(t *testing.T) {
+func TestCurrencyMinorUnitExponent(t *testing.T) {
 	tests := []struct {
-		cents int64
+		currency string
+		want     int
+	}{
+		{"USD", 2},
+		{"usd", 2},
+		{" EUR ", 2},
+		{"GBP", 2},
+		{"CAD", 2},
+		{"AUD", 2},
+		{"JPY", 0},
+		{"KRW", 0},
+		{"KWD", 3},
+		{"BHD", 3},
+		{"OMR", 3},
+		{"", 2},
+		{"ZZZ", 2},
+	}
+	for _, tc := range tests {
+		if got := CurrencyMinorUnitExponent(tc.currency); got != tc.want {
+			t.Errorf("CurrencyMinorUnitExponent(%q) = %d, want %d", tc.currency, got, tc.want)
+		}
+	}
+}
+
+func TestFormatMinor(t *testing.T) {
+	tests := []struct {
+		minor int64
 		want  string
 	}{
 		{0, "$0.00"},
@@ -24,16 +50,16 @@ func TestFormatCents(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		got := FormatCents(tc.cents)
+		got := FormatMinor(tc.minor)
 		if got != tc.want {
-			t.Errorf("FormatCents(%d) = %q, want %q", tc.cents, got, tc.want)
+			t.Errorf("FormatMinor(%d) = %q, want %q", tc.minor, got, tc.want)
 		}
 	}
 }
 
-func TestFormatSignedCents(t *testing.T) {
+func TestFormatSignedMinor(t *testing.T) {
 	tests := []struct {
-		cents int64
+		minor int64
 		want  string
 	}{
 		{0, "$0.00"},
@@ -45,9 +71,9 @@ func TestFormatSignedCents(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		got := FormatSignedCents(tc.cents)
+		got := FormatSignedMinor(tc.minor)
 		if got != tc.want {
-			t.Errorf("FormatSignedCents(%d) = %q, want %q", tc.cents, got, tc.want)
+			t.Errorf("FormatSignedMinor(%d) = %q, want %q", tc.minor, got, tc.want)
 		}
 	}
 }

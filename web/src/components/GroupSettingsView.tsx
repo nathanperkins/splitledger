@@ -6,7 +6,7 @@ import {
 } from '../api/client';
 import { formatDateWithYear } from '../lib/dates';
 import { splitExpenseDisplay } from '../lib/expenseLabel';
-import { formatCents, formatNum } from '../lib/money';
+import { formatMinor, formatNum } from '../lib/money';
 import {
   formatFrequencyBadge,
   formatFrequencyWeekdayLabel,
@@ -220,7 +220,7 @@ export function GroupSettingsView({
                       ))}
                     </div>
                     <div className="card-meta">
-                      {formatCents(rule.amount_cents)} · Paid by {rule.paid_by_name}
+                      {formatMinor(rule.amount_minor)} · Paid by {rule.paid_by_name}
                       {showAnchorDay
                         ? ` · Day ${rule.day_of_month}`
                         : weekdayLabel
@@ -648,7 +648,7 @@ function DefaultSplitSettingsCard({
           members={group.members}
           draft={draft}
           onChange={handleDraftChange}
-          amountCents={10000}
+          amountMinor={10000}
           allowedModes={['equal', 'percent', 'shares']}
           idPrefix="settings-default-split"
         />

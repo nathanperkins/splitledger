@@ -128,7 +128,7 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 		"description":     "Mystery",
 		"category":        "Nonexistent",
 		"expense_date":    "2026-12-01",
-		"amount_cents":    1000,
+		"amount_minor":    1000,
 		"paid_by_user_id": alex.ID,
 	})
 	if resp.StatusCode != http.StatusUnprocessableEntity {
@@ -139,7 +139,7 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "Trader Joe's Weekly Run",
 		"expense_date":    "2026-12-02",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": alex.ID,
 		"tags":            []string{"weekly"},
 	})
@@ -157,7 +157,7 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 		"description":     "Chewy AutoShip",
 		"category":        "  pets ",
 		"expense_date":    "2026-12-03",
-		"amount_cents":    4000,
+		"amount_minor":    4000,
 		"paid_by_user_id": alex.ID,
 		"tags":            []string{"vet"},
 	})
@@ -215,7 +215,7 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 
 	// 6a. Unrelated PATCH (omitting category) preserves removed "Pets".
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+petExp.ID, map[string]any{
-		"amount_cents": 4200,
+		"amount_minor": 4200,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("unrelated PATCH on archived category = %d body=%s", resp.StatusCode, string(body))
@@ -287,7 +287,7 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+gA+"/settlements", map[string]any{
 		"from_user_id": sam.ID,
 		"to_user_id":   alex.ID,
-		"amount_cents": 4600,
+		"amount_minor": 4600,
 		"method":       "venmo",
 		"settled_date": "2026-12-05",
 	})
@@ -321,7 +321,7 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 		"description":     "Trader Joe's",
 		"category":        "Groceries",
 		"expense_date":    "2026-12-04",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"paid_by_user_id": alex.ID,
 		"tags":            []string{"weekly", "organic"},
 	})
@@ -337,7 +337,7 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 		"refund_date":  "2026-12-05",
 		"mode":         "proportional",
 		"status":       "confirmed",
-		"amount_cents": 2000,
+		"amount_minor": 2000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create confirmed refund = %d body=%s", resp.StatusCode, string(body))
@@ -347,7 +347,7 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 		"refund_date":  "2026-12-06",
 		"mode":         "proportional",
 		"status":       "pending",
-		"amount_cents": 1000,
+		"amount_minor": 1000,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create pending refund = %d body=%s", resp.StatusCode, string(body))
@@ -358,7 +358,7 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 		"description":     "Neighborhood Vet",
 		"category":        "Pets",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    6000,
+		"amount_minor":    6000,
 		"paid_by_user_id": alex.ID,
 		"tags":            []string{"vet"},
 	})
@@ -373,7 +373,7 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 	}
 	var sum SpendingSummaryDTO
 	_ = json.Unmarshal(body, &sum)
-	if sum.GrossSpendCents != 16000 || sum.ConfirmedRefundsCents != 2000 || sum.NetSpendCents != 14000 || sum.PendingRefundsCents != 1000 {
+	if sum.GrossSpendMinor != 16000 || sum.ConfirmedRefundsMinor != 2000 || sum.NetSpendMinor != 14000 || sum.PendingRefundsMinor != 1000 {
 		t.Fatalf("unfiltered KPIs = %+v", sum)
 	}
 	if !slices.Equal(sum.AvailableCategories, []string{"Groceries", "Pets"}) {
@@ -382,10 +382,10 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 	if !slices.Equal(sum.AvailableTags, []string{"organic", "vet", "weekly"}) {
 		t.Fatalf("available_tags = %v, want [organic vet weekly]", sum.AvailableTags)
 	}
-	if len(sum.ByCategory) != 2 || sum.ByCategory[0].Category != "Groceries" || sum.ByCategory[0].NetSpendCents != 8000 || sum.ByCategory[0].PendingRefundsCents != 1000 {
+	if len(sum.ByCategory) != 2 || sum.ByCategory[0].Category != "Groceries" || sum.ByCategory[0].NetSpendMinor != 8000 || sum.ByCategory[0].PendingRefundsMinor != 1000 {
 		t.Fatalf("unexpected by_category: %+v", sum.ByCategory)
 	}
-	if sum.ByCategory[1].Category != "Pets" || sum.ByCategory[1].NetSpendCents != 6000 {
+	if sum.ByCategory[1].Category != "Pets" || sum.ByCategory[1].NetSpendMinor != 6000 {
 		t.Fatalf("unexpected second category: %+v", sum.ByCategory[1])
 	}
 
@@ -396,7 +396,7 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 	}
 	var petSum SpendingSummaryDTO
 	_ = json.Unmarshal(body, &petSum)
-	if petSum.ActiveCategory != "Pets" || petSum.GrossSpendCents != 6000 || petSum.NetSpendCents != 6000 || petSum.ConfirmedRefundsCents != 0 {
+	if petSum.ActiveCategory != "Pets" || petSum.GrossSpendMinor != 6000 || petSum.NetSpendMinor != 6000 || petSum.ConfirmedRefundsMinor != 0 {
 		t.Fatalf("filtered pets KPIs = %+v", petSum)
 	}
 	if !slices.Equal(petSum.AvailableCategories, []string{"Groceries", "Pets"}) {
@@ -419,7 +419,7 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 	}
 	var tagSum SpendingSummaryDTO
 	_ = json.Unmarshal(body, &tagSum)
-	if tagSum.ActiveTag != "weekly" || tagSum.GrossSpendCents != 10000 || tagSum.ConfirmedRefundsCents != 2000 || tagSum.NetSpendCents != 8000 || tagSum.PendingRefundsCents != 1000 {
+	if tagSum.ActiveTag != "weekly" || tagSum.GrossSpendMinor != 10000 || tagSum.ConfirmedRefundsMinor != 2000 || tagSum.NetSpendMinor != 8000 || tagSum.PendingRefundsMinor != 1000 {
 		t.Fatalf("filtered tag=weekly KPIs = %+v", tagSum)
 	}
 	if !slices.Equal(tagSum.AvailableCategories, []string{"Groceries", "Pets"}) {
@@ -443,7 +443,7 @@ func TestRecurringAndImportDraftCategories(t *testing.T) {
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
 		"description":     "Pet Insurance",
 		"category":        "Pets",
-		"amount_cents":    3500,
+		"amount_minor":    3500,
 		"paid_by_user_id": alex.ID,
 		"day_of_month":    1,
 		"next_run_date":   "2026-12-01",

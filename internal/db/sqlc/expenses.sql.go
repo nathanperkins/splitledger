@@ -44,12 +44,12 @@ func (q *Queries) AddReaction(ctx context.Context, arg AddReactionParams) (int64
 const createExpense = `-- name: CreateExpense :one
 INSERT INTO expenses (
     id, group_id, payee, description, icon, category, tags_json, metadata_json,
-    expense_date, amount_cents, currency, paid_by_user_id, split_mode,
-    tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at,
+    expense_date, amount_minor, currency, paid_by_user_id, split_mode,
+    tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at,
     created_by, created_at, updated_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee
 `
 
 type CreateExpenseParams struct {
@@ -62,12 +62,12 @@ type CreateExpenseParams struct {
 	TagsJson          string         `json:"tags_json"`
 	MetadataJson      string         `json:"metadata_json"`
 	ExpenseDate       string         `json:"expense_date"`
-	AmountCents       int64          `json:"amount_cents"`
+	AmountMinor       int64          `json:"amount_minor"`
 	Currency          string         `json:"currency"`
 	PaidByUserID      string         `json:"paid_by_user_id"`
 	SplitMode         string         `json:"split_mode"`
-	TaxCents          int64          `json:"tax_cents"`
-	TipCents          int64          `json:"tip_cents"`
+	TaxMinor          int64          `json:"tax_minor"`
+	TipMinor          int64          `json:"tip_minor"`
 	ReceiptUri        sql.NullString `json:"receipt_uri"`
 	ImportFingerprint sql.NullString `json:"import_fingerprint"`
 	DeletedAt         sql.NullString `json:"deleted_at"`
@@ -87,12 +87,12 @@ func (q *Queries) CreateExpense(ctx context.Context, arg CreateExpenseParams) (E
 		arg.TagsJson,
 		arg.MetadataJson,
 		arg.ExpenseDate,
-		arg.AmountCents,
+		arg.AmountMinor,
 		arg.Currency,
 		arg.PaidByUserID,
 		arg.SplitMode,
-		arg.TaxCents,
-		arg.TipCents,
+		arg.TaxMinor,
+		arg.TipMinor,
 		arg.ReceiptUri,
 		arg.ImportFingerprint,
 		arg.DeletedAt,
@@ -109,12 +109,12 @@ func (q *Queries) CreateExpense(ctx context.Context, arg CreateExpenseParams) (E
 		&i.TagsJson,
 		&i.MetadataJson,
 		&i.ExpenseDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.PaidByUserID,
 		&i.SplitMode,
-		&i.TaxCents,
-		&i.TipCents,
+		&i.TaxMinor,
+		&i.TipMinor,
 		&i.ReceiptUri,
 		&i.ImportFingerprint,
 		&i.DeletedAt,
@@ -203,7 +203,7 @@ func (q *Queries) DeleteReaction(ctx context.Context, arg DeleteReactionParams) 
 }
 
 const getExpenseByID = `-- name: GetExpenseByID :one
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee FROM expenses WHERE id = ?
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee FROM expenses WHERE id = ?
 `
 
 func (q *Queries) GetExpenseByID(ctx context.Context, id string) (Expense, error) {
@@ -217,12 +217,12 @@ func (q *Queries) GetExpenseByID(ctx context.Context, id string) (Expense, error
 		&i.TagsJson,
 		&i.MetadataJson,
 		&i.ExpenseDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.PaidByUserID,
 		&i.SplitMode,
-		&i.TaxCents,
-		&i.TipCents,
+		&i.TaxMinor,
+		&i.TipMinor,
 		&i.ReceiptUri,
 		&i.ImportFingerprint,
 		&i.DeletedAt,
@@ -261,7 +261,7 @@ func (q *Queries) GetExpenseCommentInGroup(ctx context.Context, arg GetExpenseCo
 }
 
 const getExpenseInGroup = `-- name: GetExpenseInGroup :one
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee FROM expenses WHERE id = ? AND group_id = ?
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee FROM expenses WHERE id = ? AND group_id = ?
 `
 
 type GetExpenseInGroupParams struct {
@@ -280,12 +280,12 @@ func (q *Queries) GetExpenseInGroup(ctx context.Context, arg GetExpenseInGroupPa
 		&i.TagsJson,
 		&i.MetadataJson,
 		&i.ExpenseDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.PaidByUserID,
 		&i.SplitMode,
-		&i.TaxCents,
-		&i.TipCents,
+		&i.TaxMinor,
+		&i.TipMinor,
 		&i.ReceiptUri,
 		&i.ImportFingerprint,
 		&i.DeletedAt,
@@ -299,7 +299,7 @@ func (q *Queries) GetExpenseInGroup(ctx context.Context, arg GetExpenseInGroupPa
 }
 
 const insertExpenseItem = `-- name: InsertExpenseItem :exec
-INSERT INTO expense_items (id, expense_id, name, amount_cents, quantity, assigned_user_ids_json)
+INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)
 VALUES (?, ?, ?, ?, ?, ?)
 `
 
@@ -307,7 +307,7 @@ type InsertExpenseItemParams struct {
 	ID                  string `json:"id"`
 	ExpenseID           string `json:"expense_id"`
 	Name                string `json:"name"`
-	AmountCents         int64  `json:"amount_cents"`
+	AmountMinor         int64  `json:"amount_minor"`
 	Quantity            int64  `json:"quantity"`
 	AssignedUserIdsJson string `json:"assigned_user_ids_json"`
 }
@@ -317,7 +317,7 @@ func (q *Queries) InsertExpenseItem(ctx context.Context, arg InsertExpenseItemPa
 		arg.ID,
 		arg.ExpenseID,
 		arg.Name,
-		arg.AmountCents,
+		arg.AmountMinor,
 		arg.Quantity,
 		arg.AssignedUserIdsJson,
 	)
@@ -325,7 +325,7 @@ func (q *Queries) InsertExpenseItem(ctx context.Context, arg InsertExpenseItemPa
 }
 
 const insertExpenseSplit = `-- name: InsertExpenseSplit :exec
-INSERT INTO expense_splits (id, expense_id, user_id, owed_cents, share_value)
+INSERT INTO expense_splits (id, expense_id, user_id, owed_minor, share_value)
 VALUES (?, ?, ?, ?, ?)
 `
 
@@ -333,7 +333,7 @@ type InsertExpenseSplitParams struct {
 	ID         string  `json:"id"`
 	ExpenseID  string  `json:"expense_id"`
 	UserID     string  `json:"user_id"`
-	OwedCents  int64   `json:"owed_cents"`
+	OwedMinor  int64   `json:"owed_minor"`
 	ShareValue float64 `json:"share_value"`
 }
 
@@ -342,14 +342,14 @@ func (q *Queries) InsertExpenseSplit(ctx context.Context, arg InsertExpenseSplit
 		arg.ID,
 		arg.ExpenseID,
 		arg.UserID,
-		arg.OwedCents,
+		arg.OwedMinor,
 		arg.ShareValue,
 	)
 	return err
 }
 
 const listDuplicateCandidateExpenses = `-- name: ListDuplicateCandidateExpenses :many
-SELECT id, payee, description, expense_date, amount_cents, paid_by_user_id, import_fingerprint
+SELECT id, payee, description, expense_date, amount_minor, paid_by_user_id, import_fingerprint
 FROM expenses
 WHERE group_id = ?
   AND deleted_at IS NULL
@@ -372,7 +372,7 @@ type ListDuplicateCandidateExpensesRow struct {
 	Payee             string         `json:"payee"`
 	Description       string         `json:"description"`
 	ExpenseDate       string         `json:"expense_date"`
-	AmountCents       int64          `json:"amount_cents"`
+	AmountMinor       int64          `json:"amount_minor"`
 	PaidByUserID      string         `json:"paid_by_user_id"`
 	ImportFingerprint sql.NullString `json:"import_fingerprint"`
 }
@@ -397,7 +397,7 @@ func (q *Queries) ListDuplicateCandidateExpenses(ctx context.Context, arg ListDu
 			&i.Payee,
 			&i.Description,
 			&i.ExpenseDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.PaidByUserID,
 			&i.ImportFingerprint,
 		); err != nil {
@@ -450,7 +450,7 @@ func (q *Queries) ListExpenseComments(ctx context.Context, expenseID string) ([]
 }
 
 const listExpenseItems = `-- name: ListExpenseItems :many
-SELECT id, expense_id, name, amount_cents, quantity, assigned_user_ids_json FROM expense_items
+SELECT id, expense_id, name, amount_minor, quantity, assigned_user_ids_json FROM expense_items
 WHERE expense_id = ?
 ORDER BY rowid ASC
 `
@@ -468,7 +468,7 @@ func (q *Queries) ListExpenseItems(ctx context.Context, expenseID string) ([]Exp
 			&i.ID,
 			&i.ExpenseID,
 			&i.Name,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Quantity,
 			&i.AssignedUserIdsJson,
 		); err != nil {
@@ -486,7 +486,7 @@ func (q *Queries) ListExpenseItems(ctx context.Context, expenseID string) ([]Exp
 }
 
 const listExpenseSplits = `-- name: ListExpenseSplits :many
-SELECT id, expense_id, user_id, owed_cents, share_value FROM expense_splits
+SELECT id, expense_id, user_id, owed_minor, share_value FROM expense_splits
 WHERE expense_id = ?
 ORDER BY user_id ASC
 `
@@ -504,7 +504,7 @@ func (q *Queries) ListExpenseSplits(ctx context.Context, expenseID string) ([]Ex
 			&i.ID,
 			&i.ExpenseID,
 			&i.UserID,
-			&i.OwedCents,
+			&i.OwedMinor,
 			&i.ShareValue,
 		); err != nil {
 			return nil, err
@@ -521,7 +521,7 @@ func (q *Queries) ListExpenseSplits(ctx context.Context, expenseID string) ([]Ex
 }
 
 const listGroupActiveExpenses = `-- name: ListGroupActiveExpenses :many
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee FROM expenses
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee FROM expenses
 WHERE group_id = ? AND deleted_at IS NULL
 ORDER BY expense_date DESC, created_at DESC, rowid DESC
 `
@@ -543,12 +543,12 @@ func (q *Queries) ListGroupActiveExpenses(ctx context.Context, groupID string) (
 			&i.TagsJson,
 			&i.MetadataJson,
 			&i.ExpenseDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Currency,
 			&i.PaidByUserID,
 			&i.SplitMode,
-			&i.TaxCents,
-			&i.TipCents,
+			&i.TaxMinor,
+			&i.TipMinor,
 			&i.ReceiptUri,
 			&i.ImportFingerprint,
 			&i.DeletedAt,
@@ -645,7 +645,7 @@ func (q *Queries) ListGroupComments(ctx context.Context, groupID string) ([]Expe
 }
 
 const listGroupExpenseItems = `-- name: ListGroupExpenseItems :many
-SELECT ei.id, ei.expense_id, ei.name, ei.amount_cents, ei.quantity, ei.assigned_user_ids_json
+SELECT ei.id, ei.expense_id, ei.name, ei.amount_minor, ei.quantity, ei.assigned_user_ids_json
 FROM expense_items ei
 INNER JOIN expenses e ON e.id = ei.expense_id
 WHERE e.group_id = ?
@@ -665,7 +665,7 @@ func (q *Queries) ListGroupExpenseItems(ctx context.Context, groupID string) ([]
 			&i.ID,
 			&i.ExpenseID,
 			&i.Name,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Quantity,
 			&i.AssignedUserIdsJson,
 		); err != nil {
@@ -683,7 +683,7 @@ func (q *Queries) ListGroupExpenseItems(ctx context.Context, groupID string) ([]
 }
 
 const listGroupExpenseSplits = `-- name: ListGroupExpenseSplits :many
-SELECT es.id, es.expense_id, es.user_id, es.owed_cents, es.share_value
+SELECT es.id, es.expense_id, es.user_id, es.owed_minor, es.share_value
 FROM expense_splits es
 INNER JOIN expenses e ON e.id = es.expense_id
 WHERE e.group_id = ?
@@ -703,7 +703,7 @@ func (q *Queries) ListGroupExpenseSplits(ctx context.Context, groupID string) ([
 			&i.ID,
 			&i.ExpenseID,
 			&i.UserID,
-			&i.OwedCents,
+			&i.OwedMinor,
 			&i.ShareValue,
 		); err != nil {
 			return nil, err
@@ -720,7 +720,7 @@ func (q *Queries) ListGroupExpenseSplits(ctx context.Context, groupID string) ([
 }
 
 const listGroupExpenses = `-- name: ListGroupExpenses :many
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee FROM expenses
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee FROM expenses
 WHERE group_id = ?
 ORDER BY expense_date DESC, created_at DESC, rowid DESC
 `
@@ -742,12 +742,12 @@ func (q *Queries) ListGroupExpenses(ctx context.Context, groupID string) ([]Expe
 			&i.TagsJson,
 			&i.MetadataJson,
 			&i.ExpenseDate,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Currency,
 			&i.PaidByUserID,
 			&i.SplitMode,
-			&i.TaxCents,
-			&i.TipCents,
+			&i.TaxMinor,
+			&i.TipMinor,
 			&i.ReceiptUri,
 			&i.ImportFingerprint,
 			&i.DeletedAt,
@@ -855,7 +855,7 @@ UPDATE expenses
 SET deleted_at = NULL,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NOT NULL
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee
 `
 
 type RestoreExpenseParams struct {
@@ -875,12 +875,12 @@ func (q *Queries) RestoreExpense(ctx context.Context, arg RestoreExpenseParams) 
 		&i.TagsJson,
 		&i.MetadataJson,
 		&i.ExpenseDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.PaidByUserID,
 		&i.SplitMode,
-		&i.TaxCents,
-		&i.TipCents,
+		&i.TaxMinor,
+		&i.TipMinor,
 		&i.ReceiptUri,
 		&i.ImportFingerprint,
 		&i.DeletedAt,
@@ -898,7 +898,7 @@ UPDATE expenses
 SET deleted_at = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee
 `
 
 type SoftDeleteExpenseParams struct {
@@ -924,12 +924,12 @@ func (q *Queries) SoftDeleteExpense(ctx context.Context, arg SoftDeleteExpensePa
 		&i.TagsJson,
 		&i.MetadataJson,
 		&i.ExpenseDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.PaidByUserID,
 		&i.SplitMode,
-		&i.TaxCents,
-		&i.TipCents,
+		&i.TaxMinor,
+		&i.TipMinor,
 		&i.ReceiptUri,
 		&i.ImportFingerprint,
 		&i.DeletedAt,
@@ -951,17 +951,17 @@ SET payee = ?,
     tags_json = ?,
     metadata_json = ?,
     expense_date = ?,
-    amount_cents = ?,
+    amount_minor = ?,
     currency = ?,
     paid_by_user_id = ?,
     split_mode = ?,
-    tax_cents = ?,
-    tip_cents = ?,
+    tax_minor = ?,
+    tip_minor = ?,
     receipt_uri = ?,
     import_fingerprint = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ?
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee
 `
 
 type UpdateExpenseParams struct {
@@ -972,12 +972,12 @@ type UpdateExpenseParams struct {
 	TagsJson          string         `json:"tags_json"`
 	MetadataJson      string         `json:"metadata_json"`
 	ExpenseDate       string         `json:"expense_date"`
-	AmountCents       int64          `json:"amount_cents"`
+	AmountMinor       int64          `json:"amount_minor"`
 	Currency          string         `json:"currency"`
 	PaidByUserID      string         `json:"paid_by_user_id"`
 	SplitMode         string         `json:"split_mode"`
-	TaxCents          int64          `json:"tax_cents"`
-	TipCents          int64          `json:"tip_cents"`
+	TaxMinor          int64          `json:"tax_minor"`
+	TipMinor          int64          `json:"tip_minor"`
 	ReceiptUri        sql.NullString `json:"receipt_uri"`
 	ImportFingerprint sql.NullString `json:"import_fingerprint"`
 	UpdatedAt         string         `json:"updated_at"`
@@ -994,12 +994,12 @@ func (q *Queries) UpdateExpense(ctx context.Context, arg UpdateExpenseParams) (E
 		arg.TagsJson,
 		arg.MetadataJson,
 		arg.ExpenseDate,
-		arg.AmountCents,
+		arg.AmountMinor,
 		arg.Currency,
 		arg.PaidByUserID,
 		arg.SplitMode,
-		arg.TaxCents,
-		arg.TipCents,
+		arg.TaxMinor,
+		arg.TipMinor,
 		arg.ReceiptUri,
 		arg.ImportFingerprint,
 		arg.UpdatedAt,
@@ -1015,12 +1015,12 @@ func (q *Queries) UpdateExpense(ctx context.Context, arg UpdateExpenseParams) (E
 		&i.TagsJson,
 		&i.MetadataJson,
 		&i.ExpenseDate,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Currency,
 		&i.PaidByUserID,
 		&i.SplitMode,
-		&i.TaxCents,
-		&i.TipCents,
+		&i.TaxMinor,
+		&i.TipMinor,
 		&i.ReceiptUri,
 		&i.ImportFingerprint,
 		&i.DeletedAt,

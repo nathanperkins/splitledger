@@ -118,7 +118,7 @@ func (sc *scenarioContext) givenUserAlreadyHasExpense(userName, desc, date, amou
 	if err != nil {
 		return err
 	}
-	cents, err := parseDollarCents(amountStr)
+	cents, err := parseDollarMinor(amountStr)
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func (sc *scenarioContext) givenUserAlreadyHasExpense(userName, desc, date, amou
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    date,
-		"amount_cents":    cents,
+		"amount_minor":    cents,
 		"paid_by_user_id": u.ID,
 		"tags":            tags,
 	}, u.ID, &created)
@@ -749,7 +749,7 @@ func (sc *scenarioContext) whenUserClicksCommitSelected() error {
 }
 
 func (sc *scenarioContext) thenExpenseAddedAboveLineTagged(desc, amtStr, tagsCSV string) error {
-	cents, err := parseDollarCents(amtStr)
+	cents, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -759,8 +759,8 @@ func (sc *scenarioContext) thenExpenseAddedAboveLineTagged(desc, amtStr, tagsCSV
 	}
 	for _, exp := range ledgerResp.OpenExpenses {
 		if exp.Description == desc {
-			if exp.AmountCents != cents {
-				return fmt.Errorf("expense %q amount_cents = %d, want %d", desc, exp.AmountCents, cents)
+			if exp.AmountMinor != cents {
+				return fmt.Errorf("expense %q amount_minor = %d, want %d", desc, exp.AmountMinor, cents)
 			}
 			for _, want := range strings.Split(tagsCSV, ",") {
 				tag := strings.TrimSpace(want)
@@ -775,7 +775,7 @@ func (sc *scenarioContext) thenExpenseAddedAboveLineTagged(desc, amtStr, tagsCSV
 }
 
 func (sc *scenarioContext) thenConfirmedRefundAboveLine(amtStr, parentDesc string) error {
-	cents, err := parseDollarCents(amtStr)
+	cents, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -785,7 +785,7 @@ func (sc *scenarioContext) thenConfirmedRefundAboveLine(amtStr, parentDesc strin
 	}
 	for _, ref := range ledgerResp.OpenRefunds {
 		if ref.ExpenseDescription == parentDesc {
-			if ref.AmountCents != cents || ref.Status != "confirmed" {
+			if ref.AmountMinor != cents || ref.Status != "confirmed" {
 				return fmt.Errorf("refund unexpected: %+v", ref)
 			}
 			return nil

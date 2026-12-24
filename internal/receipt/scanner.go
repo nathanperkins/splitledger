@@ -43,12 +43,12 @@ const (
 	maxTagBytes     = 64
 )
 
-var maxLedgerBig = big.NewInt(ledger.MaxLedgerAmountCents)
+var maxLedgerBig = big.NewInt(ledger.MaxLedgerAmountMinor)
 
 // LineItem represents a single extracted line item from a receipt image.
 type LineItem struct {
 	Name        string `json:"name"`
-	AmountCents int64  `json:"amount_cents"`
+	AmountMinor int64  `json:"amount_minor"`
 	Quantity    int    `json:"quantity"`
 }
 
@@ -59,9 +59,9 @@ type ExtractionResult struct {
 	Icon          string     `json:"icon"`
 	SuggestedTags []string   `json:"suggested_tags"`
 	Items         []LineItem `json:"items"`
-	TaxCents      int64      `json:"tax_cents"`
-	TipCents      int64      `json:"tip_cents"`
-	TotalCents    int64      `json:"total_cents"`
+	TaxMinor      int64      `json:"tax_minor"`
+	TipMinor      int64      `json:"tip_minor"`
+	TotalMinor    int64      `json:"total_minor"`
 	ParserMode    string     `json:"parser_mode"`
 	Warnings      []string   `json:"warnings"`
 }
@@ -210,7 +210,7 @@ func receiptResponseSchema() *genai.Schema {
 							Type:        genai.TypeString,
 							Description: "Concise item description.",
 						},
-						"amount_cents": {
+						"amount_minor": {
 							Type:        genai.TypeInteger,
 							Minimum:     &minZero,
 							Description: "Line total in integer USD cents (non-negative).",
@@ -221,26 +221,26 @@ func receiptResponseSchema() *genai.Schema {
 							Description: "Item quantity (integer >= 1).",
 						},
 					},
-					Required: []string{"name", "amount_cents", "quantity"},
+					Required: []string{"name", "amount_minor", "quantity"},
 				},
 			},
-			"tax_cents": {
+			"tax_minor": {
 				Type:        genai.TypeInteger,
 				Minimum:     &minZero,
 				Description: "Total tax in integer USD cents.",
 			},
-			"tip_cents": {
+			"tip_minor": {
 				Type:        genai.TypeInteger,
 				Minimum:     &minZero,
 				Description: "Total tip or gratuity in integer USD cents.",
 			},
-			"total_cents": {
+			"total_minor": {
 				Type:        genai.TypeInteger,
 				Minimum:     &minZero,
 				Description: "Final printed grand total in integer USD cents.",
 			},
 		},
-		Required: []string{"merchant", "date", "icon", "suggested_tags", "items", "tax_cents", "tip_cents", "total_cents"},
+		Required: []string{"merchant", "date", "icon", "suggested_tags", "items", "tax_minor", "tip_minor", "total_minor"},
 	}
 }
 
@@ -251,7 +251,7 @@ func (s *Scanner) callGemini(ctx context.Context, req ExtractRequest) ([]byte, e
 	}
 
 	autoCont := false
-	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_cents) and integer quantity (>=1), tax_cents, tip_cents, and final printed total_cents from this receipt image. Do not invent tax or tip if absent; use 0."
+	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from this receipt image. Do not invent tax or tip if absent; use 0."
 	contents := []*genai.Content{
 		genai.NewContentFromParts([]*genai.Part{
 			genai.NewPartFromText(prompt),
@@ -299,13 +299,13 @@ func mockExtract(filename string, now time.Time) ExtractionResult {
 			Icon:          "🍽️",
 			SuggestedTags: []string{"dining", "ramen"},
 			Items: []LineItem{
-				{Name: "Ramen Bowl", AmountCents: 3200, Quantity: 2},
-				{Name: "Gyoza", AmountCents: 1400, Quantity: 1},
-				{Name: "Matcha Tea", AmountCents: 1400, Quantity: 2},
+				{Name: "Ramen Bowl", AmountMinor: 3200, Quantity: 2},
+				{Name: "Gyoza", AmountMinor: 1400, Quantity: 1},
+				{Name: "Matcha Tea", AmountMinor: 1400, Quantity: 2},
 			},
-			TaxCents:   500,
-			TipCents:   1000,
-			TotalCents: total,
+			TaxMinor:   500,
+			TipMinor:   1000,
+			TotalMinor: total,
 			ParserMode: ModeMock,
 			Warnings:   []string{MockWarningText},
 		}
@@ -321,12 +321,12 @@ func mockExtract(filename string, now time.Time) ExtractionResult {
 		Icon:          "🛒",
 		SuggestedTags: []string{"groceries", "household"},
 		Items: []LineItem{
-			{Name: "Dish Soap", AmountCents: 1000, Quantity: 1},
-			{Name: "Running Hat", AmountCents: 3000, Quantity: 1},
+			{Name: "Dish Soap", AmountMinor: 1000, Quantity: 1},
+			{Name: "Running Hat", AmountMinor: 3000, Quantity: 1},
 		},
-		TaxCents:   400,
-		TipCents:   0,
-		TotalCents: total,
+		TaxMinor:   400,
+		TipMinor:   0,
+		TotalMinor: total,
 		ParserMode: ModeMock,
 		Warnings:   []string{MockWarningText},
 	}
@@ -336,7 +336,7 @@ func mockExtract(filename string, now time.Time) ExtractionResult {
 // with ledger.SuggestTags(merchant, history) (preserving merchant history tags first),
 // enforces DTO length/quantity/amount bounds using *big.Int arithmetic, guarantees non-nil
 // slices, and appends a mismatch warning whenever sum(items) + tax + tip differs from
-// printed total_cents. It is idempotent so both Scanner and HTTP handlers can safely call it.
+// printed total_minor. It is idempotent so both Scanner and HTTP handlers can safely call it.
 func NormalizeAndCheck(res ExtractionResult, history map[string][]string) ExtractionResult {
 	res.Merchant = truncateUTF8Bytes(strings.TrimSpace(res.Merchant), maxMerchantLen)
 	if res.Merchant == "" {
@@ -368,20 +368,20 @@ func NormalizeAndCheck(res ExtractionResult, history map[string][]string) Extrac
 			break
 		}
 		name := truncateUTF8Bytes(strings.TrimSpace(it.Name), maxItemNameLen)
-		if name == "" && it.AmountCents == 0 {
+		if name == "" && it.AmountMinor == 0 {
 			continue
 		}
 		if name == "" {
 			name = "Item"
 		}
-		if it.AmountCents < 0 {
-			warnings = appendUnique(warnings, fmt.Sprintf("Skipped negative line item %q (%s) — discounts should be adjusted manually.", name, ledger.FormatCents(it.AmountCents)))
+		if it.AmountMinor < 0 {
+			warnings = appendUnique(warnings, fmt.Sprintf("Skipped negative line item %q (%s) — discounts should be adjusted manually.", name, ledger.FormatMinor(it.AmountMinor)))
 			continue
 		}
-		amt := it.AmountCents
-		if amt > ledger.MaxLedgerAmountCents {
+		amt := it.AmountMinor
+		if amt > ledger.MaxLedgerAmountMinor {
 			warnings = appendUnique(warnings, fmt.Sprintf("Line item %q amount exceeded maximum ledger limit and was capped.", name))
-			amt = ledger.MaxLedgerAmountCents
+			amt = ledger.MaxLedgerAmountMinor
 		}
 		qty := it.Quantity
 		if qty < 1 {
@@ -392,33 +392,33 @@ func NormalizeAndCheck(res ExtractionResult, history map[string][]string) Extrac
 		}
 		cleanItems = append(cleanItems, LineItem{
 			Name:        name,
-			AmountCents: amt,
+			AmountMinor: amt,
 			Quantity:    qty,
 		})
 		itemSum.Add(itemSum, big.NewInt(amt))
 	}
 	res.Items = cleanItems
 
-	if res.TaxCents < 0 {
+	if res.TaxMinor < 0 {
 		warnings = appendUnique(warnings, "Negative tax amount from extractor was reset to $0.00.")
-		res.TaxCents = 0
-	} else if res.TaxCents > ledger.MaxLedgerAmountCents {
+		res.TaxMinor = 0
+	} else if res.TaxMinor > ledger.MaxLedgerAmountMinor {
 		warnings = appendUnique(warnings, "Tax amount exceeded maximum ledger limit and was capped.")
-		res.TaxCents = ledger.MaxLedgerAmountCents
+		res.TaxMinor = ledger.MaxLedgerAmountMinor
 	}
-	if res.TipCents < 0 {
+	if res.TipMinor < 0 {
 		warnings = appendUnique(warnings, "Negative tip amount from extractor was reset to $0.00.")
-		res.TipCents = 0
-	} else if res.TipCents > ledger.MaxLedgerAmountCents {
+		res.TipMinor = 0
+	} else if res.TipMinor > ledger.MaxLedgerAmountMinor {
 		warnings = appendUnique(warnings, "Tip amount exceeded maximum ledger limit and was capped.")
-		res.TipCents = ledger.MaxLedgerAmountCents
+		res.TipMinor = ledger.MaxLedgerAmountMinor
 	}
-	if res.TotalCents < 0 {
+	if res.TotalMinor < 0 {
 		warnings = appendUnique(warnings, "Negative printed total from extractor was ignored.")
-		res.TotalCents = 0
-	} else if res.TotalCents > ledger.MaxLedgerAmountCents {
+		res.TotalMinor = 0
+	} else if res.TotalMinor > ledger.MaxLedgerAmountMinor {
 		warnings = appendUnique(warnings, "Printed total exceeded maximum ledger limit and was capped.")
-		res.TotalCents = ledger.MaxLedgerAmountCents
+		res.TotalMinor = ledger.MaxLedgerAmountMinor
 	}
 
 	// Preserve merchant history / keyword-rule tags ahead of potentially noisy LLM tags.
@@ -450,29 +450,29 @@ func NormalizeAndCheck(res ExtractionResult, history map[string][]string) Extrac
 		res.Icon = "🧾"
 	}
 
-	computedTotal := new(big.Int).Add(itemSum, big.NewInt(res.TaxCents))
-	computedTotal.Add(computedTotal, big.NewInt(res.TipCents))
+	computedTotal := new(big.Int).Add(itemSum, big.NewInt(res.TaxMinor))
+	computedTotal.Add(computedTotal, big.NewInt(res.TipMinor))
 	if computedTotal.Cmp(maxLedgerBig) > 0 {
 		warnings = appendUnique(warnings, "Computed sum of items, tax, and tip exceeds maximum ledger limit — please review and adjust.")
 	}
 
-	if res.TotalCents == 0 && computedTotal.Sign() > 0 {
+	if res.TotalMinor == 0 && computedTotal.Sign() > 0 {
 		if computedTotal.Cmp(maxLedgerBig) > 0 {
-			res.TotalCents = ledger.MaxLedgerAmountCents
+			res.TotalMinor = ledger.MaxLedgerAmountMinor
 		} else {
-			res.TotalCents = computedTotal.Int64()
+			res.TotalMinor = computedTotal.Int64()
 		}
-	} else if res.TotalCents > 0 {
-		printedBig := big.NewInt(res.TotalCents)
+	} else if res.TotalMinor > 0 {
+		printedBig := big.NewInt(res.TotalMinor)
 		if computedTotal.Cmp(printedBig) != 0 {
 			diff := new(big.Int).Sub(printedBig, computedTotal)
 			diff.Abs(diff)
 			if !hasWarningSubstring(warnings, "differ from printed total") {
 				warnings = append(warnings, fmt.Sprintf(
 					"Extracted items + tax + tip (%s) differ from printed total (%s) by %s — please verify before saving.",
-					formatBigCents(computedTotal),
-					formatBigCents(printedBig),
-					formatBigCents(diff),
+					formatBigMinor(computedTotal),
+					formatBigMinor(printedBig),
+					formatBigMinor(diff),
 				))
 			}
 		}
@@ -482,9 +482,9 @@ func NormalizeAndCheck(res ExtractionResult, history map[string][]string) Extrac
 	return res
 }
 
-func formatBigCents(v *big.Int) string {
+func formatBigMinor(v *big.Int) string {
 	if v.IsInt64() {
-		return ledger.FormatCents(v.Int64())
+		return ledger.FormatMinor(v.Int64())
 	}
 	neg := v.Sign() < 0
 	abs := new(big.Int).Abs(v)

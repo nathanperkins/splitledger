@@ -7,20 +7,36 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // DefaultCurrency is the default ISO 4217 currency code for ledger records.
 const DefaultCurrency = "USD"
 
-// FormatCents formats an integer cent amount as USD (e.g., "$10.00", "-$5.00", "$0.00").
+// CurrencyMinorUnitExponent returns the ISO 4217 minor-unit exponent for currency
+// (e.g., USD/EUR/GBP/CAD/AUD → 2, JPY/KRW → 0, KWD/BHD/OMR → 3). Unknown codes default to 2.
+func CurrencyMinorUnitExponent(currency string) int {
+	switch strings.ToUpper(strings.TrimSpace(currency)) {
+	case "JPY", "KRW":
+		return 0
+	case "KWD", "BHD", "OMR":
+		return 3
+	case "USD", "EUR", "GBP", "CAD", "AUD":
+		return 2
+	default:
+		return 2
+	}
+}
+
+// FormatMinor formats an integer minor-unit amount as USD (e.g., "$10.00", "-$5.00", "$0.00").
 // It computes magnitude in uint64 so math.MinInt64 never overflows.
-func FormatCents(cents int64) string {
-	neg := cents < 0
+func FormatMinor(minor int64) string {
+	neg := minor < 0
 	var mag uint64
 	if neg {
-		mag = uint64(-(cents + 1)) + 1
+		mag = uint64(-(minor + 1)) + 1
 	} else {
-		mag = uint64(cents)
+		mag = uint64(minor)
 	}
 	dollars := mag / 100
 	rem := mag % 100
@@ -30,22 +46,22 @@ func FormatCents(cents int64) string {
 	return fmt.Sprintf("$%d.%02d", dollars, rem)
 }
 
-// FormatSignedCents formats an integer cent amount with an explicit leading "+"
+// FormatSignedMinor formats an integer minor-unit amount with an explicit leading "+"
 // for positive values (e.g., "+$10.00", "-$5.00", "$0.00").
-func FormatSignedCents(cents int64) string {
-	if cents > 0 {
-		return "+" + FormatCents(cents)
+func FormatSignedMinor(minor int64) string {
+	if minor > 0 {
+		return "+" + FormatMinor(minor)
 	}
-	return FormatCents(cents)
+	return FormatMinor(minor)
 }
 
-// AllocateExactWeights splits totalCents across keys proportionally to non-negative
+// AllocateExactWeights splits totalMinor across keys proportionally to non-negative
 // integer weights using exact big.Int arithmetic and largest-remainder rounding.
-// Leftover cents go to keys with the largest exact remainders, tie-breaking by
-// userID ascending. The returned amounts strictly sum to totalCents.
-func AllocateExactWeights(totalCents int64, weights map[string]int64) (map[string]int64, error) {
-	if totalCents < 0 {
-		return nil, fmt.Errorf("total cents must be non-negative, got %d", totalCents)
+// Leftover minor units go to keys with the largest exact remainders, tie-breaking by
+// userID ascending. The returned amounts strictly sum to totalMinor.
+func AllocateExactWeights(totalMinor int64, weights map[string]int64) (map[string]int64, error) {
+	if totalMinor < 0 {
+		return nil, fmt.Errorf("total minor units must be non-negative, got %d", totalMinor)
 	}
 	if len(weights) == 0 {
 		return nil, errors.New("weights must not be empty")
@@ -66,7 +82,7 @@ func AllocateExactWeights(totalCents int64, weights map[string]int64) (map[strin
 	}
 
 	result := make(map[string]int64, len(weights))
-	if totalCents == 0 {
+	if totalMinor == 0 {
 		for userID := range weights {
 			result[userID] = 0
 		}
@@ -78,7 +94,7 @@ func AllocateExactWeights(totalCents int64, weights map[string]int64) (map[strin
 		rem    *big.Int
 	}
 
-	totalBig := big.NewInt(totalCents)
+	totalBig := big.NewInt(totalMinor)
 	remainders := make([]remainderEntry, 0, len(weights))
 	var assigned int64
 
@@ -104,20 +120,20 @@ func AllocateExactWeights(totalCents int64, weights map[string]int64) (map[strin
 		return 0
 	})
 
-	leftover := totalCents - assigned
+	leftover := totalMinor - assigned
 	for i := int64(0); i < leftover; i++ {
 		result[remainders[i].userID]++
 	}
 	return result, nil
 }
 
-// AllocateFloatWeights splits totalCents across keys proportionally to non-negative
+// AllocateFloatWeights splits totalMinor across keys proportionally to non-negative
 // finite float64 weights using exact big.Rat decimal parsing and largest-remainder
-// rounding. Leftover cents go to keys with the largest exact remainders,
-// tie-breaking by userID ascending. The returned amounts strictly sum to totalCents.
-func AllocateFloatWeights(totalCents int64, weights map[string]float64) (map[string]int64, error) {
-	if totalCents < 0 {
-		return nil, fmt.Errorf("total cents must be non-negative, got %d", totalCents)
+// rounding. Leftover minor units go to keys with the largest exact remainders,
+// tie-breaking by userID ascending. The returned amounts strictly sum to totalMinor.
+func AllocateFloatWeights(totalMinor int64, weights map[string]float64) (map[string]int64, error) {
+	if totalMinor < 0 {
+		return nil, fmt.Errorf("total minor units must be non-negative, got %d", totalMinor)
 	}
 	if len(weights) == 0 {
 		return nil, errors.New("weights must not be empty")
@@ -141,7 +157,7 @@ func AllocateFloatWeights(totalCents int64, weights map[string]float64) (map[str
 	}
 
 	result := make(map[string]int64, len(weights))
-	if totalCents == 0 {
+	if totalMinor == 0 {
 		for userID := range weights {
 			result[userID] = 0
 		}
@@ -153,7 +169,7 @@ func AllocateFloatWeights(totalCents int64, weights map[string]float64) (map[str
 		rem    *big.Rat
 	}
 
-	totalRat := new(big.Rat).SetInt64(totalCents)
+	totalRat := new(big.Rat).SetInt64(totalMinor)
 	remainders := make([]remainderEntry, 0, len(weights))
 	var assigned int64
 
@@ -181,7 +197,7 @@ func AllocateFloatWeights(totalCents int64, weights map[string]float64) (map[str
 		return 0
 	})
 
-	leftover := totalCents - assigned
+	leftover := totalMinor - assigned
 	for i := int64(0); i < leftover; i++ {
 		result[remainders[i].userID]++
 	}

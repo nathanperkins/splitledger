@@ -10,7 +10,7 @@ import {
 } from '../api/client';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { splitExpenseDisplay } from '../lib/expenseLabel';
-import { formatCents, formatSignedCents } from '../lib/money';
+import { formatMinor, formatSignedMinor } from '../lib/money';
 
 interface SettlementDetailViewProps {
   groupId: string;
@@ -154,8 +154,8 @@ export function SettlementDetailView({
   const sortedCategories = useMemo(() => {
     if (!spending) return [];
     return [...spending.by_category].sort((a, b) => {
-      if (b.net_spend_cents !== a.net_spend_cents) {
-        return b.net_spend_cents - a.net_spend_cents;
+      if (b.net_spend_minor !== a.net_spend_minor) {
+        return b.net_spend_minor - a.net_spend_minor;
       }
       return a.category.localeCompare(b.category);
     });
@@ -163,14 +163,14 @@ export function SettlementDetailView({
 
   const maxCatNet = Math.max(
     1,
-    ...sortedCategories.map((c) => Math.max(0, c.net_spend_cents)),
+    ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)),
   );
 
   const sortedTags = useMemo(() => {
     if (!spending) return [];
     return [...spending.by_tag].sort((a, b) => {
-      if (b.net_spend_cents !== a.net_spend_cents) {
-        return b.net_spend_cents - a.net_spend_cents;
+      if (b.net_spend_minor !== a.net_spend_minor) {
+        return b.net_spend_minor - a.net_spend_minor;
       }
       return a.tag.localeCompare(b.tag);
     });
@@ -178,7 +178,7 @@ export function SettlementDetailView({
 
   const maxTagNet = Math.max(
     1,
-    ...sortedTags.map((t) => Math.max(0, t.net_spend_cents)),
+    ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
   );
 
   const filteredExpenses: SettlementDetailExpenseDTO[] = useMemo(() => {
@@ -322,14 +322,14 @@ export function SettlementDetailView({
             <div className="spending-stat-label">Net Balance Settled</div>
             <div
               className={`settlement-hero-amount mono tabular ${
-                detail.net_settled_cents > 0
+                detail.net_settled_minor > 0
                   ? 'tone-pos'
-                  : detail.net_settled_cents < 0
+                  : detail.net_settled_minor < 0
                     ? 'tone-neg'
                     : ''
               }`}
             >
-              {formatSignedCents(detail.net_settled_cents)}
+              {formatSignedMinor(detail.net_settled_minor)}
             </div>
           </div>
         </div>
@@ -357,7 +357,7 @@ export function SettlementDetailView({
                     </div>
                   </div>
                   <div className="mono tabular tone-pos settlement-payment-amount">
-                    {formatCents(st.amount_cents)}
+                    {formatMinor(st.amount_minor)}
                   </div>
                 </div>
               );
@@ -435,7 +435,7 @@ export function SettlementDetailView({
         <article className="card spending-stat-card">
           <div className="spending-stat-label">Gross Spend</div>
           <div className="spending-stat-value mono tabular">
-            {formatCents(spending.gross_spend_cents)}
+            {formatMinor(spending.gross_spend_minor)}
           </div>
           <div className="spending-stat-sub">Settled expenses</div>
         </article>
@@ -443,9 +443,9 @@ export function SettlementDetailView({
         <article className="card spending-stat-card">
           <div className="spending-stat-label">Confirmed Refunds</div>
           <div className="spending-stat-value mono tabular tone-pos">
-            {spending.confirmed_refunds_cents > 0
-              ? `-${formatCents(spending.confirmed_refunds_cents)}`
-              : formatCents(0)}
+            {spending.confirmed_refunds_minor > 0
+              ? `-${formatMinor(spending.confirmed_refunds_minor)}`
+              : formatMinor(0)}
           </div>
           <div className="spending-stat-sub">Credited to parent</div>
         </article>
@@ -453,7 +453,7 @@ export function SettlementDetailView({
         <article className="card spending-stat-card spending-stat-card-net">
           <div className="spending-stat-label">Net Spend</div>
           <div className="spending-stat-value mono tabular">
-            {formatCents(spending.net_spend_cents)}
+            {formatMinor(spending.net_spend_minor)}
           </div>
           <div className="spending-stat-sub">Gross minus Refunds</div>
         </article>
@@ -461,7 +461,7 @@ export function SettlementDetailView({
         <article className="card spending-stat-card">
           <div className="spending-stat-label">Total Payments</div>
           <div className="spending-stat-value mono tabular tone-pos">
-            {formatCents(detail.total_payment_cents)}
+            {formatMinor(detail.total_payment_minor)}
           </div>
           <div className="spending-stat-sub">
             {detail.payments.length}{' '}
@@ -490,7 +490,7 @@ export function SettlementDetailView({
                 0,
                 Math.min(
                   100,
-                  Math.round((Math.max(0, item.net_spend_cents) / maxCatNet) * 100),
+                  Math.round((Math.max(0, item.net_spend_minor) / maxCatNet) * 100),
                 ),
               );
               const isSelected =
@@ -506,10 +506,10 @@ export function SettlementDetailView({
                   <div className="spending-tag-head">
                     <span className="spending-tag-name">{item.category}</span>
                     <span className="spending-tag-amounts mono tabular">
-                      <strong>{formatCents(item.net_spend_cents)}</strong>
-                      {item.confirmed_refunds_cents > 0 && (
+                      <strong>{formatMinor(item.net_spend_minor)}</strong>
+                      {item.confirmed_refunds_minor > 0 && (
                         <span className="tone-pos spending-tag-callout">
-                          (after -{formatCents(item.confirmed_refunds_cents)} refund)
+                          (after -{formatMinor(item.confirmed_refunds_minor)} refund)
                         </span>
                       )}
                     </span>
@@ -548,7 +548,7 @@ export function SettlementDetailView({
                 0,
                 Math.min(
                   100,
-                  Math.round((Math.max(0, item.net_spend_cents) / maxTagNet) * 100),
+                  Math.round((Math.max(0, item.net_spend_minor) / maxTagNet) * 100),
                 ),
               );
               const isSelected = activeTag === item.tag;
@@ -563,10 +563,10 @@ export function SettlementDetailView({
                   <div className="spending-tag-head">
                     <span className="spending-tag-name">#{item.tag}</span>
                     <span className="spending-tag-amounts mono tabular">
-                      <strong>{formatCents(item.net_spend_cents)}</strong>
-                      {item.confirmed_refunds_cents > 0 && (
+                      <strong>{formatMinor(item.net_spend_minor)}</strong>
+                      {item.confirmed_refunds_minor > 0 && (
                         <span className="tone-pos spending-tag-callout">
-                          (after -{formatCents(item.confirmed_refunds_cents)} refund)
+                          (after -{formatMinor(item.confirmed_refunds_minor)} refund)
                         </span>
                       )}
                     </span>
@@ -635,14 +635,14 @@ export function SettlementDetailView({
                     <div className="card-right">
                       <div
                         className={`card-amount tabular ${
-                          adj.delta_cents > 0
+                          adj.delta_minor > 0
                             ? 'tone-pos'
-                            : adj.delta_cents < 0
+                            : adj.delta_minor < 0
                               ? 'tone-neg'
                               : ''
                         }`}
                       >
-                        {formatSignedCents(adj.delta_cents)}
+                        {formatSignedMinor(adj.delta_minor)}
                       </div>
                       <div className="card-meta">Delta settled</div>
                     </div>
@@ -653,27 +653,27 @@ export function SettlementDetailView({
                         Baseline ({adj.baseline_checkpoint_label})
                       </div>
                       <div className="adj-col-val tabular">
-                        {formatCents(adj.baseline_total_cents)}
+                        {formatMinor(adj.baseline_total_minor)}
                       </div>
                     </div>
                     <div>
                       <div className="adj-col-label">Updated to</div>
                       <div className="adj-col-val tabular">
-                        {formatCents(adj.updated_total_cents)}
+                        {formatMinor(adj.updated_total_minor)}
                       </div>
                     </div>
                     <div>
                       <div className="adj-col-label">Settled delta</div>
                       <div
                         className={`adj-col-val tabular ${
-                          adj.delta_cents > 0
+                          adj.delta_minor > 0
                             ? 'tone-pos'
-                            : adj.delta_cents < 0
+                            : adj.delta_minor < 0
                               ? 'tone-neg'
                               : ''
                         }`}
                       >
-                        {formatSignedCents(adj.delta_cents)}
+                        {formatSignedMinor(adj.delta_minor)}
                       </div>
                     </div>
                   </div>
@@ -720,24 +720,24 @@ export function SettlementDetailView({
                         </div>
                         <div className="card-meta">
                           {formatShortDate(exp.expense_date)} · {paidBy}{' '}
-                          {formatCents(exp.total_cents)} · Your settled share:{' '}
-                          {formatCents(exp.owed_cents)}
+                          {formatMinor(exp.total_minor)} · Your settled share:{' '}
+                          {formatMinor(exp.owed_minor)}
                         </div>
                       </div>
                       <div className="card-right">
                         <div className="card-amount tabular">
-                          {formatCents(exp.total_cents)}
+                          {formatMinor(exp.total_minor)}
                         </div>
                         <div
                           className={`card-net tabular ${
-                            exp.user_net_cents > 0
+                            exp.user_net_minor > 0
                               ? 'tone-pos'
-                              : exp.user_net_cents < 0
+                              : exp.user_net_minor < 0
                                 ? 'tone-neg'
                                 : 'muted'
                           }`}
                         >
-                          {formatSignedCents(exp.user_net_cents)}
+                          {formatSignedMinor(exp.user_net_minor)}
                         </div>
                       </div>
                     </div>
@@ -777,24 +777,24 @@ export function SettlementDetailView({
                         <div className="card-meta">
                           {formatShortDate(sr.refund_date)} · Linked to{' '}
                           {sr.parent_description || 'expense'} · {receivedBy}{' '}
-                          {formatCents(sr.amount_cents)} · Your credit:{' '}
-                          {formatCents(sr.credited_cents)}
+                          {formatMinor(sr.amount_minor)} · Your credit:{' '}
+                          {formatMinor(sr.credited_minor)}
                         </div>
                       </div>
                       <div className="card-right">
                         <div className="card-amount tabular tone-pos">
-                          -{formatCents(sr.amount_cents)}
+                          -{formatMinor(sr.amount_minor)}
                         </div>
                         <div
                           className={`card-net tabular ${
-                            sr.user_net_cents > 0
+                            sr.user_net_minor > 0
                               ? 'tone-pos'
-                              : sr.user_net_cents < 0
+                              : sr.user_net_minor < 0
                                 ? 'tone-neg'
                                 : 'muted'
                           }`}
                         >
-                          {formatSignedCents(sr.user_net_cents)}
+                          {formatSignedMinor(sr.user_net_minor)}
                         </div>
                       </div>
                     </div>

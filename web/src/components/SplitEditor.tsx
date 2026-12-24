@@ -1,10 +1,10 @@
 import type { ExpenseItemDTO, GroupMemberDTO } from '../api/client';
 import {
   allocateByWeights,
-  centsToInputValue,
-  formatCents,
+  minorToInputValue,
+  formatMinor,
   formatNum,
-  parseDollarsToCents,
+  parseDecimalToMinor,
 } from '../lib/money';
 
 export type SplitMode = 'equal' | 'percent' | 'exact' | 'shares' | 'itemized';
@@ -37,9 +37,9 @@ export function createInitialSplitDraft(
     shares?: Record<string, number>;
     exacts?: Record<string, number>;
     items?: ExpenseItemDTO[];
-    taxCents?: number;
-    tipCents?: number;
-    amountCents?: number;
+    taxMinor?: number;
+    tipMinor?: number;
+    amountMinor?: number;
   } = {},
 ): SplitDraftState {
   const memberIds = members.map((m) => m.id);
@@ -58,9 +58,9 @@ export function createInitialSplitDraft(
   const exacts: Record<string, string> = {};
 
   const eqAlloc =
-    !hasExactsMap && options.amountCents && options.amountCents > 0
+    !hasExactsMap && options.amountMinor && options.amountMinor > 0
       ? allocateByWeights(
-          options.amountCents,
+          options.amountMinor,
           Object.fromEntries(memberIds.map((id) => [id, 1])),
         )
       : {};
@@ -80,10 +80,10 @@ export function createInitialSplitDraft(
 
     exacts[id] = hasExactsMap
       ? id in options.exacts!
-        ? centsToInputValue(options.exacts![id])
+        ? minorToInputValue(options.exacts![id])
         : '0.00'
       : id in eqAlloc
-        ? centsToInputValue(eqAlloc[id])
+        ? minorToInputValue(eqAlloc[id])
         : '0.00';
   }
 
@@ -92,7 +92,7 @@ export function createInitialSplitDraft(
       ? options.items.map((it, idx) => ({
           key: it.id || `item-${idx}`,
           name: it.name,
-          dollars: centsToInputValue(it.amount_cents),
+          dollars: minorToInputValue(it.amount_minor),
           quantity: String(it.quantity),
           assignedUserIds: [...it.assigned_user_ids],
         }))
@@ -113,26 +113,26 @@ export function createInitialSplitDraft(
     exacts,
     shares,
     items,
-    taxDollars: options.taxCents ? centsToInputValue(options.taxCents) : '0.00',
-    tipDollars: options.tipCents ? centsToInputValue(options.tipCents) : '0.00',
+    taxDollars: options.taxMinor ? minorToInputValue(options.taxMinor) : '0.00',
+    tipDollars: options.tipMinor ? minorToInputValue(options.tipMinor) : '0.00',
   };
 }
 
-export function computeItemizedGrandTotalCents(draft: SplitDraftState): number | null {
+export function computeItemizedGrandTotalMinor(draft: SplitDraftState): number | null {
   let total = 0;
   for (const row of draft.items) {
     const raw = row.dollars.trim();
     if (!raw) {
       continue;
     }
-    const c = parseDollarsToCents(raw);
+    const c = parseDecimalToMinor(raw);
     if (c === null) {
       return null;
     }
     total += c;
   }
-  const tax = parseDollarsToCents(draft.taxDollars || '0');
-  const tip = parseDollarsToCents(draft.tipDollars || '0');
+  const tax = parseDecimalToMinor(draft.taxDollars || '0');
+  const tip = parseDecimalToMinor(draft.tipDollars || '0');
   if (tax === null || tip === null) {
     return null;
   }
@@ -141,23 +141,23 @@ export function computeItemizedGrandTotalCents(draft: SplitDraftState): number |
 
 export interface CompiledSplitPayload {
   split_mode: SplitMode;
-  amount_cents?: number;
+  amount_minor?: number;
   participants?: string[];
   percents?: Record<string, number>;
-  exact_cents?: Record<string, number>;
+  exact_minor?: Record<string, number>;
   shares?: Record<string, number>;
   items?: ExpenseItemDTO[];
-  tax_cents?: number;
-  tip_cents?: number;
+  tax_minor?: number;
+  tip_minor?: number;
 }
 
 export function compileSplitDraft(
   draft: SplitDraftState,
   members: GroupMemberDTO[],
-  amountCents: number | null,
+  amountMinor: number | null,
 ): {
   payload?: CompiledSplitPayload;
-  totalCents?: number;
+  totalMinor?: number;
   breakdown?: Record<string, number>;
   error?: string;
 } {
@@ -167,23 +167,23 @@ export function compileSplitDraft(
     if (draft.participants.length === 0) {
       return { error: 'Select at least one participant.' };
     }
-    if (amountCents === null || amountCents <= 0) {
+    if (amountMinor === null || amountMinor <= 0) {
       return { error: 'Enter an amount greater than $0.00.' };
     }
     const weights = Object.fromEntries(draft.participants.map((id) => [id, 1]));
     return {
       payload: {
         split_mode: 'equal',
-        amount_cents: amountCents,
+        amount_minor: amountMinor,
         participants: draft.participants,
       },
-      totalCents: amountCents,
-      breakdown: allocateByWeights(amountCents, weights),
+      totalMinor: amountMinor,
+      breakdown: allocateByWeights(amountMinor, weights),
     };
   }
 
   if (draft.mode === 'percent') {
-    if (amountCents === null || amountCents <= 0) {
+    if (amountMinor === null || amountMinor <= 0) {
       return { error: 'Enter an amount greater than $0.00.' };
     }
     const percents: Record<string, number> = {};
@@ -202,44 +202,44 @@ export function compileSplitDraft(
       };
     }
     return {
-      payload: { split_mode: 'percent', amount_cents: amountCents, percents },
-      totalCents: amountCents,
-      breakdown: allocateByWeights(amountCents, percents),
+      payload: { split_mode: 'percent', amount_minor: amountMinor, percents },
+      totalMinor: amountMinor,
+      breakdown: allocateByWeights(amountMinor, percents),
     };
   }
 
   if (draft.mode === 'exact') {
-    if (amountCents === null || amountCents <= 0) {
+    if (amountMinor === null || amountMinor <= 0) {
       return { error: 'Enter an amount greater than $0.00.' };
     }
-    const exactCents: Record<string, number> = {};
+    const exactMinor: Record<string, number> = {};
     let sum = 0;
     for (const id of memberIds) {
-      const parsed = parseDollarsToCents(draft.exacts[id] || '0');
+      const parsed = parseDecimalToMinor(draft.exacts[id] || '0');
       if (parsed === null) {
         return { error: 'Exact amounts must be valid non-negative dollars.' };
       }
-      exactCents[id] = parsed;
+      exactMinor[id] = parsed;
       sum += parsed;
     }
-    if (sum !== amountCents) {
+    if (sum !== amountMinor) {
       return {
-        error: `Exact splits total ${formatCents(sum)} — must equal ${formatCents(amountCents)}.`,
+        error: `Exact splits total ${formatMinor(sum)} — must equal ${formatMinor(amountMinor)}.`,
       };
     }
     return {
       payload: {
         split_mode: 'exact',
-        amount_cents: amountCents,
-        exact_cents: exactCents,
+        amount_minor: amountMinor,
+        exact_minor: exactMinor,
       },
-      totalCents: amountCents,
-      breakdown: exactCents,
+      totalMinor: amountMinor,
+      breakdown: exactMinor,
     };
   }
 
   if (draft.mode === 'shares') {
-    if (amountCents === null || amountCents <= 0) {
+    if (amountMinor === null || amountMinor <= 0) {
       return { error: 'Enter an amount greater than $0.00.' };
     }
     const shares: Record<string, number> = {};
@@ -258,9 +258,9 @@ export function compileSplitDraft(
       return { error: 'At least one member must have a positive share weight.' };
     }
     return {
-      payload: { split_mode: 'shares', amount_cents: amountCents, shares },
-      totalCents: amountCents,
-      breakdown: allocateByWeights(amountCents, shares),
+      payload: { split_mode: 'shares', amount_minor: amountMinor, shares },
+      totalMinor: amountMinor,
+      breakdown: allocateByWeights(amountMinor, shares),
     };
   }
 
@@ -276,8 +276,8 @@ export function compileSplitDraft(
     if (!name) {
       return { error: 'Every line item needs a name.' };
     }
-    const lineCents = parseDollarsToCents(row.dollars);
-    if (lineCents === null || lineCents < 0) {
+    const lineMinor = parseDecimalToMinor(row.dollars);
+    if (lineMinor === null || lineMinor < 0) {
       return { error: `Invalid line total for "${name}".` };
     }
     const qtyRaw = row.quantity.trim();
@@ -293,7 +293,7 @@ export function compileSplitDraft(
     }
     compiledItems.push({
       name,
-      amount_cents: lineCents,
+      amount_minor: lineMinor,
       quantity: qty,
       assigned_user_ids: row.assignedUserIds,
     });
@@ -302,18 +302,18 @@ export function compileSplitDraft(
       weights[id] = 1;
       allAssigned.add(id);
     }
-    const split = allocateByWeights(lineCents, weights);
+    const split = allocateByWeights(lineMinor, weights);
     for (const [id, c] of Object.entries(split)) {
       subtotals[id] = (subtotals[id] ?? 0) + c;
     }
-    subtotalSum += lineCents;
+    subtotalSum += lineMinor;
   }
-  const taxCents = parseDollarsToCents(draft.taxDollars || '0');
-  const tipCents = parseDollarsToCents(draft.tipDollars || '0');
-  if (taxCents === null || tipCents === null) {
+  const taxMinor = parseDecimalToMinor(draft.taxDollars || '0');
+  const tipMinor = parseDecimalToMinor(draft.tipDollars || '0');
+  if (taxMinor === null || tipMinor === null) {
     return { error: 'Tax and tip must be valid non-negative dollar amounts.' };
   }
-  const grandTotal = subtotalSum + taxCents + tipCents;
+  const grandTotal = subtotalSum + taxMinor + tipMinor;
   if (grandTotal <= 0) {
     return { error: 'Itemized grand total must be greater than $0.00.' };
   }
@@ -323,8 +323,8 @@ export function compileSplitDraft(
     subtotalSum === 0
       ? Object.fromEntries(Array.from(allAssigned).map((id) => [id, 1]))
       : subtotals;
-  const taxAlloc = allocateByWeights(taxCents, propWeights);
-  const tipAlloc = allocateByWeights(tipCents, propWeights);
+  const taxAlloc = allocateByWeights(taxMinor, propWeights);
+  const tipAlloc = allocateByWeights(tipMinor, propWeights);
   const breakdown: Record<string, number> = {};
   for (const id of memberIds) {
     breakdown[id] = (subtotals[id] ?? 0) + (taxAlloc[id] ?? 0) + (tipAlloc[id] ?? 0);
@@ -332,12 +332,12 @@ export function compileSplitDraft(
   return {
     payload: {
       split_mode: 'itemized',
-      amount_cents: grandTotal,
+      amount_minor: grandTotal,
       items: compiledItems,
-      tax_cents: taxCents,
-      tip_cents: tipCents,
+      tax_minor: taxMinor,
+      tip_minor: tipMinor,
     },
-    totalCents: grandTotal,
+    totalMinor: grandTotal,
     breakdown,
   };
 }
@@ -346,7 +346,7 @@ interface SplitEditorProps {
   members: GroupMemberDTO[];
   draft: SplitDraftState;
   onChange: (next: SplitDraftState) => void;
-  amountCents: number | null;
+  amountMinor: number | null;
   allowedModes?: SplitMode[];
   idPrefix: string;
   hideItemizedBody?: boolean;
@@ -364,23 +364,23 @@ export function SplitEditor({
   members,
   draft,
   onChange,
-  amountCents,
+  amountMinor,
   allowedModes = ['equal', 'percent', 'exact', 'shares', 'itemized'],
   idPrefix,
   hideItemizedBody = false,
 }: SplitEditorProps) {
-  const compiled = compileSplitDraft(draft, members, amountCents);
+  const compiled = compileSplitDraft(draft, members, amountMinor);
 
   const switchMode = (mode: SplitMode) => {
     const memberIds = members.map((m) => m.id);
-    if (mode === 'exact' && amountCents && amountCents > 0) {
+    if (mode === 'exact' && amountMinor && amountMinor > 0) {
       const alloc = allocateByWeights(
-        amountCents,
+        amountMinor,
         Object.fromEntries(memberIds.map((id) => [id, 1])),
       );
       const exacts: Record<string, string> = {};
       for (const id of memberIds) {
-        exacts[id] = centsToInputValue(alloc[id] ?? 0);
+        exacts[id] = minorToInputValue(alloc[id] ?? 0);
       }
       onChange({ ...draft, mode, exacts });
       return;
@@ -727,13 +727,13 @@ export function SplitEditor({
               .filter(
                 (m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal',
               )
-              .map((m) => `${m.name}: ${formatCents(compiled.breakdown?.[m.id] ?? 0)}`)
+              .map((m) => `${m.name}: ${formatMinor(compiled.breakdown?.[m.id] ?? 0)}`)
               .join(' · ')}
-            {compiled.totalCents !== undefined && draft.mode === 'itemized'
-              ? ` (Total: ${formatCents(compiled.totalCents)})`
+            {compiled.totalMinor !== undefined && draft.mode === 'itemized'
+              ? ` (Total: ${formatMinor(compiled.totalMinor)})`
               : ''}
           </div>
-        ) : compiled.error && (amountCents !== null || draft.mode === 'itemized') ? (
+        ) : compiled.error && (amountMinor !== null || draft.mode === 'itemized') ? (
           <div className="alert alert-danger" role="alert">
             {compiled.error}
           </div>

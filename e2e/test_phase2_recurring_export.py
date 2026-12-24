@@ -252,7 +252,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     "description": "Water Bill",
                     "icon": "💧",
                     "tags": ["utilities"],
-                    "amount_cents": 4000,
+                    "amount_minor": 4000,
                     "currency": "USD",
                     "paid_by_user_id": alex_id,
                     "split_mode": "default",
@@ -390,7 +390,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             json_path = json_dl.path()
             assert json_path is not None
             backup = json.loads(pathlib.Path(json_path).read_text(encoding="utf-8"))
-            assert backup.get("schema_version") == 1, f"Unexpected schema_version: {backup.get('schema_version')}"
+            assert backup.get("schema_version") == 2, f"Unexpected schema_version: {backup.get('schema_version')}"
             for key in (
                 "exported_at",
                 "group",

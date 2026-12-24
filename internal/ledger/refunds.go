@@ -46,11 +46,11 @@ func (s RefundStatus) Valid() bool {
 }
 
 // RefundItemSelection identifies a line item and returned quantity inside an items-mode refund.
-// AmountCents holds the allocated refund total for this item (including proportional tax/tip or override).
+// AmountMinor holds the allocated refund total for this item (including proportional tax/tip or override).
 type RefundItemSelection struct {
 	ExpenseItemID string `json:"expense_item_id"`
 	Quantity      int    `json:"quantity"`
-	AmountCents   int64  `json:"amount_cents"`
+	AmountMinor   int64  `json:"amount_minor"`
 }
 
 // Refund represents a linked merchant refund tied to an existing expense.
@@ -59,7 +59,7 @@ type Refund struct {
 	ExpenseID        string
 	Description      string
 	RefundDate       string
-	AmountCents      int64
+	AmountMinor      int64
 	Currency         string
 	ReceivedByUserID string
 	Mode             RefundMode
@@ -78,10 +78,10 @@ type RefundUserSnapshot struct {
 	UserID           string
 	Description      string
 	RefundDate       string
-	AmountCents      int64
+	AmountMinor      int64
 	ReceivedByUserID string
-	CreditedCents    int64
-	UserNetCents     int64
+	CreditedMinor    int64
+	UserNetMinor     int64
 	CreditedByUser   map[string]int64
 }
 
@@ -89,22 +89,22 @@ type RefundUserSnapshot struct {
 type RefundSplitInput struct {
 	Mode               RefundMode
 	ParentSplitMode    SplitMode
-	ParentAmountCents  int64
+	ParentAmountMinor  int64
 	ParentOwedByUser   map[string]int64
 	ParentItems        []ExpenseItem
-	ParentTaxCents     int64
-	ParentTipCents     int64
+	ParentTaxMinor     int64
+	ParentTipMinor     int64
 	PriorRefundedQty   map[string]int
 	SelectedItems      []RefundItemSelection
-	AmountCents        int64
-	MaxRefundableCents *int64
+	AmountMinor        int64
+	MaxRefundableMinor *int64
 	CustomCredits      map[string]int64
 	AllowedMembers     map[string]struct{}
 }
 
 // RefundSplitResult is the validated, exact-sum credit allocation for a refund.
 type RefundSplitResult struct {
-	AmountCents    int64
+	AmountMinor    int64
 	CreditedByUser map[string]int64
 	Items          []RefundItemSelection
 }
@@ -117,22 +117,22 @@ func RefundUserNet(r Refund, userID string) int64 {
 	}
 	var received int64
 	if r.ReceivedByUserID == userID {
-		received = r.AmountCents
+		received = r.AmountMinor
 	}
 	return r.CreditedByUser[userID] - received
 }
 
 // ComputeRefundSplits validates in and computes exact per-member refund credits
-// whose sum strictly equals AmountCents.
+// whose sum strictly equals AmountMinor.
 func ComputeRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	if !in.Mode.Valid() {
 		return RefundSplitResult{}, fmt.Errorf("invalid refund mode %q", in.Mode)
 	}
-	if in.AmountCents < 0 {
-		return RefundSplitResult{}, fmt.Errorf("refund amount must be non-negative, got %d", in.AmountCents)
+	if in.AmountMinor < 0 {
+		return RefundSplitResult{}, fmt.Errorf("refund amount must be non-negative, got %d", in.AmountMinor)
 	}
-	if in.AmountCents > MaxLedgerAmountCents {
-		return RefundSplitResult{}, fmt.Errorf("refund amount %d exceeds maximum %d", in.AmountCents, MaxLedgerAmountCents)
+	if in.AmountMinor > MaxLedgerAmountMinor {
+		return RefundSplitResult{}, fmt.Errorf("refund amount %d exceeds maximum %d", in.AmountMinor, MaxLedgerAmountMinor)
 	}
 
 	switch in.Mode {
@@ -150,24 +150,24 @@ func ComputeRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 }
 
 func computeFullRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
-	if in.ParentAmountCents <= 0 {
-		return RefundSplitResult{}, fmt.Errorf("parent expense amount must be positive, got %d", in.ParentAmountCents)
+	if in.ParentAmountMinor <= 0 {
+		return RefundSplitResult{}, fmt.Errorf("parent expense amount must be positive, got %d", in.ParentAmountMinor)
 	}
-	if in.ParentAmountCents > MaxLedgerAmountCents {
-		return RefundSplitResult{}, fmt.Errorf("parent expense amount %d exceeds maximum %d", in.ParentAmountCents, MaxLedgerAmountCents)
+	if in.ParentAmountMinor > MaxLedgerAmountMinor {
+		return RefundSplitResult{}, fmt.Errorf("parent expense amount %d exceeds maximum %d", in.ParentAmountMinor, MaxLedgerAmountMinor)
 	}
-	if in.AmountCents > 0 && in.AmountCents != in.ParentAmountCents {
+	if in.AmountMinor > 0 && in.AmountMinor != in.ParentAmountMinor {
 		return RefundSplitResult{}, fmt.Errorf("full refund amount %s must match parent expense amount %s",
-			FormatCents(in.AmountCents), FormatCents(in.ParentAmountCents))
+			FormatMinor(in.AmountMinor), FormatMinor(in.ParentAmountMinor))
 	}
-	if err := checkMaxRefundable(in.ParentAmountCents, in.MaxRefundableCents); err != nil {
+	if err := checkMaxRefundable(in.ParentAmountMinor, in.MaxRefundableMinor); err != nil {
 		return RefundSplitResult{}, err
 	}
-	if err := validateCreditMapSum(in.ParentOwedByUser, in.ParentAmountCents, in.AllowedMembers, "parent split"); err != nil {
+	if err := validateCreditMapSum(in.ParentOwedByUser, in.ParentAmountMinor, in.AllowedMembers, "parent split"); err != nil {
 		return RefundSplitResult{}, err
 	}
 	return RefundSplitResult{
-		AmountCents:    in.ParentAmountCents,
+		AmountMinor:    in.ParentAmountMinor,
 		CreditedByUser: cloneInt64Map(in.ParentOwedByUser),
 		Items:          []RefundItemSelection{},
 	}, nil
@@ -177,11 +177,11 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	if len(in.SelectedItems) == 0 {
 		return RefundSplitResult{}, errors.New("items refund requires at least one selected item")
 	}
-	if in.ParentTaxCents < 0 {
-		return RefundSplitResult{}, fmt.Errorf("parent tax cents must be non-negative, got %d", in.ParentTaxCents)
+	if in.ParentTaxMinor < 0 {
+		return RefundSplitResult{}, fmt.Errorf("parent tax cents must be non-negative, got %d", in.ParentTaxMinor)
 	}
-	if in.ParentTipCents < 0 {
-		return RefundSplitResult{}, fmt.Errorf("parent tip cents must be non-negative, got %d", in.ParentTipCents)
+	if in.ParentTipMinor < 0 {
+		return RefundSplitResult{}, fmt.Errorf("parent tip cents must be non-negative, got %d", in.ParentTipMinor)
 	}
 
 	parentByID := make(map[string]ExpenseItem, len(in.ParentItems))
@@ -190,14 +190,14 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		if item.ID == "" {
 			return RefundSplitResult{}, errors.New("parent expense item ID must not be empty")
 		}
-		if item.AmountCents < 0 {
-			return RefundSplitResult{}, fmt.Errorf("parent item %q amount must be non-negative, got %d", item.Name, item.AmountCents)
+		if item.AmountMinor < 0 {
+			return RefundSplitResult{}, fmt.Errorf("parent item %q amount must be non-negative, got %d", item.Name, item.AmountMinor)
 		}
 		if item.Quantity < 1 {
 			return RefundSplitResult{}, fmt.Errorf("parent item %q quantity must be at least 1, got %d", item.Name, item.Quantity)
 		}
 		parentByID[item.ID] = item
-		parentSubtotal.Add(parentSubtotal, big.NewInt(item.AmountCents))
+		parentSubtotal.Add(parentSubtotal, big.NewInt(item.AmountMinor))
 	}
 
 	parentIsNonItemized := in.ParentSplitMode != "" && in.ParentSplitMode != SplitItemized
@@ -274,7 +274,7 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 				sel.Quantity, item.Name, remaining)
 		}
 
-		retSub := roundHalfUpBigRatio(big.NewInt(item.AmountCents), big.NewInt(int64(sel.Quantity)), big.NewInt(int64(item.Quantity)))
+		retSub := roundHalfUpBigRatio(big.NewInt(item.AmountMinor), big.NewInt(int64(sel.Quantity)), big.NewInt(int64(item.Quantity)))
 		if !retSub.IsInt64() {
 			return RefundSplitResult{}, fmt.Errorf("item %q returned subtotal overflows int64", item.Name)
 		}
@@ -282,7 +282,7 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		selectedSubTotal.Add(selectedSubTotal, retSub)
 	}
 
-	parentTaxTip := new(big.Int).Add(big.NewInt(in.ParentTaxCents), big.NewInt(in.ParentTipCents))
+	parentTaxTip := new(big.Int).Add(big.NewInt(in.ParentTaxMinor), big.NewInt(in.ParentTipMinor))
 	extraTotal := new(big.Int)
 	if parentSubtotal.Sign() > 0 && parentTaxTip.Sign() > 0 && selectedSubTotal.Sign() > 0 {
 		extraTotal = roundHalfUpBigRatio(parentTaxTip, selectedSubTotal, parentSubtotal)
@@ -293,20 +293,20 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	}
 
 	targetAmount := defaultTotalBig.Int64()
-	if in.AmountCents > 0 {
-		targetAmount = in.AmountCents
-		if err := checkMaxRefundable(targetAmount, in.MaxRefundableCents); err != nil {
+	if in.AmountMinor > 0 {
+		targetAmount = in.AmountMinor
+		if err := checkMaxRefundable(targetAmount, in.MaxRefundableMinor); err != nil {
 			return RefundSplitResult{}, err
 		}
-	} else if in.MaxRefundableCents != nil {
-		maxCap := *in.MaxRefundableCents
+	} else if in.MaxRefundableMinor != nil {
+		maxCap := *in.MaxRefundableMinor
 		if maxCap < 0 {
 			maxCap = 0
 		}
 		if targetAmount > maxCap {
 			if maxCap == 0 {
 				return RefundSplitResult{}, fmt.Errorf("refund amount %s exceeds remaining refundable balance (%s)",
-					FormatCents(targetAmount), FormatCents(0))
+					FormatMinor(targetAmount), FormatMinor(0))
 			}
 			targetAmount = maxCap
 		}
@@ -314,8 +314,8 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	if targetAmount <= 0 {
 		return RefundSplitResult{}, errors.New("refund amount must be positive")
 	}
-	if targetAmount > MaxLedgerAmountCents {
-		return RefundSplitResult{}, fmt.Errorf("refund amount %d exceeds maximum %d", targetAmount, MaxLedgerAmountCents)
+	if targetAmount > MaxLedgerAmountMinor {
+		return RefundSplitResult{}, fmt.Errorf("refund amount %d exceeds maximum %d", targetAmount, MaxLedgerAmountMinor)
 	}
 
 	lineWeights := returnedSubs
@@ -337,14 +337,14 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		outItems = append(outItems, RefundItemSelection{
 			ExpenseItemID: item.ID,
 			Quantity:      sel.Quantity,
-			AmountCents:   lineAlloc[item.ID],
+			AmountMinor:   lineAlloc[item.ID],
 		})
 	}
 
 	var credited map[string]int64
 	if parentIsNonItemized {
 		// On non-itemized parents, allocate the entire item refund once against
-		// the parent's owed_cents weights to avoid per-item rounding drift.
+		// the parent's owed_minor weights to avoid per-item rounding drift.
 		credited, err = AllocateExactWeights(targetAmount, in.ParentOwedByUser)
 		if err != nil {
 			return RefundSplitResult{}, fmt.Errorf("allocate item refund by parent split: %w", err)
@@ -353,7 +353,7 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		credited = make(map[string]int64)
 		for _, sel := range in.SelectedItems {
 			item := parentByID[sel.ExpenseItemID]
-			lineCents := lineAlloc[item.ID]
+			lineMinor := lineAlloc[item.ID]
 
 			var weights map[string]int64
 			if len(item.AssignedUserIDs) == 0 {
@@ -364,7 +364,7 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 					weights[uid] = 1
 				}
 			}
-			itemCredits, allocErr := AllocateExactWeights(lineCents, weights)
+			itemCredits, allocErr := AllocateExactWeights(lineMinor, weights)
 			if allocErr != nil {
 				return RefundSplitResult{}, fmt.Errorf("allocate item %q credits: %w", item.Name, allocErr)
 			}
@@ -375,17 +375,17 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	}
 
 	return RefundSplitResult{
-		AmountCents:    targetAmount,
+		AmountMinor:    targetAmount,
 		CreditedByUser: credited,
 		Items:          outItems,
 	}, nil
 }
 
 func computeProportionalRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
-	if in.AmountCents <= 0 {
-		return RefundSplitResult{}, fmt.Errorf("proportional refund amount must be positive, got %d", in.AmountCents)
+	if in.AmountMinor <= 0 {
+		return RefundSplitResult{}, fmt.Errorf("proportional refund amount must be positive, got %d", in.AmountMinor)
 	}
-	if err := checkMaxRefundable(in.AmountCents, in.MaxRefundableCents); err != nil {
+	if err := checkMaxRefundable(in.AmountMinor, in.MaxRefundableMinor); err != nil {
 		return RefundSplitResult{}, err
 	}
 	if len(in.ParentOwedByUser) == 0 {
@@ -399,29 +399,29 @@ func computeProportionalRefundSplits(in RefundSplitInput) (RefundSplitResult, er
 			return RefundSplitResult{}, fmt.Errorf("parent split for %q must be non-negative, got %d", uid, w)
 		}
 	}
-	credited, err := AllocateExactWeights(in.AmountCents, in.ParentOwedByUser)
+	credited, err := AllocateExactWeights(in.AmountMinor, in.ParentOwedByUser)
 	if err != nil {
 		return RefundSplitResult{}, fmt.Errorf("proportional refund allocation: %w", err)
 	}
 	return RefundSplitResult{
-		AmountCents:    in.AmountCents,
+		AmountMinor:    in.AmountMinor,
 		CreditedByUser: credited,
 		Items:          []RefundItemSelection{},
 	}, nil
 }
 
 func computeCustomRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
-	if in.AmountCents <= 0 {
-		return RefundSplitResult{}, fmt.Errorf("custom refund amount must be positive, got %d", in.AmountCents)
+	if in.AmountMinor <= 0 {
+		return RefundSplitResult{}, fmt.Errorf("custom refund amount must be positive, got %d", in.AmountMinor)
 	}
-	if err := checkMaxRefundable(in.AmountCents, in.MaxRefundableCents); err != nil {
+	if err := checkMaxRefundable(in.AmountMinor, in.MaxRefundableMinor); err != nil {
 		return RefundSplitResult{}, err
 	}
-	if err := validateCreditMapSum(in.CustomCredits, in.AmountCents, in.AllowedMembers, "custom credit"); err != nil {
+	if err := validateCreditMapSum(in.CustomCredits, in.AmountMinor, in.AllowedMembers, "custom credit"); err != nil {
 		return RefundSplitResult{}, err
 	}
 	return RefundSplitResult{
-		AmountCents:    in.AmountCents,
+		AmountMinor:    in.AmountMinor,
 		CreditedByUser: cloneInt64Map(in.CustomCredits),
 		Items:          []RefundItemSelection{},
 	}, nil
@@ -437,12 +437,12 @@ func checkMaxRefundable(amount int64, maxCap *int64) error {
 	}
 	if amount > capVal {
 		return fmt.Errorf("refund amount %s exceeds remaining refundable balance (%s)",
-			FormatCents(amount), FormatCents(capVal))
+			FormatMinor(amount), FormatMinor(capVal))
 	}
 	return nil
 }
 
-func validateCreditMapSum(credits map[string]int64, expectedCents int64, allowed map[string]struct{}, label string) error {
+func validateCreditMapSum(credits map[string]int64, expectedMinor int64, allowed map[string]struct{}, label string) error {
 	if len(credits) == 0 {
 		return fmt.Errorf("%s entries must not be empty", label)
 	}
@@ -456,8 +456,8 @@ func validateCreditMapSum(credits map[string]int64, expectedCents int64, allowed
 		}
 		sum.Add(sum, big.NewInt(cents))
 	}
-	if sum.Cmp(big.NewInt(expectedCents)) != 0 {
-		return fmt.Errorf("%s amounts must sum to %s (got %s)", label, FormatCents(expectedCents), formatBigCents(sum))
+	if sum.Cmp(big.NewInt(expectedMinor)) != 0 {
+		return fmt.Errorf("%s amounts must sum to %s (got %s)", label, FormatMinor(expectedMinor), formatBigMinor(sum))
 	}
 	return nil
 }

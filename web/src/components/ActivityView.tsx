@@ -10,7 +10,7 @@ import {
   formatEventDate,
   formatEventDateWithYear,
 } from '../lib/dates';
-import { formatCents, formatNum, formatSignedCents } from '../lib/money';
+import { formatMinor, formatNum, formatSignedMinor } from '../lib/money';
 import { UserAvatar } from './UserAvatar';
 import {
   formatFrequencyBadge,
@@ -158,6 +158,8 @@ function formatHumanLabel(key: string): string {
     expense_date: 'Date',
     refund_date: 'Refund date',
     settled_date: 'Settled date',
+    amount_minor: 'Amount',
+    // Legacy activity log keys written before migration 014.
     amount_cents: 'Amount',
     paid_by_user_id: 'Paid by',
     paid_by_name: 'Paid by',
@@ -187,11 +189,13 @@ function formatHumanLabel(key: string): string {
     active: 'Active',
     deleted: 'Deleted',
     checkpoints: 'Checkpoints stamped',
+    adjustment_delta_minor: 'Adjustment delta',
     adjustment_delta_cents: 'Adjustment delta',
     adjustment_detail: 'Adjustment note',
     participants: 'Participants',
     percents: 'Percentages',
     shares: 'Shares',
+    exact_minor: 'Exact amounts',
     exact_cents: 'Exact amounts',
     name: 'Name',
     icon: 'Icon',
@@ -207,7 +211,7 @@ function formatHumanLabel(key: string): string {
 function formatWeightEntries(
   obj: JsonRecord,
   memberNames: Map<string, string>,
-  kind: 'cents' | 'percent' | 'shares',
+  kind: 'minor' | 'percent' | 'shares',
 ): string {
   const parts = Object.entries(obj)
     .sort(([a], [b]) =>
@@ -220,8 +224,8 @@ function formatWeightEntries(
       if (typeof val !== 'number' || !Number.isFinite(val)) {
         return `${name}: ${String(val ?? '—')}`;
       }
-      if (kind === 'cents') {
-        return `${name}: ${formatCents(val)}`;
+      if (kind === 'minor') {
+        return `${name}: ${formatMinor(val)}`;
       }
       if (kind === 'percent') {
         return `${name}: ${formatNum(val)}%`;
@@ -257,8 +261,14 @@ function formatSplitConfig(
   if (isPlainObject(cfg.shares) && Object.keys(cfg.shares).length > 0) {
     segments.push(formatWeightEntries(cfg.shares, memberNames, 'shares'));
   }
-  if (isPlainObject(cfg.exact_cents) && Object.keys(cfg.exact_cents).length > 0) {
-    segments.push(formatWeightEntries(cfg.exact_cents, memberNames, 'cents'));
+  const exactMap =
+    isPlainObject(cfg.exact_minor) && Object.keys(cfg.exact_minor).length > 0
+      ? cfg.exact_minor
+      : isPlainObject(cfg.exact_cents)
+        ? cfg.exact_cents
+        : null;
+  if (exactMap && Object.keys(exactMap).length > 0) {
+    segments.push(formatWeightEntries(exactMap, memberNames, 'minor'));
   }
   if (segments.length > 0) {
     return segments.join(' · ');
@@ -292,11 +302,11 @@ function formatFieldValue(
     if (!Number.isFinite(value)) {
       return '—';
     }
-    if (key === 'adjustment_delta_cents') {
-      return formatSignedCents(value);
+    if (key === 'adjustment_delta_minor' || key === 'adjustment_delta_cents') {
+      return formatSignedMinor(value);
     }
-    if (key.endsWith('_cents')) {
-      return formatCents(value);
+    if (key.endsWith('_minor') || key.endsWith('_cents')) {
+      return formatMinor(value);
     }
     if (key === 'day_of_month') {
       const freq = nonEmptyString(record.frequency) ?? 'monthly';
@@ -363,8 +373,8 @@ function formatFieldValue(
         nonEmptyString(record.split_mode);
       return formatSplitConfig(value, modeVal, memberNames, totalMemberCount);
     }
-    if (key === 'splits' || key === 'credited_by_user' || key === 'exact_cents') {
-      return formatWeightEntries(value, memberNames, 'cents');
+    if (key === 'splits' || key === 'credited_by_user' || key === 'exact_minor' || key === 'exact_cents') {
+      return formatWeightEntries(value, memberNames, 'minor');
     }
     if (key === 'percents') {
       return formatWeightEntries(value, memberNames, 'percent');
@@ -515,14 +525,14 @@ function buildGenericDetailRows(
     if (value === '' || value === null || value === undefined) {
       continue;
     }
-    if ((key === 'deleted' || key === 'adjustment_delta_cents') && !value) {
+    if ((key === 'deleted' || key === 'adjustment_delta_minor' || key === 'adjustment_delta_cents') && !value) {
       continue;
     }
     rows.push({
       key,
       label: formatHumanLabel(key),
       value: formatFieldValue(key, value, record, memberNames, totalMemberCount),
-      mono: key.endsWith('_cents'),
+      mono: key.endsWith('_minor') || key.endsWith('_cents'),
     });
   }
   return rows;
@@ -707,11 +717,17 @@ function ActivityDetailPanel({
       if (payee) rows.push({ key: 'payee', label: 'Payee', value: payee });
       const desc = nonEmptyString(target.description);
       if (desc) rows.push({ key: 'description', label: 'Description', value: desc });
-      if (typeof target.amount_cents === 'number') {
+      const targetAmount =
+        typeof target.amount_minor === 'number'
+          ? target.amount_minor
+          : typeof target.amount_cents === 'number'
+            ? target.amount_cents
+            : null;
+      if (targetAmount !== null) {
         rows.push({
-          key: 'amount_cents',
+          key: 'amount_minor',
           label: 'Amount',
-          value: formatCents(target.amount_cents),
+          value: formatMinor(targetAmount),
           mono: true,
         });
       }
@@ -793,12 +809,18 @@ function ActivityDetailPanel({
     if (fromName && toName) {
       rows.push({ key: 'transfer', label: 'Transfer', value: `${fromName} → ${toName}` });
     }
-    if (typeof after?.amount_cents === 'number') {
-      rows.push({ key: 'amount_cents', label: 'Amount', value: formatCents(after.amount_cents), mono: true });
+    const afterAmount =
+      typeof after?.amount_minor === 'number'
+        ? after.amount_minor
+        : typeof after?.amount_cents === 'number'
+          ? after.amount_cents
+          : null;
+    if (afterAmount !== null) {
+      rows.push({ key: 'amount_minor', label: 'Amount', value: formatMinor(afterAmount), mono: true });
     } else if (live) {
-      rows.push({ key: 'amount_cents', label: 'Amount', value: formatCents(live.amount_cents), mono: true });
+      rows.push({ key: 'amount_minor', label: 'Amount', value: formatMinor(live.amount_minor), mono: true });
     } else if (fallback.amount) {
-      rows.push({ key: 'amount_cents', label: 'Amount', value: fallback.amount, mono: true });
+      rows.push({ key: 'amount_minor', label: 'Amount', value: fallback.amount, mono: true });
     }
     const method = nonEmptyString(after?.method) ?? live?.method;
     if (method) {
@@ -832,8 +854,14 @@ function ActivityDetailPanel({
     if (target) {
       const desc = nonEmptyString(target.description);
       if (desc) rows.push({ key: 'description', label: 'Description', value: desc });
-      if (typeof target.amount_cents === 'number') {
-        rows.push({ key: 'amount_cents', label: 'Amount', value: formatCents(target.amount_cents), mono: true });
+      const refundAmount =
+        typeof target.amount_minor === 'number'
+          ? target.amount_minor
+          : typeof target.amount_cents === 'number'
+            ? target.amount_cents
+            : null;
+      if (refundAmount !== null) {
+        rows.push({ key: 'amount_minor', label: 'Amount', value: formatMinor(refundAmount), mono: true });
       }
       const mode = nonEmptyString(target.mode);
       if (mode) rows.push({ key: 'mode', label: 'Mode', value: formatModeLabel(mode) });
@@ -863,7 +891,7 @@ function ActivityDetailPanel({
         rows.push({
           key: 'credited_by_user',
           label: 'Credited splits',
-          value: formatWeightEntries(target.credited_by_user, memberNames, 'cents'),
+          value: formatWeightEntries(target.credited_by_user, memberNames, 'minor'),
         });
       }
       if (target.deleted === true) {

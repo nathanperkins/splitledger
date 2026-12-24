@@ -2,10 +2,10 @@
 
 ## 1. Monetary Representation & Sign Conventions
 
-### 1.1 Integer Cents (Why Not Subcents)
-- All stored balances, expense totals, split shares, refund credits, and settlements use integer minor units (`int64` cents for USD).
-- Every ledger record includes a `currency` field (`"USD"`) so multi-currency support can be added later.
-- **No subcent storage needed:** Storing subcents creates unpayable fractional balances (e.g., `$3.3333`) that cannot be transferred over Venmo or settled to exact zero. Instead, all intermediate math (percentages, share weights, itemized tax & tip ratios, proportional refunds) runs in full floating/rational precision and rounds to exact cents using **largest-remainder allocation**, guaranteeing `sum(owed_cents) == amount_cents` strictly on every transaction.
+### 1.1 Integer Minor Units (Why Not Subcents)
+- All stored balances, expense totals, split shares, refund credits, and settlements use integer ISO 4217 minor units (`int64`, named `*_minor`), scoped by each record's `currency` code (default `"USD"`).
+- Currency minor-unit exponents follow ISO 4217: e.g., `USD`/`EUR`/`GBP`/`CAD`/`AUD` = `2` (100 minor units per major unit, cents), `JPY`/`KRW` = `0` (whole units), and `KWD`/`BHD`/`OMR` = `3` (1000 minor units per major unit). Unknown currency codes default to `2`.
+- **No subcent storage needed:** Storing fractional minor units creates unpayable balances (e.g., `$3.3333`) that cannot be transferred over Venmo or settled to exact zero. Instead, all intermediate math (percentages, share weights, itemized tax & tip ratios, proportional refunds) runs in full floating/rational precision and rounds to exact minor units using **largest-remainder allocation**, guaranteeing `sum(owed_minor) == amount_minor` strictly on every transaction.
 
 ### 1.2 Sign Conventions
 Positive `net[U]` means **the group owes `U`**. Negative `net[U]` means **`U` owes the group**.
@@ -29,11 +29,11 @@ Every expense records:
 - `category` (one exclusive category from the group's customizable category list, e.g., `"Groceries"`, `"Dining"`, `"Pets"`, defaulting to `"Other"` if no signal matches)
 - `tags[]` (freeform lowercase tags, e.g., `["groceries", "weekly", "date-night"]`)
 - `metadata` (optional arbitrary JSON key/value map, up to 30 pairs, key ≤ 64 bytes, value ≤ 500 bytes, no control characters, duplicate trimmed keys rejected; e.g., `{"store": "Costco", "order_id": "1234"}`)
-- `amount_cents`, `currency` (`"USD"`)
+- `amount_minor`, `currency` (`"USD"`)
 - `paid_by_user_id`, `split_mode`, `splits`
 - `receipt_uri` (optional; see [architecture.md](./architecture.md))
 - `import_fingerprint` (SHA-256 fingerprint of normalized date, integer cents, and payee name for duplicate detection)
-- `items[]` (when itemized), `tax_cents`, `tip_cents`
+- `items[]` (when itemized), `tax_minor`, `tip_minor`
 - `comments[]`
 - `reactions[]` (arbitrary list of `{ emoji, user_id, created_at }` entries on expenses and comments)
 
@@ -46,16 +46,16 @@ Every expense records:
 
 ### 2.2 Split Modes
 1. **`equal`:** Divides evenly across selected participants; remainder cents go deterministically to sorted `user_id`s (e.g., `$10.00` split 3 ways → `$3.34`, `$3.33`, `$3.33`).
-2. **`exact`:** Explicit cent amounts per participant; rejected unless `sum(amounts) == amount_cents`.
+2. **`exact`:** Explicit cent amounts per participant; rejected unless `sum(amounts) == amount_minor`.
 3. **`percent`:** Percentages summing to `100%` (±`0.05%`); largest-remainder allocation to exact cent.
 4. **`shares`:** Positive numeric weights (e.g., `3:2`); largest-remainder allocation to exact cent.
-5. **`itemized`:** Each line item is divided equally among its assigned people; `tax_cents` and `tip_cents` are allocated proportionally to each person's pre-tax subtotal via largest-remainder rounding.
+5. **`itemized`:** Each line item is divided equally among its assigned people; `tax_minor` and `tip_minor` are allocated proportionally to each person's pre-tax subtotal via largest-remainder rounding.
 
 ### 2.3 Universal Duplicate Detection
-- Every expense creation and update flow — **single manual entry**, **expense edits**, **receipt scanning**, **recurring bill confirmations**, and **statement imports** — computes `import_fingerprint = sha256(date|amount_cents|normalized_merchant)` (stored as `NULL` when normalized merchant text is empty) and shares the same duplicate detection rules.
+- Every expense creation and update flow — **single manual entry**, **expense edits**, **receipt scanning**, **recurring bill confirmations**, and **statement imports** — computes `import_fingerprint = sha256(date|amount_minor|normalized_merchant)` (stored as `NULL` when normalized merchant text is empty) and shares the same duplicate detection rules.
 - `POST /api/groups/{groupId}/expenses/check-duplicates` is rate-limited per user, queries active (non-deleted) group expenses within `±3` days or matching `import_fingerprint`, returns up to the top 20 matches without mutating data, and flags **any** active expense where either:
   - Its non-empty `fingerprint` equals an active expense's non-empty `import_fingerprint` (`exact_fingerprint`), or
-  - An active expense has the exact same `amount_cents` and `expense_date` within `±3` days regardless of description/merchant — labeled `similar_expense` when normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`, or `same_amount_date` otherwise.
+  - An active expense has the exact same `amount_minor` and `expense_date` within `±3` days regardless of description/merchant — labeled `similar_expense` when normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`, or `same_amount_date` otherwise.
 - Matches are ranked strongest first: `exact_fingerprint` → `similar_expense` → `same_amount_date`, then smallest `|day_diff|`, highest `overlap_score`, newest `expense_date`, and ascending `expense_id`.
 - Duplicate matches produce **non-blocking amber warnings** listing each matching expense (description, date, amount, payer, and match reason) and switch the submit button to **Add Anyway** / **Save Anyway**. If the user submits before the debounced check settles and matches are found, submission pauses once to show the alert banner; clicking **Add Anyway** / **Save Anyway** saves directly for the current `(description, date, amount)` values. Editing any of those fields clears the warning state.
 - Each duplicate warning row also offers a **Replace** button that opens a confirmation preview (old vs. new fields, plus `Already settled -> Updated to -> Will settle next` via `preview-edit` when the match sits below a settlement line) and updates the matched expense in place via `PATCH /api/groups/{groupId}/expenses/{expenseId}` instead of creating a duplicate. Replacement preserves the expense's `id`, `comments`, `reactions`, `refunds`, chronological `activity_logs` history, `metadata` (merging supplied metadata pairs into existing pairs, or omitting `metadata` when no pairs are entered so existing metadata stays intact), and existing `receipt_uri` (in receipt scanning, a new photo is attached automatically when the target has no receipt, or kept intact unless the user explicitly opts to replace it). Active item-mode refund invariants are strictly enforced.
@@ -121,7 +121,7 @@ flowchart TD
 ### 4.1 Settlement Details Page
 - Route: `/groups/:groupId/settlements/:checkpointId` backed by `GET /api/groups/{groupId}/settlements/checkpoints/{checkpointId}` (scoped strictly to the checkpoint owner; returns `403` for other group members or non-members and `404` if not found in the group).
 - Entry points: every settlement line divider on the **Ledger** feed (latest and prior `C{seq}` cycles) is an interactive button, and **Activity** log `settled` entries expose a **View Settlement** button when a caller-owned checkpoint matches.
-- **Cycle timeline & metadata:** Displays the cycle label (`C{seq}`), settled date, covered period range (earliest to latest settled expense date, falling back to prior checkpoint settled date or the cycle's settled date), signed net balance settled, and all linked payment transfers (including earlier partial payments closed by this checkpoint; `total_payment_cents` is the unsigned gross transfer volume), with Previous / Next cycle navigation (`← C{seq-1}`, `C{seq+1} →`).
+- **Cycle timeline & metadata:** Displays the cycle label (`C{seq}`), settled date, covered period range (earliest to latest settled expense date, falling back to prior checkpoint settled date or the cycle's settled date), signed net balance settled, and all linked payment transfers (including earlier partial payments closed by this checkpoint; `total_payment_minor` is the unsigned gross transfer volume), with Previous / Next cycle navigation (`← C{seq-1}`, `C{seq+1} →`).
 - **Spending graphs & filtering:** Shows Gross Spend, Confirmed Refunds (credited to their parent expense's category and tags), Net Spend, and Total Payments alongside interactive **Category Breakdown** and **Tag Breakdown** bar charts and filter chips (`?category=` and `?tag=`). Available filter chips are computed over the full unfiltered set of items contributing to spending rollups (settled expenses and settled refunds, excluding adjustment-only items) so chips stay stable and never lead to empty `$0` charts; `?category=` / `?tag=` filter `spending` aggregates on the server (returning the full item arrays), and the UI synchronizes the KPIs, bar charts, and settled items list.
 - **Settled items & drill-down:** Lists settled adjustments (baseline → updated → delta), locked expense snapshots (excluding re-anchored adjustment snapshots to prevent double-counting, with an `Edited after cycle` badge when the live expense changed or was deleted), and settled refund snapshots. Clicking any settled item opens Item Detail & History with **← Back to Settlement** returning directly to that exact cycle.
 
@@ -143,13 +143,13 @@ flowchart TD
 - `users(id, email UNIQUE, name, avatar_url, venmo_handle, google_sub, created_at)`
 - `groups(id, name, icon, default_split_mode, default_split_config_json, simplify_debts, categories_json, created_at)`
 - `group_members(group_id, user_id, role, joined_at)`
-- `expenses(id, group_id, payee, description, icon, category, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at)`
-- `expense_splits(id, expense_id, user_id, owed_cents, share_value)`
-- `expense_items(id, expense_id, name, amount_cents, quantity, assigned_user_ids_json)`
+- `expenses(id, group_id, payee, description, icon, category, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at)`
+- `expense_splits(id, expense_id, user_id, owed_minor, share_value)`
+- `expense_items(id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)`
 - `expense_comments(id, expense_id, user_id, body, created_at)`
 - `reactions(id, group_id, entity_type, entity_id, user_id, emoji, created_at)`
-- `settlements(id, group_id, from_user_id, to_user_id, amount_cents, method, note, settled_date, created_by, created_at)`
+- `settlements(id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at)`
 - `user_checkpoints(id, group_id, user_id, settlement_id, seq, settled_date, created_at)`
-- `expense_user_snapshots(id, expense_id, user_checkpoint_id, user_id, payee, description, icon, category, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at)`
-- `adjustments(id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_splits_json, updated_total_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at)`
+- `expense_user_snapshots(id, expense_id, user_checkpoint_id, user_id, payee, description, icon, category, expense_date, total_minor, paid_by_user_id, owed_minor, user_net_minor, splits_json, created_at)`
+- `adjustments(id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_splits_json, updated_total_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at)`
 - `activity_logs(id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at)`

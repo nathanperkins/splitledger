@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type SpendingSummaryDTO } from '../api/client';
 import { formatYearMonth, shiftYearMonth } from '../lib/dates';
-import { formatCents } from '../lib/money';
+import { formatMinor } from '../lib/money';
 
 interface SpendingViewProps {
   groupId: string | null;
@@ -60,8 +60,8 @@ export function SpendingView({
 
   const sortedCategories = summary
     ? [...summary.by_category].sort((a, b) => {
-        if (b.net_spend_cents !== a.net_spend_cents) {
-          return b.net_spend_cents - a.net_spend_cents;
+        if (b.net_spend_minor !== a.net_spend_minor) {
+          return b.net_spend_minor - a.net_spend_minor;
         }
         return a.category.localeCompare(b.category);
       })
@@ -69,13 +69,13 @@ export function SpendingView({
 
   const maxCatNet = Math.max(
     1,
-    ...sortedCategories.map((c) => Math.max(0, c.net_spend_cents)),
+    ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)),
   );
 
   const sortedTags = summary
     ? [...summary.by_tag].sort((a, b) => {
-        if (b.net_spend_cents !== a.net_spend_cents) {
-          return b.net_spend_cents - a.net_spend_cents;
+        if (b.net_spend_minor !== a.net_spend_minor) {
+          return b.net_spend_minor - a.net_spend_minor;
         }
         return a.tag.localeCompare(b.tag);
       })
@@ -83,7 +83,7 @@ export function SpendingView({
 
   const maxTagNet = Math.max(
     1,
-    ...sortedTags.map((t) => Math.max(0, t.net_spend_cents)),
+    ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
   );
 
   const hasActiveFilter = Boolean(activeCategory || activeTag);
@@ -95,9 +95,9 @@ export function SpendingView({
 
   const isEmptyMonth =
     summary !== null &&
-    summary.gross_spend_cents === 0 &&
-    summary.confirmed_refunds_cents === 0 &&
-    summary.pending_refunds_cents === 0;
+    summary.gross_spend_minor === 0 &&
+    summary.confirmed_refunds_minor === 0 &&
+    summary.pending_refunds_minor === 0;
 
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
@@ -254,7 +254,7 @@ export function SpendingView({
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Gross Spend</div>
               <div className="spending-stat-value mono tabular">
-                {formatCents(summary.gross_spend_cents)}
+                {formatMinor(summary.gross_spend_minor)}
               </div>
               <div className="spending-stat-sub">Non-deleted expenses</div>
             </article>
@@ -262,9 +262,9 @@ export function SpendingView({
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Confirmed Refunds</div>
               <div className="spending-stat-value mono tabular tone-pos">
-                {summary.confirmed_refunds_cents > 0
-                  ? `-${formatCents(summary.confirmed_refunds_cents)}`
-                  : formatCents(0)}
+                {summary.confirmed_refunds_minor > 0
+                  ? `-${formatMinor(summary.confirmed_refunds_minor)}`
+                  : formatMinor(0)}
               </div>
               <div className="spending-stat-sub">Subtracted from Net Spend</div>
             </article>
@@ -272,7 +272,7 @@ export function SpendingView({
             <article className="card spending-stat-card spending-stat-card-net">
               <div className="spending-stat-label">Net Spend</div>
               <div className="spending-stat-value mono tabular">
-                {formatCents(summary.net_spend_cents)}
+                {formatMinor(summary.net_spend_minor)}
               </div>
               <div className="spending-stat-sub">Gross minus Confirmed</div>
             </article>
@@ -280,7 +280,7 @@ export function SpendingView({
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Pending Returns</div>
               <div className="spending-stat-value mono tabular tone-warn">
-                {formatCents(summary.pending_refunds_cents)}
+                {formatMinor(summary.pending_refunds_minor)}
               </div>
               <div className="spending-stat-sub">Excluded from Net Spend</div>
             </article>
@@ -315,7 +315,7 @@ export function SpendingView({
                         Math.min(
                           100,
                           Math.round(
-                            (Math.max(0, item.net_spend_cents) / maxCatNet) * 100,
+                            (Math.max(0, item.net_spend_minor) / maxCatNet) * 100,
                           ),
                         ),
                       );
@@ -336,15 +336,15 @@ export function SpendingView({
                               {item.category}
                             </span>
                             <span className="spending-tag-amounts mono tabular">
-                              <strong>{formatCents(item.net_spend_cents)}</strong>
-                              {item.confirmed_refunds_cents > 0 && (
+                              <strong>{formatMinor(item.net_spend_minor)}</strong>
+                              {item.confirmed_refunds_minor > 0 && (
                                 <span className="tone-pos spending-tag-callout">
-                                  (after -{formatCents(item.confirmed_refunds_cents)} refund)
+                                  (after -{formatMinor(item.confirmed_refunds_minor)} refund)
                                 </span>
                               )}
-                              {item.pending_refunds_cents > 0 && (
+                              {item.pending_refunds_minor > 0 && (
                                 <span className="tone-warn spending-tag-callout">
-                                  ({formatCents(item.pending_refunds_cents)} pending)
+                                  ({formatMinor(item.pending_refunds_minor)} pending)
                                 </span>
                               )}
                             </span>
@@ -385,7 +385,7 @@ export function SpendingView({
                         0,
                         Math.min(
                           100,
-                          Math.round((Math.max(0, item.net_spend_cents) / maxTagNet) * 100),
+                          Math.round((Math.max(0, item.net_spend_minor) / maxTagNet) * 100),
                         ),
                       );
                       const isSelected = activeTag === item.tag;
@@ -400,15 +400,15 @@ export function SpendingView({
                           <div className="spending-tag-head">
                             <span className="spending-tag-name">#{item.tag}</span>
                             <span className="spending-tag-amounts mono tabular">
-                              <strong>{formatCents(item.net_spend_cents)}</strong>
-                              {item.confirmed_refunds_cents > 0 && (
+                              <strong>{formatMinor(item.net_spend_minor)}</strong>
+                              {item.confirmed_refunds_minor > 0 && (
                                 <span className="tone-pos spending-tag-callout">
-                                  (after -{formatCents(item.confirmed_refunds_cents)} refund)
+                                  (after -{formatMinor(item.confirmed_refunds_minor)} refund)
                                 </span>
                               )}
-                              {item.pending_refunds_cents > 0 && (
+                              {item.pending_refunds_minor > 0 && (
                                 <span className="tone-warn spending-tag-callout">
-                                  ({formatCents(item.pending_refunds_cents)} pending)
+                                  ({formatMinor(item.pending_refunds_minor)} pending)
                                 </span>
                               )}
                             </span>

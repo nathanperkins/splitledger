@@ -63,12 +63,12 @@ func (q *Queries) CreateActivityLog(ctx context.Context, arg CreateActivityLogPa
 const createAdjustment = `-- name: CreateAdjustment :one
 INSERT INTO adjustments (
     id, group_id, expense_id, affected_user_id, kind,
-    baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json,
-    updated_total_cents, updated_user_net_cents, updated_splits_json,
-    delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at
+    baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json,
+    updated_total_minor, updated_user_net_minor, updated_splits_json,
+    delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json, updated_total_minor, updated_user_net_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
 `
 
 type CreateAdjustmentParams struct {
@@ -78,13 +78,13 @@ type CreateAdjustmentParams struct {
 	AffectedUserID       string         `json:"affected_user_id"`
 	Kind                 string         `json:"kind"`
 	BaselineCheckpointID string         `json:"baseline_checkpoint_id"`
-	BaselineTotalCents   int64          `json:"baseline_total_cents"`
-	BaselineUserNetCents int64          `json:"baseline_user_net_cents"`
+	BaselineTotalMinor   int64          `json:"baseline_total_minor"`
+	BaselineUserNetMinor int64          `json:"baseline_user_net_minor"`
 	BaselineSplitsJson   string         `json:"baseline_splits_json"`
-	UpdatedTotalCents    int64          `json:"updated_total_cents"`
-	UpdatedUserNetCents  int64          `json:"updated_user_net_cents"`
+	UpdatedTotalMinor    int64          `json:"updated_total_minor"`
+	UpdatedUserNetMinor  int64          `json:"updated_user_net_minor"`
 	UpdatedSplitsJson    string         `json:"updated_splits_json"`
-	DeltaCents           int64          `json:"delta_cents"`
+	DeltaMinor           int64          `json:"delta_minor"`
 	Summary              string         `json:"summary"`
 	SettledCheckpointID  sql.NullString `json:"settled_checkpoint_id"`
 	CreatedBy            string         `json:"created_by"`
@@ -100,13 +100,13 @@ func (q *Queries) CreateAdjustment(ctx context.Context, arg CreateAdjustmentPara
 		arg.AffectedUserID,
 		arg.Kind,
 		arg.BaselineCheckpointID,
-		arg.BaselineTotalCents,
-		arg.BaselineUserNetCents,
+		arg.BaselineTotalMinor,
+		arg.BaselineUserNetMinor,
 		arg.BaselineSplitsJson,
-		arg.UpdatedTotalCents,
-		arg.UpdatedUserNetCents,
+		arg.UpdatedTotalMinor,
+		arg.UpdatedUserNetMinor,
 		arg.UpdatedSplitsJson,
-		arg.DeltaCents,
+		arg.DeltaMinor,
 		arg.Summary,
 		arg.SettledCheckpointID,
 		arg.CreatedBy,
@@ -121,13 +121,13 @@ func (q *Queries) CreateAdjustment(ctx context.Context, arg CreateAdjustmentPara
 		&i.AffectedUserID,
 		&i.Kind,
 		&i.BaselineCheckpointID,
-		&i.BaselineTotalCents,
-		&i.BaselineUserNetCents,
+		&i.BaselineTotalMinor,
+		&i.BaselineUserNetMinor,
 		&i.BaselineSplitsJson,
-		&i.UpdatedTotalCents,
-		&i.UpdatedUserNetCents,
+		&i.UpdatedTotalMinor,
+		&i.UpdatedUserNetMinor,
 		&i.UpdatedSplitsJson,
-		&i.DeltaCents,
+		&i.DeltaMinor,
 		&i.Summary,
 		&i.SettledCheckpointID,
 		&i.CreatedBy,
@@ -140,10 +140,10 @@ func (q *Queries) CreateAdjustment(ctx context.Context, arg CreateAdjustmentPara
 const createExpenseUserSnapshot = `-- name: CreateExpenseUserSnapshot :one
 INSERT INTO expense_user_snapshots (
     id, expense_id, user_checkpoint_id, user_id, payee, description, icon, category, expense_date,
-    total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at
+    total_minor, paid_by_user_id, owed_minor, user_net_minor, splits_json, created_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at, category, payee
+RETURNING id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_minor, paid_by_user_id, owed_minor, user_net_minor, splits_json, created_at, category, payee
 `
 
 type CreateExpenseUserSnapshotParams struct {
@@ -156,10 +156,10 @@ type CreateExpenseUserSnapshotParams struct {
 	Icon             string `json:"icon"`
 	Category         string `json:"category"`
 	ExpenseDate      string `json:"expense_date"`
-	TotalCents       int64  `json:"total_cents"`
+	TotalMinor       int64  `json:"total_minor"`
 	PaidByUserID     string `json:"paid_by_user_id"`
-	OwedCents        int64  `json:"owed_cents"`
-	UserNetCents     int64  `json:"user_net_cents"`
+	OwedMinor        int64  `json:"owed_minor"`
+	UserNetMinor     int64  `json:"user_net_minor"`
 	SplitsJson       string `json:"splits_json"`
 	CreatedAt        string `json:"created_at"`
 }
@@ -175,10 +175,10 @@ func (q *Queries) CreateExpenseUserSnapshot(ctx context.Context, arg CreateExpen
 		arg.Icon,
 		arg.Category,
 		arg.ExpenseDate,
-		arg.TotalCents,
+		arg.TotalMinor,
 		arg.PaidByUserID,
-		arg.OwedCents,
-		arg.UserNetCents,
+		arg.OwedMinor,
+		arg.UserNetMinor,
 		arg.SplitsJson,
 		arg.CreatedAt,
 	)
@@ -191,10 +191,10 @@ func (q *Queries) CreateExpenseUserSnapshot(ctx context.Context, arg CreateExpen
 		&i.Description,
 		&i.Icon,
 		&i.ExpenseDate,
-		&i.TotalCents,
+		&i.TotalMinor,
 		&i.PaidByUserID,
-		&i.OwedCents,
-		&i.UserNetCents,
+		&i.OwedMinor,
+		&i.UserNetMinor,
 		&i.SplitsJson,
 		&i.CreatedAt,
 		&i.Category,
@@ -205,10 +205,10 @@ func (q *Queries) CreateExpenseUserSnapshot(ctx context.Context, arg CreateExpen
 
 const createSettlement = `-- name: CreateSettlement :one
 INSERT INTO settlements (
-    id, group_id, from_user_id, to_user_id, amount_cents, method, note, settled_date, created_by, created_at
+    id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, from_user_id, to_user_id, amount_cents, method, note, settled_date, created_by, created_at
+RETURNING id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at
 `
 
 type CreateSettlementParams struct {
@@ -216,7 +216,7 @@ type CreateSettlementParams struct {
 	GroupID     string `json:"group_id"`
 	FromUserID  string `json:"from_user_id"`
 	ToUserID    string `json:"to_user_id"`
-	AmountCents int64  `json:"amount_cents"`
+	AmountMinor int64  `json:"amount_minor"`
 	Method      string `json:"method"`
 	Note        string `json:"note"`
 	SettledDate string `json:"settled_date"`
@@ -230,7 +230,7 @@ func (q *Queries) CreateSettlement(ctx context.Context, arg CreateSettlementPara
 		arg.GroupID,
 		arg.FromUserID,
 		arg.ToUserID,
-		arg.AmountCents,
+		arg.AmountMinor,
 		arg.Method,
 		arg.Note,
 		arg.SettledDate,
@@ -243,7 +243,7 @@ func (q *Queries) CreateSettlement(ctx context.Context, arg CreateSettlementPara
 		&i.GroupID,
 		&i.FromUserID,
 		&i.ToUserID,
-		&i.AmountCents,
+		&i.AmountMinor,
 		&i.Method,
 		&i.Note,
 		&i.SettledDate,
@@ -353,7 +353,7 @@ func (q *Queries) GetMaxUserCheckpointSeq(ctx context.Context, arg GetMaxUserChe
 }
 
 const getOpenAdjustmentForExpenseUser = `-- name: GetOpenAdjustmentForExpenseUser :one
-SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
+SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json, updated_total_minor, updated_user_net_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
 WHERE expense_id = ? AND affected_user_id = ? AND settled_checkpoint_id IS NULL
 `
 
@@ -372,13 +372,13 @@ func (q *Queries) GetOpenAdjustmentForExpenseUser(ctx context.Context, arg GetOp
 		&i.AffectedUserID,
 		&i.Kind,
 		&i.BaselineCheckpointID,
-		&i.BaselineTotalCents,
-		&i.BaselineUserNetCents,
+		&i.BaselineTotalMinor,
+		&i.BaselineUserNetMinor,
 		&i.BaselineSplitsJson,
-		&i.UpdatedTotalCents,
-		&i.UpdatedUserNetCents,
+		&i.UpdatedTotalMinor,
+		&i.UpdatedUserNetMinor,
 		&i.UpdatedSplitsJson,
-		&i.DeltaCents,
+		&i.DeltaMinor,
 		&i.Summary,
 		&i.SettledCheckpointID,
 		&i.CreatedBy,
@@ -430,7 +430,7 @@ func (q *Queries) InsertSettlementUserCheckpoint(ctx context.Context, arg Insert
 }
 
 const listAdjustmentsForExpense = `-- name: ListAdjustmentsForExpense :many
-SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
+SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json, updated_total_minor, updated_user_net_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
 WHERE group_id = ? AND expense_id = ?
 ORDER BY created_at ASC, rowid ASC
 `
@@ -456,13 +456,13 @@ func (q *Queries) ListAdjustmentsForExpense(ctx context.Context, arg ListAdjustm
 			&i.AffectedUserID,
 			&i.Kind,
 			&i.BaselineCheckpointID,
-			&i.BaselineTotalCents,
-			&i.BaselineUserNetCents,
+			&i.BaselineTotalMinor,
+			&i.BaselineUserNetMinor,
 			&i.BaselineSplitsJson,
-			&i.UpdatedTotalCents,
-			&i.UpdatedUserNetCents,
+			&i.UpdatedTotalMinor,
+			&i.UpdatedUserNetMinor,
 			&i.UpdatedSplitsJson,
-			&i.DeltaCents,
+			&i.DeltaMinor,
 			&i.Summary,
 			&i.SettledCheckpointID,
 			&i.CreatedBy,
@@ -569,7 +569,7 @@ func (q *Queries) ListGroupActivityLogs(ctx context.Context, groupID string) ([]
 }
 
 const listGroupAdjustments = `-- name: ListGroupAdjustments :many
-SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
+SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json, updated_total_minor, updated_user_net_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
 WHERE group_id = ?
 ORDER BY created_at ASC, rowid ASC
 `
@@ -590,13 +590,13 @@ func (q *Queries) ListGroupAdjustments(ctx context.Context, groupID string) ([]A
 			&i.AffectedUserID,
 			&i.Kind,
 			&i.BaselineCheckpointID,
-			&i.BaselineTotalCents,
-			&i.BaselineUserNetCents,
+			&i.BaselineTotalMinor,
+			&i.BaselineUserNetMinor,
 			&i.BaselineSplitsJson,
-			&i.UpdatedTotalCents,
-			&i.UpdatedUserNetCents,
+			&i.UpdatedTotalMinor,
+			&i.UpdatedUserNetMinor,
 			&i.UpdatedSplitsJson,
-			&i.DeltaCents,
+			&i.DeltaMinor,
 			&i.Summary,
 			&i.SettledCheckpointID,
 			&i.CreatedBy,
@@ -654,7 +654,7 @@ func (q *Queries) ListGroupCheckpoints(ctx context.Context, groupID string) ([]U
 }
 
 const listGroupExpenseSnapshots = `-- name: ListGroupExpenseSnapshots :many
-SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, s.payee
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_minor, s.paid_by_user_id, s.owed_minor, s.user_net_minor, s.splits_json, s.created_at, s.category, s.payee
 FROM expense_user_snapshots s
 INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ?
@@ -678,10 +678,10 @@ func (q *Queries) ListGroupExpenseSnapshots(ctx context.Context, groupID string)
 			&i.Description,
 			&i.Icon,
 			&i.ExpenseDate,
-			&i.TotalCents,
+			&i.TotalMinor,
 			&i.PaidByUserID,
-			&i.OwedCents,
-			&i.UserNetCents,
+			&i.OwedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
@@ -732,7 +732,7 @@ func (q *Queries) ListGroupSettlementUserCheckpoints(ctx context.Context, groupI
 }
 
 const listGroupSettlements = `-- name: ListGroupSettlements :many
-SELECT id, group_id, from_user_id, to_user_id, amount_cents, method, note, settled_date, created_by, created_at FROM settlements
+SELECT id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at FROM settlements
 WHERE group_id = ?
 ORDER BY settled_date ASC, created_at ASC, rowid ASC
 `
@@ -751,7 +751,7 @@ func (q *Queries) ListGroupSettlements(ctx context.Context, groupID string) ([]S
 			&i.GroupID,
 			&i.FromUserID,
 			&i.ToUserID,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Method,
 			&i.Note,
 			&i.SettledDate,
@@ -772,7 +772,7 @@ func (q *Queries) ListGroupSettlements(ctx context.Context, groupID string) ([]S
 }
 
 const listLatestSnapshotsForExpense = `-- name: ListLatestSnapshotsForExpense :many
-SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_minor, s.paid_by_user_id, s.owed_minor, s.user_net_minor, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
 FROM expense_user_snapshots s
 INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ? AND s.expense_id = ?
@@ -800,10 +800,10 @@ type ListLatestSnapshotsForExpenseRow struct {
 	Description           string `json:"description"`
 	Icon                  string `json:"icon"`
 	ExpenseDate           string `json:"expense_date"`
-	TotalCents            int64  `json:"total_cents"`
+	TotalMinor            int64  `json:"total_minor"`
 	PaidByUserID          string `json:"paid_by_user_id"`
-	OwedCents             int64  `json:"owed_cents"`
-	UserNetCents          int64  `json:"user_net_cents"`
+	OwedMinor             int64  `json:"owed_minor"`
+	UserNetMinor          int64  `json:"user_net_minor"`
 	SplitsJson            string `json:"splits_json"`
 	CreatedAt             string `json:"created_at"`
 	Category              string `json:"category"`
@@ -829,10 +829,10 @@ func (q *Queries) ListLatestSnapshotsForExpense(ctx context.Context, arg ListLat
 			&i.Description,
 			&i.Icon,
 			&i.ExpenseDate,
-			&i.TotalCents,
+			&i.TotalMinor,
 			&i.PaidByUserID,
-			&i.OwedCents,
-			&i.UserNetCents,
+			&i.OwedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
@@ -854,7 +854,7 @@ func (q *Queries) ListLatestSnapshotsForExpense(ctx context.Context, arg ListLat
 }
 
 const listLatestSnapshotsForUser = `-- name: ListLatestSnapshotsForUser :many
-SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_minor, s.paid_by_user_id, s.owed_minor, s.user_net_minor, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
 FROM expense_user_snapshots s
 INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ? AND s.user_id = ?
@@ -882,10 +882,10 @@ type ListLatestSnapshotsForUserRow struct {
 	Description           string `json:"description"`
 	Icon                  string `json:"icon"`
 	ExpenseDate           string `json:"expense_date"`
-	TotalCents            int64  `json:"total_cents"`
+	TotalMinor            int64  `json:"total_minor"`
 	PaidByUserID          string `json:"paid_by_user_id"`
-	OwedCents             int64  `json:"owed_cents"`
-	UserNetCents          int64  `json:"user_net_cents"`
+	OwedMinor             int64  `json:"owed_minor"`
+	UserNetMinor          int64  `json:"user_net_minor"`
 	SplitsJson            string `json:"splits_json"`
 	CreatedAt             string `json:"created_at"`
 	Category              string `json:"category"`
@@ -911,10 +911,10 @@ func (q *Queries) ListLatestSnapshotsForUser(ctx context.Context, arg ListLatest
 			&i.Description,
 			&i.Icon,
 			&i.ExpenseDate,
-			&i.TotalCents,
+			&i.TotalMinor,
 			&i.PaidByUserID,
-			&i.OwedCents,
-			&i.UserNetCents,
+			&i.OwedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
@@ -936,7 +936,7 @@ func (q *Queries) ListLatestSnapshotsForUser(ctx context.Context, arg ListLatest
 }
 
 const listOpenAdjustmentsForExpense = `-- name: ListOpenAdjustmentsForExpense :many
-SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
+SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json, updated_total_minor, updated_user_net_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
 WHERE group_id = ? AND expense_id = ? AND settled_checkpoint_id IS NULL
 ORDER BY affected_user_id ASC
 `
@@ -962,13 +962,13 @@ func (q *Queries) ListOpenAdjustmentsForExpense(ctx context.Context, arg ListOpe
 			&i.AffectedUserID,
 			&i.Kind,
 			&i.BaselineCheckpointID,
-			&i.BaselineTotalCents,
-			&i.BaselineUserNetCents,
+			&i.BaselineTotalMinor,
+			&i.BaselineUserNetMinor,
 			&i.BaselineSplitsJson,
-			&i.UpdatedTotalCents,
-			&i.UpdatedUserNetCents,
+			&i.UpdatedTotalMinor,
+			&i.UpdatedUserNetMinor,
 			&i.UpdatedSplitsJson,
-			&i.DeltaCents,
+			&i.DeltaMinor,
 			&i.Summary,
 			&i.SettledCheckpointID,
 			&i.CreatedBy,
@@ -989,7 +989,7 @@ func (q *Queries) ListOpenAdjustmentsForExpense(ctx context.Context, arg ListOpe
 }
 
 const listOpenAdjustmentsForUser = `-- name: ListOpenAdjustmentsForUser :many
-SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
+SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json, updated_total_minor, updated_user_net_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
 WHERE group_id = ? AND affected_user_id = ? AND settled_checkpoint_id IS NULL
 ORDER BY updated_at DESC, rowid DESC
 `
@@ -1015,13 +1015,13 @@ func (q *Queries) ListOpenAdjustmentsForUser(ctx context.Context, arg ListOpenAd
 			&i.AffectedUserID,
 			&i.Kind,
 			&i.BaselineCheckpointID,
-			&i.BaselineTotalCents,
-			&i.BaselineUserNetCents,
+			&i.BaselineTotalMinor,
+			&i.BaselineUserNetMinor,
 			&i.BaselineSplitsJson,
-			&i.UpdatedTotalCents,
-			&i.UpdatedUserNetCents,
+			&i.UpdatedTotalMinor,
+			&i.UpdatedUserNetMinor,
 			&i.UpdatedSplitsJson,
-			&i.DeltaCents,
+			&i.DeltaMinor,
 			&i.Summary,
 			&i.SettledCheckpointID,
 			&i.CreatedBy,
@@ -1042,7 +1042,7 @@ func (q *Queries) ListOpenAdjustmentsForUser(ctx context.Context, arg ListOpenAd
 }
 
 const listOpenSettlementsForUser = `-- name: ListOpenSettlementsForUser :many
-SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_cents, s.method, s.note, s.settled_date, s.created_by, s.created_at
+SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at
 FROM settlements s
 WHERE s.group_id = ?1
   AND (s.from_user_id = ?2 OR s.to_user_id = ?2)
@@ -1072,7 +1072,7 @@ func (q *Queries) ListOpenSettlementsForUser(ctx context.Context, arg ListOpenSe
 			&i.GroupID,
 			&i.FromUserID,
 			&i.ToUserID,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Method,
 			&i.Note,
 			&i.SettledDate,
@@ -1093,7 +1093,7 @@ func (q *Queries) ListOpenSettlementsForUser(ctx context.Context, arg ListOpenSe
 }
 
 const listSettledAdjustmentsForCheckpoint = `-- name: ListSettledAdjustmentsForCheckpoint :many
-SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
+SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json, updated_total_minor, updated_user_net_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
 WHERE group_id = ? AND settled_checkpoint_id = ? AND affected_user_id = ?
 ORDER BY updated_at DESC, rowid DESC
 `
@@ -1120,13 +1120,13 @@ func (q *Queries) ListSettledAdjustmentsForCheckpoint(ctx context.Context, arg L
 			&i.AffectedUserID,
 			&i.Kind,
 			&i.BaselineCheckpointID,
-			&i.BaselineTotalCents,
-			&i.BaselineUserNetCents,
+			&i.BaselineTotalMinor,
+			&i.BaselineUserNetMinor,
 			&i.BaselineSplitsJson,
-			&i.UpdatedTotalCents,
-			&i.UpdatedUserNetCents,
+			&i.UpdatedTotalMinor,
+			&i.UpdatedUserNetMinor,
 			&i.UpdatedSplitsJson,
-			&i.DeltaCents,
+			&i.DeltaMinor,
 			&i.Summary,
 			&i.SettledCheckpointID,
 			&i.CreatedBy,
@@ -1147,7 +1147,7 @@ func (q *Queries) ListSettledAdjustmentsForCheckpoint(ctx context.Context, arg L
 }
 
 const listSettledAdjustmentsForUser = `-- name: ListSettledAdjustmentsForUser :many
-SELECT a.id, a.group_id, a.expense_id, a.affected_user_id, a.kind, a.baseline_checkpoint_id, a.baseline_total_cents, a.baseline_user_net_cents, a.baseline_splits_json, a.updated_total_cents, a.updated_user_net_cents, a.updated_splits_json, a.delta_cents, a.summary, a.settled_checkpoint_id, a.created_by, a.created_at, a.updated_at
+SELECT a.id, a.group_id, a.expense_id, a.affected_user_id, a.kind, a.baseline_checkpoint_id, a.baseline_total_minor, a.baseline_user_net_minor, a.baseline_splits_json, a.updated_total_minor, a.updated_user_net_minor, a.updated_splits_json, a.delta_minor, a.summary, a.settled_checkpoint_id, a.created_by, a.created_at, a.updated_at
 FROM adjustments a
 INNER JOIN user_checkpoints uc
     ON uc.id = a.settled_checkpoint_id
@@ -1180,13 +1180,13 @@ func (q *Queries) ListSettledAdjustmentsForUser(ctx context.Context, arg ListSet
 			&i.AffectedUserID,
 			&i.Kind,
 			&i.BaselineCheckpointID,
-			&i.BaselineTotalCents,
-			&i.BaselineUserNetCents,
+			&i.BaselineTotalMinor,
+			&i.BaselineUserNetMinor,
 			&i.BaselineSplitsJson,
-			&i.UpdatedTotalCents,
-			&i.UpdatedUserNetCents,
+			&i.UpdatedTotalMinor,
+			&i.UpdatedUserNetMinor,
 			&i.UpdatedSplitsJson,
-			&i.DeltaCents,
+			&i.DeltaMinor,
 			&i.Summary,
 			&i.SettledCheckpointID,
 			&i.CreatedBy,
@@ -1207,7 +1207,7 @@ func (q *Queries) ListSettledAdjustmentsForUser(ctx context.Context, arg ListSet
 }
 
 const listSettledSettlementsForCheckpoint = `-- name: ListSettledSettlementsForCheckpoint :many
-SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_cents, s.method, s.note, s.settled_date, s.created_by, s.created_at
+SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at
 FROM settlement_user_checkpoints suc
 INNER JOIN settlements s ON s.id = suc.settlement_id
 WHERE suc.user_checkpoint_id = ? AND s.group_id = ?
@@ -1233,7 +1233,7 @@ func (q *Queries) ListSettledSettlementsForCheckpoint(ctx context.Context, arg L
 			&i.GroupID,
 			&i.FromUserID,
 			&i.ToUserID,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Method,
 			&i.Note,
 			&i.SettledDate,
@@ -1255,7 +1255,7 @@ func (q *Queries) ListSettledSettlementsForCheckpoint(ctx context.Context, arg L
 
 const listSettledSettlementsForUser = `-- name: ListSettledSettlementsForUser :many
 SELECT
-    s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_cents, s.method, s.note, s.settled_date, s.created_by, s.created_at,
+    s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at,
     suc.user_checkpoint_id AS user_checkpoint_id,
     uc.seq AS checkpoint_seq,
     uc.settled_date AS checkpoint_settled_date
@@ -1279,7 +1279,7 @@ type ListSettledSettlementsForUserRow struct {
 	GroupID               string `json:"group_id"`
 	FromUserID            string `json:"from_user_id"`
 	ToUserID              string `json:"to_user_id"`
-	AmountCents           int64  `json:"amount_cents"`
+	AmountMinor           int64  `json:"amount_minor"`
 	Method                string `json:"method"`
 	Note                  string `json:"note"`
 	SettledDate           string `json:"settled_date"`
@@ -1304,7 +1304,7 @@ func (q *Queries) ListSettledSettlementsForUser(ctx context.Context, arg ListSet
 			&i.GroupID,
 			&i.FromUserID,
 			&i.ToUserID,
-			&i.AmountCents,
+			&i.AmountMinor,
 			&i.Method,
 			&i.Note,
 			&i.SettledDate,
@@ -1356,7 +1356,7 @@ func (q *Queries) ListSettlementUserCheckpointsBySettlement(ctx context.Context,
 }
 
 const listSnapshotsForCheckpoint = `-- name: ListSnapshotsForCheckpoint :many
-SELECT id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at, category, payee FROM expense_user_snapshots
+SELECT id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_minor, paid_by_user_id, owed_minor, user_net_minor, splits_json, created_at, category, payee FROM expense_user_snapshots
 WHERE user_checkpoint_id = ?
 ORDER BY expense_date DESC, created_at DESC, rowid DESC
 `
@@ -1378,10 +1378,10 @@ func (q *Queries) ListSnapshotsForCheckpoint(ctx context.Context, userCheckpoint
 			&i.Description,
 			&i.Icon,
 			&i.ExpenseDate,
-			&i.TotalCents,
+			&i.TotalMinor,
 			&i.PaidByUserID,
-			&i.OwedCents,
-			&i.UserNetCents,
+			&i.OwedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
@@ -1401,7 +1401,7 @@ func (q *Queries) ListSnapshotsForCheckpoint(ctx context.Context, userCheckpoint
 }
 
 const listSnapshotsForExpense = `-- name: ListSnapshotsForExpense :many
-SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_minor, s.paid_by_user_id, s.owed_minor, s.user_net_minor, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
 FROM expense_user_snapshots s
 INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ? AND s.expense_id = ?
@@ -1421,10 +1421,10 @@ type ListSnapshotsForExpenseRow struct {
 	Description           string `json:"description"`
 	Icon                  string `json:"icon"`
 	ExpenseDate           string `json:"expense_date"`
-	TotalCents            int64  `json:"total_cents"`
+	TotalMinor            int64  `json:"total_minor"`
 	PaidByUserID          string `json:"paid_by_user_id"`
-	OwedCents             int64  `json:"owed_cents"`
-	UserNetCents          int64  `json:"user_net_cents"`
+	OwedMinor             int64  `json:"owed_minor"`
+	UserNetMinor          int64  `json:"user_net_minor"`
 	SplitsJson            string `json:"splits_json"`
 	CreatedAt             string `json:"created_at"`
 	Category              string `json:"category"`
@@ -1450,10 +1450,10 @@ func (q *Queries) ListSnapshotsForExpense(ctx context.Context, arg ListSnapshots
 			&i.Description,
 			&i.Icon,
 			&i.ExpenseDate,
-			&i.TotalCents,
+			&i.TotalMinor,
 			&i.PaidByUserID,
-			&i.OwedCents,
-			&i.UserNetCents,
+			&i.OwedMinor,
+			&i.UserNetMinor,
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
@@ -1537,22 +1537,22 @@ func (q *Queries) SettleOpenAdjustment(ctx context.Context, arg SettleOpenAdjust
 const updateOpenAdjustment = `-- name: UpdateOpenAdjustment :one
 UPDATE adjustments
 SET kind = ?,
-    updated_total_cents = ?,
-    updated_user_net_cents = ?,
+    updated_total_minor = ?,
+    updated_user_net_minor = ?,
     updated_splits_json = ?,
-    delta_cents = ?,
+    delta_minor = ?,
     summary = ?,
     updated_at = ?
 WHERE id = ? AND settled_checkpoint_id IS NULL
-RETURNING id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json, updated_total_minor, updated_user_net_minor, updated_splits_json, delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
 `
 
 type UpdateOpenAdjustmentParams struct {
 	Kind                string `json:"kind"`
-	UpdatedTotalCents   int64  `json:"updated_total_cents"`
-	UpdatedUserNetCents int64  `json:"updated_user_net_cents"`
+	UpdatedTotalMinor   int64  `json:"updated_total_minor"`
+	UpdatedUserNetMinor int64  `json:"updated_user_net_minor"`
 	UpdatedSplitsJson   string `json:"updated_splits_json"`
-	DeltaCents          int64  `json:"delta_cents"`
+	DeltaMinor          int64  `json:"delta_minor"`
 	Summary             string `json:"summary"`
 	UpdatedAt           string `json:"updated_at"`
 	ID                  string `json:"id"`
@@ -1561,10 +1561,10 @@ type UpdateOpenAdjustmentParams struct {
 func (q *Queries) UpdateOpenAdjustment(ctx context.Context, arg UpdateOpenAdjustmentParams) (Adjustment, error) {
 	row := q.db.QueryRowContext(ctx, updateOpenAdjustment,
 		arg.Kind,
-		arg.UpdatedTotalCents,
-		arg.UpdatedUserNetCents,
+		arg.UpdatedTotalMinor,
+		arg.UpdatedUserNetMinor,
 		arg.UpdatedSplitsJson,
-		arg.DeltaCents,
+		arg.DeltaMinor,
 		arg.Summary,
 		arg.UpdatedAt,
 		arg.ID,
@@ -1577,13 +1577,13 @@ func (q *Queries) UpdateOpenAdjustment(ctx context.Context, arg UpdateOpenAdjust
 		&i.AffectedUserID,
 		&i.Kind,
 		&i.BaselineCheckpointID,
-		&i.BaselineTotalCents,
-		&i.BaselineUserNetCents,
+		&i.BaselineTotalMinor,
+		&i.BaselineUserNetMinor,
 		&i.BaselineSplitsJson,
-		&i.UpdatedTotalCents,
-		&i.UpdatedUserNetCents,
+		&i.UpdatedTotalMinor,
+		&i.UpdatedUserNetMinor,
 		&i.UpdatedSplitsJson,
-		&i.DeltaCents,
+		&i.DeltaMinor,
 		&i.Summary,
 		&i.SettledCheckpointID,
 		&i.CreatedBy,

@@ -1,6 +1,6 @@
 -- name: CreateSettlement :one
 INSERT INTO settlements (
-    id, group_id, from_user_id, to_user_id, amount_cents, method, note, settled_date, created_by, created_at
+    id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
@@ -96,7 +96,7 @@ ORDER BY updated_at DESC, rowid DESC;
 -- name: CreateExpenseUserSnapshot :one
 INSERT INTO expense_user_snapshots (
     id, expense_id, user_checkpoint_id, user_id, payee, description, icon, category, expense_date,
-    total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at
+    total_minor, paid_by_user_id, owed_minor, user_net_minor, splits_json, created_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
@@ -153,9 +153,9 @@ ORDER BY uc.seq ASC, s.created_at ASC, s.rowid ASC;
 -- name: CreateAdjustment :one
 INSERT INTO adjustments (
     id, group_id, expense_id, affected_user_id, kind,
-    baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json,
-    updated_total_cents, updated_user_net_cents, updated_splits_json,
-    delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at
+    baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json,
+    updated_total_minor, updated_user_net_minor, updated_splits_json,
+    delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
@@ -163,10 +163,10 @@ RETURNING *;
 -- name: UpdateOpenAdjustment :one
 UPDATE adjustments
 SET kind = ?,
-    updated_total_cents = ?,
-    updated_user_net_cents = ?,
+    updated_total_minor = ?,
+    updated_user_net_minor = ?,
     updated_splits_json = ?,
-    delta_cents = ?,
+    delta_minor = ?,
     summary = ?,
     updated_at = ?
 WHERE id = ? AND settled_checkpoint_id IS NULL

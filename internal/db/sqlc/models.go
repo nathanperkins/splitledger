@@ -28,13 +28,13 @@ type Adjustment struct {
 	AffectedUserID       string         `json:"affected_user_id"`
 	Kind                 string         `json:"kind"`
 	BaselineCheckpointID string         `json:"baseline_checkpoint_id"`
-	BaselineTotalCents   int64          `json:"baseline_total_cents"`
-	BaselineUserNetCents int64          `json:"baseline_user_net_cents"`
+	BaselineTotalMinor   int64          `json:"baseline_total_minor"`
+	BaselineUserNetMinor int64          `json:"baseline_user_net_minor"`
 	BaselineSplitsJson   string         `json:"baseline_splits_json"`
-	UpdatedTotalCents    int64          `json:"updated_total_cents"`
-	UpdatedUserNetCents  int64          `json:"updated_user_net_cents"`
+	UpdatedTotalMinor    int64          `json:"updated_total_minor"`
+	UpdatedUserNetMinor  int64          `json:"updated_user_net_minor"`
 	UpdatedSplitsJson    string         `json:"updated_splits_json"`
-	DeltaCents           int64          `json:"delta_cents"`
+	DeltaMinor           int64          `json:"delta_minor"`
 	Summary              string         `json:"summary"`
 	SettledCheckpointID  sql.NullString `json:"settled_checkpoint_id"`
 	CreatedBy            string         `json:"created_by"`
@@ -60,12 +60,12 @@ type Expense struct {
 	TagsJson          string         `json:"tags_json"`
 	MetadataJson      string         `json:"metadata_json"`
 	ExpenseDate       string         `json:"expense_date"`
-	AmountCents       int64          `json:"amount_cents"`
+	AmountMinor       int64          `json:"amount_minor"`
 	Currency          string         `json:"currency"`
 	PaidByUserID      string         `json:"paid_by_user_id"`
 	SplitMode         string         `json:"split_mode"`
-	TaxCents          int64          `json:"tax_cents"`
-	TipCents          int64          `json:"tip_cents"`
+	TaxMinor          int64          `json:"tax_minor"`
+	TipMinor          int64          `json:"tip_minor"`
 	ReceiptUri        sql.NullString `json:"receipt_uri"`
 	ImportFingerprint sql.NullString `json:"import_fingerprint"`
 	DeletedAt         sql.NullString `json:"deleted_at"`
@@ -88,7 +88,7 @@ type ExpenseItem struct {
 	ID                  string `json:"id"`
 	ExpenseID           string `json:"expense_id"`
 	Name                string `json:"name"`
-	AmountCents         int64  `json:"amount_cents"`
+	AmountMinor         int64  `json:"amount_minor"`
 	Quantity            int64  `json:"quantity"`
 	AssignedUserIdsJson string `json:"assigned_user_ids_json"`
 }
@@ -97,7 +97,7 @@ type ExpenseSplit struct {
 	ID         string  `json:"id"`
 	ExpenseID  string  `json:"expense_id"`
 	UserID     string  `json:"user_id"`
-	OwedCents  int64   `json:"owed_cents"`
+	OwedMinor  int64   `json:"owed_minor"`
 	ShareValue float64 `json:"share_value"`
 }
 
@@ -109,10 +109,10 @@ type ExpenseUserSnapshot struct {
 	Description      string `json:"description"`
 	Icon             string `json:"icon"`
 	ExpenseDate      string `json:"expense_date"`
-	TotalCents       int64  `json:"total_cents"`
+	TotalMinor       int64  `json:"total_minor"`
 	PaidByUserID     string `json:"paid_by_user_id"`
-	OwedCents        int64  `json:"owed_cents"`
-	UserNetCents     int64  `json:"user_net_cents"`
+	OwedMinor        int64  `json:"owed_minor"`
+	UserNetMinor     int64  `json:"user_net_minor"`
 	SplitsJson       string `json:"splits_json"`
 	CreatedAt        string `json:"created_at"`
 	Category         string `json:"category"`
@@ -167,7 +167,7 @@ type ImportDraftRow struct {
 	RowIndex                 int64          `json:"row_index"`
 	RowDate                  string         `json:"row_date"`
 	Description              string         `json:"description"`
-	AmountCents              int64          `json:"amount_cents"`
+	AmountMinor              int64          `json:"amount_minor"`
 	IsRefund                 int64          `json:"is_refund"`
 	TagsJson                 string         `json:"tags_json"`
 	PaidByUserID             string         `json:"paid_by_user_id"`
@@ -215,7 +215,7 @@ type RecurringRule struct {
 	Description     string `json:"description"`
 	Icon            string `json:"icon"`
 	TagsJson        string `json:"tags_json"`
-	AmountCents     int64  `json:"amount_cents"`
+	AmountMinor     int64  `json:"amount_minor"`
 	Currency        string `json:"currency"`
 	PaidByUserID    string `json:"paid_by_user_id"`
 	SplitMode       string `json:"split_mode"`
@@ -237,7 +237,7 @@ type Refund struct {
 	ExpenseID         string         `json:"expense_id"`
 	Description       string         `json:"description"`
 	RefundDate        string         `json:"refund_date"`
-	AmountCents       int64          `json:"amount_cents"`
+	AmountMinor       int64          `json:"amount_minor"`
 	Currency          string         `json:"currency"`
 	ReceivedByUserID  string         `json:"received_by_user_id"`
 	Mode              string         `json:"mode"`
@@ -259,10 +259,10 @@ type RefundUserSnapshot struct {
 	UserID           string `json:"user_id"`
 	Description      string `json:"description"`
 	RefundDate       string `json:"refund_date"`
-	AmountCents      int64  `json:"amount_cents"`
+	AmountMinor      int64  `json:"amount_minor"`
 	ReceivedByUserID string `json:"received_by_user_id"`
-	CreditedCents    int64  `json:"credited_cents"`
-	UserNetCents     int64  `json:"user_net_cents"`
+	CreditedMinor    int64  `json:"credited_minor"`
+	UserNetMinor     int64  `json:"user_net_minor"`
 	SplitsJson       string `json:"splits_json"`
 	CreatedAt        string `json:"created_at"`
 }
@@ -272,7 +272,7 @@ type Settlement struct {
 	GroupID     string `json:"group_id"`
 	FromUserID  string `json:"from_user_id"`
 	ToUserID    string `json:"to_user_id"`
-	AmountCents int64  `json:"amount_cents"`
+	AmountMinor int64  `json:"amount_minor"`
 	Method      string `json:"method"`
 	Note        string `json:"note"`
 	SettledDate string `json:"settled_date"`

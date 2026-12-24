@@ -1,6 +1,6 @@
 -- name: CreateRefund :one
 INSERT INTO refunds (
-    id, group_id, expense_id, description, refund_date, amount_cents, currency,
+    id, group_id, expense_id, description, refund_date, amount_minor, currency,
     received_by_user_id, mode, refunded_items_json, splits_json, status, note,
     deleted_at, created_by, created_at, updated_at
 )
@@ -48,8 +48,8 @@ RETURNING *;
 -- name: CreateRefundUserSnapshot :one
 INSERT INTO refund_user_snapshots (
     id, refund_id, expense_id, user_checkpoint_id, user_id,
-    description, refund_date, amount_cents, received_by_user_id,
-    credited_cents, user_net_cents, splits_json, created_at
+    description, refund_date, amount_minor, received_by_user_id,
+    credited_minor, user_net_minor, splits_json, created_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;

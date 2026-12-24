@@ -251,13 +251,13 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 	}
 
 	var (
-		amountCents int64
+		amountMinor int64
 		isRefund    bool
 	)
 
 	switch m.source {
 	case SourceSplitwise:
-		signed, _, hasAmt, err := parseAmountCents(csvField(rec, m.cols, "cost"))
+		signed, _, hasAmt, err := parseAmountMinor(csvField(rec, m.cols, "cost"))
 		if errors.Is(err, errNonUSDCurrency) {
 			return ParsedRow{}, csvSkipNonUSD, false
 		}
@@ -265,10 +265,10 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 			return ParsedRow{}, csvSkipNone, false
 		}
 		if signed < 0 {
-			amountCents = -signed
+			amountMinor = -signed
 			isRefund = true
 		} else {
-			amountCents = signed
+			amountMinor = signed
 			isRefund = false
 		}
 	case SourceCiti:
@@ -276,7 +276,7 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 		if skip != csvSkipNone || !valid {
 			return ParsedRow{}, skip, false
 		}
-		amountCents = amt
+		amountMinor = amt
 		isRefund = ref
 	default:
 		_, hasDebit := m.cols["debit"]
@@ -286,10 +286,10 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 			if skip != csvSkipNone || !valid {
 				return ParsedRow{}, skip, false
 			}
-			amountCents = amt
+			amountMinor = amt
 			isRefund = ref
 		} else {
-			signed, isCreditMarker, hasAmt, err := parseAmountCents(csvField(rec, m.cols, "amount"))
+			signed, isCreditMarker, hasAmt, err := parseAmountMinor(csvField(rec, m.cols, "amount"))
 			if errors.Is(err, errNonUSDCurrency) {
 				return ParsedRow{}, csvSkipNonUSD, false
 			}
@@ -297,10 +297,10 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 				return ParsedRow{}, csvSkipNone, false
 			}
 			if signed < 0 {
-				amountCents = -signed
+				amountMinor = -signed
 				isRefund = false
 			} else {
-				amountCents = signed
+				amountMinor = signed
 				isRefund = true
 			}
 			// Explicit bank type columns override ambiguous positive amounts.
@@ -313,7 +313,7 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 		}
 	}
 
-	if amountCents <= 0 {
+	if amountMinor <= 0 {
 		return ParsedRow{}, csvSkipNone, false
 	}
 
@@ -334,19 +334,19 @@ func parseCSVRecord(m csvColumnMap, rec []string) (row ParsedRow, skipReason csv
 	return ParsedRow{
 		Date:          dateISO,
 		Description:   desc,
-		AmountCents:   amountCents,
+		AmountMinor:   amountMinor,
 		IsRefund:      isRefund,
 		CategoryHint:  categoryHint,
 		SuggestedTags: tags,
 	}, csvSkipNone, true
 }
 
-func parseDebitCredit(rec []string, cols map[string]int) (amountCents int64, isRefund bool, skip csvSkipReason, ok bool) {
+func parseDebitCredit(rec []string, cols map[string]int) (amountMinor int64, isRefund bool, skip csvSkipReason, ok bool) {
 	debitRaw := csvField(rec, cols, "debit")
 	creditRaw := csvField(rec, cols, "credit")
 
 	if debitRaw != "" {
-		signed, _, has, err := parseAmountCents(debitRaw)
+		signed, _, has, err := parseAmountMinor(debitRaw)
 		if errors.Is(err, errNonUSDCurrency) {
 			return 0, false, csvSkipNonUSD, false
 		}
@@ -361,7 +361,7 @@ func parseDebitCredit(rec []string, cols map[string]int) (amountCents int64, isR
 		}
 	}
 	if creditRaw != "" {
-		signed, _, has, err := parseAmountCents(creditRaw)
+		signed, _, has, err := parseAmountMinor(creditRaw)
 		if errors.Is(err, errNonUSDCurrency) {
 			return 0, false, csvSkipNonUSD, false
 		}

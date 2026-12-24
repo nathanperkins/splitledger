@@ -24,7 +24,7 @@ import (
 type ExpenseSplitDTO struct {
 	UserID     string  `json:"user_id"`
 	UserName   string  `json:"user_name"`
-	OwedCents  int64   `json:"owed_cents"`
+	OwedMinor  int64   `json:"owed_minor"`
 	ShareValue float64 `json:"share_value"`
 }
 
@@ -32,7 +32,7 @@ type ExpenseSplitDTO struct {
 type ExpenseItemDTO struct {
 	ID              string   `json:"id,omitempty" maxLength:"128"`
 	Name            string   `json:"name" minLength:"1" maxLength:"200"`
-	AmountCents     int64    `json:"amount_cents" minimum:"0"`
+	AmountMinor     int64    `json:"amount_minor" minimum:"0"`
 	Quantity        int      `json:"quantity" minimum:"1"`
 	AssignedUserIDs []string `json:"assigned_user_ids" maxItems:"50" required:"false"`
 }
@@ -83,11 +83,11 @@ type ExpenseSnapshotDTO struct {
 	Icon                  string           `json:"icon"`
 	Category              string           `json:"category"`
 	ExpenseDate           string           `json:"expense_date"`
-	TotalCents            int64            `json:"total_cents"`
+	TotalMinor            int64            `json:"total_minor"`
 	PaidByUserID          string           `json:"paid_by_user_id"`
 	PaidByName            string           `json:"paid_by_name"`
-	OwedCents             int64            `json:"owed_cents"`
-	UserNetCents          int64            `json:"user_net_cents"`
+	OwedMinor             int64            `json:"owed_minor"`
+	UserNetMinor          int64            `json:"user_net_minor"`
 	Splits                map[string]int64 `json:"splits"`
 	CreatedAt             string           `json:"created_at"`
 }
@@ -108,13 +108,13 @@ type AdjustmentDTO struct {
 	BaselineCheckpointSeq   int              `json:"baseline_checkpoint_seq"`
 	BaselineCheckpointLabel string           `json:"baseline_checkpoint_label"`
 	BaselineSettledDate     string           `json:"baseline_settled_date"`
-	BaselineTotalCents      int64            `json:"baseline_total_cents"`
-	BaselineUserNetCents    int64            `json:"baseline_user_net_cents"`
+	BaselineTotalMinor      int64            `json:"baseline_total_minor"`
+	BaselineUserNetMinor    int64            `json:"baseline_user_net_minor"`
 	BaselineSplits          map[string]int64 `json:"baseline_splits"`
-	UpdatedTotalCents       int64            `json:"updated_total_cents"`
-	UpdatedUserNetCents     int64            `json:"updated_user_net_cents"`
+	UpdatedTotalMinor       int64            `json:"updated_total_minor"`
+	UpdatedUserNetMinor     int64            `json:"updated_user_net_minor"`
 	UpdatedSplits           map[string]int64 `json:"updated_splits"`
-	DeltaCents              int64            `json:"delta_cents"`
+	DeltaMinor              int64            `json:"delta_minor"`
 	Summary                 string           `json:"summary"`
 	SettledCheckpointID     string           `json:"settled_checkpoint_id,omitempty"`
 	SettledCheckpointSeq    int              `json:"settled_checkpoint_seq,omitempty"`
@@ -150,19 +150,19 @@ type ExpenseDetailDTO struct {
 	Tags            []string            `json:"tags"`
 	Metadata        map[string]string   `json:"metadata"`
 	ExpenseDate     string              `json:"expense_date"`
-	AmountCents     int64               `json:"amount_cents"`
+	AmountMinor     int64               `json:"amount_minor"`
 	Currency        string              `json:"currency"`
 	PaidByUserID    string              `json:"paid_by_user_id"`
 	PaidByName      string              `json:"paid_by_name"`
 	SplitMode       string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized"`
-	TaxCents        int64               `json:"tax_cents"`
-	TipCents        int64               `json:"tip_cents"`
+	TaxMinor        int64               `json:"tax_minor"`
+	TipMinor        int64               `json:"tip_minor"`
 	ReceiptURI      string              `json:"receipt_uri,omitempty"`
 	DeletedAt       string              `json:"deleted_at,omitempty"`
 	CreatedBy       string              `json:"created_by"`
 	CreatedAt       string              `json:"created_at"`
 	UpdatedAt       string              `json:"updated_at"`
-	UserNetCents    int64               `json:"user_net_cents"`
+	UserNetMinor    int64               `json:"user_net_minor"`
 	Splits          []ExpenseSplitDTO   `json:"splits"`
 	Items           []ExpenseItemDTO    `json:"items"`
 	Comments        []ExpenseCommentDTO `json:"comments"`
@@ -183,18 +183,18 @@ type EditPreviewDTO struct {
 	BaselineCheckpointID       string `json:"baseline_checkpoint_id"`
 	BaselineCheckpointLabel    string `json:"baseline_checkpoint_label"`
 	BaselineSettledDate        string `json:"baseline_settled_date"`
-	AlreadySettledTotalCents   int64  `json:"already_settled_total_cents"`
-	AlreadySettledUserNetCents int64  `json:"already_settled_user_net_cents"`
-	UpdatedTotalCents          int64  `json:"updated_total_cents"`
-	UpdatedUserNetCents        int64  `json:"updated_user_net_cents"`
-	WillSettleNextDeltaCents   int64  `json:"will_settle_next_delta_cents"`
+	AlreadySettledTotalMinor   int64  `json:"already_settled_total_minor"`
+	AlreadySettledUserNetMinor int64  `json:"already_settled_user_net_minor"`
+	UpdatedTotalMinor          int64  `json:"updated_total_minor"`
+	UpdatedUserNetMinor        int64  `json:"updated_user_net_minor"`
+	WillSettleNextDeltaMinor   int64  `json:"will_settle_next_delta_minor"`
 	CreatesOrUpdatesAdjustment bool   `json:"creates_or_updates_adjustment"`
 	RemovesExistingAdjustment  bool   `json:"removes_existing_adjustment"`
 }
 
 // EditPreviewResponse returns non-mutating split recalculation and per-user adjustment previews.
 type EditPreviewResponse struct {
-	UpdatedAmountCents int64             `json:"updated_amount_cents"`
+	UpdatedAmountMinor int64             `json:"updated_amount_minor"`
 	UpdatedSplits      []ExpenseSplitDTO `json:"updated_splits"`
 	Previews           []EditPreviewDTO  `json:"previews"`
 	CallerPreview      *EditPreviewDTO   `json:"caller_preview,omitempty"`
@@ -204,7 +204,7 @@ type expenseAuditState struct {
 	Payee         string            `json:"payee,omitempty"`
 	Description   string            `json:"description"`
 	ExpenseDate   string            `json:"expense_date"`
-	AmountCents   int64             `json:"amount_cents"`
+	AmountMinor   int64             `json:"amount_minor"`
 	PaidByUserID  string            `json:"paid_by_user_id"`
 	SplitMode     string            `json:"split_mode"`
 	Splits        map[string]int64  `json:"splits"`
@@ -212,7 +212,7 @@ type expenseAuditState struct {
 	Tags          []string          `json:"tags,omitempty"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
 	Deleted       bool              `json:"deleted,omitempty"`
-	AdjDeltaCents int64             `json:"adjustment_delta_cents,omitempty"`
+	AdjDeltaMinor int64             `json:"adjustment_delta_minor,omitempty"`
 	AdjDetail     string            `json:"adjustment_detail,omitempty"`
 }
 
@@ -462,13 +462,13 @@ func marshalJSONString(v any, fallback string) string {
 func expenseModelToDomain(exp sqlc.Expense, splits []sqlc.ExpenseSplit) ledger.Expense {
 	owed := make(map[string]int64, len(splits))
 	for _, sp := range splits {
-		owed[sp.UserID] = sp.OwedCents
+		owed[sp.UserID] = sp.OwedMinor
 	}
 	return ledger.Expense{
 		ID:           exp.ID,
 		Description:  exp.Description,
 		ExpenseDate:  exp.ExpenseDate,
-		AmountCents:  exp.AmountCents,
+		AmountMinor:  exp.AmountMinor,
 		Currency:     exp.Currency,
 		PaidByUserID: exp.PaidByUserID,
 		OwedByUser:   owed,
@@ -481,7 +481,7 @@ func settlementModelToDomain(st sqlc.Settlement) ledger.Settlement {
 		ID:          st.ID,
 		FromUserID:  st.FromUserID,
 		ToUserID:    st.ToUserID,
-		AmountCents: st.AmountCents,
+		AmountMinor: st.AmountMinor,
 		Method:      st.Method,
 		Note:        st.Note,
 		SettledDate: st.SettledDate,
@@ -675,14 +675,14 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 		outDomain[i] = ledger.ExpenseItem{
 			ID:              id,
 			Name:            name,
-			AmountCents:     it.AmountCents,
+			AmountMinor:     it.AmountMinor,
 			Quantity:        it.Quantity,
 			AssignedUserIDs: assigned,
 		}
 		outDTO[i] = ExpenseItemDTO{
 			ID:              id,
 			Name:            name,
-			AmountCents:     it.AmountCents,
+			AmountMinor:     it.AmountMinor,
 			Quantity:        it.Quantity,
 			AssignedUserIDs: assigned,
 		}
@@ -696,18 +696,18 @@ const (
 	maxExpenseItemName = 200
 )
 
-func validateOptionalTaxTip(taxCents, tipCents int64) error {
-	if taxCents < 0 {
-		return fmt.Errorf("tax_cents must be non-negative, got %d", taxCents)
+func validateOptionalTaxTip(taxMinor, tipMinor int64) error {
+	if taxMinor < 0 {
+		return fmt.Errorf("tax_minor must be non-negative, got %d", taxMinor)
 	}
-	if taxCents > ledger.MaxLedgerAmountCents {
-		return fmt.Errorf("tax_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	if taxMinor > ledger.MaxLedgerAmountMinor {
+		return fmt.Errorf("tax_minor exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 	}
-	if tipCents < 0 {
-		return fmt.Errorf("tip_cents must be non-negative, got %d", tipCents)
+	if tipMinor < 0 {
+		return fmt.Errorf("tip_minor must be non-negative, got %d", tipMinor)
 	}
-	if tipCents > ledger.MaxLedgerAmountCents {
-		return fmt.Errorf("tip_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	if tipMinor > ledger.MaxLedgerAmountMinor {
+		return fmt.Errorf("tip_minor exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 	}
 	return nil
 }
@@ -727,11 +727,11 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 		if utf8.RuneCountInString(name) > maxExpenseItemName {
 			return fmt.Errorf("item %d (%q) name must be at most %d characters", i, name, maxExpenseItemName)
 		}
-		if it.AmountCents < 0 {
-			return fmt.Errorf("item %d (%q) amount_cents must be non-negative, got %d", i, name, it.AmountCents)
+		if it.AmountMinor < 0 {
+			return fmt.Errorf("item %d (%q) amount_minor must be non-negative, got %d", i, name, it.AmountMinor)
 		}
-		if it.AmountCents > ledger.MaxLedgerAmountCents {
-			return fmt.Errorf("item %d (%q) amount_cents exceeds maximum %d", i, name, ledger.MaxLedgerAmountCents)
+		if it.AmountMinor > ledger.MaxLedgerAmountMinor {
+			return fmt.Errorf("item %d (%q) amount_minor exceeds maximum %d", i, name, ledger.MaxLedgerAmountMinor)
 		}
 		if it.Quantity < 1 || it.Quantity > maxExpenseItemQty {
 			return fmt.Errorf("item %d (%q) quantity must be between 1 and %d", i, name, maxExpenseItemQty)
@@ -754,27 +754,27 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 func computeSplitsForCreate(
 	group sqlc.Group,
 	members groupMembersData,
-	amountCents int64,
+	amountMinor int64,
 	splitMode string,
 	participants []string,
-	exactCents map[string]int64,
+	exactMinor map[string]int64,
 	percents map[string]float64,
 	shares map[string]float64,
 	items []ExpenseItemDTO,
-	taxCents int64,
-	tipCents int64,
+	taxMinor int64,
+	tipMinor int64,
 ) (string, ledger.SplitResult, []ExpenseItemDTO, error) {
-	if err := validateOptionalTaxTip(taxCents, tipCents); err != nil {
+	if err := validateOptionalTaxTip(taxMinor, tipMinor); err != nil {
 		return "", ledger.SplitResult{}, nil, err
 	}
 
 	mode := strings.TrimSpace(splitMode)
 	if mode == "" {
-		if amountCents <= 0 {
-			return "", ledger.SplitResult{}, nil, errors.New("amount_cents must be positive")
+		if amountMinor <= 0 {
+			return "", ledger.SplitResult{}, nil, errors.New("amount_minor must be positive")
 		}
-		if amountCents > ledger.MaxLedgerAmountCents {
-			return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		if amountMinor > ledger.MaxLedgerAmountMinor {
+			return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_minor exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 		}
 		var dtoItems []ExpenseItemDTO
 		if len(items) > 0 {
@@ -793,7 +793,7 @@ func computeSplitsForCreate(
 			Percents:     cfgDTO.Percents,
 			Shares:       cfgDTO.Shares,
 		}
-		res, err := ledger.ApplyDefaultSplit(cfg, members.IDs, amountCents)
+		res, err := ledger.ApplyDefaultSplit(cfg, members.IDs, amountMinor)
 		if err != nil {
 			return "", ledger.SplitResult{}, nil, err
 		}
@@ -805,16 +805,16 @@ func computeSplitsForCreate(
 		return "", ledger.SplitResult{}, nil, fmt.Errorf("invalid split_mode %q", mode)
 	}
 	if lm != ledger.SplitItemized {
-		if amountCents <= 0 {
-			return "", ledger.SplitResult{}, nil, errors.New("amount_cents must be positive")
+		if amountMinor <= 0 {
+			return "", ledger.SplitResult{}, nil, errors.New("amount_minor must be positive")
 		}
-		if amountCents > ledger.MaxLedgerAmountCents {
-			return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		if amountMinor > ledger.MaxLedgerAmountMinor {
+			return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_minor exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 		}
-	} else if amountCents < 0 {
-		return "", ledger.SplitResult{}, nil, errors.New("amount_cents must be non-negative")
-	} else if amountCents > ledger.MaxLedgerAmountCents {
-		return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	} else if amountMinor < 0 {
+		return "", ledger.SplitResult{}, nil, errors.New("amount_minor must be non-negative")
+	} else if amountMinor > ledger.MaxLedgerAmountMinor {
+		return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_minor exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 	}
 
 	var (
@@ -835,47 +835,47 @@ func computeSplitsForCreate(
 
 	in := ledger.SplitInput{
 		Mode:           lm,
-		AmountCents:    amountCents,
+		AmountMinor:    amountMinor,
 		Participants:   participants,
-		ExactCents:     exactCents,
+		ExactMinor:     exactMinor,
 		Percents:       percents,
 		Shares:         shares,
 		Items:          domainItems,
-		TaxCents:       taxCents,
-		TipCents:       tipCents,
+		TaxMinor:       taxMinor,
+		TipMinor:       tipMinor,
 		AllowedMembers: members.Set,
 	}
 	res, err := ledger.ComputeSplits(in)
 	if err != nil {
 		return "", ledger.SplitResult{}, nil, err
 	}
-	if res.TotalCents > ledger.MaxLedgerAmountCents {
-		return "", ledger.SplitResult{}, nil, fmt.Errorf("computed grand total exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	if res.TotalMinor > ledger.MaxLedgerAmountMinor {
+		return "", ledger.SplitResult{}, nil, fmt.Errorf("computed grand total exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 	}
 	return string(lm), res, dtoItems, nil
 }
 
 type splitPatchParams struct {
-	AmountCents  *int64
+	AmountMinor  *int64
 	SplitMode    *string
 	Participants []string
-	ExactCents   map[string]int64
+	ExactMinor   map[string]int64
 	Percents     map[string]float64
 	Shares       map[string]float64
 	Items        []ExpenseItemDTO
-	TaxCents     *int64
-	TipCents     *int64
+	TaxMinor     *int64
+	TipMinor     *int64
 }
 
 func (p splitPatchParams) hasExplicitSplitFields() bool {
 	return p.SplitMode != nil ||
 		p.Participants != nil ||
-		p.ExactCents != nil ||
+		p.ExactMinor != nil ||
 		p.Percents != nil ||
 		p.Shares != nil ||
 		p.Items != nil ||
-		p.TaxCents != nil ||
-		p.TipCents != nil
+		p.TaxMinor != nil ||
+		p.TipMinor != nil
 }
 
 func computeSplitsForPatch(
@@ -884,7 +884,7 @@ func computeSplitsForPatch(
 	existingItems []sqlc.ExpenseItem,
 	members groupMembersData,
 	p splitPatchParams,
-) (mode string, res ledger.SplitResult, dtoItems []ExpenseItemDTO, taxCents int64, tipCents int64, itemsReplaced bool, err error) {
+) (mode string, res ledger.SplitResult, dtoItems []ExpenseItemDTO, taxMinor int64, tipMinor int64, itemsReplaced bool, err error) {
 	mode = existing.SplitMode
 	if p.SplitMode != nil && strings.TrimSpace(*p.SplitMode) != "" {
 		mode = strings.TrimSpace(*p.SplitMode)
@@ -894,36 +894,36 @@ func computeSplitsForPatch(
 		return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("invalid split_mode %q", mode)
 	}
 
-	amount := existing.AmountCents
-	if p.AmountCents != nil {
-		amount = *p.AmountCents
+	amount := existing.AmountMinor
+	if p.AmountMinor != nil {
+		amount = *p.AmountMinor
 	}
-	taxCents = existing.TaxCents
-	if p.TaxCents != nil {
-		taxCents = *p.TaxCents
+	taxMinor = existing.TaxMinor
+	if p.TaxMinor != nil {
+		taxMinor = *p.TaxMinor
 	}
-	tipCents = existing.TipCents
-	if p.TipCents != nil {
-		tipCents = *p.TipCents
+	tipMinor = existing.TipMinor
+	if p.TipMinor != nil {
+		tipMinor = *p.TipMinor
 	}
 
-	if err := validateOptionalTaxTip(taxCents, tipCents); err != nil {
+	if err := validateOptionalTaxTip(taxMinor, tipMinor); err != nil {
 		return "", ledger.SplitResult{}, nil, 0, 0, false, err
 	}
 
 	if lm != ledger.SplitItemized {
 		if amount <= 0 {
-			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("amount_cents must be positive")
+			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("amount_minor must be positive")
 		}
-		if amount > ledger.MaxLedgerAmountCents {
-			return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		if amount > ledger.MaxLedgerAmountMinor {
+			return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("amount_minor exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 		}
 	} else {
 		if amount < 0 {
-			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("amount_cents must be non-negative")
+			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("amount_minor must be non-negative")
 		}
-		if amount > ledger.MaxLedgerAmountCents {
-			return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		if amount > ledger.MaxLedgerAmountMinor {
+			return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("amount_minor exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 		}
 	}
 
@@ -934,9 +934,9 @@ func computeSplitsForPatch(
 
 	in := ledger.SplitInput{
 		Mode:           lm,
-		AmountCents:    amount,
-		TaxCents:       taxCents,
-		TipCents:       tipCents,
+		AmountMinor:    amount,
+		TaxMinor:       taxMinor,
+		TipMinor:       tipMinor,
 		AllowedMembers: members.Set,
 	}
 
@@ -951,12 +951,12 @@ func computeSplitsForPatch(
 			}
 		}
 	case ledger.SplitExact:
-		if p.ExactCents != nil {
-			in.ExactCents = p.ExactCents
+		if p.ExactMinor != nil {
+			in.ExactMinor = p.ExactMinor
 		} else if existing.SplitMode == string(ledger.SplitExact) {
-			in.ExactCents = make(map[string]int64, len(existingSplits))
+			in.ExactMinor = make(map[string]int64, len(existingSplits))
 			for _, sp := range existingSplits {
-				in.ExactCents[sp.UserID] = sp.OwedCents
+				in.ExactMinor[sp.UserID] = sp.OwedMinor
 			}
 		}
 	case ledger.SplitPercent:
@@ -990,16 +990,16 @@ func computeSplitsForPatch(
 				existingDTO = append(existingDTO, ExpenseItemDTO{
 					ID:              it.ID,
 					Name:            it.Name,
-					AmountCents:     it.AmountCents,
+					AmountMinor:     it.AmountMinor,
 					Quantity:        int(it.Quantity),
 					AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 				})
 			}
 			in.Items, dtoItems = toDomainItemsPreservingIDs(existingDTO, allowedExistingIDs)
 		}
-		// When itemized tax/tip/items change without an explicit amount_cents, let ComputeSplits compute the new grand total.
-		if p.AmountCents == nil && p.hasExplicitSplitFields() {
-			in.AmountCents = 0
+		// When itemized tax/tip/items change without an explicit amount_minor, let ComputeSplits compute the new grand total.
+		if p.AmountMinor == nil && p.hasExplicitSplitFields() {
+			in.AmountMinor = 0
 		}
 	}
 
@@ -1019,30 +1019,30 @@ func computeSplitsForPatch(
 	if err != nil {
 		return "", ledger.SplitResult{}, nil, 0, 0, false, err
 	}
-	if res.TotalCents > ledger.MaxLedgerAmountCents {
-		return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("computed grand total exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	if res.TotalMinor > ledger.MaxLedgerAmountMinor {
+		return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("computed grand total exceeds maximum %d", ledger.MaxLedgerAmountMinor)
 	}
-	return string(lm), res, dtoItems, taxCents, tipCents, itemsReplaced, nil
+	return string(lm), res, dtoItems, taxMinor, tipMinor, itemsReplaced, nil
 }
 
 func formatAdjustmentSummary(kind ledger.AdjustmentKind, expDesc string, baselineTotal, updatedTotal, delta int64, affectedUserID, paidByUserID string, names map[string]string) string {
 	if kind == ledger.AdjustmentReversal {
 		return fmt.Sprintf("Reversal of %s: settled %s → $0.00 (%s)",
-			expDesc, ledger.FormatCents(baselineTotal), ledger.FormatSignedCents(delta))
+			expDesc, ledger.FormatMinor(baselineTotal), ledger.FormatSignedMinor(delta))
 	}
 	if delta < 0 && affectedUserID != paidByUserID {
 		return fmt.Sprintf("Edited from %s to %s (adjustment %s owed to %s)",
-			ledger.FormatCents(baselineTotal), ledger.FormatCents(updatedTotal),
-			ledger.FormatSignedCents(-delta), names[paidByUserID])
+			ledger.FormatMinor(baselineTotal), ledger.FormatMinor(updatedTotal),
+			ledger.FormatSignedMinor(-delta), names[paidByUserID])
 	}
 	if delta > 0 && affectedUserID == paidByUserID {
 		return fmt.Sprintf("Edited from %s to %s (adjustment %s owed to %s)",
-			ledger.FormatCents(baselineTotal), ledger.FormatCents(updatedTotal),
-			ledger.FormatSignedCents(delta), names[affectedUserID])
+			ledger.FormatMinor(baselineTotal), ledger.FormatMinor(updatedTotal),
+			ledger.FormatSignedMinor(delta), names[affectedUserID])
 	}
 	return fmt.Sprintf("Edited from %s to %s (adjustment %s)",
-		ledger.FormatCents(baselineTotal), ledger.FormatCents(updatedTotal),
-		ledger.FormatSignedCents(delta))
+		ledger.FormatMinor(baselineTotal), ledger.FormatMinor(updatedTotal),
+		ledger.FormatSignedMinor(delta))
 }
 
 func (s *server) reconcileAdjustmentsTx(
@@ -1072,14 +1072,14 @@ func (s *server) reconcileAdjustmentsTx(
 		ID:           exp.ID,
 		Description:  exp.Description,
 		ExpenseDate:  exp.ExpenseDate,
-		AmountCents:  exp.AmountCents,
+		AmountMinor:  exp.AmountMinor,
 		Currency:     exp.Currency,
 		PaidByUserID: exp.PaidByUserID,
 		OwedByUser:   owedByUser,
 		Deleted:      deleted,
 	}
 
-	updatedTotal := exp.AmountCents
+	updatedTotal := exp.AmountMinor
 	updatedSplitsJSON := marshalJSONString(owedByUser, "{}")
 	if deleted {
 		updatedTotal = 0
@@ -1092,7 +1092,7 @@ func (s *server) reconcileAdjustmentsTx(
 	)
 	for _, snap := range snaps {
 		updatedNet := ledger.ExpenseUserNet(domainExp, snap.UserID)
-		delta := updatedNet - snap.UserNetCents
+		delta := updatedNet - snap.UserNetMinor
 		if delta == 0 {
 			if err := q.DeleteOpenAdjustment(ctx, sqlc.DeleteOpenAdjustmentParams{
 				ExpenseID:      exp.ID,
@@ -1104,7 +1104,7 @@ func (s *server) reconcileAdjustmentsTx(
 		}
 
 		summary := formatAdjustmentSummary(
-			kind, expenseDisplayTitle(exp.Payee, exp.Description), snap.TotalCents, updatedTotal, delta,
+			kind, expenseDisplayTitle(exp.Payee, exp.Description), snap.TotalMinor, updatedTotal, delta,
 			snap.UserID, exp.PaidByUserID, names,
 		)
 		if primaryDetail == "" || snap.UserID == exp.PaidByUserID {
@@ -1119,10 +1119,10 @@ func (s *server) reconcileAdjustmentsTx(
 		if lookupErr == nil {
 			if _, err := q.UpdateOpenAdjustment(ctx, sqlc.UpdateOpenAdjustmentParams{
 				Kind:                string(kind),
-				UpdatedTotalCents:   updatedTotal,
-				UpdatedUserNetCents: updatedNet,
+				UpdatedTotalMinor:   updatedTotal,
+				UpdatedUserNetMinor: updatedNet,
 				UpdatedSplitsJson:   updatedSplitsJSON,
-				DeltaCents:          delta,
+				DeltaMinor:          delta,
 				Summary:             summary,
 				UpdatedAt:           now,
 				ID:                  existingAdj.ID,
@@ -1142,13 +1142,13 @@ func (s *server) reconcileAdjustmentsTx(
 			AffectedUserID:       snap.UserID,
 			Kind:                 string(kind),
 			BaselineCheckpointID: snap.UserCheckpointID,
-			BaselineTotalCents:   snap.TotalCents,
-			BaselineUserNetCents: snap.UserNetCents,
+			BaselineTotalMinor:   snap.TotalMinor,
+			BaselineUserNetMinor: snap.UserNetMinor,
 			BaselineSplitsJson:   snap.SplitsJson,
-			UpdatedTotalCents:    updatedTotal,
-			UpdatedUserNetCents:  updatedNet,
+			UpdatedTotalMinor:    updatedTotal,
+			UpdatedUserNetMinor:  updatedNet,
 			UpdatedSplitsJson:    updatedSplitsJSON,
-			DeltaCents:           delta,
+			DeltaMinor:           delta,
 			Summary:              summary,
 			SettledCheckpointID:  sql.NullString{},
 			CreatedBy:            actorUserID,
@@ -1243,10 +1243,10 @@ func (s *server) stampCheckpointTx(
 			Icon:             exp.Icon,
 			Category:         exp.Category,
 			ExpenseDate:      exp.ExpenseDate,
-			TotalCents:       exp.AmountCents,
+			TotalMinor:       exp.AmountMinor,
 			PaidByUserID:     exp.PaidByUserID,
-			OwedCents:        dom.OwedByUser[userID],
-			UserNetCents:     ledger.ExpenseUserNet(dom, userID),
+			OwedMinor:        dom.OwedByUser[userID],
+			UserNetMinor:     ledger.ExpenseUserNet(dom, userID),
 			SplitsJson:       marshalJSONString(dom.OwedByUser, "{}"),
 			CreatedAt:        now,
 		}); err != nil {
@@ -1283,10 +1283,10 @@ func (s *server) stampCheckpointTx(
 				Icon:             exp.Icon,
 				Category:         exp.Category,
 				ExpenseDate:      exp.ExpenseDate,
-				TotalCents:       0,
+				TotalMinor:       0,
 				PaidByUserID:     exp.PaidByUserID,
-				OwedCents:        0,
-				UserNetCents:     0,
+				OwedMinor:        0,
+				UserNetMinor:     0,
 				SplitsJson:       "{}",
 				CreatedAt:        now,
 			}); err != nil {
@@ -1304,10 +1304,10 @@ func (s *server) stampCheckpointTx(
 				Icon:             exp.Icon,
 				Category:         exp.Category,
 				ExpenseDate:      exp.ExpenseDate,
-				TotalCents:       exp.AmountCents,
+				TotalMinor:       exp.AmountMinor,
 				PaidByUserID:     exp.PaidByUserID,
-				OwedCents:        dom.OwedByUser[userID],
-				UserNetCents:     ledger.ExpenseUserNet(dom, userID),
+				OwedMinor:        dom.OwedByUser[userID],
+				UserNetMinor:     ledger.ExpenseUserNet(dom, userID),
 				SplitsJson:       marshalJSONString(dom.OwedByUser, "{}"),
 				CreatedAt:        now,
 			}); err != nil {
@@ -1370,10 +1370,10 @@ func (s *server) stampCheckpointTx(
 			UserID:           userID,
 			Description:      r.Description,
 			RefundDate:       r.RefundDate,
-			AmountCents:      r.AmountCents,
+			AmountMinor:      r.AmountMinor,
 			ReceivedByUserID: r.ReceivedByUserID,
-			CreditedCents:    domR.CreditedByUser[userID],
-			UserNetCents:     ledger.RefundUserNet(domR, userID),
+			CreditedMinor:    domR.CreditedByUser[userID],
+			UserNetMinor:     ledger.RefundUserNet(domR, userID),
 			SplitsJson:       r.SplitsJson,
 			CreatedAt:        now,
 		}); err != nil {
@@ -1463,13 +1463,13 @@ func adjustmentToDTO(
 		BaselineCheckpointSeq:   int(cp.Seq),
 		BaselineCheckpointLabel: checkpointLabel(int(cp.Seq)),
 		BaselineSettledDate:     cp.SettledDate,
-		BaselineTotalCents:      adj.BaselineTotalCents,
-		BaselineUserNetCents:    adj.BaselineUserNetCents,
+		BaselineTotalMinor:      adj.BaselineTotalMinor,
+		BaselineUserNetMinor:    adj.BaselineUserNetMinor,
 		BaselineSplits:          parseSplitsJSON(adj.BaselineSplitsJson),
-		UpdatedTotalCents:       adj.UpdatedTotalCents,
-		UpdatedUserNetCents:     adj.UpdatedUserNetCents,
+		UpdatedTotalMinor:       adj.UpdatedTotalMinor,
+		UpdatedUserNetMinor:     adj.UpdatedUserNetMinor,
 		UpdatedSplits:           parseSplitsJSON(adj.UpdatedSplitsJson),
-		DeltaCents:              adj.DeltaCents,
+		DeltaMinor:              adj.DeltaMinor,
 		Summary:                 adj.Summary,
 		SettledCheckpointID:     settledCPID,
 		SettledCheckpointSeq:    settledCPSeq,
@@ -1617,7 +1617,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		splits = append(splits, ExpenseSplitDTO{
 			UserID:     sp.UserID,
 			UserName:   members.Names[sp.UserID],
-			OwedCents:  sp.OwedCents,
+			OwedMinor:  sp.OwedMinor,
 			ShareValue: sp.ShareValue,
 		})
 	}
@@ -1628,7 +1628,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		items = append(items, ExpenseItemDTO{
 			ID:              it.ID,
 			Name:            it.Name,
-			AmountCents:     it.AmountCents,
+			AmountMinor:     it.AmountMinor,
 			Quantity:        int(it.Quantity),
 			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 		})
@@ -1646,7 +1646,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		refundableItems = append(refundableItems, RefundableItemDTO{
 			ExpenseItemID:     it.ID,
 			Name:              it.Name,
-			AmountCents:       it.AmountCents,
+			AmountMinor:       it.AmountMinor,
 			Quantity:          it.Quantity,
 			RefundedQuantity:  refundedQty,
 			RemainingQuantity: remaining,
@@ -1716,11 +1716,11 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			Icon:                  sn.Icon,
 			Category:              snapCat,
 			ExpenseDate:           sn.ExpenseDate,
-			TotalCents:            sn.TotalCents,
+			TotalMinor:            sn.TotalMinor,
 			PaidByUserID:          sn.PaidByUserID,
 			PaidByName:            members.Names[sn.PaidByUserID],
-			OwedCents:             sn.OwedCents,
-			UserNetCents:          sn.UserNetCents,
+			OwedMinor:             sn.OwedMinor,
+			UserNetMinor:          sn.UserNetMinor,
 			Splits:                parseSplitsJSON(sn.SplitsJson),
 			CreatedAt:             sn.CreatedAt,
 		}
@@ -1728,7 +1728,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		latestCallerSnap = &snapCopy
 
 		settledText := fmt.Sprintf("Settled in checkpoint %s on %s at %s",
-			dto.CheckpointLabel, dto.CheckpointSettledDate, ledger.FormatCents(dto.TotalCents))
+			dto.CheckpointLabel, dto.CheckpointSettledDate, ledger.FormatMinor(dto.TotalMinor))
 		history = append(history, HistoryEntryDTO{
 			ID:              sn.ID,
 			Event:           "settled",
@@ -1766,8 +1766,8 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		case "created":
 			if afterStr != "" {
 				var st expenseAuditState
-				if json.Unmarshal([]byte(afterStr), &st) == nil && st.ExpenseDate != "" && st.AmountCents > 0 {
-					detail = fmt.Sprintf("Created on %s at %s", st.ExpenseDate, ledger.FormatCents(st.AmountCents))
+				if json.Unmarshal([]byte(afterStr), &st) == nil && st.ExpenseDate != "" && st.AmountMinor > 0 {
+					detail = fmt.Sprintf("Created on %s at %s", st.ExpenseDate, ledger.FormatMinor(st.AmountMinor))
 				}
 			}
 		case "edited":
@@ -1776,8 +1776,8 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 				if json.Unmarshal([]byte(beforeStr), &before) == nil && json.Unmarshal([]byte(afterStr), &after) == nil {
 					if after.AdjDetail != "" {
 						detail = after.AdjDetail
-					} else if before.AmountCents != after.AmountCents {
-						detail = fmt.Sprintf("Edited from %s to %s", ledger.FormatCents(before.AmountCents), ledger.FormatCents(after.AmountCents))
+					} else if before.AmountMinor != after.AmountMinor {
+						detail = fmt.Sprintf("Edited from %s to %s", ledger.FormatMinor(before.AmountMinor), ledger.FormatMinor(after.AmountMinor))
 					} else if !maps.Equal(before.Metadata, after.Metadata) {
 						detail = "Updated metadata"
 					}
@@ -1786,7 +1786,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		case "refund_created", "refund_confirmed":
 			if afterStr != "" {
 				var rs refundAuditState
-				if json.Unmarshal([]byte(afterStr), &rs) == nil && rs.AmountCents > 0 {
+				if json.Unmarshal([]byte(afterStr), &rs) == nil && rs.AmountMinor > 0 {
 					label := "Refund"
 					if rs.Status == string(ledger.RefundPending) {
 						label = "Pending refund"
@@ -1794,7 +1794,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 						label = "Confirmed refund"
 					}
 					detail = fmt.Sprintf("%s of %s on %s (%s)",
-						label, ledger.FormatCents(rs.AmountCents), rs.RefundDate, rs.Description)
+						label, ledger.FormatMinor(rs.AmountMinor), rs.RefundDate, rs.Description)
 				}
 			}
 		}
@@ -1849,19 +1849,19 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		Tags:            parseTagsJSON(exp.TagsJson),
 		Metadata:        parseMetadataJSON(exp.MetadataJson),
 		ExpenseDate:     exp.ExpenseDate,
-		AmountCents:     exp.AmountCents,
+		AmountMinor:     exp.AmountMinor,
 		Currency:        exp.Currency,
 		PaidByUserID:    exp.PaidByUserID,
 		PaidByName:      members.Names[exp.PaidByUserID],
 		SplitMode:       exp.SplitMode,
-		TaxCents:        exp.TaxCents,
-		TipCents:        exp.TipCents,
+		TaxMinor:        exp.TaxMinor,
+		TipMinor:        exp.TipMinor,
 		ReceiptURI:      receiptURI,
 		DeletedAt:       deletedAt,
 		CreatedBy:       exp.CreatedBy,
 		CreatedAt:       exp.CreatedAt,
 		UpdatedAt:       exp.UpdatedAt,
-		UserNetCents:    ledger.ExpenseUserNet(domExp, callerID),
+		UserNetMinor:    ledger.ExpenseUserNet(domExp, callerID),
 		Splits:          splits,
 		Items:           items,
 		Comments:        comments,

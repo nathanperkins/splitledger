@@ -162,7 +162,7 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		t.Fatal("Jordan should not be a member of Household")
 	}
 
-	// Verify Household balances and OpenCycleNet == YourBalanceCents.
+	// Verify Household balances and OpenCycleNet == YourBalanceMinor.
 	wantHousehold := map[string]struct {
 		user sqlc.User
 		bal  int64
@@ -175,11 +175,11 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		if err := ts.do(ctx, tc.user.ID, "GET", "/api/groups/"+householdID+"/ledger?include_settled=true", nil, 200, &l); err != nil {
 			t.Fatalf("Household ledger for %s: %v", name, err)
 		}
-		if l.YourBalanceCents != tc.bal {
-			t.Errorf("Household %s YourBalanceCents = %d, want %d", name, l.YourBalanceCents, tc.bal)
+		if l.YourBalanceMinor != tc.bal {
+			t.Errorf("Household %s YourBalanceMinor = %d, want %d", name, l.YourBalanceMinor, tc.bal)
 		}
-		if l.OpenCycleNetCents != l.YourBalanceCents {
-			t.Errorf("Household %s OpenCycleNetCents (%d) != YourBalanceCents (%d)", name, l.OpenCycleNetCents, l.YourBalanceCents)
+		if l.OpenCycleNetMinor != l.YourBalanceMinor {
+			t.Errorf("Household %s OpenCycleNetMinor (%d) != YourBalanceMinor (%d)", name, l.OpenCycleNetMinor, l.YourBalanceMinor)
 		}
 		if l.LatestCheckpoint == nil {
 			t.Errorf("Household %s missing LatestCheckpoint", name)
@@ -187,7 +187,7 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		if len(l.OpenRefunds) != 2 {
 			t.Errorf("Household %s open_refunds count = %d, want 2", name, len(l.OpenRefunds))
 		}
-		if len(l.OpenAdjustments) != 1 || l.OpenAdjustments[0].DeltaCents != (func() int64 {
+		if len(l.OpenAdjustments) != 1 || l.OpenAdjustments[0].DeltaMinor != (func() int64 {
 			if name == "Alex" {
 				return 800
 			}
@@ -198,7 +198,7 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		if l.SettledCount != 3 {
 			t.Errorf("Household %s settled_count = %d, want 3", name, l.SettledCount)
 		}
-		if len(l.DueRecurring) != 1 || l.DueRecurring[0].Description != "Sonic Fiber Internet" || l.DueRecurring[0].AmountCents != 5000 {
+		if len(l.DueRecurring) != 1 || l.DueRecurring[0].Description != "Sonic Fiber Internet" || l.DueRecurring[0].AmountMinor != 5000 {
 			t.Errorf("Household %s unexpected due_recurring: %+v", name, l.DueRecurring)
 		}
 	}
@@ -237,11 +237,11 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		if err := ts.do(ctx, tc.user.ID, "GET", "/api/groups/"+tahoeID+"/ledger", nil, 200, &l); err != nil {
 			t.Fatalf("Tahoe ledger for %s: %v", name, err)
 		}
-		if l.YourBalanceCents != tc.bal {
-			t.Errorf("Tahoe %s YourBalanceCents = %d, want %d", name, l.YourBalanceCents, tc.bal)
+		if l.YourBalanceMinor != tc.bal {
+			t.Errorf("Tahoe %s YourBalanceMinor = %d, want %d", name, l.YourBalanceMinor, tc.bal)
 		}
-		if l.OpenCycleNetCents != l.YourBalanceCents {
-			t.Errorf("Tahoe %s OpenCycleNetCents (%d) != YourBalanceCents (%d)", name, l.OpenCycleNetCents, l.YourBalanceCents)
+		if l.OpenCycleNetMinor != l.YourBalanceMinor {
+			t.Errorf("Tahoe %s OpenCycleNetMinor (%d) != YourBalanceMinor (%d)", name, l.OpenCycleNetMinor, l.YourBalanceMinor)
 		}
 		if (l.LatestCheckpoint != nil) != tc.wantCP {
 			t.Errorf("Tahoe %s hasCheckpoint=%t, want %t", name, l.LatestCheckpoint != nil, tc.wantCP)

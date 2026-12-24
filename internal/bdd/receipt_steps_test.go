@@ -46,7 +46,7 @@ func (b bddStubExtractor) Extract(_ context.Context, _ receipt.ExtractRequest) (
 
 type receiptItemDraft struct {
 	name            string
-	amountCents     int64
+	amountMinor     int64
 	quantity        int
 	assignedUserIDs []string
 }
@@ -151,19 +151,19 @@ func (sc *scenarioContext) givenGeminiConfigured(defaultModel string) error {
 }
 
 func (sc *scenarioContext) givenGeminiReturns(itemsSumStr, taxStr, tipStr, printedTotalStr, tagsCSV string) error {
-	itemsSum, err := parseDollarCents(itemsSumStr)
+	itemsSum, err := parseDollarMinor(itemsSumStr)
 	if err != nil {
 		return err
 	}
-	taxCents, err := parseDollarCents(taxStr)
+	taxMinor, err := parseDollarMinor(taxStr)
 	if err != nil {
 		return err
 	}
-	tipCents, err := parseDollarCents(tipStr)
+	tipMinor, err := parseDollarMinor(tipStr)
 	if err != nil {
 		return err
 	}
-	printedTotal, err := parseDollarCents(printedTotalStr)
+	printedTotal, err := parseDollarMinor(printedTotalStr)
 	if err != nil {
 		return err
 	}
@@ -178,11 +178,11 @@ func (sc *scenarioContext) givenGeminiReturns(itemsSumStr, taxStr, tipStr, print
 			Icon:          "🍽️",
 			SuggestedTags: tags,
 			Items: []receipt.LineItem{
-				{Name: "Ramen Dinner", AmountCents: itemsSum, Quantity: 1},
+				{Name: "Ramen Dinner", AmountMinor: itemsSum, Quantity: 1},
 			},
-			TaxCents:   taxCents,
-			TipCents:   tipCents,
-			TotalCents: printedTotal,
+			TaxMinor:   taxMinor,
+			TipMinor:   tipMinor,
+			TotalMinor: printedTotal,
 			ParserMode: receipt.ModeGemini,
 		},
 	}
@@ -349,11 +349,11 @@ func (sc *scenarioContext) thenExtractedFieldsPresent() error {
 		return fmt.Errorf("expected non-empty extracted items")
 	}
 	for i, it := range sc.lastScan.Items {
-		if strings.TrimSpace(it.Name) == "" || it.AmountCents < 0 || it.Quantity < 1 {
+		if strings.TrimSpace(it.Name) == "" || it.AmountMinor < 0 || it.Quantity < 1 {
 			return fmt.Errorf("invalid extracted item %d: %+v", i, it)
 		}
 	}
-	if sc.lastScan.TaxCents < 0 || sc.lastScan.TipCents < 0 {
+	if sc.lastScan.TaxMinor < 0 || sc.lastScan.TipMinor < 0 {
 		return fmt.Errorf("invalid tax/tip: %+v", sc.lastScan)
 	}
 	if len(sc.lastScan.SuggestedTags) == 0 {
@@ -400,7 +400,7 @@ func (sc *scenarioContext) whenUserAssignsReceiptItems(userName string, table *g
 	items := make([]receiptItemDraft, 0, len(table.Rows)-1)
 	for _, row := range table.Rows[1:] {
 		name := strings.TrimSpace(row.Cells[0].Value)
-		priceCents, err := parseDollarCents(row.Cells[1].Value)
+		priceMinor, err := parseDollarMinor(row.Cells[1].Value)
 		if err != nil {
 			return err
 		}
@@ -414,7 +414,7 @@ func (sc *scenarioContext) whenUserAssignsReceiptItems(userName string, table *g
 		}
 		items = append(items, receiptItemDraft{
 			name:            name,
-			amountCents:     priceCents,
+			amountMinor:     priceMinor,
 			quantity:        1,
 			assignedUserIDs: assignees,
 		})
@@ -438,7 +438,7 @@ func (sc *scenarioContext) whenSavesReceiptExpense(payerName string) error {
 	for _, it := range sc.receiptDraftItems {
 		dtoItems = append(dtoItems, map[string]any{
 			"name":              it.name,
-			"amount_cents":      it.amountCents,
+			"amount_minor":      it.amountMinor,
 			"quantity":          it.quantity,
 			"assigned_user_ids": it.assignedUserIDs,
 		})
@@ -450,8 +450,8 @@ func (sc *scenarioContext) whenSavesReceiptExpense(payerName string) error {
 		"tags":            sc.lastScan.SuggestedTags,
 		"paid_by_user_id": payer.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       sc.receiptDraftTax,
-		"tip_cents":       sc.receiptDraftTip,
+		"tax_minor":       sc.receiptDraftTax,
+		"tip_minor":       sc.receiptDraftTip,
 		"receipt_uri":     sc.lastScan.ReceiptURI,
 		"items":           dtoItems,
 	}, sc.activeUserID, &detail)
@@ -466,15 +466,15 @@ func (sc *scenarioContext) whenSavesReceiptExpense(payerName string) error {
 }
 
 func (sc *scenarioContext) thenSavedExpenseTotalAndReceipt(totalStr string) error {
-	want, err := parseDollarCents(totalStr)
+	want, err := parseDollarMinor(totalStr)
 	if err != nil {
 		return err
 	}
 	if sc.lastExpense == nil || sc.lastScan == nil {
 		return fmt.Errorf("missing saved expense or scan")
 	}
-	if sc.lastExpense.AmountCents != want {
-		return fmt.Errorf("expense amount_cents = %d, want %d", sc.lastExpense.AmountCents, want)
+	if sc.lastExpense.AmountMinor != want {
+		return fmt.Errorf("expense amount_minor = %d, want %d", sc.lastExpense.AmountMinor, want)
 	}
 	if sc.lastExpense.ReceiptURI != sc.lastScan.ReceiptURI {
 		return fmt.Errorf("expense receipt_uri = %q, want %q", sc.lastExpense.ReceiptURI, sc.lastScan.ReceiptURI)
@@ -497,19 +497,19 @@ func (sc *scenarioContext) thenTwoUsersOweExactWithSubtotals(
 	if err != nil {
 		return err
 	}
-	want1, err := parseDollarCents(amt1Str)
+	want1, err := parseDollarMinor(amt1Str)
 	if err != nil {
 		return err
 	}
-	want2, err := parseDollarCents(amt2Str)
+	want2, err := parseDollarMinor(amt2Str)
 	if err != nil {
 		return err
 	}
-	wantSub1, err := parseDollarCents(sub1Str)
+	wantSub1, err := parseDollarMinor(sub1Str)
 	if err != nil {
 		return err
 	}
-	wantSub2, err := parseDollarCents(sub2Str)
+	wantSub2, err := parseDollarMinor(sub2Str)
 	if err != nil {
 		return err
 	}
@@ -518,8 +518,8 @@ func (sc *scenarioContext) thenTwoUsersOweExactWithSubtotals(
 	for _, sp := range sc.lastExpense.Splits {
 		splitByUser[sp.UserID] = sp
 	}
-	if splitByUser[u1.ID].OwedCents != want1 || splitByUser[u2.ID].OwedCents != want2 {
-		return fmt.Errorf("splits = %s:%d %s:%d, want %d %d", name1, splitByUser[u1.ID].OwedCents, name2, splitByUser[u2.ID].OwedCents, want1, want2)
+	if splitByUser[u1.ID].OwedMinor != want1 || splitByUser[u2.ID].OwedMinor != want2 {
+		return fmt.Errorf("splits = %s:%d %s:%d, want %d %d", name1, splitByUser[u1.ID].OwedMinor, name2, splitByUser[u2.ID].OwedMinor, want1, want2)
 	}
 	// In itemized mode, ledger stores pre-tax subtotal in share_value.
 	if int64(math.Round(splitByUser[u1.ID].ShareValue)) != wantSub1 || int64(math.Round(splitByUser[u2.ID].ShareValue)) != wantSub2 {
@@ -546,9 +546,9 @@ func (sc *scenarioContext) thenReopenPreservesItemsAndImage() error {
 		wantAssignees := slices.Clone(want.assignedUserIDs)
 		slices.Sort(gotAssignees)
 		slices.Sort(wantAssignees)
-		if got.Name != want.name || got.AmountCents != want.amountCents || got.Quantity != want.quantity || !slices.Equal(gotAssignees, wantAssignees) {
+		if got.Name != want.name || got.AmountMinor != want.amountMinor || got.Quantity != want.quantity || !slices.Equal(gotAssignees, wantAssignees) {
 			return fmt.Errorf("item %d mismatch: got %+v, want name=%q cents=%d qty=%d assignees=%v",
-				i, got, want.name, want.amountCents, want.quantity, want.assignedUserIDs)
+				i, got, want.name, want.amountMinor, want.quantity, want.assignedUserIDs)
 		}
 	}
 	if reopened.ReceiptURI != sc.lastScan.ReceiptURI {
@@ -574,22 +574,22 @@ func (sc *scenarioContext) whenSavesEqualExpenseWithStoredItems(actorName, total
 	if err != nil {
 		return err
 	}
-	totalCents, err := parseDollarCents(totalStr)
+	totalMinor, err := parseDollarMinor(totalStr)
 	if err != nil {
 		return err
 	}
-	taxCents, err := parseDollarCents(taxStr)
+	taxMinor, err := parseDollarMinor(taxStr)
 	if err != nil {
 		return err
 	}
-	tipCents, err := parseDollarCents(tipStr)
+	tipMinor, err := parseDollarMinor(tipStr)
 	if err != nil {
 		return err
 	}
 	items := make([]map[string]any, 0, len(table.Rows)-1)
 	for _, row := range table.Rows[1:] {
 		name := strings.TrimSpace(row.Cells[0].Value)
-		amt, parseErr := parseDollarCents(row.Cells[1].Value)
+		amt, parseErr := parseDollarMinor(row.Cells[1].Value)
 		if parseErr != nil {
 			return parseErr
 		}
@@ -599,7 +599,7 @@ func (sc *scenarioContext) whenSavesEqualExpenseWithStoredItems(actorName, total
 		}
 		items = append(items, map[string]any{
 			"name":         name,
-			"amount_cents": amt,
+			"amount_minor": amt,
 			"quantity":     qty,
 		})
 	}
@@ -614,12 +614,12 @@ func (sc *scenarioContext) whenSavesEqualExpenseWithStoredItems(actorName, total
 	code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"payee":           "Target",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    totalCents,
+		"amount_minor":    totalMinor,
 		"paid_by_user_id": paidBy.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tax_cents":       taxCents,
-		"tip_cents":       tipCents,
+		"tax_minor":       taxMinor,
+		"tip_minor":       tipMinor,
 		"items":           items,
 	}, actor.ID)
 	if err != nil {
@@ -680,15 +680,15 @@ func (sc *scenarioContext) thenRefundCreditedAmounts(totalStr, amt1Str, name1, a
 	if sc.lastRefund == nil {
 		return fmt.Errorf("no refund recorded")
 	}
-	wantTotal, err := parseDollarCents(totalStr)
+	wantTotal, err := parseDollarMinor(totalStr)
 	if err != nil {
 		return err
 	}
-	want1, err := parseDollarCents(amt1Str)
+	want1, err := parseDollarMinor(amt1Str)
 	if err != nil {
 		return err
 	}
-	want2, err := parseDollarCents(amt2Str)
+	want2, err := parseDollarMinor(amt2Str)
 	if err != nil {
 		return err
 	}
@@ -700,8 +700,8 @@ func (sc *scenarioContext) thenRefundCreditedAmounts(totalStr, amt1Str, name1, a
 	if err != nil {
 		return err
 	}
-	if sc.lastRefund.AmountCents != wantTotal {
-		return fmt.Errorf("refund amount_cents = %d, want %d", sc.lastRefund.AmountCents, wantTotal)
+	if sc.lastRefund.AmountMinor != wantTotal {
+		return fmt.Errorf("refund amount_minor = %d, want %d", sc.lastRefund.AmountMinor, wantTotal)
 	}
 	if sc.lastRefund.CreditedByUser[u1.ID] != want1 || sc.lastRefund.CreditedByUser[u2.ID] != want2 {
 		return fmt.Errorf("refund credited = %v, want %s=%d %s=%d", sc.lastRefund.CreditedByUser, name1, want1, name2, want2)

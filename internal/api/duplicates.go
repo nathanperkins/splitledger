@@ -22,8 +22,8 @@ const (
 	maxDuplicateMatches      = 20
 )
 
-func nullableFingerprint(dateISO string, amountCents int64, description string) sql.NullString {
-	fp := ledger.ExpenseFingerprint(dateISO, amountCents, description)
+func nullableFingerprint(dateISO string, amountMinor int64, description string) sql.NullString {
+	fp := ledger.ExpenseFingerprint(dateISO, amountMinor, description)
 	if fp == "" {
 		return sql.NullString{}
 	}
@@ -36,7 +36,7 @@ type DuplicateMatchDTO struct {
 	Payee        string  `json:"payee"`
 	Description  string  `json:"description"`
 	ExpenseDate  string  `json:"expense_date"`
-	AmountCents  int64   `json:"amount_cents"`
+	AmountMinor  int64   `json:"amount_minor"`
 	PaidByUserID string  `json:"paid_by_user_id"`
 	PaidByName   string  `json:"paid_by_name"`
 	Reason       string  `json:"reason" enum:"exact_fingerprint,similar_expense,same_amount_date"`
@@ -52,7 +52,7 @@ type CheckDuplicatesInput struct {
 		Payee            string `json:"payee,omitempty" maxLength:"120" doc:"Optional candidate payee name"`
 		Description      string `json:"description,omitempty" maxLength:"200" doc:"Optional candidate expense description"`
 		ExpenseDate      string `json:"expense_date" maxLength:"10" doc:"Candidate ISO date (YYYY-MM-DD)"`
-		AmountCents      int64  `json:"amount_cents" minimum:"1" doc:"Candidate amount in cents"`
+		AmountMinor      int64  `json:"amount_minor" minimum:"1" doc:"Candidate amount in cents"`
 		ExcludeExpenseID string `json:"exclude_expense_id,omitempty" maxLength:"128" doc:"Optional expense ID to exclude when editing"`
 	}
 }
@@ -95,8 +95,8 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
-	if in.Body.AmountCents <= 0 || in.Body.AmountCents > ledger.MaxLedgerAmountCents {
-		return nil, huma.Error422UnprocessableEntity("amount_cents must be positive and within ledger bounds")
+	if in.Body.AmountMinor <= 0 || in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
+		return nil, huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
 	}
 	parsedDate, err := time.Parse("2006-01-02", expDate)
 	if err != nil {
@@ -106,7 +106,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 	maxDate := parsedDate.AddDate(0, 0, ledger.DuplicateDateWindowDays).Format("2006-01-02")
 
 	excludeID := strings.TrimSpace(in.Body.ExcludeExpenseID)
-	fingerprint := ledger.ExpenseFingerprint(expDate, in.Body.AmountCents, expenseMatchKey(payee, desc))
+	fingerprint := ledger.ExpenseFingerprint(expDate, in.Body.AmountMinor, expenseMatchKey(payee, desc))
 
 	resp := CheckDuplicatesResponse{
 		Fingerprint: fingerprint,
@@ -138,7 +138,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 				Payee:             ex.Payee,
 				Description:       ex.Description,
 				ExpenseDate:       ex.ExpenseDate,
-				AmountCents:       ex.AmountCents,
+				AmountMinor:       ex.AmountMinor,
 				PaidByUserID:      ex.PaidByUserID,
 				PaidByName:        members.Names[ex.PaidByUserID],
 				ImportFingerprint: ex.ImportFingerprint.String,
@@ -148,7 +148,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 			Payee:            payee,
 			Description:      desc,
 			ExpenseDate:      expDate,
-			AmountCents:      in.Body.AmountCents,
+			AmountMinor:      in.Body.AmountMinor,
 			Fingerprint:      fingerprint,
 			ExcludeExpenseID: excludeID,
 		}, existing)
@@ -162,7 +162,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 				Payee:        m.Payee,
 				Description:  m.Description,
 				ExpenseDate:  m.ExpenseDate,
-				AmountCents:  m.AmountCents,
+				AmountMinor:  m.AmountMinor,
 				PaidByUserID: m.PaidByUserID,
 				PaidByName:   m.PaidByName,
 				Reason:       m.Reason,

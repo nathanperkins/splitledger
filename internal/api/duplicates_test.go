@@ -37,7 +37,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	unauthRec := h.doJSON(t, http.MethodPost, checkURL, map[string]any{
 		"description":  "Costco",
 		"expense_date": "2026-12-20",
-		"amount_cents": 14200,
+		"amount_minor": 14200,
 	}, nil)
 	if unauthRec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated check-duplicates = %d, want 401", unauthRec.Code)
@@ -48,7 +48,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	nonMemberRec := h.doJSON(t, http.MethodPost, checkURL, map[string]any{
 		"description":  "Costco",
 		"expense_date": "2026-12-20",
-		"amount_cents": 14200,
+		"amount_minor": 14200,
 	}, jordanCookie)
 	if nonMemberRec.Code != http.StatusForbidden {
 		t.Fatalf("non-member check-duplicates = %d, want 403", nonMemberRec.Code)
@@ -59,7 +59,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	notFoundRec := h.doJSON(t, http.MethodPost, "/api/groups/does-not-exist/expenses/check-duplicates", map[string]any{
 		"description":  "Costco",
 		"expense_date": "2026-12-20",
-		"amount_cents": 14200,
+		"amount_minor": 14200,
 	}, alexCookie)
 	if notFoundRec.Code != http.StatusNotFound {
 		t.Fatalf("unknown group check-duplicates = %d, want 404", notFoundRec.Code)
@@ -71,11 +71,11 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 		name string
 		body map[string]any
 	}{
-		{"empty description", map[string]any{"description": "   ", "expense_date": "2026-12-20", "amount_cents": 100}},
-		{"bad date", map[string]any{"description": "Costco", "expense_date": "2026-13-01", "amount_cents": 100}},
-		{"zero amount", map[string]any{"description": "Costco", "expense_date": "2026-12-20", "amount_cents": 0}},
-		{"negative amount", map[string]any{"description": "Costco", "expense_date": "2026-12-20", "amount_cents": -50}},
-		{"excessive amount", map[string]any{"description": "Costco", "expense_date": "2026-12-20", "amount_cents": ledger.MaxLedgerAmountCents + 1}},
+		{"empty description", map[string]any{"description": "   ", "expense_date": "2026-12-20", "amount_minor": 100}},
+		{"bad date", map[string]any{"description": "Costco", "expense_date": "2026-13-01", "amount_minor": 100}},
+		{"zero amount", map[string]any{"description": "Costco", "expense_date": "2026-12-20", "amount_minor": 0}},
+		{"negative amount", map[string]any{"description": "Costco", "expense_date": "2026-12-20", "amount_minor": -50}},
+		{"excessive amount", map[string]any{"description": "Costco", "expense_date": "2026-12-20", "amount_minor": ledger.MaxLedgerAmountMinor + 1}},
 	}
 	for _, tc := range invalidPayloads {
 		rec := h.doJSON(t, http.MethodPost, checkURL, tc.body, alexCookie)
@@ -89,7 +89,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	expA := mustCreateExpense(t, h, groupA.ID, h.alex.ID, map[string]any{
 		"description":     "Costco Wholesale Run",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    14200,
+		"amount_minor":    14200,
 		"paid_by_user_id": h.alex.ID,
 	})
 	row, err := h.queries.GetExpenseInGroup(context.Background(), sqlc.GetExpenseInGroupParams{
@@ -108,7 +108,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	emptyExp := mustCreateExpense(t, h, groupA.ID, h.alex.ID, map[string]any{
 		"description":     "### 1234",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    500,
+		"amount_minor":    500,
 		"paid_by_user_id": h.alex.ID,
 	})
 	emptyRow, err := h.queries.GetExpenseInGroup(context.Background(), sqlc.GetExpenseInGroupParams{
@@ -128,10 +128,10 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 		"expense_date":    "2026-12-22",
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "itemized",
-		"tax_cents":       400,
+		"tax_minor":       400,
 		"items": []map[string]any{
-			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{h.alex.ID, h.sam.ID}},
-			{"name": "Hat", "amount_cents": 3000, "quantity": 1, "assigned_user_ids": []string{h.sam.ID}},
+			{"name": "Dish Soap", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{h.alex.ID, h.sam.ID}},
+			{"name": "Hat", "amount_minor": 3000, "quantity": 1, "assigned_user_ids": []string{h.sam.ID}},
 		},
 	})
 	itemRow, err := h.queries.GetExpenseInGroup(context.Background(), sqlc.GetExpenseInGroupParams{
@@ -150,7 +150,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	_ = mustCreateExpense(t, h, groupB.ID, h.alex.ID, map[string]any{
 		"description":     "Secret Trip Expense",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": h.alex.ID,
 	})
 
@@ -174,7 +174,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	emptyResp := check(map[string]any{
 		"description":  "---",
 		"expense_date": "2026-12-20",
-		"amount_cents": 500,
+		"amount_minor": 500,
 	})
 	if emptyResp.Fingerprint != "" {
 		t.Fatalf("expected empty fingerprint for punctuation-only desc, got %q", emptyResp.Fingerprint)
@@ -187,7 +187,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	exactResp := check(map[string]any{
 		"description":  "POS Costco Wholesale Run",
 		"expense_date": "2026-12-20",
-		"amount_cents": 14200,
+		"amount_minor": 14200,
 	})
 	if exactResp.Fingerprint != wantFP {
 		t.Fatalf("exactResp.Fingerprint = %q, want %q", exactResp.Fingerprint, wantFP)
@@ -203,7 +203,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	fuzzyResp := check(map[string]any{
 		"description":  "COSTCO WHSE #0421",
 		"expense_date": "2026-12-23",
-		"amount_cents": 14200,
+		"amount_minor": 14200,
 	})
 	if len(fuzzyResp.Matches) != 1 || fuzzyResp.Matches[0].Reason != "similar_expense" || fuzzyResp.Matches[0].DayDiff != 3 {
 		t.Fatalf("expected 1 similar_expense match at +3 days, got %+v", fuzzyResp.Matches)
@@ -216,7 +216,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	unrelatedResp := check(map[string]any{
 		"description":  "Groceries for dinner",
 		"expense_date": "2026-12-21",
-		"amount_cents": 14200,
+		"amount_minor": 14200,
 	})
 	if len(unrelatedResp.Matches) != 1 || unrelatedResp.Matches[0].Reason != "same_amount_date" || unrelatedResp.Matches[0].DayDiff != 1 {
 		t.Fatalf("expected 1 same_amount_date match at +1 day, got %+v", unrelatedResp.Matches)
@@ -229,7 +229,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	outOfWindow := check(map[string]any{
 		"description":  "COSTCO WHSE #0421",
 		"expense_date": "2026-12-24",
-		"amount_cents": 14200,
+		"amount_minor": 14200,
 	})
 	if len(outOfWindow.Matches) != 0 {
 		t.Fatalf("expected 0 matches at +4 days, got %+v", outOfWindow.Matches)
@@ -239,7 +239,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	diffAmt := check(map[string]any{
 		"description":  "Costco Wholesale Run",
 		"expense_date": "2026-12-20",
-		"amount_cents": 14201,
+		"amount_minor": 14201,
 	})
 	if len(diffAmt.Matches) != 0 {
 		t.Fatalf("expected 0 matches for different amount, got %+v", diffAmt.Matches)
@@ -249,7 +249,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	excluded := check(map[string]any{
 		"description":        "Costco Wholesale Run",
 		"expense_date":       "2026-12-20",
-		"amount_cents":       14200,
+		"amount_minor":       14200,
 		"exclude_expense_id": expA.ID,
 	})
 	if len(excluded.Matches) != 0 {
@@ -259,7 +259,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	// 12. PATCH recomputes import_fingerprint (old value no longer matches, new value does).
 	patchRec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", groupA.ID, expA.ID), map[string]any{
 		"description":  "Whole Foods Market",
-		"amount_cents": 9500,
+		"amount_minor": 9500,
 		"expense_date": "2026-12-21",
 	}, alexCookie)
 	if patchRec.Code != http.StatusOK {
@@ -268,7 +268,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	oldCheck := check(map[string]any{
 		"description":  "Costco Wholesale Run",
 		"expense_date": "2026-12-20",
-		"amount_cents": 14200,
+		"amount_minor": 14200,
 	})
 	if len(oldCheck.Matches) != 0 {
 		t.Fatalf("expected 0 matches for pre-PATCH fingerprint, got %+v", oldCheck.Matches)
@@ -276,7 +276,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	newCheck := check(map[string]any{
 		"description":  "WHOLEFDS MKT #102",
 		"expense_date": "2026-12-21",
-		"amount_cents": 9500,
+		"amount_minor": 9500,
 	})
 	if len(newCheck.Matches) != 1 || newCheck.Matches[0].Reason != "exact_fingerprint" {
 		t.Fatalf("expected exact_fingerprint match for post-PATCH expense, got %+v", newCheck.Matches)
@@ -286,7 +286,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	crossGroup := check(map[string]any{
 		"description":  "Secret Trip Expense",
 		"expense_date": "2026-12-20",
-		"amount_cents": 5000,
+		"amount_minor": 5000,
 	})
 	if len(crossGroup.Matches) != 0 {
 		t.Fatalf("expected 0 cross-group matches, got %+v", crossGroup.Matches)
@@ -299,7 +299,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	afterDelete := check(map[string]any{
 		"description":  "Whole Foods Market",
 		"expense_date": "2026-12-21",
-		"amount_cents": 9500,
+		"amount_minor": 9500,
 	})
 	if len(afterDelete.Matches) != 0 {
 		t.Fatalf("expected 0 matches after soft-delete, got %+v", afterDelete.Matches)
@@ -317,7 +317,7 @@ func TestCheckDuplicatesRateLimit(t *testing.T) {
 		rec := h.doJSON(t, http.MethodPost, checkURL, map[string]any{
 			"description":  "Costco",
 			"expense_date": "2026-12-20",
-			"amount_cents": 1000,
+			"amount_minor": 1000,
 		}, alexCookie)
 		if rec.Code == http.StatusTooManyRequests {
 			assertPrivateNoStoreHeaders(t, rec.Code, rec.Header(), "rate-limited")
@@ -341,7 +341,7 @@ func TestSuggestTagsUsesRawMerchantPrefixFromHistory(t *testing.T) {
 	_ = mustCreateExpense(t, h, group.ID, h.alex.ID, map[string]any{
 		"description":     "SQ *Target #10",
 		"expense_date":    "2026-12-20",
-		"amount_cents":    2500,
+		"amount_minor":    2500,
 		"paid_by_user_id": h.alex.ID,
 		"tags":            []string{"essentials"},
 	})
@@ -368,7 +368,7 @@ func TestConfirmRecurringPersistsImportFingerprint(t *testing.T) {
 
 	ruleRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring", group.ID), map[string]any{
 		"description":     "Sonic Fiber",
-		"amount_cents":    5000,
+		"amount_minor":    5000,
 		"paid_by_user_id": h.alex.ID,
 		"next_run_date":   "2026-12-01",
 	}, alexCookie)
@@ -417,7 +417,7 @@ func TestDuplicateReplaceOpenPreservesHistoryAndMetadata(t *testing.T) {
 		"payee":           "Trader Joe's",
 		"description":     "Groceries",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    10000,
+		"amount_minor":    10000,
 		"category":        "Groceries",
 		"tags":            []string{"weekly"},
 		"metadata":        map[string]string{"order_id": "TJ-999"},
@@ -449,7 +449,7 @@ func TestDuplicateReplaceOpenPreservesHistoryAndMetadata(t *testing.T) {
 	refRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", group.ID, orig.ID), map[string]any{
 		"description":         "Returned cheese",
 		"refund_date":         "2026-12-11",
-		"amount_cents":        1500,
+		"amount_minor":        1500,
 		"received_by_user_id": h.alex.ID,
 		"mode":                "proportional",
 		"status":              "confirmed",
@@ -463,7 +463,7 @@ func TestDuplicateReplaceOpenPreservesHistoryAndMetadata(t *testing.T) {
 		"payee":           "Trader Joe's",
 		"description":     "Groceries & snacks",
 		"expense_date":    "2026-12-10",
-		"amount_cents":    11200,
+		"amount_minor":    11200,
 		"paid_by_user_id": h.alex.ID,
 	}, alexCookie)
 	if patchRec.Code != http.StatusOK {
@@ -476,8 +476,8 @@ func TestDuplicateReplaceOpenPreservesHistoryAndMetadata(t *testing.T) {
 	if updated.ID != orig.ID {
 		t.Fatalf("id changed: got %s, want %s", updated.ID, orig.ID)
 	}
-	if updated.AmountCents != 11200 || updated.Description != "Groceries & snacks" {
-		t.Fatalf("expected updated amount/description, got %d / %q", updated.AmountCents, updated.Description)
+	if updated.AmountMinor != 11200 || updated.Description != "Groceries & snacks" {
+		t.Fatalf("expected updated amount/description, got %d / %q", updated.AmountMinor, updated.Description)
 	}
 	if updated.Category != "Groceries" {
 		t.Fatalf("expected category preserved as Groceries, got %q", updated.Category)
@@ -491,7 +491,7 @@ func TestDuplicateReplaceOpenPreservesHistoryAndMetadata(t *testing.T) {
 	if len(updated.Reactions) != 1 || updated.Reactions[0].Emoji != "🛒" {
 		t.Fatalf("expected reaction preserved, got %+v", updated.Reactions)
 	}
-	if len(updated.Refunds) != 1 || updated.Refunds[0].AmountCents != 1500 {
+	if len(updated.Refunds) != 1 || updated.Refunds[0].AmountMinor != 1500 {
 		t.Fatalf("expected linked refund preserved, got %+v", updated.Refunds)
 	}
 	var sawEdited bool
@@ -515,7 +515,7 @@ func TestDuplicateReplaceSettledCreatesAdjustment(t *testing.T) {
 		"payee":           "Target",
 		"description":     "Household supplies",
 		"expense_date":    "2026-12-01",
-		"amount_cents":    8000,
+		"amount_minor":    8000,
 		"paid_by_user_id": h.alex.ID,
 	}, alexCookie)
 	if createRec.Code != http.StatusCreated {
@@ -530,7 +530,7 @@ func TestDuplicateReplaceSettledCreatesAdjustment(t *testing.T) {
 	settleRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", group.ID), map[string]any{
 		"from_user_id": h.sam.ID,
 		"to_user_id":   h.alex.ID,
-		"amount_cents": 4000,
+		"amount_minor": 4000,
 		"method":       "venmo",
 		"settled_date": "2026-12-05",
 	}, samCookie)
@@ -540,7 +540,7 @@ func TestDuplicateReplaceSettledCreatesAdjustment(t *testing.T) {
 
 	// Preview edit before replacing.
 	prevRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", group.ID, orig.ID), map[string]any{
-		"amount_cents": 10000,
+		"amount_minor": 10000,
 	}, alexCookie)
 	if prevRec.Code != http.StatusOK {
 		t.Fatalf("preview-edit = %d, want 200 (%s)", prevRec.Code, prevRec.Body.String())
@@ -552,13 +552,13 @@ func TestDuplicateReplaceSettledCreatesAdjustment(t *testing.T) {
 	if prev.CallerPreview == nil || !prev.CallerPreview.CreatesOrUpdatesAdjustment {
 		t.Fatalf("expected post-settlement adjustment preview, got %+v", prev)
 	}
-	if prev.CallerPreview.AlreadySettledTotalCents != 8000 || prev.CallerPreview.UpdatedTotalCents != 10000 || prev.CallerPreview.WillSettleNextDeltaCents != 1000 {
+	if prev.CallerPreview.AlreadySettledTotalMinor != 8000 || prev.CallerPreview.UpdatedTotalMinor != 10000 || prev.CallerPreview.WillSettleNextDeltaMinor != 1000 {
 		t.Fatalf("unexpected preview delta: %+v", prev.CallerPreview)
 	}
 
 	// Confirm replace via PATCH.
 	patchRec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", group.ID, orig.ID), map[string]any{
-		"amount_cents": 10000,
+		"amount_minor": 10000,
 	}, alexCookie)
 	if patchRec.Code != http.StatusOK {
 		t.Fatalf("replace patch = %d, want 200 (%s)", patchRec.Code, patchRec.Body.String())
@@ -567,7 +567,7 @@ func TestDuplicateReplaceSettledCreatesAdjustment(t *testing.T) {
 	if err := json.NewDecoder(patchRec.Body).Decode(&updated); err != nil {
 		t.Fatalf("decode updated: %v", err)
 	}
-	if len(updated.Adjustments) == 0 || updated.Adjustments[0].DeltaCents != 1000 {
+	if len(updated.Adjustments) == 0 || updated.Adjustments[0].DeltaMinor != 1000 {
 		t.Fatalf("expected adjustment delta 1000, got %+v", updated.Adjustments)
 	}
 }

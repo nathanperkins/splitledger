@@ -94,7 +94,7 @@ func (sc *scenarioContext) whenUserAddsEqualExpenseForPush(actorName, desc, amtS
 	if err != nil {
 		return err
 	}
-	amt, err := parseDollarCents(amtStr)
+	amt, err := parseDollarMinor(amtStr)
 	if err != nil {
 		return err
 	}
@@ -108,7 +108,7 @@ func (sc *scenarioContext) whenUserAddsEqualExpenseForPush(actorName, desc, amtS
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
 		"description":     desc,
 		"expense_date":    "2026-12-20",
-		"amount_cents":    amt,
+		"amount_minor":    amt,
 		"paid_by_user_id": actor.ID,
 		"split_mode":      "equal",
 		"participants":    participants,
@@ -188,15 +188,15 @@ func (sc *scenarioContext) whenUserEditsSettledExpenseCreatingAdjustment(actorNa
 	if err != nil {
 		return err
 	}
-	if ledgerResp.YourBalanceCents == 0 {
+	if ledgerResp.YourBalanceMinor == 0 {
 		return fmt.Errorf("expected non-zero balance before settlement checkpoint, got 0")
 	}
-	if ledgerResp.YourBalanceCents < 0 {
-		if err := sc.recordSettlementAPI(otherID, actor.ID, -ledgerResp.YourBalanceCents, "venmo", "2026-12-21", "S1"); err != nil {
+	if ledgerResp.YourBalanceMinor < 0 {
+		if err := sc.recordSettlementAPI(otherID, actor.ID, -ledgerResp.YourBalanceMinor, "venmo", "2026-12-21", "S1"); err != nil {
 			return err
 		}
 	} else {
-		if err := sc.recordSettlementAPI(actor.ID, otherID, ledgerResp.YourBalanceCents, "venmo", "2026-12-21", "S1"); err != nil {
+		if err := sc.recordSettlementAPI(actor.ID, otherID, ledgerResp.YourBalanceMinor, "venmo", "2026-12-21", "S1"); err != nil {
 			return err
 		}
 	}
@@ -215,7 +215,7 @@ func (sc *scenarioContext) whenUserEditsSettledExpenseCreatingAdjustment(actorNa
 	sc.pushSender.reset()
 
 	code, body, err := sc.doJSON(http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), map[string]any{
-		"amount_cents": 8000,
+		"amount_minor": 8000,
 	}, actor.ID, nil)
 	if err != nil {
 		return err

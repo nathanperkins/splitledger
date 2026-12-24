@@ -8,7 +8,7 @@ import {
   type GroupDetailDTO,
 } from '../api/client';
 import { todayPlainDate } from '../lib/dates';
-import { centsToInputValue, parseDollarsToCents } from '../lib/money';
+import { minorToInputValue, parseDecimalToMinor } from '../lib/money';
 import {
   formatFrequencyNextHint,
   formatFrequencyWeekdayLabel,
@@ -31,7 +31,7 @@ import {
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
-  computeItemizedGrandTotalCents,
+  computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
   SplitEditor,
   type SplitDraftState,
@@ -182,16 +182,16 @@ function AddExpenseForm({
   }, []);
 
   const isItemized = overrideSplit && splitDraft.mode === 'itemized';
-  const itemizedTotal = isItemized ? computeItemizedGrandTotalCents(splitDraft) : null;
-  const amountCentsForPreview = isItemized ? null : parseDollarsToCents(amountDollars);
-  const effectiveAmountCents = isItemized ? itemizedTotal : amountCentsForPreview;
+  const itemizedTotal = isItemized ? computeItemizedGrandTotalMinor(splitDraft) : null;
+  const amountMinorForPreview = isItemized ? null : parseDecimalToMinor(amountDollars);
+  const effectiveAmountMinor = isItemized ? itemizedTotal : amountMinorForPreview;
 
   const dupCheck = useDuplicateCheck({
     groupId: group.id,
     payee,
     description,
     expenseDate,
-    amountCents: effectiveAmountCents,
+    amountMinor: effectiveAmountMinor,
   });
 
   // Auto-suggest category, tags & icon as payee or description is typed (description beats payee).
@@ -253,9 +253,9 @@ function AddExpenseForm({
       return;
     }
     const itemized = overrideSplit && splitDraft.mode === 'itemized';
-    const amountCents = itemized ? null : parseDollarsToCents(amountDollars);
+    const amountMinor = itemized ? null : parseDecimalToMinor(amountDollars);
 
-    if (!overrideSplit && (amountCents === null || amountCents <= 0)) {
+    if (!overrideSplit && (amountMinor === null || amountMinor <= 0)) {
       setError('Please enter an amount greater than $0.00.');
       return;
     }
@@ -289,7 +289,7 @@ function AddExpenseForm({
           category: category || undefined,
           tags,
           metadata,
-          amount_cents: amountCents!,
+          amount_minor: amountMinor!,
           paid_by_user_id: paidBy,
           comment: comment.trim() || undefined,
           repeat_monthly: repeatMonthly || undefined,
@@ -312,7 +312,7 @@ function AddExpenseForm({
       return;
     }
 
-    const compiled = compileSplitDraft(splitDraft, group.members, amountCents);
+    const compiled = compileSplitDraft(splitDraft, group.members, amountMinor);
     if (compiled.error || !compiled.payload) {
       setError(compiled.error ?? 'Invalid split configuration.');
       return;
@@ -333,16 +333,16 @@ function AddExpenseForm({
         category: category || undefined,
         tags,
         metadata,
-        amount_cents: compiled.payload.amount_cents,
+        amount_minor: compiled.payload.amount_minor,
         paid_by_user_id: paidBy,
         split_mode: compiled.payload.split_mode,
         participants: compiled.payload.participants,
         percents: compiled.payload.percents,
-        exact_cents: compiled.payload.exact_cents,
+        exact_minor: compiled.payload.exact_minor,
         shares: compiled.payload.shares,
         items: compiled.payload.items,
-        tax_cents: compiled.payload.tax_cents,
-        tip_cents: compiled.payload.tip_cents,
+        tax_minor: compiled.payload.tax_minor,
+        tip_minor: compiled.payload.tip_minor,
         comment: comment.trim() || undefined,
         repeat_monthly: !itemized && repeatMonthly ? true : undefined,
         recurring_frequency: !itemized && repeatMonthly ? repeatFrequency : undefined,
@@ -378,15 +378,15 @@ function AddExpenseForm({
       return;
     }
     const itemized = overrideSplit && splitDraft.mode === 'itemized';
-    const rawAmountCents = itemized ? null : parseDollarsToCents(amountDollars);
-    if (!overrideSplit && (rawAmountCents === null || rawAmountCents <= 0)) {
+    const rawAmountMinor = itemized ? null : parseDecimalToMinor(amountDollars);
+    if (!overrideSplit && (rawAmountMinor === null || rawAmountMinor <= 0)) {
       setError('Please enter an amount greater than $0.00.');
       return;
     }
 
     let compiledPayload: ReturnType<typeof compileSplitDraft>['payload'] | null = null;
     if (overrideSplit) {
-      const compiled = compileSplitDraft(splitDraft, group.members, rawAmountCents);
+      const compiled = compileSplitDraft(splitDraft, group.members, rawAmountMinor);
       if (compiled.error || !compiled.payload) {
         setError(compiled.error ?? 'Invalid split configuration.');
         return;
@@ -400,8 +400,8 @@ function AddExpenseForm({
       return;
     }
 
-    const finalAmountCents =
-      compiledPayload?.amount_cents ?? (itemized ? (itemizedTotal ?? 0) : rawAmountCents!);
+    const finalAmountMinor =
+      compiledPayload?.amount_minor ?? (itemized ? (itemizedTotal ?? 0) : rawAmountMinor!);
     const tags = parseTagsText(tagsText);
     const targetGroupId = group.id;
 
@@ -424,7 +424,7 @@ function AddExpenseForm({
 
       const patchBody: ExpenseEditFields = {
         expense_date: expenseDate,
-        amount_cents: finalAmountCents,
+        amount_minor: finalAmountMinor,
         paid_by_user_id: paidBy,
       };
       if (trimmedPayee) {
@@ -455,15 +455,15 @@ function AddExpenseForm({
         patchBody.split_mode = compiledPayload.split_mode;
         patchBody.participants = compiledPayload.participants;
         patchBody.percents = compiledPayload.percents;
-        patchBody.exact_cents = compiledPayload.exact_cents;
+        patchBody.exact_minor = compiledPayload.exact_minor;
         patchBody.shares = compiledPayload.shares;
         patchBody.items = compiledPayload.items;
-        patchBody.tax_cents = compiledPayload.tax_cents;
-        patchBody.tip_cents = compiledPayload.tip_cents;
+        patchBody.tax_minor = compiledPayload.tax_minor;
+        patchBody.tip_minor = compiledPayload.tip_minor;
         splitLabel = compiledPayload.split_mode;
       } else if (
         existing.split_mode === 'itemized' &&
-        existing.amount_cents !== finalAmountCents
+        existing.amount_minor !== finalAmountMinor
       ) {
         const defMode = (group.default_split_mode || 'equal') as ExpenseEditFields['split_mode'];
         patchBody.split_mode = defMode;
@@ -483,7 +483,7 @@ function AddExpenseForm({
         payee: patchBody.payee ?? existing.payee,
         description: patchBody.description ?? existing.description,
         expenseDate,
-        amountCents: finalAmountCents,
+        amountMinor: finalAmountMinor,
         paidByName,
         categoryLabel: category || `${existing.category || 'Other'} (preserved)`,
         splitLabel,
@@ -712,7 +712,7 @@ function AddExpenseForm({
             value={
               isItemized
                 ? itemizedTotal !== null
-                  ? centsToInputValue(itemizedTotal)
+                  ? minorToInputValue(itemizedTotal)
                   : ''
                 : amountDollars
             }
@@ -816,7 +816,7 @@ function AddExpenseForm({
           members={group.members}
           draft={splitDraft}
           onChange={setSplitDraft}
-          amountCents={amountCentsForPreview}
+          amountMinor={amountMinorForPreview}
           idPrefix="add-exp-split"
         />
       )}

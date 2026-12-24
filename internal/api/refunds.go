@@ -33,7 +33,7 @@ type RefundItemDTO struct {
 	ExpenseItemID string `json:"expense_item_id"`
 	Name          string `json:"name,omitempty"`
 	Quantity      int    `json:"quantity"`
-	AmountCents   int64  `json:"amount_cents"`
+	AmountMinor   int64  `json:"amount_minor"`
 }
 
 // RefundDTO describes a linked merchant refund record returned by the API.
@@ -44,7 +44,7 @@ type RefundDTO struct {
 	ExpenseDescription string           `json:"expense_description"`
 	Description        string           `json:"description"`
 	RefundDate         string           `json:"refund_date"`
-	AmountCents        int64            `json:"amount_cents"`
+	AmountMinor        int64            `json:"amount_minor"`
 	Currency           string           `json:"currency"`
 	ReceivedByUserID   string           `json:"received_by_user_id"`
 	ReceivedByName     string           `json:"received_by_name"`
@@ -53,7 +53,7 @@ type RefundDTO struct {
 	CreditedByUser     map[string]int64 `json:"credited_by_user"`
 	Status             string           `json:"status" enum:"pending,confirmed"`
 	Note               string           `json:"note"`
-	UserNetCents       int64            `json:"user_net_cents"`
+	UserNetMinor       int64            `json:"user_net_minor"`
 	IsBackdated        bool             `json:"is_backdated"`
 	IsSettled          bool             `json:"is_settled"`
 	DeletedAt          string           `json:"deleted_at,omitempty"`
@@ -66,7 +66,7 @@ type RefundDTO struct {
 type RefundableItemDTO struct {
 	ExpenseItemID     string   `json:"expense_item_id"`
 	Name              string   `json:"name"`
-	AmountCents       int64    `json:"amount_cents"`
+	AmountMinor       int64    `json:"amount_minor"`
 	Quantity          int      `json:"quantity"`
 	RefundedQuantity  int      `json:"refunded_quantity"`
 	RemainingQuantity int      `json:"remaining_quantity"`
@@ -84,30 +84,30 @@ type SettledRefundDTO struct {
 	SettledDate      string           `json:"settled_date"`
 	Description      string           `json:"description"`
 	RefundDate       string           `json:"refund_date"`
-	AmountCents      int64            `json:"amount_cents"`
+	AmountMinor      int64            `json:"amount_minor"`
 	ReceivedByUserID string           `json:"received_by_user_id"`
 	ReceivedByName   string           `json:"received_by_name"`
-	CreditedCents    int64            `json:"credited_cents"`
-	UserNetCents     int64            `json:"user_net_cents"`
+	CreditedMinor    int64            `json:"credited_minor"`
+	UserNetMinor     int64            `json:"user_net_minor"`
 	CreditedByUser   map[string]int64 `json:"credited_by_user"`
 }
 
 // CategorySpendingDTO aggregates monthly spend and linked refund rollups for a single exclusive category.
 type CategorySpendingDTO struct {
 	Category              string `json:"category"`
-	GrossSpendCents       int64  `json:"gross_spend_cents"`
-	ConfirmedRefundsCents int64  `json:"confirmed_refunds_cents"`
-	NetSpendCents         int64  `json:"net_spend_cents"`
-	PendingRefundsCents   int64  `json:"pending_refunds_cents"`
+	GrossSpendMinor       int64  `json:"gross_spend_minor"`
+	ConfirmedRefundsMinor int64  `json:"confirmed_refunds_minor"`
+	NetSpendMinor         int64  `json:"net_spend_minor"`
+	PendingRefundsMinor   int64  `json:"pending_refunds_minor"`
 }
 
 // TagSpendingDTO aggregates monthly spend and linked refund rollups for a single tag.
 type TagSpendingDTO struct {
 	Tag                   string `json:"tag"`
-	GrossSpendCents       int64  `json:"gross_spend_cents"`
-	ConfirmedRefundsCents int64  `json:"confirmed_refunds_cents"`
-	NetSpendCents         int64  `json:"net_spend_cents"`
-	PendingRefundsCents   int64  `json:"pending_refunds_cents"`
+	GrossSpendMinor       int64  `json:"gross_spend_minor"`
+	ConfirmedRefundsMinor int64  `json:"confirmed_refunds_minor"`
+	NetSpendMinor         int64  `json:"net_spend_minor"`
+	PendingRefundsMinor   int64  `json:"pending_refunds_minor"`
 }
 
 // SpendingSummaryDTO summarizes monthly gross spend, confirmed/pending refunds, net spend, and category/tag rollups.
@@ -118,10 +118,10 @@ type SpendingSummaryDTO struct {
 	ActiveTag             string                `json:"active_tag,omitempty"`
 	AvailableCategories   []string              `json:"available_categories"`
 	AvailableTags         []string              `json:"available_tags"`
-	GrossSpendCents       int64                 `json:"gross_spend_cents"`
-	ConfirmedRefundsCents int64                 `json:"confirmed_refunds_cents"`
-	NetSpendCents         int64                 `json:"net_spend_cents"`
-	PendingRefundsCents   int64                 `json:"pending_refunds_cents"`
+	GrossSpendMinor       int64                 `json:"gross_spend_minor"`
+	ConfirmedRefundsMinor int64                 `json:"confirmed_refunds_minor"`
+	NetSpendMinor         int64                 `json:"net_spend_minor"`
+	PendingRefundsMinor   int64                 `json:"pending_refunds_minor"`
 	ByCategory            []CategorySpendingDTO `json:"by_category"`
 	ByTag                 []TagSpendingDTO      `json:"by_tag"`
 }
@@ -131,7 +131,7 @@ type refundAuditState struct {
 	ExpenseID        string           `json:"expense_id"`
 	Description      string           `json:"description"`
 	RefundDate       string           `json:"refund_date"`
-	AmountCents      int64            `json:"amount_cents"`
+	AmountMinor      int64            `json:"amount_minor"`
 	ReceivedByUserID string           `json:"received_by_user_id"`
 	Mode             string           `json:"mode"`
 	Status           string           `json:"status"`
@@ -148,7 +148,7 @@ type createRefundInput struct {
 		Mode             string               `json:"mode" enum:"full,items,proportional,custom" doc:"Refund split mode"`
 		Status           string               `json:"status,omitempty" enum:"pending,confirmed" doc:"Refund status (defaults to confirmed)"`
 		ReceivedByUserID string               `json:"received_by_user_id,omitempty" maxLength:"128" doc:"Member receiving the refund (defaults to parent payer)"`
-		AmountCents      *int64               `json:"amount_cents,omitempty" minimum:"0" doc:"Refund amount in cents (optional for full and items modes)"`
+		AmountMinor      *int64               `json:"amount_minor,omitempty" minimum:"0" doc:"Refund amount in cents (optional for full and items modes)"`
 		Currency         *string              `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD; only USD supported)"`
 		Items            []RefundItemInputDTO `json:"items,omitempty" maxItems:"200" doc:"Selected expense line items for items mode"`
 		CustomCredits    map[string]int64     `json:"custom_credits,omitempty" doc:"Explicit per-member credit cents for custom mode"`
@@ -255,6 +255,19 @@ func parseRefundItemsJSON(raw string) []ledger.RefundItemSelection {
 	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
 		return []ledger.RefundItemSelection{}
 	}
+	if strings.Contains(raw, "amount_cents") {
+		// Legacy read fallback for refunded_items_json blobs written before migration 014.
+		var legacy []struct {
+			AmountCents int64 `json:"amount_cents"`
+		}
+		if err := json.Unmarshal([]byte(raw), &legacy); err == nil && len(legacy) == len(out) {
+			for i := range out {
+				if out[i].AmountMinor == 0 && legacy[i].AmountCents != 0 {
+					out[i].AmountMinor = legacy[i].AmountCents
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -264,7 +277,7 @@ func refundModelToDomain(r sqlc.Refund) ledger.Refund {
 		ExpenseID:        r.ExpenseID,
 		Description:      r.Description,
 		RefundDate:       r.RefundDate,
-		AmountCents:      r.AmountCents,
+		AmountMinor:      r.AmountMinor,
 		Currency:         r.Currency,
 		ReceivedByUserID: r.ReceivedByUserID,
 		Mode:             ledger.RefundMode(r.Mode),
@@ -291,7 +304,7 @@ func refundToDTO(
 			ExpenseItemID: it.ExpenseItemID,
 			Name:          itemNames[it.ExpenseItemID],
 			Quantity:      it.Quantity,
-			AmountCents:   it.AmountCents,
+			AmountMinor:   it.AmountMinor,
 		})
 	}
 	var deletedAt string
@@ -309,7 +322,7 @@ func refundToDTO(
 		ExpenseDescription: expenseDesc,
 		Description:        r.Description,
 		RefundDate:         r.RefundDate,
-		AmountCents:        r.AmountCents,
+		AmountMinor:        r.AmountMinor,
 		Currency:           r.Currency,
 		ReceivedByUserID:   r.ReceivedByUserID,
 		ReceivedByName:     memberNames[r.ReceivedByUserID],
@@ -318,7 +331,7 @@ func refundToDTO(
 		CreditedByUser:     dom.CreditedByUser,
 		Status:             r.Status,
 		Note:               r.Note,
-		UserNetCents:       ledger.RefundUserNet(dom, callerID),
+		UserNetMinor:       ledger.RefundUserNet(dom, callerID),
 		IsBackdated:        isBackdated,
 		IsSettled:          isSettled,
 		DeletedAt:          deletedAt,
@@ -357,13 +370,13 @@ func computeActiveRefundedBig(refunds []sqlc.Refund, excludeRefundID string) *bi
 		if r.DeletedAt.Valid || (excludeRefundID != "" && r.ID == excludeRefundID) {
 			continue
 		}
-		total.Add(total, big.NewInt(r.AmountCents))
+		total.Add(total, big.NewInt(r.AmountMinor))
 	}
 	return total
 }
 
-func computeRemainingRefundableCents(parentAmountCents int64, refunds []sqlc.Refund, excludeRefundID string) int64 {
-	parentBig := big.NewInt(parentAmountCents)
+func computeRemainingRefundableMinor(parentAmountMinor int64, refunds []sqlc.Refund, excludeRefundID string) int64 {
+	parentBig := big.NewInt(parentAmountMinor)
 	refundedBig := computeActiveRefundedBig(refunds, excludeRefundID)
 	if refundedBig.Cmp(parentBig) >= 0 {
 		return 0
@@ -391,7 +404,7 @@ func buildRefundAuditState(r sqlc.Refund, credited map[string]int64) refundAudit
 		ExpenseID:        r.ExpenseID,
 		Description:      r.Description,
 		RefundDate:       r.RefundDate,
-		AmountCents:      r.AmountCents,
+		AmountMinor:      r.AmountMinor,
 		ReceivedByUserID: r.ReceivedByUserID,
 		Mode:             r.Mode,
 		Status:           r.Status,
@@ -443,8 +456,8 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 	note := strings.TrimSpace(in.Body.Note)
 
 	var requestedAmount int64
-	if in.Body.AmountCents != nil {
-		requestedAmount = *in.Body.AmountCents
+	if in.Body.AmountMinor != nil {
+		requestedAmount = *in.Body.AmountMinor
 	}
 
 	var (
@@ -492,7 +505,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 		}
 		parentOwed := make(map[string]int64, len(splitRows))
 		for _, sp := range splitRows {
-			parentOwed[sp.UserID] = sp.OwedCents
+			parentOwed[sp.UserID] = sp.OwedMinor
 		}
 
 		itemRows, err := q.ListExpenseItems(ctx, parent.ID)
@@ -505,7 +518,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			parentItems = append(parentItems, ledger.ExpenseItem{
 				ID:              it.ID,
 				Name:            it.Name,
-				AmountCents:     it.AmountCents,
+				AmountMinor:     it.AmountMinor,
 				Quantity:        int(it.Quantity),
 				AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 			})
@@ -541,19 +554,19 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			}
 		}
 
-		remainingCents := computeRemainingRefundableCents(parent.AmountCents, existingRefunds, "")
+		remainingMinor := computeRemainingRefundableMinor(parent.AmountMinor, existingRefunds, "")
 		splitRes, err := ledger.ComputeRefundSplits(ledger.RefundSplitInput{
 			Mode:               mode,
 			ParentSplitMode:    ledger.SplitMode(parent.SplitMode),
-			ParentAmountCents:  parent.AmountCents,
+			ParentAmountMinor:  parent.AmountMinor,
 			ParentOwedByUser:   parentOwed,
 			ParentItems:        parentItems,
-			ParentTaxCents:     parent.TaxCents,
-			ParentTipCents:     parent.TipCents,
+			ParentTaxMinor:     parent.TaxMinor,
+			ParentTipMinor:     parent.TipMinor,
 			PriorRefundedQty:   priorQty,
 			SelectedItems:      selected,
-			AmountCents:        requestedAmount,
-			MaxRefundableCents: &remainingCents,
+			AmountMinor:        requestedAmount,
+			MaxRefundableMinor: &remainingMinor,
 			CustomCredits:      in.Body.CustomCredits,
 			AllowedMembers:     members.Set,
 		})
@@ -578,7 +591,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			ExpenseID:         parent.ID,
 			Description:       desc,
 			RefundDate:        refundDate,
-			AmountCents:       splitRes.AmountCents,
+			AmountMinor:       splitRes.AmountMinor,
 			Currency:          currency,
 			ReceivedByUserID:  receivedBy,
 			Mode:              string(mode),
@@ -600,7 +613,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			statusLabel = "pending "
 		}
 		summary := fmt.Sprintf("%s logged a %s%s refund on %s",
-			caller.Name, statusLabel, ledger.FormatCents(created.AmountCents), parent.Description)
+			caller.Name, statusLabel, ledger.FormatMinor(created.AmountMinor), parent.Description)
 		pushBody = summary
 		auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
@@ -758,10 +771,10 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 		}
 
 		action := "refund_updated"
-		summary := fmt.Sprintf("%s updated refund %s (%s)", caller.Name, updated.Description, ledger.FormatCents(updated.AmountCents))
+		summary := fmt.Sprintf("%s updated refund %s (%s)", caller.Name, updated.Description, ledger.FormatMinor(updated.AmountMinor))
 		if existing.Status == string(ledger.RefundPending) && updated.Status == string(ledger.RefundConfirmed) {
 			action = "refund_confirmed"
-			summary = fmt.Sprintf("%s confirmed %s refund on %s", caller.Name, ledger.FormatCents(updated.AmountCents), parent.Description)
+			summary = fmt.Sprintf("%s confirmed %s refund on %s", caller.Name, ledger.FormatMinor(updated.AmountMinor), parent.Description)
 			pushBody = summary
 		}
 		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
@@ -884,7 +897,7 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 			EntityID:    parent.ID,
 			Action:      "refund_deleted",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s deleted refund %s (%s)", caller.Name, deleted.Description, ledger.FormatCents(deleted.AmountCents)),
+			Summary:     fmt.Sprintf("%s deleted refund %s (%s)", caller.Name, deleted.Description, ledger.FormatMinor(deleted.AmountMinor)),
 			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -995,10 +1008,10 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 				}
 			}
 		}
-		remainingCents := computeRemainingRefundableCents(parent.AmountCents, expRefunds, existing.ID)
-		if existing.AmountCents > remainingCents {
+		remainingMinor := computeRemainingRefundableMinor(parent.AmountMinor, expRefunds, existing.ID)
+		if existing.AmountMinor > remainingMinor {
 			return huma.Error409Conflict(fmt.Sprintf("cannot restore refund (%s): exceeds remaining refundable balance (%s)",
-				ledger.FormatCents(existing.AmountCents), ledger.FormatCents(remainingCents)))
+				ledger.FormatMinor(existing.AmountMinor), ledger.FormatMinor(remainingMinor)))
 		}
 
 		now := db.NowRFC3339()
@@ -1027,7 +1040,7 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 			EntityID:    parent.ID,
 			Action:      "refund_restored",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s restored refund %s (%s)", caller.Name, restored.Description, ledger.FormatCents(restored.AmountCents)),
+			Summary:     fmt.Sprintf("%s restored refund %s (%s)", caller.Name, restored.Description, ledger.FormatMinor(restored.AmountMinor)),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -1155,10 +1168,10 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 				continue
 			}
 
-			gross += exp.AmountCents
-			ensureCat(expCat).GrossSpendCents += exp.AmountCents
+			gross += exp.AmountMinor
+			ensureCat(expCat).GrossSpendMinor += exp.AmountMinor
 			for _, tag := range tags {
-				ensureTag(tag).GrossSpendCents += exp.AmountCents
+				ensureTag(tag).GrossSpendMinor += exp.AmountMinor
 			}
 		}
 
@@ -1189,16 +1202,16 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			}
 
 			if r.Status == string(ledger.RefundConfirmed) {
-				confirmed += r.AmountCents
-				ensureCat(parentCat).ConfirmedRefundsCents += r.AmountCents
+				confirmed += r.AmountMinor
+				ensureCat(parentCat).ConfirmedRefundsMinor += r.AmountMinor
 				for _, tag := range tags {
-					ensureTag(tag).ConfirmedRefundsCents += r.AmountCents
+					ensureTag(tag).ConfirmedRefundsMinor += r.AmountMinor
 				}
 			} else if r.Status == string(ledger.RefundPending) {
-				pending += r.AmountCents
-				ensureCat(parentCat).PendingRefundsCents += r.AmountCents
+				pending += r.AmountMinor
+				ensureCat(parentCat).PendingRefundsMinor += r.AmountMinor
 				for _, tag := range tags {
-					ensureTag(tag).PendingRefundsCents += r.AmountCents
+					ensureTag(tag).PendingRefundsMinor += r.AmountMinor
 				}
 			}
 		}
@@ -1230,18 +1243,18 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 
 		byCategory := make([]CategorySpendingDTO, 0, len(catAgg))
 		for _, entry := range catAgg {
-			entry.NetSpendCents = entry.GrossSpendCents - entry.ConfirmedRefundsCents
+			entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
 			byCategory = append(byCategory, *entry)
 		}
 		slices.SortFunc(byCategory, func(a, b CategorySpendingDTO) int {
-			if a.NetSpendCents != b.NetSpendCents {
-				if a.NetSpendCents > b.NetSpendCents {
+			if a.NetSpendMinor != b.NetSpendMinor {
+				if a.NetSpendMinor > b.NetSpendMinor {
 					return -1
 				}
 				return 1
 			}
-			if a.GrossSpendCents != b.GrossSpendCents {
-				if a.GrossSpendCents > b.GrossSpendCents {
+			if a.GrossSpendMinor != b.GrossSpendMinor {
+				if a.GrossSpendMinor > b.GrossSpendMinor {
 					return -1
 				}
 				return 1
@@ -1251,7 +1264,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 
 		byTag := make([]TagSpendingDTO, 0, len(tagAgg))
 		for _, entry := range tagAgg {
-			entry.NetSpendCents = entry.GrossSpendCents - entry.ConfirmedRefundsCents
+			entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
 			byTag = append(byTag, *entry)
 		}
 		slices.SortFunc(byTag, func(a, b TagSpendingDTO) int {
@@ -1277,10 +1290,10 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			ActiveTag:             filterTag,
 			AvailableCategories:   availableCategories,
 			AvailableTags:         availableTags,
-			GrossSpendCents:       gross,
-			ConfirmedRefundsCents: confirmed,
-			NetSpendCents:         gross - confirmed,
-			PendingRefundsCents:   pending,
+			GrossSpendMinor:       gross,
+			ConfirmedRefundsMinor: confirmed,
+			NetSpendMinor:         gross - confirmed,
+			PendingRefundsMinor:   pending,
 			ByCategory:            byCategory,
 			ByTag:                 byTag,
 		}
