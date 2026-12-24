@@ -11,6 +11,8 @@ import { todayPlainDate } from '../lib/dates';
 import { centsToInputValue, parseDollarsToCents } from '../lib/money';
 import {
   formatFrequencyNextHint,
+  formatFrequencyWeekdayLabel,
+  formatWeekdayFromISO,
   RECURRING_FREQUENCY_OPTIONS,
   type RecurringFrequency,
 } from '../lib/recurring';
@@ -898,7 +900,15 @@ function AddExpenseForm({
           {isItemized
             ? 'Itemized receipts cannot repeat automatically.'
             : repeatMonthly
-              ? `Surfaces as a suggested bill ${formatFrequencyNextHint(repeatFrequency)} ($0.00 balance impact until confirmed).`
+              ? (() => {
+                  const weekday = formatWeekdayFromISO(expenseDate);
+                  const weekdayNote =
+                    weekday &&
+                    (repeatFrequency === 'weekly' || repeatFrequency === 'biweekly')
+                      ? ` · ${formatFrequencyWeekdayLabel(repeatFrequency, expenseDate)}`
+                      : '';
+                  return `Surfaces as a suggested bill ${formatFrequencyNextHint(repeatFrequency)}${weekdayNote} ($0.00 balance impact until confirmed).`;
+                })()
               : 'Optional: schedule a recurring reminder card you can confirm or adjust when due.'}
         </span>
       </div>

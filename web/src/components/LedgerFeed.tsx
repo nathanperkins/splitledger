@@ -145,7 +145,11 @@ function RecurringSuggestionCard({
           </div>
           <div className="card-meta">
             Due {formatDateWithYear(rule.next_run_date)} · {paidByLabel} ·{' '}
-            {formatFrequencyRepeatDetail(rule.frequency, rule.day_of_month)}
+            {formatFrequencyRepeatDetail(
+              rule.frequency,
+              rule.day_of_month,
+              rule.next_run_date,
+            )}
           </div>
         </div>
         <div className="card-right recurring-card-right">

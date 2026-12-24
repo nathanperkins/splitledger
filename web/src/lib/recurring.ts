@@ -100,15 +100,60 @@ export function formatFrequencyNextHint(raw?: string): string {
   }
 }
 
+const WEEKDAYS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+
+export function formatWeekdayFromISO(isoDate?: string): string {
+  const trimmed = (isoDate ?? '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    return '';
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return '';
+  }
+  return WEEKDAYS[dt.getUTCDay()] ?? '';
+}
+
+export function formatFrequencyWeekdayLabel(
+  raw?: string,
+  isoDate?: string,
+): string {
+  const weekday = formatWeekdayFromISO(isoDate);
+  switch (normalizeRecurringFrequency(raw)) {
+    case 'weekly':
+      return weekday ? `Every ${weekday}` : 'Every week';
+    case 'biweekly':
+      return weekday ? `Every other ${weekday}` : 'Every 2 weeks';
+    default:
+      return '';
+  }
+}
+
 export function formatFrequencyRepeatDetail(
   raw: string | undefined,
   dayOfMonth: number,
+  nextRunDate?: string,
 ): string {
   switch (normalizeRecurringFrequency(raw)) {
     case 'weekly':
-      return 'Repeats weekly';
     case 'biweekly':
-      return 'Repeats every 2 weeks';
+      return formatFrequencyWeekdayLabel(raw, nextRunDate);
     case 'quarterly':
       return `Repeats quarterly (day ${dayOfMonth})`;
     case 'yearly':

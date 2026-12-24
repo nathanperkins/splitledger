@@ -74,8 +74,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
     today_utc = datetime.datetime.now(datetime.timezone.utc).date()
     today_iso = today_utc.isoformat()
+    today_weekday = today_utc.strftime("%A")
     # Backdate 4 months so the quarterly expense creates a due suggestion card immediately.
     backdated_quarterly = (today_utc - datetime.timedelta(days=120)).isoformat()
+    # Backdate 10 days so next_run_date (+7 days = today - 3 days) surfaces as due immediately.
+    backdated_weekly_date = today_utc - datetime.timedelta(days=10)
+    backdated_weekly = backdated_weekly_date.isoformat()
+    weekly_weekday = backdated_weekly_date.strftime("%A")
 
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -113,7 +118,23 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.get_by_role("button", name="Add Expense").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
 
-            # 2. Create a Biweekly recurring expense ($35.00) dated today.
+            # 2. Create a Weekly recurring expense ($22.50) backdated so it surfaces as due on Ledger.
+            page.get_by_role("button", name="+ Add Expense").click()
+            dialog = page.locator("dialog[open]")
+            expect(dialog).to_be_visible()
+            dialog.locator("#add-exp-payee").fill("Trash & Recycling")
+            dialog.locator("#add-exp-desc").fill("Curbside pickup")
+            dialog.locator("#add-exp-date").fill(backdated_weekly)
+            dialog.locator("#add-exp-amount").fill("22.50")
+            dialog.get_by_label("Repeat").check()
+            dialog.get_by_label("Frequency").select_option("weekly")
+            expect(
+                dialog.get_by_text(f"Surfaces as a suggested bill next week · Every {weekly_weekday}")
+            ).to_be_visible()
+            dialog.get_by_role("button", name="Add Expense").click()
+            expect(page.locator("dialog[open]")).to_have_count(0)
+
+            # 3. Create a Biweekly recurring expense ($35.00) dated today.
             page.get_by_role("button", name="+ Add Expense").click()
             dialog = page.locator("dialog[open]")
             expect(dialog).to_be_visible()
@@ -123,15 +144,24 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.locator("#add-exp-amount").fill("35.00")
             dialog.get_by_label("Repeat").check()
             dialog.get_by_label("Frequency").select_option("biweekly")
-            expect(dialog.get_by_text("Surfaces as a suggested bill in 2 weeks")).to_be_visible()
+            expect(
+                dialog.get_by_text(
+                    f"Surfaces as a suggested bill in 2 weeks · Every other {today_weekday}"
+                )
+            ).to_be_visible()
             dialog.get_by_role("button", name="Add Expense").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
 
-            # 3. Verify due recurring suggestion card on Ledger displays accurate cadence text
+            # 4. Verify due recurring suggestion cards on Ledger display accurate cadence and weekday text
             #    and Stop repeating modal displays cadence-specific copy.
             water_due = page.locator(".ledger-card-recurring").filter(has_text="City Water District")
             expect(water_due).to_be_visible()
             expect(water_due).to_contain_text("Repeats quarterly")
+
+            trash_due = page.locator(".ledger-card-recurring").filter(has_text="Trash & Recycling")
+            expect(trash_due).to_be_visible()
+            expect(trash_due).to_contain_text(f"Every {weekly_weekday}")
+
             water_due.get_by_role("button", name="Stop repeating").click()
             stop_dialog = page.locator("dialog[open]")
             expect(stop_dialog.get_by_role("heading", name="Stop repeating quarterly bill?")).to_be_visible()
@@ -139,7 +169,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             stop_dialog.get_by_role("button", name="Cancel").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
 
-            # 4. Verify Activity tab displays Frequency cleanly on recurring_created entries.
+            # 5. Verify Activity tab displays Frequency + weekday Schedule cleanly on recurring_created entries.
             page.get_by_role("tab", name="Activity").click()
             expect(page.locator("#panel-activity")).to_be_visible()
             biweekly_act = page.locator(".activity-row").filter(has_text="to repeat biweekly")
@@ -147,17 +177,23 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             biweekly_act.locator("button[aria-expanded]").click()
             biweekly_panel = biweekly_act.locator(".activity-detail-panel")
             expect(biweekly_panel).to_contain_text("Biweekly")
+            expect(biweekly_panel).to_contain_text(f"Every other {today_weekday}")
             expect(biweekly_panel).not_to_contain_text("Day ")
             expect(biweekly_panel).not_to_contain_text("Every month")
 
-            # 5. Navigate to Group Settings -> Recurring Bills and verify persistence across reload.
+            # 6. Navigate to Group Settings -> Recurring Bills and verify persistence across reload.
             page.get_by_role("tab", name="Settings").click()
             recurring_section = page.locator("#recurring-bills-section")
             expect(recurring_section).to_be_visible()
             water_row = recurring_section.locator(".recurring-row").filter(has_text="City Water District")
+            trash_row = recurring_section.locator(".recurring-row").filter(has_text="Trash & Recycling")
             lawn_row = recurring_section.locator(".recurring-row").filter(has_text="Lawn Crew")
             expect(water_row.locator(".badge", has_text="Quarterly")).to_be_visible()
+            expect(trash_row.locator(".badge", has_text="Weekly")).to_be_visible()
+            expect(trash_row).to_contain_text(f"Every {weekly_weekday}")
+            expect(trash_row).not_to_contain_text("Day ")
             expect(lawn_row.locator(".badge", has_text="Biweekly")).to_be_visible()
+            expect(lawn_row).to_contain_text(f"Every other {today_weekday}")
             expect(lawn_row).not_to_contain_text("Day ")
 
             page.reload(wait_until="domcontentloaded")
@@ -168,21 +204,26 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 .filter(has_text="City Water District")
                 .locator(".badge", has_text="Quarterly")
             ).to_be_visible()
-            expect(
-                recurring_section.locator(".recurring-row")
-                .filter(has_text="Lawn Crew")
-                .locator(".badge", has_text="Biweekly")
-            ).to_be_visible()
+            reloaded_trash = recurring_section.locator(".recurring-row").filter(has_text="Trash & Recycling")
+            expect(reloaded_trash.locator(".badge", has_text="Weekly")).to_be_visible()
+            expect(reloaded_trash).to_contain_text(f"Every {weekly_weekday}")
+            reloaded_lawn = recurring_section.locator(".recurring-row").filter(has_text="Lawn Crew")
+            expect(reloaded_lawn.locator(".badge", has_text="Biweekly")).to_be_visible()
+            expect(reloaded_lawn).to_contain_text(f"Every other {today_weekday}")
+
+            assert_no_horizontal_overflow(page, "desktop-settings-recurring-light")
+            maybe_shot(page, shot_dir, "desktop-recurring-weekday-light.png", full_page=True)
 
             # Dark mode desktop screenshot of Group Settings recurring bills.
             page.emulate_media(color_scheme="dark")
             page.evaluate("() => document.documentElement.setAttribute('data-theme', 'dark')")
             assert_no_horizontal_overflow(page, "desktop-settings-recurring-dark")
             maybe_shot(page, shot_dir, "desktop-recurring-settings-dark.png", full_page=True)
+            maybe_shot(page, shot_dir, "desktop-recurring-weekday-dark.png", full_page=True)
 
             context.close()
 
-            # 6. Mobile viewport (390x844) layout check and screenshot.
+            # 7. Mobile viewport (390x844) layout check and screenshot.
             mobile_ctx = browser.new_context(
                 viewport={"width": 390, "height": 844},
                 color_scheme="light",
@@ -194,7 +235,12 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mobile_rec = mobile_page.locator("#recurring-bills-section")
             expect(mobile_rec).to_be_visible()
             expect(mobile_rec.locator(".recurring-row").filter(has_text="City Water District")).to_be_visible()
-            expect(mobile_rec.locator(".recurring-row").filter(has_text="Lawn Crew")).to_be_visible()
+            mobile_trash = mobile_rec.locator(".recurring-row").filter(has_text="Trash & Recycling")
+            expect(mobile_trash).to_be_visible()
+            expect(mobile_trash).to_contain_text(f"Every {weekly_weekday}")
+            mobile_lawn = mobile_rec.locator(".recurring-row").filter(has_text="Lawn Crew")
+            expect(mobile_lawn).to_be_visible()
+            expect(mobile_lawn).to_contain_text(f"Every other {today_weekday}")
             assert_no_horizontal_overflow(mobile_page, "mobile-settings-recurring")
             maybe_shot(mobile_page, shot_dir, "mobile-recurring-settings.png", full_page=True)
             mobile_ctx.close()

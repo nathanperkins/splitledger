@@ -9,6 +9,7 @@ import { splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatCents, formatNum } from '../lib/money';
 import {
   formatFrequencyBadge,
+  formatFrequencyWeekdayLabel,
   isDayOfMonthAnchored,
 } from '../lib/recurring';
 import {
@@ -188,6 +189,9 @@ export function GroupSettingsView({
             {activeRecurring.map((rule) => {
               const busy = busyRecurringIds.has(rule.id);
               const showAnchorDay = isDayOfMonthAnchored(rule.frequency);
+              const weekdayLabel = !showAnchorDay
+                ? formatFrequencyWeekdayLabel(rule.frequency, rule.next_run_date)
+                : '';
               return (
                 <div key={rule.id} className="recurring-row">
                   <div className="recurring-row-main">
@@ -217,8 +221,12 @@ export function GroupSettingsView({
                     </div>
                     <div className="card-meta">
                       {formatCents(rule.amount_cents)} · Paid by {rule.paid_by_name}
-                      {showAnchorDay ? ` · Day ${rule.day_of_month}` : ''} · Next:{' '}
-                      {formatDateWithYear(rule.next_run_date)}
+                      {showAnchorDay
+                        ? ` · Day ${rule.day_of_month}`
+                        : weekdayLabel
+                          ? ` · ${weekdayLabel}`
+                          : ''}{' '}
+                      · Next: {formatDateWithYear(rule.next_run_date)}
                     </div>
                   </div>
                   <button
