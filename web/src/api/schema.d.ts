@@ -1764,6 +1764,9 @@ export interface components {
             fingerprint: string;
             id: string;
             is_refund: boolean;
+            metadata: {
+                [key: string]: string;
+            };
             paid_by_user_id: string;
             payee: string;
             replace_existing: boolean;
@@ -1958,6 +1961,10 @@ export interface components {
             description?: string;
             /** @description Whether row represents a merchant refund/credit */
             is_refund?: boolean;
+            /** @description Optional arbitrary key/value metadata (max 30 entries) */
+            metadata?: {
+                [key: string]: string;
+            };
             /** @description Group member user ID paying (or receiving refund) */
             paid_by_user_id?: string;
             /** @description Optional payee name (payee or description is required) */

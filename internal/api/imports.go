@@ -77,6 +77,7 @@ type ImportDraftRowDTO struct {
 	IsRefund                 bool              `json:"is_refund"`
 	Category                 string            `json:"category"`
 	Tags                     []string          `json:"tags"`
+	Metadata                 map[string]string `json:"metadata"`
 	PaidByUserID             string            `json:"paid_by_user_id"`
 	SplitMode                string            `json:"split_mode" enum:"default,equal,exact,percent,shares"`
 	SplitConfig              ImportSplitConfig `json:"split_config"`
@@ -174,6 +175,7 @@ type patchImportDraftRowInput struct {
 		IsRefund                 *bool              `json:"is_refund,omitempty" doc:"Whether row represents a merchant refund/credit"`
 		Category                 *string            `json:"category,omitempty" maxLength:"40" doc:"Exclusive category for this row"`
 		Tags                     []string           `json:"tags,omitempty" maxItems:"20" doc:"Normalized category tags"`
+		Metadata                 map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
 		PaidByUserID             *string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Group member user ID paying (or receiving refund)"`
 		SplitMode                *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Split mode override or 'default' to inherit group default"`
 		SplitConfig              *ImportSplitConfig `json:"split_config,omitempty" doc:"Per-row split configuration when split_mode is not 'default'"`
@@ -586,6 +588,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				IsRefund:                 isRefundInt,
 				Category:                 rowCategory,
 				TagsJson:                 marshalJSONString(normTags, "[]"),
+				MetadataJson:             "{}",
 				PaidByUserID:             caller.ID,
 				SplitMode:                "default",
 				SplitConfigJson:          "{}",
@@ -814,6 +817,15 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			tags = normTags
 		}
 
+		metadata := parseMetadataJSON(row.MetadataJson)
+		if in.Body.Metadata != nil {
+			normMeta, vErr := validateMetadata(in.Body.Metadata)
+			if vErr != nil {
+				return huma.Error422UnprocessableEntity(vErr.Error())
+			}
+			metadata = normMeta
+		}
+
 		paidBy := row.PaidByUserID
 		if in.Body.PaidByUserID != nil {
 			paidBy = strings.TrimSpace(*in.Body.PaidByUserID)
@@ -1017,6 +1029,7 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			IsRefund:                 isRefundInt,
 			Category:                 category,
 			TagsJson:                 marshalJSONString(tags, "[]"),
+			MetadataJson:             marshalJSONString(metadata, "{}"),
 			PaidByUserID:             paidBy,
 			SplitMode:                splitMode,
 			SplitConfigJson:          marshalJSONString(splitCfg, "{}"),
@@ -1350,6 +1363,7 @@ func (s *server) commitImportExpenseRowTx(
 	if normTags == nil {
 		normTags = []string{}
 	}
+	rowMeta := parseMetadataJSON(row.MetadataJson)
 	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
 	rowCategory := strings.TrimSpace(row.Category)
 	if rowCategory == "" {
@@ -1382,7 +1396,7 @@ func (s *server) commitImportExpenseRowTx(
 		Icon:              icon,
 		Category:          rowCategory,
 		TagsJson:          marshalJSONString(normTags, "[]"),
-		MetadataJson:      "{}",
+		MetadataJson:      marshalJSONString(rowMeta, "{}"),
 		ExpenseDate:       row.RowDate,
 		AmountCents:       splitRes.TotalCents,
 		Currency:          ledger.DefaultCurrency,
@@ -1422,6 +1436,7 @@ func (s *server) commitImportExpenseRowTx(
 		Splits:       splitRes.OwedByUser,
 		Category:     rowCategory,
 		Tags:         normTags,
+		Metadata:     rowMeta,
 	}
 	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatCents(splitRes.TotalCents))
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
@@ -1489,7 +1504,8 @@ func (s *server) replaceImportExpenseRowTx(
 		ExpenseDate:  &expDate,
 		AmountCents:  &amountCents,
 		PaidByUserID: &paidBy,
-		// Preserve existing metadata, receipt_uri, and icon unconditionally on import replace.
+		// Preserve receipt_uri and icon unconditionally on import replace; existing metadata
+		// is preserved unless the draft row adds or updates specific metadata keys below.
 	}
 
 	// Preserve existing payee/description when the imported row omits that field.
@@ -1522,6 +1538,20 @@ func (s *server) replaceImportExpenseRowTx(
 			normMerged = normMerged[:20]
 		}
 		fields.Tags = normMerged
+	}
+
+	// Merge non-empty imported metadata with existing metadata so untouched keys are never wiped.
+	rowMeta := parseMetadataJSON(row.MetadataJson)
+	if len(rowMeta) > 0 {
+		mergedMeta := parseMetadataJSON(existing.MetadataJson)
+		for k, v := range rowMeta {
+			mergedMeta[k] = v
+		}
+		validatedMeta, vErr := validateMetadata(mergedMeta)
+		if vErr != nil {
+			return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q: %s", rowTitle, vErr.Error()))
+		}
+		fields.Metadata = validatedMeta
 	}
 
 	if row.SplitMode != "default" {
@@ -1864,6 +1894,7 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 			IsRefund:                 rm.IsRefund == 1,
 			Category:                 rowCat,
 			Tags:                     tags,
+			Metadata:                 parseMetadataJSON(rm.MetadataJson),
 			PaidByUserID:             rm.PaidByUserID,
 			SplitMode:                rm.SplitMode,
 			SplitConfig:              parseImportSplitConfig(rm.SplitConfigJson),

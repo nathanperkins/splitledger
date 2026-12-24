@@ -872,6 +872,117 @@ func TestMigration010To012UpgradeAddsFrequencyAndPreservesFKs(t *testing.T) {
 	_ = fkRows.Close()
 }
 
+func TestMigrationPre013ToLatestUpgradeAddsMetadataAndPreservesFKs(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_013.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-013 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "013_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if !slices.Contains(preVersions, "010_import_replace_expense.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-013 migrations to include 010_import_replace_expense.sql, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at) VALUES ('d_1', 'u_alex', 'g_1', 'generic', 'local_csv', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, payee, description, amount_cents, category, tags_json, paid_by_user_id, fingerprint) VALUES ('dr_1', 'd_1', 0, '2026-12-01', 'Trader Joes', 'Groceries', 10000, 'Groceries', '["groceries"]', 'u_alex', 'fp_1')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-013 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-013 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 013 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var migCount int
+	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	wantMigCount := countMigrationFiles(t)
+	if migCount != wantMigCount {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, wantMigCount)
+	}
+	assertMigrationApplied(t, ctx, upgraded, "013_import_draft_metadata.sql")
+
+	var metaJSON string
+	if err := upgraded.QueryRowContext(ctx, `SELECT metadata_json FROM import_draft_rows WHERE id = 'dr_1'`).Scan(&metaJSON); err != nil {
+		t.Fatalf("query upgraded row metadata_json: %v", err)
+	}
+	if metaJSON != "{}" {
+		t.Fatalf("expected existing row metadata_json='{}', got %q", metaJSON)
+	}
+
+	if _, err := upgraded.ExecContext(ctx, `UPDATE import_draft_rows SET metadata_json = '{"order_id":"ORD-99"}' WHERE id = 'dr_1'`); err != nil {
+		t.Fatalf("expected metadata_json update to succeed: %v", err)
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 013")
+	}
+	if err := fkRows.Err(); err != nil {
+		_ = fkRows.Close()
+		t.Fatalf("PRAGMA foreign_key_check rows error: %v", err)
+	}
+	_ = fkRows.Close()
+}
+
 func TestFileMemoryDSNAndFixedWidthTimestamp(t *testing.T) {
 	ctx := context.Background()
 	conn, err := db.Open(ctx, "file::memory:?cache=private")

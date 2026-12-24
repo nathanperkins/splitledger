@@ -2798,6 +2798,21 @@ dialog::backdrop {
   background-color: var(--color-surface);
 }
 
+.import-metadata-wrap {
+  min-inline-size: 0;
+}
+
+.import-metadata-wrap .metadata-editor {
+  min-inline-size: 0;
+  padding: 0.55rem 0.65rem;
+  gap: 0.35rem;
+  background-color: var(--color-surface);
+}
+
+.import-metadata-wrap .metadata-pairs-list {
+  min-inline-size: 0;
+}
+
 .import-split-inputs {
   display: flex;
   flex-wrap: wrap;

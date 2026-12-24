@@ -33,6 +33,12 @@ import {
   parseDollarsToCents,
   parseScaledDecimalBigInt,
 } from '../lib/money';
+import {
+  compileMetadataDraft,
+  createMetadataPairsFromRecord,
+  MetadataPairsEditor,
+  type MetadataPairRow,
+} from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
 import { TagsAutocompleteInput } from './TagsAutocompleteInput';
 
@@ -48,6 +54,7 @@ interface ImportViewProps {
   draftsLoading: boolean;
   draftsError: string;
   suggestedTags?: string[];
+  suggestedMetadataKeys?: string[];
   onDraftsChanged: () => void;
   onCommitted: () => void;
   onViewLedger: () => void;
@@ -69,6 +76,7 @@ interface RowFormState {
   amountDollars: string;
   category: string;
   tagsText: string;
+  metadataPairs: MetadataPairRow[];
   paidByUserId: string;
   isRefund: boolean;
   replaceExisting: boolean;
@@ -215,6 +223,7 @@ function buildRowFormState(
     amountDollars: centsToInputValue(row.amount_cents),
     category: row.category || 'Other',
     tagsText: row.tags.join(', '),
+    metadataPairs: createMetadataPairsFromRecord(row.metadata),
     paidByUserId: row.paid_by_user_id,
     isRefund: row.is_refund,
     replaceExisting: Boolean(row.replace_existing),
@@ -226,6 +235,24 @@ function buildRowFormState(
     exacts,
     shares,
   };
+}
+
+function metadataRecordsEqual(
+  a: Record<string, string> | undefined,
+  b: Record<string, string> | undefined,
+): boolean {
+  const recA = a ?? {};
+  const recB = b ?? {};
+  const keysA = Object.keys(recA);
+  const keysB = Object.keys(recB);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  return keysA.every((k) => k in recB && recA[k] === recB[k]);
+}
+
+function formatMetadataCountLabel(count: number): string {
+  return count === 1 ? '1 metadata pair' : `${count} metadata pairs`;
 }
 
 function bigIntRecordToNumbers(
@@ -403,6 +430,14 @@ function compileRowPatch(
     if (splitCompiled.error) {
       return { error: splitCompiled.error };
     }
+    const metaCompiled = compileMetadataDraft(state.metadataPairs);
+    if (metaCompiled.error) {
+      return { error: metaCompiled.error };
+    }
+    const nextMeta = metaCompiled.metadata ?? {};
+    if (!metadataRecordsEqual(nextMeta, serverRow.metadata)) {
+      payload.metadata = nextMeta;
+    }
     payload.split_mode = state.splitMode;
     if (state.splitMode !== 'default' && splitCompiled.splitConfig) {
       payload.split_config = splitCompiled.splitConfig;
@@ -449,6 +484,10 @@ function isRowDirty(
   if (local.isRefund) {
     return false;
   }
+  const metaCompiled = compileMetadataDraft(local.metadataPairs);
+  if (metaCompiled.error || !metadataRecordsEqual(metaCompiled.metadata, server.metadata)) {
+    return true;
+  }
   if (local.splitMode === 'equal') {
     const a = [...local.participants].sort().join(',');
     const b = [...baseline.participants].sort().join(',');
@@ -473,6 +512,7 @@ export function ImportView({
   draftsLoading,
   draftsError,
   suggestedTags = [],
+  suggestedMetadataKeys = [],
   onDraftsChanged,
   onCommitted,
   onViewLedger,
@@ -2275,7 +2315,7 @@ export function ImportView({
                             <>
                               <strong>Will replace:</strong> Updates existing expense{' '}
                               <strong>{row.replace_expense_description || row.duplicate_of_description || 'in this group'}</strong>{' '}
-                              in place — preserving its ID, history, comments, reactions, metadata, receipt photo, and linked refunds.
+                              in place — preserving its ID, history, comments, reactions, existing metadata (merging or overwriting any added here), receipt photo, and linked refunds.
                             </>
                           ) : (
                             <>
@@ -2324,7 +2364,7 @@ export function ImportView({
                         {formatDateWithYear(row.row_date)} ·{' '}
                         {row.is_refund
                           ? `Linked refund${row.suggested_parent_description ? ` on ${row.suggested_parent_description}` : ''}`
-                          : `Imported expense · ${row.category || 'Other'}${row.tags.length > 0 ? ` · ${row.tags.map((t) => `#${t}`).join(' ')}` : ''}`}
+                          : `Imported expense · ${row.category || 'Other'}${row.tags.length > 0 ? ` · ${row.tags.map((t) => `#${t}`).join(' ')}` : ''}${Object.keys(row.metadata).length > 0 ? ` · ${formatMetadataCountLabel(Object.keys(row.metadata).length)}` : ''}`}
                       </div>
                     ) : (
                       <>
@@ -2504,6 +2544,23 @@ export function ImportView({
                         {!local.isRefund &&
                           renderSplitControls(row, local, controlsDisabled)}
 
+                        {!local.isRefund && (
+                          <div className="import-metadata-wrap">
+                            <MetadataPairsEditor
+                              idPrefix={`${rowIdPrefix}-meta`}
+                              pairs={local.metadataPairs}
+                              existingKeys={suggestedMetadataKeys}
+                              disabled={controlsDisabled}
+                              onChange={(next) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  metadataPairs: next,
+                                }))
+                              }
+                            />
+                          </div>
+                        )}
+
                         <div className="import-refund-row">
                           <label htmlFor={refundToggleId} className="checkbox-pill">
                             <input
@@ -2570,8 +2627,17 @@ export function ImportView({
 
                         <div className="import-row-footer">
                           <span className="hint tabular">
-                            {row.tags.length > 0 && !dirty
-                              ? `Tags: ${row.tags.map((t) => `#${t}`).join(' ')}`
+                            {!dirty && (row.tags.length > 0 || Object.keys(row.metadata).length > 0)
+                              ? [
+                                  row.tags.length > 0
+                                    ? `Tags: ${row.tags.map((t) => `#${t}`).join(' ')}`
+                                    : '',
+                                  Object.keys(row.metadata).length > 0
+                                    ? formatMetadataCountLabel(Object.keys(row.metadata).length)
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')
                               : 'Save row edits or commit directly to keep changes'}
                           </span>
                           <div className="flex-wrap">
@@ -2741,7 +2807,7 @@ export function ImportView({
             </p>
             {draftStats.replacementTargets.length > 0 && (
               <div className="import-info-note">
-                <strong>In-place replacements</strong> (preserves ID, history, comments, reactions, metadata, receipt photo, and linked refunds):
+                <strong>In-place replacements</strong> (preserves ID, history, comments, reactions, existing metadata — merging or overwriting any added here — receipt photo, and linked refunds):
                 <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.15rem' }}>
                   {draftStats.replacementTargets.map((t, idx) => (
                     <li key={`${idx}-${t.targetTitle}`}>

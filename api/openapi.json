@@ -2522,6 +2522,12 @@
           "is_refund": {
             "type": "boolean"
           },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "paid_by_user_id": {
             "type": "string"
           },
@@ -2587,6 +2593,7 @@
           "is_refund",
           "category",
           "tags",
+          "metadata",
           "paid_by_user_id",
           "split_mode",
           "split_config",
@@ -3237,6 +3244,13 @@
           "is_refund": {
             "description": "Whether row represents a merchant refund/credit",
             "type": "boolean"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional arbitrary key/value metadata (max 30 entries)",
+            "type": "object"
           },
           "paid_by_user_id": {
             "description": "Group member user ID paying (or receiving refund)",
