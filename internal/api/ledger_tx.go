@@ -1,0 +1,1463 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+// ExpenseSplitDTO represents one member's share of an expense.
+type ExpenseSplitDTO struct {
+	UserID     string  `json:"user_id"`
+	UserName   string  `json:"user_name"`
+	OwedCents  int64   `json:"owed_cents"`
+	ShareValue float64 `json:"share_value"`
+}
+
+// ExpenseItemDTO represents a line item inside an itemized expense.
+type ExpenseItemDTO struct {
+	ID              string   `json:"id,omitempty" maxLength:"128"`
+	Name            string   `json:"name" minLength:"1" maxLength:"200"`
+	AmountCents     int64    `json:"amount_cents" minimum:"0"`
+	Quantity        int      `json:"quantity" minimum:"1"`
+	AssignedUserIDs []string `json:"assigned_user_ids" minItems:"1" maxItems:"50"`
+}
+
+// ReactionGroupDTO aggregates reactions of a single emoji on an expense or comment.
+type ReactionGroupDTO struct {
+	Emoji       string   `json:"emoji"`
+	Count       int      `json:"count"`
+	UserIDs     []string `json:"user_ids"`
+	UserNames   []string `json:"user_names"`
+	ReactedByMe bool     `json:"reacted_by_me"`
+}
+
+// ExpenseCommentDTO describes a comment attached to an expense.
+type ExpenseCommentDTO struct {
+	ID        string             `json:"id"`
+	ExpenseID string             `json:"expense_id"`
+	UserID    string             `json:"user_id"`
+	UserName  string             `json:"user_name"`
+	Body      string             `json:"body"`
+	CreatedAt string             `json:"created_at"`
+	Reactions []ReactionGroupDTO `json:"reactions"`
+}
+
+// UserCheckpointDTO represents a personal settlement line checkpoint for a member.
+type UserCheckpointDTO struct {
+	ID           string `json:"id"`
+	UserID       string `json:"user_id"`
+	SettlementID string `json:"settlement_id"`
+	Seq          int    `json:"seq"`
+	Label        string `json:"label"`
+	SettledDate  string `json:"settled_date"`
+	CreatedAt    string `json:"created_at"`
+}
+
+// ExpenseSnapshotDTO represents an immutable expense snapshot locked under a checkpoint.
+type ExpenseSnapshotDTO struct {
+	ID                    string           `json:"id"`
+	ExpenseID             string           `json:"expense_id"`
+	UserCheckpointID      string           `json:"user_checkpoint_id"`
+	CheckpointSeq         int              `json:"checkpoint_seq"`
+	CheckpointLabel       string           `json:"checkpoint_label"`
+	CheckpointSettledDate string           `json:"checkpoint_settled_date"`
+	UserID                string           `json:"user_id"`
+	Description           string           `json:"description"`
+	Icon                  string           `json:"icon"`
+	ExpenseDate           string           `json:"expense_date"`
+	TotalCents            int64            `json:"total_cents"`
+	PaidByUserID          string           `json:"paid_by_user_id"`
+	PaidByName            string           `json:"paid_by_name"`
+	OwedCents             int64            `json:"owed_cents"`
+	UserNetCents          int64            `json:"user_net_cents"`
+	Splits                map[string]int64 `json:"splits"`
+	CreatedAt             string           `json:"created_at"`
+}
+
+// AdjustmentDTO represents a post-settlement edit or reversal delta above a settlement line.
+type AdjustmentDTO struct {
+	ID                      string           `json:"id"`
+	GroupID                 string           `json:"group_id"`
+	ExpenseID               string           `json:"expense_id"`
+	Description             string           `json:"description"`
+	Icon                    string           `json:"icon"`
+	AffectedUserID          string           `json:"affected_user_id"`
+	AffectedUserName        string           `json:"affected_user_name"`
+	PaidByUserID            string           `json:"paid_by_user_id"`
+	PaidByName              string           `json:"paid_by_name"`
+	Kind                    string           `json:"kind" enum:"edit,reversal"`
+	BaselineCheckpointID    string           `json:"baseline_checkpoint_id"`
+	BaselineCheckpointSeq   int              `json:"baseline_checkpoint_seq"`
+	BaselineCheckpointLabel string           `json:"baseline_checkpoint_label"`
+	BaselineSettledDate     string           `json:"baseline_settled_date"`
+	BaselineTotalCents      int64            `json:"baseline_total_cents"`
+	BaselineUserNetCents    int64            `json:"baseline_user_net_cents"`
+	BaselineSplits          map[string]int64 `json:"baseline_splits"`
+	UpdatedTotalCents       int64            `json:"updated_total_cents"`
+	UpdatedUserNetCents     int64            `json:"updated_user_net_cents"`
+	UpdatedSplits           map[string]int64 `json:"updated_splits"`
+	DeltaCents              int64            `json:"delta_cents"`
+	Summary                 string           `json:"summary"`
+	SettledCheckpointID     string           `json:"settled_checkpoint_id,omitempty"`
+	CreatedBy               string           `json:"created_by"`
+	CreatedAt               string           `json:"created_at"`
+	UpdatedAt               string           `json:"updated_at"`
+}
+
+// HistoryEntryDTO is a unified chronological event in an expense's Item Detail & History view.
+type HistoryEntryDTO struct {
+	ID              string `json:"id"`
+	Event           string `json:"event"`
+	Summary         string `json:"summary"`
+	Detail          string `json:"detail"`
+	ActorUserID     string `json:"actor_user_id"`
+	ActorName       string `json:"actor_name"`
+	CheckpointLabel string `json:"checkpoint_label,omitempty"`
+	BeforeJSON      string `json:"before_json,omitempty"`
+	AfterJSON       string `json:"after_json,omitempty"`
+	CreatedAt       string `json:"created_at"`
+}
+
+// ExpenseDetailDTO is the full unified view of an expense returned by CRUD and detail endpoints.
+type ExpenseDetailDTO struct {
+	ID             string              `json:"id"`
+	GroupID        string              `json:"group_id"`
+	Description    string              `json:"description"`
+	Icon           string              `json:"icon"`
+	Tags           []string            `json:"tags"`
+	Metadata       map[string]string   `json:"metadata"`
+	ExpenseDate    string              `json:"expense_date"`
+	AmountCents    int64               `json:"amount_cents"`
+	Currency       string              `json:"currency"`
+	PaidByUserID   string              `json:"paid_by_user_id"`
+	PaidByName     string              `json:"paid_by_name"`
+	SplitMode      string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized"`
+	TaxCents       int64               `json:"tax_cents"`
+	TipCents       int64               `json:"tip_cents"`
+	ReceiptURI     string              `json:"receipt_uri,omitempty"`
+	DeletedAt      string              `json:"deleted_at,omitempty"`
+	CreatedBy      string              `json:"created_by"`
+	CreatedAt      string              `json:"created_at"`
+	UpdatedAt      string              `json:"updated_at"`
+	UserNetCents   int64               `json:"user_net_cents"`
+	Splits         []ExpenseSplitDTO   `json:"splits"`
+	Items          []ExpenseItemDTO    `json:"items"`
+	Comments       []ExpenseCommentDTO `json:"comments"`
+	Reactions      []ReactionGroupDTO  `json:"reactions"`
+	LatestSnapshot *ExpenseSnapshotDTO `json:"latest_snapshot,omitempty"`
+	OpenAdjustment *AdjustmentDTO      `json:"open_adjustment,omitempty"`
+	Adjustments    []AdjustmentDTO     `json:"adjustments"`
+	History        []HistoryEntryDTO   `json:"history"`
+}
+
+// EditPreviewDTO describes the post-settlement impact of an edit for one affected member.
+type EditPreviewDTO struct {
+	AffectedUserID             string `json:"affected_user_id"`
+	AffectedUserName           string `json:"affected_user_name"`
+	BaselineCheckpointID       string `json:"baseline_checkpoint_id"`
+	BaselineCheckpointLabel    string `json:"baseline_checkpoint_label"`
+	BaselineSettledDate        string `json:"baseline_settled_date"`
+	AlreadySettledTotalCents   int64  `json:"already_settled_total_cents"`
+	AlreadySettledUserNetCents int64  `json:"already_settled_user_net_cents"`
+	UpdatedTotalCents          int64  `json:"updated_total_cents"`
+	UpdatedUserNetCents        int64  `json:"updated_user_net_cents"`
+	WillSettleNextDeltaCents   int64  `json:"will_settle_next_delta_cents"`
+	CreatesOrUpdatesAdjustment bool   `json:"creates_or_updates_adjustment"`
+	RemovesExistingAdjustment  bool   `json:"removes_existing_adjustment"`
+}
+
+// EditPreviewResponse returns non-mutating split recalculation and per-user adjustment previews.
+type EditPreviewResponse struct {
+	UpdatedAmountCents int64             `json:"updated_amount_cents"`
+	UpdatedSplits      []ExpenseSplitDTO `json:"updated_splits"`
+	Previews           []EditPreviewDTO  `json:"previews"`
+	CallerPreview      *EditPreviewDTO   `json:"caller_preview,omitempty"`
+}
+
+type expenseAuditState struct {
+	Description   string           `json:"description"`
+	ExpenseDate   string           `json:"expense_date"`
+	AmountCents   int64            `json:"amount_cents"`
+	PaidByUserID  string           `json:"paid_by_user_id"`
+	SplitMode     string           `json:"split_mode"`
+	Splits        map[string]int64 `json:"splits"`
+	Tags          []string         `json:"tags,omitempty"`
+	Deleted       bool             `json:"deleted,omitempty"`
+	AdjDeltaCents int64            `json:"adjustment_delta_cents,omitempty"`
+	AdjDetail     string           `json:"adjustment_detail,omitempty"`
+}
+
+type groupMembersData struct {
+	IDs   []string
+	ByID  map[string]sqlc.ListGroupMembersRow
+	Set   map[string]struct{}
+	Names map[string]string
+}
+
+func (s *server) runWriteTx(ctx context.Context, fn func(ctx context.Context, q *sqlc.Queries) error) error {
+	if s.deps.DB == nil {
+		return huma.Error503ServiceUnavailable("database unavailable")
+	}
+	conn, err := s.deps.DB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire write connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("begin immediate tx: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	qtx := sqlc.New(conn)
+	if err := fn(ctx, qtx); err != nil {
+		return err
+	}
+
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	committed = true
+	return nil
+}
+
+const (
+	maxTagsPerExpense      = 20
+	maxTagLength           = 64
+	maxMetadataEntries     = 30
+	maxMetadataKeyLength   = 64
+	maxMetadataValueLength = 500
+)
+
+func (s *server) runReadTx(ctx context.Context, fn func(ctx context.Context, q *sqlc.Queries) error) error {
+	if s.deps.DB == nil {
+		return huma.Error503ServiceUnavailable("database unavailable")
+	}
+	conn, err := s.deps.DB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire read connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
+		return fmt.Errorf("begin read tx: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+	}()
+
+	return fn(ctx, sqlc.New(conn))
+}
+
+func (s *server) requireGroupMemberTx(ctx context.Context, q *sqlc.Queries, groupID string) (*sqlc.User, sqlc.Group, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return nil, sqlc.Group{}, huma.Error401Unauthorized("authentication required")
+	}
+	group, err := q.GetGroupByID(ctx, groupID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, sqlc.Group{}, huma.Error404NotFound("group not found")
+		}
+		return nil, sqlc.Group{}, err
+	}
+	isMember, err := q.IsGroupMember(ctx, sqlc.IsGroupMemberParams{
+		GroupID: groupID,
+		UserID:  user.ID,
+	})
+	if err != nil {
+		return nil, sqlc.Group{}, err
+	}
+	if !isMember {
+		return nil, sqlc.Group{}, huma.Error403Forbidden("not a member of this group")
+	}
+	return user, group, nil
+}
+
+func validateISODate(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("date must be formatted as YYYY-MM-DD")
+	}
+	t, err := time.Parse("2006-01-02", trimmed)
+	if err != nil || trimmed != t.Format("2006-01-02") {
+		return "", fmt.Errorf("invalid date %q: expected YYYY-MM-DD", raw)
+	}
+	return trimmed, nil
+}
+
+func validateCurrencyPtr(raw *string, fallback string) (string, error) {
+	if raw == nil {
+		return fallback, nil
+	}
+	c := strings.ToUpper(strings.TrimSpace(*raw))
+	if c != ledger.DefaultCurrency {
+		return "", fmt.Errorf("unsupported currency %q: only %s is supported", *raw, ledger.DefaultCurrency)
+	}
+	return c, nil
+}
+
+func validateTags(raw []string) ([]string, error) {
+	if len(raw) > maxTagsPerExpense {
+		return nil, fmt.Errorf("at most %d tags are allowed per expense", maxTagsPerExpense)
+	}
+	norm := ledger.NormalizeTags(raw)
+	if norm == nil {
+		norm = []string{}
+	}
+	if len(norm) > maxTagsPerExpense {
+		return nil, fmt.Errorf("at most %d tags are allowed per expense", maxTagsPerExpense)
+	}
+	for _, t := range norm {
+		if len(t) > maxTagLength {
+			return nil, fmt.Errorf("tag %q exceeds maximum length of %d bytes", t, maxTagLength)
+		}
+	}
+	return norm, nil
+}
+
+func validateMetadata(meta map[string]string) (map[string]string, error) {
+	if meta == nil {
+		return map[string]string{}, nil
+	}
+	if len(meta) > maxMetadataEntries {
+		return nil, fmt.Errorf("at most %d metadata entries are allowed per expense", maxMetadataEntries)
+	}
+	for k, v := range meta {
+		if strings.TrimSpace(k) == "" {
+			return nil, errors.New("metadata keys must not be empty")
+		}
+		if len(k) > maxMetadataKeyLength {
+			return nil, fmt.Errorf("metadata key %q exceeds maximum length of %d bytes", k, maxMetadataKeyLength)
+		}
+		if len(v) > maxMetadataValueLength {
+			return nil, fmt.Errorf("metadata value for key %q exceeds maximum length of %d bytes", k, maxMetadataValueLength)
+		}
+	}
+	return meta, nil
+}
+
+func loadGroupMembersData(ctx context.Context, q *sqlc.Queries, groupID string) (groupMembersData, error) {
+	rows, err := q.ListGroupMembers(ctx, groupID)
+	if err != nil {
+		return groupMembersData{}, err
+	}
+	data := groupMembersData{
+		IDs:   make([]string, 0, len(rows)),
+		ByID:  make(map[string]sqlc.ListGroupMembersRow, len(rows)),
+		Set:   make(map[string]struct{}, len(rows)),
+		Names: make(map[string]string, len(rows)),
+	}
+	for _, m := range rows {
+		data.IDs = append(data.IDs, m.ID)
+		data.ByID[m.ID] = m
+		data.Set[m.ID] = struct{}{}
+		data.Names[m.ID] = m.Name
+	}
+	return data, nil
+}
+
+func checkpointLabel(seq int) string {
+	return fmt.Sprintf("C%d", seq)
+}
+
+func parseTagsJSON(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []string{}
+	}
+	return out
+}
+
+func parseMetadataJSON(raw string) map[string]string {
+	if strings.TrimSpace(raw) == "" {
+		return map[string]string{}
+	}
+	var out map[string]string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return map[string]string{}
+	}
+	return out
+}
+
+func parseSplitsJSON(raw string) map[string]int64 {
+	if strings.TrimSpace(raw) == "" {
+		return map[string]int64{}
+	}
+	var out map[string]int64
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return map[string]int64{}
+	}
+	return out
+}
+
+func parseStringSliceJSON(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []string{}
+	}
+	return out
+}
+
+func marshalJSONString(v any, fallback string) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fallback
+	}
+	return string(b)
+}
+
+func expenseModelToDomain(exp sqlc.Expense, splits []sqlc.ExpenseSplit) ledger.Expense {
+	owed := make(map[string]int64, len(splits))
+	for _, sp := range splits {
+		owed[sp.UserID] = sp.OwedCents
+	}
+	return ledger.Expense{
+		ID:           exp.ID,
+		Description:  exp.Description,
+		ExpenseDate:  exp.ExpenseDate,
+		AmountCents:  exp.AmountCents,
+		Currency:     exp.Currency,
+		PaidByUserID: exp.PaidByUserID,
+		OwedByUser:   owed,
+		Deleted:      exp.DeletedAt.Valid,
+	}
+}
+
+func settlementModelToDomain(st sqlc.Settlement) ledger.Settlement {
+	return ledger.Settlement{
+		ID:          st.ID,
+		FromUserID:  st.FromUserID,
+		ToUserID:    st.ToUserID,
+		AmountCents: st.AmountCents,
+		Method:      st.Method,
+		Note:        st.Note,
+		SettledDate: st.SettledDate,
+	}
+}
+
+func loadGroupDomainData(ctx context.Context, q *sqlc.Queries, groupID string) (
+	[]sqlc.Expense,
+	map[string][]sqlc.ExpenseSplit,
+	[]ledger.Expense,
+	[]sqlc.Settlement,
+	[]ledger.Settlement,
+	error,
+) {
+	expRows, err := q.ListGroupExpenses(ctx, groupID)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	splitRows, err := q.ListGroupExpenseSplits(ctx, groupID)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	splitsByExp := make(map[string][]sqlc.ExpenseSplit, len(expRows))
+	for _, sp := range splitRows {
+		splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], sp)
+	}
+	domainExps := make([]ledger.Expense, 0, len(expRows))
+	for _, exp := range expRows {
+		domainExps = append(domainExps, expenseModelToDomain(exp, splitsByExp[exp.ID]))
+	}
+
+	stRows, err := q.ListGroupSettlements(ctx, groupID)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	domainSts := make([]ledger.Settlement, 0, len(stRows))
+	for _, st := range stRows {
+		domainSts = append(domainSts, settlementModelToDomain(st))
+	}
+
+	return expRows, splitsByExp, domainExps, stRows, domainSts, nil
+}
+
+func buildMerchantHistory(exps []sqlc.Expense) map[string][]string {
+	history := make(map[string][]string)
+	for _, exp := range exps {
+		if exp.DeletedAt.Valid {
+			continue
+		}
+		tags := parseTagsJSON(exp.TagsJson)
+		if len(tags) == 0 {
+			continue
+		}
+		key := ledger.NormalizeMerchantKey(exp.Description)
+		if key == "" {
+			continue
+		}
+		if _, exists := history[key]; !exists {
+			history[key] = tags
+		}
+	}
+	return history
+}
+
+func toDomainItems(items []ExpenseItemDTO) ([]ledger.ExpenseItem, []ExpenseItemDTO) {
+	outDomain := make([]ledger.ExpenseItem, len(items))
+	outDTO := make([]ExpenseItemDTO, len(items))
+	for i, it := range items {
+		id := db.NewID()
+		name := strings.TrimSpace(it.Name)
+		assigned := slices.Clone(it.AssignedUserIDs)
+		outDomain[i] = ledger.ExpenseItem{
+			ID:              id,
+			Name:            name,
+			AmountCents:     it.AmountCents,
+			Quantity:        it.Quantity,
+			AssignedUserIDs: assigned,
+		}
+		outDTO[i] = ExpenseItemDTO{
+			ID:              id,
+			Name:            name,
+			AmountCents:     it.AmountCents,
+			Quantity:        it.Quantity,
+			AssignedUserIDs: assigned,
+		}
+	}
+	return outDomain, outDTO
+}
+
+func computeSplitsForCreate(
+	group sqlc.Group,
+	members groupMembersData,
+	amountCents int64,
+	splitMode string,
+	participants []string,
+	exactCents map[string]int64,
+	percents map[string]float64,
+	shares map[string]float64,
+	items []ExpenseItemDTO,
+	taxCents int64,
+	tipCents int64,
+) (string, ledger.SplitResult, []ExpenseItemDTO, error) {
+	mode := strings.TrimSpace(splitMode)
+	if mode == "" {
+		if amountCents <= 0 {
+			return "", ledger.SplitResult{}, nil, errors.New("amount_cents must be positive")
+		}
+		if amountCents > ledger.MaxLedgerAmountCents {
+			return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		}
+		var cfgDTO DefaultSplitConfigDTO
+		if strings.TrimSpace(group.DefaultSplitConfigJson) != "" {
+			_ = json.Unmarshal([]byte(group.DefaultSplitConfigJson), &cfgDTO)
+		}
+		cfg := ledger.DefaultSplitConfig{
+			Mode:         ledger.SplitMode(group.DefaultSplitMode),
+			Participants: cfgDTO.Participants,
+			Percents:     cfgDTO.Percents,
+			Shares:       cfgDTO.Shares,
+		}
+		res, err := ledger.ApplyDefaultSplit(cfg, members.IDs, amountCents)
+		if err != nil {
+			return "", ledger.SplitResult{}, nil, err
+		}
+		return group.DefaultSplitMode, res, nil, nil
+	}
+
+	lm := ledger.SplitMode(mode)
+	if !lm.Valid() {
+		return "", ledger.SplitResult{}, nil, fmt.Errorf("invalid split_mode %q", mode)
+	}
+	if lm != ledger.SplitItemized {
+		if amountCents <= 0 {
+			return "", ledger.SplitResult{}, nil, errors.New("amount_cents must be positive")
+		}
+		if amountCents > ledger.MaxLedgerAmountCents {
+			return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		}
+	} else if amountCents < 0 {
+		return "", ledger.SplitResult{}, nil, errors.New("amount_cents must be non-negative")
+	} else if amountCents > ledger.MaxLedgerAmountCents {
+		return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	}
+
+	var (
+		domainItems []ledger.ExpenseItem
+		dtoItems    []ExpenseItemDTO
+	)
+	if lm == ledger.SplitItemized {
+		domainItems, dtoItems = toDomainItems(items)
+	}
+
+	in := ledger.SplitInput{
+		Mode:           lm,
+		AmountCents:    amountCents,
+		Participants:   participants,
+		ExactCents:     exactCents,
+		Percents:       percents,
+		Shares:         shares,
+		Items:          domainItems,
+		TaxCents:       taxCents,
+		TipCents:       tipCents,
+		AllowedMembers: members.Set,
+	}
+	res, err := ledger.ComputeSplits(in)
+	if err != nil {
+		return "", ledger.SplitResult{}, nil, err
+	}
+	if res.TotalCents > ledger.MaxLedgerAmountCents {
+		return "", ledger.SplitResult{}, nil, fmt.Errorf("computed grand total exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	}
+	return string(lm), res, dtoItems, nil
+}
+
+type splitPatchParams struct {
+	AmountCents  *int64
+	SplitMode    *string
+	Participants []string
+	ExactCents   map[string]int64
+	Percents     map[string]float64
+	Shares       map[string]float64
+	Items        []ExpenseItemDTO
+	TaxCents     *int64
+	TipCents     *int64
+}
+
+func (p splitPatchParams) hasExplicitSplitFields() bool {
+	return p.SplitMode != nil ||
+		p.Participants != nil ||
+		p.ExactCents != nil ||
+		p.Percents != nil ||
+		p.Shares != nil ||
+		p.Items != nil ||
+		p.TaxCents != nil ||
+		p.TipCents != nil
+}
+
+func computeSplitsForPatch(
+	existing sqlc.Expense,
+	existingSplits []sqlc.ExpenseSplit,
+	existingItems []sqlc.ExpenseItem,
+	members groupMembersData,
+	p splitPatchParams,
+) (mode string, res ledger.SplitResult, dtoItems []ExpenseItemDTO, taxCents int64, tipCents int64, itemsReplaced bool, err error) {
+	mode = existing.SplitMode
+	if p.SplitMode != nil && strings.TrimSpace(*p.SplitMode) != "" {
+		mode = strings.TrimSpace(*p.SplitMode)
+	}
+	lm := ledger.SplitMode(mode)
+	if !lm.Valid() {
+		return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("invalid split_mode %q", mode)
+	}
+
+	amount := existing.AmountCents
+	if p.AmountCents != nil {
+		amount = *p.AmountCents
+	}
+	taxCents = existing.TaxCents
+	if p.TaxCents != nil {
+		taxCents = *p.TaxCents
+	}
+	tipCents = existing.TipCents
+	if p.TipCents != nil {
+		tipCents = *p.TipCents
+	}
+
+	if lm != ledger.SplitItemized {
+		if amount <= 0 {
+			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("amount_cents must be positive")
+		}
+		if amount > ledger.MaxLedgerAmountCents {
+			return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		}
+	} else {
+		if amount < 0 {
+			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("amount_cents must be non-negative")
+		}
+		if amount > ledger.MaxLedgerAmountCents {
+			return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		}
+	}
+
+	in := ledger.SplitInput{
+		Mode:           lm,
+		AmountCents:    amount,
+		TaxCents:       taxCents,
+		TipCents:       tipCents,
+		AllowedMembers: members.Set,
+	}
+
+	switch lm {
+	case ledger.SplitEqual:
+		if p.Participants != nil {
+			in.Participants = p.Participants
+		} else if existing.SplitMode == string(ledger.SplitEqual) {
+			in.Participants = make([]string, 0, len(existingSplits))
+			for _, sp := range existingSplits {
+				in.Participants = append(in.Participants, sp.UserID)
+			}
+		}
+	case ledger.SplitExact:
+		if p.ExactCents != nil {
+			in.ExactCents = p.ExactCents
+		} else if existing.SplitMode == string(ledger.SplitExact) {
+			in.ExactCents = make(map[string]int64, len(existingSplits))
+			for _, sp := range existingSplits {
+				in.ExactCents[sp.UserID] = sp.OwedCents
+			}
+		}
+	case ledger.SplitPercent:
+		if p.Percents != nil {
+			in.Percents = p.Percents
+		} else if existing.SplitMode == string(ledger.SplitPercent) {
+			in.Percents = make(map[string]float64, len(existingSplits))
+			for _, sp := range existingSplits {
+				in.Percents[sp.UserID] = sp.ShareValue
+			}
+		}
+	case ledger.SplitShares:
+		if p.Shares != nil {
+			in.Shares = p.Shares
+		} else if existing.SplitMode == string(ledger.SplitShares) {
+			in.Shares = make(map[string]float64, len(existingSplits))
+			for _, sp := range existingSplits {
+				in.Shares[sp.UserID] = sp.ShareValue
+			}
+		}
+	case ledger.SplitItemized:
+		if p.Items != nil {
+			itemsReplaced = true
+			in.Items, dtoItems = toDomainItems(p.Items)
+		} else if existing.SplitMode == string(ledger.SplitItemized) {
+			existingDTO := make([]ExpenseItemDTO, 0, len(existingItems))
+			for _, it := range existingItems {
+				existingDTO = append(existingDTO, ExpenseItemDTO{
+					ID:              it.ID,
+					Name:            it.Name,
+					AmountCents:     it.AmountCents,
+					Quantity:        int(it.Quantity),
+					AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
+				})
+			}
+			in.Items, dtoItems = toDomainItems(existingDTO)
+		}
+		// When itemized tax/tip/items change without an explicit amount_cents, let ComputeSplits compute the new grand total.
+		if p.AmountCents == nil && p.hasExplicitSplitFields() {
+			in.AmountCents = 0
+		}
+	}
+
+	res, err = ledger.ComputeSplits(in)
+	if err != nil {
+		return "", ledger.SplitResult{}, nil, 0, 0, false, err
+	}
+	if res.TotalCents > ledger.MaxLedgerAmountCents {
+		return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("computed grand total exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	}
+	if lm != ledger.SplitItemized {
+		taxCents = 0
+		tipCents = 0
+		if existing.SplitMode == string(ledger.SplitItemized) {
+			itemsReplaced = true
+			dtoItems = nil
+		}
+	}
+	return string(lm), res, dtoItems, taxCents, tipCents, itemsReplaced, nil
+}
+
+func formatAdjustmentSummary(kind ledger.AdjustmentKind, expDesc string, baselineTotal, updatedTotal, delta int64, affectedUserID, paidByUserID string, names map[string]string) string {
+	if kind == ledger.AdjustmentReversal {
+		return fmt.Sprintf("Reversal of %s: settled %s → $0.00 (%s)",
+			expDesc, ledger.FormatCents(baselineTotal), ledger.FormatSignedCents(delta))
+	}
+	if delta < 0 && affectedUserID != paidByUserID {
+		return fmt.Sprintf("Edited from %s to %s (adjustment %s owed to %s)",
+			ledger.FormatCents(baselineTotal), ledger.FormatCents(updatedTotal),
+			ledger.FormatSignedCents(-delta), names[paidByUserID])
+	}
+	if delta > 0 && affectedUserID == paidByUserID {
+		return fmt.Sprintf("Edited from %s to %s (adjustment %s owed to %s)",
+			ledger.FormatCents(baselineTotal), ledger.FormatCents(updatedTotal),
+			ledger.FormatSignedCents(delta), names[affectedUserID])
+	}
+	return fmt.Sprintf("Edited from %s to %s (adjustment %s)",
+		ledger.FormatCents(baselineTotal), ledger.FormatCents(updatedTotal),
+		ledger.FormatSignedCents(delta))
+}
+
+func (s *server) reconcileAdjustmentsTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	groupID string,
+	exp sqlc.Expense,
+	owedByUser map[string]int64,
+	actorUserID string,
+	kind ledger.AdjustmentKind,
+	names map[string]string,
+	now string,
+) (int64, string, error) {
+	snaps, err := q.ListLatestSnapshotsForExpense(ctx, sqlc.ListLatestSnapshotsForExpenseParams{
+		GroupID:   groupID,
+		ExpenseID: exp.ID,
+	})
+	if err != nil {
+		return 0, "", err
+	}
+	if len(snaps) == 0 {
+		return 0, "", nil
+	}
+
+	deleted := exp.DeletedAt.Valid
+	domainExp := ledger.Expense{
+		ID:           exp.ID,
+		Description:  exp.Description,
+		ExpenseDate:  exp.ExpenseDate,
+		AmountCents:  exp.AmountCents,
+		Currency:     exp.Currency,
+		PaidByUserID: exp.PaidByUserID,
+		OwedByUser:   owedByUser,
+		Deleted:      deleted,
+	}
+
+	updatedTotal := exp.AmountCents
+	updatedSplitsJSON := marshalJSONString(owedByUser, "{}")
+	if deleted {
+		updatedTotal = 0
+		updatedSplitsJSON = "{}"
+	}
+
+	var (
+		primaryDelta  int64
+		primaryDetail string
+	)
+	for _, snap := range snaps {
+		updatedNet := ledger.ExpenseUserNet(domainExp, snap.UserID)
+		delta := updatedNet - snap.UserNetCents
+		if delta == 0 {
+			if err := q.DeleteOpenAdjustment(ctx, sqlc.DeleteOpenAdjustmentParams{
+				ExpenseID:      exp.ID,
+				AffectedUserID: snap.UserID,
+			}); err != nil {
+				return 0, "", err
+			}
+			continue
+		}
+
+		summary := formatAdjustmentSummary(
+			kind, exp.Description, snap.TotalCents, updatedTotal, delta,
+			snap.UserID, exp.PaidByUserID, names,
+		)
+		if primaryDetail == "" || snap.UserID == exp.PaidByUserID {
+			primaryDelta = delta
+			primaryDetail = summary
+		}
+
+		existingAdj, lookupErr := q.GetOpenAdjustmentForExpenseUser(ctx, sqlc.GetOpenAdjustmentForExpenseUserParams{
+			ExpenseID:      exp.ID,
+			AffectedUserID: snap.UserID,
+		})
+		if lookupErr == nil {
+			if _, err := q.UpdateOpenAdjustment(ctx, sqlc.UpdateOpenAdjustmentParams{
+				Kind:                string(kind),
+				UpdatedTotalCents:   updatedTotal,
+				UpdatedUserNetCents: updatedNet,
+				UpdatedSplitsJson:   updatedSplitsJSON,
+				DeltaCents:          delta,
+				Summary:             summary,
+				UpdatedAt:           now,
+				ID:                  existingAdj.ID,
+			}); err != nil {
+				return 0, "", err
+			}
+			continue
+		}
+		if !errors.Is(lookupErr, sql.ErrNoRows) {
+			return 0, "", lookupErr
+		}
+
+		if _, err := q.CreateAdjustment(ctx, sqlc.CreateAdjustmentParams{
+			ID:                   db.NewID(),
+			GroupID:              groupID,
+			ExpenseID:            exp.ID,
+			AffectedUserID:       snap.UserID,
+			Kind:                 string(kind),
+			BaselineCheckpointID: snap.UserCheckpointID,
+			BaselineTotalCents:   snap.TotalCents,
+			BaselineUserNetCents: snap.UserNetCents,
+			BaselineSplitsJson:   snap.SplitsJson,
+			UpdatedTotalCents:    updatedTotal,
+			UpdatedUserNetCents:  updatedNet,
+			UpdatedSplitsJson:    updatedSplitsJSON,
+			DeltaCents:           delta,
+			Summary:              summary,
+			SettledCheckpointID:  sql.NullString{},
+			CreatedBy:            actorUserID,
+			CreatedAt:            now,
+			UpdatedAt:            now,
+		}); err != nil {
+			return 0, "", err
+		}
+	}
+
+	return primaryDelta, primaryDetail, nil
+}
+
+func (s *server) stampCheckpointTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	groupID string,
+	userID string,
+	settlementID string,
+	settledDate string,
+	now string,
+) (sqlc.UserCheckpoint, error) {
+	maxSeq, err := q.GetMaxUserCheckpointSeq(ctx, sqlc.GetMaxUserCheckpointSeqParams{
+		GroupID: groupID,
+		UserID:  userID,
+	})
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+	cp, err := q.CreateUserCheckpoint(ctx, sqlc.CreateUserCheckpointParams{
+		ID:           db.NewID(),
+		GroupID:      groupID,
+		UserID:       userID,
+		SettlementID: settlementID,
+		Seq:          maxSeq + 1,
+		SettledDate:  settledDate,
+		CreatedAt:    now,
+	})
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+
+	// Load existing latest snapshots for this user so we don't re-snapshot already settled expenses.
+	existingSnaps, err := q.ListLatestSnapshotsForUser(ctx, sqlc.ListLatestSnapshotsForUserParams{
+		GroupID: groupID,
+		UserID:  userID,
+	})
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+	hasSnap := make(map[string]struct{}, len(existingSnaps))
+	for _, sn := range existingSnaps {
+		hasSnap[sn.ExpenseID] = struct{}{}
+	}
+
+	expRows, err := q.ListGroupExpenses(ctx, groupID)
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+	splitRows, err := q.ListGroupExpenseSplits(ctx, groupID)
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+	splitsByExp := make(map[string][]sqlc.ExpenseSplit, len(expRows))
+	for _, sp := range splitRows {
+		splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], sp)
+	}
+	expByID := make(map[string]sqlc.Expense, len(expRows))
+	for _, exp := range expRows {
+		expByID[exp.ID] = exp
+	}
+
+	// 1. Snapshot every non-deleted expense involving userID with no snapshot yet.
+	for _, exp := range expRows {
+		if exp.DeletedAt.Valid {
+			continue
+		}
+		if _, exists := hasSnap[exp.ID]; exists {
+			continue
+		}
+		dom := expenseModelToDomain(exp, splitsByExp[exp.ID])
+		if dom.PaidByUserID != userID && dom.OwedByUser[userID] == 0 {
+			continue
+		}
+		if _, err := q.CreateExpenseUserSnapshot(ctx, sqlc.CreateExpenseUserSnapshotParams{
+			ID:               db.NewID(),
+			ExpenseID:        exp.ID,
+			UserCheckpointID: cp.ID,
+			UserID:           userID,
+			Description:      exp.Description,
+			Icon:             exp.Icon,
+			ExpenseDate:      exp.ExpenseDate,
+			TotalCents:       exp.AmountCents,
+			PaidByUserID:     exp.PaidByUserID,
+			OwedCents:        dom.OwedByUser[userID],
+			UserNetCents:     ledger.ExpenseUserNet(dom, userID),
+			SplitsJson:       marshalJSONString(dom.OwedByUser, "{}"),
+			CreatedAt:        now,
+		}); err != nil {
+			return sqlc.UserCheckpoint{}, err
+		}
+	}
+
+	// 2. Settle all open adjustments for userID and re-anchor snapshots to cp.
+	openAdjs, err := q.ListOpenAdjustmentsForUser(ctx, sqlc.ListOpenAdjustmentsForUserParams{
+		GroupID:        groupID,
+		AffectedUserID: userID,
+	})
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+	for _, adj := range openAdjs {
+		if err := q.SettleOpenAdjustment(ctx, sqlc.SettleOpenAdjustmentParams{
+			SettledCheckpointID: sql.NullString{String: cp.ID, Valid: true},
+			UpdatedAt:           now,
+			ID:                  adj.ID,
+		}); err != nil {
+			return sqlc.UserCheckpoint{}, err
+		}
+
+		exp := expByID[adj.ExpenseID]
+		if exp.DeletedAt.Valid {
+			if _, err := q.CreateExpenseUserSnapshot(ctx, sqlc.CreateExpenseUserSnapshotParams{
+				ID:               db.NewID(),
+				ExpenseID:        exp.ID,
+				UserCheckpointID: cp.ID,
+				UserID:           userID,
+				Description:      exp.Description,
+				Icon:             exp.Icon,
+				ExpenseDate:      exp.ExpenseDate,
+				TotalCents:       0,
+				PaidByUserID:     exp.PaidByUserID,
+				OwedCents:        0,
+				UserNetCents:     0,
+				SplitsJson:       "{}",
+				CreatedAt:        now,
+			}); err != nil {
+				return sqlc.UserCheckpoint{}, err
+			}
+		} else {
+			dom := expenseModelToDomain(exp, splitsByExp[exp.ID])
+			if _, err := q.CreateExpenseUserSnapshot(ctx, sqlc.CreateExpenseUserSnapshotParams{
+				ID:               db.NewID(),
+				ExpenseID:        exp.ID,
+				UserCheckpointID: cp.ID,
+				UserID:           userID,
+				Description:      exp.Description,
+				Icon:             exp.Icon,
+				ExpenseDate:      exp.ExpenseDate,
+				TotalCents:       exp.AmountCents,
+				PaidByUserID:     exp.PaidByUserID,
+				OwedCents:        dom.OwedByUser[userID],
+				UserNetCents:     ledger.ExpenseUserNet(dom, userID),
+				SplitsJson:       marshalJSONString(dom.OwedByUser, "{}"),
+				CreatedAt:        now,
+			}); err != nil {
+				return sqlc.UserCheckpoint{}, err
+			}
+		}
+	}
+
+	// 3. Mark all open settlements involving userID as settled under cp.
+	openSts, err := q.ListOpenSettlementsForUser(ctx, sqlc.ListOpenSettlementsForUserParams{
+		GroupID: groupID,
+		UserID:  userID,
+	})
+	if err != nil {
+		return sqlc.UserCheckpoint{}, err
+	}
+	for _, st := range openSts {
+		if err := q.InsertSettlementUserCheckpoint(ctx, sqlc.InsertSettlementUserCheckpointParams{
+			SettlementID:     st.ID,
+			UserID:           userID,
+			UserCheckpointID: cp.ID,
+		}); err != nil {
+			return sqlc.UserCheckpoint{}, err
+		}
+	}
+
+	return cp, nil
+}
+
+func groupReactions(rows []sqlc.Reaction, names map[string]string, callerID string) []ReactionGroupDTO {
+	if len(rows) == 0 {
+		return []ReactionGroupDTO{}
+	}
+	order := make([]string, 0)
+	groups := make(map[string]*ReactionGroupDTO)
+	for _, r := range rows {
+		g, exists := groups[r.Emoji]
+		if !exists {
+			g = &ReactionGroupDTO{
+				Emoji:     r.Emoji,
+				UserIDs:   []string{},
+				UserNames: []string{},
+			}
+			groups[r.Emoji] = g
+			order = append(order, r.Emoji)
+		}
+		g.Count++
+		g.UserIDs = append(g.UserIDs, r.UserID)
+		g.UserNames = append(g.UserNames, names[r.UserID])
+		if r.UserID == callerID {
+			g.ReactedByMe = true
+		}
+	}
+	out := make([]ReactionGroupDTO, 0, len(order))
+	for _, emoji := range order {
+		out = append(out, *groups[emoji])
+	}
+	return out
+}
+
+func checkpointToDTO(cp sqlc.UserCheckpoint) UserCheckpointDTO {
+	return UserCheckpointDTO{
+		ID:           cp.ID,
+		UserID:       cp.UserID,
+		SettlementID: cp.SettlementID,
+		Seq:          int(cp.Seq),
+		Label:        checkpointLabel(int(cp.Seq)),
+		SettledDate:  cp.SettledDate,
+		CreatedAt:    cp.CreatedAt,
+	}
+}
+
+func adjustmentToDTO(
+	adj sqlc.Adjustment,
+	exp sqlc.Expense,
+	cpByID map[string]sqlc.UserCheckpoint,
+	names map[string]string,
+) AdjustmentDTO {
+	cp := cpByID[adj.BaselineCheckpointID]
+	var settledCP string
+	if adj.SettledCheckpointID.Valid {
+		settledCP = adj.SettledCheckpointID.String
+	}
+	return AdjustmentDTO{
+		ID:                      adj.ID,
+		GroupID:                 adj.GroupID,
+		ExpenseID:               adj.ExpenseID,
+		Description:             exp.Description,
+		Icon:                    exp.Icon,
+		AffectedUserID:          adj.AffectedUserID,
+		AffectedUserName:        names[adj.AffectedUserID],
+		PaidByUserID:            exp.PaidByUserID,
+		PaidByName:              names[exp.PaidByUserID],
+		Kind:                    adj.Kind,
+		BaselineCheckpointID:    adj.BaselineCheckpointID,
+		BaselineCheckpointSeq:   int(cp.Seq),
+		BaselineCheckpointLabel: checkpointLabel(int(cp.Seq)),
+		BaselineSettledDate:     cp.SettledDate,
+		BaselineTotalCents:      adj.BaselineTotalCents,
+		BaselineUserNetCents:    adj.BaselineUserNetCents,
+		BaselineSplits:          parseSplitsJSON(adj.BaselineSplitsJson),
+		UpdatedTotalCents:       adj.UpdatedTotalCents,
+		UpdatedUserNetCents:     adj.UpdatedUserNetCents,
+		UpdatedSplits:           parseSplitsJSON(adj.UpdatedSplitsJson),
+		DeltaCents:              adj.DeltaCents,
+		Summary:                 adj.Summary,
+		SettledCheckpointID:     settledCP,
+		CreatedBy:               adj.CreatedBy,
+		CreatedAt:               adj.CreatedAt,
+		UpdatedAt:               adj.UpdatedAt,
+	}
+}
+
+func eventSortPriority(event string) int {
+	switch event {
+	case "created":
+		return 0
+	case "comment":
+		return 1
+	case "settled":
+		return 2
+	case "edited":
+		return 3
+	case "deleted":
+		return 4
+	case "restored":
+		return 5
+	default:
+		return 6
+	}
+}
+
+func (s *server) loadExpenseDetail(ctx context.Context, groupID, expenseID, callerID string) (ExpenseDetailDTO, error) {
+	var detail ExpenseDetailDTO
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		d, err := s.loadExpenseDetailTx(ctx, q, groupID, expenseID, callerID)
+		if err != nil {
+			return err
+		}
+		detail = d
+		return nil
+	})
+	return detail, err
+}
+
+func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, groupID, expenseID, callerID string) (ExpenseDetailDTO, error) {
+	exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+		ID:      expenseID,
+		GroupID: groupID,
+	})
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	members, err := loadGroupMembersData(ctx, q, groupID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	splitRows, err := q.ListExpenseSplits(ctx, expenseID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	itemRows, err := q.ListExpenseItems(ctx, expenseID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	commentRows, err := q.ListExpenseComments(ctx, expenseID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	groupReactionRows, err := q.ListGroupReactions(ctx, groupID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	allSnaps, err := q.ListSnapshotsForExpense(ctx, sqlc.ListSnapshotsForExpenseParams{
+		GroupID:   groupID,
+		ExpenseID: expenseID,
+	})
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	allAdjs, err := q.ListAdjustmentsForExpense(ctx, sqlc.ListAdjustmentsForExpenseParams{
+		GroupID:   groupID,
+		ExpenseID: expenseID,
+	})
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	cpRows, err := q.ListGroupCheckpoints(ctx, groupID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	actRows, err := q.ListEntityActivityLogs(ctx, sqlc.ListEntityActivityLogsParams{
+		GroupID:    groupID,
+		EntityType: "expense",
+		EntityID:   expenseID,
+	})
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+
+	cpByID := make(map[string]sqlc.UserCheckpoint, len(cpRows))
+	for _, cp := range cpRows {
+		cpByID[cp.ID] = cp
+	}
+
+	splits := make([]ExpenseSplitDTO, 0, len(splitRows))
+	for _, sp := range splitRows {
+		splits = append(splits, ExpenseSplitDTO{
+			UserID:     sp.UserID,
+			UserName:   members.Names[sp.UserID],
+			OwedCents:  sp.OwedCents,
+			ShareValue: sp.ShareValue,
+		})
+	}
+
+	items := make([]ExpenseItemDTO, 0, len(itemRows))
+	for _, it := range itemRows {
+		items = append(items, ExpenseItemDTO{
+			ID:              it.ID,
+			Name:            it.Name,
+			AmountCents:     it.AmountCents,
+			Quantity:        int(it.Quantity),
+			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
+		})
+	}
+
+	var expReactionsRaw []sqlc.Reaction
+	commentReactionsRaw := make(map[string][]sqlc.Reaction)
+	for _, r := range groupReactionRows {
+		switch r.EntityType {
+		case "expense":
+			if r.EntityID == expenseID {
+				expReactionsRaw = append(expReactionsRaw, r)
+			}
+		case "comment":
+			commentReactionsRaw[r.EntityID] = append(commentReactionsRaw[r.EntityID], r)
+		}
+	}
+
+	comments := make([]ExpenseCommentDTO, 0, len(commentRows))
+	for _, c := range commentRows {
+		comments = append(comments, ExpenseCommentDTO{
+			ID:        c.ID,
+			ExpenseID: c.ExpenseID,
+			UserID:    c.UserID,
+			UserName:  members.Names[c.UserID],
+			Body:      c.Body,
+			CreatedAt: c.CreatedAt,
+			Reactions: groupReactions(commentReactionsRaw[c.ID], members.Names, callerID),
+		})
+	}
+
+	var latestCallerSnap *ExpenseSnapshotDTO
+	history := make([]HistoryEntryDTO, 0, len(actRows)+len(allSnaps))
+	for _, sn := range allSnaps {
+		if sn.UserID != callerID {
+			continue
+		}
+		dto := ExpenseSnapshotDTO{
+			ID:                    sn.ID,
+			ExpenseID:             sn.ExpenseID,
+			UserCheckpointID:      sn.UserCheckpointID,
+			CheckpointSeq:         int(sn.CheckpointSeq),
+			CheckpointLabel:       checkpointLabel(int(sn.CheckpointSeq)),
+			CheckpointSettledDate: sn.CheckpointSettledDate,
+			UserID:                sn.UserID,
+			Description:           sn.Description,
+			Icon:                  sn.Icon,
+			ExpenseDate:           sn.ExpenseDate,
+			TotalCents:            sn.TotalCents,
+			PaidByUserID:          sn.PaidByUserID,
+			PaidByName:            members.Names[sn.PaidByUserID],
+			OwedCents:             sn.OwedCents,
+			UserNetCents:          sn.UserNetCents,
+			Splits:                parseSplitsJSON(sn.SplitsJson),
+			CreatedAt:             sn.CreatedAt,
+		}
+		snapCopy := dto
+		latestCallerSnap = &snapCopy
+
+		settledText := fmt.Sprintf("Settled in checkpoint %s on %s at %s",
+			dto.CheckpointLabel, dto.CheckpointSettledDate, ledger.FormatCents(dto.TotalCents))
+		history = append(history, HistoryEntryDTO{
+			ID:              sn.ID,
+			Event:           "settled",
+			Summary:         settledText,
+			Detail:          settledText,
+			ActorUserID:     callerID,
+			ActorName:       members.Names[callerID],
+			CheckpointLabel: dto.CheckpointLabel,
+			CreatedAt:       sn.CreatedAt,
+		})
+	}
+
+	adjs := make([]AdjustmentDTO, 0, len(allAdjs))
+	var openCallerAdj *AdjustmentDTO
+	for _, adj := range allAdjs {
+		dto := adjustmentToDTO(adj, exp, cpByID, members.Names)
+		adjs = append(adjs, dto)
+		if adj.AffectedUserID == callerID && !adj.SettledCheckpointID.Valid {
+			adjCopy := dto
+			openCallerAdj = &adjCopy
+		}
+	}
+
+	for _, a := range actRows {
+		beforeStr := ""
+		if a.BeforeJson.Valid {
+			beforeStr = a.BeforeJson.String
+		}
+		afterStr := ""
+		if a.AfterJson.Valid {
+			afterStr = a.AfterJson.String
+		}
+		detail := a.Summary
+		switch a.Action {
+		case "created":
+			if afterStr != "" {
+				var st expenseAuditState
+				if json.Unmarshal([]byte(afterStr), &st) == nil && st.ExpenseDate != "" && st.AmountCents > 0 {
+					detail = fmt.Sprintf("Created on %s at %s", st.ExpenseDate, ledger.FormatCents(st.AmountCents))
+				}
+			}
+		case "edited":
+			if beforeStr != "" && afterStr != "" {
+				var before, after expenseAuditState
+				if json.Unmarshal([]byte(beforeStr), &before) == nil && json.Unmarshal([]byte(afterStr), &after) == nil {
+					if after.AdjDetail != "" {
+						detail = after.AdjDetail
+					} else if before.AmountCents != after.AmountCents {
+						detail = fmt.Sprintf("Edited from %s to %s", ledger.FormatCents(before.AmountCents), ledger.FormatCents(after.AmountCents))
+					}
+				}
+			}
+		}
+		history = append(history, HistoryEntryDTO{
+			ID:          a.ID,
+			Event:       a.Action,
+			Summary:     a.Summary,
+			Detail:      detail,
+			ActorUserID: a.ActorUserID,
+			ActorName:   members.Names[a.ActorUserID],
+			BeforeJSON:  beforeStr,
+			AfterJSON:   afterStr,
+			CreatedAt:   a.CreatedAt,
+		})
+	}
+
+	slices.SortFunc(history, func(a, b HistoryEntryDTO) int {
+		if c := strings.Compare(a.CreatedAt, b.CreatedAt); c != 0 {
+			return c
+		}
+		pa, pb := eventSortPriority(a.Event), eventSortPriority(b.Event)
+		if pa < pb {
+			return -1
+		}
+		if pa > pb {
+			return 1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+
+	domExp := expenseModelToDomain(exp, splitRows)
+	var receiptURI, deletedAt string
+	if exp.ReceiptUri.Valid {
+		receiptURI = exp.ReceiptUri.String
+	}
+	if exp.DeletedAt.Valid {
+		deletedAt = exp.DeletedAt.String
+	}
+
+	return ExpenseDetailDTO{
+		ID:             exp.ID,
+		GroupID:        exp.GroupID,
+		Description:    exp.Description,
+		Icon:           exp.Icon,
+		Tags:           parseTagsJSON(exp.TagsJson),
+		Metadata:       parseMetadataJSON(exp.MetadataJson),
+		ExpenseDate:    exp.ExpenseDate,
+		AmountCents:    exp.AmountCents,
+		Currency:       exp.Currency,
+		PaidByUserID:   exp.PaidByUserID,
+		PaidByName:     members.Names[exp.PaidByUserID],
+		SplitMode:      exp.SplitMode,
+		TaxCents:       exp.TaxCents,
+		TipCents:       exp.TipCents,
+		ReceiptURI:     receiptURI,
+		DeletedAt:      deletedAt,
+		CreatedBy:      exp.CreatedBy,
+		CreatedAt:      exp.CreatedAt,
+		UpdatedAt:      exp.UpdatedAt,
+		UserNetCents:   ledger.ExpenseUserNet(domExp, callerID),
+		Splits:         splits,
+		Items:          items,
+		Comments:       comments,
+		Reactions:      groupReactions(expReactionsRaw, members.Names, callerID),
+		LatestSnapshot: latestCallerSnap,
+		OpenAdjustment: openCallerAdj,
+		Adjustments:    adjs,
+		History:        history,
+	}, nil
+}

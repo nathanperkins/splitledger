@@ -1,0 +1,911 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"math/big"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+// MemberBalanceDTO represents one member's lifetime net balance in a group.
+type MemberBalanceDTO struct {
+	UserID       string `json:"user_id"`
+	Name         string `json:"name"`
+	Email        string `json:"email"`
+	VenmoHandle  string `json:"venmo_handle"`
+	BalanceCents int64  `json:"balance_cents"`
+}
+
+// TransferSuggestionDTO represents a debt-simplifying transfer between two members.
+type TransferSuggestionDTO struct {
+	FromUserID    string `json:"from_user_id"`
+	FromName      string `json:"from_name"`
+	ToUserID      string `json:"to_user_id"`
+	ToName        string `json:"to_name"`
+	ToVenmoHandle string `json:"to_venmo_handle"`
+	AmountCents   int64  `json:"amount_cents"`
+}
+
+// OpenExpenseSummaryDTO describes an unsettled expense above the caller's settlement line.
+type OpenExpenseSummaryDTO struct {
+	ID           string             `json:"id"`
+	Description  string             `json:"description"`
+	Icon         string             `json:"icon"`
+	Tags         []string           `json:"tags"`
+	Metadata     map[string]string  `json:"metadata"`
+	ExpenseDate  string             `json:"expense_date"`
+	AmountCents  int64              `json:"amount_cents"`
+	Currency     string             `json:"currency"`
+	PaidByUserID string             `json:"paid_by_user_id"`
+	PaidByName   string             `json:"paid_by_name"`
+	SplitMode    string             `json:"split_mode"`
+	UserNetCents int64              `json:"user_net_cents"`
+	IsBackdated  bool               `json:"is_backdated"`
+	CommentCount int64              `json:"comment_count"`
+	Reactions    []ReactionGroupDTO `json:"reactions"`
+	Splits       []ExpenseSplitDTO  `json:"splits"`
+	CreatedAt    string             `json:"created_at"`
+	UpdatedAt    string             `json:"updated_at"`
+}
+
+// SettledItemDTO describes a locked expense snapshot beneath the caller's settlement line.
+type SettledItemDTO struct {
+	SnapshotID         string             `json:"snapshot_id"`
+	ExpenseID          string             `json:"expense_id"`
+	CheckpointID       string             `json:"checkpoint_id"`
+	CheckpointSeq      int                `json:"checkpoint_seq"`
+	CheckpointLabel    string             `json:"checkpoint_label"`
+	SettledDate        string             `json:"settled_date"`
+	Description        string             `json:"description"`
+	Icon               string             `json:"icon"`
+	Tags               []string           `json:"tags"`
+	ExpenseDate        string             `json:"expense_date"`
+	TotalCents         int64              `json:"total_cents"`
+	PaidByUserID       string             `json:"paid_by_user_id"`
+	PaidByName         string             `json:"paid_by_name"`
+	OwedCents          int64              `json:"owed_cents"`
+	UserNetCents       int64              `json:"user_net_cents"`
+	AdjustedDeltaCents int64              `json:"adjusted_delta_cents"`
+	AdjustedTotalCents int64              `json:"adjusted_total_cents"`
+	RemovedAboveLine   bool               `json:"removed_above_line"`
+	OpenAdjustmentID   string             `json:"open_adjustment_id,omitempty"`
+	CommentCount       int64              `json:"comment_count"`
+	Reactions          []ReactionGroupDTO `json:"reactions"`
+	Splits             map[string]int64   `json:"splits"`
+}
+
+// SettlementDTO describes a recorded payment between two group members.
+type SettlementDTO struct {
+	ID          string `json:"id"`
+	GroupID     string `json:"group_id"`
+	FromUserID  string `json:"from_user_id"`
+	FromName    string `json:"from_name"`
+	ToUserID    string `json:"to_user_id"`
+	ToName      string `json:"to_name"`
+	AmountCents int64  `json:"amount_cents"`
+	Method      string `json:"method" enum:"venmo,zelle,cash,bank"`
+	Note        string `json:"note"`
+	SettledDate string `json:"settled_date"`
+	CreatedBy   string `json:"created_by"`
+	CreatedAt   string `json:"created_at"`
+}
+
+// LedgerResponse represents the caller's personalized ledger feed with per-user settlement lines.
+type LedgerResponse struct {
+	GroupID             string                  `json:"group_id"`
+	YourBalanceCents    int64                   `json:"your_balance_cents"`
+	OpenCycleNetCents   int64                   `json:"open_cycle_net_cents"`
+	SimplifyDebts       bool                    `json:"simplify_debts"`
+	Balances            []MemberBalanceDTO      `json:"balances"`
+	SimplifiedTransfers []TransferSuggestionDTO `json:"simplified_transfers"`
+	LatestCheckpoint    *UserCheckpointDTO      `json:"latest_checkpoint,omitempty"`
+	OpenExpenses        []OpenExpenseSummaryDTO `json:"open_expenses"`
+	OpenAdjustments     []AdjustmentDTO         `json:"open_adjustments"`
+	OpenSettlements     []SettlementDTO         `json:"open_settlements"`
+	Checkpoints         []UserCheckpointDTO     `json:"checkpoints"`
+	SettledCount        int                     `json:"settled_count"`
+	SettledItems        []SettledItemDTO        `json:"settled_items"`
+}
+
+// ActivityLogDTO describes an entry in a group's chronological activity log.
+type ActivityLogDTO struct {
+	ID          string `json:"id"`
+	GroupID     string `json:"group_id"`
+	EntityType  string `json:"entity_type"`
+	EntityID    string `json:"entity_id"`
+	Action      string `json:"action"`
+	ActorUserID string `json:"actor_user_id"`
+	ActorName   string `json:"actor_name"`
+	Summary     string `json:"summary"`
+	BeforeJSON  string `json:"before_json,omitempty"`
+	AfterJSON   string `json:"after_json,omitempty"`
+	CanRestore  bool   `json:"can_restore"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type getLedgerInput struct {
+	GroupID        string `path:"groupId" doc:"Group identifier"`
+	Q              string `query:"q" maxLength:"200" doc:"Case-insensitive search query"`
+	Tag            string `query:"tag" maxLength:"64" doc:"Exact tag filter"`
+	IncludeSettled bool   `query:"include_settled" doc:"Include settled items beneath checkpoints"`
+}
+
+type getLedgerOutput struct {
+	Body LedgerResponse
+}
+
+type createSettlementInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	Body    struct {
+		FromUserID  string `json:"from_user_id" minLength:"1" maxLength:"128" doc:"Sender user ID"`
+		ToUserID    string `json:"to_user_id" minLength:"1" maxLength:"128" doc:"Recipient user ID"`
+		AmountCents int64  `json:"amount_cents" minimum:"1" doc:"Settlement amount in cents"`
+		Method      string `json:"method" enum:"venmo,zelle,cash,bank" doc:"Payment method"`
+		Note        string `json:"note,omitempty" maxLength:"500" doc:"Optional note"`
+		SettledDate string `json:"settled_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
+	}
+}
+
+type createSettlementOutput struct {
+	Body struct {
+		Settlement          SettlementDTO           `json:"settlement"`
+		NewCheckpoints      []UserCheckpointDTO     `json:"new_checkpoints"`
+		Balances            []MemberBalanceDTO      `json:"balances"`
+		SimplifiedTransfers []TransferSuggestionDTO `json:"simplified_transfers"`
+	}
+}
+
+type venmoLinkInput struct {
+	GroupID     string `path:"groupId" doc:"Group identifier"`
+	ToUserID    string `query:"to_user_id" maxLength:"128" doc:"Recipient group member user ID"`
+	AmountCents int64  `query:"amount_cents" minimum:"0" doc:"Optional explicit payment amount in cents"`
+	Note        string `query:"note" maxLength:"200" doc:"Optional Venmo payment note"`
+}
+
+type venmoLinkOutput struct {
+	Body struct {
+		Handle          string `json:"handle"`
+		RecipientName   string `json:"recipient_name"`
+		AmountCents     int64  `json:"amount_cents"`
+		AmountFormatted string `json:"amount_formatted"`
+		Note            string `json:"note"`
+		MobileDeepLink  string `json:"mobile_deep_link"`
+		DesktopURL      string `json:"desktop_url"`
+	}
+}
+
+type activityOutput struct {
+	Body struct {
+		Activities []ActivityLogDTO `json:"activities"`
+	}
+}
+
+func (s *server) registerSettlementRoutes(humaAPI huma.API) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-group-ledger",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/ledger",
+		Summary:     "Get group ledger feed",
+		Description: "Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Search and tag filters never alter balance totals.",
+		Tags:        []string{"Ledger"},
+	}, s.handleGetLedger)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:   "create-settlement",
+		Method:        http.MethodPost,
+		Path:          "/api/groups/{groupId}/settlements",
+		DefaultStatus: http.StatusCreated,
+		Summary:       "Record settlement",
+		Description:   "Records a payment between two group members and stamps personal Settlement Line checkpoints only for involved members whose balance hits $0.00.",
+		Tags:          []string{"Ledger"},
+	}, s.handleCreateSettlement)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-venmo-link",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/venmo-link",
+		Summary:     "Generate Venmo settle-up links",
+		Description: "Builds a prefilled Venmo mobile deep link and desktop web fallback URL for settling up with a group member.",
+		Tags:        []string{"Ledger"},
+	}, s.handleGetVenmoLink)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-group-activity",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/activity",
+		Summary:     "Get group activity log",
+		Description: "Returns the group's newest-first activity log with undo/restore availability metadata.",
+		Tags:        []string{"Ledger"},
+	}, s.handleGetActivity)
+}
+
+func buildBalanceAndTransferDTOs(members groupMembersData, balances map[string]int64) ([]MemberBalanceDTO, []TransferSuggestionDTO) {
+	balDTOs := make([]MemberBalanceDTO, 0, len(members.IDs))
+	for _, id := range members.IDs {
+		m := members.ByID[id]
+		balDTOs = append(balDTOs, MemberBalanceDTO{
+			UserID:       m.ID,
+			Name:         m.Name,
+			Email:        m.Email,
+			VenmoHandle:  m.VenmoHandle,
+			BalanceCents: balances[m.ID],
+		})
+	}
+	rawTransfers := ledger.SimplifyDebts(balances)
+	transferDTOs := make([]TransferSuggestionDTO, 0, len(rawTransfers))
+	for _, tr := range rawTransfers {
+		transferDTOs = append(transferDTOs, TransferSuggestionDTO{
+			FromUserID:    tr.FromUserID,
+			FromName:      members.Names[tr.FromUserID],
+			ToUserID:      tr.ToUserID,
+			ToName:        members.Names[tr.ToUserID],
+			ToVenmoHandle: members.ByID[tr.ToUserID].VenmoHandle,
+			AmountCents:   tr.AmountCents,
+		})
+	}
+	return balDTOs, transferDTOs
+}
+
+func matchesTagFilter(tags []string, normTag string) bool {
+	if normTag == "" {
+		return true
+	}
+	return slices.Contains(tags, normTag)
+}
+
+func matchesQueryFilter(qLower string, fields ...string) bool {
+	if qLower == "" {
+		return true
+	}
+	for _, f := range fields {
+		if strings.Contains(strings.ToLower(f), qLower) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *server) handleGetLedger(ctx context.Context, in *getLedgerInput) (*getLedgerOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	var out *getLedgerOutput
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		res, err := s.loadLedgerTx(ctx, q, caller, group, in)
+		if err != nil {
+			return err
+		}
+		out = res
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("get ledger failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load ledger")
+	}
+	return out, nil
+}
+
+func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, in *getLedgerInput) (*getLedgerOutput, error) {
+	members, err := loadGroupMembersData(ctx, q, group.ID)
+	if err != nil {
+		log.Printf("ledger load members failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load group members")
+	}
+
+	expRows, splitsByExp, domainExps, _, domainSts, err := loadGroupDomainData(ctx, q, group.ID)
+	if err != nil {
+		log.Printf("ledger load domain data failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load ledger data")
+	}
+
+	balances := ledger.ComputeLifetimeBalances(members.IDs, domainExps, domainSts)
+	balDTOs, transferDTOs := buildBalanceAndTransferDTOs(members, balances)
+
+	cpRows, err := q.ListUserCheckpoints(ctx, sqlc.ListUserCheckpointsParams{
+		GroupID: group.ID,
+		UserID:  caller.ID,
+	})
+	if err != nil {
+		log.Printf("ledger load checkpoints failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load checkpoints")
+	}
+	allGroupCPs, err := q.ListGroupCheckpoints(ctx, group.ID)
+	if err != nil {
+		log.Printf("ledger load group checkpoints failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load group checkpoints")
+	}
+	cpByID := make(map[string]sqlc.UserCheckpoint, len(allGroupCPs))
+	for _, cp := range allGroupCPs {
+		cpByID[cp.ID] = cp
+	}
+
+	checkpoints := make([]UserCheckpointDTO, 0, len(cpRows))
+	var latestCP *UserCheckpointDTO
+	for i, cp := range cpRows {
+		dto := checkpointToDTO(cp)
+		checkpoints = append(checkpoints, dto)
+		if i == 0 {
+			cpCopy := dto
+			latestCP = &cpCopy
+		}
+	}
+
+	latestSnaps, err := q.ListLatestSnapshotsForUser(ctx, sqlc.ListLatestSnapshotsForUserParams{
+		GroupID: group.ID,
+		UserID:  caller.ID,
+	})
+	if err != nil {
+		log.Printf("ledger load latest snapshots failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load settled snapshots")
+	}
+	hasSnapshot := make(map[string]struct{}, len(latestSnaps))
+	for _, sn := range latestSnaps {
+		hasSnapshot[sn.ExpenseID] = struct{}{}
+	}
+
+	openAdjRows, err := q.ListOpenAdjustmentsForUser(ctx, sqlc.ListOpenAdjustmentsForUserParams{
+		GroupID:        group.ID,
+		AffectedUserID: caller.ID,
+	})
+	if err != nil {
+		log.Printf("ledger load open adjustments failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load open adjustments")
+	}
+
+	openStRows, err := q.ListOpenSettlementsForUser(ctx, sqlc.ListOpenSettlementsForUserParams{
+		GroupID: group.ID,
+		UserID:  caller.ID,
+	})
+	if err != nil {
+		log.Printf("ledger load open settlements failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load open settlements")
+	}
+
+	commentCountsRows, err := q.ListGroupCommentCounts(ctx, group.ID)
+	if err != nil {
+		log.Printf("ledger load comment counts failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load comment counts")
+	}
+	commentCounts := make(map[string]int64, len(commentCountsRows))
+	for _, row := range commentCountsRows {
+		commentCounts[row.ExpenseID] = row.CommentCount
+	}
+
+	qLower := strings.ToLower(strings.TrimSpace(in.Q))
+	normTag := ""
+	if strings.TrimSpace(in.Tag) != "" {
+		nt := ledger.NormalizeTags([]string{in.Tag})
+		if len(nt) > 0 {
+			normTag = nt[0]
+		}
+	}
+
+	var commentsByExp map[string][]string
+	if qLower != "" {
+		allComments, err := q.ListGroupComments(ctx, group.ID)
+		if err != nil {
+			log.Printf("ledger load comments for search failed: %v", err)
+			return nil, huma.Error500InternalServerError("failed to search comments")
+		}
+		commentsByExp = make(map[string][]string)
+		for _, c := range allComments {
+			commentsByExp[c.ExpenseID] = append(commentsByExp[c.ExpenseID], c.Body)
+		}
+	}
+
+	reactionRows, err := q.ListGroupReactions(ctx, group.ID)
+	if err != nil {
+		log.Printf("ledger load reactions failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load reactions")
+	}
+	expReactions := make(map[string][]sqlc.Reaction)
+	for _, r := range reactionRows {
+		if r.EntityType == "expense" {
+			expReactions[r.EntityID] = append(expReactions[r.EntityID], r)
+		}
+	}
+
+	expByID := make(map[string]sqlc.Expense, len(expRows))
+	for _, exp := range expRows {
+		expByID[exp.ID] = exp
+	}
+
+	cycleNet := new(big.Int)
+	openExpenses := []OpenExpenseSummaryDTO{}
+	for _, exp := range expRows {
+		if exp.DeletedAt.Valid {
+			continue
+		}
+		if _, settled := hasSnapshot[exp.ID]; settled {
+			continue
+		}
+		spRows := splitsByExp[exp.ID]
+		dom := expenseModelToDomain(exp, spRows)
+		if dom.PaidByUserID != caller.ID && dom.OwedByUser[caller.ID] == 0 {
+			continue
+		}
+		userNet := ledger.ExpenseUserNet(dom, caller.ID)
+		// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
+		cycleNet.Add(cycleNet, big.NewInt(userNet))
+
+		tags := parseTagsJSON(exp.TagsJson)
+		if !matchesTagFilter(tags, normTag) {
+			continue
+		}
+		if qLower != "" {
+			fields := append([]string{exp.Description}, commentsByExp[exp.ID]...)
+			if !matchesQueryFilter(qLower, fields...) {
+				continue
+			}
+		}
+
+		isBackdated := latestCP != nil &&
+			exp.ExpenseDate != "" &&
+			latestCP.SettledDate != "" &&
+			exp.ExpenseDate < latestCP.SettledDate
+
+		splitsDTO := make([]ExpenseSplitDTO, 0, len(spRows))
+		for _, sp := range spRows {
+			splitsDTO = append(splitsDTO, ExpenseSplitDTO{
+				UserID:     sp.UserID,
+				UserName:   members.Names[sp.UserID],
+				OwedCents:  sp.OwedCents,
+				ShareValue: sp.ShareValue,
+			})
+		}
+
+		openExpenses = append(openExpenses, OpenExpenseSummaryDTO{
+			ID:           exp.ID,
+			Description:  exp.Description,
+			Icon:         exp.Icon,
+			Tags:         tags,
+			Metadata:     parseMetadataJSON(exp.MetadataJson),
+			ExpenseDate:  exp.ExpenseDate,
+			AmountCents:  exp.AmountCents,
+			Currency:     exp.Currency,
+			PaidByUserID: exp.PaidByUserID,
+			PaidByName:   members.Names[exp.PaidByUserID],
+			SplitMode:    exp.SplitMode,
+			UserNetCents: userNet,
+			IsBackdated:  isBackdated,
+			CommentCount: commentCounts[exp.ID],
+			Reactions:    groupReactions(expReactions[exp.ID], members.Names, caller.ID),
+			Splits:       splitsDTO,
+			CreatedAt:    exp.CreatedAt,
+			UpdatedAt:    exp.UpdatedAt,
+		})
+	}
+
+	openAdjByExp := make(map[string]string, len(openAdjRows))
+	openAdjustments := []AdjustmentDTO{}
+	for _, adj := range openAdjRows {
+		openAdjByExp[adj.ExpenseID] = adj.ID
+		// Always accumulate unfiltered open cycle net.
+		cycleNet.Add(cycleNet, big.NewInt(adj.DeltaCents))
+
+		exp := expByID[adj.ExpenseID]
+		tags := parseTagsJSON(exp.TagsJson)
+		if !matchesTagFilter(tags, normTag) {
+			continue
+		}
+		if qLower != "" {
+			fields := append([]string{exp.Description, adj.Summary}, commentsByExp[exp.ID]...)
+			if !matchesQueryFilter(qLower, fields...) {
+				continue
+			}
+		}
+		openAdjustments = append(openAdjustments, adjustmentToDTO(adj, exp, cpByID, members.Names))
+	}
+
+	openSettlements := make([]SettlementDTO, 0, len(openStRows))
+	for _, st := range openStRows {
+		if st.FromUserID == caller.ID {
+			cycleNet.Add(cycleNet, big.NewInt(st.AmountCents))
+		} else if st.ToUserID == caller.ID {
+			cycleNet.Sub(cycleNet, big.NewInt(st.AmountCents))
+		}
+		openSettlements = append(openSettlements, SettlementDTO{
+			ID:          st.ID,
+			GroupID:     st.GroupID,
+			FromUserID:  st.FromUserID,
+			FromName:    members.Names[st.FromUserID],
+			ToUserID:    st.ToUserID,
+			ToName:      members.Names[st.ToUserID],
+			AmountCents: st.AmountCents,
+			Method:      st.Method,
+			Note:        st.Note,
+			SettledDate: st.SettledDate,
+			CreatedBy:   st.CreatedBy,
+			CreatedAt:   st.CreatedAt,
+		})
+	}
+
+	settledItems := []SettledItemDTO{}
+	if in.IncludeSettled {
+		for _, sn := range latestSnaps {
+			exp := expByID[sn.ExpenseID]
+			tags := parseTagsJSON(exp.TagsJson)
+			if !matchesTagFilter(tags, normTag) {
+				continue
+			}
+			if qLower != "" {
+				fields := append([]string{sn.Description, exp.Description}, commentsByExp[sn.ExpenseID]...)
+				if !matchesQueryFilter(qLower, fields...) {
+					continue
+				}
+			}
+
+			var adjDelta, adjTotal int64
+			var removed bool
+			if exp.DeletedAt.Valid {
+				adjTotal = 0
+				adjDelta = -sn.TotalCents
+				removed = sn.TotalCents > 0
+			} else {
+				adjTotal = exp.AmountCents
+				adjDelta = exp.AmountCents - sn.TotalCents
+			}
+
+			settledItems = append(settledItems, SettledItemDTO{
+				SnapshotID:         sn.ID,
+				ExpenseID:          sn.ExpenseID,
+				CheckpointID:       sn.UserCheckpointID,
+				CheckpointSeq:      int(sn.CheckpointSeq),
+				CheckpointLabel:    checkpointLabel(int(sn.CheckpointSeq)),
+				SettledDate:        sn.CheckpointSettledDate,
+				Description:        sn.Description,
+				Icon:               sn.Icon,
+				Tags:               tags,
+				ExpenseDate:        sn.ExpenseDate,
+				TotalCents:         sn.TotalCents,
+				PaidByUserID:       sn.PaidByUserID,
+				PaidByName:         members.Names[sn.PaidByUserID],
+				OwedCents:          sn.OwedCents,
+				UserNetCents:       sn.UserNetCents,
+				AdjustedDeltaCents: adjDelta,
+				AdjustedTotalCents: adjTotal,
+				RemovedAboveLine:   removed,
+				OpenAdjustmentID:   openAdjByExp[sn.ExpenseID],
+				CommentCount:       commentCounts[sn.ExpenseID],
+				Reactions:          groupReactions(expReactions[sn.ExpenseID], members.Names, caller.ID),
+				Splits:             parseSplitsJSON(sn.SplitsJson),
+			})
+		}
+	}
+
+	return &getLedgerOutput{
+		Body: LedgerResponse{
+			GroupID:             group.ID,
+			YourBalanceCents:    balances[caller.ID],
+			OpenCycleNetCents:   cycleNet.Int64(),
+			SimplifyDebts:       group.SimplifyDebts == 1,
+			Balances:            balDTOs,
+			SimplifiedTransfers: transferDTOs,
+			LatestCheckpoint:    latestCP,
+			OpenExpenses:        openExpenses,
+			OpenAdjustments:     openAdjustments,
+			OpenSettlements:     openSettlements,
+			Checkpoints:         checkpoints,
+			SettledCount:        len(latestSnaps),
+			SettledItems:        settledItems,
+		},
+	}, nil
+}
+
+func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlementInput) (*createSettlementOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	fromID := strings.TrimSpace(in.Body.FromUserID)
+	toID := strings.TrimSpace(in.Body.ToUserID)
+	if fromID == toID {
+		return nil, huma.Error422UnprocessableEntity("from_user_id and to_user_id must differ")
+	}
+	if in.Body.AmountCents <= 0 || in.Body.AmountCents > ledger.MaxLedgerAmountCents {
+		return nil, huma.Error422UnprocessableEntity("amount_cents must be positive and within ledger bounds")
+	}
+	settledDate, err := validateISODate(in.Body.SettledDate)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	method := strings.TrimSpace(in.Body.Method)
+	note := strings.TrimSpace(in.Body.Note)
+
+	var (
+		createdSt      SettlementDTO
+		newCheckpoints []UserCheckpointDTO
+		balDTOs        []MemberBalanceDTO
+		transferDTOs   []TransferSuggestionDTO
+	)
+	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		if _, ok := members.Set[fromID]; !ok {
+			return huma.Error422UnprocessableEntity("from_user_id must be a group member")
+		}
+		if _, ok := members.Set[toID]; !ok {
+			return huma.Error422UnprocessableEntity("to_user_id must be a group member")
+		}
+
+		now := db.NowRFC3339()
+		st, err := q.CreateSettlement(ctx, sqlc.CreateSettlementParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			FromUserID:  fromID,
+			ToUserID:    toID,
+			AmountCents: in.Body.AmountCents,
+			Method:      method,
+			Note:        note,
+			SettledDate: settledDate,
+			CreatedBy:   caller.ID,
+			CreatedAt:   now,
+		})
+		if err != nil {
+			return err
+		}
+
+		_, _, domainExps, _, domainSts, err := loadGroupDomainData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		balances := ledger.ComputeLifetimeBalances(members.IDs, domainExps, domainSts)
+		balDTOs, transferDTOs = buildBalanceAndTransferDTOs(members, balances)
+
+		involved := []string{fromID, toID}
+		slices.Sort(involved)
+
+		newCheckpoints = []UserCheckpointDTO{}
+		for _, uid := range involved {
+			if balances[uid] != 0 {
+				continue
+			}
+			cp, err := s.stampCheckpointTx(ctx, q, group.ID, uid, st.ID, settledDate, now)
+			if err != nil {
+				return err
+			}
+			newCheckpoints = append(newCheckpoints, checkpointToDTO(cp))
+		}
+
+		summary := fmt.Sprintf("%s paid %s %s via %s",
+			members.Names[fromID], members.Names[toID], ledger.FormatCents(st.AmountCents), st.Method)
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "settlement",
+			EntityID:    st.ID,
+			Action:      "settled",
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{},
+			AfterJson:   sql.NullString{},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+
+		createdSt = SettlementDTO{
+			ID:          st.ID,
+			GroupID:     st.GroupID,
+			FromUserID:  st.FromUserID,
+			FromName:    members.Names[st.FromUserID],
+			ToUserID:    st.ToUserID,
+			ToName:      members.Names[st.ToUserID],
+			AmountCents: st.AmountCents,
+			Method:      st.Method,
+			Note:        st.Note,
+			SettledDate: st.SettledDate,
+			CreatedBy:   st.CreatedBy,
+			CreatedAt:   st.CreatedAt,
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("create settlement failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to record settlement")
+	}
+
+	out := &createSettlementOutput{}
+	out.Body.Settlement = createdSt
+	out.Body.NewCheckpoints = newCheckpoints
+	out.Body.Balances = balDTOs
+	out.Body.SimplifiedTransfers = transferDTOs
+	return out, nil
+}
+
+func computePairwiseOwed(callerID, toUserID string, exps []ledger.Expense, sts []ledger.Settlement) int64 {
+	var net int64 // positive means caller owes toUser
+	for _, exp := range exps {
+		if exp.Deleted {
+			continue
+		}
+		if exp.PaidByUserID == toUserID {
+			net += exp.OwedByUser[callerID]
+		} else if exp.PaidByUserID == callerID {
+			net -= exp.OwedByUser[toUserID]
+		}
+	}
+	for _, st := range sts {
+		if st.FromUserID == callerID && st.ToUserID == toUserID {
+			net -= st.AmountCents
+		} else if st.FromUserID == toUserID && st.ToUserID == callerID {
+			net += st.AmountCents
+		}
+	}
+	return net
+}
+
+func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*venmoLinkOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	toUserID := strings.TrimSpace(in.ToUserID)
+	if toUserID == "" {
+		return nil, huma.Error422UnprocessableEntity("to_user_id is required")
+	}
+	if in.AmountCents < 0 || in.AmountCents > ledger.MaxLedgerAmountCents {
+		return nil, huma.Error422UnprocessableEntity("amount_cents must be non-negative and within ledger bounds")
+	}
+
+	out := &venmoLinkOutput{}
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		toUser, ok := members.ByID[toUserID]
+		if !ok {
+			return huma.Error422UnprocessableEntity("to_user_id must be a group member")
+		}
+		if strings.TrimSpace(toUser.VenmoHandle) == "" {
+			return huma.Error422UnprocessableEntity("recipient has no Venmo handle configured")
+		}
+
+		amountCents := in.AmountCents
+		if amountCents == 0 {
+			_, _, domainExps, _, domainSts, err := loadGroupDomainData(ctx, q, group.ID)
+			if err != nil {
+				return err
+			}
+			if group.SimplifyDebts == 1 {
+				balances := ledger.ComputeLifetimeBalances(members.IDs, domainExps, domainSts)
+				for _, tr := range ledger.SimplifyDebts(balances) {
+					if tr.FromUserID == caller.ID && tr.ToUserID == toUserID {
+						amountCents = tr.AmountCents
+						break
+					}
+				}
+			} else {
+				amountCents = computePairwiseOwed(caller.ID, toUserID, domainExps, domainSts)
+			}
+			if amountCents <= 0 {
+				return huma.Error422UnprocessableEntity("no balance owed to this member")
+			}
+		}
+
+		links, err := ledger.BuildVenmoLinks(toUser.VenmoHandle, amountCents, in.Note)
+		if err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
+		}
+
+		out.Body.Handle = links.Handle
+		out.Body.RecipientName = toUser.Name
+		out.Body.AmountCents = amountCents
+		out.Body.AmountFormatted = links.AmountFormatted
+		out.Body.Note = links.Note
+		out.Body.MobileDeepLink = links.MobileDeepLink
+		out.Body.DesktopURL = links.DesktopURL
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("get venmo link failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to generate Venmo link")
+	}
+	return out, nil
+}
+
+func (s *server) handleGetActivity(ctx context.Context, in *groupPathInput) (*activityOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	var activities []ActivityLogDTO
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		logs, err := q.ListGroupActivityLogs(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		exps, err := q.ListGroupExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		isDeletedExp := make(map[string]bool, len(exps))
+		for _, exp := range exps {
+			isDeletedExp[exp.ID] = exp.DeletedAt.Valid
+		}
+
+		activities = make([]ActivityLogDTO, 0, len(logs))
+		for _, l := range logs {
+			var beforeStr, afterStr string
+			if l.BeforeJson.Valid {
+				beforeStr = l.BeforeJson.String
+			}
+			if l.AfterJson.Valid {
+				afterStr = l.AfterJson.String
+			}
+			canRestore := l.EntityType == "expense" && l.Action == "deleted" && isDeletedExp[l.EntityID]
+			activities = append(activities, ActivityLogDTO{
+				ID:          l.ID,
+				GroupID:     l.GroupID,
+				EntityType:  l.EntityType,
+				EntityID:    l.EntityID,
+				Action:      l.Action,
+				ActorUserID: l.ActorUserID,
+				ActorName:   members.Names[l.ActorUserID],
+				Summary:     l.Summary,
+				BeforeJSON:  beforeStr,
+				AfterJSON:   afterStr,
+				CanRestore:  canRestore,
+				CreatedAt:   l.CreatedAt,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("get activity failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load activity log")
+	}
+
+	out := &activityOutput{}
+	out.Body.Activities = activities
+	return out, nil
+}

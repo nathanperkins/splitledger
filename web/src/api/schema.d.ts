@@ -132,6 +132,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get group activity log
+         * @description Returns the group's newest-first activity log with undo/restore availability metadata.
+         */
+        get: operations["get-group-activity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/default-split": {
         parameters: {
             query?: never;
@@ -152,6 +172,134 @@ export interface paths {
         patch: operations["update-group-default-split"];
         trace?: never;
     };
+    "/api/groups/{groupId}/expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create expense
+         * @description Creates a shared expense with flexible splits, optional itemized tax/tip allocation, tags, metadata, and initial comment.
+         */
+        post: operations["create-expense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/expenses/{expenseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get expense detail and history
+         * @description Returns the unified Item Detail & History view for an expense.
+         */
+        get: operations["get-expense"];
+        put?: never;
+        post?: never;
+        /**
+         * Soft-delete expense
+         * @description Soft-deletes an expense and creates reversal adjustments for any settled members.
+         */
+        delete: operations["delete-expense"];
+        options?: never;
+        head?: never;
+        /**
+         * Update expense
+         * @description Updates an expense in place and reconciles any post-settlement adjustments anchored to each user's latest snapshot.
+         */
+        patch: operations["update-expense"];
+        trace?: never;
+    };
+    "/api/groups/{groupId}/expenses/{expenseId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add expense comment
+         * @description Adds a comment to an expense and records it in the activity log.
+         */
+        post: operations["create-expense-comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/expenses/{expenseId}/preview-edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview expense edit
+         * @description Non-mutating preview showing recalculated splits and post-settlement adjustment deltas per affected member.
+         */
+        post: operations["preview-edit-expense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/expenses/{expenseId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore expense
+         * @description Restores a soft-deleted expense and removes or recomputes post-settlement adjustments.
+         */
+        post: operations["restore-expense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get group ledger feed
+         * @description Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Search and tag filters never alter balance totals.
+         */
+        get: operations["get-group-ledger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/members": {
         parameters: {
             query?: never;
@@ -166,6 +314,90 @@ export interface paths {
          * @description Adds an existing user to the group as a member.
          */
         post: operations["add-group-member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add emoji reaction
+         * @description Adds an arbitrary emoji reaction to an expense or comment in the group.
+         */
+        post: operations["add-reaction"];
+        /**
+         * Remove emoji reaction
+         * @description Removes the authenticated user's emoji reaction from an expense or comment in the group.
+         */
+        delete: operations["delete-reaction"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/settlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record settlement
+         * @description Records a payment between two group members and stamps personal Settlement Line checkpoints only for involved members whose balance hits $0.00.
+         */
+        post: operations["create-settlement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/tags/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggest tags and icon
+         * @description Suggests normalized tags and an emoji icon from group merchant history and deterministic rules.
+         */
+        get: operations["suggest-tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/venmo-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Generate Venmo settle-up links
+         * @description Builds a prefilled Venmo mobile deep link and desktop web fallback URL for settling up with a group member.
+         */
+        get: operations["get-venmo-link"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -196,6 +428,29 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ActivityLogDTO: {
+            action: string;
+            actor_name: string;
+            actor_user_id: string;
+            after_json?: string;
+            before_json?: string;
+            can_restore: boolean;
+            created_at: string;
+            entity_id: string;
+            entity_type: string;
+            group_id: string;
+            id: string;
+            summary: string;
+        };
+        ActivityOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ActivityOutputBody.json
+             */
+            readonly $schema?: string;
+            activities: components["schemas"]["ActivityLogDTO"][] | null;
+        };
         AddGroupMemberInputBody: {
             /**
              * Format: uri
@@ -207,6 +462,119 @@ export interface components {
             email?: string;
             /** @description Existing user ID to add */
             user_id?: string;
+        };
+        AdjustmentDTO: {
+            affected_user_id: string;
+            affected_user_name: string;
+            baseline_checkpoint_id: string;
+            baseline_checkpoint_label: string;
+            /** Format: int64 */
+            baseline_checkpoint_seq: number;
+            baseline_settled_date: string;
+            baseline_splits: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            baseline_total_cents: number;
+            /** Format: int64 */
+            baseline_user_net_cents: number;
+            created_at: string;
+            created_by: string;
+            /** Format: int64 */
+            delta_cents: number;
+            description: string;
+            expense_id: string;
+            group_id: string;
+            icon: string;
+            id: string;
+            /** @enum {string} */
+            kind: "edit" | "reversal";
+            paid_by_name: string;
+            paid_by_user_id: string;
+            settled_checkpoint_id?: string;
+            summary: string;
+            updated_at: string;
+            updated_splits: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            updated_total_cents: number;
+            /** Format: int64 */
+            updated_user_net_cents: number;
+        };
+        CreateCommentInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreateCommentInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Comment text */
+            body: string;
+        };
+        CreateExpenseInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreateExpenseInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Total amount in cents (optional only for itemized mode)
+             */
+            amount_cents?: number;
+            /** @description Optional initial comment */
+            comment?: string;
+            /** @description ISO currency code (defaults to USD; only USD supported) */
+            currency?: string;
+            /** @description Expense description */
+            description: string;
+            /** @description Exact cent amounts per user ID */
+            exact_cents?: {
+                [key: string]: number;
+            };
+            /** @description ISO date (YYYY-MM-DD) */
+            expense_date: string;
+            /** @description Optional emoji icon (auto-suggested if omitted) */
+            icon?: string;
+            /** @description Line items for itemized splits */
+            items?: components["schemas"]["ExpenseItemDTO"][] | null;
+            /** @description Optional arbitrary key/value metadata (max 30 entries) */
+            metadata?: {
+                [key: string]: string;
+            };
+            /** @description User ID of the payer */
+            paid_by_user_id: string;
+            /** @description Participant IDs for equal splits */
+            participants?: string[] | null;
+            /** @description Percentages per user ID (summing to 100) */
+            percents?: {
+                [key: string]: number;
+            };
+            /** @description Optional local:// receipt attachment URI */
+            receipt_uri?: string;
+            /** @description Positive share weights per user ID */
+            shares?: {
+                [key: string]: number;
+            };
+            /**
+             * @description Split mode (omit to apply group default)
+             * @enum {string}
+             */
+            split_mode?: "equal" | "exact" | "percent" | "shares" | "itemized";
+            /** @description Optional freeform tags (max 20, <= 64 bytes each) */
+            tags?: string[] | null;
+            /**
+             * Format: int64
+             * @description Tax amount in cents for itemized splits
+             */
+            tax_cents?: number;
+            /**
+             * Format: int64
+             * @description Tip amount in cents for itemized splits
+             */
+            tip_cents?: number;
         };
         CreateGroupInputBody: {
             /**
@@ -232,6 +600,44 @@ export interface components {
             name: string;
             /** @description Whether Simplify Debts is enabled (defaults to true) */
             simplify_debts?: boolean;
+        };
+        CreateSettlementInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreateSettlementInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Settlement amount in cents
+             */
+            amount_cents: number;
+            /** @description Sender user ID */
+            from_user_id: string;
+            /**
+             * @description Payment method
+             * @enum {string}
+             */
+            method: "venmo" | "zelle" | "cash" | "bank";
+            /** @description Optional note */
+            note?: string;
+            /** @description ISO date (YYYY-MM-DD) */
+            settled_date: string;
+            /** @description Recipient user ID */
+            to_user_id: string;
+        };
+        CreateSettlementOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CreateSettlementOutputBody.json
+             */
+            readonly $schema?: string;
+            balances: components["schemas"]["MemberBalanceDTO"][] | null;
+            new_checkpoints: components["schemas"]["UserCheckpointDTO"][] | null;
+            settlement: components["schemas"]["SettlementDTO"];
+            simplified_transfers: components["schemas"]["TransferSuggestionDTO"][] | null;
         };
         DefaultSplitConfigDTO: {
             /** @description Participant user IDs for equal default splits (empty means all members) */
@@ -266,6 +672,38 @@ export interface components {
             readonly $schema?: string;
             /** @description Available users for development switching */
             users: components["schemas"]["UserDTO"][] | null;
+        };
+        EditPreviewDTO: {
+            affected_user_id: string;
+            affected_user_name: string;
+            /** Format: int64 */
+            already_settled_total_cents: number;
+            /** Format: int64 */
+            already_settled_user_net_cents: number;
+            baseline_checkpoint_id: string;
+            baseline_checkpoint_label: string;
+            baseline_settled_date: string;
+            creates_or_updates_adjustment: boolean;
+            removes_existing_adjustment: boolean;
+            /** Format: int64 */
+            updated_total_cents: number;
+            /** Format: int64 */
+            updated_user_net_cents: number;
+            /** Format: int64 */
+            will_settle_next_delta_cents: number;
+        };
+        EditPreviewResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/EditPreviewResponse.json
+             */
+            readonly $schema?: string;
+            caller_preview?: components["schemas"]["EditPreviewDTO"];
+            previews: components["schemas"]["EditPreviewDTO"][] | null;
+            /** Format: int64 */
+            updated_amount_cents: number;
+            updated_splits: components["schemas"]["ExpenseSplitDTO"][] | null;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -313,6 +751,143 @@ export interface components {
              * @example https://example.com/errors/example
              */
             type: string;
+        };
+        ExpenseCommentDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ExpenseCommentDTO.json
+             */
+            readonly $schema?: string;
+            body: string;
+            created_at: string;
+            expense_id: string;
+            id: string;
+            reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+            user_id: string;
+            user_name: string;
+        };
+        ExpenseDetailDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ExpenseDetailDTO.json
+             */
+            readonly $schema?: string;
+            adjustments: components["schemas"]["AdjustmentDTO"][] | null;
+            /** Format: int64 */
+            amount_cents: number;
+            comments: components["schemas"]["ExpenseCommentDTO"][] | null;
+            created_at: string;
+            created_by: string;
+            currency: string;
+            deleted_at?: string;
+            description: string;
+            expense_date: string;
+            group_id: string;
+            history: components["schemas"]["HistoryEntryDTO"][] | null;
+            icon: string;
+            id: string;
+            items: components["schemas"]["ExpenseItemDTO"][] | null;
+            latest_snapshot?: components["schemas"]["ExpenseSnapshotDTO"];
+            metadata: {
+                [key: string]: string;
+            };
+            open_adjustment?: components["schemas"]["AdjustmentDTO"];
+            paid_by_name: string;
+            paid_by_user_id: string;
+            reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+            receipt_uri?: string;
+            /** @enum {string} */
+            split_mode: "equal" | "exact" | "percent" | "shares" | "itemized";
+            splits: components["schemas"]["ExpenseSplitDTO"][] | null;
+            tags: string[] | null;
+            /** Format: int64 */
+            tax_cents: number;
+            /** Format: int64 */
+            tip_cents: number;
+            updated_at: string;
+            /** Format: int64 */
+            user_net_cents: number;
+        };
+        ExpenseEditFieldsBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ExpenseEditFieldsBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            amount_cents?: number;
+            currency?: string;
+            description?: string;
+            exact_cents?: {
+                [key: string]: number;
+            };
+            expense_date?: string;
+            icon?: string;
+            items?: components["schemas"]["ExpenseItemDTO"][] | null;
+            metadata?: {
+                [key: string]: string;
+            };
+            paid_by_user_id?: string;
+            participants?: string[] | null;
+            percents?: {
+                [key: string]: number;
+            };
+            receipt_uri?: string;
+            shares?: {
+                [key: string]: number;
+            };
+            /** @enum {string} */
+            split_mode?: "equal" | "exact" | "percent" | "shares" | "itemized";
+            tags?: string[] | null;
+            /** Format: int64 */
+            tax_cents?: number;
+            /** Format: int64 */
+            tip_cents?: number;
+        };
+        ExpenseItemDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            assigned_user_ids: string[] | null;
+            id?: string;
+            name: string;
+            /** Format: int64 */
+            quantity: number;
+        };
+        ExpenseSnapshotDTO: {
+            checkpoint_label: string;
+            /** Format: int64 */
+            checkpoint_seq: number;
+            checkpoint_settled_date: string;
+            created_at: string;
+            description: string;
+            expense_date: string;
+            expense_id: string;
+            icon: string;
+            id: string;
+            /** Format: int64 */
+            owed_cents: number;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            splits: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            total_cents: number;
+            user_checkpoint_id: string;
+            user_id: string;
+            /** Format: int64 */
+            user_net_cents: number;
+        };
+        ExpenseSplitDTO: {
+            /** Format: int64 */
+            owed_cents: number;
+            /** Format: double */
+            share_value: number;
+            user_id: string;
+            user_name: string;
         };
         GroupDetailDTO: {
             /**
@@ -383,6 +958,42 @@ export interface components {
             /** @description Service health status */
             status: string;
         };
+        HistoryEntryDTO: {
+            actor_name: string;
+            actor_user_id: string;
+            after_json?: string;
+            before_json?: string;
+            checkpoint_label?: string;
+            created_at: string;
+            detail: string;
+            event: string;
+            id: string;
+            summary: string;
+        };
+        LedgerResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/LedgerResponse.json
+             */
+            readonly $schema?: string;
+            balances: components["schemas"]["MemberBalanceDTO"][] | null;
+            checkpoints: components["schemas"]["UserCheckpointDTO"][] | null;
+            group_id: string;
+            latest_checkpoint?: components["schemas"]["UserCheckpointDTO"];
+            open_adjustments: components["schemas"]["AdjustmentDTO"][] | null;
+            /** Format: int64 */
+            open_cycle_net_cents: number;
+            open_expenses: components["schemas"]["OpenExpenseSummaryDTO"][] | null;
+            open_settlements: components["schemas"]["SettlementDTO"][] | null;
+            /** Format: int64 */
+            settled_count: number;
+            settled_items: components["schemas"]["SettledItemDTO"][] | null;
+            simplified_transfers: components["schemas"]["TransferSuggestionDTO"][] | null;
+            simplify_debts: boolean;
+            /** Format: int64 */
+            your_balance_cents: number;
+        };
         ListGroupsOutputBody: {
             /**
              * Format: uri
@@ -400,6 +1011,143 @@ export interface components {
              */
             readonly $schema?: string;
             ok: boolean;
+        };
+        MemberBalanceDTO: {
+            /** Format: int64 */
+            balance_cents: number;
+            email: string;
+            name: string;
+            user_id: string;
+            venmo_handle: string;
+        };
+        OpenExpenseSummaryDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            /** Format: int64 */
+            comment_count: number;
+            created_at: string;
+            currency: string;
+            description: string;
+            expense_date: string;
+            icon: string;
+            id: string;
+            is_backdated: boolean;
+            metadata: {
+                [key: string]: string;
+            };
+            paid_by_name: string;
+            paid_by_user_id: string;
+            reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+            split_mode: string;
+            splits: components["schemas"]["ExpenseSplitDTO"][] | null;
+            tags: string[] | null;
+            updated_at: string;
+            /** Format: int64 */
+            user_net_cents: number;
+        };
+        ReactionBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReactionBody.json
+             */
+            readonly $schema?: string;
+            /** @description Arbitrary emoji string */
+            emoji: string;
+            /** @description Target expense or comment ID */
+            entity_id: string;
+            /**
+             * @description Target entity type
+             * @enum {string}
+             */
+            entity_type: "expense" | "comment";
+        };
+        ReactionGroupDTO: {
+            /** Format: int64 */
+            count: number;
+            emoji: string;
+            reacted_by_me: boolean;
+            user_ids: string[] | null;
+            user_names: string[] | null;
+        };
+        ReactionOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReactionOutputBody.json
+             */
+            readonly $schema?: string;
+            entity_id: string;
+            entity_type: string;
+            reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+        };
+        SettledItemDTO: {
+            /** Format: int64 */
+            adjusted_delta_cents: number;
+            /** Format: int64 */
+            adjusted_total_cents: number;
+            checkpoint_id: string;
+            checkpoint_label: string;
+            /** Format: int64 */
+            checkpoint_seq: number;
+            /** Format: int64 */
+            comment_count: number;
+            description: string;
+            expense_date: string;
+            expense_id: string;
+            icon: string;
+            open_adjustment_id?: string;
+            /** Format: int64 */
+            owed_cents: number;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+            removed_above_line: boolean;
+            settled_date: string;
+            snapshot_id: string;
+            splits: {
+                [key: string]: number;
+            };
+            tags: string[] | null;
+            /** Format: int64 */
+            total_cents: number;
+            /** Format: int64 */
+            user_net_cents: number;
+        };
+        SettlementDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            created_at: string;
+            created_by: string;
+            from_name: string;
+            from_user_id: string;
+            group_id: string;
+            id: string;
+            /** @enum {string} */
+            method: "venmo" | "zelle" | "cash" | "bank";
+            note: string;
+            settled_date: string;
+            to_name: string;
+            to_user_id: string;
+        };
+        TagSuggestOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/TagSuggestOutputBody.json
+             */
+            readonly $schema?: string;
+            icon: string;
+            tags: string[] | null;
+        };
+        TransferSuggestionDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            from_name: string;
+            from_user_id: string;
+            to_name: string;
+            to_user_id: string;
+            to_venmo_handle: string;
         };
         UpdateDefaultSplitInputBody: {
             /**
@@ -428,6 +1176,16 @@ export interface components {
             /** @description Updated Venmo handle (empty string clears it) */
             venmo_handle?: string;
         };
+        UserCheckpointDTO: {
+            created_at: string;
+            id: string;
+            label: string;
+            /** Format: int64 */
+            seq: number;
+            settled_date: string;
+            settlement_id: string;
+            user_id: string;
+        };
         UserDTO: {
             /**
              * Format: uri
@@ -447,6 +1205,22 @@ export interface components {
             name: string;
             /** @description Venmo handle without leading @ */
             venmo_handle: string;
+        };
+        VenmoLinkOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/VenmoLinkOutputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            amount_cents: number;
+            amount_formatted: string;
+            desktop_url: string;
+            handle: string;
+            mobile_deep_link: string;
+            note: string;
+            recipient_name: string;
         };
     };
     responses: never;
@@ -706,6 +1480,38 @@ export interface operations {
             };
         };
     };
+    "get-group-activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "update-group-default-split": {
         parameters: {
             query?: never;
@@ -742,6 +1548,297 @@ export interface operations {
             };
         };
     };
+    "create-expense": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateExpenseInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpenseDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-expense": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpenseDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-expense": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpenseDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-expense": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpenseEditFieldsBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpenseDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-expense-comment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCommentInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpenseCommentDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-edit-expense": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpenseEditFieldsBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditPreviewResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "restore-expense": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpenseDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-group-ledger": {
+        parameters: {
+            query?: {
+                /** @description Case-insensitive search query */
+                q?: string;
+                /** @description Exact tag filter */
+                tag?: string;
+                /** @description Include settled items beneath checkpoints */
+                include_settled?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "add-group-member": {
         parameters: {
             query?: never;
@@ -765,6 +1862,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GroupDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "add-reaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReactionBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-reaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReactionBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-settlement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSettlementInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateSettlementOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "suggest-tags": {
+        parameters: {
+            query?: {
+                /** @description Expense description or merchant name */
+                description?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagSuggestOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-venmo-link": {
+        parameters: {
+            query?: {
+                /** @description Recipient group member user ID */
+                to_user_id?: string;
+                /** @description Optional explicit payment amount in cents */
+                amount_cents?: number;
+                /** @description Optional Venmo payment note */
+                note?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VenmoLinkOutputBody"];
                 };
             };
             /** @description Error */
