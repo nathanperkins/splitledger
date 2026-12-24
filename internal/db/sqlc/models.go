@@ -166,26 +166,31 @@ type ImportDraftRow struct {
 	DraftID                  string         `json:"draft_id"`
 	RowIndex                 int64          `json:"row_index"`
 	RowDate                  string         `json:"row_date"`
+	Payee                    string         `json:"payee"`
 	Description              string         `json:"description"`
 	AmountMinor              int64          `json:"amount_minor"`
 	IsRefund                 int64          `json:"is_refund"`
+	IsSettlement             int64          `json:"is_settlement"`
+	SettlementToUserID       sql.NullString `json:"settlement_to_user_id"`
+	SettlementMethod         string         `json:"settlement_method"`
+	Note                     string         `json:"note"`
+	Category                 string         `json:"category"`
 	TagsJson                 string         `json:"tags_json"`
+	MetadataJson             string         `json:"metadata_json"`
 	PaidByUserID             string         `json:"paid_by_user_id"`
 	SplitMode                string         `json:"split_mode"`
 	SplitConfigJson          string         `json:"split_config_json"`
 	Fingerprint              string         `json:"fingerprint"`
 	DuplicateOfExpenseID     sql.NullString `json:"duplicate_of_expense_id"`
 	DuplicateReason          string         `json:"duplicate_reason"`
+	ReplaceExisting          int64          `json:"replace_existing"`
+	ReplaceExpenseID         sql.NullString `json:"replace_expense_id"`
 	SuggestedParentExpenseID sql.NullString `json:"suggested_parent_expense_id"`
 	Selected                 int64          `json:"selected"`
 	CommittedAt              sql.NullString `json:"committed_at"`
 	CommittedExpenseID       sql.NullString `json:"committed_expense_id"`
 	CommittedRefundID        sql.NullString `json:"committed_refund_id"`
-	Category                 string         `json:"category"`
-	Payee                    string         `json:"payee"`
-	ReplaceExisting          int64          `json:"replace_existing"`
-	ReplaceExpenseID         sql.NullString `json:"replace_expense_id"`
-	MetadataJson             string         `json:"metadata_json"`
+	CommittedSettlementID    sql.NullString `json:"committed_settlement_id"`
 }
 
 type PushSubscription struct {
@@ -297,6 +302,7 @@ type User struct {
 	AvatarEmoji string         `json:"avatar_emoji"`
 	AvatarColor string         `json:"avatar_color"`
 	AvatarUri   sql.NullString `json:"avatar_uri"`
+	IsStub      int64          `json:"is_stub"`
 }
 
 type UserCheckpoint struct {

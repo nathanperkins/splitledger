@@ -84,3 +84,10 @@ Feature: Ephemeral Statement Import and Private Drafts
     When "Alex" clicks "Commit Selected"
     Then the committed "BLUE BOTTLE COFFEE" expense includes metadata "order_id"="BB-100" and "store"="Hayes Valley"
 
+  Scenario: Splitwise JSON export import creates exact splits, inverts settlements, carries opening balances, and enrolls placeholder members on commit
+    When "Alex" inspects and parses a synthetic Splitwise JSON export with a placeholder member "Jordan" and an opening balance cutoff
+    Then the Splitwise draft includes an opening balance carry-forward expense and an inverted settlement payment
+    And placeholder member "Jordan" is not yet in "Household" before commit
+    When "Alex" clicks "Commit Selected"
+    Then placeholder member "Jordan" is enrolled in "Household" as a non-loginable member
+    And the committed Splitwise settlement and expense are persisted chronologically with notes

@@ -910,6 +910,132 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	}, nil
 }
 
+type createSettlementTxResult struct {
+	Settlement          SettlementDTO
+	NewCheckpoints      []UserCheckpointDTO
+	Balances            []MemberBalanceDTO
+	SimplifiedTransfers []TransferSuggestionDTO
+	PushBody            string
+}
+
+func (s *server) createSettlementTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	caller *sqlc.User,
+	group sqlc.Group,
+	members groupMembersData,
+	fromID, toID string,
+	amountMinor int64,
+	method, note, settledDate, now string,
+) (createSettlementTxResult, error) {
+	st, err := q.CreateSettlement(ctx, sqlc.CreateSettlementParams{
+		ID:          db.NewID(),
+		GroupID:     group.ID,
+		FromUserID:  fromID,
+		ToUserID:    toID,
+		AmountMinor: amountMinor,
+		Method:      method,
+		Note:        note,
+		SettledDate: settledDate,
+		CreatedBy:   caller.ID,
+		CreatedAt:   now,
+	})
+	if err != nil {
+		return createSettlementTxResult{}, err
+	}
+
+	dd, err := loadGroupDomainData(ctx, q, group.ID)
+	if err != nil {
+		return createSettlementTxResult{}, err
+	}
+	balances := ledger.ComputeLifetimeBalancesWithRefunds(members.IDs, dd.domainExps, dd.domainRefunds, dd.domainSts)
+	balDTOs, transferDTOs := buildBalanceAndTransferDTOs(members, balances)
+
+	createdSt := settlementToDTO(st, members.Names)
+
+	involved := []string{fromID, toID}
+	slices.Sort(involved)
+
+	newCheckpoints := []UserCheckpointDTO{}
+	for _, uid := range involved {
+		if balances[uid] != 0 {
+			continue
+		}
+		cp, err := s.stampCheckpointTx(ctx, q, group.ID, uid, st.ID, settledDate, now)
+		if err != nil {
+			return createSettlementTxResult{}, err
+		}
+		stCopy := createdSt
+		cpDTO := checkpointToDTO(cp)
+		cpDTO.Settlement = &stCopy
+		newCheckpoints = append(newCheckpoints, cpDTO)
+	}
+
+	summary := fmt.Sprintf("%s paid %s %s via %s",
+		members.Names[fromID], members.Names[toID], ledger.FormatMinor(st.AmountMinor), st.Method)
+	pushBody := summary
+	if len(newCheckpoints) > 0 {
+		pushBody = fmt.Sprintf("%s — Settlement Line checkpoint stamped", summary)
+	}
+	sortedCheckpoints := slices.Clone(newCheckpoints)
+	slices.SortFunc(sortedCheckpoints, func(a, b UserCheckpointDTO) int {
+		na := strings.ToLower(memberDisplayName(members.Names, a.UserID))
+		nb := strings.ToLower(memberDisplayName(members.Names, b.UserID))
+		if na != nb {
+			return strings.Compare(na, nb)
+		}
+		return strings.Compare(a.UserID, b.UserID)
+	})
+	var cpLabels []string
+	for _, cp := range sortedCheckpoints {
+		cpLabels = append(cpLabels, fmt.Sprintf("%s: %s", memberDisplayName(members.Names, cp.UserID), cp.Label))
+	}
+	auditAfter := struct {
+		SettlementID string   `json:"settlement_id"`
+		FromUserID   string   `json:"from_user_id"`
+		FromName     string   `json:"from_name"`
+		ToUserID     string   `json:"to_user_id"`
+		ToName       string   `json:"to_name"`
+		AmountMinor  int64    `json:"amount_minor"`
+		Method       string   `json:"method"`
+		SettledDate  string   `json:"settled_date"`
+		Note         string   `json:"note,omitempty"`
+		Checkpoints  []string `json:"checkpoints,omitempty"`
+	}{
+		SettlementID: st.ID,
+		FromUserID:   st.FromUserID,
+		FromName:     members.Names[st.FromUserID],
+		ToUserID:     st.ToUserID,
+		ToName:       members.Names[st.ToUserID],
+		AmountMinor:  st.AmountMinor,
+		Method:       st.Method,
+		SettledDate:  st.SettledDate,
+		Note:         st.Note,
+		Checkpoints:  cpLabels,
+	}
+	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		ID:          db.NewID(),
+		GroupID:     group.ID,
+		EntityType:  "settlement",
+		EntityID:    st.ID,
+		Action:      "settled",
+		ActorUserID: caller.ID,
+		Summary:     summary,
+		BeforeJson:  sql.NullString{},
+		AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
+		CreatedAt:   now,
+	}); err != nil {
+		return createSettlementTxResult{}, err
+	}
+	return createSettlementTxResult{
+		Settlement:          createdSt,
+		NewCheckpoints:      newCheckpoints,
+		Balances:            balDTOs,
+		SimplifiedTransfers: transferDTOs,
+		PushBody:            pushBody,
+	}, nil
+}
+
 func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlementInput) (*createSettlementOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
@@ -931,13 +1057,9 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 	note := strings.TrimSpace(in.Body.Note)
 
 	var (
-		createdSt      SettlementDTO
-		newCheckpoints []UserCheckpointDTO
-		balDTOs        []MemberBalanceDTO
-		transferDTOs   []TransferSuggestionDTO
-		actorID        string
-		groupName      string
-		pushBody       string
+		res       createSettlementTxResult
+		actorID   string
+		groupName string
 	)
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
@@ -957,107 +1079,8 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			return huma.Error422UnprocessableEntity("to_user_id must be a group member")
 		}
 
-		now := db.NowRFC3339()
-		st, err := q.CreateSettlement(ctx, sqlc.CreateSettlementParams{
-			ID:          db.NewID(),
-			GroupID:     group.ID,
-			FromUserID:  fromID,
-			ToUserID:    toID,
-			AmountMinor: in.Body.AmountMinor,
-			Method:      method,
-			Note:        note,
-			SettledDate: settledDate,
-			CreatedBy:   caller.ID,
-			CreatedAt:   now,
-		})
-		if err != nil {
-			return err
-		}
-
-		dd, err := loadGroupDomainData(ctx, q, group.ID)
-		if err != nil {
-			return err
-		}
-		balances := ledger.ComputeLifetimeBalancesWithRefunds(members.IDs, dd.domainExps, dd.domainRefunds, dd.domainSts)
-		balDTOs, transferDTOs = buildBalanceAndTransferDTOs(members, balances)
-
-		createdSt = settlementToDTO(st, members.Names)
-
-		involved := []string{fromID, toID}
-		slices.Sort(involved)
-
-		newCheckpoints = []UserCheckpointDTO{}
-		for _, uid := range involved {
-			if balances[uid] != 0 {
-				continue
-			}
-			cp, err := s.stampCheckpointTx(ctx, q, group.ID, uid, st.ID, settledDate, now)
-			if err != nil {
-				return err
-			}
-			stCopy := createdSt
-			cpDTO := checkpointToDTO(cp)
-			cpDTO.Settlement = &stCopy
-			newCheckpoints = append(newCheckpoints, cpDTO)
-		}
-
-		summary := fmt.Sprintf("%s paid %s %s via %s",
-			members.Names[fromID], members.Names[toID], ledger.FormatMinor(st.AmountMinor), st.Method)
-		pushBody = summary
-		if len(newCheckpoints) > 0 {
-			pushBody = fmt.Sprintf("%s — Settlement Line checkpoint stamped", summary)
-		}
-		sortedCheckpoints := slices.Clone(newCheckpoints)
-		slices.SortFunc(sortedCheckpoints, func(a, b UserCheckpointDTO) int {
-			na := strings.ToLower(memberDisplayName(members.Names, a.UserID))
-			nb := strings.ToLower(memberDisplayName(members.Names, b.UserID))
-			if na != nb {
-				return strings.Compare(na, nb)
-			}
-			return strings.Compare(a.UserID, b.UserID)
-		})
-		var cpLabels []string
-		for _, cp := range sortedCheckpoints {
-			cpLabels = append(cpLabels, fmt.Sprintf("%s: %s", memberDisplayName(members.Names, cp.UserID), cp.Label))
-		}
-		auditAfter := struct {
-			SettlementID string   `json:"settlement_id"`
-			FromUserID   string   `json:"from_user_id"`
-			FromName     string   `json:"from_name"`
-			ToUserID     string   `json:"to_user_id"`
-			ToName       string   `json:"to_name"`
-			AmountMinor  int64    `json:"amount_minor"`
-			Method       string   `json:"method"`
-			SettledDate  string   `json:"settled_date"`
-			Note         string   `json:"note,omitempty"`
-			Checkpoints  []string `json:"checkpoints,omitempty"`
-		}{
-			SettlementID: st.ID,
-			FromUserID:   st.FromUserID,
-			FromName:     members.Names[st.FromUserID],
-			ToUserID:     st.ToUserID,
-			ToName:       members.Names[st.ToUserID],
-			AmountMinor:  st.AmountMinor,
-			Method:       st.Method,
-			SettledDate:  st.SettledDate,
-			Note:         st.Note,
-			Checkpoints:  cpLabels,
-		}
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
-			ID:          db.NewID(),
-			GroupID:     group.ID,
-			EntityType:  "settlement",
-			EntityID:    st.ID,
-			Action:      "settled",
-			ActorUserID: caller.ID,
-			Summary:     summary,
-			BeforeJson:  sql.NullString{},
-			AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
-			CreatedAt:   now,
-		}); err != nil {
-			return err
-		}
-		return nil
+		res, err = s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, in.Body.AmountMinor, method, note, settledDate, db.NowRFC3339())
+		return err
 	})
 	if err != nil {
 		var statusErr huma.StatusError
@@ -1070,16 +1093,16 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
-		Body:  pushBody,
+		Body:  res.PushBody,
 		URL:   "/",
-		Tag:   "settlement-" + createdSt.ID,
+		Tag:   "settlement-" + res.Settlement.ID,
 	})
 
 	out := &createSettlementOutput{}
-	out.Body.Settlement = createdSt
-	out.Body.NewCheckpoints = newCheckpoints
-	out.Body.Balances = balDTOs
-	out.Body.SimplifiedTransfers = transferDTOs
+	out.Body.Settlement = res.Settlement
+	out.Body.NewCheckpoints = res.NewCheckpoints
+	out.Body.Balances = res.Balances
+	out.Body.SimplifiedTransfers = res.SimplifiedTransfers
 	return out, nil
 }
 

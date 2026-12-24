@@ -29,7 +29,7 @@ func AuthMiddleware(sessions *SessionManager, queries *sqlc.Queries) func(http.H
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if sessions != nil && queries != nil {
 				if userID, err := sessions.UserIDFromRequest(r); err == nil {
-					if user, err := queries.GetUserByID(r.Context(), userID); err == nil {
+					if user, err := queries.GetUserByID(r.Context(), userID); err == nil && user.IsStub == 0 {
 						u := user
 						r = r.WithContext(WithUser(r.Context(), &u))
 					}

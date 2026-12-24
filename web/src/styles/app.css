@@ -2881,6 +2881,240 @@ dialog::backdrop {
   }
 }
 
+/* Splitwise JSON Import Setup & Scalable Draft Review */
+.splitwise-setup-card {
+  border-color: var(--color-accent);
+}
+
+.splitwise-setup-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.splitwise-subheading {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.splitwise-group-row {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.splitwise-group-stats {
+  overflow-wrap: anywhere;
+}
+
+.splitwise-friends-box {
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+
+.splitwise-mapping-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.splitwise-mapping-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+
+.splitwise-mapping-source {
+  display: grid;
+  gap: 0.1rem;
+  min-inline-size: 0;
+  flex: 1 1 9rem;
+}
+
+.splitwise-mapping-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  flex: 2 1 24rem;
+  min-inline-size: 0;
+}
+
+.splitwise-mapping-controls select.input {
+  flex: 1.5 1 17rem;
+  min-inline-size: 0;
+}
+
+.splitwise-mapping-controls input.input {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+}
+
+.splitwise-date-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.import-balance-preview {
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface-subtle);
+  background-color: light-dark(#f3ede3, #26211c);
+}
+
+.import-balance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.5rem 0.85rem;
+}
+
+.import-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.import-filter-chips,
+.import-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.import-compact-row {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  min-inline-size: 0;
+}
+
+.import-compact-row.is-duplicate {
+  border-color: var(--color-warn-border);
+  background-color: var(--color-surface);
+  background-color: light-dark(#fffdf7, #241d15);
+}
+
+.import-compact-row.is-warning {
+  border-color: var(--color-danger);
+  background-color: var(--color-surface);
+  background-color: light-dark(#fff7f7, #291818);
+}
+
+.import-compact-row.is-committed {
+  opacity: 0.78;
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-ok-border);
+}
+
+.import-compact-check {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.import-compact-check input[type='checkbox'] {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.import-compact-date {
+  font-size: 0.78rem;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.import-compact-main {
+  display: grid;
+  gap: 0.05rem;
+  min-inline-size: 0;
+}
+
+.import-compact-title {
+  font-size: 0.875rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.import-compact-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.import-compact-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.import-compact-error {
+  grid-column: 2 / -1;
+  font-size: 0.8125rem;
+  color: var(--color-danger);
+  margin: 0;
+}
+
+.import-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding-top: 0.35rem;
+}
+
+@media (max-width: 640px) {
+  .splitwise-date-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .import-compact-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.3rem 0.5rem;
+  }
+
+  .import-compact-date,
+  .import-compact-type,
+  .import-compact-main,
+  .import-compact-flags,
+  .import-compact-error {
+    grid-column: 2 / -1;
+  }
+
+  .import-compact-actions {
+    grid-column: 2 / -1;
+    justify-content: space-between;
+    align-items: center;
+    padding-top: 0.15rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .import-compact-row,
+  .splitwise-mapping-row,
+  .import-balance-preview {
+    border: 1px solid CanvasText;
+  }
+}
+
 /* Group Settings View */
 .settings-general-grid {
   align-items: start;

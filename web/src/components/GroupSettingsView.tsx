@@ -138,9 +138,18 @@ export function GroupSettingsView({
                         (You)
                       </span>
                     )}
+                    {m.is_stub && (
+                      <span
+                        className="badge badge-warn"
+                        style={{ marginInlineStart: '0.4rem' }}
+                        title="Placeholder member (cannot sign in)"
+                      >
+                        Placeholder
+                      </span>
+                    )}
                   </div>
                   <div className="card-meta">
-                    {m.email}
+                    {m.is_stub ? 'No login account (placeholder)' : m.email}
                     {m.venmo_handle ? ` · @${m.venmo_handle}` : ''}
                   </div>
                 </div>

@@ -93,6 +93,12 @@ func registerStatementImportSteps(ctx *godog.ScenarioContext, sc *scenarioContex
 	ctx.Step(`^"([^"]*)" in draft "([^"]*)" still displays metadata pairs "([^"]*)"="([^"]*)" and "([^"]*)"="([^"]*)"$`, sc.thenDraftRowStillDisplaysMetadataPairs)
 	ctx.Step(`^"([^"]*)" clicks "Commit Selected"$`, sc.whenActorClicksCommitSelected)
 	ctx.Step(`^the committed "([^"]*)" expense includes metadata "([^"]*)"="([^"]*)" and "([^"]*)"="([^"]*)"$`, sc.thenCommittedExpenseIncludesMetadataPairs)
+
+	ctx.Step(`^"([^"]*)" inspects and parses a synthetic Splitwise JSON export with a placeholder member "([^"]*)" and an opening balance cutoff$`, sc.whenInspectsAndParsesSplitwiseJSON)
+	ctx.Step(`^the Splitwise draft includes an opening balance carry-forward expense and an inverted settlement payment$`, sc.thenSplitwiseDraftHasOpeningAndInvertedSettlement)
+	ctx.Step(`^placeholder member "([^"]*)" is not yet in "([^"]*)" before commit$`, sc.thenPlaceholderNotInGroupYet)
+	ctx.Step(`^placeholder member "([^"]*)" is enrolled in "([^"]*)" as a non-loginable member$`, sc.thenPlaceholderEnrolledAsStub)
+	ctx.Step(`^the committed Splitwise settlement and expense are persisted chronologically with notes$`, sc.thenSplitwiseCommittedChronologicallyWithNotes)
 }
 
 func (sc *scenarioContext) givenGroupDefaultSplitSimple(groupName, mode string) error {
@@ -942,4 +948,330 @@ func (sc *scenarioContext) thenCommittedExpenseIncludesMetadataPairs(desc, k1, v
 		}
 	}
 	return fmt.Errorf("committed expense %q not found in commit response", desc)
+}
+
+func (sc *scenarioContext) postSplitwiseMultipart(asUserID, endpoint, filename string, data []byte, fields map[string]string) (int, []byte, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, filename))
+	hdr.Set("Content-Type", "application/json")
+	part, err := mw.CreatePart(hdr)
+	if err != nil {
+		return 0, nil, err
+	}
+	if _, err := part.Write(data); err != nil {
+		return 0, nil, err
+	}
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			return 0, nil, err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return 0, nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, sc.server.URL+endpoint, &buf)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Accept", "application/json")
+	if asUserID != "" {
+		c, err := sc.cookieFor(asUserID)
+		if err != nil {
+			return 0, nil, err
+		}
+		req.AddCookie(c)
+	}
+	resp, err := sc.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, body, err
+}
+
+func (sc *scenarioContext) whenInspectsAndParsesSplitwiseJSON(userName, stubName string) error {
+	actor, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	sam, err := sc.userByName("Sam")
+	if err != nil {
+		return err
+	}
+	sc.activeUserID = actor.ID
+
+	payload := map[string]any{
+		"user": map[string]any{
+			"id":         101,
+			"first_name": actor.Name,
+			"last_name":  "",
+			"email":      actor.Email,
+		},
+		"groups": []map[string]any{
+			{
+				"id":   555,
+				"name": "Household Export",
+				"members": []map[string]any{
+					{"id": 101, "first_name": actor.Name, "last_name": "", "email": actor.Email},
+					{"id": 102, "first_name": sam.Name, "last_name": "", "email": sam.Email},
+					{"id": 103, "first_name": stubName, "last_name": "", "email": "jordan-external@example.test"},
+				},
+			},
+		},
+		"friends": []map[string]any{},
+		"expenses": []map[string]any{
+			// Pre-cutoff expense (< 2026-12-01): Sam owes Alex $25.00
+			{
+				"id":            1001,
+				"group_id":      555,
+				"description":   "Pre-cutoff utilities",
+				"details":       "November bill",
+				"payment":       false,
+				"cost":          "50.00",
+				"currency_code": "USD",
+				"date":          "2026-11-20T12:00:00Z",
+				"deleted_at":    nil,
+				"category":      map[string]any{"id": 5, "name": "Utilities"},
+				"repayments":    []map[string]any{{"from": 102, "to": 101, "amount": "25.00"}},
+				"users": []map[string]any{
+					{"user_id": 101, "paid_share": "50.00", "owed_share": "25.00"},
+					{"user_id": 102, "paid_share": "0.00", "owed_share": "25.00"},
+				},
+			},
+			// Post-cutoff 3-person expense involving stub user Jordan
+			{
+				"id":            1002,
+				"group_id":      555,
+				"description":   "Group Pizza Night",
+				"details":       "Shared dinner after move-in",
+				"payment":       false,
+				"cost":          "90.00",
+				"currency_code": "USD",
+				"date":          "2026-12-05T19:00:00Z",
+				"deleted_at":    nil,
+				"category":      map[string]any{"id": 13, "name": "Dining out"},
+				"repayments": []map[string]any{
+					{"from": 102, "to": 101, "amount": "30.00"},
+					{"from": 103, "to": 101, "amount": "30.00"},
+				},
+				"users": []map[string]any{
+					{"user_id": 101, "paid_share": "90.00", "owed_share": "30.00"},
+					{"user_id": 102, "paid_share": "0.00", "owed_share": "30.00"},
+					{"user_id": 103, "paid_share": "0.00", "owed_share": "30.00"},
+				},
+			},
+			// Splitwise payment: true encodes debt reversal {from: Alex(101), to: Sam(102)}
+			// which means Sam actually paid Alex $25.00 via Venmo.
+			{
+				"id":                 1003,
+				"group_id":           555,
+				"description":        "Payment",
+				"details":            "November balance settled",
+				"payment":            true,
+				"cost":               "25.00",
+				"currency_code":      "USD",
+				"date":               "2026-12-10T10:00:00Z",
+				"deleted_at":         nil,
+				"transaction_method": "venmo",
+				"transaction_id":     "TX-VENMO-900",
+				"category":           map[string]any{"id": 0, "name": "General"},
+				"repayments":         []map[string]any{{"from": 101, "to": 102, "amount": "25.00"}},
+				"users": []map[string]any{
+					{"user_id": 102, "paid_share": "25.00", "owed_share": "0.00"},
+					{"user_id": 101, "paid_share": "0.00", "owed_share": "25.00"},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+
+	inspectCode, inspectBody, err := sc.postSplitwiseMultipart(
+		actor.ID,
+		"/api/groups/"+sc.activeGroup+"/imports/splitwise/inspect",
+		"export.json",
+		raw,
+		nil,
+	)
+	if err != nil {
+		return err
+	}
+	if inspectCode != http.StatusOK {
+		return fmt.Errorf("splitwise inspect failed (%d): %s", inspectCode, string(inspectBody))
+	}
+	var inspected api.SplitwiseInspectResponse
+	if err := json.Unmarshal(inspectBody, &inspected); err != nil {
+		return fmt.Errorf("decode splitwise inspect: %w", err)
+	}
+	if len(inspected.Groups) != 1 || inspected.Groups[0].LatestSettlementDate != "2026-12-10" {
+		return fmt.Errorf("unexpected inspect groups: %+v", inspected.Groups)
+	}
+
+	mappings, err := json.Marshal(map[string]api.SplitwiseMemberMappingAction{
+		"101": {Action: "map", UserID: actor.ID},
+		"102": {Action: "map", UserID: sam.ID},
+		"103": {Action: "create_stub", Name: stubName},
+	})
+	if err != nil {
+		return err
+	}
+
+	parseCode, parseBody, err := sc.postSplitwiseMultipart(
+		actor.ID,
+		"/api/groups/"+sc.activeGroup+"/imports/splitwise/parse",
+		"export.json",
+		raw,
+		map[string]string{
+			"splitwise_group_id":      "555",
+			"member_mappings_json":    string(mappings),
+			"date_from":               "2026-12-01",
+			"include_settlements":     "true",
+			"include_opening_balance": "true",
+		},
+	)
+	if err != nil {
+		return err
+	}
+	if parseCode != http.StatusCreated {
+		return fmt.Errorf("splitwise parse failed (%d): %s", parseCode, string(parseBody))
+	}
+	var parsed api.SplitwiseParseResponse
+	if err := json.Unmarshal(parseBody, &parsed); err != nil {
+		return fmt.Errorf("decode splitwise parse: %w", err)
+	}
+	sc.lastImportDraft = &parsed.Draft
+	return nil
+}
+
+func (sc *scenarioContext) thenSplitwiseDraftHasOpeningAndInvertedSettlement() error {
+	if sc.lastImportDraft == nil {
+		return fmt.Errorf("no active Splitwise draft")
+	}
+	alex, err := sc.userByName("Alex")
+	if err != nil {
+		return err
+	}
+	sam, err := sc.userByName("Sam")
+	if err != nil {
+		return err
+	}
+	var hasOpening, hasSettlement bool
+	for _, r := range sc.lastImportDraft.Rows {
+		if r.Metadata["splitwise_opening_balance"] == "true" && r.AmountMinor == 2500 && r.RowDate == "2026-12-01" {
+			hasOpening = true
+		}
+		if r.IsSettlement {
+			if r.PaidByUserID != sam.ID || r.SettlementToUserID != alex.ID {
+				return fmt.Errorf("settlement direction not inverted: paid_by=%s to=%s (want %s -> %s)",
+					r.PaidByUserID, r.SettlementToUserID, sam.ID, alex.ID)
+			}
+			if r.SettlementMethod != "venmo" || r.AmountMinor != 2500 {
+				return fmt.Errorf("unexpected settlement row: %+v", r)
+			}
+			hasSettlement = true
+		}
+	}
+	if !hasOpening {
+		return fmt.Errorf("missing opening balance carry-forward row in draft: %+v", sc.lastImportDraft.Rows)
+	}
+	if !hasSettlement {
+		return fmt.Errorf("missing inverted settlement row in draft: %+v", sc.lastImportDraft.Rows)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenPlaceholderNotInGroupYet(stubName, groupName string) error {
+	groupID, ok := sc.groupsByName[groupName]
+	if !ok {
+		return fmt.Errorf("unknown group %q", groupName)
+	}
+	var detail api.GroupDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, "/api/groups/"+groupID, nil, sc.activeUserID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get group %s failed (%d): %s %v", groupName, code, string(body), err)
+	}
+	for _, m := range detail.Members {
+		if m.Name == stubName {
+			return fmt.Errorf("placeholder member %q should not be in group %q before commit", stubName, groupName)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenPlaceholderEnrolledAsStub(stubName, groupName string) error {
+	groupID, ok := sc.groupsByName[groupName]
+	if !ok {
+		return fmt.Errorf("unknown group %q", groupName)
+	}
+	var detail api.GroupDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, "/api/groups/"+groupID, nil, sc.activeUserID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get group %s failed (%d): %s %v", groupName, code, string(body), err)
+	}
+	var stubID string
+	for _, m := range detail.Members {
+		if m.Name == stubName {
+			if !m.IsStub {
+				return fmt.Errorf("member %q in %q expected is_stub=true", stubName, groupName)
+			}
+			stubID = m.ID
+			break
+		}
+	}
+	if stubID == "" {
+		return fmt.Errorf("placeholder member %q not enrolled in group %q after commit", stubName, groupName)
+	}
+	swCode, swBody, _, err := sc.do(http.MethodPost, "/api/auth/dev-switch", map[string]any{"user_id": stubID}, "")
+	if err != nil {
+		return err
+	}
+	if swCode != http.StatusForbidden {
+		return fmt.Errorf("expected dev switch to stub user to return 403, got %d: %s", swCode, string(swBody))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenSplitwiseCommittedChronologicallyWithNotes() error {
+	if sc.lastCommitResp == nil {
+		return fmt.Errorf("no commit response recorded")
+	}
+	if len(sc.lastCommitResp.CommittedSettlements) != 1 {
+		return fmt.Errorf("expected 1 committed settlement, got %d", len(sc.lastCommitResp.CommittedSettlements))
+	}
+	s := sc.lastCommitResp.CommittedSettlements[0]
+	if s.Note != "November balance settled" || s.Method != "venmo" || s.AmountMinor != 2500 {
+		return fmt.Errorf("unexpected committed settlement: %+v", s)
+	}
+	var foundPizza bool
+	for _, e := range sc.lastCommitResp.CommittedExpenses {
+		if e.Description == "Group Pizza Night" {
+			foundPizza = true
+			var detail api.ExpenseDetailDTO
+			code, body, err := sc.doJSON(http.MethodGet, "/api/groups/"+sc.activeGroup+"/expenses/"+e.ID, nil, sc.activeUserID, &detail)
+			if err != nil || code != http.StatusOK {
+				return fmt.Errorf("get committed expense failed (%d): %s %v", code, string(body), err)
+			}
+			var foundNote bool
+			for _, c := range detail.Comments {
+				if strings.Contains(c.Body, "Shared dinner after move-in") {
+					foundNote = true
+					break
+				}
+			}
+			if !foundNote {
+				return fmt.Errorf("expected initial note comment on Group Pizza Night, got %+v", detail.Comments)
+			}
+		}
+	}
+	if !foundPizza {
+		return fmt.Errorf("Group Pizza Night not found in committed expenses: %+v", sc.lastCommitResp.CommittedExpenses)
+	}
+	return nil
 }

@@ -72,6 +72,28 @@ func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) (Group
 	return i, err
 }
 
+const ensureGroupMember = `-- name: EnsureGroupMember :exec
+INSERT OR IGNORE INTO group_members (group_id, user_id, role, joined_at)
+VALUES (?, ?, ?, ?)
+`
+
+type EnsureGroupMemberParams struct {
+	GroupID  string `json:"group_id"`
+	UserID   string `json:"user_id"`
+	Role     string `json:"role"`
+	JoinedAt string `json:"joined_at"`
+}
+
+func (q *Queries) EnsureGroupMember(ctx context.Context, arg EnsureGroupMemberParams) error {
+	_, err := q.db.ExecContext(ctx, ensureGroupMember,
+		arg.GroupID,
+		arg.UserID,
+		arg.Role,
+		arg.JoinedAt,
+	)
+	return err
+}
+
 const getGroupByID = `-- name: GetGroupByID :one
 SELECT id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at, categories_json FROM groups WHERE id = ?
 `
@@ -112,7 +134,7 @@ func (q *Queries) IsGroupMember(ctx context.Context, arg IsGroupMemberParams) (b
 }
 
 const listGroupMembers = `-- name: ListGroupMembers :many
-SELECT u.id, u.email, u.name, u.avatar_url, u.avatar_emoji, u.avatar_color, u.avatar_uri, u.venmo_handle, gm.role, gm.joined_at
+SELECT u.id, u.email, u.name, u.avatar_url, u.avatar_emoji, u.avatar_color, u.avatar_uri, u.venmo_handle, u.is_stub, gm.role, gm.joined_at
 FROM group_members gm
 INNER JOIN users u ON u.id = gm.user_id
 WHERE gm.group_id = ?
@@ -128,6 +150,7 @@ type ListGroupMembersRow struct {
 	AvatarColor string         `json:"avatar_color"`
 	AvatarUri   sql.NullString `json:"avatar_uri"`
 	VenmoHandle string         `json:"venmo_handle"`
+	IsStub      int64          `json:"is_stub"`
 	Role        string         `json:"role"`
 	JoinedAt    string         `json:"joined_at"`
 }
@@ -150,6 +173,7 @@ func (q *Queries) ListGroupMembers(ctx context.Context, groupID string) ([]ListG
 			&i.AvatarColor,
 			&i.AvatarUri,
 			&i.VenmoHandle,
+			&i.IsStub,
 			&i.Role,
 			&i.JoinedAt,
 		); err != nil {

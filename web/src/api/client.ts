@@ -55,19 +55,93 @@ export type ImportDraftRowDTO = Omit<
 export type ImportDraftSummaryDTO = Omit<RawImportDraftSummaryDTO, 'warnings'> & {
   warnings: string[];
 };
-export type ImportDraftDTO = Omit<RawImportDraftDTO, 'warnings' | 'rows'> & {
+export type ImportDraftDTO = Omit<RawImportDraftDTO, 'warnings' | 'rows' | 'pending_stubs'> & {
   warnings: string[];
+  pending_stubs?: UserDTO[];
   rows: ImportDraftRowDTO[];
 };
 export type CommitImportDraftResponse = Omit<
   RawCommitImportDraftResponse,
-  'draft' | 'committed_expenses' | 'replaced_expenses' | 'committed_refunds'
+  'draft' | 'committed_expenses' | 'replaced_expenses' | 'committed_refunds' | 'committed_settlements'
 > & {
   draft: ImportDraftDTO;
   committed_expenses: ExpenseDetailDTO[];
   replaced_expenses: ExpenseDetailDTO[];
   committed_refunds: RefundDTO[];
+  committed_settlements: SettlementDTO[];
 };
+
+export interface SplitwiseMemberInfo {
+  splitwise_user_id: number;
+  name: string;
+  email?: string;
+}
+
+export interface SplitwiseFriendSummary {
+  splitwise_user_id: number;
+  name: string;
+  email?: string;
+  expense_count: number;
+  settlement_count: number;
+  min_date?: string;
+  max_date?: string;
+  latest_settlement_date?: string;
+}
+
+export interface SplitwiseGroupSummary {
+  splitwise_group_id: number;
+  name: string;
+  expense_count: number;
+  settlement_count: number;
+  skipped_deleted_count: number;
+  skipped_non_usd_count: number;
+  min_date?: string;
+  max_date?: string;
+  latest_settlement_date?: string;
+  members: SplitwiseMemberInfo[];
+  friends?: SplitwiseFriendSummary[];
+}
+
+export interface SplitwiseInspectResponse {
+  current_user?: SplitwiseMemberInfo;
+  groups: SplitwiseGroupSummary[];
+  suggested_member_map: Record<string, string>;
+  target_group_has_history: boolean;
+  active_expense_count: number;
+  settlement_count: number;
+  checkpoint_count: number;
+}
+
+export interface SplitwiseMemberMappingAction {
+  action: 'map' | 'create_stub' | 'skip';
+  user_id?: string;
+  name?: string;
+}
+
+export interface SplitwiseSkipStats {
+  deleted: number;
+  non_usd: number;
+  non_positive: number;
+  excluded_member: number;
+  multi_payer: number;
+  before_date_from: number;
+  after_date_to: number;
+  settlements: number;
+}
+
+export interface SplitwiseBalancePreview {
+  pre_cutoff_balances: Record<string, number>;
+  expected_post_import_balances: Record<string, number>;
+  opening_balance_row_count: number;
+  skipped: SplitwiseSkipStats;
+  created_stub_user_ids: string[];
+  member_names: Record<string, string>;
+}
+
+export interface SplitwiseParseResponse {
+  draft: ImportDraftDTO;
+  balance_preview: SplitwiseBalancePreview;
+}
 
 export type DuplicateMatchDTO = components['schemas']['DuplicateMatchDTO'];
 export type CheckDuplicatesInput = components['schemas']['CheckDuplicatesInputBody'];
@@ -407,6 +481,7 @@ const normImportDraftRow = (raw: RawImportDraftRowDTO): ImportDraftRowDTO => ({
 const normImportDraft = (raw: RawImportDraftDTO): ImportDraftDTO => ({
   ...raw,
   warnings: raw.warnings ?? [],
+  pending_stubs: raw.pending_stubs ?? undefined,
   rows: (raw.rows ?? []).map(normImportDraftRow),
 });
 
@@ -1056,6 +1131,81 @@ export const api = {
     return normImportDraft(raw);
   },
 
+  inspectSplitwiseJSON: async (
+    groupId: string,
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<SplitwiseInspectResponse> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(
+      `/api/groups/${encodeURIComponent(groupId)}/imports/splitwise/inspect`,
+      {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+      },
+    );
+    if (!res.ok) {
+      throw await readApiError(res, `Splitwise JSON inspect failed (HTTP ${res.status})`);
+    }
+    return (await res.json()) as SplitwiseInspectResponse;
+  },
+
+  parseSplitwiseJSON: async (
+    groupId: string,
+    params: {
+      file: File;
+      splitwiseGroupId: number;
+      friendUserIds?: number[];
+      memberMappings: Record<string, SplitwiseMemberMappingAction>;
+      dateFrom?: string;
+      dateTo?: string;
+      includeSettlements: boolean;
+      includeOpeningBalance: boolean;
+    },
+    signal?: AbortSignal,
+  ): Promise<SplitwiseParseResponse> => {
+    const formData = new FormData();
+    formData.append('file', params.file);
+    formData.append('splitwise_group_id', String(params.splitwiseGroupId));
+    if (params.friendUserIds && params.friendUserIds.length > 0) {
+      formData.append('friend_user_ids_json', JSON.stringify(params.friendUserIds));
+    }
+    formData.append('member_mappings_json', JSON.stringify(params.memberMappings));
+    if (params.dateFrom?.trim()) {
+      formData.append('date_from', params.dateFrom.trim());
+    }
+    if (params.dateTo?.trim()) {
+      formData.append('date_to', params.dateTo.trim());
+    }
+    formData.append('include_settlements', params.includeSettlements ? 'true' : 'false');
+    formData.append('include_opening_balance', params.includeOpeningBalance ? 'true' : 'false');
+    const res = await fetch(
+      `/api/groups/${encodeURIComponent(groupId)}/imports/splitwise/parse`,
+      {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+      },
+    );
+    if (!res.ok) {
+      throw await readApiError(res, `Splitwise JSON import failed (HTTP ${res.status})`);
+    }
+    const raw = (await res.json()) as {
+      draft: RawImportDraftDTO;
+      balance_preview: SplitwiseBalancePreview;
+    };
+    return {
+      draft: normImportDraft(raw.draft),
+      balance_preview: raw.balance_preview,
+    };
+  },
+
   listImportDrafts: async (
     groupId?: string,
     includeCleared = false,
@@ -1123,6 +1273,7 @@ export const api = {
       committed_expenses: (raw.committed_expenses ?? []).map(normExpenseDetail),
       replaced_expenses: (raw.replaced_expenses ?? []).map(normExpenseDetail),
       committed_refunds: (raw.committed_refunds ?? []).map(normRefund),
+      committed_settlements: raw.committed_settlements ?? [],
     };
   },
 

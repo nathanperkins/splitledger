@@ -49,13 +49,14 @@ WHERE id = ?;
 -- name: CreateImportDraftRow :one
 INSERT INTO import_draft_rows (
     id, draft_id, row_index, row_date, payee, description, amount_minor,
-    is_refund, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json,
+    is_refund, is_settlement, settlement_to_user_id, settlement_method, note,
+    category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json,
     fingerprint, duplicate_of_expense_id, duplicate_reason,
     replace_existing, replace_expense_id,
     suggested_parent_expense_id, selected, committed_at,
-    committed_expense_id, committed_refund_id
+    committed_expense_id, committed_refund_id, committed_settlement_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetImportDraftRow :one
@@ -67,6 +68,16 @@ SELECT * FROM import_draft_rows
 WHERE draft_id = ?
 ORDER BY row_index ASC, rowid ASC;
 
+-- name: ListDraftReferencedStubUserIDs :many
+SELECT DISTINCT u.id
+FROM users u
+WHERE u.is_stub = 1
+  AND EXISTS (
+      SELECT 1 FROM import_draft_rows r
+      WHERE r.draft_id = sqlc.arg(draft_id)
+        AND (r.paid_by_user_id = u.id OR r.settlement_to_user_id = u.id)
+  );
+
 -- name: UpdateImportDraftRow :one
 UPDATE import_draft_rows
 SET row_date = ?,
@@ -74,6 +85,10 @@ SET row_date = ?,
     description = ?,
     amount_minor = ?,
     is_refund = ?,
+    is_settlement = ?,
+    settlement_to_user_id = ?,
+    settlement_method = ?,
+    note = ?,
     category = ?,
     tags_json = ?,
     metadata_json = ?,
@@ -95,6 +110,7 @@ UPDATE import_draft_rows
 SET committed_at = ?,
     committed_expense_id = ?,
     committed_refund_id = ?,
+    committed_settlement_id = ?,
     selected = 0
 WHERE id = ? AND draft_id = ? AND committed_at IS NULL
 RETURNING *;
