@@ -366,6 +366,56 @@
         ],
         "type": "object"
       },
+      "CommitImportDraftResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CommitImportDraftResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "cleared": {
+            "type": "boolean"
+          },
+          "committed_expenses": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseDetailDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "committed_refunds": {
+            "items": {
+              "$ref": "#/components/schemas/RefundDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "draft": {
+            "$ref": "#/components/schemas/ImportDraftDTO"
+          },
+          "remaining_uncommitted_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "draft",
+          "committed_expenses",
+          "committed_refunds",
+          "remaining_uncommitted_count",
+          "cleared"
+        ],
+        "type": "object"
+      },
       "ConfirmRecurringInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2124,6 +2174,343 @@
         ],
         "type": "object"
       },
+      "ImportDraftDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ImportDraftDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "committed_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "duplicate_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "filename_hint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "owner_user_id": {
+            "type": "string"
+          },
+          "parser_mode": {
+            "enum": [
+              "local_csv",
+              "local_pdf",
+              "gemini_pdf",
+              "mock_pdf"
+            ],
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ImportDraftRowDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "selected_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "usaa",
+              "citi",
+              "usbank",
+              "bilt",
+              "splitwise",
+              "generic",
+              "pdf"
+            ],
+            "type": "string"
+          },
+          "target_group_id": {
+            "type": "string"
+          },
+          "total_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uncommitted_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "owner_user_id",
+          "target_group_id",
+          "source",
+          "parser_mode",
+          "filename_hint",
+          "warnings",
+          "total_rows",
+          "uncommitted_rows",
+          "committed_rows",
+          "selected_rows",
+          "duplicate_rows",
+          "created_at",
+          "updated_at",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "ImportDraftRowDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "committed_at": {
+            "type": "string"
+          },
+          "committed_expense_id": {
+            "type": "string"
+          },
+          "committed_refund_id": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "duplicate_of_description": {
+            "type": "string"
+          },
+          "duplicate_of_expense_id": {
+            "type": "string"
+          },
+          "duplicate_reason": {
+            "type": "string"
+          },
+          "duplicate_reason_label": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_refund": {
+            "type": "boolean"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "row_date": {
+            "type": "string"
+          },
+          "row_index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "split_config": {
+            "$ref": "#/components/schemas/ImportSplitConfig"
+          },
+          "split_mode": {
+            "enum": [
+              "default",
+              "equal",
+              "exact",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          },
+          "suggested_parent_description": {
+            "type": "string"
+          },
+          "suggested_parent_expense_id": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "draft_id",
+          "row_index",
+          "row_date",
+          "description",
+          "amount_cents",
+          "is_refund",
+          "tags",
+          "paid_by_user_id",
+          "split_mode",
+          "split_config",
+          "fingerprint",
+          "selected"
+        ],
+        "type": "object"
+      },
+      "ImportDraftSummaryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "committed_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "duplicate_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "filename_hint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "owner_user_id": {
+            "type": "string"
+          },
+          "parser_mode": {
+            "enum": [
+              "local_csv",
+              "local_pdf",
+              "gemini_pdf",
+              "mock_pdf"
+            ],
+            "type": "string"
+          },
+          "selected_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "usaa",
+              "citi",
+              "usbank",
+              "bilt",
+              "splitwise",
+              "generic",
+              "pdf"
+            ],
+            "type": "string"
+          },
+          "target_group_id": {
+            "type": "string"
+          },
+          "total_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uncommitted_rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "owner_user_id",
+          "target_group_id",
+          "source",
+          "parser_mode",
+          "filename_hint",
+          "warnings",
+          "total_rows",
+          "uncommitted_rows",
+          "committed_rows",
+          "selected_rows",
+          "duplicate_rows",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "ImportSplitConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "exact_cents": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "participants": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "percents": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "shares": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "InvitePreviewDTO": {
         "additionalProperties": false,
         "properties": {
@@ -2341,6 +2728,33 @@
         ],
         "type": "object"
       },
+      "ListImportDraftsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListImportDraftsOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/ImportDraftSummaryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "drafts"
+        ],
+        "type": "object"
+      },
       "ListRecurringOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2551,6 +2965,81 @@
           "created_at",
           "updated_at"
         ],
+        "type": "object"
+      },
+      "PatchImportDraftRowInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PatchImportDraftRowInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "description": "Positive amount in cents",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "description": {
+            "description": "Merchant or expense description",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "is_refund": {
+            "description": "Whether row represents a merchant refund/credit",
+            "type": "boolean"
+          },
+          "paid_by_user_id": {
+            "description": "Group member user ID paying (or receiving refund)",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "row_date": {
+            "description": "ISO transaction date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "selected": {
+            "description": "Whether row is selected for commit",
+            "type": "boolean"
+          },
+          "split_config": {
+            "$ref": "#/components/schemas/ImportSplitConfig",
+            "description": "Per-row split configuration when split_mode is not 'default'"
+          },
+          "split_mode": {
+            "description": "Split mode override or 'default' to inherit group default",
+            "enum": [
+              "default",
+              "equal",
+              "exact",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          },
+          "suggested_parent_expense_id": {
+            "description": "Linked parent expense ID for refund rows (empty string clears)",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "tags": {
+            "description": "Normalized category tags",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "PatchRefundInputBody": {
@@ -5834,6 +6323,307 @@
         "summary": "Health check",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/api/import-drafts": {
+      "get": {
+        "description": "Returns only the authenticated caller's private statement import drafts with summary counts (active drafts by default).",
+        "operationId": "list-import-drafts",
+        "parameters": [
+          {
+            "description": "Optional target group ID filter",
+            "explode": false,
+            "in": "query",
+            "name": "group_id",
+            "schema": {
+              "description": "Optional target group ID filter",
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "When true, includes fully committed drafts in addition to active drafts",
+            "explode": false,
+            "in": "query",
+            "name": "include_cleared",
+            "schema": {
+              "description": "When true, includes fully committed drafts in addition to active drafts",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListImportDraftsOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List private import drafts",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/import-drafts/{draftId}": {
+      "delete": {
+        "description": "Deletes a caller-owned import draft and cascades all of its rows.",
+        "operationId": "delete-import-draft",
+        "parameters": [
+          {
+            "description": "Import draft identifier",
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "description": "Import draft identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Discard import draft",
+        "tags": [
+          "Imports"
+        ]
+      },
+      "get": {
+        "description": "Returns a single caller-owned statement import draft and its candidate rows. Strictly 403 Forbidden for any other user.",
+        "operationId": "get-import-draft",
+        "parameters": [
+          {
+            "description": "Import draft identifier",
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "description": "Import draft identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDraftDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get private import draft",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/import-drafts/{draftId}/commit": {
+      "post": {
+        "description": "Atomically commits all selected uncommitted rows into group expenses and confirmed proportional linked refunds.",
+        "operationId": "commit-import-draft",
+        "parameters": [
+          {
+            "description": "Import draft identifier",
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "description": "Import draft identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitImportDraftResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Commit selected draft rows",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/import-drafts/{draftId}/rows/{rowId}": {
+      "delete": {
+        "description": "Deletes an uncommitted row from a caller-owned import draft.",
+        "operationId": "delete-import-draft-row",
+        "parameters": [
+          {
+            "description": "Import draft identifier",
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "description": "Import draft identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Import draft row identifier",
+            "in": "path",
+            "name": "rowId",
+            "required": true,
+            "schema": {
+              "description": "Import draft row identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDraftDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Discard draft row",
+        "tags": [
+          "Imports"
+        ]
+      },
+      "patch": {
+        "description": "Updates fields on an uncommitted row inside a caller-owned import draft and refreshes fingerprint and duplicate/refund suggestions.",
+        "operationId": "update-import-draft-row",
+        "parameters": [
+          {
+            "description": "Import draft identifier",
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "description": "Import draft identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Import draft row identifier",
+            "in": "path",
+            "name": "rowId",
+            "required": true,
+            "schema": {
+              "description": "Import draft row identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchImportDraftRowInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDraftDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Edit draft row",
+        "tags": [
+          "Imports"
         ]
       }
     },

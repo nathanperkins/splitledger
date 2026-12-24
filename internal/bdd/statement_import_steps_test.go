@@ -1,0 +1,815 @@
+package bdd_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/cucumber/godog"
+
+	"github.com/nathanperkins/splitledger/internal/api"
+	"github.com/nathanperkins/splitledger/internal/statement"
+)
+
+type bddStatementPDFSpy struct {
+	calls    atomic.Int32
+	model    string
+	mu       sync.Mutex
+	lastData []byte
+	res      statement.ParseResult
+	err      error
+}
+
+func (s *bddStatementPDFSpy) Extract(_ context.Context, req statement.PDFExtractRequest) (statement.ParseResult, error) {
+	s.calls.Add(1)
+	s.mu.Lock()
+	s.lastData = append([]byte(nil), req.Data...)
+	s.mu.Unlock()
+	return s.res, s.err
+}
+
+func (s *bddStatementPDFSpy) receivedData() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]byte(nil), s.lastData...)
+}
+
+func registerStatementImportSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
+	ctx.Step(`^a group "([^"]*)" with members "([^"]*)" and "([^"]*)"$`, sc.givenTwoPersonGroup)
+	ctx.Step(`^"([^"]*)" default split is "([^"]*)"$`, sc.givenGroupDefaultSplitSimple)
+	ctx.Step(`^"([^"]*)" already has an expense "([^"]*)" on "([^"]*)" for "([^"]*)" tagged "([^"]*)"$`, sc.givenUserAlreadyHasExpense)
+
+	ctx.Step(`^"([^"]*)" uploads a statement file "([^"]*)" for parsing$`, sc.whenUploadsStatementFile)
+	ctx.Step(`^the parse response succeeds with normalized candidate rows$`, sc.thenParseSucceedsWithRows)
+	ctx.Step(`^zero raw statement files exist in the attachment storage or database blobs$`, sc.thenZeroRawStatementFiles)
+	ctx.Step(`^"([^"]*)" uploads a PDF statement "([^"]*)" with Gemini opt-in disabled$`, sc.whenUploadsLocalPDFOptInDisabled)
+	ctx.Step(`^zero raw PDF files exist on disk or in storage$`, sc.thenZeroRawStatementFiles)
+
+	ctx.Step(`^"([^"]*)" uploads a "([^"]*)" CSV containing a purchase, a merchant refund, and an autopay payment$`, sc.whenUploadsBankCSV)
+	ctx.Step(`^the detected source is "([^"]*)"$`, sc.thenDetectedSourceIs)
+	ctx.Step(`^the autopay/bill-payment row is excluded$`, sc.thenAutopayExcluded)
+	ctx.Step(`^the purchase row has is_refund "([^"]*)" and the refund row has is_refund "([^"]*)"$`, sc.thenPurchaseAndRefundFlags)
+
+	ctx.Step(`^"([^"]*)" uploads an unstructured PDF statement "([^"]*)" with Gemini opt-in unchecked$`, sc.whenUploadsUnstructuredPDFOptInOff)
+	ctx.Step(`^the backend does NOT send the PDF bytes to Gemini$`, sc.thenBackendDidNotCallGeminiPDF)
+	ctx.Step(`^informs the user they can opt in per upload to use transient Gemini extraction$`, sc.thenInformsOptInRetry)
+	ctx.Step(`^"([^"]*)" re-uploads "([^"]*)" with the explicit per-upload Gemini opt-in toggle enabled$`, sc.whenReuploadsUnstructuredPDFOptInOn)
+	ctx.Step(`^the backend sends the PDF bytes transiently in memory to "([^"]*)"$`, sc.thenBackendSentPDFToGeminiModel)
+	ctx.Step(`^still discards the raw PDF bytes immediately after returning candidate rows$`, sc.thenZeroRawStatementFiles)
+
+	ctx.Step(`^"([^"]*)" uploads a Citi CSV containing:$`, sc.whenUploadsCitiCSVTable)
+	ctx.Step(`^"([^"]*)" is flagged as a possible duplicate of "([^"]*)" and defaulted unchecked$`, sc.thenRowFlaggedDuplicateUnchecked)
+	ctx.Step(`^"([^"]*)" is flagged as a refund suggesting parent expense "([^"]*)"$`, sc.thenRowFlaggedRefundParent)
+	ctx.Step(`^"([^"]*)" is defaulted checked as a new expense using the "([^"]*)" default split$`, sc.thenRowDefaultedCheckedDefaultSplit)
+	ctx.Step(`^"([^"]*)" receives auto-suggested tag "([^"]*)" from merchant history$`, sc.thenRowHasSuggestedTag)
+
+	ctx.Step(`^"([^"]*)" parses "([^"]*)" creating private draft "([^"]*)"$`, sc.givenUserParsesCreatingDraft)
+	ctx.Step(`^"([^"]*)" attempts to list or open draft "([^"]*)"$`, sc.whenUserAttemptsListOrOpenDraft)
+	ctx.Step(`^the request is rejected with HTTP 403 Forbidden$`, sc.thenRejectedWith403)
+	ctx.Step(`^"([^"]*)" reloads the browser and returns days later$`, sc.whenUserReloadsLater)
+	ctx.Step(`^draft "([^"]*)" is still available with all edits intact \(no automatic expiration\)$`, sc.thenDraftStillAvailable)
+
+	ctx.Step(`^"([^"]*)" has private draft "([^"]*)" containing "([^"]*)" \(\$([0-9.]+)\) and refund "([^"]*)" \(\$([0-9.]+)\)$`, sc.givenUserHasDraftWithTwoRows)
+	ctx.Step(`^"([^"]*)" edits "([^"]*)" description to "([^"]*)" and tags to "([^"]*)" inside the draft$`, sc.whenUserEditsDraftRowDescAndTags)
+	ctx.Step(`^links "([^"]*)" to parent expense "([^"]*)"$`, sc.whenUserLinksRefundRowToParent)
+	ctx.Step(`^clicks "Commit Selected"$`, sc.whenUserClicksCommitSelected)
+	ctx.Step(`^"([^"]*)" \(\$([0-9.]+)\) is added above the settlement line tagged "([^"]*)"$`, sc.thenExpenseAddedAboveLineTagged)
+	ctx.Step(`^a confirmed "\$([0-9.]+)" linked refund on "([^"]*)" is added above the settlement line$`, sc.thenConfirmedRefundAboveLine)
+	ctx.Step(`^draft "([^"]*)" marks those rows committed \(or clears when all rows are committed or discarded\)$`, sc.thenDraftMarksRowsCommitted)
+}
+
+func (sc *scenarioContext) givenGroupDefaultSplitSimple(groupName, mode string) error {
+	groupID, ok := sc.groupsByName[groupName]
+	if !ok {
+		return fmt.Errorf("unknown group %q", groupName)
+	}
+	code, body, _, err := sc.do(http.MethodPatch, "/api/groups/"+groupID+"/default-split", map[string]any{
+		"default_split_mode":   mode,
+		"default_split_config": map[string]any{},
+	}, sc.activeUserID)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("set default split failed (%d): %s", code, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenUserAlreadyHasExpense(userName, desc, date, amountStr, tagsCSV string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	cents, err := parseDollarCents(amountStr)
+	if err != nil {
+		return err
+	}
+	var tags []string
+	for _, t := range strings.Split(tagsCSV, ",") {
+		if tr := strings.TrimSpace(t); tr != "" {
+			tags = append(tags, tr)
+		}
+	}
+	var created api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    date,
+		"amount_cents":    cents,
+		"paid_by_user_id": u.ID,
+		"tags":            tags,
+	}, u.ID, &created)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("seed expense %q failed (%d): %s", desc, code, string(body))
+	}
+	sc.expensesByDesc[desc] = created.ID
+	return nil
+}
+
+func (sc *scenarioContext) uploadStatementAPI(asUserID, filename string, data []byte, allowGemini string) (int, []byte, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, filename))
+	hdr.Set("Content-Type", "application/octet-stream")
+	part, err := mw.CreatePart(hdr)
+	if err != nil {
+		return 0, nil, err
+	}
+	if _, err := part.Write(data); err != nil {
+		return 0, nil, err
+	}
+	if allowGemini != "" {
+		if err := mw.WriteField("allow_gemini_pdf", allowGemini); err != nil {
+			return 0, nil, err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return 0, nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/groups/%s/imports/parse", sc.server.URL, sc.activeGroup), &buf)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	c, err := sc.cookieFor(asUserID)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.AddCookie(c)
+
+	resp, err := sc.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, nil, err
+	}
+	sc.lastStatus = resp.StatusCode
+	sc.lastBody = body
+	sc.lastResp = resp
+	if resp.StatusCode == http.StatusCreated {
+		var draft api.ImportDraftDTO
+		if err := json.Unmarshal(body, &draft); err != nil {
+			return resp.StatusCode, body, fmt.Errorf("decode ImportDraftDTO: %w", err)
+		}
+		sc.lastImportDraft = &draft
+	}
+	return resp.StatusCode, body, nil
+}
+
+func sampleCitiCSV() []byte {
+	return []byte("Status,Date,Description,Debit,Credit\n" +
+		"Cleared,2026-12-22,BLUE BOTTLE COFFEE,14.75,\n" +
+		"Cleared,2026-12-19,TRADER JOE'S #122,,-18.00\n" +
+		"Cleared,2026-12-23,AUTOPAY PAYMENT - THANK YOU,,-500.00\n")
+}
+
+func sampleLocalPDF() []byte {
+	return []byte("%PDF-1.4\n1 0 obj\n<< /Length 56 >>\nstream\nBT (2026-12-20 BLUE BOTTLE COFFEE 14.75) Tj ET\nendstream\nendobj\n%%EOF\n")
+}
+
+func sampleUnstructuredPDF() []byte {
+	return []byte("%PDF-1.4\n1 0 obj\n<< /Length 34 >>\nstream\nBT (Scanned image only) Tj ET\nendstream\nendobj\n%%EOF\n")
+}
+
+func (sc *scenarioContext) whenUploadsStatementFile(userName, filename string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	code, body, err := sc.uploadStatementAPI(u.ID, filename, sampleCitiCSV(), "")
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("upload %s failed (%d): %s", filename, code, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenParseSucceedsWithRows() error {
+	if sc.lastStatus != http.StatusCreated || sc.lastImportDraft == nil {
+		return fmt.Errorf("expected 201 parse response, got %d (%s)", sc.lastStatus, string(sc.lastBody))
+	}
+	if len(sc.lastImportDraft.Rows) == 0 {
+		return fmt.Errorf("expected candidate rows in draft")
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenZeroRawStatementFiles() error {
+	entries, err := os.ReadDir(sc.tempDir)
+	if err != nil {
+		return fmt.Errorf("read storage dir: %w", err)
+	}
+	if len(entries) != 0 {
+		return fmt.Errorf("expected 0 files in attachment storage dir, found %d", len(entries))
+	}
+	var count int
+	if err := sc.sqlDB.QueryRow(`SELECT COUNT(*) FROM attachments`).Scan(&count); err != nil {
+		return fmt.Errorf("count attachments: %w", err)
+	}
+	if count != 0 {
+		return fmt.Errorf("expected 0 rows in attachments table, found %d", count)
+	}
+	// Verify raw CSV/PDF file markers are never persisted in import draft tables.
+	var leaked int
+	if err := sc.sqlDB.QueryRow(`
+		SELECT COUNT(*) FROM import_drafts
+		WHERE warnings_json LIKE '%AUTOPAY PAYMENT%' OR warnings_json LIKE '%PDF-1.4%' OR warnings_json LIKE '%Scanned image only%'
+	`).Scan(&leaked); err != nil {
+		return fmt.Errorf("check import_drafts for raw bytes: %w", err)
+	}
+	if leaked != 0 {
+		return fmt.Errorf("raw statement content leaked into import_drafts")
+	}
+	if err := sc.sqlDB.QueryRow(`
+		SELECT COUNT(*) FROM import_draft_rows
+		WHERE description LIKE '%AUTOPAY PAYMENT%' OR description LIKE '%PDF-1.4%' OR description LIKE '%Scanned image only%'
+	`).Scan(&leaked); err != nil {
+		return fmt.Errorf("check import_draft_rows for raw bytes: %w", err)
+	}
+	if leaked != 0 {
+		return fmt.Errorf("raw statement content leaked into import_draft_rows")
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUploadsLocalPDFOptInDisabled(userName, filename string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	code, body, err := sc.uploadStatementAPI(u.ID, filename, sampleLocalPDF(), "false")
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("upload local PDF %s failed (%d): %s", filename, code, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUploadsBankCSV(userName, source string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	var csv string
+	switch source {
+	case "usaa":
+		csv = "Date,Description,Original Description,Category,Amount,Status\n" +
+			"2026-12-21,SAFEWAY #100,SAFEWAY #100,Groceries,-42.50,Posted\n" +
+			"2026-12-22,TRADER JOE'S #122,TRADER JOE'S #122,Groceries,18.00,Posted\n" +
+			"2026-12-23,AUTOPAY PAYMENT - THANK YOU,AUTOPAY PAYMENT - THANK YOU,Payment,500.00,Posted\n"
+	case "citi":
+		csv = "Status,Date,Description,Debit,Credit\n" +
+			"Cleared,2026-12-21,SAFEWAY #100,42.50,\n" +
+			"Cleared,2026-12-22,TRADER JOE'S #122,,-18.00\n" +
+			"Cleared,2026-12-23,ONLINE PAYMENT - THANK YOU,,-500.00\n"
+	case "usbank":
+		csv = "Date,Transaction,Name,Memo,Amount\n" +
+			"12/21/2026,DEBIT,SAFEWAY #100,GROCERY,-42.50\n" +
+			"12/22/2026,CREDIT,TRADER JOE'S #122,REFUND,18.00\n" +
+			"12/23/2026,CREDIT,PAYMENT RECEIVED,AUTOPAY,500.00\n"
+	case "bilt":
+		csv = "Transaction Date,Post Date,Description,Category,Type,Amount\n" +
+			"12/21/2026,12/22/2026,SAFEWAY #100,Groceries,Sale,-42.50\n" +
+			"12/22/2026,12/23/2026,TRADER JOE'S #122,Groceries,Return,18.00\n" +
+			"12/23/2026,12/23/2026,PAYMENT - THANK YOU,Payment,Payment,500.00\n"
+	case "splitwise":
+		csv = "Date,Description,Category,Cost,Currency\n" +
+			"2026-12-21,SAFEWAY #100,Groceries,42.50,USD\n" +
+			"2026-12-22,TRADER JOE'S #122,Groceries,-18.00,USD\n" +
+			"2026-12-23,Total balance,,0.00,USD\n"
+	default:
+		return fmt.Errorf("unknown CSV source %q", source)
+	}
+	code, body, err := sc.uploadStatementAPI(u.ID, source+".csv", []byte(csv), "")
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("upload %s CSV failed (%d): %s", source, code, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenDetectedSourceIs(want string) error {
+	if sc.lastImportDraft == nil {
+		return fmt.Errorf("no draft parsed")
+	}
+	if sc.lastImportDraft.Source != want {
+		return fmt.Errorf("source = %q, want %q", sc.lastImportDraft.Source, want)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenAutopayExcluded() error {
+	if sc.lastImportDraft == nil {
+		return fmt.Errorf("no draft parsed")
+	}
+	if len(sc.lastImportDraft.Rows) != 2 {
+		return fmt.Errorf("expected 2 rows (autopay excluded), got %d: %+v", len(sc.lastImportDraft.Rows), sc.lastImportDraft.Rows)
+	}
+	for _, r := range sc.lastImportDraft.Rows {
+		low := strings.ToLower(r.Description)
+		if strings.Contains(low, "autopay") || strings.Contains(low, "payment received") || strings.Contains(low, "total balance") {
+			return fmt.Errorf("autopay row leaked into draft: %+v", r)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenPurchaseAndRefundFlags(purchaseFlag, refundFlag string) error {
+	if sc.lastImportDraft == nil || len(sc.lastImportDraft.Rows) < 2 {
+		return fmt.Errorf("expected at least 2 draft rows")
+	}
+	gotPurchase := fmt.Sprintf("%t", sc.lastImportDraft.Rows[0].IsRefund)
+	gotRefund := fmt.Sprintf("%t", sc.lastImportDraft.Rows[1].IsRefund)
+	if gotPurchase != purchaseFlag || gotRefund != refundFlag {
+		return fmt.Errorf("is_refund flags = (%s, %s), want (%s, %s)", gotPurchase, gotRefund, purchaseFlag, refundFlag)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUploadsUnstructuredPDFOptInOff(userName, filename string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	_, _, err = sc.uploadStatementAPI(u.ID, filename, sampleUnstructuredPDF(), "false")
+	return err
+}
+
+func (sc *scenarioContext) thenBackendDidNotCallGeminiPDF() error {
+	if sc.statementPDFSpy == nil {
+		return fmt.Errorf("missing statementPDFSpy")
+	}
+	if sc.statementPDFSpy.calls.Load() != 0 {
+		return fmt.Errorf("expected 0 Gemini PDF calls, got %d", sc.statementPDFSpy.calls.Load())
+	}
+	if sc.lastStatus != http.StatusUnprocessableEntity {
+		return fmt.Errorf("expected 422 status, got %d (%s)", sc.lastStatus, string(sc.lastBody))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenInformsOptInRetry() error {
+	low := strings.ToLower(string(sc.lastBody))
+	if !strings.Contains(low, "gemini") || !strings.Contains(low, "pdf_local_extraction_failed") {
+		return fmt.Errorf("expected opt-in retry guidance in %s", string(sc.lastBody))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenReuploadsUnstructuredPDFOptInOn(userName, filename string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	code, body, err := sc.uploadStatementAPI(u.ID, filename, sampleUnstructuredPDF(), "true")
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("opt-in re-upload failed (%d): %s", code, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenBackendSentPDFToGeminiModel(wantModel string) error {
+	if sc.statementPDFSpy == nil {
+		return fmt.Errorf("missing statementPDFSpy")
+	}
+	if sc.statementPDFSpy.calls.Load() != 1 {
+		return fmt.Errorf("expected 1 Gemini PDF call, got %d", sc.statementPDFSpy.calls.Load())
+	}
+	if !bytes.Equal(sc.statementPDFSpy.receivedData(), sampleUnstructuredPDF()) {
+		return fmt.Errorf("expected uploaded PDF bytes to be sent to extractor transiently in memory")
+	}
+	if sc.statementPDFSpy.model != wantModel {
+		return fmt.Errorf("model = %q, want %q", sc.statementPDFSpy.model, wantModel)
+	}
+	if sc.lastImportDraft == nil || sc.lastImportDraft.ParserMode != statement.ModeGeminiPDF {
+		return fmt.Errorf("expected gemini_pdf parser mode, got %+v", sc.lastImportDraft)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUploadsCitiCSVTable(userName string, table *godog.Table) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	var buf strings.Builder
+	for _, row := range table.Rows {
+		cells := make([]string, len(row.Cells))
+		for i, c := range row.Cells {
+			cells[i] = strings.TrimSpace(c.Value)
+		}
+		buf.WriteString(strings.Join(cells, ","))
+		buf.WriteByte('\n')
+	}
+	code, body, err := sc.uploadStatementAPI(u.ID, "citi.csv", []byte(buf.String()), "")
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("upload Citi CSV table failed (%d): %s", code, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) findDraftRowByDesc(desc string) (*api.ImportDraftRowDTO, error) {
+	if sc.lastImportDraft == nil {
+		return nil, fmt.Errorf("no active import draft")
+	}
+	for i := range sc.lastImportDraft.Rows {
+		if sc.lastImportDraft.Rows[i].Description == desc {
+			return &sc.lastImportDraft.Rows[i], nil
+		}
+	}
+	return nil, fmt.Errorf("row %q not found in draft %+v", desc, sc.lastImportDraft.Rows)
+}
+
+func (sc *scenarioContext) thenRowFlaggedDuplicateUnchecked(rowDesc, existingDesc string) error {
+	row, err := sc.findDraftRowByDesc(rowDesc)
+	if err != nil {
+		return err
+	}
+	if row.DuplicateOfDescription != existingDesc {
+		return fmt.Errorf("row %q duplicate_of_description = %q, want %q", rowDesc, row.DuplicateOfDescription, existingDesc)
+	}
+	if row.Selected {
+		return fmt.Errorf("expected duplicate row %q to default unchecked", rowDesc)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenRowFlaggedRefundParent(rowDesc, parentDesc string) error {
+	row, err := sc.findDraftRowByDesc(rowDesc)
+	if err != nil {
+		return err
+	}
+	if !row.IsRefund {
+		return fmt.Errorf("expected row %q to be flagged is_refund=true", rowDesc)
+	}
+	if row.SuggestedParentDesc != parentDesc {
+		return fmt.Errorf("row %q suggested_parent_description = %q, want %q", rowDesc, row.SuggestedParentDesc, parentDesc)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenRowDefaultedCheckedDefaultSplit(rowDesc, groupName string) error {
+	row, err := sc.findDraftRowByDesc(rowDesc)
+	if err != nil {
+		return err
+	}
+	groupID, ok := sc.groupsByName[groupName]
+	if !ok {
+		return fmt.Errorf("unknown group %q", groupName)
+	}
+	if sc.lastImportDraft.TargetGroupID != groupID {
+		return fmt.Errorf("draft target_group_id = %q, want %q", sc.lastImportDraft.TargetGroupID, groupID)
+	}
+	if row.IsRefund || !row.Selected || row.SplitMode != "default" {
+		return fmt.Errorf("expected row %q to be selected expense using default split, got %+v", rowDesc, row)
+	}
+	var grpDetail api.GroupDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, "/api/groups/"+groupID, nil, sc.activeUserID, &grpDetail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("fetch group %q failed (%d): %s %v", groupName, code, string(body), err)
+	}
+	if grpDetail.DefaultSplitMode != "equal" {
+		return fmt.Errorf("expected group %q default_split_mode=equal, got %q", groupName, grpDetail.DefaultSplitMode)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenRowHasSuggestedTag(rowDesc, tag string) error {
+	row, err := sc.findDraftRowByDesc(rowDesc)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(row.Tags, tag) {
+		return fmt.Errorf("row %q tags %v missing %q", rowDesc, row.Tags, tag)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenUserParsesCreatingDraft(userName, filename, alias string) error {
+	if err := sc.whenUploadsStatementFile(userName, filename); err != nil {
+		return err
+	}
+	sc.draftsByAlias[alias] = sc.lastImportDraft.ID
+	sc.activeUserID = sc.lastImportDraft.OwnerUserID
+	return nil
+}
+
+func (sc *scenarioContext) whenUserAttemptsListOrOpenDraft(userName, alias string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	draftID := sc.draftsByAlias[alias]
+	var listRes struct {
+		Drafts []api.ImportDraftSummaryDTO `json:"drafts"`
+	}
+	listCode, listBody, err := sc.doJSON(http.MethodGet, "/api/import-drafts?group_id="+sc.activeGroup, nil, u.ID, &listRes)
+	if err != nil {
+		return err
+	}
+	if listCode != http.StatusOK || len(listRes.Drafts) != 0 {
+		return fmt.Errorf("expected empty draft list for %s, got (%d) %s", userName, listCode, string(listBody))
+	}
+	if sc.lastImportDraft != nil && len(sc.lastImportDraft.Rows) > 0 {
+		rowID := sc.lastImportDraft.Rows[0].ID
+		for _, tc := range []struct {
+			method string
+			path   string
+			body   any
+		}{
+			{http.MethodPatch, "/api/import-drafts/" + draftID + "/rows/" + rowID, map[string]any{"description": "Hack"}},
+			{http.MethodDelete, "/api/import-drafts/" + draftID + "/rows/" + rowID, nil},
+			{http.MethodPost, "/api/import-drafts/" + draftID + "/commit", nil},
+			{http.MethodDelete, "/api/import-drafts/" + draftID, nil},
+		} {
+			code, _, _, err := sc.do(tc.method, tc.path, tc.body, u.ID)
+			if err != nil {
+				return err
+			}
+			if code != http.StatusForbidden {
+				return fmt.Errorf("expected 403 for %s %s %s, got %d", userName, tc.method, tc.path, code)
+			}
+		}
+	}
+	_, _, _, err = sc.do(http.MethodGet, "/api/import-drafts/"+draftID, nil, u.ID)
+	return err
+}
+
+func (sc *scenarioContext) thenRejectedWith403() error {
+	if sc.lastStatus != http.StatusForbidden {
+		return fmt.Errorf("expected 403 Forbidden, got %d (%s)", sc.lastStatus, string(sc.lastBody))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserReloadsLater(userName string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	sc.activeUserID = u.ID
+	if sc.lastImportDraft != nil && len(sc.lastImportDraft.Rows) > 0 {
+		// Make an edit and backdate timestamps in When (never in Then) to verify persistence with no expiration.
+		row := sc.lastImportDraft.Rows[0]
+		var updated api.ImportDraftDTO
+		code, body, err := sc.doJSON(http.MethodPatch, "/api/import-drafts/"+row.DraftID+"/rows/"+row.ID, map[string]any{
+			"description": "Persisted Edited Coffee",
+		}, u.ID, &updated)
+		if err != nil || code != http.StatusOK {
+			return fmt.Errorf("edit draft row before reload failed (%d): %s %v", code, string(body), err)
+		}
+		sc.lastImportDraft = &updated
+		if _, err := sc.sqlDB.Exec(`
+			UPDATE import_drafts
+			SET created_at = '2020-01-01T00:00:00.000000000Z',
+			    updated_at = '2020-01-01T00:00:00.000000000Z'
+			WHERE id = ?
+		`, sc.lastImportDraft.ID); err != nil {
+			return fmt.Errorf("backdate draft timestamps: %w", err)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenDraftStillAvailable(alias string) error {
+	draftID := sc.draftsByAlias[alias]
+	var draft api.ImportDraftDTO
+	code, body, err := sc.doJSON(http.MethodGet, "/api/import-drafts/"+draftID, nil, sc.activeUserID, &draft)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK || draft.ID != draftID || len(draft.Rows) == 0 {
+		return fmt.Errorf("draft %s not available (%d): %s", alias, code, string(body))
+	}
+	if draft.Rows[0].Description != "Persisted Edited Coffee" {
+		return fmt.Errorf("expected persisted edit intact, got %q", draft.Rows[0].Description)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenUserHasDraftWithTwoRows(userName, alias, desc1, amt1Str, desc2, amt2Str string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	csv := fmt.Sprintf("date,description,debit,credit\n2026-12-22,%s,%s,\n2026-12-19,%s,,%s\n", desc1, amt1Str, desc2, amt2Str)
+	code, body, err := sc.uploadStatementAPI(u.ID, "d1.csv", []byte(csv), "")
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create draft %s failed (%d): %s", alias, code, string(body))
+	}
+	sc.draftsByAlias[alias] = sc.lastImportDraft.ID
+	sc.activeUserID = u.ID
+
+	// Clear suggested parent on the refund row so the subsequent "links ..." step truly tests linking an unlinked refund.
+	refRow, err := sc.findDraftRowByDesc(desc2)
+	if err != nil {
+		return err
+	}
+	var updated api.ImportDraftDTO
+	pCode, pBody, err := sc.doJSON(http.MethodPatch, "/api/import-drafts/"+refRow.DraftID+"/rows/"+refRow.ID, map[string]any{
+		"suggested_parent_expense_id": "",
+		"selected":                    false,
+	}, u.ID, &updated)
+	if err != nil || pCode != http.StatusOK {
+		return fmt.Errorf("clear refund link failed (%d): %s %v", pCode, string(pBody), err)
+	}
+	sc.lastImportDraft = &updated
+	return nil
+}
+
+func (sc *scenarioContext) whenUserEditsDraftRowDescAndTags(userName, rowDesc, newDesc, tagsCSV string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	row, err := sc.findDraftRowByDesc(rowDesc)
+	if err != nil {
+		return err
+	}
+	var tags []string
+	for _, t := range strings.Split(tagsCSV, ",") {
+		if tr := strings.TrimSpace(t); tr != "" {
+			tags = append(tags, tr)
+		}
+	}
+	var updated api.ImportDraftDTO
+	code, body, err := sc.doJSON(http.MethodPatch, "/api/import-drafts/"+row.DraftID+"/rows/"+row.ID, map[string]any{
+		"description": newDesc,
+		"tags":        tags,
+	}, u.ID, &updated)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("edit draft row failed (%d): %s", code, string(body))
+	}
+	sc.lastImportDraft = &updated
+	return nil
+}
+
+func (sc *scenarioContext) whenUserLinksRefundRowToParent(rowDesc, parentDesc string) error {
+	row, err := sc.findDraftRowByDesc(rowDesc)
+	if err != nil {
+		return err
+	}
+	parentID, ok := sc.expensesByDesc[parentDesc]
+	if !ok {
+		return fmt.Errorf("unknown parent expense %q", parentDesc)
+	}
+	var updated api.ImportDraftDTO
+	code, body, err := sc.doJSON(http.MethodPatch, "/api/import-drafts/"+row.DraftID+"/rows/"+row.ID, map[string]any{
+		"suggested_parent_expense_id": parentID,
+		"selected":                    true,
+	}, sc.activeUserID, &updated)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("link refund row failed (%d): %s", code, string(body))
+	}
+	sc.lastImportDraft = &updated
+	return nil
+}
+
+func (sc *scenarioContext) whenUserClicksCommitSelected() error {
+	if sc.lastImportDraft == nil {
+		return fmt.Errorf("no active import draft")
+	}
+	var out api.CommitImportDraftResponse
+	code, body, err := sc.doJSON(http.MethodPost, "/api/import-drafts/"+sc.lastImportDraft.ID+"/commit", nil, sc.activeUserID, &out)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("commit draft failed (%d): %s", code, string(body))
+	}
+	sc.lastCommitResp = &out
+	sc.lastImportDraft = &out.Draft
+	return nil
+}
+
+func (sc *scenarioContext) thenExpenseAddedAboveLineTagged(desc, amtStr, tagsCSV string) error {
+	cents, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	ledgerResp, err := sc.getLedger(sc.activeGroup, sc.activeUserID, false, "", "")
+	if err != nil {
+		return err
+	}
+	for _, exp := range ledgerResp.OpenExpenses {
+		if exp.Description == desc {
+			if exp.AmountCents != cents {
+				return fmt.Errorf("expense %q amount_cents = %d, want %d", desc, exp.AmountCents, cents)
+			}
+			for _, want := range strings.Split(tagsCSV, ",") {
+				tag := strings.TrimSpace(want)
+				if !slices.Contains(exp.Tags, tag) {
+					return fmt.Errorf("expense %q tags %v missing %q", desc, exp.Tags, tag)
+				}
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("expense %q not found in open cycle", desc)
+}
+
+func (sc *scenarioContext) thenConfirmedRefundAboveLine(amtStr, parentDesc string) error {
+	cents, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	ledgerResp, err := sc.getLedger(sc.activeGroup, sc.activeUserID, false, "", "")
+	if err != nil {
+		return err
+	}
+	for _, ref := range ledgerResp.OpenRefunds {
+		if ref.ExpenseDescription == parentDesc {
+			if ref.AmountCents != cents || ref.Status != "confirmed" {
+				return fmt.Errorf("refund unexpected: %+v", ref)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("confirmed refund on %q not found in open cycle", parentDesc)
+}
+
+func (sc *scenarioContext) thenDraftMarksRowsCommitted(alias string) error {
+	draftID := sc.draftsByAlias[alias]
+	var draft api.ImportDraftDTO
+	code, body, err := sc.doJSON(http.MethodGet, "/api/import-drafts/"+draftID, nil, sc.activeUserID, &draft)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("reload draft %s failed (%d): %s", alias, code, string(body))
+	}
+	for _, r := range draft.Rows {
+		if r.CommittedAt == "" {
+			return fmt.Errorf("row %q not marked committed: %+v", r.Description, r)
+		}
+		if r.IsRefund && r.CommittedRefundID == "" {
+			return fmt.Errorf("refund row %q missing committed_refund_id", r.Description)
+		}
+		if !r.IsRefund && r.CommittedExpenseID == "" {
+			return fmt.Errorf("expense row %q missing committed_expense_id", r.Description)
+		}
+	}
+	if draft.UncommittedRows != 0 {
+		return fmt.Errorf("expected 0 uncommitted rows, got %d", draft.UncommittedRows)
+	}
+	return nil
+}

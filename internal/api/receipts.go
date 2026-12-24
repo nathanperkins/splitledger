@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
@@ -414,7 +415,11 @@ func truncateForLog(s string) string {
 	if len(s) <= maxLoggedErrorLen {
 		return s
 	}
-	return s[:maxLoggedErrorLen] + "...(truncated)"
+	cut := maxLoggedErrorLen
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "...(truncated)"
 }
 
 func verifyReceiptURIForGroupTx(ctx context.Context, q *sqlc.Queries, groupID, rawURI, currentExpenseURI string) error {

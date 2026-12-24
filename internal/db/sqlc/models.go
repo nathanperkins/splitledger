@@ -144,6 +144,40 @@ type GroupMember struct {
 	JoinedAt string `json:"joined_at"`
 }
 
+type ImportDraft struct {
+	ID            string `json:"id"`
+	OwnerUserID   string `json:"owner_user_id"`
+	TargetGroupID string `json:"target_group_id"`
+	Source        string `json:"source"`
+	ParserMode    string `json:"parser_mode"`
+	FilenameHint  string `json:"filename_hint"`
+	WarningsJson  string `json:"warnings_json"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
+}
+
+type ImportDraftRow struct {
+	ID                       string         `json:"id"`
+	DraftID                  string         `json:"draft_id"`
+	RowIndex                 int64          `json:"row_index"`
+	RowDate                  string         `json:"row_date"`
+	Description              string         `json:"description"`
+	AmountCents              int64          `json:"amount_cents"`
+	IsRefund                 int64          `json:"is_refund"`
+	TagsJson                 string         `json:"tags_json"`
+	PaidByUserID             string         `json:"paid_by_user_id"`
+	SplitMode                string         `json:"split_mode"`
+	SplitConfigJson          string         `json:"split_config_json"`
+	Fingerprint              string         `json:"fingerprint"`
+	DuplicateOfExpenseID     sql.NullString `json:"duplicate_of_expense_id"`
+	DuplicateReason          string         `json:"duplicate_reason"`
+	SuggestedParentExpenseID sql.NullString `json:"suggested_parent_expense_id"`
+	Selected                 int64          `json:"selected"`
+	CommittedAt              sql.NullString `json:"committed_at"`
+	CommittedExpenseID       sql.NullString `json:"committed_expense_id"`
+	CommittedRefundID        sql.NullString `json:"committed_refund_id"`
+}
+
 type PushSubscription struct {
 	ID        string `json:"id"`
 	UserID    string `json:"user_id"`

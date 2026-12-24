@@ -53,8 +53,8 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 5 {
-		t.Fatalf("schema_migrations count = %d, want 5", count)
+	if count != 6 {
+		t.Fatalf("schema_migrations count = %d, want 6", count)
 	}
 }
 
@@ -712,6 +712,206 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, gOnlyInv.ID); err == nil {
 		t.Fatal("expected ON DELETE RESTRICT error deleting group referenced by group_invites")
+	}
+
+	// import_drafts CHECK and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)
+		VALUES ('d_bad_src', ?, ?, 'chase', 'local_csv', ?, ?)
+	`, alex.ID, group.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for invalid import_drafts.source")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)
+		VALUES ('d_bad_mode', ?, ?, 'citi', 'ocr', ?, ?)
+	`, alex.ID, group.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for invalid import_drafts.parser_mode")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)
+		VALUES ('d_bad_owner', 'u_missing', ?, 'citi', 'local_csv', ?, ?)
+	`, group.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing owner_user_id on import_drafts")
+	}
+
+	gOnlyImp, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_only_imp",
+		Name:                   "Import Group",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create g_only_imp: %v", err)
+	}
+	uOnlyImp, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_only_imp",
+		Email:     "onlyimp@example.com",
+		Name:      "OnlyImp",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create u_only_imp: %v", err)
+	}
+	draft, err := q.CreateImportDraft(ctx, sqlc.CreateImportDraftParams{
+		ID:            "d_ok",
+		OwnerUserID:   uOnlyImp.ID,
+		TargetGroupID: gOnlyImp.ID,
+		Source:        "citi",
+		ParserMode:    "local_csv",
+		FilenameHint:  "citi.csv",
+		WarningsJson:  "[]",
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatalf("insert valid import_draft: %v", err)
+	}
+	// ON DELETE RESTRICT on owner_user_id and target_group_id.
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, gOnlyImp.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT deleting group referenced by import_drafts")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, uOnlyImp.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT deleting user referenced by import_drafts")
+	}
+
+	// import_draft_rows CHECK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint)
+		VALUES ('dr_neg_idx', ?, -1, '2026-12-20', 'Coffee', 500, ?, 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for negative row_index")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint)
+		VALUES ('dr_zero_amt', ?, 0, '2026-12-20', 'Coffee', 0, ?, 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for zero amount_cents")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, is_refund, paid_by_user_id, fingerprint)
+		VALUES ('dr_bad_ref', ?, 0, '2026-12-20', 'Coffee', 500, 2, ?, 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for is_refund=2")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, split_mode, fingerprint)
+		VALUES ('dr_bad_split', ?, 0, '2026-12-20', 'Coffee', 500, ?, 'itemized', 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for split_mode='itemized'")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, selected, fingerprint)
+		VALUES ('dr_bad_sel', ?, 0, '2026-12-20', 'Coffee', 500, ?, 2, 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for selected=2")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint, duplicate_of_expense_id)
+		VALUES ('dr_bad_dup_fk', ?, 0, '2026-12-20', 'Coffee', 500, ?, 'fp', 'e_missing')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected FK constraint error for missing duplicate_of_expense_id")
+	}
+
+	// Create a valid draft row referencing a disposable expense and refund to verify ON DELETE SET NULL,
+	// UNIQUE (draft_id, row_index), mutual-exclusion CHECK, and ON DELETE CASCADE.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_cents, paid_by_user_id, split_mode, created_by, created_at, updated_at)
+		VALUES ('e_imp_tmp', ?, 'Temp Exp', '2026-12-20', 500, ?, 'equal', ?, ?, ?)
+	`, gOnlyImp.ID, uOnlyImp.ID, uOnlyImp.ID, now, now); err != nil {
+		t.Fatalf("insert e_imp_tmp: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, created_by, created_at, updated_at)
+		VALUES ('r_imp_tmp', ?, 'e_imp_tmp', 'Temp Ref', '2026-12-21', 200, 'USD', ?, 'proportional', '[]', '{}', 'confirmed', '', ?, ?, ?)
+	`, gOnlyImp.ID, uOnlyImp.ID, uOnlyImp.ID, now, now); err != nil {
+		t.Fatalf("insert r_imp_tmp: %v", err)
+	}
+	// Mutually exclusive committed_expense_id and committed_refund_id CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint, committed_expense_id, committed_refund_id)
+		VALUES ('dr_both_commit', ?, 99, '2026-12-20', 'Both', 500, ?, 'fp', 'e_imp_tmp', 'r_imp_tmp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error when both committed_expense_id and committed_refund_id are set")
+	}
+
+	row, err := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
+		ID:                       "dr_ok",
+		DraftID:                  draft.ID,
+		RowIndex:                 0,
+		RowDate:                  "2026-12-20",
+		Description:              "Coffee",
+		AmountCents:              500,
+		IsRefund:                 0,
+		TagsJson:                 `["coffee"]`,
+		PaidByUserID:             uOnlyImp.ID,
+		SplitMode:                "default",
+		SplitConfigJson:          "{}",
+		Fingerprint:              "fp_ok",
+		DuplicateOfExpenseID:     sql.NullString{String: "e_imp_tmp", Valid: true},
+		DuplicateReason:          "similar_expense",
+		SuggestedParentExpenseID: sql.NullString{String: "e_imp_tmp", Valid: true},
+		Selected:                 0,
+		CommittedAt:              sql.NullString{String: now, Valid: true},
+		CommittedExpenseID:       sql.NullString{String: "e_imp_tmp", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("insert valid import_draft_row: %v", err)
+	}
+	// UNIQUE (draft_id, row_index) constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, paid_by_user_id, fingerprint)
+		VALUES ('dr_dup_idx', ?, 0, '2026-12-20', 'Dup Idx', 500, ?, 'fp2')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected UNIQUE (draft_id, row_index) constraint error")
+	}
+	rowRef, err := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
+		ID:                "dr_ok_ref",
+		DraftID:           draft.ID,
+		RowIndex:          1,
+		RowDate:           "2026-12-21",
+		Description:       "Coffee Refund",
+		AmountCents:       200,
+		IsRefund:          1,
+		TagsJson:          `["coffee"]`,
+		PaidByUserID:      uOnlyImp.ID,
+		SplitMode:         "default",
+		SplitConfigJson:   "{}",
+		Fingerprint:       "fp_ref",
+		Selected:          0,
+		CommittedAt:       sql.NullString{String: now, Valid: true},
+		CommittedRefundID: sql.NullString{String: "r_imp_tmp", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("insert valid refund import_draft_row: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM refunds WHERE id = 'r_imp_tmp'`); err != nil {
+		t.Fatalf("delete r_imp_tmp: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM expenses WHERE id = 'e_imp_tmp'`); err != nil {
+		t.Fatalf("delete e_imp_tmp: %v", err)
+	}
+	gotRow, err := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{ID: row.ID, DraftID: draft.ID})
+	if err != nil {
+		t.Fatalf("reload import_draft_row after expense delete: %v", err)
+	}
+	if gotRow.DuplicateOfExpenseID.Valid || gotRow.SuggestedParentExpenseID.Valid || gotRow.CommittedExpenseID.Valid {
+		t.Fatalf("expected ON DELETE SET NULL on expense FKs, got dup=%v parent=%v committed=%v",
+			gotRow.DuplicateOfExpenseID, gotRow.SuggestedParentExpenseID, gotRow.CommittedExpenseID)
+	}
+	gotRowRef, err := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{ID: rowRef.ID, DraftID: draft.ID})
+	if err != nil {
+		t.Fatalf("reload refund import_draft_row after refund delete: %v", err)
+	}
+	if gotRowRef.CommittedRefundID.Valid {
+		t.Fatalf("expected ON DELETE SET NULL on committed_refund_id, got %v", gotRowRef.CommittedRefundID)
+	}
+	if err := q.DeleteImportDraft(ctx, draft.ID); err != nil {
+		t.Fatalf("delete import_draft: %v", err)
+	}
+	if _, err := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{ID: row.ID, DraftID: draft.ID}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected ON DELETE CASCADE to delete import_draft_row, got %v", err)
 	}
 }
 

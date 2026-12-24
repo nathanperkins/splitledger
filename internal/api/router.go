@@ -19,21 +19,23 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
+	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 // Deps supplies runtime dependencies for the HTTP API router.
 // All fields may be nil when constructing the router solely to export OpenAPI.
 type Deps struct {
-	DB       *sql.DB
-	Queries  *sqlc.Queries
-	Sessions *auth.SessionManager
-	OAuth    auth.OAuthConfig
-	Storage  storage.Adapter
-	Receipts receipt.Extractor
-	Push     *push.Service
-	Env      string
-	DevAuth  bool
+	DB           *sql.DB
+	Queries      *sqlc.Queries
+	Sessions     *auth.SessionManager
+	OAuth        auth.OAuthConfig
+	Storage      storage.Adapter
+	Receipts     receipt.Extractor
+	StatementPDF statement.PDFExtractor
+	Push         *push.Service
+	Env          string
+	DevAuth      bool
 }
 
 type server struct {
@@ -42,6 +44,8 @@ type server struct {
 	isProd              bool
 	receiptSem          chan struct{}
 	receiptLimiter      *receiptRateLimiter
+	importSem           chan struct{}
+	importLimiter       *receiptRateLimiter
 	pushSubLimiter      *receiptRateLimiter
 	inviteCreateLimiter *receiptRateLimiter
 	inviteAccessLimiter *receiptRateLimiter
@@ -80,6 +84,8 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		isProd:              isProd,
 		receiptSem:          make(chan struct{}, maxConcurrentReceiptScans),
 		receiptLimiter:      newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
+		importSem:           make(chan struct{}, maxConcurrentImportParses),
+		importLimiter:       newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
 		pushSubLimiter:      newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
 		inviteCreateLimiter: newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
 		inviteAccessLimiter: newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
@@ -109,6 +115,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerSettlementRoutes(humaAPI)
 	s.registerRecurringAndExportRoutes(humaAPI, r)
 	s.registerReceiptRoutes(r)
+	s.registerImportRoutes(r, humaAPI)
 	s.registerAttachmentRoutes(r)
 
 	return r, humaAPI
@@ -157,8 +164,11 @@ func authCacheHeadersMiddleware(next http.Handler) http.Handler {
 			p == "/api/auth/dev-users" ||
 			strings.HasPrefix(p, "/api/push/") ||
 			strings.HasPrefix(p, "/api/invites/") ||
+			p == "/api/import-drafts" ||
+			strings.HasPrefix(p, "/api/import-drafts/") ||
 			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/invites")) ||
-			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/expenses/check-duplicates")) {
+			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/expenses/check-duplicates")) ||
+			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/imports/parse")) {
 			h := w.Header()
 			h.Set("Cache-Control", "private, no-store")
 			h.Add("Vary", "Cookie")
