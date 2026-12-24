@@ -47,6 +47,25 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     And the tag breakdown shows "$170.00" under "groceries" and "$170.00" under "household" without doubling headline Net Spend
 
   @phase2 @api
+  Scenario: Monthly spending reports exclusive category breakdowns alongside tags with interactive category and tag filtering
+    When "Alex" adds custom category "Pets" to "Household"
+    And "Alex" adds "Trader Joe's" expense of "$100.00" in category "Groceries" tagged "weekly,organic" in "2026-12"
+    And "Alex" adds a confirmed "$20.00" refund linked to "Trader Joe's" in "2026-12"
+    And "Alex" adds "Neighborhood Vet" expense of "$60.00" in category "Pets" tagged "vet" in "2026-12"
+    Then the "2026-12" spending summary reports:
+      | metric            | value   |
+      | Gross Spend       | $160.00 |
+      | Confirmed Refunds | $20.00  |
+      | Net Spend         | $140.00 |
+      | Pending Returns   | $0.00   |
+    And the category breakdown reports:
+      | category  | net    |
+      | Groceries | $80.00 |
+      | Pets      | $60.00 |
+    When "Alex" filters "2026-12" spending by category "Pets"
+    Then the filtered spending Net Spend is "$60.00" with available categories "Groceries,Pets" and available tags "organic,vet,weekly"
+
+  @phase2 @api
   Scenario: Exporting group ledger produces complete CSV and JSON backup downloads
     Given "Household" contains expenses, linked refunds, and a settlement checkpoint
     When "Alex" downloads CSV export

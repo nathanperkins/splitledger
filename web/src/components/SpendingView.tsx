@@ -7,6 +7,11 @@ interface SpendingViewProps {
   groupId: string | null;
   month: string;
   onChangeMonth: (nextMonth: string) => void;
+  activeCategory: string;
+  activeTag: string;
+  onSelectCategory: (category: string) => void;
+  onSelectTag: (tag: string) => void;
+  onClearFilters: () => void;
   summary: SpendingSummaryDTO | null;
   loading: boolean;
   error: string;
@@ -16,6 +21,11 @@ export function SpendingView({
   groupId,
   month,
   onChangeMonth,
+  activeCategory,
+  activeTag,
+  onSelectCategory,
+  onSelectTag,
+  onClearFilters,
   summary,
   loading,
   error,
@@ -48,6 +58,20 @@ export function SpendingView({
 
   const monthLabel = formatYearMonth(month);
 
+  const sortedCategories = summary
+    ? [...summary.by_category].sort((a, b) => {
+        if (b.net_spend_cents !== a.net_spend_cents) {
+          return b.net_spend_cents - a.net_spend_cents;
+        }
+        return a.category.localeCompare(b.category);
+      })
+    : [];
+
+  const maxCatNet = Math.max(
+    1,
+    ...sortedCategories.map((c) => Math.max(0, c.net_spend_cents)),
+  );
+
   const sortedTags = summary
     ? [...summary.by_tag].sort((a, b) => {
         if (b.net_spend_cents !== a.net_spend_cents) {
@@ -61,6 +85,13 @@ export function SpendingView({
     1,
     ...sortedTags.map((t) => Math.max(0, t.net_spend_cents)),
   );
+
+  const hasActiveFilter = Boolean(activeCategory || activeTag);
+  const availableCategories = summary?.available_categories ?? [];
+  const availableTags = summary?.available_tags ?? [];
+  const showFilterCard =
+    summary !== null &&
+    (availableCategories.length > 0 || availableTags.length > 0 || hasActiveFilter);
 
   const isEmptyMonth =
     summary !== null &&
@@ -149,6 +180,76 @@ export function SpendingView({
         </div>
       ) : summary ? (
         <>
+          {showFilterCard && (
+            <div className="card spending-filters-card stack-sm">
+              <div className="flex-between">
+                <span className="spending-filter-heading">Filter Breakdown</span>
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={onClearFilters}
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+
+              {availableCategories.length > 0 && (
+                <div className="spending-filter-group">
+                  <span className="spending-filter-label">Category</span>
+                  <div
+                    className="tag-chips"
+                    role="group"
+                    aria-label="Filter spending by category"
+                  >
+                    {availableCategories.map((cat) => {
+                      const pressed =
+                        activeCategory.toLowerCase() === cat.toLowerCase();
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          className="chip chip-category"
+                          aria-pressed={pressed}
+                          onClick={() => onSelectCategory(pressed ? '' : cat)}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {availableTags.length > 0 && (
+                <div className="spending-filter-group">
+                  <span className="spending-filter-label">Tags</span>
+                  <div
+                    className="tag-chips"
+                    role="group"
+                    aria-label="Filter spending by tag"
+                  >
+                    {availableTags.map((tag) => {
+                      const pressed = activeTag === tag;
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          className="chip"
+                          aria-pressed={pressed}
+                          onClick={() => onSelectTag(pressed ? '' : tag)}
+                        >
+                          #{tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="spending-stat-grid">
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Gross Spend</div>
@@ -187,65 +288,148 @@ export function SpendingView({
 
           {isEmptyMonth ? (
             <div className="empty-cycle">
-              No expenses or refunds recorded for {monthLabel} ({month}).
+              {hasActiveFilter
+                ? `No expenses or refunds match the selected filter in ${monthLabel} (${month}).`
+                : `No expenses or refunds recorded for ${monthLabel} (${month}).`}
             </div>
           ) : (
-            <article className="card stack-md">
-              <div className="flex-between">
-                <h3 className="history-heading">Tag Breakdown</h3>
-                <span className="hint tabular">
-                  {sortedTags.length} {sortedTags.length === 1 ? 'tag' : 'tags'}
-                </span>
-              </div>
-
-              {sortedTags.length === 0 ? (
-                <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-                  No tagged expenses in {monthLabel}. Add tags to expenses to see category rollups.
-                </p>
-              ) : (
-                <div className="spending-tag-list">
-                  {sortedTags.map((item) => {
-                    const pct = Math.max(
-                      0,
-                      Math.min(
-                        100,
-                        Math.round((Math.max(0, item.net_spend_cents) / maxTagNet) * 100),
-                      ),
-                    );
-                    return (
-                      <div key={item.tag} className="spending-tag-row">
-                        <div className="spending-tag-head">
-                          <span className="spending-tag-name">#{item.tag}</span>
-                          <span className="spending-tag-amounts mono tabular">
-                            <strong>{formatCents(item.net_spend_cents)}</strong>
-                            {item.confirmed_refunds_cents > 0 && (
-                              <span className="tone-pos spending-tag-callout">
-                                (after -{formatCents(item.confirmed_refunds_cents)} refund)
-                              </span>
-                            )}
-                            {item.pending_refunds_cents > 0 && (
-                              <span className="tone-warn spending-tag-callout">
-                                ({formatCents(item.pending_refunds_cents)} pending)
-                              </span>
-                            )}
-                          </span>
-                        </div>
-                        <div className="spending-bar-track" aria-hidden="true">
-                          <div
-                            className="spending-bar-fill"
-                            style={{ inlineSize: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+            <>
+              <article className="card stack-md">
+                <div className="flex-between">
+                  <h3 className="history-heading">Category Breakdown</h3>
+                  <span className="hint tabular">
+                    {sortedCategories.length}{' '}
+                    {sortedCategories.length === 1 ? 'category' : 'categories'}
+                  </span>
                 </div>
-              )}
 
-              <p className="hint" style={{ margin: 0 }}>
-                Multi-tagged expenses appear under each tag while headline Net Spend counts every expense once.
-              </p>
-            </article>
+                {sortedCategories.length === 0 ? (
+                  <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                    No categorized spending in {monthLabel}.
+                  </p>
+                ) : (
+                  <div className="spending-tag-list">
+                    {sortedCategories.map((item) => {
+                      const pct = Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          Math.round(
+                            (Math.max(0, item.net_spend_cents) / maxCatNet) * 100,
+                          ),
+                        ),
+                      );
+                      const isSelected =
+                        activeCategory.toLowerCase() === item.category.toLowerCase();
+                      return (
+                        <button
+                          key={item.category}
+                          type="button"
+                          className={`spending-tag-row spending-bar-btn${isSelected ? ' is-selected' : ''}`}
+                          aria-pressed={isSelected}
+                          onClick={() =>
+                            onSelectCategory(isSelected ? '' : item.category)
+                          }
+                        >
+                          <div className="spending-tag-head">
+                            <span className="spending-tag-name">
+                              {item.category}
+                            </span>
+                            <span className="spending-tag-amounts mono tabular">
+                              <strong>{formatCents(item.net_spend_cents)}</strong>
+                              {item.confirmed_refunds_cents > 0 && (
+                                <span className="tone-pos spending-tag-callout">
+                                  (after -{formatCents(item.confirmed_refunds_cents)} refund)
+                                </span>
+                              )}
+                              {item.pending_refunds_cents > 0 && (
+                                <span className="tone-warn spending-tag-callout">
+                                  ({formatCents(item.pending_refunds_cents)} pending)
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="spending-bar-track" aria-hidden="true">
+                            <div
+                              className="spending-bar-fill spending-bar-fill-category"
+                              style={{ inlineSize: `${pct}%` }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <p className="hint" style={{ margin: 0 }}>
+                  Every expense belongs to exactly one category, so Category Breakdown sums directly to Net Spend. Click any bar to filter.
+                </p>
+              </article>
+
+              <article className="card stack-md">
+                <div className="flex-between">
+                  <h3 className="history-heading">Tag Breakdown</h3>
+                  <span className="hint tabular">
+                    {sortedTags.length} {sortedTags.length === 1 ? 'tag' : 'tags'}
+                  </span>
+                </div>
+
+                {sortedTags.length === 0 ? (
+                  <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                    No tagged expenses in {monthLabel}. Add tags to expenses to see tag rollups.
+                  </p>
+                ) : (
+                  <div className="spending-tag-list">
+                    {sortedTags.map((item) => {
+                      const pct = Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          Math.round((Math.max(0, item.net_spend_cents) / maxTagNet) * 100),
+                        ),
+                      );
+                      const isSelected = activeTag === item.tag;
+                      return (
+                        <button
+                          key={item.tag}
+                          type="button"
+                          className={`spending-tag-row spending-bar-btn${isSelected ? ' is-selected' : ''}`}
+                          aria-pressed={isSelected}
+                          onClick={() => onSelectTag(isSelected ? '' : item.tag)}
+                        >
+                          <div className="spending-tag-head">
+                            <span className="spending-tag-name">#{item.tag}</span>
+                            <span className="spending-tag-amounts mono tabular">
+                              <strong>{formatCents(item.net_spend_cents)}</strong>
+                              {item.confirmed_refunds_cents > 0 && (
+                                <span className="tone-pos spending-tag-callout">
+                                  (after -{formatCents(item.confirmed_refunds_cents)} refund)
+                                </span>
+                              )}
+                              {item.pending_refunds_cents > 0 && (
+                                <span className="tone-warn spending-tag-callout">
+                                  ({formatCents(item.pending_refunds_cents)} pending)
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="spending-bar-track" aria-hidden="true">
+                            <div
+                              className="spending-bar-fill"
+                              style={{ inlineSize: `${pct}%` }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <p className="hint" style={{ margin: 0 }}>
+                  Multi-tagged expenses appear under each tag while headline Net Spend counts every expense once. Click any bar to filter.
+                </p>
+              </article>
+            </>
           )}
         </>
       ) : null}

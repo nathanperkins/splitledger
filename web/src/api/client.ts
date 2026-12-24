@@ -84,6 +84,7 @@ export type PatchRefundInput = components['schemas']['PatchRefundInputBody'];
 export type RefundItemDTO = components['schemas']['RefundItemDTO'];
 export type RefundItemInputDTO = components['schemas']['RefundItemInputDTO'];
 export type SettledRefundDTO = RawSettledRefundDTO;
+export type CategorySpendingDTO = components['schemas']['CategorySpendingDTO'];
 export type TagSpendingDTO = components['schemas']['TagSpendingDTO'];
 export type ConfirmRecurringInput = components['schemas']['ConfirmRecurringInputBody'];
 export type PushConfigDTO = components['schemas']['PushConfigDTO'];
@@ -93,12 +94,14 @@ export type GroupInviteCreatedDTO = components['schemas']['GroupInviteCreatedDTO
 export type InvitePreviewDTO = components['schemas']['InvitePreviewDTO'];
 export type ErrorModel = components['schemas']['ErrorModel'];
 
-export type GroupSummaryDTO = Omit<RawGroupSummaryDTO, 'default_split_config'> & {
+export type GroupSummaryDTO = Omit<RawGroupSummaryDTO, 'default_split_config' | 'categories'> & {
   default_split_config: DefaultSplitConfigDTO;
+  categories: string[];
 };
-export type GroupDetailDTO = Omit<RawGroupDetailDTO, 'members' | 'default_split_config'> & {
+export type GroupDetailDTO = Omit<RawGroupDetailDTO, 'members' | 'default_split_config' | 'categories'> & {
   members: GroupMemberDTO[];
   default_split_config: DefaultSplitConfigDTO;
+  categories: string[];
 };
 export type ReactionGroupDTO = Omit<RawReactionGroupDTO, 'user_ids' | 'user_names'> & {
   user_ids: string[];
@@ -128,7 +131,13 @@ export type RefundDTO = Omit<RawRefundDTO, 'refunded_items'> & {
 export type RefundableItemDTO = Omit<RawRefundableItemDTO, 'assigned_user_ids'> & {
   assigned_user_ids: string[];
 };
-export type SpendingSummaryDTO = Omit<RawSpendingSummaryDTO, 'by_tag'> & {
+export type SpendingSummaryDTO = Omit<
+  RawSpendingSummaryDTO,
+  'available_categories' | 'available_tags' | 'by_category' | 'by_tag'
+> & {
+  available_categories: string[];
+  available_tags: string[];
+  by_category: CategorySpendingDTO[];
   by_tag: TagSpendingDTO[];
 };
 export type RecurringRuleDTO = Omit<RawRecurringRuleDTO, 'tags'> & {
@@ -222,11 +231,13 @@ const normDefaultSplitConfig = (raw: RawDefaultSplitConfigDTO): DefaultSplitConf
 const normGroupSummary = (raw: RawGroupSummaryDTO): GroupSummaryDTO => ({
   ...raw,
   default_split_config: normDefaultSplitConfig(raw.default_split_config),
+  categories: raw.categories && raw.categories.length > 0 ? raw.categories : ['Other'],
 });
 
 const normGroupDetail = (raw: RawGroupDetailDTO): GroupDetailDTO => ({
   ...raw,
   default_split_config: normDefaultSplitConfig(raw.default_split_config),
+  categories: raw.categories && raw.categories.length > 0 ? raw.categories : ['Other'],
   members: raw.members ?? [],
 });
 
@@ -243,6 +254,9 @@ const normRefundableItem = (raw: RawRefundableItemDTO): RefundableItemDTO => ({
 
 const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   ...raw,
+  available_categories: raw.available_categories ?? [],
+  available_tags: raw.available_tags ?? [],
+  by_category: raw.by_category ?? [],
   by_tag: raw.by_tag ?? [],
 });
 
@@ -453,12 +467,15 @@ export const api = {
 
   getLedger: async (
     groupId: string,
-    params: { q?: string; tag?: string; includeSettled?: boolean } = {},
+    params: { q?: string; category?: string; tag?: string; includeSettled?: boolean } = {},
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     if (params.q && params.q.trim()) {
       qs.set('q', params.q.trim());
+    }
+    if (params.category && params.category.trim() && params.category !== 'all') {
+      qs.set('category', params.category.trim());
     }
     if (params.tag && params.tag.trim() && params.tag !== 'all') {
       qs.set('tag', params.tag.trim());
@@ -684,9 +701,16 @@ export const api = {
   getSpending: async (
     groupId: string,
     month: string,
+    params: { category?: string; tag?: string } = {},
     signal?: AbortSignal,
   ): Promise<SpendingSummaryDTO> => {
     const qs = new URLSearchParams({ month });
+    if (params.category && params.category.trim()) {
+      qs.set('category', params.category.trim());
+    }
+    if (params.tag && params.tag.trim()) {
+      qs.set('tag', params.tag.trim());
+    }
     return normSpending(
       await request<RawSpendingSummaryDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/spending?${qs.toString()}`,
@@ -982,6 +1006,7 @@ export interface ScanReceiptResponse {
   merchant: string;
   date: string;
   icon: string;
+  suggested_category?: string;
   suggested_tags: string[];
   items: ScanReceiptLineItem[];
   tax_cents: number;

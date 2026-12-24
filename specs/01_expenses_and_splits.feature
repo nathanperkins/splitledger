@@ -117,3 +117,16 @@ Feature: Expenses, Default Splits, Split Modes, Tags, Reactions, and Filtering
     Then the duplicate check warns that "Trader Joe's" matches with reason "same_amount_date" and label "Same amount, 1 day apart"
     When "Alex" confirms and saves "Groceries for dinner" on "2026-12-21" for "$56.19"
     Then both "Trader Joe's" and "Groceries for dinner" exist in "Household"
+
+  Scenario: Group-customizable exclusive categories work alongside freeform tags and preserve removed categories on existing expenses
+    When "Alex" adds custom category "Pets" to "Household"
+    And "Alex" adds an expense "Chewy AutoShip" for "$40.00" in category "Pets" tagged "vet" split equally
+    And "Alex" adds an expense "Trader Joe's Run" for "$60.00" with automatic category split equally
+    Then "Trader Joe's Run" has category "Groceries"
+    And "Chewy AutoShip" has category "Pets"
+    When "Alex" filters the ledger by category "Pets"
+    Then only "Chewy AutoShip" is visible in the feed
+    And the header balance still reflects the full unfiltered group balance of "+$50.00"
+    When "Alex" removes custom category "Pets" from "Household"
+    And "Alex" edits "Chewy AutoShip" from "$40.00" to "$45.00"
+    Then "Chewy AutoShip" still has category "Pets"

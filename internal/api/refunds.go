@@ -91,6 +91,15 @@ type SettledRefundDTO struct {
 	CreditedByUser   map[string]int64 `json:"credited_by_user"`
 }
 
+// CategorySpendingDTO aggregates monthly spend and linked refund rollups for a single exclusive category.
+type CategorySpendingDTO struct {
+	Category              string `json:"category"`
+	GrossSpendCents       int64  `json:"gross_spend_cents"`
+	ConfirmedRefundsCents int64  `json:"confirmed_refunds_cents"`
+	NetSpendCents         int64  `json:"net_spend_cents"`
+	PendingRefundsCents   int64  `json:"pending_refunds_cents"`
+}
+
 // TagSpendingDTO aggregates monthly spend and linked refund rollups for a single tag.
 type TagSpendingDTO struct {
 	Tag                   string `json:"tag"`
@@ -100,15 +109,20 @@ type TagSpendingDTO struct {
 	PendingRefundsCents   int64  `json:"pending_refunds_cents"`
 }
 
-// SpendingSummaryDTO summarizes monthly gross spend, confirmed/pending refunds, net spend, and tag rollups.
+// SpendingSummaryDTO summarizes monthly gross spend, confirmed/pending refunds, net spend, and category/tag rollups.
 type SpendingSummaryDTO struct {
-	GroupID               string           `json:"group_id"`
-	Month                 string           `json:"month"`
-	GrossSpendCents       int64            `json:"gross_spend_cents"`
-	ConfirmedRefundsCents int64            `json:"confirmed_refunds_cents"`
-	NetSpendCents         int64            `json:"net_spend_cents"`
-	PendingRefundsCents   int64            `json:"pending_refunds_cents"`
-	ByTag                 []TagSpendingDTO `json:"by_tag"`
+	GroupID               string                `json:"group_id"`
+	Month                 string                `json:"month"`
+	ActiveCategory        string                `json:"active_category,omitempty"`
+	ActiveTag             string                `json:"active_tag,omitempty"`
+	AvailableCategories   []string              `json:"available_categories"`
+	AvailableTags         []string              `json:"available_tags"`
+	GrossSpendCents       int64                 `json:"gross_spend_cents"`
+	ConfirmedRefundsCents int64                 `json:"confirmed_refunds_cents"`
+	NetSpendCents         int64                 `json:"net_spend_cents"`
+	PendingRefundsCents   int64                 `json:"pending_refunds_cents"`
+	ByCategory            []CategorySpendingDTO `json:"by_category"`
+	ByTag                 []TagSpendingDTO      `json:"by_tag"`
 }
 
 type refundAuditState struct {
@@ -162,8 +176,10 @@ type refundOutput struct {
 }
 
 type spendingInput struct {
-	GroupID string `path:"groupId" doc:"Group identifier"`
-	Month   string `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM"`
+	GroupID  string `path:"groupId" doc:"Group identifier"`
+	Month    string `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM"`
+	Category string `query:"category" maxLength:"40" doc:"Optional exact category filter (case-insensitive)"`
+	Tag      string `query:"tag" maxLength:"64" doc:"Optional exact tag filter"`
 }
 
 type spendingOutput struct {
@@ -1019,6 +1035,15 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 
+	filterCategory := strings.Join(strings.Fields(in.Category), " ")
+	filterTag := ""
+	if strings.TrimSpace(in.Tag) != "" {
+		nt := ledger.NormalizeTags([]string{in.Tag})
+		if len(nt) > 0 {
+			filterTag = nt[0]
+		}
+	}
+
 	var summary SpendingSummaryDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
@@ -1034,9 +1059,41 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			return err
 		}
 
+		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+		groupCatIndex := make(map[string]int, len(groupCats))
+		groupCatCanonical := make(map[string]string, len(groupCats))
+		for idx, c := range groupCats {
+			low := strings.ToLower(c)
+			groupCatIndex[low] = idx
+			groupCatCanonical[low] = c
+		}
+
 		prefix := month + "-"
 		expByID := make(map[string]sqlc.Expense, len(exps))
+		availCatMap := make(map[string]string)
+		availTagSet := make(map[string]struct{})
+		catAgg := make(map[string]*CategorySpendingDTO)
 		tagAgg := make(map[string]*TagSpendingDTO)
+
+		canonicalCat := func(raw string) string {
+			c := strings.TrimSpace(raw)
+			if c == "" {
+				c = ledger.DefaultFallbackCategory
+			}
+			if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
+				return canon
+			}
+			return c
+		}
+		ensureCat := func(cat string) *CategorySpendingDTO {
+			key := strings.ToLower(cat)
+			entry, ok := catAgg[key]
+			if !ok {
+				entry = &CategorySpendingDTO{Category: cat}
+				catAgg[key] = entry
+			}
+			return entry
+		}
 		ensureTag := func(tag string) *TagSpendingDTO {
 			entry, ok := tagAgg[tag]
 			if !ok {
@@ -1055,8 +1112,24 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			if !strings.HasPrefix(exp.ExpenseDate, prefix) {
 				continue
 			}
+			expCat := canonicalCat(exp.Category)
+			tags := parseTagsJSON(exp.TagsJson)
+
+			lowCat := strings.ToLower(expCat)
+			if _, exists := availCatMap[lowCat]; !exists {
+				availCatMap[lowCat] = expCat
+			}
+			for _, tag := range tags {
+				availTagSet[tag] = struct{}{}
+			}
+
+			if !matchesCategoryFilter(expCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+				continue
+			}
+
 			gross += exp.AmountCents
-			for _, tag := range parseTagsJSON(exp.TagsJson) {
+			ensureCat(expCat).GrossSpendCents += exp.AmountCents
+			for _, tag := range tags {
 				ensureTag(tag).GrossSpendCents += exp.AmountCents
 			}
 		}
@@ -1068,22 +1141,85 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			if !strings.HasPrefix(r.RefundDate, prefix) {
 				continue
 			}
+			parentCat := ledger.DefaultFallbackCategory
 			var tags []string
 			if parent, ok := expByID[r.ExpenseID]; ok {
+				parentCat = canonicalCat(parent.Category)
 				tags = parseTagsJSON(parent.TagsJson)
 			}
+
+			lowCat := strings.ToLower(parentCat)
+			if _, exists := availCatMap[lowCat]; !exists {
+				availCatMap[lowCat] = parentCat
+			}
+			for _, tag := range tags {
+				availTagSet[tag] = struct{}{}
+			}
+
+			if !matchesCategoryFilter(parentCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+				continue
+			}
+
 			if r.Status == string(ledger.RefundConfirmed) {
 				confirmed += r.AmountCents
+				ensureCat(parentCat).ConfirmedRefundsCents += r.AmountCents
 				for _, tag := range tags {
 					ensureTag(tag).ConfirmedRefundsCents += r.AmountCents
 				}
 			} else if r.Status == string(ledger.RefundPending) {
 				pending += r.AmountCents
+				ensureCat(parentCat).PendingRefundsCents += r.AmountCents
 				for _, tag := range tags {
 					ensureTag(tag).PendingRefundsCents += r.AmountCents
 				}
 			}
 		}
+
+		availableCategories := make([]string, 0, len(availCatMap))
+		for _, c := range availCatMap {
+			availableCategories = append(availableCategories, c)
+		}
+		slices.SortFunc(availableCategories, func(a, b string) int {
+			idxA, okA := groupCatIndex[strings.ToLower(a)]
+			idxB, okB := groupCatIndex[strings.ToLower(b)]
+			if okA && okB {
+				return idxA - idxB
+			}
+			if okA {
+				return -1
+			}
+			if okB {
+				return 1
+			}
+			return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+		})
+
+		availableTags := make([]string, 0, len(availTagSet))
+		for tag := range availTagSet {
+			availableTags = append(availableTags, tag)
+		}
+		slices.Sort(availableTags)
+
+		byCategory := make([]CategorySpendingDTO, 0, len(catAgg))
+		for _, entry := range catAgg {
+			entry.NetSpendCents = entry.GrossSpendCents - entry.ConfirmedRefundsCents
+			byCategory = append(byCategory, *entry)
+		}
+		slices.SortFunc(byCategory, func(a, b CategorySpendingDTO) int {
+			if a.NetSpendCents != b.NetSpendCents {
+				if a.NetSpendCents > b.NetSpendCents {
+					return -1
+				}
+				return 1
+			}
+			if a.GrossSpendCents != b.GrossSpendCents {
+				if a.GrossSpendCents > b.GrossSpendCents {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category))
+		})
 
 		byTag := make([]TagSpendingDTO, 0, len(tagAgg))
 		for _, entry := range tagAgg {
@@ -1094,13 +1230,30 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			return strings.Compare(a.Tag, b.Tag)
 		})
 
+		activeCategory := ""
+		if filterCategory != "" {
+			lowFilter := strings.ToLower(filterCategory)
+			if canon, ok := groupCatCanonical[lowFilter]; ok {
+				activeCategory = canon
+			} else if avail, ok := availCatMap[lowFilter]; ok {
+				activeCategory = avail
+			} else {
+				activeCategory = filterCategory
+			}
+		}
+
 		summary = SpendingSummaryDTO{
 			GroupID:               group.ID,
 			Month:                 month,
+			ActiveCategory:        activeCategory,
+			ActiveTag:             filterTag,
+			AvailableCategories:   availableCategories,
+			AvailableTags:         availableTags,
 			GrossSpendCents:       gross,
 			ConfirmedRefundsCents: confirmed,
 			NetSpendCents:         gross - confirmed,
 			PendingRefundsCents:   pending,
+			ByCategory:            byCategory,
 			ByTag:                 byTag,
 		}
 		return nil

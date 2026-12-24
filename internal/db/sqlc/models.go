@@ -72,6 +72,7 @@ type Expense struct {
 	CreatedBy         string         `json:"created_by"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
+	Category          string         `json:"category"`
 }
 
 type ExpenseComment struct {
@@ -113,6 +114,7 @@ type ExpenseUserSnapshot struct {
 	UserNetCents     int64  `json:"user_net_cents"`
 	SplitsJson       string `json:"splits_json"`
 	CreatedAt        string `json:"created_at"`
+	Category         string `json:"category"`
 }
 
 type Group struct {
@@ -123,6 +125,7 @@ type Group struct {
 	DefaultSplitConfigJson string `json:"default_split_config_json"`
 	SimplifyDebts          int64  `json:"simplify_debts"`
 	CreatedAt              string `json:"created_at"`
+	CategoriesJson         string `json:"categories_json"`
 }
 
 type GroupInvite struct {
@@ -176,6 +179,7 @@ type ImportDraftRow struct {
 	CommittedAt              sql.NullString `json:"committed_at"`
 	CommittedExpenseID       sql.NullString `json:"committed_expense_id"`
 	CommittedRefundID        sql.NullString `json:"committed_refund_id"`
+	Category                 string         `json:"category"`
 }
 
 type PushSubscription struct {
@@ -216,6 +220,7 @@ type RecurringRule struct {
 	CreatedBy       string `json:"created_by"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
+	Category        string `json:"category"`
 }
 
 type Refund struct {

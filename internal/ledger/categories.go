@@ -1,0 +1,459 @@
+package ledger
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	// DefaultFallbackCategory is always included in every group's category list
+	// and serves as the fallback when no category signal matches.
+	DefaultFallbackCategory = "Other"
+
+	// MaxGroupCategories is the maximum number of categories allowed per group.
+	MaxGroupCategories = 50
+
+	// MaxCategoryRunes is the maximum UTF-8 rune length of a single category name.
+	MaxCategoryRunes = 40
+)
+
+var defaultStarterCategories = []string{
+	"Groceries",
+	"Dining",
+	"Household",
+	"Utilities",
+	"Housing",
+	"Transport",
+	"Travel",
+	"Shopping",
+	"Health",
+	"Entertainment",
+	"Other",
+}
+
+// DefaultCategories returns a fresh copy of the 11 starter categories.
+func DefaultCategories() []string {
+	return slices.Clone(defaultStarterCategories)
+}
+
+// DefaultCategoryIcon returns a sensible default emoji icon for a category name.
+func DefaultCategoryIcon(category string) string {
+	switch strings.ToLower(strings.TrimSpace(category)) {
+	case "groceries":
+		return "🛒"
+	case "dining":
+		return "🍽️"
+	case "household":
+		return "🛋️"
+	case "utilities":
+		return "⚡"
+	case "housing":
+		return "🏠"
+	case "transport":
+		return "🚗"
+	case "travel":
+		return "✈️"
+	case "shopping":
+		return "🛍️"
+	case "health":
+		return "🏥"
+	case "entertainment":
+		return "🎟️"
+	default:
+		return defaultTagIcon
+	}
+}
+
+func hasControlRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanCategoryName(raw string) (string, error) {
+	if hasControlRune(raw) {
+		return "", errors.New("category name must not contain control characters")
+	}
+	cleaned := strings.Join(strings.Fields(raw), " ")
+	if cleaned == "" {
+		return "", errors.New("category name must not be empty")
+	}
+	if utf8.RuneCountInString(cleaned) > MaxCategoryRunes {
+		return "", fmt.Errorf("category %q exceeds maximum length of %d characters", cleaned, MaxCategoryRunes)
+	}
+	return cleaned, nil
+}
+
+// NormalizeGroupCategories validates, normalizes, and deduplicates a group's
+// category list while preserving first-seen order and casing, capping at 50,
+// and guaranteeing "Other" is always present.
+func NormalizeGroupCategories(raw []string) ([]string, error) {
+	out := make([]string, 0, len(raw)+1)
+	seen := make(map[string]struct{}, len(raw)+1)
+	hasOther := false
+
+	for _, item := range raw {
+		cleaned, err := cleanCategoryName(item)
+		if err != nil {
+			return nil, err
+		}
+		lower := strings.ToLower(cleaned)
+		if lower == strings.ToLower(DefaultFallbackCategory) {
+			cleaned = DefaultFallbackCategory
+			hasOther = true
+		}
+		if _, dup := seen[lower]; dup {
+			continue
+		}
+		seen[lower] = struct{}{}
+		out = append(out, cleaned)
+	}
+
+	if !hasOther {
+		out = append(out, DefaultFallbackCategory)
+	}
+
+	if len(out) > MaxGroupCategories {
+		return nil, fmt.Errorf("at most %d categories are allowed per group", MaxGroupCategories)
+	}
+	return out, nil
+}
+
+// ResolveCategory validates a requested category name against the group's
+// configured categories (case-insensitively) and returns the group's canonical casing.
+func ResolveCategory(requested string, groupCategories []string) (string, error) {
+	cleaned, err := cleanCategoryName(requested)
+	if err != nil {
+		return "", err
+	}
+	cats := groupCategories
+	if len(cats) == 0 {
+		cats = DefaultCategories()
+	}
+	for _, c := range cats {
+		if strings.EqualFold(c, cleaned) {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("unknown category %q for this group", cleaned)
+}
+
+type categoryKeywordRule struct {
+	category string
+	icon     string
+	phrases  []string
+	wordOnly []string
+}
+
+// categoryKeywordRules are evaluated in priority order so specific phrases
+// (e.g. "Target Household", "Uber Eats", "Lift Ticket") win over broader terms.
+var categoryKeywordRules = []categoryKeywordRule{
+	{
+		category: "Household",
+		icon:     "🛋️",
+		phrases: []string{
+			"household", "cleaning", "detergent", "paper towel", "toilet paper",
+			"laundry", "trash bag", "dish soap", "hand soap", "soap refill",
+			"home depot", "lowe's", "lowes", "hardware", "bed bath", "furniture",
+			"cleaning supplies",
+		},
+		wordOnly: []string{"ikea", "soap", "sponge", "bleach"},
+	},
+	{
+		category: "Groceries",
+		icon:     "🛒",
+		phrases: []string{
+			"trader joe", "costco", "whole foods", "safeway", "kroger",
+			"grocer", "supermarket", "sprouts", "wegmans", "publix", "h mart",
+			"farmers market", "instacart", "freshdirect", "erewhon",
+		},
+		wordOnly: []string{"aldi", "market", "produce", "bakery"},
+	},
+	{
+		category: "Dining",
+		icon:     "☕",
+		phrases: []string{
+			"coffee", "cafe", "café", "espresso", "latte", "starbucks",
+			"blue bottle", "peet's", "peets", "philz", "pastry", "pastries",
+		},
+		wordOnly: []string{"boba"},
+	},
+	{
+		category: "Dining",
+		icon:     "🍽️",
+		phrases: []string{
+			"uber eats", "ubereats", "doordash", "grubhub", "postmates",
+			"ramen", "sushi", "pizza", "burger", "taco", "restaurant",
+			"dinner", "lunch", "brunch", "breakfast", "chipotle", "sweetgreen",
+			"dining", "steakhouse", "bistro", "taqueria", "izakaya", "trattoria",
+		},
+		wordOnly: []string{"bar", "pub", "thai", "pho", "grill", "diner"},
+	},
+	{
+		category: "Utilities",
+		icon:     "⚡",
+		phrases: []string{
+			"pg&e", "pge", "pg e", "sonic", "electric", "electricity", "water bill",
+			"gas bill", "utilit", "internet", "fiber", "comcast", "xfinity",
+			"at&t", "verizon", "t-mobile", "phone bill", "sewer", "trash service",
+			"coned", "duke energy", "spectrum",
+		},
+		wordOnly: []string{"wifi", "broadband"},
+	},
+	{
+		category: "Housing",
+		icon:     "🏠",
+		phrases: []string{
+			"mortgage", "landlord", "lease", "apartment", "property tax",
+			"renters insurance", "home insurance", "housing", "storage unit",
+		},
+		wordOnly: []string{"rent", "hoa"},
+	},
+	{
+		category: "Travel",
+		icon:     "✈️",
+		phrases: []string{
+			"lift ticket", "flight", "airline", "hotel", "airbnb", "vrbo",
+			"cabin", "resort", "travel", "boarding", "delta air",
+			"united air", "american air", "southwest air", "alaska air", "expedia",
+			"marriott", "hilton", "hyatt", "luggage",
+		},
+		wordOnly: []string{"ski", "tsa", "hostel", "motel"},
+	},
+	{
+		category: "Transport",
+		icon:     "🚗",
+		phrases: []string{
+			"lyft", "amtrak", "bart", "caltrain", "muni", "subway", "metro",
+			"parking", "chevron", "gas station", "car wash", "oil change",
+			"auto repair", "transit", "transport", "fastrak", "ezpass", "e-zpass",
+			"waymo", "zipcar",
+		},
+		wordOnly: []string{"uber", "train", "toll", "gas", "shell", "exxon", "mobil", "fuel", "taxi", "bus"},
+	},
+	{
+		category: "Health",
+		icon:     "🏥",
+		phrases: []string{
+			"pharmacy", "walgreens", "rite aid", "doctor", "dentist", "dental",
+			"clinic", "hospital", "urgent care", "medical", "therapy", "therapist",
+			"optometry", "prescription", "copay", "health", "fitness", "pilates",
+			"equinox", "planet fitness", "vitamin", "chiropractor",
+		},
+		wordOnly: []string{"cvs", "gym", "yoga", "vision"},
+	},
+	{
+		category: "Entertainment",
+		icon:     "🎟️",
+		phrases: []string{
+			"concert", "movie", "cinema", "theater", "theatre", "ticket",
+			"spotify", "netflix", "hulu", "disney", "museum", "bowling",
+			"entertainment", "comedy", "festival", "arcade", "amusement",
+			"steam", "playstation", "nintendo", "apple tv",
+		},
+		wordOnly: []string{"hbo", "show", "zoo", "aquarium"},
+	},
+	{
+		category: "Shopping",
+		icon:     "🛍️",
+		phrases: []string{
+			"amazon", "walmart", "best buy", "apple store", "nordstrom",
+			"sephora", "uniqlo", "clothing", "bookstore", "electronics",
+			"shopping", "patagonia",
+		},
+		wordOnly: []string{"target", "rei", "etsy", "ebay", "zara", "nike", "shoes", "apparel"},
+	},
+}
+
+var tagCategoryAliases = map[string]string{
+	"groceries":     "Groceries",
+	"grocery":       "Groceries",
+	"dining":        "Dining",
+	"coffee":        "Dining",
+	"food":          "Dining",
+	"restaurant":    "Dining",
+	"household":     "Household",
+	"home":          "Household",
+	"utilities":     "Utilities",
+	"utility":       "Utilities",
+	"internet":      "Utilities",
+	"housing":       "Housing",
+	"rent":          "Housing",
+	"transport":     "Transport",
+	"transit":       "Transport",
+	"commute":       "Transport",
+	"travel":        "Travel",
+	"trip":          "Travel",
+	"vacation":      "Travel",
+	"shopping":      "Shopping",
+	"health":        "Health",
+	"medical":       "Health",
+	"fitness":       "Health",
+	"entertainment": "Entertainment",
+	"other":         "Other",
+}
+
+func resolveInGroup(candidate string, groupCategories []string) (string, bool) {
+	for _, c := range groupCategories {
+		if strings.EqualFold(c, candidate) {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+func fallbackOtherCategory(groupCategories []string) string {
+	if resolved, ok := resolveInGroup(DefaultFallbackCategory, groupCategories); ok {
+		return resolved
+	}
+	return DefaultFallbackCategory
+}
+
+func matchCategoryRule(text string) (string, string, bool) {
+	lower := strings.ToLower(text)
+	normalized := NormalizeMerchantKey(text)
+	wordSet := make(map[string]struct{})
+	for _, w := range strings.Fields(normalized) {
+		wordSet[w] = struct{}{}
+	}
+
+	for _, rule := range categoryKeywordRules {
+		for _, p := range rule.phrases {
+			if strings.Contains(lower, p) || (normalized != "" && strings.Contains(normalized, p)) {
+				return rule.category, rule.icon, true
+			}
+		}
+		for _, w := range rule.wordOnly {
+			if _, ok := wordSet[w]; ok {
+				return rule.category, rule.icon, true
+			}
+		}
+	}
+	return "", defaultTagIcon, false
+}
+
+func lookupCategoryHistory(rawDescription, normalizedKey string, history map[string]string) (string, bool) {
+	if len(history) == 0 || normalizedKey == "" {
+		return "", false
+	}
+	if cat := strings.TrimSpace(history[normalizedKey]); cat != "" {
+		return cat, true
+	}
+	keys := make([]string, 0, len(history))
+	for k := range history {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if NormalizeMerchantKey(k) == normalizedKey {
+			if cat := strings.TrimSpace(history[k]); cat != "" {
+				return cat, true
+			}
+		}
+	}
+
+	queryNorm := NormalizeMerchantForMatch(rawDescription)
+	if queryNorm == "" {
+		return "", false
+	}
+	for _, k := range keys {
+		if NormalizeMerchantForMatch(k) == queryNorm {
+			if cat := strings.TrimSpace(history[k]); cat != "" {
+				return cat, true
+			}
+		}
+	}
+
+	var (
+		bestKey    string
+		bestScore  float64
+		bestShared int
+	)
+	for _, k := range keys {
+		if strings.TrimSpace(history[k]) == "" {
+			continue
+		}
+		shared := meaningfulSharedTokens(queryNorm, k)
+		if shared < 2 {
+			continue
+		}
+		score := TokenOverlapCoefficient(queryNorm, k)
+		if score < DuplicateMinOverlap {
+			continue
+		}
+		if bestKey == "" ||
+			score > bestScore ||
+			(score == bestScore && shared > bestShared) {
+			bestKey = k
+			bestScore = score
+			bestShared = shared
+		}
+	}
+	if bestKey != "" {
+		return strings.TrimSpace(history[bestKey]), true
+	}
+	return "", false
+}
+
+// SuggestCategory returns an auto-suggested exclusive category (guaranteed to be
+// present in groupCategories, or "Other" if unavailable) and a matching emoji icon.
+//
+// Priority:
+//  1. Deterministic description keyword signals.
+//  2. Explicit tag signals matching group categories (custom or starter) or aliases.
+//  3. Group merchant/description history.
+//  4. Fallback to "Other".
+func SuggestCategory(description string, tags []string, history map[string]string, groupCategories []string) (category string, icon string) {
+	cats := groupCategories
+	if len(cats) == 0 {
+		cats = DefaultCategories()
+	}
+
+	// 1. Deterministic description keyword signals.
+	if matchedCat, matchedIcon, ok := matchCategoryRule(description); ok {
+		if resolved, exists := resolveInGroup(matchedCat, cats); exists {
+			return resolved, matchedIcon
+		}
+	}
+
+	// 2. Explicit tag signals matching custom or starter group categories.
+	normTags := NormalizeTags(tags)
+	for _, tag := range normTags {
+		spaced := strings.ReplaceAll(tag, "-", " ")
+		if resolved, exists := resolveInGroup(tag, cats); exists {
+			return resolved, DefaultCategoryIcon(resolved)
+		}
+		if spaced != tag {
+			if resolved, exists := resolveInGroup(spaced, cats); exists {
+				return resolved, DefaultCategoryIcon(resolved)
+			}
+		}
+		if mapped, ok := tagCategoryAliases[tag]; ok {
+			if resolved, exists := resolveInGroup(mapped, cats); exists {
+				if tag == "coffee" {
+					return resolved, "☕"
+				}
+				return resolved, DefaultCategoryIcon(resolved)
+			}
+		}
+	}
+
+	// 3. Group merchant/description history.
+	key := NormalizeMerchantKey(description)
+	if histCat, ok := lookupCategoryHistory(description, key, history); ok {
+		if resolved, exists := resolveInGroup(histCat, cats); exists {
+			return resolved, DefaultCategoryIcon(resolved)
+		}
+	}
+
+	// 4. Fallback to "Other".
+	fallback := fallbackOtherCategory(cats)
+	return fallback, DefaultCategoryIcon(fallback)
+}

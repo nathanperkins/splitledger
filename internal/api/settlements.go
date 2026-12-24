@@ -44,6 +44,7 @@ type OpenExpenseSummaryDTO struct {
 	ID           string             `json:"id"`
 	Description  string             `json:"description"`
 	Icon         string             `json:"icon"`
+	Category     string             `json:"category"`
 	Tags         []string           `json:"tags"`
 	Metadata     map[string]string  `json:"metadata"`
 	ExpenseDate  string             `json:"expense_date"`
@@ -71,6 +72,7 @@ type SettledItemDTO struct {
 	SettledDate        string             `json:"settled_date"`
 	Description        string             `json:"description"`
 	Icon               string             `json:"icon"`
+	Category           string             `json:"category"`
 	Tags               []string           `json:"tags"`
 	ExpenseDate        string             `json:"expense_date"`
 	TotalCents         int64              `json:"total_cents"`
@@ -164,6 +166,7 @@ type ActivityLogDTO struct {
 type getLedgerInput struct {
 	GroupID        string `path:"groupId" doc:"Group identifier"`
 	Q              string `query:"q" maxLength:"200" doc:"Case-insensitive search query"`
+	Category       string `query:"category" maxLength:"40" doc:"Exact category filter (case-insensitive)"`
 	Tag            string `query:"tag" maxLength:"64" doc:"Exact tag filter"`
 	IncludeSettled bool   `query:"include_settled" doc:"Include settled items beneath checkpoints"`
 	AsOf           string `query:"as_of" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC"`
@@ -307,6 +310,17 @@ func matchesTagFilter(tags []string, normTag string) bool {
 		return true
 	}
 	return slices.Contains(tags, normTag)
+}
+
+func matchesCategoryFilter(itemCategory, filterCategory string) bool {
+	if filterCategory == "" {
+		return true
+	}
+	cat := strings.TrimSpace(itemCategory)
+	if cat == "" {
+		cat = ledger.DefaultFallbackCategory
+	}
+	return strings.EqualFold(cat, filterCategory)
 }
 
 func matchesQueryFilter(qLower string, fields ...string) bool {
@@ -471,6 +485,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	}
 
 	qLower := strings.ToLower(strings.TrimSpace(in.Q))
+	filterCategory := strings.Join(strings.Fields(in.Category), " ")
 	normTag := ""
 	if strings.TrimSpace(in.Tag) != "" {
 		nt := ledger.NormalizeTags([]string{in.Tag})
@@ -527,12 +542,19 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
 		cycleNet.Add(cycleNet, big.NewInt(userNet))
 
+		expCategory := strings.TrimSpace(exp.Category)
+		if expCategory == "" {
+			expCategory = ledger.DefaultFallbackCategory
+		}
+		if !matchesCategoryFilter(expCategory, filterCategory) {
+			continue
+		}
 		tags := parseTagsJSON(exp.TagsJson)
 		if !matchesTagFilter(tags, normTag) {
 			continue
 		}
 		if qLower != "" {
-			fields := append([]string{exp.Description}, commentsByExp[exp.ID]...)
+			fields := append([]string{exp.Description, expCategory}, commentsByExp[exp.ID]...)
 			if !matchesQueryFilter(qLower, fields...) {
 				continue
 			}
@@ -557,6 +579,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			ID:           exp.ID,
 			Description:  exp.Description,
 			Icon:         exp.Icon,
+			Category:     expCategory,
 			Tags:         tags,
 			Metadata:     parseMetadataJSON(exp.MetadataJson),
 			ExpenseDate:  exp.ExpenseDate,
@@ -592,6 +615,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		cycleNet.Add(cycleNet, big.NewInt(ledger.RefundUserNet(domR, caller.ID)))
 
 		parent := expByID[r.ExpenseID]
+		if !matchesCategoryFilter(parent.Category, filterCategory) {
+			continue
+		}
 		tags := parseTagsJSON(parent.TagsJson)
 		if !matchesTagFilter(tags, normTag) {
 			continue
@@ -629,6 +655,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		cycleNet.Add(cycleNet, big.NewInt(adj.DeltaCents))
 
 		exp := expByID[adj.ExpenseID]
+		if !matchesCategoryFilter(exp.Category, filterCategory) {
+			continue
+		}
 		tags := parseTagsJSON(exp.TagsJson)
 		if !matchesTagFilter(tags, normTag) {
 			continue
@@ -657,7 +686,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	settledSettlements := []SettledSettlementDTO{}
 	settledAdjustments := []AdjustmentDTO{}
 	if in.IncludeSettled {
-		if normTag == "" {
+		if normTag == "" && filterCategory == "" {
 			settledStRows, err := q.ListSettledSettlementsForUser(ctx, sqlc.ListSettledSettlementsForUserParams{
 				GroupID: group.ID,
 				UserID:  caller.ID,
@@ -705,6 +734,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 		for _, adj := range settledAdjRows {
 			exp := expByID[adj.ExpenseID]
+			if !matchesCategoryFilter(exp.Category, filterCategory) {
+				continue
+			}
 			tags := parseTagsJSON(exp.TagsJson)
 			if !matchesTagFilter(tags, normTag) {
 				continue
@@ -720,12 +752,22 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 
 		for _, sn := range latestSnaps {
 			exp := expByID[sn.ExpenseID]
+			snapCat := strings.TrimSpace(sn.Category)
+			if snapCat == "" {
+				snapCat = strings.TrimSpace(exp.Category)
+			}
+			if snapCat == "" {
+				snapCat = ledger.DefaultFallbackCategory
+			}
+			if !matchesCategoryFilter(snapCat, filterCategory) {
+				continue
+			}
 			tags := parseTagsJSON(exp.TagsJson)
 			if !matchesTagFilter(tags, normTag) {
 				continue
 			}
 			if qLower != "" {
-				fields := append([]string{sn.Description, exp.Description}, commentsByExp[sn.ExpenseID]...)
+				fields := append([]string{sn.Description, exp.Description, snapCat}, commentsByExp[sn.ExpenseID]...)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
@@ -751,6 +793,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				SettledDate:        sn.CheckpointSettledDate,
 				Description:        sn.Description,
 				Icon:               sn.Icon,
+				Category:           snapCat,
 				Tags:               tags,
 				ExpenseDate:        sn.ExpenseDate,
 				TotalCents:         sn.TotalCents,
@@ -770,6 +813,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 
 		for _, rs := range latestRefundSnaps {
 			parent := expByID[rs.ExpenseID]
+			if !matchesCategoryFilter(parent.Category, filterCategory) {
+				continue
+			}
 			tags := parseTagsJSON(parent.TagsJson)
 			if !matchesTagFilter(tags, normTag) {
 				continue
@@ -814,6 +860,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	}
 	dueRecurring := make([]RecurringRuleDTO, 0, len(dueRecurringRows))
 	for _, rr := range dueRecurringRows {
+		if !matchesCategoryFilter(rr.Category, filterCategory) {
+			continue
+		}
 		tags := parseTagsJSON(rr.TagsJson)
 		if !matchesTagFilter(tags, normTag) {
 			continue

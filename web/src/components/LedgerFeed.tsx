@@ -29,6 +29,9 @@ interface LedgerFeedProps {
   currentUserId: string;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  activeCategory: string;
+  onCategoryChange: (category: string) => void;
+  availableCategories: string[];
   activeTag: string;
   onTagChange: (tag: string) => void;
   availableTags: string[];
@@ -121,6 +124,9 @@ function RecurringSuggestionCard({
               {rule.description}
             </span>
             <span className="badge badge-accent">Recurring due</span>
+            {rule.category && (
+              <span className="badge badge-category">{rule.category}</span>
+            )}
             {rule.tags.map((t) => (
               <span key={t} className="badge">
                 #{t}
@@ -281,6 +287,9 @@ export function LedgerFeed({
   currentUserId,
   searchQuery,
   onSearchChange,
+  activeCategory,
+  onCategoryChange,
+  availableCategories,
   activeTag,
   onTagChange,
   availableTags,
@@ -411,6 +420,9 @@ export function LedgerFeed({
                 )}
                 {exp.split_mode === 'itemized' && (
                   <span className="badge badge-accent">Itemized</span>
+                )}
+                {exp.category && (
+                  <span className="badge badge-category">{exp.category}</span>
                 )}
                 {exp.tags.map((t) => (
                   <span key={t} className="badge">
@@ -572,6 +584,9 @@ export function LedgerFeed({
                   {item.description}
                 </span>
                 <span className="badge">Settled snapshot</span>
+                {item.category && (
+                  <span className="badge badge-category">{item.category}</span>
+                )}
                 {item.removed_above_line ? (
                   <span className="badge badge-danger">Removed above line</span>
                 ) : hasAdj ? (
@@ -806,7 +821,8 @@ export function LedgerFeed({
     return b.createdAt.localeCompare(a.createdAt);
   });
 
-  const hasFilter = searchQuery.trim() !== '' || activeTag !== 'all';
+  const hasFilter =
+    searchQuery.trim() !== '' || activeCategory !== 'all' || activeTag !== 'all';
 
   // Group settled history by checkpoint (API returns checkpoints in seq DESC order: C2, C1, ...).
   // Any record with a missing or unrecognized checkpoint_id lands in a fallback group so nothing vanishes.
@@ -941,6 +957,23 @@ export function LedgerFeed({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />
+          <label htmlFor="ledger-category-filter" className="visually-hidden">
+            Filter by category
+          </label>
+          <select
+            id="ledger-category-filter"
+            aria-label="Filter by category"
+            className="input ledger-category-select"
+            value={activeCategory}
+            onChange={(e) => onCategoryChange(e.target.value)}
+          >
+            <option value="all">All categories</option>
+            {availableCategories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="tag-row">
           <div className="tag-chips" role="group" aria-label="Filter by tag">

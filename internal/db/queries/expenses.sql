@@ -1,11 +1,11 @@
 -- name: CreateExpense :one
 INSERT INTO expenses (
-    id, group_id, description, icon, tags_json, metadata_json,
+    id, group_id, description, icon, category, tags_json, metadata_json,
     expense_date, amount_cents, currency, paid_by_user_id, split_mode,
     tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at,
     created_by, created_at, updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetExpenseByID :one
@@ -18,6 +18,7 @@ SELECT * FROM expenses WHERE id = ? AND group_id = ?;
 UPDATE expenses
 SET description = ?,
     icon = ?,
+    category = ?,
     tags_json = ?,
     metadata_json = ?,
     expense_date = ?,

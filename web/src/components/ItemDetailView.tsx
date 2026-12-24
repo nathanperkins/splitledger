@@ -31,6 +31,7 @@ interface ItemDetailViewProps {
   groupId: string;
   expenseId: string;
   members: GroupMemberDTO[];
+  groupCategories: string[];
   currentUserId: string;
   currentUserName: string;
   backLabel?: string;
@@ -42,6 +43,7 @@ function buildEditPayload(
   desc: string,
   expDate: string,
   paidBy: string,
+  category: string,
   tagsText: string,
   draft: SplitDraftState,
   members: GroupMemberDTO[],
@@ -68,6 +70,7 @@ function buildEditPayload(
       description: trimmedDesc,
       expense_date: expDate,
       paid_by_user_id: paidBy,
+      category: category || undefined,
       tags,
       split_mode: compiled.payload.split_mode,
       amount_cents: compiled.payload.amount_cents,
@@ -104,6 +107,7 @@ export function ItemDetailView({
   groupId,
   expenseId,
   members,
+  groupCategories,
   currentUserId,
   currentUserName,
   backLabel = 'Back to Ledger',
@@ -121,6 +125,7 @@ export function ItemDetailView({
   const [editDate, setEditDate] = useState('');
   const [editDollars, setEditDollars] = useState('');
   const [editPaidBy, setEditPaidBy] = useState('');
+  const [editCategory, setEditCategory] = useState('');
   const [editTags, setEditTags] = useState('');
   const [editSplit, setEditSplit] = useState<SplitDraftState>(() =>
     createInitialSplitDraft(members),
@@ -207,6 +212,7 @@ export function ItemDetailView({
     setEditDate(detail.expense_date);
     setEditDollars(centsToInputValue(detail.amount_cents));
     setEditPaidBy(detail.paid_by_user_id);
+    setEditCategory(detail.category || 'Other');
     setEditTags(detail.tags.join(', '));
     setEditSplit(
       createInitialSplitDraft(members, mode, {
@@ -235,6 +241,7 @@ export function ItemDetailView({
       editDesc,
       editDate,
       editPaidBy,
+      editCategory,
       editTags,
       editSplit,
       members,
@@ -283,6 +290,7 @@ export function ItemDetailView({
     editDate,
     editDollars,
     editPaidBy,
+    editCategory,
     editTags,
     editSplit,
     members,
@@ -295,6 +303,7 @@ export function ItemDetailView({
       editDesc,
       editDate,
       editPaidBy,
+      editCategory,
       editTags,
       editSplit,
       members,
@@ -547,6 +556,11 @@ export function ItemDetailView({
   );
   const anyItemRefunded = detail.refundable_items.some((ri) => ri.refunded_quantity > 0);
 
+  const categoryList = groupCategories.length > 0 ? groupCategories : ['Other'];
+  const isArchivedCategory =
+    Boolean(detail.category) &&
+    !categoryList.some((c) => c.toLowerCase() === detail.category.toLowerCase());
+
   return (
     <div className="stack-md">
       <div>
@@ -564,6 +578,9 @@ export function ItemDetailView({
                 {detail.description}
               </h2>
               {isDeleted && <span className="badge badge-danger">Deleted</span>}
+              {detail.category && (
+                <span className="badge badge-category">{detail.category}</span>
+              )}
               {detail.tags.map((t) => (
                 <span key={t} className="badge">
                   #{t}
@@ -763,17 +780,42 @@ export function ItemDetailView({
               </div>
             </div>
 
-            <div className="field">
-              <label htmlFor="edit-tags">Tags (comma-separated)</label>
-              <input
-                id="edit-tags"
-                type="text"
-                className="input"
-                placeholder="groceries, dining"
-                aria-invalid="false"
-                value={editTags}
-                onChange={(e) => setEditTags(e.target.value)}
-              />
+            <div className="form-row-2">
+              <div className="field">
+                <label htmlFor="edit-category">Category</label>
+                <select
+                  id="edit-category"
+                  name="category"
+                  className="input"
+                  aria-invalid="false"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                >
+                  {isArchivedCategory && (
+                    <option value={detail.category}>
+                      {detail.category} (archived)
+                    </option>
+                  )}
+                  {categoryList.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="edit-tags">Tags (comma-separated)</label>
+                <input
+                  id="edit-tags"
+                  type="text"
+                  className="input"
+                  placeholder="groceries, dining"
+                  aria-invalid="false"
+                  value={editTags}
+                  onChange={(e) => setEditTags(e.target.value)}
+                />
+              </div>
             </div>
 
             <SplitEditor

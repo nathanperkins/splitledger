@@ -1,27 +1,28 @@
 # Net Spending, Recurring Bills, Export & Web Push
 
-## 1. Monthly Net Spending & Tag Breakdown
+## 1. Monthly Net Spending, Category Breakdown & Tag Breakdown
 
-Each group provides a monthly summary view on the **Spending** tab focused on monthly analytics, tag rollups, and CSV/JSON export:
+Each group provides a monthly summary view on the **Spending** tab focused on monthly analytics, exclusive category rollups, freeform tag rollups, interactive filtering, and CSV/JSON export:
 - **Gross Spend:** Sum of non-deleted expenses dated in the selected `YYYY-MM`.
 - **Confirmed Refunds:** Sum of non-deleted `confirmed` refunds dated in the selected `YYYY-MM`.
 - **Net Spend:** `Gross Spend - Confirmed Refunds`.
 - **Pending Returns:** Sum of `pending` refunds (shown separately; excluded from Net Spend until confirmed).
 
-### Tag Rollups
-- Spending breaks down by freeform `tags[]` (net of confirmed refunds inherited from the parent expense's tags).
-- When an expense carries multiple tags (e.g., `["groceries", "costco"]`), it appears under each tag's rollup while **headline Net Spend counts the expense exactly once**.
+### Category & Tag Rollups + Interactive Filtering
+- **Category Breakdown (`by_category`):** Every expense belongs to exactly one exclusive `category`, and linked refunds credit their parent expense's category. Because categories are mutually exclusive, `by_category` sums cleanly to Net Spend without overlap.
+- **Tag Breakdown (`by_tag`):** Spending also breaks down by freeform `tags[]` (net of confirmed refunds inherited from the parent expense's tags). When an expense carries multiple tags (e.g., `["groceries", "costco"]`), it appears under each tag's rollup while **headline Net Spend counts the expense exactly once**.
+- **Interactive Filtering (`?category=` & `?tag=`):** `GET /api/groups/{groupId}/spending` accepts optional `?category=` (case-insensitive exact match) and `?tag=` query parameters to recompute headline KPIs, `by_category`, and `by_tag`. The API always returns `available_categories` and `available_tags` computed across the full unfiltered month so filter chips remain stable while slicing data; clicking any chip or bar toggles that filter, and a **Clear filters** action resets both.
 
 ---
 
 ## 2. Recurring Monthly Bills
 
-- When adding a normal (non-itemized) expense, a member can toggle **"Repeat monthly"** to save a recurring rule inheriting that transaction's `description`, `icon`, `tags[]`, `amount_cents`, `paid_by_user_id`, and split configuration (`split_mode = "default"` when using the group's default split, or storing the explicit `equal` / `exact` / `percent` / `shares` override), scheduled for the next calendar month. Standalone recurring rules can also be created directly.
+- When adding a normal (non-itemized) expense, a member can toggle **"Repeat monthly"** to save a recurring rule inheriting that transaction's `description`, `icon`, `category`, `tags[]`, `amount_cents`, `paid_by_user_id`, and split configuration (`split_mode = "default"` when using the group's default split, or storing the explicit `equal` / `exact` / `percent` / `shares` override), scheduled for the next calendar month. Standalone recurring rules can also be created directly.
 - **Month-end clamping (`1–31`):** Rules store the original `day_of_month` (`1–31`) and `next_run_date` (`YYYY-MM-DD`). Advancing to the next calendar month clamps `day_of_month` to the last day of that target month (e.g., Jan 31 → Feb 28/29 → Mar 31).
 - **Suggested-then-confirmed flow:** When a rule's due date arrives (`next_run_date <= today`), SplitLedger does **not** silently auto-post the expense. Instead, it surfaces a **Suggested Recurring Bill** card above the settlement line that contributes `$0.00` to balances until confirmed.
 - Active recurring bills are listed and managed under the group's **Settings** tab (with **View Recurring Bills** shortcuts from recurring entries in the **Activity** tab).
 - Either group member can act on a due suggestion:
-  - **Confirm** (optionally adjusting the amount, date, payer, or note if the bill changed) → atomically creates the expense above the settlement line (applying the group's *current* default split when `split_mode = "default"`) and advances `next_run_date` by one calendar month in a single transaction. Confirming the same due date a second time is rejected with `409 Conflict`, never creating a duplicate.
+  - **Confirm** (optionally adjusting the amount, date, payer, or note if the bill changed) → atomically creates the expense above the settlement line (preserving the rule's `category` even if later removed from Group Settings, and applying the group's *current* default split when `split_mode = "default"`) and advances `next_run_date` by one calendar month in a single transaction. Confirming the same due date a second time is rejected with `409 Conflict`, never creating a duplicate.
   - **Skip** → advances `next_run_date` by one calendar month without creating an expense.
   - **Stop repeating** → deactivates the rule (`active = 0`).
 
@@ -29,9 +30,9 @@ Each group provides a monthly summary view on the **Spending** tab focused on mo
 
 ## 3. Splitwise Import & Data Export
 
-- **Splitwise CSV Import:** Handled through the ephemeral statement import flow ([statement-import.md](./statement-import.md)), letting users bring over opening balances or historical expenses.
-- **CSV Export:** Downloads `text/csv` containing expenses, tags, refunds, settlements, and checkpoint markers.
-- **JSON Backup Export:** Downloads a complete lossless backup of the group including tags, metadata, splits, itemized lines, user checkpoints, settlement-user checkpoint links (`settlement_user_checkpoints`), settled snapshots, adjustments, recurring rules (`recurring_rules`), comments, raw and grouped reactions, and activity logs.
+- **Splitwise CSV Import:** Handled through the ephemeral statement import flow ([statement-import.md](./statement-import.md)), honoring Splitwise's `Category` column when present and letting users bring over opening balances or historical expenses.
+- **CSV Export:** Downloads `text/csv` containing expenses, `category`, `tags`, refunds, settlements, and checkpoint markers (with spreadsheet formula neutralization on free-text columns including `category`).
+- **JSON Backup Export:** Downloads a complete lossless backup (`schema_version: 1`) of the group including group `categories`, expense and snapshot `category` values, tags, metadata, splits, itemized lines, user checkpoints, settlement-user checkpoint links (`settlement_user_checkpoints`), settled snapshots, adjustments, recurring rules (`recurring_rules`), comments, raw and grouped reactions, and activity logs.
 
 ---
 
@@ -48,5 +49,5 @@ Each group provides a monthly summary view on the **Spending** tab focused on mo
   - Recurring monthly bill becomes due (prompting group members to confirm or adjust the suggested bill)
 
 ### Target Schema
-- `recurring_rules(id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at)`
+- `recurring_rules(id, group_id, description, icon, category, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at)`
 - `push_subscriptions(id, user_id, endpoint UNIQUE, p256dh, auth_key, user_agent, created_at)`

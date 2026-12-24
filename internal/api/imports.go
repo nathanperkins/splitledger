@@ -74,6 +74,7 @@ type ImportDraftRowDTO struct {
 	Description              string            `json:"description"`
 	AmountCents              int64             `json:"amount_cents"`
 	IsRefund                 bool              `json:"is_refund"`
+	Category                 string            `json:"category"`
 	Tags                     []string          `json:"tags"`
 	PaidByUserID             string            `json:"paid_by_user_id"`
 	SplitMode                string            `json:"split_mode" enum:"default,equal,exact,percent,shares"`
@@ -165,6 +166,7 @@ type patchImportDraftRowInput struct {
 		Description              *string            `json:"description,omitempty" maxLength:"200" doc:"Merchant or expense description"`
 		AmountCents              *int64             `json:"amount_cents,omitempty" minimum:"1" doc:"Positive amount in cents"`
 		IsRefund                 *bool              `json:"is_refund,omitempty" doc:"Whether row represents a merchant refund/credit"`
+		Category                 *string            `json:"category,omitempty" maxLength:"40" doc:"Exclusive category for this row"`
 		Tags                     []string           `json:"tags,omitempty" maxItems:"20" doc:"Normalized category tags"`
 		PaidByUserID             *string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Group member user ID paying (or receiving refund)"`
 		SplitMode                *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Split mode override or 'default' to inherit group default"`
@@ -479,6 +481,8 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 		}
 
 		merchantHistory := buildMerchantHistory(activeExps)
+		categoryHistory := buildCategoryHistory(activeExps)
+		groupCats := parseGroupCategoriesJSON(grp.CategoriesJson)
 		existing := buildDuplicateExistingList(activeExps, members.Names)
 
 		warnings := parsed.Warnings
@@ -516,6 +520,18 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 			}
 			if normTags == nil {
 				normTags = []string{}
+			}
+
+			rowCategory := ""
+			if hint := strings.TrimSpace(row.CategoryHint); hint != "" {
+				if resolved, err := ledger.ResolveCategory(hint, groupCats); err == nil {
+					rowCategory = resolved
+				} else if hintCat, _ := ledger.SuggestCategory(hint, []string{hint}, nil, groupCats); hintCat != ledger.DefaultFallbackCategory {
+					rowCategory = hintCat
+				}
+			}
+			if rowCategory == "" {
+				rowCategory, _ = ledger.SuggestCategory(row.Description, normTags, categoryHistory, groupCats)
 			}
 
 			var (
@@ -560,6 +576,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				Description:              row.Description,
 				AmountCents:              row.AmountCents,
 				IsRefund:                 isRefundInt,
+				Category:                 rowCategory,
 				TagsJson:                 marshalJSONString(normTags, "[]"),
 				PaidByUserID:             caller.ID,
 				SplitMode:                "default",
@@ -710,7 +727,8 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			return txErr
 		}
 		// Re-verify caller is still a member of target_group_id before mutating or referencing group data.
-		if _, _, txErr := s.requireGroupMemberTx(ctx, q, draft.TargetGroupID); txErr != nil {
+		_, grp, txErr := s.requireGroupMemberTx(ctx, q, draft.TargetGroupID)
+		if txErr != nil {
 			return txErr
 		}
 		row, txErr := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{
@@ -769,6 +787,11 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 		isRefund := wasRefund
 		if in.Body.IsRefund != nil {
 			isRefund = *in.Body.IsRefund
+		}
+
+		category, catErr := resolvePatchedCategory(in.Body.Category, row.Category, parseGroupCategoriesJSON(grp.CategoriesJson))
+		if catErr != nil {
+			return huma.Error422UnprocessableEntity(catErr.Error())
 		}
 
 		tags := parseStringSliceJSON(row.TagsJson)
@@ -909,6 +932,7 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			Description:              desc,
 			AmountCents:              amountCents,
 			IsRefund:                 isRefundInt,
+			Category:                 category,
 			TagsJson:                 marshalJSONString(tags, "[]"),
 			PaidByUserID:             paidBy,
 			SplitMode:                splitMode,
@@ -1188,7 +1212,17 @@ func (s *server) commitImportExpenseRowTx(
 	if normTags == nil {
 		normTags = []string{}
 	}
+	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+	rowCategory := strings.TrimSpace(row.Category)
+	if rowCategory == "" {
+		rowCategory = ledger.DefaultFallbackCategory
+	} else if resolved, err := ledger.ResolveCategory(rowCategory, groupCats); err == nil {
+		rowCategory = resolved
+	}
 	_, icon := ledger.SuggestTags(row.Description, merchantHistory)
+	if icon == "" || icon == "🧾" {
+		icon = ledger.DefaultCategoryIcon(rowCategory)
+	}
 
 	// Preserve row.Fingerprint when non-empty; store NULL when normalized merchant is empty.
 	fp := strings.TrimSpace(row.Fingerprint)
@@ -1206,6 +1240,7 @@ func (s *server) commitImportExpenseRowTx(
 		GroupID:           group.ID,
 		Description:       row.Description,
 		Icon:              icon,
+		Category:          rowCategory,
 		TagsJson:          marshalJSONString(normTags, "[]"),
 		MetadataJson:      "{}",
 		ExpenseDate:       row.RowDate,
@@ -1244,6 +1279,7 @@ func (s *server) commitImportExpenseRowTx(
 		PaidByUserID: row.PaidByUserID,
 		SplitMode:    mode,
 		Splits:       splitRes.OwedByUser,
+		Category:     rowCategory,
 		Tags:         normTags,
 	}
 	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, row.Description, ledger.FormatCents(splitRes.TotalCents))
@@ -1529,6 +1565,10 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 		if tags == nil {
 			tags = []string{}
 		}
+		rowCat := strings.TrimSpace(rm.Category)
+		if rowCat == "" {
+			rowCat = ledger.DefaultFallbackCategory
+		}
 
 		rows = append(rows, ImportDraftRowDTO{
 			ID:                       rm.ID,
@@ -1538,6 +1578,7 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 			Description:              rm.Description,
 			AmountCents:              rm.AmountCents,
 			IsRefund:                 rm.IsRefund == 1,
+			Category:                 rowCat,
 			Tags:                     tags,
 			PaidByUserID:             rm.PaidByUserID,
 			SplitMode:                rm.SplitMode,

@@ -63,6 +63,7 @@ interface RowFormState {
   description: string;
   rowDate: string;
   amountDollars: string;
+  category: string;
   tagsText: string;
   paidByUserId: string;
   isRefund: boolean;
@@ -205,6 +206,7 @@ function buildRowFormState(
     description: row.description,
     rowDate: row.row_date,
     amountDollars: centsToInputValue(row.amount_cents),
+    category: row.category || 'Other',
     tagsText: row.tags.join(', '),
     paidByUserId: row.paid_by_user_id,
     isRefund: row.is_refund,
@@ -364,6 +366,7 @@ function compileRowPatch(
     description,
     amount_cents: amountCents,
     is_refund: state.isRefund,
+    category: state.category || undefined,
     tags: normalizeTagsText(state.tagsText),
     paid_by_user_id: state.paidByUserId,
     selected: state.selected,
@@ -406,6 +409,7 @@ function isRowDirty(
     local.description !== baseline.description ||
     local.rowDate !== baseline.rowDate ||
     local.amountDollars !== baseline.amountDollars ||
+    local.category !== baseline.category ||
     local.paidByUserId !== baseline.paidByUserId ||
     local.isRefund !== baseline.isRefund ||
     local.suggestedParentExpenseId !== baseline.suggestedParentExpenseId ||
@@ -2027,7 +2031,7 @@ export function ImportView({
                         {formatDateWithYear(row.row_date)} ·{' '}
                         {row.is_refund
                           ? `Linked refund${row.suggested_parent_description ? ` on ${row.suggested_parent_description}` : ''}`
-                          : `Imported expense${row.tags.length > 0 ? ` · ${row.tags.map((t) => `#${t}`).join(' ')}` : ''}`}
+                          : `Imported expense · ${row.category || 'Other'}${row.tags.length > 0 ? ` · ${row.tags.map((t) => `#${t}`).join(' ')}` : ''}`}
                       </div>
                     ) : (
                       <>
@@ -2084,6 +2088,36 @@ export function ImportView({
                                 }))
                               }
                             />
+                          </div>
+
+                          <div className="field">
+                            <label htmlFor={`import-row-cat-${row.id}`}>Category</label>
+                            <select
+                              id={`import-row-cat-${row.id}`}
+                              className="input input-compact"
+                              disabled={controlsDisabled || local.isRefund}
+                              value={local.category}
+                              onChange={(e) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  category: e.target.value,
+                                }))
+                              }
+                            >
+                              {row.category &&
+                                !group.categories.some(
+                                  (c) => c.toLowerCase() === row.category.toLowerCase(),
+                                ) && (
+                                  <option value={row.category}>
+                                    {row.category} (archived)
+                                  </option>
+                                )}
+                              {group.categories.map((cat) => (
+                                <option key={cat} value={cat}>
+                                  {cat}
+                                </option>
+                              ))}
+                            </select>
                           </div>
 
                           <div className="field import-field-tags">

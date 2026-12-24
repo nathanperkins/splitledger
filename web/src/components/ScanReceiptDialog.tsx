@@ -112,6 +112,7 @@ function ScanReceiptFlow({
   const [merchant, setMerchant] = useState('');
   const [expenseDate, setExpenseDate] = useState(() => todayPlainDate());
   const [icon, setIcon] = useState('');
+  const [category, setCategory] = useState('');
   const [tagsText, setTagsText] = useState('');
   const [paidBy, setPaidBy] = useState(currentUserId);
   const [taxDollars, setTaxDollars] = useState('0.00');
@@ -174,6 +175,11 @@ function ScanReceiptFlow({
     setMerchant(res.merchant || 'Receipt');
     setExpenseDate(res.date || todayPlainDate());
     setIcon(res.icon || '🧾');
+    const suggested = res.suggested_category?.trim() ?? '';
+    const matchedCat = suggested
+      ? group.categories.find((c) => c.toLowerCase() === suggested.toLowerCase()) ?? ''
+      : '';
+    setCategory(matchedCat);
     setTagsText(res.suggested_tags.join(', '));
     setPaidBy(currentUserId);
     setTaxDollars(centsToInputValue(res.tax_cents));
@@ -449,6 +455,7 @@ function ScanReceiptFlow({
         description: desc,
         expense_date: expenseDate,
         icon: icon.trim() || undefined,
+        category: category || undefined,
         tags,
         paid_by_user_id: paidBy,
         split_mode: 'itemized',
@@ -719,18 +726,37 @@ function ScanReceiptFlow({
             </div>
 
             <div className="field">
-              <label htmlFor={`${idPrefix}-tags`}>Suggested Tags</label>
-              <input
-                id={`${idPrefix}-tags`}
-                name="tags"
-                type="text"
+              <label htmlFor={`${idPrefix}-category`}>Category</label>
+              <select
+                id={`${idPrefix}-category`}
+                name="category"
                 className="input"
-                placeholder="groceries, dining"
                 disabled={saving || scanning}
-                value={tagsText}
-                onChange={(e) => setTagsText(e.target.value)}
-              />
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                <option value="">Auto (suggest)</option>
+                {group.categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor={`${idPrefix}-tags`}>Suggested Tags</label>
+            <input
+              id={`${idPrefix}-tags`}
+              name="tags"
+              type="text"
+              className="input"
+              placeholder="groceries, dining"
+              disabled={saving || scanning}
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
+            />
           </div>
 
           <div className="receipt-items-header">

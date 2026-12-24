@@ -266,6 +266,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Trader Joe's Groceries",
 		"icon":            "🛒",
+		"category":        "Groceries",
 		"expense_date":    "2026-12-05",
 		"amount_cents":    12000,
 		"paid_by_user_id": alex.ID,
@@ -279,6 +280,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Electric Bill",
 		"icon":            "⚡",
+		"category":        "Utilities",
 		"expense_date":    "2026-12-08",
 		"amount_cents":    4000,
 		"paid_by_user_id": sam.ID,
@@ -293,6 +295,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Sushi Dinner",
 		"icon":            "🍣",
+		"category":        "Dining",
 		"expense_date":    "2026-12-10",
 		"amount_cents":    10000,
 		"paid_by_user_id": alex.ID,
@@ -349,6 +352,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Parking Ticket",
 		"icon":            "🅿️",
+		"category":        "Transport",
 		"expense_date":    "2026-12-11",
 		"amount_cents":    2000,
 		"paid_by_user_id": alex.ID,
@@ -365,6 +369,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Duplicate Coffee Charge",
 		"icon":            "🗑️",
+		"category":        "Dining",
 		"expense_date":    "2026-12-17",
 		"amount_cents":    1250,
 		"paid_by_user_id": alex.ID,
@@ -382,6 +387,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Coffee & Pastries",
 		"icon":            "☕",
+		"category":        "Dining",
 		"expense_date":    "2026-12-18",
 		"amount_cents":    2400,
 		"paid_by_user_id": sam.ID,
@@ -395,6 +401,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Target Household",
 		"icon":            "🛋️",
+		"category":        "Household",
 		"expense_date":    "2026-12-19",
 		"amount_cents":    8500,
 		"paid_by_user_id": alex.ID,
@@ -422,6 +429,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Amazon Order",
 		"icon":            "📦",
+		"category":        "Shopping",
 		"expense_date":    "2026-12-20",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "itemized",
@@ -481,6 +489,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Trader Joe's Weekly Run",
 		"icon":            "🛒",
+		"category":        "Groceries",
 		"expense_date":    "2026-12-22",
 		"amount_cents":    6420,
 		"paid_by_user_id": alex.ID,
@@ -532,6 +541,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/recurring", map[string]any{
 		"description":     "Sonic Fiber Internet",
 		"icon":            "🌐",
+		"category":        "Utilities",
 		"tags":            []string{"utilities", "internet"},
 		"amount_cents":    5000,
 		"paid_by_user_id": alex.ID,
@@ -561,6 +571,7 @@ func seedTahoeTrip(ctx context.Context, c *apiClient, alex, sam, jordan sqlc.Use
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Truckee Cabin",
 		"icon":            "🏔️",
+		"category":        "Travel",
 		"expense_date":    "2026-12-12",
 		"amount_cents":    30000,
 		"paid_by_user_id": alex.ID,
@@ -574,6 +585,7 @@ func seedTahoeTrip(ctx context.Context, c *apiClient, alex, sam, jordan sqlc.Use
 	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Cabin Snacks",
 		"icon":            "🧀",
+		"category":        "Groceries",
 		"expense_date":    "2026-12-13",
 		"amount_cents":    6000,
 		"paid_by_user_id": sam.ID,
@@ -600,6 +612,7 @@ func seedTahoeTrip(ctx context.Context, c *apiClient, alex, sam, jordan sqlc.Use
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Lift Tickets",
 		"icon":            "🎿",
+		"category":        "Travel",
 		"expense_date":    "2026-12-16",
 		"amount_cents":    10000,
 		"paid_by_user_id": alex.ID,

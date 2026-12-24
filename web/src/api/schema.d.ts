@@ -935,6 +935,17 @@ export interface components {
             /** @description Authenticated user profile when signed in */
             user?: components["schemas"]["UserDTO"];
         };
+        CategorySpendingDTO: {
+            category: string;
+            /** Format: int64 */
+            confirmed_refunds_cents: number;
+            /** Format: int64 */
+            gross_spend_cents: number;
+            /** Format: int64 */
+            net_spend_cents: number;
+            /** Format: int64 */
+            pending_refunds_cents: number;
+        };
         CheckDuplicatesInputBody: {
             /**
              * Format: uri
@@ -1031,6 +1042,8 @@ export interface components {
              * @description Total amount in cents (optional only for itemized mode)
              */
             amount_cents?: number;
+            /** @description Optional exclusive category (auto-suggested if omitted) */
+            category?: string;
             /** @description Optional initial comment */
             comment?: string;
             /** @description ISO currency code (defaults to USD; only USD supported) */
@@ -1122,6 +1135,8 @@ export interface components {
              * @description Expected monthly amount in cents
              */
             amount_cents: number;
+            /** @description Optional exclusive category (auto-suggested if omitted) */
+            category?: string;
             /** @description ISO currency code (defaults to USD) */
             currency?: string;
             /**
@@ -1390,6 +1405,7 @@ export interface components {
             adjustments: components["schemas"]["AdjustmentDTO"][] | null;
             /** Format: int64 */
             amount_cents: number;
+            category: string;
             comments: components["schemas"]["ExpenseCommentDTO"][] | null;
             created_at: string;
             created_by: string;
@@ -1435,6 +1451,7 @@ export interface components {
             readonly $schema?: string;
             /** Format: int64 */
             amount_cents?: number;
+            category?: string;
             currency?: string;
             description?: string;
             exact_cents?: {
@@ -1473,6 +1490,7 @@ export interface components {
             quantity: number;
         };
         ExpenseSnapshotDTO: {
+            category: string;
             checkpoint_label: string;
             /** Format: int64 */
             checkpoint_seq: number;
@@ -1512,6 +1530,8 @@ export interface components {
              * @example https://example.com/schemas/GroupDetailDTO.json
              */
             readonly $schema?: string;
+            /** @description Ordered list of exclusive categories available in this group */
+            categories: string[] | null;
             /** @description Creation timestamp (RFC3339) */
             created_at: string;
             /** @description Default split rule parameters */
@@ -1556,6 +1576,8 @@ export interface components {
             venmo_handle: string;
         };
         GroupSummaryDTO: {
+            /** @description Ordered list of exclusive categories available in this group */
+            categories: string[] | null;
             /** @description Creation timestamp (RFC3339) */
             created_at: string;
             /** @description Default split rule parameters */
@@ -1633,6 +1655,7 @@ export interface components {
         ImportDraftRowDTO: {
             /** Format: int64 */
             amount_cents: number;
+            category: string;
             committed_at?: string;
             committed_expense_id?: string;
             committed_refund_id?: string;
@@ -1793,6 +1816,7 @@ export interface components {
         OpenExpenseSummaryDTO: {
             /** Format: int64 */
             amount_cents: number;
+            category: string;
             /** Format: int64 */
             comment_count: number;
             created_at: string;
@@ -1827,6 +1851,8 @@ export interface components {
              * @description Positive amount in cents
              */
             amount_cents?: number;
+            /** @description Exclusive category for this row */
+            category?: string;
             /** @description Merchant or expense description */
             description?: string;
             /** @description Whether row represents a merchant refund/credit */
@@ -1944,6 +1970,7 @@ export interface components {
             active: boolean;
             /** Format: int64 */
             amount_cents: number;
+            category: string;
             created_at: string;
             created_by: string;
             currency: string;
@@ -2055,6 +2082,7 @@ export interface components {
             adjusted_delta_cents: number;
             /** Format: int64 */
             adjusted_total_cents: number;
+            category: string;
             checkpoint_id: string;
             checkpoint_label: string;
             /** Format: int64 */
@@ -2160,6 +2188,11 @@ export interface components {
              * @example https://example.com/schemas/SpendingSummaryDTO.json
              */
             readonly $schema?: string;
+            active_category?: string;
+            active_tag?: string;
+            available_categories: string[] | null;
+            available_tags: string[] | null;
+            by_category: components["schemas"]["CategorySpendingDTO"][] | null;
             by_tag: components["schemas"]["TagSpendingDTO"][] | null;
             /** Format: int64 */
             confirmed_refunds_cents: number;
@@ -2202,6 +2235,7 @@ export interface components {
              * @example https://example.com/schemas/TagSuggestOutputBody.json
              */
             readonly $schema?: string;
+            category: string;
             icon: string;
             tags: string[] | null;
         };
@@ -2246,6 +2280,8 @@ export interface components {
              * @example https://example.com/schemas/UpdateGroupInputBody.json
              */
             readonly $schema?: string;
+            /** @description Updated group category list (always includes Other) */
+            categories?: string[];
             /** @description Updated optional emoji icon (empty string clears it) */
             icon?: string;
             /** @description Updated group display name */
@@ -3066,6 +3102,8 @@ export interface operations {
             query?: {
                 /** @description Case-insensitive search query */
                 q?: string;
+                /** @description Exact category filter (case-insensitive) */
+                category?: string;
                 /** @description Exact tag filter */
                 tag?: string;
                 /** @description Include settled items beneath checkpoints */
@@ -3538,6 +3576,10 @@ export interface operations {
             query?: {
                 /** @description Month formatted as YYYY-MM */
                 month?: string;
+                /** @description Optional exact category filter (case-insensitive) */
+                category?: string;
+                /** @description Optional exact tag filter */
+                tag?: string;
             };
             header?: never;
             path: {
