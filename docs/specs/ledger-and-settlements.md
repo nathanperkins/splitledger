@@ -30,6 +30,7 @@ Every expense records:
 - `amount_cents`, `currency` (`"USD"`)
 - `paid_by_user_id`, `split_mode`, `splits`
 - `receipt_uri` (optional; see [architecture.md](./architecture.md))
+- `import_fingerprint` (SHA-256 fingerprint of normalized date, integer cents, and merchant name for duplicate detection)
 - `items[]` (when itemized), `tax_cents`, `tip_cents`
 - `comments[]`
 - `reactions[]` (arbitrary list of `{ emoji, user_id, created_at }` entries on expenses and comments)
@@ -46,6 +47,13 @@ Every expense records:
 4. **`shares`:** Positive numeric weights (e.g., `3:2`); largest-remainder allocation to exact cent.
 5. **`itemized`:** Each line item is divided equally among its assigned people; `tax_cents` and `tip_cents` are allocated proportionally to each person's pre-tax subtotal via largest-remainder rounding.
 
+### 2.3 Universal Duplicate Detection
+- Every expense creation and update flow — **single manual entry**, **expense edits**, **receipt scanning**, **recurring bill confirmations**, and **statement imports** — computes `import_fingerprint = sha256(date|amount_cents|normalized_merchant)` (stored as `NULL` when normalized merchant text is empty) and shares the same duplicate detection rules.
+- `POST /api/groups/{groupId}/expenses/check-duplicates` is rate-limited per user, queries active (non-deleted) group expenses within `±3` days or matching `import_fingerprint`, returns up to the top 20 matches without mutating data, and flags a match when either:
+  - Its non-empty `fingerprint` equals an active expense's non-empty `import_fingerprint`, or
+  - An active expense has the exact same `amount_cents`, `expense_date` within `±3` days, and normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`.
+- Duplicate matches produce **non-blocking amber warnings** listing each matching expense (description, date, amount, payer, and match reason) and switch the submit button to **Add Anyway** / **Save Anyway**. If the user submits before the debounced check settles and matches are found, submission pauses once to show the alert banner; clicking **Add Anyway** / **Save Anyway** saves directly for the current `(description, date, amount)` values. Editing any of those fields clears the warning state.
+
 ---
 
 ## 3. Tags, Auto-Tagging & Arbitrary Reactions
@@ -53,7 +61,7 @@ Every expense records:
 ### 3.1 Tags & Metadata (Instead of Rigid Categories)
 - Rather than forcing each expense into one fixed category dropdown, expenses support **multiple freeform `tags[]`** plus optional key/value **`metadata`**.
 - **Auto-tagging pipeline** (applied as editable suggestions on create/scan/import):
-  1. **Merchant history memory:** If a normalized merchant was previously tagged in the group, reuse those tags automatically.
+  1. **Merchant history memory:** Reuses tags from previously tagged expenses with the same normalized merchant key, exact normalized match (after stripping card prefixes and expanding abbreviations), or normalized merchant overlap coefficient `>= 0.4` with at least two meaningful shared tokens (ignoring stopwords and single-character ASCII noise).
   2. **Local keyword rules:** Built-in deterministic patterns map common merchants/terms to starter tags (e.g., *Trader Joe's / Costco / Whole Foods* → `#groceries`, *PG&E / Sonic* → `#utilities`, *Ramen / Sushi / Cafe* → `#dining`).
   3. **AI suggestions:** During receipt scanning or opt-in PDF statement extraction, Gemini suggests 1–3 relevant tags.
 - Filtering the ledger supports free-text search (description, comments, adjustments, refunds) and **tag filtering** (never alters header balance totals).

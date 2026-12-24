@@ -130,7 +130,7 @@ func SuggestTags(description string, merchantHistory map[string][]string) ([]str
 	key := NormalizeMerchantKey(description)
 
 	if key != "" && len(merchantHistory) > 0 {
-		if rawTags, ok := lookupMerchantHistory(key, merchantHistory); ok {
+		if rawTags, ok := lookupMerchantHistory(description, key, merchantHistory); ok {
 			norm := NormalizeTags(rawTags)
 			if len(norm) > 0 {
 				icon := matchIcon(strings.Join(norm, " "))
@@ -148,7 +148,7 @@ func SuggestTags(description string, merchantHistory map[string][]string) ([]str
 	return []string{}, defaultTagIcon
 }
 
-func lookupMerchantHistory(normalizedKey string, merchantHistory map[string][]string) ([]string, bool) {
+func lookupMerchantHistory(rawDescription, normalizedKey string, merchantHistory map[string][]string) ([]string, bool) {
 	if raw, ok := merchantHistory[normalizedKey]; ok && len(raw) > 0 {
 		return raw, true
 	}
@@ -161,6 +161,48 @@ func lookupMerchantHistory(normalizedKey string, merchantHistory map[string][]st
 		if NormalizeMerchantKey(k) == normalizedKey && len(merchantHistory[k]) > 0 {
 			return merchantHistory[k], true
 		}
+	}
+
+	// Overlap fallback via NormalizeMerchantForMatch so variants like
+	// "COSTCO WHSE #0421" inherit tags from "Costco Wholesale Run" and
+	// "SQ *Target #10" matches "Target", while avoiding single-word false
+	// positives like "Target" inheriting from "Target Household".
+	queryNorm := NormalizeMerchantForMatch(rawDescription)
+	if queryNorm == "" {
+		return nil, false
+	}
+	for _, k := range keys {
+		if len(merchantHistory[k]) > 0 && NormalizeMerchantForMatch(k) == queryNorm {
+			return merchantHistory[k], true
+		}
+	}
+	var (
+		bestKey    string
+		bestScore  float64
+		bestShared int
+	)
+	for _, k := range keys {
+		if len(merchantHistory[k]) == 0 {
+			continue
+		}
+		shared := meaningfulSharedTokens(queryNorm, k)
+		if shared < 2 {
+			continue
+		}
+		score := TokenOverlapCoefficient(queryNorm, k)
+		if score < DuplicateMinOverlap {
+			continue
+		}
+		if bestKey == "" ||
+			score > bestScore ||
+			(score == bestScore && shared > bestShared) {
+			bestKey = k
+			bestScore = score
+			bestShared = shared
+		}
+	}
+	if bestKey != "" {
+		return merchantHistory[bestKey], true
 	}
 	return nil, false
 }

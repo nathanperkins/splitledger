@@ -85,6 +85,11 @@ func registerSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^only "([^"]*)" is visible in the feed$`, sc.thenOnlyExpenseVisibleInFeed)
 	ctx.Step(`^the header balance still reflects the full unfiltered group balance of "([^"]*)"$`, sc.thenHeaderBalanceEquals)
 
+	ctx.Step(`^"([^"]*)" checks for duplicates on "([^"]*)" dated "([^"]*)" for "([^"]*)"$`, sc.whenCheckDuplicates)
+	ctx.Step(`^the duplicate check warns that "([^"]*)" is a possible duplicate$`, sc.thenDuplicateCheckWarns)
+	ctx.Step(`^"([^"]*)" confirms and saves "([^"]*)" on "([^"]*)" for "([^"]*)"$`, sc.whenConfirmAndSaveExpense)
+	ctx.Step(`^both "([^"]*)" and "([^"]*)" exist in "([^"]*)"$`, sc.thenBothExpensesExistInGroup)
+
 	// --- 02: Per-user settlement lines & post-settlement edits ---
 	ctx.Step(`^"([^"]*)" adds an expense "([^"]*)" on "([^"]*)" for "([^"]*)" paid by "([^"]*)" split equally with "([^"]*)"$`, sc.givenAddExpenseOnDateEqual)
 	ctx.Step(`^"([^"]*)" pays "([^"]*)" "([^"]*)" via "([^"]*)" on "([^"]*)"$`, sc.whenRecordSettlement)
@@ -2658,4 +2663,114 @@ func (sc *scenarioContext) whenNonMemberRequestsGET(userName, path string) error
 	}
 	_, _, _, err = sc.do(http.MethodGet, path, nil, u.ID)
 	return err
+}
+
+func (sc *scenarioContext) whenCheckDuplicates(actorName, desc, dateStr, amount string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarCents(amount)
+	if err != nil {
+		return err
+	}
+	var res api.CheckDuplicatesResponse
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/check-duplicates", sc.activeGroup), map[string]any{
+		"description":  desc,
+		"expense_date": dateStr,
+		"amount_cents": amt,
+	}, actor.ID, &res)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("check-duplicates failed (%d): %s", code, string(body))
+	}
+	sc.lastDupCheck = &res
+	return nil
+}
+
+func (sc *scenarioContext) thenDuplicateCheckWarns(expectedDesc string) error {
+	if sc.lastDupCheck == nil {
+		return fmt.Errorf("expected duplicate check result, got nil")
+	}
+	if len(sc.lastDupCheck.Matches) == 0 {
+		return fmt.Errorf("expected at least 1 duplicate match for %q, got 0", expectedDesc)
+	}
+	for _, m := range sc.lastDupCheck.Matches {
+		if m.Description != expectedDesc {
+			continue
+		}
+		if m.Reason != ledger.DuplicateReasonSimilarExpense {
+			return fmt.Errorf("match reason = %q, want %q", m.Reason, ledger.DuplicateReasonSimilarExpense)
+		}
+		if m.DayDiff != 1 {
+			return fmt.Errorf("match day_diff = %d, want 1", m.DayDiff)
+		}
+		if m.AmountCents != 14200 {
+			return fmt.Errorf("match amount_cents = %d, want 14200", m.AmountCents)
+		}
+		if m.ReasonLabel != "Same amount, 1 day apart, similar merchant" {
+			return fmt.Errorf("match reason_label = %q, want %q", m.ReasonLabel, "Same amount, 1 day apart, similar merchant")
+		}
+		return nil
+	}
+	return fmt.Errorf("expected duplicate warning mentioning %q, got %+v", expectedDesc, sc.lastDupCheck.Matches)
+}
+
+func (sc *scenarioContext) whenConfirmAndSaveExpense(actorName, desc, dateStr, amount string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarCents(amount)
+	if err != nil {
+		return err
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    dateStr,
+		"amount_cents":    amt,
+		"paid_by_user_id": actor.ID,
+	}, actor.ID, &detail)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("confirmed create expense failed (%d): %s", code, string(body))
+	}
+	sc.lastExpense = &detail
+	sc.expensesByDesc[detail.Description] = detail.ID
+	return nil
+}
+
+func (sc *scenarioContext) thenBothExpensesExistInGroup(descA, descB, groupName string) error {
+	gid, ok := sc.groupsByName[groupName]
+	if !ok {
+		return fmt.Errorf("unknown group %q", groupName)
+	}
+	l, err := sc.getLedger(gid, sc.activeUserID, false, "", "")
+	if err != nil {
+		return err
+	}
+	if len(l.OpenExpenses) != 2 {
+		return fmt.Errorf("expected exactly 2 open expenses in %q, got %d", groupName, len(l.OpenExpenses))
+	}
+	byDesc := make(map[string]api.OpenExpenseSummaryDTO, len(l.OpenExpenses))
+	for _, e := range l.OpenExpenses {
+		byDesc[e.Description] = e
+	}
+	expA, foundA := byDesc[descA]
+	expB, foundB := byDesc[descB]
+	if !foundA || !foundB {
+		return fmt.Errorf("expected both %q (found=%t) and %q (found=%t) in %q", descA, foundA, descB, foundB, groupName)
+	}
+	if expA.AmountCents != 14200 || expA.ExpenseDate != "2026-12-20" {
+		return fmt.Errorf("%q = (%d, %s), want (14200, 2026-12-20)", descA, expA.AmountCents, expA.ExpenseDate)
+	}
+	if expB.AmountCents != 14200 || expB.ExpenseDate != "2026-12-21" {
+		return fmt.Errorf("%q = (%d, %s), want (14200, 2026-12-21)", descB, expB.AmountCents, expB.ExpenseDate)
+	}
+	return nil
 }

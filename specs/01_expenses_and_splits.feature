@@ -103,3 +103,10 @@ Feature: Expenses, Default Splits, Split Modes, Tags, Reactions, and Filtering
     When "Alex" filters the ledger by tag "dining" and searches "Pizza"
     Then only "Pizza Night" is visible in the feed
     And the header balance still reflects the full unfiltered group balance of "+$50.00"
+
+  Scenario: Universal duplicate check warns on similar expenses while allowing confirmation
+    Given "Alex" adds an expense "Costco Wholesale Run" on "2026-12-20" for "$142.00" paid by "Alex" split equally with "Sam"
+    When "Alex" checks for duplicates on "COSTCO WHSE #0421" dated "2026-12-21" for "$142.00"
+    Then the duplicate check warns that "Costco Wholesale Run" is a possible duplicate
+    When "Alex" confirms and saves "COSTCO WHSE #0421" on "2026-12-21" for "$142.00"
+    Then both "Costco Wholesale Run" and "COSTCO WHSE #0421" exist in "Household"

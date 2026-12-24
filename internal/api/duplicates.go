@@ -1,0 +1,200 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+const (
+	maxDuplicateChecksPerMin = 120
+	duplicateCheckRateWindow = time.Minute
+	maxDuplicateMatches      = 20
+)
+
+func nullableFingerprint(dateISO string, amountCents int64, description string) sql.NullString {
+	fp := ledger.ExpenseFingerprint(dateISO, amountCents, description)
+	if fp == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: fp, Valid: true}
+}
+
+// DuplicateMatchDTO describes an active group expense that may duplicate a candidate.
+type DuplicateMatchDTO struct {
+	ExpenseID    string  `json:"expense_id"`
+	Description  string  `json:"description"`
+	ExpenseDate  string  `json:"expense_date"`
+	AmountCents  int64   `json:"amount_cents"`
+	PaidByUserID string  `json:"paid_by_user_id"`
+	PaidByName   string  `json:"paid_by_name"`
+	Reason       string  `json:"reason" enum:"exact_fingerprint,similar_expense"`
+	ReasonLabel  string  `json:"reason_label"`
+	DayDiff      int     `json:"day_diff"`
+	OverlapScore float64 `json:"overlap_score"`
+}
+
+// CheckDuplicatesInput validates input for POST /api/groups/{groupId}/expenses/check-duplicates.
+type CheckDuplicatesInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	Body    struct {
+		Description      string `json:"description" minLength:"1" maxLength:"200" doc:"Candidate expense description"`
+		ExpenseDate      string `json:"expense_date" maxLength:"10" doc:"Candidate ISO date (YYYY-MM-DD)"`
+		AmountCents      int64  `json:"amount_cents" minimum:"1" doc:"Candidate amount in cents"`
+		ExcludeExpenseID string `json:"exclude_expense_id,omitempty" maxLength:"128" doc:"Optional expense ID to exclude when editing"`
+	}
+}
+
+// CheckDuplicatesResponse returns the candidate fingerprint and any possible duplicate matches.
+type CheckDuplicatesResponse struct {
+	Fingerprint string              `json:"fingerprint"`
+	Matches     []DuplicateMatchDTO `json:"matches"`
+}
+
+type checkDuplicatesOutput struct {
+	Body CheckDuplicatesResponse
+}
+
+func (s *server) registerDuplicateRoutes(humaAPI huma.API) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "check-duplicate-expenses",
+		Method:      http.MethodPost,
+		Path:        "/api/groups/{groupId}/expenses/check-duplicates",
+		Summary:     "Check for possible duplicate expenses",
+		Description: "Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or similar merchant, amount, and date within ±3 days.",
+		Tags:        []string{"Expenses"},
+	}, s.handleCheckDuplicates)
+}
+
+func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesInput) (*checkDuplicatesOutput, error) {
+	caller, _, err := s.requireGroupMember(ctx, in.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkRateLimit(s.dupCheckLimiter, caller.ID, "too many duplicate checks"); err != nil {
+		return nil, err
+	}
+
+	desc := strings.TrimSpace(in.Body.Description)
+	if desc == "" {
+		return nil, huma.Error422UnprocessableEntity("description must not be empty")
+	}
+	expDate, err := validateISODate(in.Body.ExpenseDate)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	if in.Body.AmountCents <= 0 || in.Body.AmountCents > ledger.MaxLedgerAmountCents {
+		return nil, huma.Error422UnprocessableEntity("amount_cents must be positive and within ledger bounds")
+	}
+	parsedDate, err := time.Parse("2006-01-02", expDate)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity("invalid expense_date")
+	}
+	minDate := parsedDate.AddDate(0, 0, -ledger.DuplicateDateWindowDays).Format("2006-01-02")
+	maxDate := parsedDate.AddDate(0, 0, ledger.DuplicateDateWindowDays).Format("2006-01-02")
+
+	excludeID := strings.TrimSpace(in.Body.ExcludeExpenseID)
+	fingerprint := ledger.ExpenseFingerprint(expDate, in.Body.AmountCents, desc)
+
+	resp := CheckDuplicatesResponse{
+		Fingerprint: fingerprint,
+		Matches:     []DuplicateMatchDTO{},
+	}
+
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		candidates, err := q.ListDuplicateCandidateExpenses(ctx, sqlc.ListDuplicateCandidateExpensesParams{
+			GroupID:     group.ID,
+			Fingerprint: fingerprint,
+			MinDate:     minDate,
+			MaxDate:     maxDate,
+		})
+		if err != nil {
+			return err
+		}
+		existing := make([]ledger.DuplicateExisting, 0, len(candidates))
+		for _, ex := range candidates {
+			existing = append(existing, ledger.DuplicateExisting{
+				ExpenseID:         ex.ID,
+				Description:       ex.Description,
+				ExpenseDate:       ex.ExpenseDate,
+				AmountCents:       ex.AmountCents,
+				PaidByUserID:      ex.PaidByUserID,
+				PaidByName:        members.Names[ex.PaidByUserID],
+				ImportFingerprint: ex.ImportFingerprint.String,
+			})
+		}
+		matches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
+			Description:      desc,
+			ExpenseDate:      expDate,
+			AmountCents:      in.Body.AmountCents,
+			Fingerprint:      fingerprint,
+			ExcludeExpenseID: excludeID,
+		}, existing)
+		if len(matches) > maxDuplicateMatches {
+			matches = matches[:maxDuplicateMatches]
+		}
+		dtos := make([]DuplicateMatchDTO, 0, len(matches))
+		for _, m := range matches {
+			dtos = append(dtos, DuplicateMatchDTO{
+				ExpenseID:    m.ExpenseID,
+				Description:  m.Description,
+				ExpenseDate:  m.ExpenseDate,
+				AmountCents:  m.AmountCents,
+				PaidByUserID: m.PaidByUserID,
+				PaidByName:   m.PaidByName,
+				Reason:       m.Reason,
+				ReasonLabel:  formatDuplicateReasonLabel(m.Reason, m.DayDiff),
+				DayDiff:      m.DayDiff,
+				OverlapScore: m.OverlapScore,
+			})
+		}
+		resp.Matches = dtos
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("check duplicates failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to check duplicate expenses")
+	}
+
+	return &checkDuplicatesOutput{Body: resp}, nil
+}
+
+func formatDuplicateReasonLabel(reason string, dayDiff int) string {
+	if reason == ledger.DuplicateReasonExactFingerprint {
+		return "Exact match"
+	}
+	absDays := dayDiff
+	if absDays < 0 {
+		absDays = -absDays
+	}
+	switch absDays {
+	case 0:
+		return "Same amount & date, similar merchant"
+	case 1:
+		return "Same amount, 1 day apart, similar merchant"
+	default:
+		return fmt.Sprintf("Same amount, %d days apart, similar merchant", absDays)
+	}
+}

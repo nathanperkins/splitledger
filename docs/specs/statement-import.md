@@ -31,12 +31,13 @@ Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`,
 
 ## 3. Duplicate Detection, Refund Matching & Auto-Tagging
 
-- **Merchant normalization & fingerprint:** Strips card prefixes (`POS`, `SQ *`, `TST*`, etc.), store numbers, and punctuation, expands common abbreviations (e.g., `whse` → `wholesale`, `wholefds` → `whole foods`), and computes `sha256(date|amount_cents|normalized_merchant)`.
-- **Duplicate detection:** Flags a candidate row and defaults it **unchecked** when either:
-  - Its `fingerprint` matches an existing expense's `import_fingerprint`, or
-  - An existing expense has the exact same `amount_cents`, date within `±3` days, and normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`.
+- **Shared universal engine:** Statement imports reuse the same merchant normalization, fingerprinting, and duplicate matching engine used by single manual expense entry and receipt scanning (see [ledger-and-settlements.md](./ledger-and-settlements.md)).
+- **Merchant normalization & fingerprint:** Lowercases text, strips card/processor prefixes (`POS`, `SQ *`, `TST*`, `PAYPAL *`, `AMZN MKTP US`, `DEBIT CARD`, `PURCHASE`, `CHECKCARD`, `ACH`), store numbers (`#0421`, `store 12`, `store #12`), apostrophes, and punctuation noise (preserving Unicode letters/digits), expands common abbreviations (`whse` → `wholesale`, `wholefds` → `whole foods`, `mkt` → `market`, `mktp` → `marketplace`, `tjs` / `trader joes` → `trader joe`, `amzn` → `amazon`), and computes `sha256(date|amount_cents|normalized_merchant)`.
+- **Duplicate detection:** Flags a candidate expense or statement row (and defaults imported rows **unchecked**; warns non-blockingly in single-entry and receipt-scan dialogs) when either:
+  - Its `fingerprint` matches an active expense's `import_fingerprint`, or
+  - An active expense has the exact same `amount_cents`, date within `±3` days, and normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`.
 - **Refund detection:** Positive credits / return rows flag `is_refund = true` and suggest the best matching parent expense (overlap coefficient `|A ∩ B| / min(|A|, |B|) >= 0.4`, `amount_cents <= parent`, within `-3..+60` days).
-- **Auto-tagging & default split:** Each candidate row receives auto-suggested `tags[]` (from group merchant history, local keyword rules, or opt-in AI extraction) and inherits the target group's **default split** unless edited in the draft.
+- **Auto-tagging & default split:** Each candidate row receives auto-suggested `tags[]` (from group merchant history including overlap fallback, local keyword rules, or opt-in AI extraction) and inherits the target group's **default split** unless edited in the draft.
 
 ---
 

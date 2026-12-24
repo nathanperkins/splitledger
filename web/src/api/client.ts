@@ -20,6 +20,13 @@ type RawRecurringRuleDTO = components['schemas']['RecurringRuleDTO'];
 type RawListRecurringResponse = components['schemas']['ListRecurringOutputBody'];
 type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurringOutputBody'];
 type RawRecurringRuleWrappedResponse = components['schemas']['RecurringRuleWrappedOutputBody'];
+type RawCheckDuplicatesResponse = components['schemas']['CheckDuplicatesResponse'];
+
+export type DuplicateMatchDTO = components['schemas']['DuplicateMatchDTO'];
+export type CheckDuplicatesInput = components['schemas']['CheckDuplicatesInputBody'];
+export type CheckDuplicatesResponse = Omit<RawCheckDuplicatesResponse, 'matches'> & {
+  matches: DuplicateMatchDTO[];
+};
 
 export type UserDTO = components['schemas']['UserDTO'];
 export type GroupMemberDTO = components['schemas']['GroupMemberDTO'];
@@ -444,6 +451,18 @@ export const api = {
       { signal },
     );
     return { ...raw, tags: raw.tags ?? [] };
+  },
+
+  checkDuplicates: async (
+    groupId: string,
+    body: CheckDuplicatesInput,
+    signal?: AbortSignal,
+  ): Promise<CheckDuplicatesResponse> => {
+    const raw = await request<RawCheckDuplicatesResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses/check-duplicates`,
+      { method: 'POST', body, signal },
+    );
+    return { ...raw, matches: raw.matches ?? [] };
   },
 
   createExpense: async (groupId: string, body: CreateExpenseInput) =>

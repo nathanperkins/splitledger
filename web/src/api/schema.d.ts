@@ -212,6 +212,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/expenses/check-duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check for possible duplicate expenses
+         * @description Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or similar merchant, amount, and date within ±3 days.
+         */
+        post: operations["check-duplicate-expenses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/expenses/{expenseId}": {
         parameters: {
             query?: never;
@@ -819,6 +839,35 @@ export interface components {
             /** @description Authenticated user profile when signed in */
             user?: components["schemas"]["UserDTO"];
         };
+        CheckDuplicatesInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CheckDuplicatesInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Candidate amount in cents
+             */
+            amount_cents: number;
+            /** @description Candidate expense description */
+            description: string;
+            /** @description Optional expense ID to exclude when editing */
+            exclude_expense_id?: string;
+            /** @description Candidate ISO date (YYYY-MM-DD) */
+            expense_date: string;
+        };
+        CheckDuplicatesResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CheckDuplicatesResponse.json
+             */
+            readonly $schema?: string;
+            fingerprint: string;
+            matches: components["schemas"]["DuplicateMatchDTO"][] | null;
+        };
         ConfirmRecurringInputBody: {
             /**
              * Format: uri
@@ -1110,6 +1159,22 @@ export interface components {
             readonly $schema?: string;
             /** @description Available users for development switching */
             users: components["schemas"]["UserDTO"][] | null;
+        };
+        DuplicateMatchDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            /** Format: int64 */
+            day_diff: number;
+            description: string;
+            expense_date: string;
+            expense_id: string;
+            /** Format: double */
+            overlap_score: number;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            /** @enum {string} */
+            reason: "exact_fingerprint" | "similar_expense";
+            reason_label: string;
         };
         EditPreviewDTO: {
             affected_user_id: string;
@@ -2342,6 +2407,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExpenseDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "check-duplicate-expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckDuplicatesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckDuplicatesResponse"];
                 };
             };
             /** @description Error */
