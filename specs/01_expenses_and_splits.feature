@@ -110,3 +110,10 @@ Feature: Expenses, Default Splits, Split Modes, Tags, Reactions, and Filtering
     Then the duplicate check warns that "Costco Wholesale Run" is a possible duplicate
     When "Alex" confirms and saves "COSTCO WHSE #0421" on "2026-12-21" for "$142.00"
     Then both "Costco Wholesale Run" and "COSTCO WHSE #0421" exist in "Household"
+
+  Scenario: Universal duplicate check warns on unrelated descriptions with the same amount within 3 days
+    Given "Alex" adds an expense "Trader Joe's" on "2026-12-20" for "$56.19" paid by "Alex" split equally with "Sam"
+    When "Alex" checks for duplicates on "Groceries for dinner" dated "2026-12-21" for "$56.19"
+    Then the duplicate check warns that "Trader Joe's" matches with reason "same_amount_date" and label "Same amount, 1 day apart"
+    When "Alex" confirms and saves "Groceries for dinner" on "2026-12-21" for "$56.19"
+    Then both "Trader Joe's" and "Groceries for dinner" exist in "Household"

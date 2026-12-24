@@ -223,7 +223,7 @@ export interface paths {
         put?: never;
         /**
          * Check for possible duplicate expenses
-         * @description Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or similar merchant, amount, and date within ±3 days.
+         * @description Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or the same amount within ±3 days (ranked exact_fingerprint, similar_expense, same_amount_date).
          */
         post: operations["check-duplicate-expenses"];
         delete?: never;
@@ -1275,7 +1275,7 @@ export interface components {
             paid_by_name: string;
             paid_by_user_id: string;
             /** @enum {string} */
-            reason: "exact_fingerprint" | "similar_expense";
+            reason: "exact_fingerprint" | "similar_expense" | "same_amount_date";
             reason_label: string;
         };
         EditPreviewDTO: {

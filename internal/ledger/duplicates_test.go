@@ -198,7 +198,7 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseDate: "2026-12-20",
 			AmountCents: 14200,
 		}, existing)
-		wantIDs := []string{"exp-exact", "exp-d1", "exp-d3-plus", "exp-d3-minus"}
+		wantIDs := []string{"exp-exact", "exp-d1", "exp-d3-plus", "exp-d3-minus", "exp-low-overlap"}
 		gotIDs := make([]string, len(matches))
 		for i, m := range matches {
 			gotIDs[i] = m.ExpenseID
@@ -215,9 +215,50 @@ func TestFindPossibleDuplicates(t *testing.T) {
 		if matches[2].DayDiff != -3 || matches[3].DayDiff != 3 {
 			t.Fatalf("±3 day diffs = (%d, %d), want (-3, 3)", matches[2].DayDiff, matches[3].DayDiff)
 		}
+		if matches[4].Reason != DuplicateReasonSameAmountDate || matches[4].DayDiff != 0 {
+			t.Fatalf("fifth match = %+v, want same_amount_date with dayDiff=0", matches[4])
+		}
 	})
 
-	t.Run("exact 0.4 overlap boundary matches while 2/6 does not", func(t *testing.T) {
+	t.Run("3-tier ranking prioritizes reason tier over closer date", func(t *testing.T) {
+		costcoExactFP := ExpenseFingerprint("2026-12-20", 5619, "Trader Joe's")
+		ranked := []DuplicateExisting{
+			{ExpenseID: "tier2-same-day", Description: "Groceries for dinner", ExpenseDate: "2026-12-20", AmountCents: 5619},
+			{ExpenseID: "tier1-3d-away", Description: "TJ's Market", ExpenseDate: "2026-12-17", AmountCents: 5619},
+			{ExpenseID: "tier1-1d-away", Description: "Trader Joe's Market", ExpenseDate: "2026-12-21", AmountCents: 5619},
+			{ExpenseID: "tier0-exact", Description: "Trader Joe's", ExpenseDate: "2026-12-20", AmountCents: 5619, ImportFingerprint: costcoExactFP},
+			{ExpenseID: "tier2-1d-away", Description: "Unrelated Hardware Store", ExpenseDate: "2026-12-21", AmountCents: 5619},
+			{ExpenseID: "out-4d", Description: "Unrelated Too Far", ExpenseDate: "2026-12-24", AmountCents: 5619},
+			{ExpenseID: "diff-amt", Description: "Trader Joe's", ExpenseDate: "2026-12-20", AmountCents: 5620},
+		}
+		matches := FindPossibleDuplicates(DuplicateCandidate{
+			Description: "Trader Joe's",
+			ExpenseDate: "2026-12-20",
+			AmountCents: 5619,
+		}, ranked)
+		wantIDs := []string{"tier0-exact", "tier1-1d-away", "tier1-3d-away", "tier2-same-day", "tier2-1d-away"}
+		gotIDs := make([]string, len(matches))
+		for i, m := range matches {
+			gotIDs[i] = m.ExpenseID
+		}
+		if !reflect.DeepEqual(gotIDs, wantIDs) {
+			t.Fatalf("ranked IDs = %v, want %v (matches=%+v)", gotIDs, wantIDs, matches)
+		}
+		wantReasons := []string{
+			DuplicateReasonExactFingerprint,
+			DuplicateReasonSimilarExpense,
+			DuplicateReasonSimilarExpense,
+			DuplicateReasonSameAmountDate,
+			DuplicateReasonSameAmountDate,
+		}
+		for i, wantReason := range wantReasons {
+			if matches[i].Reason != wantReason {
+				t.Fatalf("matches[%d].Reason = %q, want %q", i, matches[i].Reason, wantReason)
+			}
+		}
+	})
+
+	t.Run("exact 0.4 overlap boundary classifies as similar_expense while 2/6 falls back to same_amount_date", func(t *testing.T) {
 		boundary := []DuplicateExisting{
 			{ExpenseID: "eq-04", Description: "Alpha Beta Zeta Eta Theta Iota", ExpenseDate: "2026-12-20", AmountCents: 1000},
 		}
@@ -226,8 +267,8 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseDate: "2026-12-20",
 			AmountCents: 1000,
 		}, boundary)
-		if len(matchesEq) != 1 || matchesEq[0].ExpenseID != "eq-04" {
-			t.Fatalf("expected eq-04 at 2/5=0.4 overlap, got %+v", matchesEq)
+		if len(matchesEq) != 1 || matchesEq[0].ExpenseID != "eq-04" || matchesEq[0].Reason != DuplicateReasonSimilarExpense {
+			t.Fatalf("expected eq-04 as similar_expense at 2/5=0.4 overlap, got %+v", matchesEq)
 		}
 
 		matchesBelow := FindPossibleDuplicates(DuplicateCandidate{
@@ -235,8 +276,8 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseDate: "2026-12-20",
 			AmountCents: 1000,
 		}, boundary)
-		if len(matchesBelow) != 0 {
-			t.Fatalf("expected 0 matches at 2/6=0.333 overlap, got %+v", matchesBelow)
+		if len(matchesBelow) != 1 || matchesBelow[0].ExpenseID != "eq-04" || matchesBelow[0].Reason != DuplicateReasonSameAmountDate {
+			t.Fatalf("expected eq-04 as same_amount_date at 2/6=0.333 overlap, got %+v", matchesBelow)
 		}
 	})
 
@@ -249,8 +290,8 @@ func TestFindPossibleDuplicates(t *testing.T) {
 			ExpenseDate: "2026-12-20",
 			AmountCents: 500,
 		}, emptyExisting)
-		if len(matches) != 0 {
-			t.Fatalf("expected 0 matches for empty normalized merchant, got %+v", matches)
+		if len(matches) != 1 || matches[0].Reason != DuplicateReasonSameAmountDate {
+			t.Fatalf("expected same_amount_date (not exact_fingerprint) for empty normalized merchant, got %+v", matches)
 		}
 	})
 

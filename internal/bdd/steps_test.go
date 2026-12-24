@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 
@@ -87,6 +88,7 @@ func registerSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 
 	ctx.Step(`^"([^"]*)" checks for duplicates on "([^"]*)" dated "([^"]*)" for "([^"]*)"$`, sc.whenCheckDuplicates)
 	ctx.Step(`^the duplicate check warns that "([^"]*)" is a possible duplicate$`, sc.thenDuplicateCheckWarns)
+	ctx.Step(`^the duplicate check warns that "([^"]*)" matches with reason "([^"]*)" and label "([^"]*)"$`, sc.thenDuplicateCheckWarnsWithReason)
 	ctx.Step(`^"([^"]*)" confirms and saves "([^"]*)" on "([^"]*)" for "([^"]*)"$`, sc.whenConfirmAndSaveExpense)
 	ctx.Step(`^both "([^"]*)" and "([^"]*)" exist in "([^"]*)"$`, sc.thenBothExpensesExistInGroup)
 
@@ -1444,6 +1446,7 @@ func (sc *scenarioContext) givenAddExpenseOnDateEqual(actorName, desc, date, amo
 	}
 	sc.lastExpense = &detail
 	sc.expensesByDesc[detail.Description] = detail.ID
+	sc.expenseRecords[detail.Description] = recordedExpense{ID: detail.ID, AmountCents: amt, ExpenseDate: date}
 	return nil
 }
 
@@ -2687,6 +2690,8 @@ func (sc *scenarioContext) whenCheckDuplicates(actorName, desc, dateStr, amount 
 		return fmt.Errorf("check-duplicates failed (%d): %s", code, string(body))
 	}
 	sc.lastDupCheck = &res
+	sc.lastDupCheckAmount = amt
+	sc.lastDupCheckDate = dateStr
 	return nil
 }
 
@@ -2718,6 +2723,43 @@ func (sc *scenarioContext) thenDuplicateCheckWarns(expectedDesc string) error {
 	return fmt.Errorf("expected duplicate warning mentioning %q, got %+v", expectedDesc, sc.lastDupCheck.Matches)
 }
 
+func (sc *scenarioContext) thenDuplicateCheckWarnsWithReason(expectedDesc, expectedReason, expectedLabel string) error {
+	if sc.lastDupCheck == nil {
+		return fmt.Errorf("expected duplicate check result, got nil")
+	}
+	candDate, err := time.Parse("2006-01-02", sc.lastDupCheckDate)
+	if err != nil {
+		return fmt.Errorf("invalid recorded check date %q: %w", sc.lastDupCheckDate, err)
+	}
+	for _, m := range sc.lastDupCheck.Matches {
+		if m.Description != expectedDesc {
+			continue
+		}
+		if m.Reason != expectedReason {
+			return fmt.Errorf("match reason = %q, want %q", m.Reason, expectedReason)
+		}
+		if m.ReasonLabel != expectedLabel {
+			return fmt.Errorf("match reason_label = %q, want %q", m.ReasonLabel, expectedLabel)
+		}
+		if m.AmountCents != sc.lastDupCheckAmount {
+			return fmt.Errorf("match amount_cents = %d, want %d", m.AmountCents, sc.lastDupCheckAmount)
+		}
+		exDate, err := time.Parse("2006-01-02", m.ExpenseDate)
+		if err != nil {
+			return fmt.Errorf("invalid matched expense date %q: %w", m.ExpenseDate, err)
+		}
+		wantDayDiff := int((candDate.UTC().Unix() - exDate.UTC().Unix()) / 86400)
+		if m.DayDiff != wantDayDiff {
+			return fmt.Errorf("match day_diff = %d, want %d", m.DayDiff, wantDayDiff)
+		}
+		if rec, ok := sc.expenseRecords[expectedDesc]; ok && m.ExpenseDate != rec.ExpenseDate {
+			return fmt.Errorf("match expense_date = %q, want %q", m.ExpenseDate, rec.ExpenseDate)
+		}
+		return nil
+	}
+	return fmt.Errorf("expected duplicate warning mentioning %q, got %+v", expectedDesc, sc.lastDupCheck.Matches)
+}
+
 func (sc *scenarioContext) whenConfirmAndSaveExpense(actorName, desc, dateStr, amount string) error {
 	actor, err := sc.userByName(actorName)
 	if err != nil {
@@ -2742,6 +2784,7 @@ func (sc *scenarioContext) whenConfirmAndSaveExpense(actorName, desc, dateStr, a
 	}
 	sc.lastExpense = &detail
 	sc.expensesByDesc[detail.Description] = detail.ID
+	sc.expenseRecords[detail.Description] = recordedExpense{ID: detail.ID, AmountCents: amt, ExpenseDate: dateStr}
 	return nil
 }
 
@@ -2766,11 +2809,16 @@ func (sc *scenarioContext) thenBothExpensesExistInGroup(descA, descB, groupName 
 	if !foundA || !foundB {
 		return fmt.Errorf("expected both %q (found=%t) and %q (found=%t) in %q", descA, foundA, descB, foundB, groupName)
 	}
-	if expA.AmountCents != 14200 || expA.ExpenseDate != "2026-12-20" {
-		return fmt.Errorf("%q = (%d, %s), want (14200, 2026-12-20)", descA, expA.AmountCents, expA.ExpenseDate)
+	wantA, okA := sc.expenseRecords[descA]
+	wantB, okB := sc.expenseRecords[descB]
+	if !okA || !okB {
+		return fmt.Errorf("missing recorded expense expectations for %q (ok=%t) or %q (ok=%t)", descA, okA, descB, okB)
 	}
-	if expB.AmountCents != 14200 || expB.ExpenseDate != "2026-12-21" {
-		return fmt.Errorf("%q = (%d, %s), want (14200, 2026-12-21)", descB, expB.AmountCents, expB.ExpenseDate)
+	if expA.ID != wantA.ID || expA.AmountCents != wantA.AmountCents || expA.ExpenseDate != wantA.ExpenseDate {
+		return fmt.Errorf("%q = (id=%s, %d, %s), want (id=%s, %d, %s)", descA, expA.ID, expA.AmountCents, expA.ExpenseDate, wantA.ID, wantA.AmountCents, wantA.ExpenseDate)
+	}
+	if expB.ID != wantB.ID || expB.AmountCents != wantB.AmountCents || expB.ExpenseDate != wantB.ExpenseDate {
+		return fmt.Errorf("%q = (id=%s, %d, %s), want (id=%s, %d, %s)", descB, expB.ID, expB.AmountCents, expB.ExpenseDate, wantB.ID, wantB.AmountCents, wantB.ExpenseDate)
 	}
 	return nil
 }

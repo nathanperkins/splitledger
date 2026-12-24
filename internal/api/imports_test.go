@@ -640,8 +640,12 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 		t.Fatalf("GET cleared draft = %d, want 200", rGet.StatusCode)
 	}
 
-	// Re-uploading the committed expense detects exact_fingerprint duplicate; editing description clears stale duplicate.
-	reuploadCSV := "date,description,debit,credit\n2026-12-22,Blue Bottle Morning Latte,14.75,\n"
+	// Re-uploading the committed expense detects exact_fingerprint duplicate; a second row offset
+	// by 1 day with an unrelated description and the same amount detects same_amount_date;
+	// editing only description downgrades to same_amount_date; changing amount clears the duplicate.
+	reuploadCSV := "date,description,debit,credit\n" +
+		"2026-12-22,Blue Bottle Morning Latte,14.75,\n" +
+		"2026-12-23,Corner Hardware Store,14.75,\n"
 	reResp, reBody := env.uploadStatement(t, env.alex.ID, "reupload.csv", []byte(reuploadCSV), "", true, nil)
 	if reResp.StatusCode != http.StatusCreated {
 		t.Fatalf("reupload failed (%d): %s", reResp.StatusCode, string(reBody))
@@ -650,11 +654,28 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 	if err := json.Unmarshal(reBody, &reDraft); err != nil {
 		t.Fatalf("decode reupload draft: %v", err)
 	}
-	if reDraft.Rows[0].DuplicateReason != "exact_fingerprint" || reDraft.Rows[0].Selected {
+	if len(reDraft.Rows) != 2 {
+		t.Fatalf("expected 2 reupload rows, got %d", len(reDraft.Rows))
+	}
+	if reDraft.Rows[0].DuplicateReason != "exact_fingerprint" || reDraft.Rows[0].DuplicateReasonLabel != "Exact match" || reDraft.Rows[0].Selected {
 		t.Fatalf("expected exact_fingerprint duplicate unchecked, got %+v", reDraft.Rows[0])
 	}
-	rClearDup, bClearDup := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+reDraft.ID+"/rows/"+reDraft.Rows[0].ID, env.alex.ID, map[string]any{
+	if reDraft.Rows[1].DuplicateReason != "same_amount_date" || reDraft.Rows[1].DuplicateReasonLabel != "Same amount, 1 day apart" || reDraft.Rows[1].Selected {
+		t.Fatalf("expected same_amount_date duplicate (1 day apart) unchecked, got %+v", reDraft.Rows[1])
+	}
+	rDescEdit, bDescEdit := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+reDraft.ID+"/rows/"+reDraft.Rows[0].ID, env.alex.ID, map[string]any{
 		"description": "Unrelated Book Store",
+	})
+	if rDescEdit.StatusCode != http.StatusOK {
+		t.Fatalf("patch description failed (%d): %s", rDescEdit.StatusCode, string(bDescEdit))
+	}
+	var descEditedDraft api.ImportDraftDTO
+	_ = json.Unmarshal(bDescEdit, &descEditedDraft)
+	if descEditedDraft.Rows[0].DuplicateReason != "same_amount_date" || descEditedDraft.Rows[0].DuplicateReasonLabel != "Same amount & date" {
+		t.Fatalf("expected same_amount_date after editing only description, got %+v", descEditedDraft.Rows[0])
+	}
+	rClearDup, bClearDup := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+reDraft.ID+"/rows/"+reDraft.Rows[0].ID, env.alex.ID, map[string]any{
+		"amount_cents": 1999,
 	})
 	if rClearDup.StatusCode != http.StatusOK {
 		t.Fatalf("patch clear dup failed (%d): %s", rClearDup.StatusCode, string(bClearDup))
@@ -662,7 +683,7 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 	var clearedDupDraft api.ImportDraftDTO
 	_ = json.Unmarshal(bClearDup, &clearedDupDraft)
 	if clearedDupDraft.Rows[0].DuplicateOfExpenseID != "" {
-		t.Fatalf("expected stale duplicate cleared after editing description, got %+v", clearedDupDraft.Rows[0])
+		t.Fatalf("expected stale duplicate cleared after changing amount, got %+v", clearedDupDraft.Rows[0])
 	}
 
 	// Multiple refunds in one batch exceeding remaining balance ($102 left on $120 - $18) rolls back entire batch (including expense).

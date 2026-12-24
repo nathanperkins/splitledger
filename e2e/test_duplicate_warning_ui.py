@@ -172,6 +172,33 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(dialog).to_be_hidden()
         expect(page.locator(".ledger-card").filter(has_text="COSTCO WHSE #0421").first).to_be_visible()
 
+        # 2b. Unrelated description with same amount 1 day apart triggers "Same amount, 1 day apart".
+        page.get_by_role("button", name="Add Expense").click()
+        dialog = page.locator("dialog[open]")
+        dialog.locator("#add-exp-desc").fill("Trader Joe's")
+        dialog.locator("#add-exp-date").fill(costco_existing_date)
+        dialog.locator("#add-exp-amount").fill("56.19")
+        dialog.get_by_role("button", name="Add Expense").click()
+        expect(dialog).to_be_hidden()
+        expect(page.locator(".ledger-card").filter(has_text="Trader Joe's").filter(has_text="$56.19").first).to_be_visible()
+
+        page.get_by_role("button", name="Add Expense").click()
+        dialog = page.locator("dialog[open]")
+        dialog.locator("#add-exp-desc").fill("Groceries for dinner")
+        dialog.locator("#add-exp-date").fill(costco_candidate_date)
+        dialog.locator("#add-exp-amount").fill("56.19")
+
+        unrelated_dup = dialog.locator(".dup-warning-banner[role='status']")
+        expect(unrelated_dup).to_be_visible(timeout=5_000)
+        expect(unrelated_dup).to_contain_text("Trader Joe's")
+        expect(unrelated_dup).to_contain_text("$56.19")
+        expect(unrelated_dup).to_contain_text("Same amount, 1 day apart")
+        expect(unrelated_dup).not_to_contain_text("similar merchant")
+        expect(dialog.get_by_role("button", name="Add Anyway")).to_be_visible()
+        dialog.get_by_role("button", name="Add Anyway").click()
+        expect(dialog).to_be_hidden()
+        expect(page.locator(".ledger-card").filter(has_text="Groceries for dinner").filter(has_text="$56.19").first).to_be_visible()
+
         # 3. Verify Scan Receipt dialog detects matching Target ($44.00 on UTC today) and "Save Anyway" saves.
         page.get_by_role("button", name="Scan Receipt").click()
         sdialog = page.locator("dialog[open]")
