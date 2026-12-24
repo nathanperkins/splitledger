@@ -23,6 +23,7 @@ interface ActivityViewProps {
   checkpoints: CheckpointItem[];
   onRestore: (activity: ActivityLogDTO) => Promise<void>;
   onOpenExpense: (expenseId: string) => void;
+  onOpenSettlement: (checkpointId: string) => void;
   onViewLedger: () => void;
   onViewRecurring: () => void;
 }
@@ -559,6 +560,7 @@ function ActivityDetailPanel({
   settlementsById,
   checkpointsBySettlementId,
   onOpenExpense,
+  onOpenSettlement,
   onViewLedger,
   onViewRecurring,
 }: {
@@ -569,6 +571,7 @@ function ActivityDetailPanel({
   settlementsById: Map<string, SettlementDTO>;
   checkpointsBySettlementId: Map<string, CheckpointItem[]>;
   onOpenExpense: (expenseId: string) => void;
+  onOpenSettlement: (checkpointId: string) => void;
   onViewLedger: () => void;
   onViewRecurring: () => void;
 }) {
@@ -903,14 +906,31 @@ function ActivityDetailPanel({
             </button>
           )}
           {isSettlement && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={`View on Ledger for ${activity.summary}`}
-              onClick={onViewLedger}
-            >
-              View on Ledger
-            </button>
+            <>
+              {(checkpointsBySettlementId.get(activity.entity_id)?.[0]?.id ?? '') && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  aria-label={`View Settlement for ${activity.summary}`}
+                  onClick={() => {
+                    const cpId = checkpointsBySettlementId.get(activity.entity_id)?.[0]?.id;
+                    if (cpId) {
+                      onOpenSettlement(cpId);
+                    }
+                  }}
+                >
+                  View Settlement
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={`View on Ledger for ${activity.summary}`}
+                onClick={onViewLedger}
+              >
+                View on Ledger
+              </button>
+            </>
           )}
         </div>
       )}
@@ -927,6 +947,7 @@ export function ActivityView({
   checkpoints,
   onRestore,
   onOpenExpense,
+  onOpenSettlement,
   onViewLedger,
   onViewRecurring,
 }: ActivityViewProps) {
@@ -1144,6 +1165,7 @@ export function ActivityView({
                 settlementsById={settlementsById}
                 checkpointsBySettlementId={checkpointsBySettlementId}
                 onOpenExpense={onOpenExpense}
+                onOpenSettlement={onOpenSettlement}
                 onViewLedger={onViewLedger}
                 onViewRecurring={onViewRecurring}
               />

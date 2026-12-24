@@ -4062,6 +4062,196 @@
         ],
         "type": "object"
       },
+      "SettlementCheckpointDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SettlementCheckpointDetailResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/SettlementDetailAdjustmentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expenses": {
+            "items": {
+              "$ref": "#/components/schemas/SettlementDetailExpenseDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "net_settled_cents": {
+            "description": "Signed net balance settled for the caller across expenses, refunds, and adjustments in this cycle",
+            "format": "int64",
+            "type": "integer"
+          },
+          "next_checkpoint_id": {
+            "type": "string"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/SettlementDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "period_end_date": {
+            "type": "string"
+          },
+          "period_start_date": {
+            "type": "string"
+          },
+          "previous_checkpoint_id": {
+            "type": "string"
+          },
+          "refunds": {
+            "items": {
+              "$ref": "#/components/schemas/SettlementDetailRefundDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settled_date": {
+            "type": "string"
+          },
+          "spending": {
+            "$ref": "#/components/schemas/SettlementCycleSpendingDTO"
+          },
+          "total_payment_cents": {
+            "description": "Unsigned gross transfer volume (sum of payment amount_cents) linked to this checkpoint",
+            "format": "int64",
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "user_id",
+          "seq",
+          "label",
+          "settled_date",
+          "created_at",
+          "period_start_date",
+          "period_end_date",
+          "net_settled_cents",
+          "total_payment_cents",
+          "payments",
+          "expenses",
+          "refunds",
+          "adjustments",
+          "spending"
+        ],
+        "type": "object"
+      },
+      "SettlementCycleSpendingDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "active_category": {
+            "type": "string"
+          },
+          "active_tag": {
+            "type": "string"
+          },
+          "available_categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "available_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "by_category": {
+            "items": {
+              "$ref": "#/components/schemas/CategorySpendingDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "by_tag": {
+            "items": {
+              "$ref": "#/components/schemas/TagSpendingDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "confirmed_refunds_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_spend_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "net_spend_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available_categories",
+          "available_tags",
+          "gross_spend_cents",
+          "confirmed_refunds_cents",
+          "net_spend_cents",
+          "pending_refunds_cents",
+          "by_category",
+          "by_tag"
+        ],
+        "type": "object"
+      },
       "SettlementDTO": {
         "additionalProperties": false,
         "properties": {
@@ -4122,6 +4312,231 @@
           "settled_date",
           "created_by",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "SettlementDetailAdjustmentDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_checkpoint_label": {
+            "type": "string"
+          },
+          "baseline_settled_date": {
+            "type": "string"
+          },
+          "baseline_total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "baseline_user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "delta_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "edit",
+              "reversal"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updated_total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "expense_id",
+          "description",
+          "icon",
+          "category",
+          "tags",
+          "kind",
+          "baseline_checkpoint_label",
+          "baseline_settled_date",
+          "baseline_total_cents",
+          "baseline_user_net_cents",
+          "updated_total_cents",
+          "updated_user_net_cents",
+          "delta_cents",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "SettlementDetailExpenseDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "has_been_edited": {
+            "type": "boolean"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "owed_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "expense_id",
+          "description",
+          "icon",
+          "category",
+          "tags",
+          "expense_date",
+          "total_cents",
+          "paid_by_user_id",
+          "paid_by_name",
+          "owed_cents",
+          "user_net_cents",
+          "has_been_edited"
+        ],
+        "type": "object"
+      },
+      "SettlementDetailRefundDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "credited_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "parent_description": {
+            "type": "string"
+          },
+          "received_by_name": {
+            "type": "string"
+          },
+          "received_by_user_id": {
+            "type": "string"
+          },
+          "refund_date": {
+            "type": "string"
+          },
+          "refund_id": {
+            "type": "string"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "user_net_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "refund_id",
+          "expense_id",
+          "parent_description",
+          "description",
+          "category",
+          "tags",
+          "refund_date",
+          "amount_cents",
+          "received_by_user_id",
+          "received_by_name",
+          "credited_cents",
+          "user_net_cents",
+          "status"
         ],
         "type": "object"
       },
@@ -6452,6 +6867,82 @@
           }
         },
         "summary": "Record settlement",
+        "tags": [
+          "Ledger"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/settlements/checkpoints/{checkpointId}": {
+      "get": {
+        "description": "Returns cycle metadata, previous/next links, linked payments (with total_payment_cents as unsigned gross transfer volume), settled expenses, settled refunds, settled adjustments, and category/tag spending graphs for a caller-owned checkpoint. Optional ?category= and ?tag= parameters filter spending aggregates only; the full expenses, refunds, and adjustments arrays are always returned.",
+        "operationId": "get-settlement-checkpoint-detail",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "User settlement checkpoint identifier",
+            "in": "path",
+            "name": "checkpointId",
+            "required": true,
+            "schema": {
+              "description": "User settlement checkpoint identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional exclusive category filter (case-insensitive exact match)",
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "description": "Optional exclusive category filter (case-insensitive exact match)",
+              "maxLength": 40,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional tag filter",
+            "explode": false,
+            "in": "query",
+            "name": "tag",
+            "schema": {
+              "description": "Optional tag filter",
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettlementCheckpointDetailResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get settlement cycle details",
         "tags": [
           "Ledger"
         ]

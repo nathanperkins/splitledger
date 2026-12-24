@@ -21,6 +21,7 @@ import {
   makeHistoryState,
   parseLocation,
   parseValidYearMonth,
+  readHistoryBackCheckpointId,
   readHistoryBackTo,
   readHistoryDepth,
   savePendingRoute,
@@ -43,6 +44,7 @@ import { InvitePartnerDialog } from './components/InvitePartnerDialog';
 import { ItemDetailView } from './components/ItemDetailView';
 import { LedgerFeed } from './components/LedgerFeed';
 import { ModalDialog } from './components/ModalDialog';
+import { SettlementDetailView } from './components/SettlementDetailView';
 import { ScanReceiptDialog } from './components/ScanReceiptDialog';
 import { SettleUpDialog } from './components/SettleUpDialog';
 import { SpendingView } from './components/SpendingView';
@@ -113,6 +115,9 @@ function computeBackLabel(state: unknown): string {
   if (backTo === 'activity') {
     return 'Back to Activity';
   }
+  if (backTo === 'settlement') {
+    return 'Back to Settlement';
+  }
   if (backTo === 'ledger') {
     return 'Back to Ledger';
   }
@@ -152,7 +157,14 @@ export function App() {
     }
     return null;
   });
+  const [selectedCheckpointId, setSelectedCheckpointId] = useState<string | null>(() =>
+    initialRoute.kind === 'settlement' ? initialRoute.checkpointId : null,
+  );
+  const [settlementLabel, setSettlementLabel] = useState<string>('');
   const [expenseBackLabel, setExpenseBackLabel] = useState<string>(() =>
+    typeof window !== 'undefined' ? computeBackLabel(window.history.state) : 'Back to Ledger',
+  );
+  const [settlementBackLabel, setSettlementBackLabel] = useState<string>(() =>
     typeof window !== 'undefined' ? computeBackLabel(window.history.state) : 'Back to Ledger',
   );
   const [searchQuery, setSearchQuery] = useState('');
@@ -261,7 +273,7 @@ export function App() {
   const navigate = useCallback(
     (
       route: AppRoute,
-      options?: { replace?: boolean; backTo?: ExpenseBackOrigin },
+      options?: { replace?: boolean; backTo?: ExpenseBackOrigin; backCheckpointId?: string },
     ) => {
       if (typeof window === 'undefined') {
         return;
@@ -274,7 +286,11 @@ export function App() {
         const depth = readHistoryDepth(window.history.state);
         navDepthRef.current = depth;
         if (target !== current || !isAppHistoryState(window.history.state)) {
-          window.history.replaceState(makeHistoryState(depth, options?.backTo), '', target);
+          window.history.replaceState(
+            makeHistoryState(depth, options?.backTo, options?.backCheckpointId),
+            '',
+            target,
+          );
         }
         return;
       }
@@ -283,7 +299,11 @@ export function App() {
       }
       const nextDepth = readHistoryDepth(window.history.state) + 1;
       navDepthRef.current = nextDepth;
-      window.history.pushState(makeHistoryState(nextDepth, options?.backTo), '', target);
+      window.history.pushState(
+        makeHistoryState(nextDepth, options?.backTo, options?.backCheckpointId),
+        '',
+        target,
+      );
     },
     [],
   );
@@ -331,12 +351,22 @@ export function App() {
   );
 
   const handleOpenExpense = useCallback(
-    (expenseId: string, origin: ExpenseBackOrigin) => {
+    (expenseId: string, origin: ExpenseBackOrigin, backCheckpointId?: string) => {
       const gid = activeGroupIdRef.current;
       setSelectedExpenseId(expenseId);
-      setExpenseBackLabel(origin === 'activity' ? 'Back to Activity' : 'Back to Ledger');
+      setSelectedCheckpointId(null);
+      setExpenseBackLabel(
+        origin === 'activity'
+          ? 'Back to Activity'
+          : origin === 'settlement'
+            ? 'Back to Settlement'
+            : 'Back to Ledger',
+      );
       if (gid) {
-        navigate({ kind: 'expense', groupId: gid, expenseId }, { backTo: origin });
+        navigate(
+          { kind: 'expense', groupId: gid, expenseId },
+          { backTo: origin, backCheckpointId },
+        );
       }
     },
     [navigate],
@@ -349,8 +379,80 @@ export function App() {
       window.history.back();
       return;
     }
+    const backTo = readHistoryBackTo(window.history.state);
+    const backCheckpointId = readHistoryBackCheckpointId(window.history.state);
     setSelectedExpenseId(null);
     setExpenseBackLabel('Back to Ledger');
+    if (backTo === 'settlement' && backCheckpointId && gid) {
+      setSelectedCheckpointId(backCheckpointId);
+      setSettlementBackLabel('Back to Ledger');
+      navigate({ kind: 'settlement', groupId: gid, checkpointId: backCheckpointId });
+      return;
+    }
+    applyTabState(backTo === 'activity' ? 'activity' : 'ledger');
+    if (gid) {
+      navigate({
+        kind: 'tab',
+        groupId: gid,
+        tab: backTo === 'activity' ? 'activity' : 'ledger',
+      });
+    }
+  }, [applyTabState, navigate]);
+
+  const handleOpenSettlement = useCallback(
+    (checkpointId: string, origin: 'ledger' | 'activity') => {
+      const gid = activeGroupIdRef.current;
+      setSelectedExpenseId(null);
+      setSelectedCheckpointId(checkpointId);
+      setSettlementLabel('');
+      setSettlementBackLabel(origin === 'activity' ? 'Back to Activity' : 'Back to Ledger');
+      if (gid) {
+        navigate(
+          { kind: 'settlement', groupId: gid, checkpointId },
+          { backTo: origin },
+        );
+      }
+    },
+    [navigate],
+  );
+
+  const handleNavigateSettlementCheckpoint = useCallback(
+    (checkpointId: string) => {
+      const gid = activeGroupIdRef.current;
+      setSelectedExpenseId(null);
+      setSelectedCheckpointId(checkpointId);
+      setSettlementLabel('');
+      if (gid) {
+        navigate(
+          { kind: 'settlement', groupId: gid, checkpointId },
+          { replace: true, backTo: readHistoryBackTo(window.history.state) },
+        );
+      }
+    },
+    [navigate],
+  );
+
+  const handleBackFromSettlement = useCallback(() => {
+    const gid = activeGroupIdRef.current;
+    const depth = readHistoryDepth(window.history.state);
+    if (depth > 0 || navDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    setSelectedCheckpointId(null);
+    setSettlementLabel('');
+    setSettlementBackLabel('Back to Ledger');
+    applyTabState('ledger');
+    if (gid) {
+      navigate({ kind: 'tab', groupId: gid, tab: 'ledger' });
+    }
+  }, [applyTabState, navigate]);
+
+  const handleBackToLedgerFromSettlement = useCallback(() => {
+    const gid = activeGroupIdRef.current;
+    setSelectedCheckpointId(null);
+    setSettlementLabel('');
+    setSettlementBackLabel('Back to Ledger');
     applyTabState('ledger');
     if (gid) {
       navigate({ kind: 'tab', groupId: gid, tab: 'ledger' });
@@ -391,6 +493,8 @@ export function App() {
 
   const handleViewRecurring = useCallback(() => {
     setSelectedExpenseId(null);
+    setSelectedCheckpointId(null);
+    setSettlementLabel('');
     pendingScrollToRecurringRef.current = true;
     switchTab('settings');
     window.requestAnimationFrame(() => {
@@ -431,7 +535,8 @@ export function App() {
     auth.kind === 'signed_in' &&
     !inviteToken &&
     Boolean(activeGroupId) &&
-    !selectedExpenseId;
+    !selectedExpenseId &&
+    !selectedCheckpointId;
 
   useEffect(() => {
     if (!tabBarVisible || pendingScrollToRecurringRef.current) {
@@ -464,7 +569,10 @@ export function App() {
     setImportDraftsLoading(false);
     setImportDraftsError('');
     setSelectedExpenseId(null);
+    setSelectedCheckpointId(null);
+    setSettlementLabel('');
     setExpenseBackLabel('Back to Ledger');
+    setSettlementBackLabel('Back to Ledger');
     setStopConfirmTarget(null);
     setScanReceiptOpen(false);
     setInvitePartnerOpen(false);
@@ -623,14 +731,19 @@ export function App() {
       let targetGroupId: string | null = parsed.groupId;
       let nextTab: ActiveTab = 'ledger';
       let nextExpenseId: string | null = null;
+      let nextCheckpointId: string | null = null;
       let nextMonth: string | null = null;
       let canonicalRoute: AppRoute | null = null;
 
-      if (parsed.kind === 'group-root' || parsed.kind === 'settlement') {
+      if (parsed.kind === 'group-root') {
         nextTab = 'ledger';
         canonicalRoute = parsed.groupId
           ? { kind: 'tab', groupId: parsed.groupId, tab: 'ledger' }
           : null;
+      } else if (parsed.kind === 'settlement') {
+        nextTab = 'ledger';
+        nextCheckpointId = parsed.checkpointId;
+        canonicalRoute = parsed;
       } else if (parsed.kind === 'tab') {
         nextTab = parsed.tab;
         if (parsed.tab === 'spending') {
@@ -670,6 +783,7 @@ export function App() {
           targetGroupId = authorizedGroups[0].id;
           nextTab = 'ledger';
           nextExpenseId = null;
+          nextCheckpointId = null;
           nextMonth = null;
           canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
         }
@@ -693,10 +807,17 @@ export function App() {
 
       setTab(nextTab);
       setSelectedExpenseId(nextExpenseId);
+      setSelectedCheckpointId(nextCheckpointId);
       if (nextExpenseId) {
         setExpenseBackLabel(computeBackLabel(event.state ?? window.history.state));
       } else {
         setExpenseBackLabel('Back to Ledger');
+      }
+      if (nextCheckpointId) {
+        setSettlementBackLabel(computeBackLabel(event.state ?? window.history.state));
+      } else {
+        setSettlementLabel('');
+        setSettlementBackLabel('Back to Ledger');
       }
       if (nextMonth) {
         setSpendingMonth(nextMonth);
@@ -772,6 +893,7 @@ export function App() {
         let targetGroupId = sorted[0].id;
         let targetTab: ActiveTab = 'ledger';
         let targetExpenseId: string | null = null;
+        let targetCheckpointId: string | null = null;
         let targetMonth: string | undefined;
         let canonicalRoute: AppRoute = {
           kind: 'tab',
@@ -800,12 +922,13 @@ export function App() {
           sorted.some((g) => g.id === currentRoute.groupId)
         ) {
           targetGroupId = currentRoute.groupId;
-          if (
-            currentRoute.kind === 'group-root' ||
-            currentRoute.kind === 'settlement'
-          ) {
+          if (currentRoute.kind === 'group-root') {
             targetTab = 'ledger';
             canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
+          } else if (currentRoute.kind === 'settlement') {
+            targetTab = 'ledger';
+            targetCheckpointId = currentRoute.checkpointId;
+            canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'tab') {
             targetTab = currentRoute.tab;
             targetMonth =
@@ -829,10 +952,17 @@ export function App() {
           setTab(targetTab);
         }
         setSelectedExpenseId(targetExpenseId);
+        setSelectedCheckpointId(targetCheckpointId);
         if (targetExpenseId) {
           setExpenseBackLabel(computeBackLabel(window.history.state));
         } else {
           setExpenseBackLabel('Back to Ledger');
+        }
+        if (targetCheckpointId) {
+          setSettlementBackLabel(computeBackLabel(window.history.state));
+        } else {
+          setSettlementLabel('');
+          setSettlementBackLabel('Back to Ledger');
         }
         if (targetMonth !== undefined) {
           setSpendingMonth(targetMonth);
@@ -1470,15 +1600,19 @@ export function App() {
       syncedGroup?.name ?? groups.find((g) => g.id === activeGroupId)?.name ?? null;
     const viewLabel = selectedExpenseId
       ? 'Expense'
-      : tab === 'ledger'
-        ? 'Ledger'
-        : tab === 'spending'
-          ? 'Spending'
-          : tab === 'activity'
-            ? 'Activity'
-            : tab === 'import'
-              ? 'Import'
-              : 'Settings';
+      : selectedCheckpointId
+        ? settlementLabel
+          ? `Settlement ${settlementLabel}`
+          : 'Settlement'
+        : tab === 'ledger'
+          ? 'Ledger'
+          : tab === 'spending'
+            ? 'Spending'
+            : tab === 'activity'
+              ? 'Activity'
+              : tab === 'import'
+                ? 'Import'
+                : 'Settings';
     document.title = groupName
       ? `${viewLabel} · ${groupName} · SplitLedger`
       : `${viewLabel} · SplitLedger`;
@@ -1489,6 +1623,8 @@ export function App() {
     syncedGroup?.name,
     groups,
     selectedExpenseId,
+    selectedCheckpointId,
+    settlementLabel,
     tab,
   ]);
 
@@ -1743,6 +1879,21 @@ export function App() {
             onBack={handleBackFromExpense}
             onMutated={bumpRefresh}
           />
+        ) : selectedCheckpointId && syncedGroup ? (
+          <SettlementDetailView
+            key={`${syncedGroup.id}:${selectedCheckpointId}`}
+            groupId={syncedGroup.id}
+            checkpointId={selectedCheckpointId}
+            currentUserId={user.id}
+            backLabel={settlementBackLabel}
+            onBack={handleBackFromSettlement}
+            onBackToLedger={handleBackToLedgerFromSettlement}
+            onNavigateCheckpoint={handleNavigateSettlementCheckpoint}
+            onOpenExpense={(expenseId) =>
+              handleOpenExpense(expenseId, 'settlement', selectedCheckpointId)
+            }
+            onLoadedLabel={setSettlementLabel}
+          />
         ) : (
           <>
             {syncedGroup && syncedLedger && (
@@ -1868,6 +2019,7 @@ export function App() {
                     settledLoading={settledLoading}
                     onToggleSettled={() => setShowSettled((prev) => !prev)}
                     onOpenExpense={(id) => handleOpenExpense(id, 'ledger')}
+                    onOpenSettlement={(cpId) => handleOpenSettlement(cpId, 'ledger')}
                     onToggleReaction={handleToggleFeedReaction}
                     onConfirmRefund={handleConfirmFeedRefund}
                     confirmingRefundIds={confirmingRefundIds}
@@ -1923,6 +2075,7 @@ export function App() {
                   checkpoints={syncedLedger?.checkpoints ?? []}
                   onRestore={handleRestoreActivity}
                   onOpenExpense={(id) => handleOpenExpense(id, 'activity')}
+                  onOpenSettlement={(cpId) => handleOpenSettlement(cpId, 'activity')}
                   onViewLedger={() => switchTab('ledger')}
                   onViewRecurring={handleViewRecurring}
                 />

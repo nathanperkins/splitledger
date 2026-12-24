@@ -9,12 +9,13 @@ export type AppRoute =
   | { kind: 'settlement'; groupId: string; checkpointId: string }
   | { kind: 'legacy-deep-link'; groupId: string | null; expenseId: string | null };
 
-export type ExpenseBackOrigin = 'ledger' | 'activity';
+export type ExpenseBackOrigin = 'ledger' | 'activity' | 'settlement';
 
 export interface AppHistoryState {
   appNav: true;
   depth: number;
   backTo?: ExpenseBackOrigin;
+  backCheckpointId?: string;
 }
 
 export const PENDING_ROUTE_KEY = 'splitledger.pending_route';
@@ -186,17 +187,36 @@ export function readHistoryBackTo(state: unknown): ExpenseBackOrigin | undefined
   if (!isAppHistoryState(state)) {
     return undefined;
   }
-  return state.backTo === 'ledger' || state.backTo === 'activity'
+  return state.backTo === 'ledger' ||
+    state.backTo === 'activity' ||
+    state.backTo === 'settlement'
     ? state.backTo
+    : undefined;
+}
+
+export function readHistoryBackCheckpointId(state: unknown): string | undefined {
+  if (!isAppHistoryState(state)) {
+    return undefined;
+  }
+  return typeof state.backCheckpointId === 'string' && state.backCheckpointId.trim()
+    ? state.backCheckpointId.trim()
     : undefined;
 }
 
 export function makeHistoryState(
   depth: number,
   backTo?: ExpenseBackOrigin,
+  backCheckpointId?: string,
 ): AppHistoryState {
   const normalized = Number.isInteger(depth) && depth >= 0 ? depth : 0;
-  return backTo ? { appNav: true, depth: normalized, backTo } : { appNav: true, depth: normalized };
+  const state: AppHistoryState = { appNav: true, depth: normalized };
+  if (backTo) {
+    state.backTo = backTo;
+  }
+  if (backCheckpointId && backCheckpointId.trim()) {
+    state.backCheckpointId = backCheckpointId.trim();
+  }
+  return state;
 }
 
 function normalizeSafeInternalRoute(raw: string | null | undefined): string | null {

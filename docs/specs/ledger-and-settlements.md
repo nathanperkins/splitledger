@@ -113,6 +113,13 @@ flowchart TD
 - **Unaffected members:** In a 3+ person group, edits with `delta[M] == 0` leave member `M`'s settled view undisturbed.
 - **Unified Item Detail & History:** Clicking an expense from *any* location (open cycle, below a settlement line, adjustment card, or linked refund card) opens the exact same complete chronological history view.
 
+### 4.1 Settlement Details Page
+- Route: `/groups/:groupId/settlements/:checkpointId` backed by `GET /api/groups/{groupId}/settlements/checkpoints/{checkpointId}` (scoped strictly to the checkpoint owner; returns `403` for other group members or non-members and `404` if not found in the group).
+- Entry points: every settlement line divider on the **Ledger** feed (latest and prior `C{seq}` cycles) is an interactive button, and **Activity** log `settled` entries expose a **View Settlement** button when a caller-owned checkpoint matches.
+- **Cycle timeline & metadata:** Displays the cycle label (`C{seq}`), settled date, covered period range (earliest to latest settled expense date, falling back to prior checkpoint settled date or the cycle's settled date), signed net balance settled, and all linked payment transfers (including earlier partial payments closed by this checkpoint; `total_payment_cents` is the unsigned gross transfer volume), with Previous / Next cycle navigation (`← C{seq-1}`, `C{seq+1} →`).
+- **Spending graphs & filtering:** Shows Gross Spend, Confirmed Refunds (credited to their parent expense's category and tags), Net Spend, and Total Payments alongside interactive **Category Breakdown** and **Tag Breakdown** bar charts and filter chips (`?category=` and `?tag=`). Available filter chips are computed over the full unfiltered set of items contributing to spending rollups (settled expenses and settled refunds, excluding adjustment-only items) so chips stay stable and never lead to empty `$0` charts; `?category=` / `?tag=` filter `spending` aggregates on the server (returning the full item arrays), and the UI synchronizes the KPIs, bar charts, and settled items list.
+- **Settled items & drill-down:** Lists settled adjustments (baseline → updated → delta), locked expense snapshots (excluding re-anchored adjustment snapshots to prevent double-counting, with an `Edited after cycle` badge when the live expense changed or was deleted), and settled refund snapshots. Clicking any settled item opens Item Detail & History with **← Back to Settlement** returning directly to that exact cycle.
+
 ---
 
 ## 5. Venmo Settlements

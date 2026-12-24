@@ -1,0 +1,576 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log"
+	"slices"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+// SettlementDetailExpenseDTO describes a settled expense snapshot inside a cycle.
+type SettlementDetailExpenseDTO struct {
+	SnapshotID    string   `json:"snapshot_id"`
+	ExpenseID     string   `json:"expense_id"`
+	Description   string   `json:"description"`
+	Icon          string   `json:"icon"`
+	Category      string   `json:"category"`
+	Tags          []string `json:"tags"`
+	ExpenseDate   string   `json:"expense_date"`
+	TotalCents    int64    `json:"total_cents"`
+	PaidByUserID  string   `json:"paid_by_user_id"`
+	PaidByName    string   `json:"paid_by_name"`
+	OwedCents     int64    `json:"owed_cents"`
+	UserNetCents  int64    `json:"user_net_cents"`
+	HasBeenEdited bool     `json:"has_been_edited"`
+}
+
+// SettlementDetailRefundDTO describes a settled refund snapshot inside a cycle.
+type SettlementDetailRefundDTO struct {
+	SnapshotID        string   `json:"snapshot_id"`
+	RefundID          string   `json:"refund_id"`
+	ExpenseID         string   `json:"expense_id"`
+	ParentDescription string   `json:"parent_description"`
+	Description       string   `json:"description"`
+	Category          string   `json:"category"`
+	Tags              []string `json:"tags"`
+	RefundDate        string   `json:"refund_date"`
+	AmountCents       int64    `json:"amount_cents"`
+	ReceivedByUserID  string   `json:"received_by_user_id"`
+	ReceivedByName    string   `json:"received_by_name"`
+	CreditedCents     int64    `json:"credited_cents"`
+	UserNetCents      int64    `json:"user_net_cents"`
+	Status            string   `json:"status"`
+}
+
+// SettlementDetailAdjustmentDTO describes a post-settlement adjustment closed in a cycle.
+type SettlementDetailAdjustmentDTO struct {
+	ID                      string   `json:"id"`
+	ExpenseID               string   `json:"expense_id"`
+	Description             string   `json:"description"`
+	Icon                    string   `json:"icon"`
+	Category                string   `json:"category"`
+	Tags                    []string `json:"tags"`
+	Kind                    string   `json:"kind" enum:"edit,reversal"`
+	BaselineCheckpointLabel string   `json:"baseline_checkpoint_label"`
+	BaselineSettledDate     string   `json:"baseline_settled_date"`
+	BaselineTotalCents      int64    `json:"baseline_total_cents"`
+	BaselineUserNetCents    int64    `json:"baseline_user_net_cents"`
+	UpdatedTotalCents       int64    `json:"updated_total_cents"`
+	UpdatedUserNetCents     int64    `json:"updated_user_net_cents"`
+	DeltaCents              int64    `json:"delta_cents"`
+	Summary                 string   `json:"summary"`
+}
+
+// SettlementCycleSpendingDTO summarizes gross spend, confirmed refunds, net spend, and category/tag rollups for a settled cycle.
+type SettlementCycleSpendingDTO struct {
+	ActiveCategory        string                `json:"active_category,omitempty"`
+	ActiveTag             string                `json:"active_tag,omitempty"`
+	AvailableCategories   []string              `json:"available_categories"`
+	AvailableTags         []string              `json:"available_tags"`
+	GrossSpendCents       int64                 `json:"gross_spend_cents"`
+	ConfirmedRefundsCents int64                 `json:"confirmed_refunds_cents"`
+	NetSpendCents         int64                 `json:"net_spend_cents"`
+	PendingRefundsCents   int64                 `json:"pending_refunds_cents"`
+	ByCategory            []CategorySpendingDTO `json:"by_category"`
+	ByTag                 []TagSpendingDTO      `json:"by_tag"`
+}
+
+// SettlementCheckpointDetailResponse describes a single user settlement cycle with timeline, payments, settled items, and spending graphs.
+type SettlementCheckpointDetailResponse struct {
+	ID                   string                          `json:"id"`
+	GroupID              string                          `json:"group_id"`
+	UserID               string                          `json:"user_id"`
+	Seq                  int                             `json:"seq"`
+	Label                string                          `json:"label"`
+	SettledDate          string                          `json:"settled_date"`
+	CreatedAt            string                          `json:"created_at"`
+	PeriodStartDate      string                          `json:"period_start_date"`
+	PeriodEndDate        string                          `json:"period_end_date"`
+	PreviousCheckpointID string                          `json:"previous_checkpoint_id,omitempty"`
+	NextCheckpointID     string                          `json:"next_checkpoint_id,omitempty"`
+	NetSettledCents      int64                           `json:"net_settled_cents" doc:"Signed net balance settled for the caller across expenses, refunds, and adjustments in this cycle"`
+	TotalPaymentCents    int64                           `json:"total_payment_cents" doc:"Unsigned gross transfer volume (sum of payment amount_cents) linked to this checkpoint"`
+	Payments             []SettlementDTO                 `json:"payments"`
+	Expenses             []SettlementDetailExpenseDTO    `json:"expenses"`
+	Refunds              []SettlementDetailRefundDTO     `json:"refunds"`
+	Adjustments          []SettlementDetailAdjustmentDTO `json:"adjustments"`
+	Spending             SettlementCycleSpendingDTO      `json:"spending"`
+}
+
+type getSettlementCheckpointDetailInput struct {
+	GroupID      string `path:"groupId" doc:"Group identifier"`
+	CheckpointID string `path:"checkpointId" doc:"User settlement checkpoint identifier"`
+	Category     string `query:"category" maxLength:"40" doc:"Optional exclusive category filter (case-insensitive exact match)"`
+	Tag          string `query:"tag" maxLength:"64" doc:"Optional tag filter"`
+}
+
+type getSettlementCheckpointDetailOutput struct {
+	Body SettlementCheckpointDetailResponse
+}
+
+func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *getSettlementCheckpointDetailInput) (*getSettlementCheckpointDetailOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	filterCategory := strings.Join(strings.Fields(in.Category), " ")
+	filterTag := ""
+	if strings.TrimSpace(in.Tag) != "" {
+		nt := ledger.NormalizeTags([]string{in.Tag})
+		if len(nt) > 0 {
+			filterTag = nt[0]
+		}
+	}
+
+	var resp SettlementCheckpointDetailResponse
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+
+		cp, err := q.GetUserCheckpointInGroup(ctx, sqlc.GetUserCheckpointInGroupParams{
+			ID:      in.CheckpointID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("settlement checkpoint not found")
+			}
+			return err
+		}
+		if cp.UserID != caller.ID {
+			return huma.Error403Forbidden("you do not have access to this settlement checkpoint")
+		}
+
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+
+		userCPs, err := q.ListUserCheckpoints(ctx, sqlc.ListUserCheckpointsParams{
+			GroupID: group.ID,
+			UserID:  caller.ID,
+		})
+		if err != nil {
+			return err
+		}
+		var prevCPID, nextCPID, prevSettledDate string
+		cpByID := make(map[string]sqlc.UserCheckpoint, len(userCPs))
+		for _, other := range userCPs {
+			cpByID[other.ID] = other
+			if other.Seq == cp.Seq-1 {
+				prevCPID = other.ID
+				prevSettledDate = other.SettledDate
+			} else if other.Seq == cp.Seq+1 {
+				nextCPID = other.ID
+			}
+		}
+
+		paymentRows, err := q.ListSettledSettlementsForCheckpoint(ctx, sqlc.ListSettledSettlementsForCheckpointParams{
+			UserCheckpointID: cp.ID,
+			GroupID:          group.ID,
+		})
+		if err != nil {
+			return err
+		}
+		payments := make([]SettlementDTO, 0, len(paymentRows))
+		var totalPaymentCents int64
+		for _, st := range paymentRows {
+			payments = append(payments, settlementToDTO(st, members.Names))
+			totalPaymentCents += st.AmountCents
+		}
+
+		adjRows, err := q.ListSettledAdjustmentsForCheckpoint(ctx, sqlc.ListSettledAdjustmentsForCheckpointParams{
+			GroupID:             group.ID,
+			SettledCheckpointID: sql.NullString{String: cp.ID, Valid: true},
+			AffectedUserID:      caller.ID,
+		})
+		if err != nil {
+			return err
+		}
+
+		allAdjs, err := q.ListGroupAdjustments(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		expHasAdjustment := make(map[string]bool, len(allAdjs))
+		for _, a := range allAdjs {
+			if a.AffectedUserID == caller.ID {
+				expHasAdjustment[a.ExpenseID] = true
+			}
+		}
+
+		expRows, err := q.ListGroupExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		expByID := make(map[string]sqlc.Expense, len(expRows))
+		for _, e := range expRows {
+			expByID[e.ID] = e
+		}
+
+		refundRows, err := q.ListGroupRefunds(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		refundByID := make(map[string]sqlc.Refund, len(refundRows))
+		for _, r := range refundRows {
+			refundByID[r.ID] = r
+		}
+
+		snapRows, err := q.ListSnapshotsForCheckpoint(ctx, cp.ID)
+		if err != nil {
+			return err
+		}
+		refundSnapRows, err := q.ListRefundSnapshotsForCheckpoint(ctx, cp.ID)
+		if err != nil {
+			return err
+		}
+
+		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+		groupCatIndex := make(map[string]int, len(groupCats))
+		groupCatCanonical := make(map[string]string, len(groupCats))
+		for idx, c := range groupCats {
+			low := strings.ToLower(c)
+			groupCatIndex[low] = idx
+			groupCatCanonical[low] = c
+		}
+		canonicalCat := func(raw string) string {
+			c := strings.TrimSpace(raw)
+			if c == "" {
+				c = ledger.DefaultFallbackCategory
+			}
+			if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
+				return canon
+			}
+			return c
+		}
+
+		// Track expenses re-anchored strictly to close an adjustment in this checkpoint
+		// so we do not double-count their full snapshot total alongside the adjustment delta.
+		settledAdjExpIDs := make(map[string]struct{}, len(adjRows))
+		adjustments := make([]SettlementDetailAdjustmentDTO, 0, len(adjRows))
+		var netSettledCents int64
+
+		availCatMap := make(map[string]string)
+		availTagSet := make(map[string]struct{})
+		recordAvailable := func(cat string, tags []string) {
+			low := strings.ToLower(cat)
+			if _, exists := availCatMap[low]; !exists {
+				availCatMap[low] = cat
+			}
+			for _, t := range tags {
+				availTagSet[t] = struct{}{}
+			}
+		}
+
+		for _, adj := range adjRows {
+			settledAdjExpIDs[adj.ExpenseID] = struct{}{}
+			exp, ok := expByID[adj.ExpenseID]
+			cat := ledger.DefaultFallbackCategory
+			var tags []string
+			desc := ""
+			icon := ""
+			if ok {
+				cat = canonicalCat(exp.Category)
+				tags = parseTagsJSON(exp.TagsJson)
+				desc = exp.Description
+				icon = exp.Icon
+			}
+			if tags == nil {
+				tags = []string{}
+			}
+
+			baseCP := cpByID[adj.BaselineCheckpointID]
+			adjustments = append(adjustments, SettlementDetailAdjustmentDTO{
+				ID:                      adj.ID,
+				ExpenseID:               adj.ExpenseID,
+				Description:             desc,
+				Icon:                    icon,
+				Category:                cat,
+				Tags:                    tags,
+				Kind:                    adj.Kind,
+				BaselineCheckpointLabel: checkpointLabel(int(baseCP.Seq)),
+				BaselineSettledDate:     baseCP.SettledDate,
+				BaselineTotalCents:      adj.BaselineTotalCents,
+				BaselineUserNetCents:    adj.BaselineUserNetCents,
+				UpdatedTotalCents:       adj.UpdatedTotalCents,
+				UpdatedUserNetCents:     adj.UpdatedUserNetCents,
+				DeltaCents:              adj.DeltaCents,
+				Summary:                 adj.Summary,
+			})
+			netSettledCents += adj.DeltaCents
+		}
+
+		catAgg := make(map[string]*CategorySpendingDTO)
+		tagAgg := make(map[string]*TagSpendingDTO)
+		ensureCat := func(cat string) *CategorySpendingDTO {
+			key := strings.ToLower(cat)
+			entry, ok := catAgg[key]
+			if !ok {
+				entry = &CategorySpendingDTO{Category: cat}
+				catAgg[key] = entry
+			}
+			return entry
+		}
+		ensureTag := func(tag string) *TagSpendingDTO {
+			entry, ok := tagAgg[tag]
+			if !ok {
+				entry = &TagSpendingDTO{Tag: tag}
+				tagAgg[tag] = entry
+			}
+			return entry
+		}
+
+		expenses := make([]SettlementDetailExpenseDTO, 0, len(snapRows))
+		var periodStart, periodEnd string
+		var grossSpend, confirmedRefunds int64
+
+		for _, sn := range snapRows {
+			if _, isReanchored := settledAdjExpIDs[sn.ExpenseID]; isReanchored {
+				continue
+			}
+			exp, hasLive := expByID[sn.ExpenseID]
+			snapCatRaw := strings.TrimSpace(sn.Category)
+			if snapCatRaw == "" && hasLive {
+				snapCatRaw = strings.TrimSpace(exp.Category)
+			}
+			cat := canonicalCat(snapCatRaw)
+			var tags []string
+			if hasLive {
+				tags = parseTagsJSON(exp.TagsJson)
+			}
+			if tags == nil {
+				tags = []string{}
+			}
+			recordAvailable(cat, tags)
+
+			hasBeenEdited := false
+			if !hasLive || exp.DeletedAt.Valid {
+				hasBeenEdited = true
+			} else if expHasAdjustment[sn.ExpenseID] ||
+				exp.AmountCents != sn.TotalCents ||
+				exp.Description != sn.Description ||
+				exp.PaidByUserID != sn.PaidByUserID ||
+				exp.ExpenseDate != sn.ExpenseDate {
+				hasBeenEdited = true
+			}
+
+			expenses = append(expenses, SettlementDetailExpenseDTO{
+				SnapshotID:    sn.ID,
+				ExpenseID:     sn.ExpenseID,
+				Description:   sn.Description,
+				Icon:          sn.Icon,
+				Category:      cat,
+				Tags:          tags,
+				ExpenseDate:   sn.ExpenseDate,
+				TotalCents:    sn.TotalCents,
+				PaidByUserID:  sn.PaidByUserID,
+				PaidByName:    members.Names[sn.PaidByUserID],
+				OwedCents:     sn.OwedCents,
+				UserNetCents:  sn.UserNetCents,
+				HasBeenEdited: hasBeenEdited,
+			})
+			netSettledCents += sn.UserNetCents
+
+			if sn.ExpenseDate != "" {
+				if periodStart == "" || sn.ExpenseDate < periodStart {
+					periodStart = sn.ExpenseDate
+				}
+				if periodEnd == "" || sn.ExpenseDate > periodEnd {
+					periodEnd = sn.ExpenseDate
+				}
+			}
+
+			if matchesCategoryFilter(cat, filterCategory) && matchesTagFilter(tags, filterTag) {
+				grossSpend += sn.TotalCents
+				ensureCat(cat).GrossSpendCents += sn.TotalCents
+				for _, tag := range tags {
+					ensureTag(tag).GrossSpendCents += sn.TotalCents
+				}
+			}
+		}
+
+		refunds := make([]SettlementDetailRefundDTO, 0, len(refundSnapRows))
+		for _, rs := range refundSnapRows {
+			parent, hasParent := expByID[rs.ExpenseID]
+			cat := ledger.DefaultFallbackCategory
+			var tags []string
+			parentDesc := ""
+			if hasParent {
+				cat = canonicalCat(parent.Category)
+				tags = parseTagsJSON(parent.TagsJson)
+				parentDesc = parent.Description
+			}
+			if tags == nil {
+				tags = []string{}
+			}
+			status := string(ledger.RefundConfirmed)
+			if liveR, ok := refundByID[rs.RefundID]; ok && liveR.Status != "" {
+				status = liveR.Status
+			}
+			recordAvailable(cat, tags)
+
+			refunds = append(refunds, SettlementDetailRefundDTO{
+				SnapshotID:        rs.ID,
+				RefundID:          rs.RefundID,
+				ExpenseID:         rs.ExpenseID,
+				ParentDescription: parentDesc,
+				Description:       rs.Description,
+				Category:          cat,
+				Tags:              tags,
+				RefundDate:        rs.RefundDate,
+				AmountCents:       rs.AmountCents,
+				ReceivedByUserID:  rs.ReceivedByUserID,
+				ReceivedByName:    members.Names[rs.ReceivedByUserID],
+				CreditedCents:     rs.CreditedCents,
+				UserNetCents:      rs.UserNetCents,
+				Status:            status,
+			})
+			netSettledCents += rs.UserNetCents
+
+			if matchesCategoryFilter(cat, filterCategory) && matchesTagFilter(tags, filterTag) {
+				confirmedRefunds += rs.AmountCents
+				ensureCat(cat).ConfirmedRefundsCents += rs.AmountCents
+				for _, tag := range tags {
+					ensureTag(tag).ConfirmedRefundsCents += rs.AmountCents
+				}
+			}
+		}
+
+		if periodStart == "" {
+			if prevSettledDate != "" {
+				periodStart = prevSettledDate
+			} else {
+				periodStart = cp.SettledDate
+			}
+		}
+		if periodEnd == "" {
+			periodEnd = cp.SettledDate
+		}
+
+		availableCategories := make([]string, 0, len(availCatMap))
+		for _, c := range availCatMap {
+			availableCategories = append(availableCategories, c)
+		}
+		slices.SortFunc(availableCategories, func(a, b string) int {
+			idxA, okA := groupCatIndex[strings.ToLower(a)]
+			idxB, okB := groupCatIndex[strings.ToLower(b)]
+			if okA && okB {
+				return idxA - idxB
+			}
+			if okA {
+				return -1
+			}
+			if okB {
+				return 1
+			}
+			return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+		})
+
+		availableTags := make([]string, 0, len(availTagSet))
+		for tag := range availTagSet {
+			availableTags = append(availableTags, tag)
+		}
+		slices.Sort(availableTags)
+
+		byCategory := make([]CategorySpendingDTO, 0, len(catAgg))
+		for _, entry := range catAgg {
+			entry.NetSpendCents = entry.GrossSpendCents - entry.ConfirmedRefundsCents
+			byCategory = append(byCategory, *entry)
+		}
+		slices.SortFunc(byCategory, func(a, b CategorySpendingDTO) int {
+			if a.NetSpendCents != b.NetSpendCents {
+				if a.NetSpendCents > b.NetSpendCents {
+					return -1
+				}
+				return 1
+			}
+			if a.GrossSpendCents != b.GrossSpendCents {
+				if a.GrossSpendCents > b.GrossSpendCents {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category))
+		})
+
+		byTag := make([]TagSpendingDTO, 0, len(tagAgg))
+		for _, entry := range tagAgg {
+			entry.NetSpendCents = entry.GrossSpendCents - entry.ConfirmedRefundsCents
+			byTag = append(byTag, *entry)
+		}
+		slices.SortFunc(byTag, func(a, b TagSpendingDTO) int {
+			if a.NetSpendCents != b.NetSpendCents {
+				if a.NetSpendCents > b.NetSpendCents {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.Tag, b.Tag)
+		})
+
+		activeCategory := ""
+		if filterCategory != "" {
+			lowFilter := strings.ToLower(filterCategory)
+			if canon, ok := groupCatCanonical[lowFilter]; ok {
+				activeCategory = canon
+			} else if avail, ok := availCatMap[lowFilter]; ok {
+				activeCategory = avail
+			} else {
+				activeCategory = filterCategory
+			}
+		}
+
+		resp = SettlementCheckpointDetailResponse{
+			ID:                   cp.ID,
+			GroupID:              cp.GroupID,
+			UserID:               cp.UserID,
+			Seq:                  int(cp.Seq),
+			Label:                checkpointLabel(int(cp.Seq)),
+			SettledDate:          cp.SettledDate,
+			CreatedAt:            cp.CreatedAt,
+			PeriodStartDate:      periodStart,
+			PeriodEndDate:        periodEnd,
+			PreviousCheckpointID: prevCPID,
+			NextCheckpointID:     nextCPID,
+			NetSettledCents:      netSettledCents,
+			TotalPaymentCents:    totalPaymentCents,
+			Payments:             payments,
+			Expenses:             expenses,
+			Refunds:              refunds,
+			Adjustments:          adjustments,
+			Spending: SettlementCycleSpendingDTO{
+				ActiveCategory:        activeCategory,
+				ActiveTag:             filterTag,
+				AvailableCategories:   availableCategories,
+				AvailableTags:         availableTags,
+				GrossSpendCents:       grossSpend,
+				ConfirmedRefundsCents: confirmedRefunds,
+				NetSpendCents:         grossSpend - confirmedRefunds,
+				PendingRefundsCents:   0,
+				ByCategory:            byCategory,
+				ByTag:                 byTag,
+			},
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("get settlement checkpoint detail failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load settlement details")
+	}
+
+	return &getSettlementCheckpointDetailOutput{Body: resp}, nil
+}

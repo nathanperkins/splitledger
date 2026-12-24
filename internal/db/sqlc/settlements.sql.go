@@ -385,6 +385,31 @@ func (q *Queries) GetOpenAdjustmentForExpenseUser(ctx context.Context, arg GetOp
 	return i, err
 }
 
+const getUserCheckpointInGroup = `-- name: GetUserCheckpointInGroup :one
+SELECT id, group_id, user_id, settlement_id, seq, settled_date, created_at FROM user_checkpoints
+WHERE id = ? AND group_id = ?
+`
+
+type GetUserCheckpointInGroupParams struct {
+	ID      string `json:"id"`
+	GroupID string `json:"group_id"`
+}
+
+func (q *Queries) GetUserCheckpointInGroup(ctx context.Context, arg GetUserCheckpointInGroupParams) (UserCheckpoint, error) {
+	row := q.db.QueryRowContext(ctx, getUserCheckpointInGroup, arg.ID, arg.GroupID)
+	var i UserCheckpoint
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.UserID,
+		&i.SettlementID,
+		&i.Seq,
+		&i.SettledDate,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertSettlementUserCheckpoint = `-- name: InsertSettlementUserCheckpoint :exec
 INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
 VALUES (?, ?, ?)
@@ -1059,6 +1084,60 @@ func (q *Queries) ListOpenSettlementsForUser(ctx context.Context, arg ListOpenSe
 	return items, nil
 }
 
+const listSettledAdjustmentsForCheckpoint = `-- name: ListSettledAdjustmentsForCheckpoint :many
+SELECT id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_user_net_cents, baseline_splits_json, updated_total_cents, updated_user_net_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at FROM adjustments
+WHERE group_id = ? AND settled_checkpoint_id = ? AND affected_user_id = ?
+ORDER BY updated_at DESC, rowid DESC
+`
+
+type ListSettledAdjustmentsForCheckpointParams struct {
+	GroupID             string         `json:"group_id"`
+	SettledCheckpointID sql.NullString `json:"settled_checkpoint_id"`
+	AffectedUserID      string         `json:"affected_user_id"`
+}
+
+func (q *Queries) ListSettledAdjustmentsForCheckpoint(ctx context.Context, arg ListSettledAdjustmentsForCheckpointParams) ([]Adjustment, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledAdjustmentsForCheckpoint, arg.GroupID, arg.SettledCheckpointID, arg.AffectedUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Adjustment{}
+	for rows.Next() {
+		var i Adjustment
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.ExpenseID,
+			&i.AffectedUserID,
+			&i.Kind,
+			&i.BaselineCheckpointID,
+			&i.BaselineTotalCents,
+			&i.BaselineUserNetCents,
+			&i.BaselineSplitsJson,
+			&i.UpdatedTotalCents,
+			&i.UpdatedUserNetCents,
+			&i.UpdatedSplitsJson,
+			&i.DeltaCents,
+			&i.Summary,
+			&i.SettledCheckpointID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSettledAdjustmentsForUser = `-- name: ListSettledAdjustmentsForUser :many
 SELECT a.id, a.group_id, a.expense_id, a.affected_user_id, a.kind, a.baseline_checkpoint_id, a.baseline_total_cents, a.baseline_user_net_cents, a.baseline_splits_json, a.updated_total_cents, a.updated_user_net_cents, a.updated_splits_json, a.delta_cents, a.summary, a.settled_checkpoint_id, a.created_by, a.created_at, a.updated_at
 FROM adjustments a
@@ -1105,6 +1184,53 @@ func (q *Queries) ListSettledAdjustmentsForUser(ctx context.Context, arg ListSet
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSettledSettlementsForCheckpoint = `-- name: ListSettledSettlementsForCheckpoint :many
+SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_cents, s.method, s.note, s.settled_date, s.created_by, s.created_at
+FROM settlement_user_checkpoints suc
+INNER JOIN settlements s ON s.id = suc.settlement_id
+WHERE suc.user_checkpoint_id = ? AND s.group_id = ?
+ORDER BY s.settled_date DESC, s.created_at DESC, s.rowid DESC
+`
+
+type ListSettledSettlementsForCheckpointParams struct {
+	UserCheckpointID string `json:"user_checkpoint_id"`
+	GroupID          string `json:"group_id"`
+}
+
+func (q *Queries) ListSettledSettlementsForCheckpoint(ctx context.Context, arg ListSettledSettlementsForCheckpointParams) ([]Settlement, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledSettlementsForCheckpoint, arg.UserCheckpointID, arg.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Settlement{}
+	for rows.Next() {
+		var i Settlement
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.FromUserID,
+			&i.ToUserID,
+			&i.AmountCents,
+			&i.Method,
+			&i.Note,
+			&i.SettledDate,
+			&i.CreatedBy,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
