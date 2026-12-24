@@ -1,0 +1,323 @@
+version: '3'
+
+# Note: go-task loads .env over shell env vars; pass per-invocation overrides
+# as Task CLI args (e.g. `task db:backup DB_PATH=...`, `task db:reset ENV=production`).
+dotenv: ['.env']
+
+vars:
+  DB_PATH: '{{.DATABASE_PATH | default "data/splitledger.db"}}'
+  BACKUP_DIR: '{{.BACKUP_DIR | default "data/backups"}}'
+  BIN: '{{.BIN | default "bin/splitledger"}}'
+  PORT: '{{.PORT | default "8080"}}'
+
+tasks:
+  default:
+    desc: List all available tasks
+    silent: true
+    cmds:
+      - task --list
+
+  # ---------------------------------------------------------------------------
+  # Setup & Codegen
+  # ---------------------------------------------------------------------------
+
+  setup:
+    desc: Install frontend dependencies and check local toolchain
+    cmds:
+      - pnpm --dir web install --frozen-lockfile
+      - |
+        echo "Checking local toolchain..."
+        for cmd in go node pnpm python3 sqlite3 openssl; do
+          if command -v "$cmd" >/dev/null 2>&1; then
+            echo "  [ok] $cmd ($(command -v "$cmd"))"
+          else
+            echo "  [missing] $cmd"
+          fi
+        done
+        if command -v sqlc >/dev/null 2>&1; then
+          echo "  [ok] sqlc ($(command -v sqlc))"
+        else
+          echo "  [optional] sqlc not found (install: go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest)"
+        fi
+
+  sqlc:
+    desc: Generate Go database queries from SQL using sqlc
+    preconditions:
+      - sh: command -v sqlc >/dev/null 2>&1
+        msg: "sqlc is not installed. Install with: go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest"
+    cmds:
+      - sqlc generate
+
+  openapi:
+    desc: Export OpenAPI spec from Go server and regenerate frontend TypeScript types
+    cmds:
+      - go run ./cmd/server --export-openapi api/openapi.json
+      - pnpm --dir web run codegen
+
+  # ---------------------------------------------------------------------------
+  # Local Development
+  # ---------------------------------------------------------------------------
+
+  dev:
+    desc: Run backend API and Vite frontend dev servers together
+    deps: [dev:api, dev:web]
+
+  dev:api:
+    desc: Run Go API server in development mode with DEV_AUTH=true
+    env:
+      ENV: development
+      DEV_AUTH: 'true'
+      PORT: '{{.PORT}}'
+    cmds:
+      - go run ./cmd/server
+
+  dev:web:
+    desc: Run Vite frontend dev server (proxies /api to localhost:8080)
+    cmds:
+      - pnpm --dir web run dev
+
+  # ---------------------------------------------------------------------------
+  # Build & Run
+  # ---------------------------------------------------------------------------
+
+  build:
+    desc: Build frontend bundle and Go server binary
+    cmds:
+      - task: build:web
+      - task: build:api
+
+  build:web:
+    desc: Typecheck and build the frontend production bundle (web/dist/)
+    cmds:
+      - pnpm --dir web run build
+
+  build:api:
+    desc: Build the Go server binary
+    cmds:
+      - go build -o "{{.BIN}}" ./cmd/server
+
+  run:
+    desc: Build and run the compiled SplitLedger server binary
+    deps: [build]
+    cmds:
+      - '"{{.BIN}}"'
+
+  clean:
+    desc: Remove compiled binary and frontend build artifacts
+    cmds:
+      - rm -rf bin/ web/dist/
+
+  # ---------------------------------------------------------------------------
+  # Lint, Checks & Tests
+  # ---------------------------------------------------------------------------
+
+  fmt:
+    desc: Format all Go source files with gofmt
+    cmds:
+      - find . -path ./vendor -prune -o -name '*.go' -print0 | xargs -0 -r gofmt -w
+
+  fmt:check:
+    desc: Verify all Go source files are formatted with gofmt
+    cmds:
+      - |
+        unformatted=$(find . -path ./vendor -prune -o -name '*.go' -print0 | xargs -0 -r gofmt -l)
+        if [ -n "$unformatted" ]; then
+          echo "Files not formatted with gofmt:"
+          echo "$unformatted"
+          exit 1
+        fi
+
+  vet:
+    desc: Run go vet across all Go packages
+    cmds:
+      - go vet ./...
+
+  typecheck:
+    desc: Run TypeScript typechecking for the frontend
+    cmds:
+      - pnpm --dir web run typecheck
+
+  check:specs:
+    desc: Validate Gherkin BDD feature files and Markdown documentation links
+    cmds:
+      - python3 scripts/check_specs.py
+
+  lint:
+    desc: Run all static checks (fmt:check, vet, typecheck, check:specs)
+    cmds:
+      - task: fmt:check
+      - task: vet
+      - task: typecheck
+      - task: check:specs
+
+  test:
+    desc: Run Go unit, property, and Godog BDD tests with race detector
+    cmds:
+      - go test -race -count=1 ./...
+
+  test:e2e:
+    desc: "Run Playwright E2E scripts (filter with TEST=e2e/file.py or `-- e2e/file.py`)"
+    deps: [build]
+    cmds:
+      - |
+        if [ -n "{{.TEST}}" ]; then
+          targets="{{.TEST}}"
+        elif [ -n "{{.CLI_ARGS}}" ]; then
+          targets="{{.CLI_ARGS}}"
+        else
+          targets=$(printf '%s\n' e2e/test_*.py | sort)
+        fi
+        for f in $targets; do
+          echo "==> Running $f"
+          python3 "$f"
+        done
+
+  check:
+    desc: Run full lint suite and Go tests
+    cmds:
+      - task: lint
+      - task: test
+
+  # ---------------------------------------------------------------------------
+  # SQLite Database Management
+  # ---------------------------------------------------------------------------
+
+  db:backup:
+    desc: "Create a safe online SQLite backup (override target with OUT=...)"
+    preconditions:
+      - sh: command -v sqlite3 >/dev/null 2>&1
+        msg: "sqlite3 CLI is required for db:backup"
+      - sh: test -f "{{.DB_PATH}}"
+        msg: "Database file not found at {{.DB_PATH}}"
+    vars:
+      TIMESTAMP:
+        sh: date -u +%Y%m%dT%H%M%SZ
+      OUT_FILE: '{{.OUT | default (printf "%s/splitledger-%s.db" .BACKUP_DIR .TIMESTAMP)}}'
+    cmds:
+      - mkdir -p "$(dirname "{{.OUT_FILE}}")"
+      - sqlite3 "{{.DB_PATH}}" ".backup '{{.OUT_FILE}}'"
+      - echo "Backup created at {{.OUT_FILE}}"
+
+  db:restore:
+    desc: "Restore SQLite database from BACKUP=<path> (backs up existing DB first)"
+    prompt: "Ensure any running SplitLedger server is stopped first. This will overwrite {{.DB_PATH}} with {{.BACKUP}}. Continue?"
+    preconditions:
+      - sh: command -v sqlite3 >/dev/null 2>&1
+        msg: "sqlite3 CLI is required for db:restore"
+      - sh: test -n "{{.BACKUP}}"
+        msg: "BACKUP variable is required (e.g. task db:restore BACKUP=data/backups/splitledger-....db)"
+      - sh: test -f "{{.BACKUP}}"
+        msg: "Backup file not found at {{.BACKUP}}"
+      - sh: test -s "{{.BACKUP}}"
+        msg: "Backup file is empty at {{.BACKUP}}"
+      - sh: '[ "{{.ENV}}" != "production" ] || [ "{{.FORCE}}" = "1" ]'
+        msg: "Refusing to restore database in ENV=production without FORCE=1"
+    cmds:
+      - |
+        integrity=$(sqlite3 -readonly "{{.BACKUP}}" "PRAGMA integrity_check;" 2>&1) || {
+          echo "Backup integrity check failed for {{.BACKUP}}: $integrity" >&2
+          exit 1
+        }
+        if [ "$integrity" != "ok" ]; then
+          echo "Backup integrity check failed for {{.BACKUP}}: $integrity" >&2
+          exit 1
+        fi
+        if [ -f "{{.DB_PATH}}" ]; then
+          pre_backup="{{.BACKUP_DIR}}/pre-restore-$(date -u +%Y%m%dT%H%M%SZ).db"
+          mkdir -p "{{.BACKUP_DIR}}"
+          sqlite3 "{{.DB_PATH}}" ".backup '$pre_backup'"
+          echo "Saved pre-restore backup to $pre_backup"
+        fi
+        mkdir -p "$(dirname "{{.DB_PATH}}")"
+        rm -f "{{.DB_PATH}}-wal" "{{.DB_PATH}}-shm"
+        cp "{{.BACKUP}}" "{{.DB_PATH}}"
+        echo "Restored {{.DB_PATH}} from {{.BACKUP}}"
+
+  db:check:
+    desc: Run SQLite integrity_check, foreign_key_check, and list applied migrations
+    preconditions:
+      - sh: command -v sqlite3 >/dev/null 2>&1
+        msg: "sqlite3 CLI is required for db:check"
+      - sh: test -f "{{.DB_PATH}}"
+        msg: "Database file not found at {{.DB_PATH}}"
+    cmds:
+      - |
+        echo "Checking {{.DB_PATH}}..."
+        integrity=$(sqlite3 "{{.DB_PATH}}" "PRAGMA integrity_check;")
+        echo "integrity_check: $integrity"
+        if [ "$integrity" != "ok" ]; then
+          exit 1
+        fi
+        fk=$(sqlite3 "{{.DB_PATH}}" "PRAGMA foreign_key_check;")
+        if [ -n "$fk" ]; then
+          echo "foreign_key_check violations:"
+          echo "$fk"
+          exit 1
+        fi
+        echo "foreign_key_check: ok"
+        echo "Applied migrations:"
+        if [ -n "$(sqlite3 "{{.DB_PATH}}" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations';")" ]; then
+          sqlite3 -header -column "{{.DB_PATH}}" "SELECT version, applied_at FROM schema_migrations ORDER BY version;"
+        else
+          echo "  (no schema_migrations table)"
+        fi
+
+  db:shell:
+    desc: Open an interactive sqlite3 shell against the database
+    interactive: true
+    preconditions:
+      - sh: command -v sqlite3 >/dev/null 2>&1
+        msg: "sqlite3 CLI is required for db:shell"
+      - sh: test -f "{{.DB_PATH}}"
+        msg: "Database file not found at {{.DB_PATH}}"
+    cmds:
+      - sqlite3 "{{.DB_PATH}}"
+
+  db:reset:
+    desc: Delete the local SQLite database and WAL/SHM files (refuses in production)
+    prompt: "This will permanently delete {{.DB_PATH}} (and -wal/-shm). Continue?"
+    preconditions:
+      - sh: '[ "{{.ENV}}" != "production" ]'
+        msg: "Refusing to reset database when ENV=production"
+    cmds:
+      - rm -f "{{.DB_PATH}}" "{{.DB_PATH}}-wal" "{{.DB_PATH}}-shm"
+      - echo "Removed {{.DB_PATH}} (restart in dev mode to re-create and seed)"
+
+  # ---------------------------------------------------------------------------
+  # Secret Generators
+  # ---------------------------------------------------------------------------
+
+  secrets:session:
+    desc: Generate a >= 32-byte cryptographically random SESSION_SECRET
+    silent: true
+    cmds:
+      - |
+        if command -v openssl >/dev/null 2>&1; then
+          echo "SESSION_SECRET=$(openssl rand -base64 32)"
+        else
+          python3 -c 'import secrets; print("SESSION_SECRET=" + secrets.token_urlsafe(32))'
+        fi
+
+  secrets:vapid:
+    desc: Generate a P-256 VAPID key pair for Web Push notifications
+    silent: true
+    preconditions:
+      - sh: command -v node >/dev/null 2>&1
+        msg: "node is required to generate VAPID keys"
+    cmds:
+      - |
+        node -e '
+          const crypto = require("node:crypto");
+          const { privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+          const jwk = privateKey.export({ format: "jwk" });
+          const x = Buffer.from(jwk.x, "base64url");
+          const y = Buffer.from(jwk.y, "base64url");
+          const d = Buffer.from(jwk.d, "base64url");
+          const pub = Buffer.concat([Buffer.from([0x04]), x, y]);
+          if (pub.length !== 65 || d.length !== 32) {
+            throw new Error(`Unexpected VAPID key sizes: pub=${pub.length}, priv=${d.length}`);
+          }
+          console.log("VAPID_PUBLIC_KEY=" + pub.toString("base64url"));
+          console.log("VAPID_PRIVATE_KEY=" + d.toString("base64url"));
+          console.log("VAPID_SUBJECT=mailto:you@example.com");
+        '
