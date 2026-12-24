@@ -189,6 +189,9 @@ func assertOpenCycleNetInvariant(l *api.LedgerResponse, userID, userName string)
 	for _, e := range l.OpenExpenses {
 		computed += e.UserNetCents
 	}
+	for _, r := range l.OpenRefunds {
+		computed += r.UserNetCents
+	}
 	for _, a := range l.OpenAdjustments {
 		computed += a.DeltaCents
 	}

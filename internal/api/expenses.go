@@ -765,6 +765,51 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			return huma.Error422UnprocessableEntity(err.Error())
 		}
 
+		// Protect active items-mode refunds against losing referenced items, lowering
+		// quantity below already-refunded amounts, or switching away from itemized mode.
+		if existing.SplitMode == string(ledger.SplitItemized) && (mode != string(ledger.SplitItemized) || itemsReplaced) {
+			expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
+				GroupID:   group.ID,
+				ExpenseID: existing.ID,
+			})
+			if err != nil {
+				return err
+			}
+			hasActiveItemRefund := false
+			priorItemQty := make(map[string]int)
+			for _, r := range expRefunds {
+				if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
+					continue
+				}
+				hasActiveItemRefund = true
+				for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
+					priorItemQty[sel.ExpenseItemID] += sel.Quantity
+				}
+			}
+			if hasActiveItemRefund {
+				if mode != string(ledger.SplitItemized) {
+					return huma.Error409Conflict("cannot switch split_mode away from itemized while active item refunds exist")
+				}
+				newItemByID := make(map[string]ExpenseItemDTO, len(dtoItems))
+				for _, it := range dtoItems {
+					newItemByID[it.ID] = it
+				}
+				for _, oldIt := range existingItems {
+					refundedQty := priorItemQty[oldIt.ID]
+					if refundedQty == 0 {
+						continue
+					}
+					newIt, ok := newItemByID[oldIt.ID]
+					if !ok {
+						return huma.Error409Conflict(fmt.Sprintf("cannot delete item %q while %d unit(s) are refunded", oldIt.Name, refundedQty))
+					}
+					if newIt.Quantity < refundedQty {
+						return huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
+					}
+				}
+			}
+		}
+
 		beforeOwed := make(map[string]int64, len(existingSplits))
 		for _, sp := range existingSplits {
 			beforeOwed[sp.UserID] = sp.OwedCents
@@ -913,6 +958,19 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 		}
 		if existing.DeletedAt.Valid {
 			return huma.Error409Conflict("expense is already deleted")
+		}
+
+		expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
+			GroupID:   group.ID,
+			ExpenseID: existing.ID,
+		})
+		if err != nil {
+			return err
+		}
+		for _, r := range expRefunds {
+			if !r.DeletedAt.Valid {
+				return huma.Error409Conflict("cannot delete an expense with active linked refunds; delete its refunds first")
+			}
 		}
 
 		members, err := loadGroupMembersData(ctx, q, group.ID)

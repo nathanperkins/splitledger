@@ -262,6 +262,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	base := "/api/groups/" + grp.ID
 
 	// Pre-settlement items (below C1): Alex +$60 - $20 + $50 = +$90.00
+	var tjGroceries idResp
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Trader Joe's Groceries",
 		"icon":            "🛒",
@@ -271,7 +272,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
 		"tags":            []string{"groceries"},
-	}, http.StatusCreated, nil); err != nil {
+	}, http.StatusCreated, &tjGroceries); err != nil {
 		return grp.ID, fmt.Errorf("seed TJ's groceries: %w", err)
 	}
 
@@ -411,7 +412,13 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		return grp.ID, fmt.Errorf("seed Target household: %w", err)
 	}
 
-	var amazon idResp
+	var amazon struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"items"`
+	}
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"description":     "Amazon Order",
 		"icon":            "📦",
@@ -442,6 +449,16 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"tags": []string{"household"},
 	}, http.StatusCreated, &amazon); err != nil {
 		return grp.ID, fmt.Errorf("seed Amazon order: %w", err)
+	}
+	var yogaMatID string
+	for _, it := range amazon.Items {
+		if it.Name == "Yoga Mat" {
+			yogaMatID = it.ID
+			break
+		}
+	}
+	if yogaMatID == "" {
+		return grp.ID, fmt.Errorf("seed Amazon order: missing Yoga Mat item ID")
 	}
 	for _, r := range []struct {
 		uid   string
@@ -480,6 +497,35 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"emoji":       "🛒",
 	}, http.StatusOK, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed weekly TJ's reaction: %w", err)
+	}
+
+	// Linked confirmed refund on settled Trader Joe's Groceries ($18.00 proportional, received by Alex -> Alex -$9.00, Sam +$9.00).
+	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses/"+tjGroceries.ID+"/refunds", map[string]any{
+		"description":         "Returned spoiled avocados & olive oil",
+		"refund_date":         "2026-12-19",
+		"mode":                "proportional",
+		"status":              "confirmed",
+		"received_by_user_id": alex.ID,
+		"amount_cents":        1800,
+	}, http.StatusCreated, nil); err != nil {
+		return grp.ID, fmt.Errorf("seed TJ confirmed refund: %w", err)
+	}
+
+	// Linked pending items refund on Amazon Order (Yoga Mat qty 1 = $44.00 incl. tax -> $0.00 until confirmed).
+	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses/"+amazon.ID+"/refunds", map[string]any{
+		"description":         "Refund: Yoga Mat (Amazon Order)",
+		"refund_date":         "2026-12-22",
+		"mode":                "items",
+		"status":              "pending",
+		"received_by_user_id": alex.ID,
+		"items": []map[string]any{
+			{
+				"expense_item_id": yogaMatID,
+				"quantity":        1,
+			},
+		},
+	}, http.StatusCreated, nil); err != nil {
+		return grp.ID, fmt.Errorf("seed Amazon pending refund: %w", err)
 	}
 
 	return grp.ID, nil

@@ -1,0 +1,1085 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+// RefundItemInputDTO identifies an expense line item and returned quantity for an items-mode refund.
+type RefundItemInputDTO struct {
+	ExpenseItemID string `json:"expense_item_id" minLength:"1" maxLength:"128"`
+	Quantity      int    `json:"quantity" minimum:"1"`
+}
+
+// RefundItemDTO describes a refunded line item along with its allocated refund amount.
+type RefundItemDTO struct {
+	ExpenseItemID string `json:"expense_item_id"`
+	Name          string `json:"name,omitempty"`
+	Quantity      int    `json:"quantity"`
+	AmountCents   int64  `json:"amount_cents"`
+}
+
+// RefundDTO describes a linked merchant refund record returned by the API.
+type RefundDTO struct {
+	ID                 string           `json:"id"`
+	GroupID            string           `json:"group_id"`
+	ExpenseID          string           `json:"expense_id"`
+	ExpenseDescription string           `json:"expense_description"`
+	Description        string           `json:"description"`
+	RefundDate         string           `json:"refund_date"`
+	AmountCents        int64            `json:"amount_cents"`
+	Currency           string           `json:"currency"`
+	ReceivedByUserID   string           `json:"received_by_user_id"`
+	ReceivedByName     string           `json:"received_by_name"`
+	Mode               string           `json:"mode" enum:"full,items,proportional,custom"`
+	RefundedItems      []RefundItemDTO  `json:"refunded_items"`
+	CreditedByUser     map[string]int64 `json:"credited_by_user"`
+	Status             string           `json:"status" enum:"pending,confirmed"`
+	Note               string           `json:"note"`
+	UserNetCents       int64            `json:"user_net_cents"`
+	IsBackdated        bool             `json:"is_backdated"`
+	IsSettled          bool             `json:"is_settled"`
+	DeletedAt          string           `json:"deleted_at,omitempty"`
+	CreatedBy          string           `json:"created_by"`
+	CreatedAt          string           `json:"created_at"`
+	UpdatedAt          string           `json:"updated_at"`
+}
+
+// RefundableItemDTO reports remaining refundable quantities for an itemized expense line.
+type RefundableItemDTO struct {
+	ExpenseItemID     string   `json:"expense_item_id"`
+	Name              string   `json:"name"`
+	AmountCents       int64    `json:"amount_cents"`
+	Quantity          int      `json:"quantity"`
+	RefundedQuantity  int      `json:"refunded_quantity"`
+	RemainingQuantity int      `json:"remaining_quantity"`
+	AssignedUserIDs   []string `json:"assigned_user_ids"`
+}
+
+// SettledRefundDTO describes an immutable confirmed refund snapshot beneath a user checkpoint.
+type SettledRefundDTO struct {
+	SnapshotID       string           `json:"snapshot_id"`
+	RefundID         string           `json:"refund_id"`
+	ExpenseID        string           `json:"expense_id"`
+	CheckpointID     string           `json:"checkpoint_id"`
+	CheckpointSeq    int              `json:"checkpoint_seq"`
+	CheckpointLabel  string           `json:"checkpoint_label"`
+	SettledDate      string           `json:"settled_date"`
+	Description      string           `json:"description"`
+	RefundDate       string           `json:"refund_date"`
+	AmountCents      int64            `json:"amount_cents"`
+	ReceivedByUserID string           `json:"received_by_user_id"`
+	ReceivedByName   string           `json:"received_by_name"`
+	CreditedCents    int64            `json:"credited_cents"`
+	UserNetCents     int64            `json:"user_net_cents"`
+	CreditedByUser   map[string]int64 `json:"credited_by_user"`
+}
+
+// TagSpendingDTO aggregates monthly spend and linked refund rollups for a single tag.
+type TagSpendingDTO struct {
+	Tag                   string `json:"tag"`
+	GrossSpendCents       int64  `json:"gross_spend_cents"`
+	ConfirmedRefundsCents int64  `json:"confirmed_refunds_cents"`
+	NetSpendCents         int64  `json:"net_spend_cents"`
+	PendingRefundsCents   int64  `json:"pending_refunds_cents"`
+}
+
+// SpendingSummaryDTO summarizes monthly gross spend, confirmed/pending refunds, net spend, and tag rollups.
+type SpendingSummaryDTO struct {
+	GroupID               string           `json:"group_id"`
+	Month                 string           `json:"month"`
+	GrossSpendCents       int64            `json:"gross_spend_cents"`
+	ConfirmedRefundsCents int64            `json:"confirmed_refunds_cents"`
+	NetSpendCents         int64            `json:"net_spend_cents"`
+	PendingRefundsCents   int64            `json:"pending_refunds_cents"`
+	ByTag                 []TagSpendingDTO `json:"by_tag"`
+}
+
+type refundAuditState struct {
+	RefundID         string           `json:"refund_id"`
+	ExpenseID        string           `json:"expense_id"`
+	Description      string           `json:"description"`
+	RefundDate       string           `json:"refund_date"`
+	AmountCents      int64            `json:"amount_cents"`
+	ReceivedByUserID string           `json:"received_by_user_id"`
+	Mode             string           `json:"mode"`
+	Status           string           `json:"status"`
+	CreditedByUser   map[string]int64 `json:"credited_by_user"`
+	Deleted          bool             `json:"deleted,omitempty"`
+}
+
+type createRefundInput struct {
+	GroupID   string `path:"groupId" doc:"Group identifier"`
+	ExpenseID string `path:"expenseId" doc:"Parent expense identifier"`
+	Body      struct {
+		Description      string               `json:"description,omitempty" maxLength:"200" doc:"Optional refund description"`
+		RefundDate       string               `json:"refund_date" maxLength:"10" doc:"ISO refund date (YYYY-MM-DD)"`
+		Mode             string               `json:"mode" enum:"full,items,proportional,custom" doc:"Refund split mode"`
+		Status           string               `json:"status,omitempty" enum:"pending,confirmed" doc:"Refund status (defaults to confirmed)"`
+		ReceivedByUserID string               `json:"received_by_user_id,omitempty" maxLength:"128" doc:"Member receiving the refund (defaults to parent payer)"`
+		AmountCents      *int64               `json:"amount_cents,omitempty" minimum:"0" doc:"Refund amount in cents (optional for full and items modes)"`
+		Currency         *string              `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD; only USD supported)"`
+		Items            []RefundItemInputDTO `json:"items,omitempty" maxItems:"200" doc:"Selected expense line items for items mode"`
+		CustomCredits    map[string]int64     `json:"custom_credits,omitempty" doc:"Explicit per-member credit cents for custom mode"`
+		Note             string               `json:"note,omitempty" maxLength:"500" doc:"Optional note"`
+	}
+}
+
+type refundPathInput struct {
+	GroupID  string `path:"groupId" doc:"Group identifier"`
+	RefundID string `path:"refundId" doc:"Refund identifier"`
+}
+
+type patchRefundInput struct {
+	GroupID  string `path:"groupId" doc:"Group identifier"`
+	RefundID string `path:"refundId" doc:"Refund identifier"`
+	Body     struct {
+		Status      *string `json:"status,omitempty" enum:"pending,confirmed" doc:"Updated refund status"`
+		Description *string `json:"description,omitempty" maxLength:"200" doc:"Updated refund description"`
+		RefundDate  *string `json:"refund_date,omitempty" maxLength:"10" doc:"Updated ISO refund date (YYYY-MM-DD)"`
+		Note        *string `json:"note,omitempty" maxLength:"500" doc:"Updated note"`
+	}
+}
+
+type refundOutput struct {
+	Body RefundDTO
+}
+
+type spendingInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	Month   string `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM"`
+}
+
+type spendingOutput struct {
+	Body SpendingSummaryDTO
+}
+
+func (s *server) registerRefundRoutes(humaAPI huma.API) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:   "create-refund",
+		Method:        http.MethodPost,
+		Path:          "/api/groups/{groupId}/expenses/{expenseId}/refunds",
+		DefaultStatus: http.StatusCreated,
+		Summary:       "Create linked refund",
+		Description:   "Creates a linked refund (full, items, proportional, or custom) against an existing expense in the group.",
+		Tags:          []string{"Refunds"},
+	}, s.handleCreateRefund)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "update-refund",
+		Method:      http.MethodPatch,
+		Path:        "/api/groups/{groupId}/refunds/{refundId}",
+		Summary:     "Update or confirm refund",
+		Description: "Updates metadata or transitions an unsnapshotted refund between pending and confirmed.",
+		Tags:        []string{"Refunds"},
+	}, s.handleUpdateRefund)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "delete-refund",
+		Method:      http.MethodDelete,
+		Path:        "/api/groups/{groupId}/refunds/{refundId}",
+		Summary:     "Soft-delete refund",
+		Description: "Soft-deletes an unsnapshotted refund so it no longer counts toward balances or remaining refundable quantities.",
+		Tags:        []string{"Refunds"},
+	}, s.handleDeleteRefund)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "restore-refund",
+		Method:      http.MethodPost,
+		Path:        "/api/groups/{groupId}/refunds/{refundId}/restore",
+		Summary:     "Restore refund",
+		Description: "Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities allow it.",
+		Tags:        []string{"Refunds"},
+	}, s.handleRestoreRefund)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-group-spending",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/spending",
+		Summary:     "Get monthly net spending summary",
+		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, and tag rollups for the given YYYY-MM month.",
+		Tags:        []string{"Refunds"},
+	}, s.handleGetSpending)
+}
+
+func validateMonth(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) != 7 {
+		return "", fmt.Errorf("invalid month %q: expected YYYY-MM", raw)
+	}
+	t, err := time.Parse("2006-01", trimmed)
+	if err != nil || trimmed != t.Format("2006-01") {
+		return "", fmt.Errorf("invalid month %q: expected YYYY-MM", raw)
+	}
+	return trimmed, nil
+}
+
+func parseRefundItemsJSON(raw string) []ledger.RefundItemSelection {
+	if strings.TrimSpace(raw) == "" {
+		return []ledger.RefundItemSelection{}
+	}
+	var out []ledger.RefundItemSelection
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []ledger.RefundItemSelection{}
+	}
+	return out
+}
+
+func refundModelToDomain(r sqlc.Refund) ledger.Refund {
+	return ledger.Refund{
+		ID:               r.ID,
+		ExpenseID:        r.ExpenseID,
+		Description:      r.Description,
+		RefundDate:       r.RefundDate,
+		AmountCents:      r.AmountCents,
+		Currency:         r.Currency,
+		ReceivedByUserID: r.ReceivedByUserID,
+		Mode:             ledger.RefundMode(r.Mode),
+		Status:           ledger.RefundStatus(r.Status),
+		RefundedItems:    parseRefundItemsJSON(r.RefundedItemsJson),
+		CreditedByUser:   parseSplitsJSON(r.SplitsJson),
+		Deleted:          r.DeletedAt.Valid,
+	}
+}
+
+func refundToDTO(
+	r sqlc.Refund,
+	expenseDesc string,
+	itemNames map[string]string,
+	memberNames map[string]string,
+	callerID string,
+	latestCP *UserCheckpointDTO,
+	isSettled bool,
+) RefundDTO {
+	dom := refundModelToDomain(r)
+	refundedDTOs := make([]RefundItemDTO, 0, len(dom.RefundedItems))
+	for _, it := range dom.RefundedItems {
+		refundedDTOs = append(refundedDTOs, RefundItemDTO{
+			ExpenseItemID: it.ExpenseItemID,
+			Name:          itemNames[it.ExpenseItemID],
+			Quantity:      it.Quantity,
+			AmountCents:   it.AmountCents,
+		})
+	}
+	var deletedAt string
+	if r.DeletedAt.Valid {
+		deletedAt = r.DeletedAt.String
+	}
+	isBackdated := latestCP != nil &&
+		r.RefundDate != "" &&
+		latestCP.SettledDate != "" &&
+		r.RefundDate < latestCP.SettledDate
+	return RefundDTO{
+		ID:                 r.ID,
+		GroupID:            r.GroupID,
+		ExpenseID:          r.ExpenseID,
+		ExpenseDescription: expenseDesc,
+		Description:        r.Description,
+		RefundDate:         r.RefundDate,
+		AmountCents:        r.AmountCents,
+		Currency:           r.Currency,
+		ReceivedByUserID:   r.ReceivedByUserID,
+		ReceivedByName:     memberNames[r.ReceivedByUserID],
+		Mode:               r.Mode,
+		RefundedItems:      refundedDTOs,
+		CreditedByUser:     dom.CreditedByUser,
+		Status:             r.Status,
+		Note:               r.Note,
+		UserNetCents:       ledger.RefundUserNet(dom, callerID),
+		IsBackdated:        isBackdated,
+		IsSettled:          isSettled,
+		DeletedAt:          deletedAt,
+		CreatedBy:          r.CreatedBy,
+		CreatedAt:          r.CreatedAt,
+		UpdatedAt:          r.UpdatedAt,
+	}
+}
+
+func computePriorRefundedQuantities(refunds []sqlc.Refund, excludeRefundID string, parentItems []sqlc.ExpenseItem) map[string]int {
+	qty := make(map[string]int)
+	hasFull := false
+	for _, r := range refunds {
+		if r.DeletedAt.Valid || (excludeRefundID != "" && r.ID == excludeRefundID) {
+			continue
+		}
+		if r.Mode == string(ledger.RefundFull) {
+			hasFull = true
+			continue
+		}
+		for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
+			qty[sel.ExpenseItemID] += sel.Quantity
+		}
+	}
+	if hasFull {
+		for _, it := range parentItems {
+			qty[it.ID] = int(it.Quantity)
+		}
+	}
+	return qty
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	var count int
+	for i := range s {
+		if count == maxRunes {
+			return s[:i]
+		}
+		count++
+	}
+	return s
+}
+
+func buildRefundAuditState(r sqlc.Refund, credited map[string]int64) refundAuditState {
+	return refundAuditState{
+		RefundID:         r.ID,
+		ExpenseID:        r.ExpenseID,
+		Description:      r.Description,
+		RefundDate:       r.RefundDate,
+		AmountCents:      r.AmountCents,
+		ReceivedByUserID: r.ReceivedByUserID,
+		Mode:             r.Mode,
+		Status:           r.Status,
+		CreditedByUser:   credited,
+		Deleted:          r.DeletedAt.Valid,
+	}
+}
+
+func (s *server) loadLatestCheckpointDTO(ctx context.Context, q *sqlc.Queries, groupID, userID string) (*UserCheckpointDTO, error) {
+	cp, err := q.GetLatestUserCheckpoint(ctx, sqlc.GetLatestUserCheckpointParams{
+		GroupID: groupID,
+		UserID:  userID,
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	dto := checkpointToDTO(cp)
+	return &dto, nil
+}
+
+func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) (*refundOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	refundDate, err := validateISODate(in.Body.RefundDate)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	currency, err := validateCurrencyPtr(in.Body.Currency, ledger.DefaultCurrency)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	mode := ledger.RefundMode(strings.TrimSpace(in.Body.Mode))
+	if !mode.Valid() {
+		return nil, huma.Error422UnprocessableEntity("invalid refund mode")
+	}
+	statusRaw := strings.TrimSpace(in.Body.Status)
+	if statusRaw == "" {
+		statusRaw = string(ledger.RefundConfirmed)
+	}
+	status := ledger.RefundStatus(statusRaw)
+	if !status.Valid() {
+		return nil, huma.Error422UnprocessableEntity("invalid refund status")
+	}
+	note := strings.TrimSpace(in.Body.Note)
+
+	var requestedAmount int64
+	if in.Body.AmountCents != nil {
+		requestedAmount = *in.Body.AmountCents
+	}
+
+	var dto RefundDTO
+	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      in.ExpenseID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("expense not found")
+			}
+			return err
+		}
+		if parent.DeletedAt.Valid {
+			return huma.Error409Conflict("cannot refund a deleted expense")
+		}
+
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		receivedBy := strings.TrimSpace(in.Body.ReceivedByUserID)
+		if receivedBy == "" {
+			receivedBy = parent.PaidByUserID
+		}
+		if _, ok := members.Set[receivedBy]; !ok {
+			return huma.Error422UnprocessableEntity("received_by_user_id must be a group member")
+		}
+
+		splitRows, err := q.ListExpenseSplits(ctx, parent.ID)
+		if err != nil {
+			return err
+		}
+		parentOwed := make(map[string]int64, len(splitRows))
+		for _, sp := range splitRows {
+			parentOwed[sp.UserID] = sp.OwedCents
+		}
+
+		itemRows, err := q.ListExpenseItems(ctx, parent.ID)
+		if err != nil {
+			return err
+		}
+		parentItems := make([]ledger.ExpenseItem, 0, len(itemRows))
+		itemNames := make(map[string]string, len(itemRows))
+		for _, it := range itemRows {
+			parentItems = append(parentItems, ledger.ExpenseItem{
+				ID:              it.ID,
+				Name:            it.Name,
+				AmountCents:     it.AmountCents,
+				Quantity:        int(it.Quantity),
+				AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
+			})
+			itemNames[it.ID] = it.Name
+		}
+
+		existingRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
+			GroupID:   group.ID,
+			ExpenseID: parent.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if mode == ledger.RefundFull {
+			for _, r := range existingRefunds {
+				if !r.DeletedAt.Valid {
+					return huma.Error409Conflict("cannot create a full refund when active refunds already exist on this expense")
+				}
+			}
+		}
+		priorQty := computePriorRefundedQuantities(existingRefunds, "", itemRows)
+
+		selected := make([]ledger.RefundItemSelection, 0, len(in.Body.Items))
+		selectedNames := make([]string, 0, len(in.Body.Items))
+		for _, it := range in.Body.Items {
+			id := strings.TrimSpace(it.ExpenseItemID)
+			selected = append(selected, ledger.RefundItemSelection{
+				ExpenseItemID: id,
+				Quantity:      it.Quantity,
+			})
+			if name := itemNames[id]; name != "" {
+				selectedNames = append(selectedNames, name)
+			}
+		}
+
+		splitRes, err := ledger.ComputeRefundSplits(ledger.RefundSplitInput{
+			Mode:              mode,
+			ParentAmountCents: parent.AmountCents,
+			ParentOwedByUser:  parentOwed,
+			ParentItems:       parentItems,
+			ParentTaxCents:    parent.TaxCents,
+			ParentTipCents:    parent.TipCents,
+			PriorRefundedQty:  priorQty,
+			SelectedItems:     selected,
+			AmountCents:       requestedAmount,
+			CustomCredits:     in.Body.CustomCredits,
+			AllowedMembers:    members.Set,
+		})
+		if err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
+		}
+
+		desc := strings.TrimSpace(in.Body.Description)
+		if desc == "" {
+			if mode == ledger.RefundItems && len(selectedNames) > 0 {
+				desc = "Refund: " + strings.Join(selectedNames, ", ")
+			} else {
+				desc = "Refund: " + parent.Description
+			}
+			desc = truncateRunes(desc, 200)
+		}
+
+		now := db.NowRFC3339()
+		created, err := q.CreateRefund(ctx, sqlc.CreateRefundParams{
+			ID:                db.NewID(),
+			GroupID:           group.ID,
+			ExpenseID:         parent.ID,
+			Description:       desc,
+			RefundDate:        refundDate,
+			AmountCents:       splitRes.AmountCents,
+			Currency:          currency,
+			ReceivedByUserID:  receivedBy,
+			Mode:              string(mode),
+			RefundedItemsJson: marshalJSONString(splitRes.Items, "[]"),
+			SplitsJson:        marshalJSONString(splitRes.CreditedByUser, "{}"),
+			Status:            string(status),
+			Note:              note,
+			DeletedAt:         sql.NullString{},
+			CreatedBy:         caller.ID,
+			CreatedAt:         now,
+			UpdatedAt:         now,
+		})
+		if err != nil {
+			return err
+		}
+
+		statusLabel := ""
+		if status == ledger.RefundPending {
+			statusLabel = "pending "
+		}
+		summary := fmt.Sprintf("%s logged a %s%s refund on %s",
+			caller.Name, statusLabel, ledger.FormatCents(created.AmountCents), parent.Description)
+		auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    parent.ID,
+			Action:      "refund_created",
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{},
+			AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+
+		latestCP, err := s.loadLatestCheckpointDTO(ctx, q, group.ID, caller.ID)
+		if err != nil {
+			return err
+		}
+		dto = refundToDTO(created, parent.Description, itemNames, members.Names, caller.ID, latestCP, false)
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("create refund failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to create refund")
+	}
+
+	return &refundOutput{Body: dto}, nil
+}
+
+func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (*refundOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	var dto RefundDTO
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		existing, err := q.GetRefundInGroup(ctx, sqlc.GetRefundInGroupParams{
+			ID:      in.RefundID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("refund not found")
+			}
+			return err
+		}
+		if existing.DeletedAt.Valid {
+			return huma.Error409Conflict("cannot edit a deleted refund")
+		}
+
+		snapCount, err := q.CountRefundSnapshots(ctx, existing.ID)
+		if err != nil {
+			return err
+		}
+
+		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      existing.ExpenseID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			return err
+		}
+
+		status := existing.Status
+		if in.Body.Status != nil {
+			trimmed := strings.TrimSpace(*in.Body.Status)
+			if !ledger.RefundStatus(trimmed).Valid() {
+				return huma.Error422UnprocessableEntity("invalid refund status")
+			}
+			if snapCount > 0 && trimmed != existing.Status {
+				return huma.Error409Conflict("cannot change status of a settled refund")
+			}
+			if existing.Status == string(ledger.RefundPending) && trimmed == string(ledger.RefundConfirmed) && parent.DeletedAt.Valid {
+				return huma.Error409Conflict("cannot confirm a refund on a deleted expense")
+			}
+			status = trimmed
+		}
+
+		desc := existing.Description
+		if in.Body.Description != nil {
+			trimmed := strings.TrimSpace(*in.Body.Description)
+			if trimmed == "" {
+				return huma.Error422UnprocessableEntity("description must not be empty")
+			}
+			desc = trimmed
+		}
+
+		refundDate := existing.RefundDate
+		if in.Body.RefundDate != nil {
+			parsed, err := validateISODate(*in.Body.RefundDate)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			refundDate = parsed
+		}
+
+		note := existing.Note
+		if in.Body.Note != nil {
+			note = strings.TrimSpace(*in.Body.Note)
+		}
+
+		now := db.NowRFC3339()
+		updated, err := q.UpdateRefundStatusAndMeta(ctx, sqlc.UpdateRefundStatusAndMetaParams{
+			Status:      status,
+			Description: desc,
+			RefundDate:  refundDate,
+			Note:        note,
+			UpdatedAt:   now,
+			ID:          existing.ID,
+			GroupID:     group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error409Conflict("cannot edit a deleted refund")
+			}
+			return err
+		}
+
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		itemRows, err := q.ListExpenseItems(ctx, parent.ID)
+		if err != nil {
+			return err
+		}
+		itemNames := make(map[string]string, len(itemRows))
+		for _, it := range itemRows {
+			itemNames[it.ID] = it.Name
+		}
+
+		action := "refund_updated"
+		summary := fmt.Sprintf("%s updated refund %s (%s)", caller.Name, updated.Description, ledger.FormatCents(updated.AmountCents))
+		if existing.Status == string(ledger.RefundPending) && updated.Status == string(ledger.RefundConfirmed) {
+			action = "refund_confirmed"
+			summary = fmt.Sprintf("%s confirmed %s refund on %s", caller.Name, ledger.FormatCents(updated.AmountCents), parent.Description)
+		}
+		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
+		afterState := buildRefundAuditState(updated, parseSplitsJSON(updated.SplitsJson))
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    parent.ID,
+			Action:      action,
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+
+		latestCP, err := s.loadLatestCheckpointDTO(ctx, q, group.ID, caller.ID)
+		if err != nil {
+			return err
+		}
+		dto = refundToDTO(updated, parent.Description, itemNames, members.Names, caller.ID, latestCP, snapCount > 0)
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("update refund failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to update refund")
+	}
+
+	return &refundOutput{Body: dto}, nil
+}
+
+func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*refundOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	var dto RefundDTO
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		existing, err := q.GetRefundInGroup(ctx, sqlc.GetRefundInGroupParams{
+			ID:      in.RefundID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("refund not found")
+			}
+			return err
+		}
+		if existing.DeletedAt.Valid {
+			return huma.Error409Conflict("refund is already deleted")
+		}
+		snapCount, err := q.CountRefundSnapshots(ctx, existing.ID)
+		if err != nil {
+			return err
+		}
+		if snapCount > 0 {
+			return huma.Error409Conflict("cannot delete a settled refund")
+		}
+
+		now := db.NowRFC3339()
+		deleted, err := q.SoftDeleteRefund(ctx, sqlc.SoftDeleteRefundParams{
+			DeletedAt: sql.NullString{String: now, Valid: true},
+			UpdatedAt: now,
+			ID:        existing.ID,
+			GroupID:   group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error409Conflict("refund is already deleted")
+			}
+			return err
+		}
+
+		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      deleted.ExpenseID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		itemRows, err := q.ListExpenseItems(ctx, parent.ID)
+		if err != nil {
+			return err
+		}
+		itemNames := make(map[string]string, len(itemRows))
+		for _, it := range itemRows {
+			itemNames[it.ID] = it.Name
+		}
+
+		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
+		afterState := buildRefundAuditState(deleted, parseSplitsJSON(deleted.SplitsJson))
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    parent.ID,
+			Action:      "refund_deleted",
+			ActorUserID: caller.ID,
+			Summary:     fmt.Sprintf("%s deleted refund %s (%s)", caller.Name, deleted.Description, ledger.FormatCents(deleted.AmountCents)),
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+
+		latestCP, err := s.loadLatestCheckpointDTO(ctx, q, group.ID, caller.ID)
+		if err != nil {
+			return err
+		}
+		dto = refundToDTO(deleted, parent.Description, itemNames, members.Names, caller.ID, latestCP, false)
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("delete refund failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to delete refund")
+	}
+
+	return &refundOutput{Body: dto}, nil
+}
+
+func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (*refundOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	var dto RefundDTO
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		existing, err := q.GetRefundInGroup(ctx, sqlc.GetRefundInGroupParams{
+			ID:      in.RefundID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("refund not found")
+			}
+			return err
+		}
+		if !existing.DeletedAt.Valid {
+			return huma.Error409Conflict("refund is not deleted")
+		}
+		snapCount, err := q.CountRefundSnapshots(ctx, existing.ID)
+		if err != nil {
+			return err
+		}
+		if snapCount > 0 {
+			return huma.Error409Conflict("cannot restore a settled refund")
+		}
+
+		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      existing.ExpenseID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if parent.DeletedAt.Valid {
+			return huma.Error409Conflict("cannot restore a refund on a deleted expense")
+		}
+		itemRows, err := q.ListExpenseItems(ctx, parent.ID)
+		if err != nil {
+			return err
+		}
+		itemByID := make(map[string]sqlc.ExpenseItem, len(itemRows))
+		itemNames := make(map[string]string, len(itemRows))
+		for _, it := range itemRows {
+			itemByID[it.ID] = it
+			itemNames[it.ID] = it.Name
+		}
+
+		// Guard against full + cross-mode conflicts and exceeding remaining refundable quantity.
+		if existing.Mode == string(ledger.RefundFull) || existing.Mode == string(ledger.RefundItems) {
+			expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
+				GroupID:   group.ID,
+				ExpenseID: parent.ID,
+			})
+			if err != nil {
+				return err
+			}
+			if existing.Mode == string(ledger.RefundFull) {
+				for _, r := range expRefunds {
+					if !r.DeletedAt.Valid && r.ID != existing.ID {
+						return huma.Error409Conflict("cannot restore a full refund when active refunds already exist on this expense")
+					}
+				}
+			} else {
+				priorQty := computePriorRefundedQuantities(expRefunds, existing.ID, itemRows)
+				for _, sel := range parseRefundItemsJSON(existing.RefundedItemsJson) {
+					it, ok := itemByID[sel.ExpenseItemID]
+					if !ok {
+						return huma.Error409Conflict("cannot restore refund because a referenced expense item no longer exists")
+					}
+					remaining := int(it.Quantity) - priorQty[sel.ExpenseItemID]
+					if remaining < 0 {
+						remaining = 0
+					}
+					if sel.Quantity > remaining {
+						return huma.Error409Conflict(fmt.Sprintf("cannot restore refund for %q: only %d remains refundable", it.Name, remaining))
+					}
+				}
+			}
+		}
+
+		now := db.NowRFC3339()
+		restored, err := q.RestoreRefund(ctx, sqlc.RestoreRefundParams{
+			UpdatedAt: now,
+			ID:        existing.ID,
+			GroupID:   group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error409Conflict("refund is not deleted")
+			}
+			return err
+		}
+
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+
+		afterState := buildRefundAuditState(restored, parseSplitsJSON(restored.SplitsJson))
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    parent.ID,
+			Action:      "refund_restored",
+			ActorUserID: caller.ID,
+			Summary:     fmt.Sprintf("%s restored refund %s (%s)", caller.Name, restored.Description, ledger.FormatCents(restored.AmountCents)),
+			BeforeJson:  sql.NullString{},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+
+		latestCP, err := s.loadLatestCheckpointDTO(ctx, q, group.ID, caller.ID)
+		if err != nil {
+			return err
+		}
+		dto = refundToDTO(restored, parent.Description, itemNames, members.Names, caller.ID, latestCP, false)
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("restore refund failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to restore refund")
+	}
+
+	return &refundOutput{Body: dto}, nil
+}
+
+func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spendingOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	month, err := validateMonth(in.Month)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	var summary SpendingSummaryDTO
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		exps, err := q.ListGroupExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		refunds, err := q.ListGroupRefunds(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+
+		prefix := month + "-"
+		expByID := make(map[string]sqlc.Expense, len(exps))
+		tagAgg := make(map[string]*TagSpendingDTO)
+		ensureTag := func(tag string) *TagSpendingDTO {
+			entry, ok := tagAgg[tag]
+			if !ok {
+				entry = &TagSpendingDTO{Tag: tag}
+				tagAgg[tag] = entry
+			}
+			return entry
+		}
+
+		var gross, confirmed, pending int64
+		for _, exp := range exps {
+			expByID[exp.ID] = exp
+			if exp.DeletedAt.Valid {
+				continue
+			}
+			if !strings.HasPrefix(exp.ExpenseDate, prefix) {
+				continue
+			}
+			gross += exp.AmountCents
+			for _, tag := range parseTagsJSON(exp.TagsJson) {
+				ensureTag(tag).GrossSpendCents += exp.AmountCents
+			}
+		}
+
+		for _, r := range refunds {
+			if r.DeletedAt.Valid {
+				continue
+			}
+			if !strings.HasPrefix(r.RefundDate, prefix) {
+				continue
+			}
+			var tags []string
+			if parent, ok := expByID[r.ExpenseID]; ok {
+				tags = parseTagsJSON(parent.TagsJson)
+			}
+			if r.Status == string(ledger.RefundConfirmed) {
+				confirmed += r.AmountCents
+				for _, tag := range tags {
+					ensureTag(tag).ConfirmedRefundsCents += r.AmountCents
+				}
+			} else if r.Status == string(ledger.RefundPending) {
+				pending += r.AmountCents
+				for _, tag := range tags {
+					ensureTag(tag).PendingRefundsCents += r.AmountCents
+				}
+			}
+		}
+
+		byTag := make([]TagSpendingDTO, 0, len(tagAgg))
+		for _, entry := range tagAgg {
+			entry.NetSpendCents = entry.GrossSpendCents - entry.ConfirmedRefundsCents
+			byTag = append(byTag, *entry)
+		}
+		slices.SortFunc(byTag, func(a, b TagSpendingDTO) int {
+			return strings.Compare(a.Tag, b.Tag)
+		})
+
+		summary = SpendingSummaryDTO{
+			GroupID:               group.ID,
+			Month:                 month,
+			GrossSpendCents:       gross,
+			ConfirmedRefundsCents: confirmed,
+			NetSpendCents:         gross - confirmed,
+			PendingRefundsCents:   pending,
+			ByTag:                 byTag,
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("get spending summary failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load spending summary")
+	}
+
+	return &spendingOutput{Body: summary}, nil
+}

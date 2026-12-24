@@ -53,6 +53,37 @@ func TestFeatures(t *testing.T) {
 	}
 }
 
+func TestRefundsFeatures(t *testing.T) {
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			sc := newScenarioContext(t)
+			ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+				if err := sc.startServer("development", true, auth.OAuthConfig{}); err != nil {
+					return c, err
+				}
+				return c, nil
+			})
+			ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+				sc.cleanup()
+				return c, nil
+			})
+			registerSteps(ctx, sc)
+			registerRefundSteps(ctx, sc)
+		},
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"../../specs/03_refunds.feature"},
+			Tags:     "@phase2 && @api",
+			Strict:   true,
+			TestingT: t,
+		},
+	}
+
+	if suite.Run() != 0 {
+		t.Fatal("non-zero status returned, failed to run refunds feature tests")
+	}
+}
+
 type pendingItemized struct {
 	description string
 	date        string
@@ -101,6 +132,7 @@ type scenarioContext struct {
 	commentsByBody       map[string]string
 	cpLabels             map[string]map[string]string // label -> userID -> checkpointID
 	lastExpense          *api.ExpenseDetailDTO
+	lastRefund           *api.RefundDTO
 	lastPreview          *api.EditPreviewResponse
 	lastLedger           *api.LedgerResponse
 	lastTagSuggest       *tagSuggestResp

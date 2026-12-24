@@ -132,6 +132,42 @@ type Reaction struct {
 	CreatedAt  string `json:"created_at"`
 }
 
+type Refund struct {
+	ID                string         `json:"id"`
+	GroupID           string         `json:"group_id"`
+	ExpenseID         string         `json:"expense_id"`
+	Description       string         `json:"description"`
+	RefundDate        string         `json:"refund_date"`
+	AmountCents       int64          `json:"amount_cents"`
+	Currency          string         `json:"currency"`
+	ReceivedByUserID  string         `json:"received_by_user_id"`
+	Mode              string         `json:"mode"`
+	RefundedItemsJson string         `json:"refunded_items_json"`
+	SplitsJson        string         `json:"splits_json"`
+	Status            string         `json:"status"`
+	Note              string         `json:"note"`
+	DeletedAt         sql.NullString `json:"deleted_at"`
+	CreatedBy         string         `json:"created_by"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+type RefundUserSnapshot struct {
+	ID               string `json:"id"`
+	RefundID         string `json:"refund_id"`
+	ExpenseID        string `json:"expense_id"`
+	UserCheckpointID string `json:"user_checkpoint_id"`
+	UserID           string `json:"user_id"`
+	Description      string `json:"description"`
+	RefundDate       string `json:"refund_date"`
+	AmountCents      int64  `json:"amount_cents"`
+	ReceivedByUserID string `json:"received_by_user_id"`
+	CreditedCents    int64  `json:"credited_cents"`
+	UserNetCents     int64  `json:"user_net_cents"`
+	SplitsJson       string `json:"splits_json"`
+	CreatedAt        string `json:"created_at"`
+}
+
 type Settlement struct {
 	ID          string `json:"id"`
 	GroupID     string `json:"group_id"`
