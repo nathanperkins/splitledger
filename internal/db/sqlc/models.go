@@ -185,6 +185,7 @@ type ImportDraftRow struct {
 	Payee                    string         `json:"payee"`
 	ReplaceExisting          int64          `json:"replace_existing"`
 	ReplaceExpenseID         sql.NullString `json:"replace_expense_id"`
+	MetadataJson             string         `json:"metadata_json"`
 }
 
 type PushSubscription struct {

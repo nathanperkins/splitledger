@@ -44,8 +44,12 @@ export type ImportDraftSource = RawImportDraftDTO['source'];
 export type ImportParserMode = RawImportDraftDTO['parser_mode'];
 export type ImportRowSplitMode = RawImportDraftRowDTO['split_mode'];
 
-export type ImportDraftRowDTO = Omit<RawImportDraftRowDTO, 'tags' | 'split_config'> & {
+export type ImportDraftRowDTO = Omit<
+  RawImportDraftRowDTO,
+  'tags' | 'split_config' | 'metadata'
+> & {
   tags: string[];
+  metadata: Record<string, string>;
   split_config: ImportSplitConfig;
 };
 export type ImportDraftSummaryDTO = Omit<RawImportDraftSummaryDTO, 'warnings'> & {
@@ -393,6 +397,7 @@ const normImportDraftSummary = (raw: RawImportDraftSummaryDTO): ImportDraftSumma
 const normImportDraftRow = (raw: RawImportDraftRowDTO): ImportDraftRowDTO => ({
   ...raw,
   tags: raw.tags ?? [],
+  metadata: raw.metadata ?? {},
   split_config: {
     ...raw.split_config,
     participants: raw.split_config?.participants ?? undefined,

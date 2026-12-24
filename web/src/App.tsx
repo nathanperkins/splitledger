@@ -2148,6 +2148,11 @@ export function App() {
                         ? groupSuggestions.tags
                         : knownTags
                     }
+                    suggestedMetadataKeys={
+                      groupSuggestions?.groupId === syncedGroup.id
+                        ? groupSuggestions.metadataKeys
+                        : []
+                    }
                     onDraftsChanged={bumpImportDrafts}
                     onCommitted={bumpRefresh}
                     onViewLedger={() => switchTab('ledger')}

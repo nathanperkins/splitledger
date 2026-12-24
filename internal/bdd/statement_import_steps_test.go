@@ -86,6 +86,13 @@ func registerStatementImportSteps(ctx *godog.ScenarioContext, sc *scenarioContex
 	ctx.Step(`^"([^"]*)" \(\$([0-9.]+)\) is added above the settlement line tagged "([^"]*)"$`, sc.thenExpenseAddedAboveLineTagged)
 	ctx.Step(`^a confirmed "\$([0-9.]+)" linked refund on "([^"]*)" is added above the settlement line$`, sc.thenConfirmedRefundAboveLine)
 	ctx.Step(`^draft "([^"]*)" marks those rows committed \(or clears when all rows are committed or discarded\)$`, sc.thenDraftMarksRowsCommitted)
+
+	ctx.Step(`^"([^"]*)" has private draft "([^"]*)" containing "([^"]*)" \(\$([0-9.]+)\)$`, sc.givenUserHasDraftWithOneRow)
+	ctx.Step(`^"([^"]*)" adds metadata pairs "([^"]*)"="([^"]*)" and "([^"]*)"="([^"]*)" to "([^"]*)" in draft "([^"]*)"$`, sc.whenUserAddsDraftRowMetadataPairs)
+	ctx.Step(`^reloads the browser$`, sc.whenReloadsDraftBrowser)
+	ctx.Step(`^"([^"]*)" in draft "([^"]*)" still displays metadata pairs "([^"]*)"="([^"]*)" and "([^"]*)"="([^"]*)"$`, sc.thenDraftRowStillDisplaysMetadataPairs)
+	ctx.Step(`^"([^"]*)" clicks "Commit Selected"$`, sc.whenActorClicksCommitSelected)
+	ctx.Step(`^the committed "([^"]*)" expense includes metadata "([^"]*)"="([^"]*)" and "([^"]*)"="([^"]*)"$`, sc.thenCommittedExpenseIncludesMetadataPairs)
 }
 
 func (sc *scenarioContext) givenGroupDefaultSplitSimple(groupName, mode string) error {
@@ -812,4 +819,127 @@ func (sc *scenarioContext) thenDraftMarksRowsCommitted(alias string) error {
 		return fmt.Errorf("expected 0 uncommitted rows, got %d", draft.UncommittedRows)
 	}
 	return nil
+}
+
+func (sc *scenarioContext) givenUserHasDraftWithOneRow(userName, alias, desc, amtStr string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	sc.activeUserID = u.ID
+	csv := fmt.Sprintf("Date,Description,Amount\n2026-12-22,%s,-%s\n", desc, amtStr)
+	code, body, err := sc.uploadStatementAPI(u.ID, "draft-meta.csv", []byte(csv), "")
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("upload draft %s failed (%d): %s", alias, code, string(body))
+	}
+	var draft api.ImportDraftDTO
+	if err := json.Unmarshal(body, &draft); err != nil {
+		return fmt.Errorf("decode draft %s: %w", alias, err)
+	}
+	sc.lastImportDraft = &draft
+	sc.draftsByAlias[alias] = draft.ID
+	return nil
+}
+
+func (sc *scenarioContext) whenUserAddsDraftRowMetadataPairs(userName, k1, v1, k2, v2, desc, alias string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	sc.activeUserID = u.ID
+	draftID := sc.draftsByAlias[alias]
+	var draft api.ImportDraftDTO
+	code, body, err := sc.doJSON(http.MethodGet, "/api/import-drafts/"+draftID, nil, u.ID, &draft)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("get draft %s failed (%d): %s", alias, code, string(body))
+	}
+	var targetRowID string
+	for _, r := range draft.Rows {
+		if r.Description == desc {
+			targetRowID = r.ID
+			break
+		}
+	}
+	if targetRowID == "" {
+		return fmt.Errorf("row %q not found in draft %s", desc, alias)
+	}
+	var updated api.ImportDraftDTO
+	code, body, err = sc.doJSON(http.MethodPatch, "/api/import-drafts/"+draftID+"/rows/"+targetRowID, map[string]any{
+		"metadata": map[string]string{k1: v1, k2: v2},
+	}, u.ID, &updated)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("patch draft row metadata failed (%d): %s", code, string(body))
+	}
+	sc.lastImportDraft = &updated
+	return nil
+}
+
+func (sc *scenarioContext) whenReloadsDraftBrowser() error {
+	if sc.lastImportDraft == nil {
+		return fmt.Errorf("no active draft to reload")
+	}
+	var reloaded api.ImportDraftDTO
+	code, body, err := sc.doJSON(http.MethodGet, "/api/import-drafts/"+sc.lastImportDraft.ID, nil, sc.activeUserID, &reloaded)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("reload draft failed (%d): %s", code, string(body))
+	}
+	sc.lastImportDraft = &reloaded
+	return nil
+}
+
+func (sc *scenarioContext) thenDraftRowStillDisplaysMetadataPairs(desc, alias, k1, v1, k2, v2 string) error {
+	draftID := sc.draftsByAlias[alias]
+	var draft api.ImportDraftDTO
+	code, body, err := sc.doJSON(http.MethodGet, "/api/import-drafts/"+draftID, nil, sc.activeUserID, &draft)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("get draft %s failed (%d): %s", alias, code, string(body))
+	}
+	for _, r := range draft.Rows {
+		if r.Description == desc {
+			if len(r.Metadata) != 2 || r.Metadata[k1] != v1 || r.Metadata[k2] != v2 {
+				return fmt.Errorf("row %q metadata = %+v, want %s=%q %s=%q", desc, r.Metadata, k1, v1, k2, v2)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("row %q not found in draft %s", desc, alias)
+}
+
+func (sc *scenarioContext) whenActorClicksCommitSelected(userName string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	sc.activeUserID = u.ID
+	return sc.whenUserClicksCommitSelected()
+}
+
+func (sc *scenarioContext) thenCommittedExpenseIncludesMetadataPairs(desc, k1, v1, k2, v2 string) error {
+	if sc.lastCommitResp == nil {
+		return fmt.Errorf("no commit response recorded")
+	}
+	for _, exp := range sc.lastCommitResp.CommittedExpenses {
+		if exp.Description == desc {
+			if len(exp.Metadata) != 2 || exp.Metadata[k1] != v1 || exp.Metadata[k2] != v2 {
+				return fmt.Errorf("committed expense %q metadata = %+v, want %s=%q %s=%q", desc, exp.Metadata, k1, v1, k2, v2)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("committed expense %q not found in commit response", desc)
 }

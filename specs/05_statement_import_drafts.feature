@@ -75,3 +75,12 @@ Feature: Ephemeral Statement Import and Private Drafts
     And clicks "Commit Selected"
     Then the import commit creates 0 new expenses and 1 replacement
     And "Costco Wholesale Run" keeps its original expense ID with updated amount "$150.00" and comment "Imported note stays"
+
+  Scenario: Multi-pair metadata added in a draft persists across reloads and commits to the ledger
+    Given "Alex" has private draft "D1" containing "BLUE BOTTLE COFFEE" ($14.75)
+    When "Alex" adds metadata pairs "order_id"="BB-100" and "store"="Hayes Valley" to "BLUE BOTTLE COFFEE" in draft "D1"
+    And reloads the browser
+    Then "BLUE BOTTLE COFFEE" in draft "D1" still displays metadata pairs "order_id"="BB-100" and "store"="Hayes Valley"
+    When "Alex" clicks "Commit Selected"
+    Then the committed "BLUE BOTTLE COFFEE" expense includes metadata "order_id"="BB-100" and "store"="Hayes Valley"
+
