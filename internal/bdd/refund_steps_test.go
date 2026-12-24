@@ -43,6 +43,9 @@ func registerRefundSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^"([^"]*)" now owes "([^"]*)" "([^"]*)"(?: \(.*\))?$`, sc.thenUserOwesUserStrict)
 	ctx.Step(`^the remaining refundable quantity for "([^"]*)" is "(\d+)"$`, sc.thenRemainingRefundableQty)
 	ctx.Step(`^the request is rejected with a validation error explaining only "(\d+)" remains refundable$`, sc.thenRejectedOnlyRemainingQty)
+	ctx.Step(`^"([^"]*)" adds "([^"]*)" for "([^"]*)" split equally with "([^"]*)" and tax "([^"]*)" with items:$`, sc.givenAddEqualExpenseWithItemsAndTax)
+	ctx.Step(`^"([^"]*)" attempts a "([^"]*)" refund of "([^"]*)" linked to "([^"]*)"$`, sc.whenAttemptRefundLinked)
+	ctx.Step(`^the refund request is rejected with status "(\d+)" mentioning "([^"]*)"$`, sc.thenRefundRejectedWithStatusAndSubstring)
 	ctx.Step(`^the refund appears above checkpoint "([^"]*)"$`, sc.thenRefundAppearsAboveCheckpoint)
 	ctx.Step(`^the pending "([^"]*)" refund remains open above checkpoint "([^"]*)"$`, sc.thenPendingRefundOpenAboveCheckpoint)
 	ctx.Step(`^"([^"]*)" below checkpoint "([^"]*)" keeps its locked settled snapshot of "([^"]*)"$`, sc.thenSnapshotKeptAtAmount)
@@ -712,4 +715,92 @@ func (sc *scenarioContext) thenSnapshotKeptAtAmount(expDesc, cpLabel, amtStr str
 		}
 	}
 	return fmt.Errorf("settled snapshot for %q under %s not found in %+v", expDesc, cpLabel, l.SettledItems)
+}
+
+func (sc *scenarioContext) givenAddEqualExpenseWithItemsAndTax(actorName, desc, amtStr, partnerName, taxStr string, tbl *godog.Table) error {
+	sc.allowSeedOwed = false
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	partner, err := sc.userByName(partnerName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	taxCents, err := parseDollarCents(taxStr)
+	if err != nil {
+		return err
+	}
+	items := make([]api.ExpenseItemDTO, 0)
+	for _, row := range tableToMaps(tbl) {
+		qty, err := strconv.Atoi(row["qty"])
+		if err != nil {
+			return err
+		}
+		unitCents, err := parseDollarCents(row["unit_price"])
+		if err != nil {
+			return err
+		}
+		items = append(items, api.ExpenseItemDTO{
+			Name:            row["item"],
+			Quantity:        qty,
+			AmountCents:     unitCents * int64(qty),
+			AssignedUserIDs: []string{},
+		})
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    "2026-12-18",
+		"amount_cents":    amt,
+		"paid_by_user_id": actor.ID,
+		"split_mode":      "equal",
+		"participants":    []string{actor.ID, partner.ID},
+		"tax_cents":       taxCents,
+		"items":           items,
+	}, actor.ID, &detail)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create equal expense with items %q failed (%d): %s", desc, code, string(body))
+	}
+	sc.lastExpense = &detail
+	sc.expensesByDesc[detail.Description] = detail.ID
+	return nil
+}
+
+func (sc *scenarioContext) whenAttemptRefundLinked(actorName, mode, amtStr, expDesc string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	expID := sc.expensesByDesc[expDesc]
+	if expID == "" {
+		return fmt.Errorf("unknown expense %q", expDesc)
+	}
+	return sc.postRefund(actor.ID, expID, map[string]any{
+		"refund_date":  "2026-12-20",
+		"mode":         mode,
+		"status":       "confirmed",
+		"amount_cents": amt,
+	}, false)
+}
+
+func (sc *scenarioContext) thenRefundRejectedWithStatusAndSubstring(wantStatus int, wantSub string) error {
+	if sc.lastStatus != wantStatus {
+		return fmt.Errorf("status = %d, want %d (body=%s)", sc.lastStatus, wantStatus, string(sc.lastBody))
+	}
+	if !strings.Contains(string(sc.lastBody), wantSub) {
+		return fmt.Errorf("expected error containing %q, got %s", wantSub, string(sc.lastBody))
+	}
+	return nil
 }

@@ -249,6 +249,93 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(mpage.locator(".detail-card")).to_contain_text("Sam $5.50")
 
         mobile_ctx.close()
+
+        # --- Discounted non-itemized expense: capped default refund hint & over-refund validation ---
+        cap_ctx = browser.new_context(viewport={"width": 1280, "height": 860}, color_scheme="light")
+        cpage = cap_ctx.new_page()
+        attach_error_listeners(cpage, console_errors, page_errors)
+        cpage.goto(base_url, wait_until="networkidle")
+        cpage.get_by_role("button", name="Alex", exact=False).first.click()
+        expect(cpage.get_by_role("button", name="Scan Receipt")).to_be_visible()
+
+        # Seed a discounted $38.00 equal-split expense ($40 items + $4 tax - $6 coupon) via authenticated API.
+        created = cpage.evaluate(
+            """async () => {
+                const gResp = await fetch('/api/groups');
+                const gData = await gResp.json();
+                const list = gData.groups ?? gData;
+                const g = list.find(x => x.name && x.name.includes('Household')) ?? list[0];
+                const dResp = await fetch(`/api/groups/${g.id}`);
+                const gDetail = await dResp.json();
+                const memberIds = gDetail.members.map(m => m.id);
+                const alex = gDetail.members.find(m => m.name === 'Alex');
+                const resp = await fetch(`/api/groups/${g.id}/expenses`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        payee: 'Target',
+                        description: 'Coupon Receipt Cap Test',
+                        expense_date: '2026-12-20',
+                        amount_cents: 3800,
+                        paid_by_user_id: alex.id,
+                        split_mode: 'equal',
+                        participants: memberIds,
+                        tax_cents: 400,
+                        items: [
+                            {name: 'Dish Soap', amount_cents: 1000, quantity: 1},
+                            {name: 'Running Hat', amount_cents: 3000, quantity: 1},
+                        ],
+                    }),
+                });
+                return {status: resp.status, body: await resp.json()};
+            }"""
+        )
+        assert created["status"] == 201, f"Failed to seed discounted expense: {created}"
+
+        cpage.reload(wait_until="networkidle")
+        cap_card = cpage.locator(".ledger-card").filter(has_text="Coupon Receipt Cap Test").first
+        expect(cap_card).to_be_visible()
+        cap_card.locator("button.card-click").click()
+
+        cpage.get_by_role("button", name="Add Refund").click()
+        cdialog = cpage.locator("dialog[open]")
+        expect(cdialog).to_be_visible()
+
+        # Single item ($10 + $1 tax = $11.00) stays uncapped with no cap hint.
+        cdialog.get_by_label("Dish Soap", exact=False).check()
+        expect(cdialog.locator("#refund-items-amount")).to_have_value("11.00")
+        expect(cdialog.get_by_text("Capped at remaining refundable amount")).to_have_count(0)
+
+        # Selecting both items (raw $44.00) caps default at $38.00 and shows inline cap hint.
+        cdialog.get_by_label("Running Hat", exact=False).check()
+        expect(cdialog.locator("#refund-items-amount")).to_have_value("38.00")
+        expect(cdialog).to_contain_text(
+            "Capped at remaining refundable amount ($38.00) because of discount/prior refunds."
+        )
+        assert_no_horizontal_overflow(cpage, "desktop-refund-cap-hint")
+        maybe_shot(cpage, shot_dir, "desktop-refund-cap-hint.png", full_page=False)
+
+        # Manually entering $44.00 shows clear validation error and blocks submission.
+        cdialog.locator("#refund-items-amount").fill("44.00")
+        expect(cdialog).to_contain_text(
+            "Refund amount ($44.00) exceeds remaining refundable balance ($38.00)."
+        )
+        cdialog.get_by_role("button", name="Add Refund", exact=True).click()
+        expect(cdialog.get_by_role("alert")).to_contain_text(
+            "exceeds remaining refundable balance ($38.00)"
+        )
+        assert_no_horizontal_overflow(cpage, "desktop-refund-cap-error")
+        maybe_shot(cpage, shot_dir, "desktop-refund-cap-error.png", full_page=False)
+
+        # Clicking Reset restores the capped $38.00 default and submits cleanly.
+        cdialog.get_by_role("button", name="Reset to $38.00").click()
+        expect(cdialog.locator("#refund-items-amount")).to_have_value("38.00")
+        cdialog.get_by_role("button", name="Add Refund", exact=True).click()
+        expect(cdialog).to_be_hidden()
+        expect(cpage.get_by_text("Linked Refunds (1)")).to_be_visible()
+        expect(cpage.locator(".detail-card")).to_contain_text("$38.00")
+
+        cap_ctx.close()
         browser.close()
 
     assert not console_errors, f"Unexpected console errors: {console_errors}"

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -796,5 +797,269 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	_ = json.Unmarshal(body, &cleared)
 	if len(cleared.Items) != 0 {
 		t.Fatalf("expected items cleared when items: [] passed, got %d", len(cleared.Items))
+	}
+}
+
+func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
+	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
+
+	// 1. Discounted non-itemized expense: $40 items + $4 tax - $6 coupon = $38.00 paid.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "Target",
+		"description":     "Coupon Order",
+		"expense_date":    "2026-12-05",
+		"amount_cents":    3800,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"tax_cents":       400,
+		"items": []map[string]any{
+			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1},
+			{"name": "Running Hat", "amount_cents": 3000, "quantity": 1},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create discounted expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var discExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &discExp)
+
+	// 1a. Full set of items (raw $44.00) caps default cleanly at $38.00.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+discExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items": []map[string]any{
+			{"expense_item_id": discExp.Items[0].ID, "quantity": 1},
+			{"expense_item_id": discExp.Items[1].ID, "quantity": 1},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create capped full-items refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var cappedRef RefundDTO
+	_ = json.Unmarshal(body, &cappedRef)
+	if cappedRef.AmountCents != 3800 || cappedRef.CreditedByUser[alex.ID] != 1900 || cappedRef.CreditedByUser[sam.ID] != 1900 {
+		t.Fatalf("expected capped refund $38.00 (1900/1900), got amount=%d credited=%v", cappedRef.AmountCents, cappedRef.CreditedByUser)
+	}
+
+	// 1b. Any additional refund when $0.00 remains is rejected with 422.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+discExp.ID+"/refunds", map[string]any{
+		"refund_date":  "2026-12-07",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_cents": 1,
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "remaining refundable balance") {
+		t.Fatalf("proportional over-refund status=%d want 422, body=%s", resp.StatusCode, string(body))
+	}
+
+	// 2. Sequential item refunds on a second discounted $38.00 expense:
+	//    first item ($11.00) uncapped, second item ($33.00 raw) capped to $27.00.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "Target",
+		"description":     "Sequential Coupon Order",
+		"expense_date":    "2026-12-05",
+		"amount_cents":    3800,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"tax_cents":       400,
+		"items": []map[string]any{
+			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1},
+			{"name": "Running Hat", "amount_cents": 3000, "quantity": 1},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create sequential discounted expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var seqExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &seqExp)
+
+	// Refund Dish Soap -> $11.00.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+seqExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items":       []map[string]any{{"expense_item_id": seqExp.Items[0].ID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("refund soap status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var soapRef RefundDTO
+	_ = json.Unmarshal(body, &soapRef)
+	if soapRef.AmountCents != 1100 {
+		t.Fatalf("soap refund = %d, want 1100", soapRef.AmountCents)
+	}
+
+	// Explicit override on Running Hat exceeding remaining $27.00 -> 422.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+seqExp.ID+"/refunds", map[string]any{
+		"refund_date":  "2026-12-06",
+		"mode":         "items",
+		"status":       "confirmed",
+		"amount_cents": 3000,
+		"items":        []map[string]any{{"expense_item_id": seqExp.Items[1].ID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "remaining refundable balance ($27.00)") {
+		t.Fatalf("override exceeding cap status=%d want 422, body=%s", resp.StatusCode, string(body))
+	}
+
+	// Default Running Hat refund caps at remaining $27.00.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+seqExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items":       []map[string]any{{"expense_item_id": seqExp.Items[1].ID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("refund hat status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var hatRef RefundDTO
+	_ = json.Unmarshal(body, &hatRef)
+	if hatRef.AmountCents != 2700 {
+		t.Fatalf("hat refund = %d, want 2700", hatRef.AmountCents)
+	}
+
+	// 3. Cumulative cap across proportional, custom, pending, and restore + parent PATCH.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "REI",
+		"description":     "Camping Gear",
+		"expense_date":    "2026-12-05",
+		"amount_cents":    10000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create REI expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var reiExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &reiExp)
+
+	// Create pending proportional refund $60.00.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+reiExp.ID+"/refunds", map[string]any{
+		"refund_date":  "2026-12-06",
+		"mode":         "proportional",
+		"status":       "pending",
+		"amount_cents": 6000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create pending $60 refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var r60 RefundDTO
+	_ = json.Unmarshal(body, &r60)
+
+	// Custom refund of $40.01 (exceeds $40.00 remaining) -> 422.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+reiExp.ID+"/refunds", map[string]any{
+		"refund_date":    "2026-12-07",
+		"mode":           "custom",
+		"status":         "confirmed",
+		"amount_cents":   4001,
+		"custom_credits": map[string]int64{sam.ID: 4001},
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "remaining refundable balance ($40.00)") {
+		t.Fatalf("custom over-refund status=%d want 422, body=%s", resp.StatusCode, string(body))
+	}
+
+	// PATCH lowering parent amount below $60.00 active refunded total -> 409.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+reiExp.ID, map[string]any{
+		"amount_cents": 5999,
+	})
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "already refunded") {
+		t.Fatalf("PATCH parent below refunded total status=%d want 409, body=%s", resp.StatusCode, string(body))
+	}
+
+	// PATCH lowering parent amount to exactly $60.00 succeeds.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+reiExp.ID, map[string]any{
+		"amount_cents": 6000,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH parent to exact refunded total status=%d want 200, body=%s", resp.StatusCode, string(body))
+	}
+
+	// Soft-delete $60 refund, add $25 confirmed refund, then attempt to restore $60 refund -> 409.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/refunds/"+r60.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete r60 status=%d body=%s", resp.StatusCode, string(body))
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+reiExp.ID+"/refunds", map[string]any{
+		"refund_date":  "2026-12-08",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_cents": 2500,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create $25 refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/refunds/"+r60.ID+"/restore", nil)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "remaining refundable balance ($35.00)") {
+		t.Fatalf("restore r60 exceeding cap status=%d want 409, body=%s", resp.StatusCode, string(body))
+	}
+
+	// 4. Restore soft-deleted items-mode refund whose item qty is still refundable,
+	//    but an intervening proportional refund consumed the dollar balance -> 409.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "REI",
+		"description":     "Itemized Restore Cap Test",
+		"expense_date":    "2026-12-05",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "itemized",
+		"tax_cents":       500,
+		"items": []map[string]any{
+			{"name": "Jacket", "amount_cents": 4000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"name": "Socks", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create itemized expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var itExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &itExp) // total $55.00 ($50 items + $5 tax)
+
+	// Refund Jacket ($44.00) in items mode, then soft-delete it.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+itExp.ID+"/refunds", map[string]any{
+		"refund_date": "2026-12-06",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items":       []map[string]any{{"expense_item_id": itExp.Items[0].ID, "quantity": 1}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create jacket item refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var jacketRef RefundDTO
+	_ = json.Unmarshal(body, &jacketRef)
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/refunds/"+jacketRef.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete jacket item refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Intervening proportional refund of $20.00 leaves Jacket qty=1 intact, but only $35.00 remains.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+itExp.ID+"/refunds", map[string]any{
+		"refund_date":  "2026-12-07",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_cents": 2000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create intervening $20 proportional refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Restoring Jacket ($44.00) must fail with 409 because only $35.00 remains refundable.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/refunds/"+jacketRef.ID+"/restore", nil)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "remaining refundable balance ($35.00)") {
+		t.Fatalf("restore items refund exceeding dollar cap status=%d want 409, body=%s", resp.StatusCode, string(body))
+	}
+
+	// 5. PATCH reducing itemized total below active refunded sum ($20.00) via tax_cents/items
+	//    WITHOUT passing amount_cents -> 409 Conflict.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+itExp.ID, map[string]any{
+		"tax_cents": 0,
+		"items": []map[string]any{
+			{"id": itExp.Items[0].ID, "name": "Jacket", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{sam.ID}},
+			{"id": itExp.Items[1].ID, "name": "Socks", "amount_cents": 500, "quantity": 1, "assigned_user_ids": []string{alex.ID}},
+		},
+	})
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "already refunded") {
+		t.Fatalf("PATCH itemized items/tax below refunded total status=%d want 409, body=%s", resp.StatusCode, string(body))
 	}
 }

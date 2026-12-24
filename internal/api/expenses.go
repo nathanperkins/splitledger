@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"net/url"
 	"slices"
@@ -1084,10 +1085,12 @@ func (s *server) applyExpenseUpdateTx(
 		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
 	}
 
-	// Protect active items-mode refunds against losing referenced items, lowering
+	// Protect active refunds against lowering expense total below the refunded sum,
+	// and protect items-mode refunds against losing referenced items, lowering
 	// quantity below already-refunded amounts, or switching away from itemized mode.
 	switchingOffItemized := existing.SplitMode == string(ledger.SplitItemized) && mode != string(ledger.SplitItemized)
-	if switchingOffItemized || itemsReplaced {
+	amountChanged := splitRes.TotalCents != existing.AmountCents
+	if switchingOffItemized || itemsReplaced || amountChanged {
 		expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
 			GroupID:   group.ID,
 			ExpenseID: existing.ID,
@@ -1095,42 +1098,58 @@ func (s *server) applyExpenseUpdateTx(
 		if err != nil {
 			return expenseUpdateResult{}, err
 		}
-		hasActiveItemRefund := false
-		priorItemQty := make(map[string]int)
-		priorItemCents := make(map[string]int64)
-		for _, r := range expRefunds {
-			if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
-				continue
-			}
-			hasActiveItemRefund = true
-			for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
-				priorItemQty[sel.ExpenseItemID] += sel.Quantity
-				priorItemCents[sel.ExpenseItemID] += sel.AmountCents
+		if amountChanged {
+			refundedBig := computeActiveRefundedBig(expRefunds, "")
+			if big.NewInt(splitRes.TotalCents).Cmp(refundedBig) < 0 {
+				refundedLabel := refundedBig.String() + " cents"
+				if refundedBig.IsInt64() {
+					refundedLabel = ledger.FormatCents(refundedBig.Int64())
+				}
+				return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf(
+					"cannot reduce expense amount to %s: %s is already refunded",
+					ledger.FormatCents(splitRes.TotalCents),
+					refundedLabel,
+				))
 			}
 		}
-		if hasActiveItemRefund {
-			if switchingOffItemized {
-				return expenseUpdateResult{}, huma.Error409Conflict("cannot switch split_mode away from itemized while active item refunds exist")
-			}
-			newItemByID := make(map[string]ExpenseItemDTO, len(dtoItems))
-			for _, it := range dtoItems {
-				newItemByID[it.ID] = it
-			}
-			for _, oldIt := range existingItems {
-				refundedQty := priorItemQty[oldIt.ID]
-				if refundedQty == 0 {
+		if switchingOffItemized || itemsReplaced {
+			hasActiveItemRefund := false
+			priorItemQty := make(map[string]int)
+			priorItemCents := make(map[string]int64)
+			for _, r := range expRefunds {
+				if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
 					continue
 				}
-				newIt, ok := newItemByID[oldIt.ID]
-				if !ok {
-					return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot delete item %q while %d unit(s) are refunded", oldIt.Name, refundedQty))
+				hasActiveItemRefund = true
+				for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
+					priorItemQty[sel.ExpenseItemID] += sel.Quantity
+					priorItemCents[sel.ExpenseItemID] += sel.AmountCents
 				}
-				if newIt.Quantity < refundedQty {
-					return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
+			}
+			if hasActiveItemRefund {
+				if switchingOffItemized {
+					return expenseUpdateResult{}, huma.Error409Conflict("cannot switch split_mode away from itemized while active item refunds exist")
 				}
-				refundedCents := priorItemCents[oldIt.ID]
-				if newIt.AmountCents < refundedCents && newIt.AmountCents < oldIt.AmountCents {
-					return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatCents(newIt.AmountCents), ledger.FormatCents(refundedCents)))
+				newItemByID := make(map[string]ExpenseItemDTO, len(dtoItems))
+				for _, it := range dtoItems {
+					newItemByID[it.ID] = it
+				}
+				for _, oldIt := range existingItems {
+					refundedQty := priorItemQty[oldIt.ID]
+					if refundedQty == 0 {
+						continue
+					}
+					newIt, ok := newItemByID[oldIt.ID]
+					if !ok {
+						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot delete item %q while %d unit(s) are refunded", oldIt.Name, refundedQty))
+					}
+					if newIt.Quantity < refundedQty {
+						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
+					}
+					refundedCents := priorItemCents[oldIt.ID]
+					if newIt.AmountCents < refundedCents && newIt.AmountCents < oldIt.AmountCents {
+						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatCents(newIt.AmountCents), ledger.FormatCents(refundedCents)))
+					}
 				}
 			}
 		}
