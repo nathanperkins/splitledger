@@ -127,10 +127,51 @@ type ScanReceiptResponse struct {
 	Warnings             []string           `json:"warnings"`
 }
 
-func (s *server) registerReceiptRoutes(r *chi.Mux) {
+type modeAwareReceiptExtractor interface {
+	Mode() string
+	Model() string
+}
+
+type receiptConfigOutput struct {
+	Body struct {
+		GeminiConfigured bool   `json:"gemini_configured" doc:"Whether a live Gemini API key is configured on the server"`
+		GeminiModel      string `json:"gemini_model" doc:"Configured Gemini model name when live extraction is enabled"`
+		ExtractionMode   string `json:"extraction_mode" enum:"gemini,mock" doc:"Extraction mode used when the user opts in to parsing"`
+	}
+}
+
+func (s *server) registerReceiptRoutes(r *chi.Mux, humaAPI huma.API) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-receipt-config",
+		Method:      http.MethodGet,
+		Path:        "/api/receipts/config",
+		Summary:     "Get receipt scanner configuration",
+		Description: "Reports whether live Gemini extraction is configured on the server or whether opt-in parsing runs in deterministic mock mode.",
+		Tags:        []string{"Receipts"},
+	}, s.handleGetReceiptConfig)
+
 	// Registered directly on Chi (matching attachments.go and export.go) so multipart uploads
 	// stream directly under an explicit http.MaxBytesReader cap with RFC 9457 problem+json errors.
 	r.Post("/api/groups/{groupId}/receipts/scan", s.handleScanReceipt)
+}
+
+func (s *server) handleGetReceiptConfig(ctx context.Context, _ *struct{}) (*receiptConfigOutput, error) {
+	if _, ok := auth.UserFromContext(ctx); !ok {
+		return nil, huma.Error401Unauthorized("authentication required")
+	}
+	out := &receiptConfigOutput{}
+	out.Body.GeminiModel = receipt.DefaultModel
+	out.Body.ExtractionMode = receipt.ModeMock
+	if ma, ok := s.deps.Receipts.(modeAwareReceiptExtractor); ok {
+		if m := strings.TrimSpace(ma.Model()); m != "" {
+			out.Body.GeminiModel = m
+		}
+		if ma.Mode() == receipt.ModeGemini {
+			out.Body.GeminiConfigured = true
+			out.Body.ExtractionMode = receipt.ModeGemini
+		}
+	}
+	return out, nil
 }
 
 func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
@@ -179,10 +220,13 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var (
-		data         []byte
-		filenameHint string
-		foundFile    bool
+		data            []byte
+		filenameHint    string
+		foundFile       bool
+		allowGemini     bool
+		seenAllowGemini bool
 	)
+	// Loop through all parts so "allow_gemini" is read regardless of multipart field order.
 	for {
 		part, partErr := mr.NextPart()
 		if errors.Is(partErr, io.EOF) {
@@ -198,30 +242,68 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if part.FormName() != "file" {
-			_, _ = io.Copy(io.Discard, part)
+		switch part.FormName() {
+		case "file":
+			if foundFile {
+				_, _ = io.Copy(io.Discard, part)
+				_ = part.Close()
+				continue
+			}
+			if rawName := part.FileName(); rawName != "" {
+				filenameHint = filepath.Base(rawName)
+			}
+			buf, readErr := io.ReadAll(io.LimitReader(part, maxReceiptUploadBytes+1))
 			_ = part.Close()
-			continue
-		}
-
-		if rawName := part.FileName(); rawName != "" {
-			filenameHint = filepath.Base(rawName)
-		}
-		buf, readErr := io.ReadAll(io.LimitReader(part, maxReceiptUploadBytes+1))
-		_ = part.Close()
-		if readErr != nil {
-			var maxErr *http.MaxBytesError
-			if errors.As(readErr, &maxErr) {
-				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt image exceeds 10 MiB limit")
+			if readErr != nil {
+				var maxErr *http.MaxBytesError
+				if errors.As(readErr, &maxErr) {
+					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt image exceeds 10 MiB limit")
+					return
+				}
+				log.Printf("read uploaded receipt failed: %v", truncateForLog(readErr.Error()))
+				writeProblemError(w, http.StatusBadRequest, "failed to read uploaded file")
 				return
 			}
-			log.Printf("read uploaded receipt failed: %v", truncateForLog(readErr.Error()))
-			writeProblemError(w, http.StatusBadRequest, "failed to read uploaded file")
-			return
+			data = buf
+			foundFile = true
+
+		case "allow_gemini":
+			if seenAllowGemini {
+				_, _ = io.Copy(io.Discard, part)
+				_ = part.Close()
+				writeProblemError(w, http.StatusUnprocessableEntity, "duplicate allow_gemini field")
+				return
+			}
+			seenAllowGemini = true
+			valBytes, readErr := io.ReadAll(io.LimitReader(part, maxImportFormFieldBytes+1))
+			_ = part.Close()
+			if readErr != nil {
+				var maxErr *http.MaxBytesError
+				if errors.As(readErr, &maxErr) {
+					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt image exceeds 10 MiB limit")
+					return
+				}
+				writeProblemError(w, http.StatusBadRequest, "invalid allow_gemini field")
+				return
+			}
+			if len(valBytes) > maxImportFormFieldBytes {
+				writeProblemError(w, http.StatusBadRequest, "invalid allow_gemini field")
+				return
+			}
+			rawVal := strings.TrimSpace(string(valBytes))
+			if rawVal != "" {
+				parsed, parseErr := strconv.ParseBool(rawVal)
+				if parseErr != nil {
+					writeProblemError(w, http.StatusUnprocessableEntity, "allow_gemini must be a boolean")
+					return
+				}
+				allowGemini = parsed
+			}
+
+		default:
+			_, _ = io.Copy(io.Discard, part)
+			_ = part.Close()
 		}
-		data = buf
-		foundFile = true
-		break
 	}
 
 	if !foundFile {
@@ -243,40 +325,63 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	activeExps, err := s.deps.Queries.ListGroupActiveExpenses(r.Context(), group.ID)
-	if err != nil {
-		log.Printf("list expenses for receipt scan tag history failed: %v", truncateForLog(err.Error()))
-		writeProblemError(w, http.StatusInternalServerError, "failed to load group merchant history")
-		return
-	}
-	history := buildMerchantHistory(activeExps)
-
-	extractor := s.deps.Receipts
-	if extractor == nil {
-		extractor = receipt.NewScanner("", "")
-	}
-
-	// Run extraction before persisting so extractor failures never leave orphan blobs or DB rows.
-	extracted, err := extractor.Extract(r.Context(), receipt.ExtractRequest{
-		Data:            data,
-		ContentType:     sniffedType,
-		Filename:        filenameHint,
-		MerchantHistory: history,
-	})
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			writeProblemError(w, http.StatusGatewayTimeout, "receipt scanning timed out")
+	var (
+		extracted         receipt.ExtractionResult
+		suggestedCategory string
+	)
+	if allowGemini {
+		activeExps, err := s.deps.Queries.ListGroupActiveExpenses(r.Context(), group.ID)
+		if err != nil {
+			log.Printf("list expenses for receipt scan tag history failed: %v", truncateForLog(err.Error()))
+			writeProblemError(w, http.StatusInternalServerError, "failed to load group merchant history")
 			return
 		}
-		if errors.Is(err, context.Canceled) {
-			writeProblemError(w, http.StatusRequestTimeout, "receipt scanning was canceled")
+		history := buildMerchantHistory(activeExps)
+
+		extractor := s.deps.Receipts
+		if extractor == nil {
+			extractor = receipt.NewScanner("", "")
+		}
+
+		// Run extraction before persisting so extractor failures never leave orphan blobs or DB rows.
+		extracted, err = extractor.Extract(r.Context(), receipt.ExtractRequest{
+			Data:            data,
+			ContentType:     sniffedType,
+			Filename:        filenameHint,
+			MerchantHistory: history,
+		})
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				writeProblemError(w, http.StatusGatewayTimeout, "receipt scanning timed out")
+				return
+			}
+			if errors.Is(err, context.Canceled) {
+				writeProblemError(w, http.StatusRequestTimeout, "receipt scanning was canceled")
+				return
+			}
+			log.Printf("receipt extraction failed: %s", truncateForLog(err.Error()))
+			writeProblemError(w, http.StatusBadGateway, "receipt scanning failed; please try again or enter items manually")
 			return
 		}
-		log.Printf("receipt extraction failed: %s", truncateForLog(err.Error()))
-		writeProblemError(w, http.StatusBadGateway, "receipt scanning failed; please try again or enter items manually")
-		return
+		extracted = receipt.NormalizeAndCheck(extracted, history)
+
+		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+		suggestedCategory, _ = ledger.SuggestCategoryFromFields(
+			extracted.Merchant,
+			"",
+			extracted.SuggestedTags,
+			buildCategoryHistory(activeExps),
+			groupCats,
+		)
+	} else {
+		extracted = receipt.ExtractionResult{
+			Icon:          "🧾",
+			SuggestedTags: []string{},
+			Items:         []receipt.LineItem{},
+			ParserMode:    receipt.ModeAttachOnly,
+			Warnings:      []string{},
+		}
 	}
-	extracted = receipt.NormalizeAndCheck(extracted, history)
 
 	// Abort before writing storage/DB if the client disconnected during extraction.
 	if err := r.Context().Err(); err != nil {
@@ -308,15 +413,6 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		writeProblemError(w, http.StatusInternalServerError, "failed to save receipt attachment metadata")
 		return
 	}
-
-	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
-	suggestedCategory, _ := ledger.SuggestCategoryFromFields(
-		extracted.Merchant,
-		"",
-		extracted.SuggestedTags,
-		buildCategoryHistory(activeExps),
-		groupCats,
-	)
 
 	resp := ScanReceiptResponse{
 		AttachmentID:         attachmentID,

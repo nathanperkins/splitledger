@@ -1066,7 +1066,7 @@ export function ItemDetailView({
               <thead>
                 <tr>
                   <th>Item</th>
-                  <th>Assigned</th>
+                  <th>{detail.split_mode === 'itemized' ? 'Assigned' : 'Split'}</th>
                   <th className="num">Qty</th>
                   <th className="num">Total</th>
                 </tr>
@@ -1074,6 +1074,12 @@ export function ItemDetailView({
               <tbody>
                 {detail.items.map((it, idx) => {
                   const refInfo = it.id ? refundableById[it.id] : undefined;
+                  const splitLabel =
+                    detail.split_mode === 'itemized' && it.assigned_user_ids.length > 0
+                      ? it.assigned_user_ids
+                          .map((id) => memberNameById[id] ?? id)
+                          .join(', ')
+                      : `Split via group rule (${detail.split_mode})`;
                   return (
                     <tr key={it.id ?? idx}>
                       <td>
@@ -1096,11 +1102,7 @@ export function ItemDetailView({
                           </div>
                         )}
                       </td>
-                      <td className="muted">
-                        {it.assigned_user_ids
-                          .map((id) => memberNameById[id] ?? id)
-                          .join(', ')}
-                      </td>
+                      <td className="muted">{splitLabel}</td>
                       <td className="num">{it.quantity}</td>
                       <td className="num">{formatCents(it.amount_cents)}</td>
                     </tr>
@@ -1109,7 +1111,9 @@ export function ItemDetailView({
                 {detail.tax_cents > 0 && (
                   <tr>
                     <td colSpan={3} className="muted">
-                      Tax (allocated proportionally)
+                      {detail.split_mode === 'itemized'
+                        ? 'Tax (allocated proportionally)'
+                        : 'Tax (on receipt)'}
                     </td>
                     <td className="num">{formatCents(detail.tax_cents)}</td>
                   </tr>
@@ -1117,7 +1121,9 @@ export function ItemDetailView({
                 {detail.tip_cents > 0 && (
                   <tr>
                     <td colSpan={3} className="muted">
-                      Tip (allocated proportionally)
+                      {detail.split_mode === 'itemized'
+                        ? 'Tip (allocated proportionally)'
+                        : 'Tip (on receipt)'}
                     </td>
                     <td className="num">{formatCents(detail.tip_cents)}</td>
                   </tr>

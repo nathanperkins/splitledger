@@ -117,7 +117,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerRefundRoutes(humaAPI)
 	s.registerSettlementRoutes(humaAPI)
 	s.registerRecurringAndExportRoutes(humaAPI, r)
-	s.registerReceiptRoutes(r)
+	s.registerReceiptRoutes(r, humaAPI)
 	s.registerImportRoutes(r, humaAPI)
 	s.registerAttachmentRoutes(r)
 
@@ -166,6 +166,7 @@ func authCacheHeadersMiddleware(next http.Handler) http.Handler {
 			p == "/api/auth/me" ||
 			p == "/api/auth/me/avatar" ||
 			p == "/api/auth/dev-users" ||
+			p == "/api/receipts/config" ||
 			strings.HasPrefix(p, "/api/push/") ||
 			strings.HasPrefix(p, "/api/invites/") ||
 			p == "/api/import-drafts" ||

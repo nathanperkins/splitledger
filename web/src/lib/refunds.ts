@@ -160,20 +160,31 @@ export function computeItemsRefundPreview(
 
   const lineAlloc = allocateExactBigInt(targetAmount, lineWeights);
   const credited: Record<string, number> = {};
+  const parentWeights: Record<string, number> = {};
+  for (const sp of expense.splits) {
+    parentWeights[sp.user_id] = sp.owed_cents;
+  }
 
-  for (const sel of selected) {
-    const item = byId.get(sel.expenseItemId);
-    if (!item) {
-      continue;
-    }
-    const lineCents = lineAlloc[item.expense_item_id] ?? 0;
-    const assigneeWeights: Record<string, number> = {};
-    for (const uid of item.assigned_user_ids) {
-      assigneeWeights[uid] = 1;
-    }
-    const itemCredits = allocateExactBigInt(lineCents, assigneeWeights);
-    for (const [uid, c] of Object.entries(itemCredits)) {
+  if (expense.split_mode !== 'itemized') {
+    const allocated = allocateExactBigInt(targetAmount, parentWeights);
+    for (const [uid, c] of Object.entries(allocated)) {
       credited[uid] = (credited[uid] ?? 0) + c;
+    }
+  } else {
+    for (const sel of selected) {
+      const item = byId.get(sel.expenseItemId);
+      if (!item) {
+        continue;
+      }
+      const lineCents = lineAlloc[item.expense_item_id] ?? 0;
+      const weights: Record<string, number> =
+        item.assigned_user_ids.length > 0
+          ? Object.fromEntries(item.assigned_user_ids.map((uid) => [uid, 1]))
+          : parentWeights;
+      const itemCredits = allocateExactBigInt(lineCents, weights);
+      for (const [uid, c] of Object.entries(itemCredits)) {
+        credited[uid] = (credited[uid] ?? 0) + c;
+      }
     }
   }
 

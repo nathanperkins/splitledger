@@ -309,3 +309,120 @@ func TestGroupState_NonPayerRecipientAndPendingAcrossCheckpoints(t *testing.T) {
 	}
 	assertOpenMatchesLifetime(t, st, "Alex", "Sam")
 }
+
+func TestComputeItemRefundSplits_NonItemizedParent(t *testing.T) {
+	allowed := map[string]struct{}{"Alex": {}, "Sam": {}}
+
+	// 1. Equal split with empty assigned_user_ids + tax -> proportional tax included, split 50/50.
+	res, err := ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundItems,
+		ParentSplitMode:   SplitEqual,
+		ParentAmountCents: 3800, // differs from items+tax (4400) due to coupon
+		ParentOwedByUser:  map[string]int64{"Alex": 1900, "Sam": 1900},
+		ParentItems: []ExpenseItem{
+			{ID: "soap", Name: "Dish Soap", AmountCents: 1000, Quantity: 1},
+			{ID: "hat", Name: "Running Hat", AmountCents: 3000, Quantity: 1},
+		},
+		ParentTaxCents: 400,
+		SelectedItems:  []RefundItemSelection{{ExpenseItemID: "soap", Quantity: 1}},
+		AllowedMembers: allowed,
+	})
+	if err != nil {
+		t.Fatalf("equal items refund failed: %v", err)
+	}
+	if res.AmountCents != 1100 || res.CreditedByUser["Alex"] != 550 || res.CreditedByUser["Sam"] != 550 {
+		t.Fatalf("got amount=%d credited=%v, want 1100 Alex=550 Sam=550", res.AmountCents, res.CreditedByUser)
+	}
+
+	// 2. Two 1-cent items on equal 50/50 parent allocate total once (1c each, zero rounding drift).
+	res, err = ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundItems,
+		ParentSplitMode:   SplitEqual,
+		ParentAmountCents: 100,
+		ParentOwedByUser:  map[string]int64{"Alex": 50, "Sam": 50},
+		ParentItems: []ExpenseItem{
+			{ID: "a", Name: "A", AmountCents: 1, Quantity: 1},
+			{ID: "b", Name: "B", AmountCents: 1, Quantity: 1},
+		},
+		SelectedItems: []RefundItemSelection{
+			{ExpenseItemID: "a", Quantity: 1},
+			{ExpenseItemID: "b", Quantity: 1},
+		},
+		AllowedMembers: allowed,
+	})
+	if err != nil {
+		t.Fatalf("two 1c items refund failed: %v", err)
+	}
+	if res.AmountCents != 2 || res.CreditedByUser["Alex"] != 1 || res.CreditedByUser["Sam"] != 1 {
+		t.Fatalf("got amount=%d credited=%v, want 2 Alex=1 Sam=1", res.AmountCents, res.CreditedByUser)
+	}
+
+	// 3. Percent 60/40 parent overrides any leftover item assignees.
+	res, err = ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundItems,
+		ParentSplitMode:   SplitPercent,
+		ParentAmountCents: 10000,
+		ParentOwedByUser:  map[string]int64{"Alex": 6000, "Sam": 4000},
+		ParentItems: []ExpenseItem{
+			{ID: "item1", Name: "Towel", AmountCents: 2500, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+		},
+		SelectedItems:  []RefundItemSelection{{ExpenseItemID: "item1", Quantity: 1}},
+		AllowedMembers: allowed,
+	})
+	if err != nil {
+		t.Fatalf("percent items refund failed: %v", err)
+	}
+	if res.CreditedByUser["Alex"] != 1500 || res.CreditedByUser["Sam"] != 1000 {
+		t.Fatalf("got credited=%v, want Alex=1500 Sam=1000", res.CreditedByUser)
+	}
+
+	// 4. parentSubtotal == 0 with tax > 0 on non-itemized parent requires explicit amount override
+	//    (since default subtotal+extra is 0), and allocates strictly by parent owed_cents.
+	res, err = ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundItems,
+		ParentSplitMode:   SplitEqual,
+		ParentAmountCents: 400,
+		ParentOwedByUser:  map[string]int64{"Alex": 200, "Sam": 200},
+		ParentItems: []ExpenseItem{
+			{ID: "free1", Name: "Promo Bag", AmountCents: 0, Quantity: 1},
+		},
+		ParentTaxCents: 400,
+		AmountCents:    400,
+		SelectedItems:  []RefundItemSelection{{ExpenseItemID: "free1", Quantity: 1}},
+		AllowedMembers: allowed,
+	})
+	if err != nil {
+		t.Fatalf("zero-subtotal tax override refund failed: %v", err)
+	}
+	if res.AmountCents != 400 || res.CreditedByUser["Alex"] != 200 || res.CreditedByUser["Sam"] != 200 {
+		t.Fatalf("got amount=%d credited=%v, want 400 Alex=200 Sam=200", res.AmountCents, res.CreditedByUser)
+	}
+
+	// 5. 3-way odd-cent conservation on non-itemized multi-item refund (two 2c items = 4c across 3 equal shares).
+	allowed3 := map[string]struct{}{"Alex": {}, "Jordan": {}, "Sam": {}}
+	res, err = ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundItems,
+		ParentSplitMode:   SplitEqual,
+		ParentAmountCents: 300,
+		ParentOwedByUser:  map[string]int64{"Alex": 100, "Jordan": 100, "Sam": 100},
+		ParentItems: []ExpenseItem{
+			{ID: "x", Name: "X", AmountCents: 2, Quantity: 1},
+			{ID: "y", Name: "Y", AmountCents: 2, Quantity: 1},
+		},
+		SelectedItems: []RefundItemSelection{
+			{ExpenseItemID: "x", Quantity: 1},
+			{ExpenseItemID: "y", Quantity: 1},
+		},
+		AllowedMembers: allowed3,
+	})
+	if err != nil {
+		t.Fatalf("3-way odd-cent refund failed: %v", err)
+	}
+	sum3 := res.CreditedByUser["Alex"] + res.CreditedByUser["Jordan"] + res.CreditedByUser["Sam"]
+	if res.AmountCents != 4 || sum3 != 4 {
+		t.Fatalf("3-way conservation failed: amount=%d sum=%d credited=%v", res.AmountCents, sum3, res.CreditedByUser)
+	}
+	if res.CreditedByUser["Alex"] != 2 || res.CreditedByUser["Jordan"] != 1 || res.CreditedByUser["Sam"] != 1 {
+		t.Fatalf("3-way tie-break mismatch: credited=%v", res.CreditedByUser)
+	}
+}

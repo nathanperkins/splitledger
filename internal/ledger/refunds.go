@@ -88,6 +88,7 @@ type RefundUserSnapshot struct {
 // RefundSplitInput holds the parameters required to compute exact refund credits.
 type RefundSplitInput struct {
 	Mode              RefundMode
+	ParentSplitMode   SplitMode
 	ParentAmountCents int64
 	ParentOwedByUser  map[string]int64
 	ParentItems       []ExpenseItem
@@ -195,6 +196,27 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		parentSubtotal.Add(parentSubtotal, big.NewInt(item.AmountCents))
 	}
 
+	parentIsNonItemized := in.ParentSplitMode != "" && in.ParentSplitMode != SplitItemized
+	validatedParentOwed := false
+	validateParentOwed := func() error {
+		if validatedParentOwed {
+			return nil
+		}
+		if len(in.ParentOwedByUser) == 0 {
+			return errors.New("items refund requires non-empty parent splits when items have no assigned members")
+		}
+		for uid, w := range in.ParentOwedByUser {
+			if err := validateMember(uid, in.AllowedMembers); err != nil {
+				return fmt.Errorf("parent split member: %w", err)
+			}
+			if w < 0 {
+				return fmt.Errorf("parent split for %q must be non-negative, got %d", uid, w)
+			}
+		}
+		validatedParentOwed = true
+		return nil
+	}
+
 	seen := make(map[string]struct{}, len(in.SelectedItems))
 	returnedSubs := make(map[string]int64, len(in.SelectedItems))
 	selectedSubTotal := new(big.Int)
@@ -215,18 +237,24 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		if sel.Quantity < 1 {
 			return RefundSplitResult{}, fmt.Errorf("item %q refund quantity must be at least 1, got %d", item.Name, sel.Quantity)
 		}
-		if len(item.AssignedUserIDs) == 0 {
-			return RefundSplitResult{}, fmt.Errorf("item %q has no assigned members", item.Name)
-		}
-		seenAssignees := make(map[string]struct{}, len(item.AssignedUserIDs))
-		for _, uid := range item.AssignedUserIDs {
-			if err := validateMember(uid, in.AllowedMembers); err != nil {
-				return RefundSplitResult{}, fmt.Errorf("item %q assignee: %w", item.Name, err)
+		if parentIsNonItemized || len(item.AssignedUserIDs) == 0 {
+			if err := validateParentOwed(); err != nil {
+				if len(in.ParentOwedByUser) == 0 && !parentIsNonItemized {
+					return RefundSplitResult{}, fmt.Errorf("item %q has no assigned members", item.Name)
+				}
+				return RefundSplitResult{}, err
 			}
-			if _, dup := seenAssignees[uid]; dup {
-				return RefundSplitResult{}, fmt.Errorf("item %q has duplicate assignee %q", item.Name, uid)
+		} else {
+			seenAssignees := make(map[string]struct{}, len(item.AssignedUserIDs))
+			for _, uid := range item.AssignedUserIDs {
+				if err := validateMember(uid, in.AllowedMembers); err != nil {
+					return RefundSplitResult{}, fmt.Errorf("item %q assignee: %w", item.Name, err)
+				}
+				if _, dup := seenAssignees[uid]; dup {
+					return RefundSplitResult{}, fmt.Errorf("item %q has duplicate assignee %q", item.Name, uid)
+				}
+				seenAssignees[uid] = struct{}{}
 			}
-			seenAssignees[uid] = struct{}{}
 		}
 
 		prior := in.PriorRefundedQty[item.ID]
@@ -284,28 +312,47 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		return RefundSplitResult{}, fmt.Errorf("allocate item refund amounts: %w", err)
 	}
 
-	credited := make(map[string]int64)
 	outItems := make([]RefundItemSelection, 0, len(in.SelectedItems))
 	for _, sel := range in.SelectedItems {
 		item := parentByID[sel.ExpenseItemID]
-		lineCents := lineAlloc[item.ID]
-
-		assigneeWeights := make(map[string]int64, len(item.AssignedUserIDs))
-		for _, uid := range item.AssignedUserIDs {
-			assigneeWeights[uid] = 1
-		}
-		itemCredits, err := AllocateExactWeights(lineCents, assigneeWeights)
-		if err != nil {
-			return RefundSplitResult{}, fmt.Errorf("allocate item %q credits: %w", item.Name, err)
-		}
-		for uid, c := range itemCredits {
-			credited[uid] += c
-		}
 		outItems = append(outItems, RefundItemSelection{
 			ExpenseItemID: item.ID,
 			Quantity:      sel.Quantity,
-			AmountCents:   lineCents,
+			AmountCents:   lineAlloc[item.ID],
 		})
+	}
+
+	var credited map[string]int64
+	if parentIsNonItemized {
+		// On non-itemized parents, allocate the entire item refund once against
+		// the parent's owed_cents weights to avoid per-item rounding drift.
+		credited, err = AllocateExactWeights(targetAmount, in.ParentOwedByUser)
+		if err != nil {
+			return RefundSplitResult{}, fmt.Errorf("allocate item refund by parent split: %w", err)
+		}
+	} else {
+		credited = make(map[string]int64)
+		for _, sel := range in.SelectedItems {
+			item := parentByID[sel.ExpenseItemID]
+			lineCents := lineAlloc[item.ID]
+
+			var weights map[string]int64
+			if len(item.AssignedUserIDs) == 0 {
+				weights = in.ParentOwedByUser
+			} else {
+				weights = make(map[string]int64, len(item.AssignedUserIDs))
+				for _, uid := range item.AssignedUserIDs {
+					weights[uid] = 1
+				}
+			}
+			itemCredits, allocErr := AllocateExactWeights(lineCents, weights)
+			if allocErr != nil {
+				return RefundSplitResult{}, fmt.Errorf("allocate item %q credits: %w", item.Name, allocErr)
+			}
+			for uid, c := range itemCredits {
+				credited[uid] += c
+			}
+		}
 	}
 
 	return RefundSplitResult{

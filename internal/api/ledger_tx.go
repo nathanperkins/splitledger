@@ -28,13 +28,13 @@ type ExpenseSplitDTO struct {
 	ShareValue float64 `json:"share_value"`
 }
 
-// ExpenseItemDTO represents a line item inside an itemized expense.
+// ExpenseItemDTO represents a line item attached to an expense.
 type ExpenseItemDTO struct {
 	ID              string   `json:"id,omitempty" maxLength:"128"`
 	Name            string   `json:"name" minLength:"1" maxLength:"200"`
 	AmountCents     int64    `json:"amount_cents" minimum:"0"`
 	Quantity        int      `json:"quantity" minimum:"1"`
-	AssignedUserIDs []string `json:"assigned_user_ids" minItems:"1" maxItems:"50"`
+	AssignedUserIDs []string `json:"assigned_user_ids" maxItems:"50" required:"false"`
 }
 
 // ReactionGroupDTO aggregates reactions of a single emoji on an expense or comment.
@@ -663,7 +663,15 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 			id = db.NewID()
 		}
 		name := strings.TrimSpace(it.Name)
-		assigned := slices.Clone(it.AssignedUserIDs)
+		assigned := []string{}
+		if len(it.AssignedUserIDs) > 0 {
+			assigned = make([]string, 0, len(it.AssignedUserIDs))
+			for _, uid := range it.AssignedUserIDs {
+				if trimmed := strings.TrimSpace(uid); trimmed != "" {
+					assigned = append(assigned, trimmed)
+				}
+			}
+		}
 		outDomain[i] = ledger.ExpenseItem{
 			ID:              id,
 			Name:            name,
@@ -682,6 +690,67 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 	return outDomain, outDTO
 }
 
+const (
+	maxExpenseItems    = 200
+	maxExpenseItemQty  = 10000
+	maxExpenseItemName = 200
+)
+
+func validateOptionalTaxTip(taxCents, tipCents int64) error {
+	if taxCents < 0 {
+		return fmt.Errorf("tax_cents must be non-negative, got %d", taxCents)
+	}
+	if taxCents > ledger.MaxLedgerAmountCents {
+		return fmt.Errorf("tax_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	}
+	if tipCents < 0 {
+		return fmt.Errorf("tip_cents must be non-negative, got %d", tipCents)
+	}
+	if tipCents > ledger.MaxLedgerAmountCents {
+		return fmt.Errorf("tip_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+	}
+	return nil
+}
+
+func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[string]struct{}) error {
+	if len(items) > maxExpenseItems {
+		return fmt.Errorf("at most %d items are allowed per expense", maxExpenseItems)
+	}
+	for i, it := range items {
+		if containsControlChar(it.Name) {
+			return fmt.Errorf("item %d name must not contain control characters", i)
+		}
+		name := strings.TrimSpace(it.Name)
+		if name == "" {
+			return fmt.Errorf("item %d name must not be empty", i)
+		}
+		if utf8.RuneCountInString(name) > maxExpenseItemName {
+			return fmt.Errorf("item %d (%q) name must be at most %d characters", i, name, maxExpenseItemName)
+		}
+		if it.AmountCents < 0 {
+			return fmt.Errorf("item %d (%q) amount_cents must be non-negative, got %d", i, name, it.AmountCents)
+		}
+		if it.AmountCents > ledger.MaxLedgerAmountCents {
+			return fmt.Errorf("item %d (%q) amount_cents exceeds maximum %d", i, name, ledger.MaxLedgerAmountCents)
+		}
+		if it.Quantity < 1 || it.Quantity > maxExpenseItemQty {
+			return fmt.Errorf("item %d (%q) quantity must be between 1 and %d", i, name, maxExpenseItemQty)
+		}
+		seen := make(map[string]struct{}, len(it.AssignedUserIDs))
+		for _, uid := range it.AssignedUserIDs {
+			trimmed := strings.TrimSpace(uid)
+			if _, ok := allowedMembers[trimmed]; !ok {
+				return fmt.Errorf("item %d (%q) assignee %q is not a group member", i, name, uid)
+			}
+			if _, dup := seen[trimmed]; dup {
+				return fmt.Errorf("item %d (%q) has duplicate assignee %q", i, name, trimmed)
+			}
+			seen[trimmed] = struct{}{}
+		}
+	}
+	return nil
+}
+
 func computeSplitsForCreate(
 	group sqlc.Group,
 	members groupMembersData,
@@ -695,6 +764,10 @@ func computeSplitsForCreate(
 	taxCents int64,
 	tipCents int64,
 ) (string, ledger.SplitResult, []ExpenseItemDTO, error) {
+	if err := validateOptionalTaxTip(taxCents, tipCents); err != nil {
+		return "", ledger.SplitResult{}, nil, err
+	}
+
 	mode := strings.TrimSpace(splitMode)
 	if mode == "" {
 		if amountCents <= 0 {
@@ -702,6 +775,13 @@ func computeSplitsForCreate(
 		}
 		if amountCents > ledger.MaxLedgerAmountCents {
 			return "", ledger.SplitResult{}, nil, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
+		}
+		var dtoItems []ExpenseItemDTO
+		if len(items) > 0 {
+			if err := validateOptionalStoredItems(items, members.Set); err != nil {
+				return "", ledger.SplitResult{}, nil, err
+			}
+			_, dtoItems = toDomainItems(items)
 		}
 		var cfgDTO DefaultSplitConfigDTO
 		if strings.TrimSpace(group.DefaultSplitConfigJson) != "" {
@@ -717,7 +797,7 @@ func computeSplitsForCreate(
 		if err != nil {
 			return "", ledger.SplitResult{}, nil, err
 		}
-		return group.DefaultSplitMode, res, nil, nil
+		return group.DefaultSplitMode, res, dtoItems, nil
 	}
 
 	lm := ledger.SplitMode(mode)
@@ -742,7 +822,15 @@ func computeSplitsForCreate(
 		dtoItems    []ExpenseItemDTO
 	)
 	if lm == ledger.SplitItemized {
+		if err := validateOptionalStoredItems(items, members.Set); err != nil {
+			return "", ledger.SplitResult{}, nil, err
+		}
 		domainItems, dtoItems = toDomainItems(items)
+	} else if len(items) > 0 {
+		if err := validateOptionalStoredItems(items, members.Set); err != nil {
+			return "", ledger.SplitResult{}, nil, err
+		}
+		_, dtoItems = toDomainItems(items)
 	}
 
 	in := ledger.SplitInput{
@@ -819,6 +907,10 @@ func computeSplitsForPatch(
 		tipCents = *p.TipCents
 	}
 
+	if err := validateOptionalTaxTip(taxCents, tipCents); err != nil {
+		return "", ledger.SplitResult{}, nil, 0, 0, false, err
+	}
+
 	if lm != ledger.SplitItemized {
 		if amount <= 0 {
 			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("amount_cents must be positive")
@@ -833,6 +925,11 @@ func computeSplitsForPatch(
 		if amount > ledger.MaxLedgerAmountCents {
 			return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("amount_cents exceeds maximum %d", ledger.MaxLedgerAmountCents)
 		}
+	}
+
+	allowedExistingIDs := make(map[string]struct{}, len(existingItems))
+	for _, it := range existingItems {
+		allowedExistingIDs[it.ID] = struct{}{}
 	}
 
 	in := ledger.SplitInput{
@@ -881,14 +978,13 @@ func computeSplitsForPatch(
 			}
 		}
 	case ledger.SplitItemized:
-		allowedExistingIDs := make(map[string]struct{}, len(existingItems))
-		for _, it := range existingItems {
-			allowedExistingIDs[it.ID] = struct{}{}
-		}
 		if p.Items != nil {
+			if err := validateOptionalStoredItems(p.Items, members.Set); err != nil {
+				return "", ledger.SplitResult{}, nil, 0, 0, false, err
+			}
 			itemsReplaced = true
 			in.Items, dtoItems = toDomainItemsPreservingIDs(p.Items, allowedExistingIDs)
-		} else if existing.SplitMode == string(ledger.SplitItemized) {
+		} else if existing.SplitMode == string(ledger.SplitItemized) || len(existingItems) > 0 {
 			existingDTO := make([]ExpenseItemDTO, 0, len(existingItems))
 			for _, it := range existingItems {
 				existingDTO = append(existingDTO, ExpenseItemDTO{
@@ -907,20 +1003,24 @@ func computeSplitsForPatch(
 		}
 	}
 
+	if lm != ledger.SplitItemized && p.Items != nil {
+		itemsReplaced = true
+		if len(p.Items) > 0 {
+			if err := validateOptionalStoredItems(p.Items, members.Set); err != nil {
+				return "", ledger.SplitResult{}, nil, 0, 0, false, err
+			}
+			_, dtoItems = toDomainItemsPreservingIDs(p.Items, allowedExistingIDs)
+		} else {
+			dtoItems = nil
+		}
+	}
+
 	res, err = ledger.ComputeSplits(in)
 	if err != nil {
 		return "", ledger.SplitResult{}, nil, 0, 0, false, err
 	}
 	if res.TotalCents > ledger.MaxLedgerAmountCents {
 		return "", ledger.SplitResult{}, nil, 0, 0, false, fmt.Errorf("computed grand total exceeds maximum %d", ledger.MaxLedgerAmountCents)
-	}
-	if lm != ledger.SplitItemized {
-		taxCents = 0
-		tipCents = 0
-		if existing.SplitMode == string(ledger.SplitItemized) {
-			itemsReplaced = true
-			dtoItems = nil
-		}
 	}
 	return string(lm), res, dtoItems, taxCents, tipCents, itemsReplaced, nil
 }

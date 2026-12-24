@@ -868,6 +868,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/receipts/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get receipt scanner configuration
+         * @description Reports whether live Gemini extraction is configured on the server or whether opt-in parsing runs in deterministic mock mode.
+         */
+        get: operations["get-receipt-config"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1101,7 +1121,7 @@ export interface components {
             expense_date: string;
             /** @description Optional emoji icon (auto-suggested if omitted) */
             icon?: string;
-            /** @description Line items for itemized splits */
+            /** @description Optional line items (used for split math in itemized mode; stored for visibility and item refunds in any mode) */
             items?: components["schemas"]["ExpenseItemDTO"][] | null;
             /** @description Optional arbitrary key/value metadata (max 30 entries) */
             metadata?: {
@@ -1139,12 +1159,12 @@ export interface components {
             tags?: string[] | null;
             /**
              * Format: int64
-             * @description Tax amount in cents for itemized splits
+             * @description Optional tax amount in cents
              */
             tax_cents?: number;
             /**
              * Format: int64
-             * @description Tip amount in cents for itemized splits
+             * @description Optional tip amount in cents
              */
             tip_cents?: number;
         };
@@ -1543,7 +1563,7 @@ export interface components {
         ExpenseItemDTO: {
             /** Format: int64 */
             amount_cents: number;
-            assigned_user_ids: string[] | null;
+            assigned_user_ids?: string[] | null;
             id?: string;
             name: string;
             /** Format: int64 */
@@ -2046,6 +2066,23 @@ export interface components {
             entity_id: string;
             entity_type: string;
             reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+        };
+        ReceiptConfigOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReceiptConfigOutputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description Extraction mode used when the user opts in to parsing
+             * @enum {string}
+             */
+            extraction_mode: "gemini" | "mock";
+            /** @description Whether a live Gemini API key is configured on the server */
+            gemini_configured: boolean;
+            /** @description Configured Gemini model name when live extraction is enabled */
+            gemini_model: string;
         };
         RecurringRuleDTO: {
             /**
@@ -4351,6 +4388,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-receipt-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptConfigOutputBody"];
                 };
             };
             /** @description Error */

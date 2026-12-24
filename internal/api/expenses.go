@@ -78,9 +78,9 @@ type createExpenseInput struct {
 		ExactCents         map[string]int64   `json:"exact_cents,omitempty" doc:"Exact cent amounts per user ID"`
 		Percents           map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
 		Shares             map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
-		Items              []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200" doc:"Line items for itemized splits"`
-		TaxCents           int64              `json:"tax_cents,omitempty" minimum:"0" doc:"Tax amount in cents for itemized splits"`
-		TipCents           int64              `json:"tip_cents,omitempty" minimum:"0" doc:"Tip amount in cents for itemized splits"`
+		Items              []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200" doc:"Optional line items (used for split math in itemized mode; stored for visibility and item refunds in any mode)"`
+		TaxCents           int64              `json:"tax_cents,omitempty" minimum:"0" doc:"Optional tax amount in cents"`
+		TipCents           int64              `json:"tip_cents,omitempty" minimum:"0" doc:"Optional tip amount in cents"`
 		ReceiptURI         string             `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional local:// receipt attachment URI"`
 		Comment            string             `json:"comment,omitempty" maxLength:"2000" doc:"Optional initial comment"`
 		RepeatMonthly      bool               `json:"repeat_monthly,omitempty" doc:"When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses)"`
@@ -528,10 +528,6 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		expID := db.NewID()
 		taxCents := in.Body.TaxCents
 		tipCents := in.Body.TipCents
-		if mode != string(ledger.SplitItemized) {
-			taxCents = 0
-			tipCents = 0
-		}
 
 		if _, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
 			ID:                expID,
@@ -1090,7 +1086,8 @@ func (s *server) applyExpenseUpdateTx(
 
 	// Protect active items-mode refunds against losing referenced items, lowering
 	// quantity below already-refunded amounts, or switching away from itemized mode.
-	if existing.SplitMode == string(ledger.SplitItemized) && (mode != string(ledger.SplitItemized) || itemsReplaced) {
+	switchingOffItemized := existing.SplitMode == string(ledger.SplitItemized) && mode != string(ledger.SplitItemized)
+	if switchingOffItemized || itemsReplaced {
 		expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
 			GroupID:   group.ID,
 			ExpenseID: existing.ID,
@@ -1100,6 +1097,7 @@ func (s *server) applyExpenseUpdateTx(
 		}
 		hasActiveItemRefund := false
 		priorItemQty := make(map[string]int)
+		priorItemCents := make(map[string]int64)
 		for _, r := range expRefunds {
 			if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
 				continue
@@ -1107,10 +1105,11 @@ func (s *server) applyExpenseUpdateTx(
 			hasActiveItemRefund = true
 			for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
 				priorItemQty[sel.ExpenseItemID] += sel.Quantity
+				priorItemCents[sel.ExpenseItemID] += sel.AmountCents
 			}
 		}
 		if hasActiveItemRefund {
-			if mode != string(ledger.SplitItemized) {
+			if switchingOffItemized {
 				return expenseUpdateResult{}, huma.Error409Conflict("cannot switch split_mode away from itemized while active item refunds exist")
 			}
 			newItemByID := make(map[string]ExpenseItemDTO, len(dtoItems))
@@ -1128,6 +1127,10 @@ func (s *server) applyExpenseUpdateTx(
 				}
 				if newIt.Quantity < refundedQty {
 					return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
+				}
+				refundedCents := priorItemCents[oldIt.ID]
+				if newIt.AmountCents < refundedCents && newIt.AmountCents < oldIt.AmountCents {
+					return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatCents(newIt.AmountCents), ledger.FormatCents(refundedCents)))
 				}
 			}
 		}

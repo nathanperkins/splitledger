@@ -25,11 +25,13 @@ net[U] += credited[U] - received[U]
 Every refund uses one of four modes:
 
 1. **`full` (entire order):** Reverses the parent expense's exact original `expense_splits`. Works identically whether the original payment was split equally, by exact amounts, by percentage, by shares, or itemized with tax and tip.
-2. **`items` (single or multiple items on an itemized order, e.g., Amazon/Costco/Target):**
+2. **`items` (single or multiple items on any order with stored `items[]`, e.g., Amazon/Costco/Target):**
    - User selects one or more line items from the parent expense (and the returned `quantity` when the original item has `quantity > 1`).
    - Defaults `amount_cents` to `selected_items_subtotal + proportional_original_tax` (and tip if applicable), while keeping the final amount editable if the merchant deducted a return-shipping/restocking fee or issued a slightly different credit.
-   - Splits the refund **strictly according to how each selected item was originally split** — 100% to a single person for a solo-assigned item, or divided among the item's original assignees for a shared item. Any fee/rounding/tax adjustment distributes proportionally across the selected items using largest-remainder cent conservation.
+   - On **`itemized`** expenses, splits the refund **strictly according to each selected item's original assignees** — 100% to a single person for a solo-assigned item, or divided among the item's original assignees for a shared item.
+   - On **non-itemized** expenses (`equal`, `exact`, `percent`, `shares`) that have stored `items[]`, splits the computed refund **according to the parent expense's actual `owed_cents` split ratio** using largest-remainder cent conservation (no per-item assignees required).
    - Tracks cumulative refunded quantities per `expense_item_id` (excluding soft-deleted refunds) so the UI shows remaining refundable quantities and rejects attempts to refund more than the un-refunded quantity.
+   - Protects referenced stored items from deletion or quantity reduction below already-refunded quantities on any split mode, and prevents switching away from `itemized` while active item refunds exist.
 3. **`proportional` (partial order refund):** Scales any partial refund amount across all participants strictly in proportion to the parent expense's overall split ratio (e.g., 60/40 stays 60/40) using largest-remainder cent conservation.
 4. **`custom` (explicit per-person amounts):** Credits exact amounts per participant (must sum strictly to `amount_cents`), handling single-person item returns on non-itemized orders.
 
