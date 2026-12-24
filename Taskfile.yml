@@ -9,6 +9,7 @@ vars:
   BACKUP_DIR: '{{.BACKUP_DIR | default "data/backups"}}'
   BIN: '{{.BIN | default "bin/splitledger"}}'
   PORT: '{{.PORT | default "8080"}}'
+  HOST: '{{.HOST | default "localhost"}}'
 
 tasks:
   default:
@@ -72,9 +73,9 @@ tasks:
       - go run ./cmd/server
 
   dev:web:
-    desc: Run Vite frontend dev server (proxies /api to localhost:8080)
+    desc: Run Vite frontend dev server (proxies /api to localhost:8080; override HOST=0.0.0.0 for LAN)
     cmds:
-      - pnpm --dir web run dev
+      - pnpm --dir web run dev -- --host "{{.HOST}}"
 
   # ---------------------------------------------------------------------------
   # Build & Run
