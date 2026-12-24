@@ -86,7 +86,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         dialog.locator("#add-exp-date").fill(today_iso)
         dialog.locator("#add-exp-amount").fill("100.00")
         dialog.locator("#add-exp-comment").fill("Keep this receipt note")
-        dialog.locator("#add-exp-meta").fill("ORD-1001")
+        dialog.get_by_role("button", name="+ Add pair").click()
+        dialog.get_by_label("Metadata key 1").fill("note")
+        dialog.get_by_label("Metadata value 1").fill("ORD-1001")
         dialog.get_by_role("button", name="Add Expense", exact=True).click()
         expect(dialog).to_be_hidden()
 

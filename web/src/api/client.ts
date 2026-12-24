@@ -11,6 +11,7 @@ type RawExpenseCommentDTO = components['schemas']['ExpenseCommentDTO'];
 type RawReactionGroupDTO = components['schemas']['ReactionGroupDTO'];
 type RawEditPreviewResponse = components['schemas']['EditPreviewResponse'];
 type RawTagSuggestResponse = components['schemas']['TagSuggestOutputBody'];
+type RawGroupSuggestionsResponse = components['schemas']['GroupSuggestionsResponse'];
 type RawCreateSettlementResponse = components['schemas']['CreateSettlementOutputBody'];
 type RawRefundDTO = components['schemas']['RefundDTO'];
 type RawRefundableItemDTO = components['schemas']['RefundableItemDTO'];
@@ -68,6 +69,13 @@ export type DuplicateMatchDTO = components['schemas']['DuplicateMatchDTO'];
 export type CheckDuplicatesInput = components['schemas']['CheckDuplicatesInputBody'];
 export type CheckDuplicatesResponse = Omit<RawCheckDuplicatesResponse, 'matches'> & {
   matches: DuplicateMatchDTO[];
+};
+export type GroupSuggestionsResponse = Omit<
+  RawGroupSuggestionsResponse,
+  'tags' | 'metadata_keys'
+> & {
+  tags: string[];
+  metadata_keys: string[];
 };
 
 export type UserDTO = components['schemas']['UserDTO'];
@@ -569,6 +577,21 @@ export const api = {
       { signal },
     );
     return { ...raw, tags: raw.tags ?? [] };
+  },
+
+  getGroupSuggestions: async (
+    groupId: string,
+    signal?: AbortSignal,
+  ): Promise<GroupSuggestionsResponse> => {
+    const raw = await request<RawGroupSuggestionsResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/suggestions`,
+      { signal },
+    );
+    return {
+      ...raw,
+      tags: raw.tags ?? [],
+      metadata_keys: raw.metadata_keys ?? [],
+    };
   },
 
   checkDuplicates: async (

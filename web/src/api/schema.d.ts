@@ -616,6 +616,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List group autocomplete suggestions
+         * @description Returns distinct normalized tags and metadata keys used in the group, ranked by frequency then alphabetically (up to 200 each).
+         */
+        get: operations["get-group-suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/tags/suggest": {
         parameters: {
             query?: never;
@@ -1605,6 +1625,18 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "member";
             venmo_handle: string;
+        };
+        GroupSuggestionsResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/GroupSuggestionsResponse.json
+             */
+            readonly $schema?: string;
+            /** @description Distinct metadata keys used in non-deleted expenses, ranked by frequency then alphabetically (max 200) */
+            metadata_keys: string[] | null;
+            /** @description Distinct normalized tags used in non-deleted expenses and active recurring rules, ranked by frequency then alphabetically (max 200) */
+            tags: string[] | null;
         };
         GroupSummaryDTO: {
             /** @description Ordered list of exclusive categories available in this group */
@@ -3792,6 +3824,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpendingSummaryDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-group-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupSuggestionsResponse"];
                 };
             };
             /** @description Error */

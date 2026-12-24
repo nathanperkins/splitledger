@@ -34,6 +34,7 @@ import {
   parseScaledDecimalBigInt,
 } from '../lib/money';
 import { ModalDialog } from './ModalDialog';
+import { TagsAutocompleteInput } from './TagsAutocompleteInput';
 
 const MAX_IMPORT_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB
 const WEIGHT_SCALE_DECIMALS = 6;
@@ -46,6 +47,7 @@ interface ImportViewProps {
   drafts: ImportDraftSummaryDTO[];
   draftsLoading: boolean;
   draftsError: string;
+  suggestedTags?: string[];
   onDraftsChanged: () => void;
   onCommitted: () => void;
   onViewLedger: () => void;
@@ -470,6 +472,7 @@ export function ImportView({
   drafts,
   draftsLoading,
   draftsError,
+  suggestedTags = [],
   onDraftsChanged,
   onCommitted,
   onViewLedger,
@@ -2432,18 +2435,19 @@ export function ImportView({
                           </div>
 
                           <div className="field import-field-tags">
-                            <label htmlFor={tagsId}>Tags</label>
-                            <input
+                            <TagsAutocompleteInput
                               id={tagsId}
-                              type="text"
-                              className="input input-compact"
+                              label="Tags"
+                              compact
+                              showSuggestionsOnlyWhenFocused
                               placeholder="groceries, dining"
+                              availableTags={suggestedTags}
                               disabled={controlsDisabled}
                               value={local.tagsText}
-                              onChange={(e) =>
+                              onChange={(next) =>
                                 updateRowField(row.id, (prev) => ({
                                   ...prev,
-                                  tagsText: e.target.value,
+                                  tagsText: next,
                                 }))
                               }
                             />

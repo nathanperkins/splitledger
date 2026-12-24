@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -31,6 +33,22 @@ type tagSuggestOutput struct {
 		Tags     []string `json:"tags"`
 		Icon     string   `json:"icon"`
 	}
+}
+
+const maxGroupSuggestions = 200
+
+type groupSuggestionsInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+}
+
+// GroupSuggestionsResponse returns distinct group tags and metadata keys for autocomplete.
+type GroupSuggestionsResponse struct {
+	Tags         []string `json:"tags" doc:"Distinct normalized tags used in non-deleted expenses and active recurring rules, ranked by frequency then alphabetically (max 200)"`
+	MetadataKeys []string `json:"metadata_keys" doc:"Distinct metadata keys used in non-deleted expenses, ranked by frequency then alphabetically (max 200)"`
+}
+
+type groupSuggestionsOutput struct {
+	Body GroupSuggestionsResponse
 }
 
 type expensePathInput struct {
@@ -141,6 +159,15 @@ func (s *server) registerExpenseRoutes(humaAPI huma.API) {
 		Description: "Suggests normalized tags and an emoji icon from group merchant history and deterministic rules.",
 		Tags:        []string{"Expenses"},
 	}, s.handleSuggestTags)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-group-suggestions",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/suggestions",
+		Summary:     "List group autocomplete suggestions",
+		Description: "Returns distinct normalized tags and metadata keys used in the group, ranked by frequency then alphabetically (up to 200 each).",
+		Tags:        []string{"Expenses"},
+	}, s.handleGetGroupSuggestions)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID:   "create-expense",
@@ -281,6 +308,85 @@ func (s *server) handleSuggestTags(ctx context.Context, in *tagSuggestInput) (*t
 	out.Body.Category = category
 	out.Body.Tags = tags
 	out.Body.Icon = icon
+	return out, nil
+}
+
+func rankSuggestions(counts map[string]int, limit int) []string {
+	if len(counts) == 0 || limit <= 0 {
+		return []string{}
+	}
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		if c := cmp.Compare(counts[b], counts[a]); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	})
+	if len(keys) > limit {
+		keys = keys[:limit]
+	}
+	return keys
+}
+
+func (s *server) handleGetGroupSuggestions(ctx context.Context, in *groupSuggestionsInput) (*groupSuggestionsOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	out := &groupSuggestionsOutput{
+		Body: GroupSuggestionsResponse{
+			Tags:         []string{},
+			MetadataKeys: []string{},
+		},
+	}
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		exps, err := q.ListGroupActiveExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		rules, err := q.ListGroupRecurringRules(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		tagCounts := make(map[string]int)
+		metaKeyCounts := make(map[string]int)
+		for _, exp := range exps {
+			for _, tag := range ledger.NormalizeTags(parseTagsJSON(exp.TagsJson)) {
+				tagCounts[tag]++
+			}
+			for key := range parseMetadataJSON(exp.MetadataJson) {
+				trimmed := strings.TrimSpace(key)
+				if trimmed != "" {
+					metaKeyCounts[trimmed]++
+				}
+			}
+		}
+		for _, rule := range rules {
+			if rule.Active != 1 {
+				continue
+			}
+			for _, tag := range ledger.NormalizeTags(parseTagsJSON(rule.TagsJson)) {
+				tagCounts[tag]++
+			}
+		}
+		out.Body.Tags = rankSuggestions(tagCounts, maxGroupSuggestions)
+		out.Body.MetadataKeys = rankSuggestions(metaKeyCounts, maxGroupSuggestions)
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("list group suggestions failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load group suggestions")
+	}
 	return out, nil
 }
 
@@ -491,6 +597,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			Splits:       splitRes.OwedByUser,
 			Category:     category,
 			Tags:         normTags,
+			Metadata:     metadata,
 		}
 		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, ledger.FormatCents(splitRes.TotalCents))
 		pushBody = summary
@@ -1034,6 +1141,7 @@ func (s *server) applyExpenseUpdateTx(
 		Splits:       beforeOwed,
 		Category:     existingCategory,
 		Tags:         parseTagsJSON(existing.TagsJson),
+		Metadata:     parseMetadataJSON(existing.MetadataJson),
 	}
 
 	now := db.NowRFC3339()
@@ -1127,6 +1235,7 @@ func (s *server) applyExpenseUpdateTx(
 		Splits:        splitRes.OwedByUser,
 		Category:      updated.Category,
 		Tags:          tags,
+		Metadata:      metadata,
 		AdjDeltaCents: adjDelta,
 		AdjDetail:     adjDetail,
 	}
