@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -31,15 +34,21 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	exportOpenAPI := flag.String("export-openapi", "", "Write formatted OpenAPI JSON to the given path and exit")
 	flag.Parse()
 
 	if *exportOpenAPI != "" {
 		_, humaAPI := api.NewRouter(api.Deps{})
 		if err := writeOpenAPI(*exportOpenAPI, humaAPI.OpenAPI()); err != nil {
-			log.Fatalf("export openapi: %v", err)
+			return fmt.Errorf("export openapi: %w", err)
 		}
-		return
+		return nil
 	}
 
 	env := strings.ToLower(strings.TrimSpace(envOrDefault("ENV", "development")))
@@ -48,31 +57,48 @@ func main() {
 
 	sessionSecret, err := resolveSessionSecret(os.Getenv("SESSION_SECRET"), isProd)
 	if err != nil {
-		log.Fatalf("session configuration: %v", err)
+		return fmt.Errorf("session configuration: %w", err)
 	}
 	sessions, err := auth.NewSessionManager(sessionSecret, isProd)
 	if err != nil {
-		log.Fatalf("init session manager: %v", err)
+		return fmt.Errorf("init session manager: %w", err)
 	}
 
 	dbPath := envOrDefault("DATABASE_PATH", "data/splitledger.db")
 	dbConn, err := db.Open(context.Background(), dbPath)
 	if err != nil {
-		log.Fatalf("open database %q: %v", dbPath, err)
+		return fmt.Errorf("open database %q: %w", dbPath, err)
 	}
-	defer func() { _ = dbConn.Close() }()
+	defer func() {
+		if closeErr := dbConn.Close(); closeErr != nil {
+			log.Printf("close database %q: %v", dbPath, closeErr)
+		}
+	}()
 
 	attachmentsDir := envOrDefault("ATTACHMENTS_DIR", "data/attachments")
 	localStore, err := storage.NewLocalStorage(attachmentsDir)
 	if err != nil {
-		log.Fatalf("open attachments dir %q: %v", attachmentsDir, err)
+		return fmt.Errorf("open attachments dir %q: %w", attachmentsDir, err)
 	}
-	defer func() { _ = localStore.Close() }()
+	defer func() {
+		if closeErr := localStore.Close(); closeErr != nil {
+			log.Printf("close attachments dir %q: %v", attachmentsDir, closeErr)
+		}
+	}()
 
 	oauthCfg := auth.OAuthConfig{
 		ClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
 		RedirectURL:  os.Getenv("GOOGLE_REDIRECT_URL"),
+	}
+
+	allowedEmails, err := parseAllowedEmails(os.Getenv("ALLOWED_EMAILS"))
+	if err != nil {
+		return fmt.Errorf("ALLOWED_EMAILS configuration: %w", err)
+	}
+	allowAnyEmail, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("ALLOW_ANY_EMAIL")))
+	if isProd && oauthCfg.Configured() && len(allowedEmails) == 0 && !allowAnyEmail {
+		return fmt.Errorf("ALLOWED_EMAILS must be set in production when Google OAuth is configured (or set ALLOW_ANY_EMAIL=true)")
 	}
 
 	receiptScanner := receipt.NewScanner(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
@@ -95,16 +121,17 @@ func main() {
 	}
 
 	r, _ := api.NewRouter(api.Deps{
-		DB:           dbConn,
-		Queries:      queries,
-		Sessions:     sessions,
-		OAuth:        oauthCfg,
-		Storage:      localStore,
-		Receipts:     receiptScanner,
-		StatementPDF: statementPDF,
-		Push:         pushSvc,
-		Env:          env,
-		DevAuth:      devAuth,
+		DB:            dbConn,
+		Queries:       queries,
+		Sessions:      sessions,
+		OAuth:         oauthCfg,
+		AllowedEmails: allowedEmails,
+		Storage:       localStore,
+		Receipts:      receiptScanner,
+		StatementPDF:  statementPDF,
+		Push:          pushSvc,
+		Env:           env,
+		DevAuth:       devAuth,
 	})
 
 	if devAuth {
@@ -117,7 +144,7 @@ func main() {
 			SeedDemoEnv:    os.Getenv("SEED_DEMO"),
 		})
 		if err != nil {
-			log.Fatalf("seed demo data: %v", err)
+			return fmt.Errorf("seed demo data: %w", err)
 		}
 		if seeded {
 			log.Printf("seeded demo users, Household, Tahoe Trip, and Costa Rica Trip groups")
@@ -129,9 +156,11 @@ func main() {
 		mountSPA(r, distDir)
 	}
 
+	bindAddr := os.Getenv("BIND_ADDR")
 	port := envOrDefault("PORT", "8080")
+	listenAddr := resolveListenAddr(bindAddr, port)
 	srv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              listenAddr,
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -142,9 +171,97 @@ func main() {
 	if devAuth {
 		log.Printf("WARNING: DEV_AUTH is enabled (env=%s); /api/auth/dev-switch is active", env)
 	}
-	log.Printf("SplitLedger server listening on http://localhost:%s (env=%s, dev_auth=%t)", port, env, devAuth)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("server failed: %v", err)
+	displayAddr := listenAddr
+	if strings.HasPrefix(listenAddr, ":") {
+		displayAddr = "localhost" + listenAddr
+	}
+	if len(allowedEmails) > 0 {
+		log.Printf("SplitLedger server listening on http://%s (env=%s, dev_auth=%t, allowed_emails=%d)", displayAddr, env, devAuth, len(allowedEmails))
+	} else {
+		log.Printf("SplitLedger server listening on http://%s (env=%s, dev_auth=%t)", displayAddr, env, devAuth)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := runServer(ctx, srv, 10*time.Second); err != nil {
+		return fmt.Errorf("server error: %w", err)
+	}
+	return nil
+}
+
+func parseAllowedEmails(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		email := strings.ToLower(strings.TrimSpace(part))
+		if email == "" {
+			continue
+		}
+		local, domain, ok := strings.Cut(email, "@")
+		if !ok || local == "" || domain == "" || strings.ContainsAny(email, " \t\r\n") {
+			return nil, fmt.Errorf("invalid email entry in ALLOWED_EMAILS")
+		}
+		if _, exists := seen[email]; exists {
+			continue
+		}
+		seen[email] = struct{}{}
+		out = append(out, email)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("ALLOWED_EMAILS is set but contains no valid email addresses")
+	}
+	return out, nil
+}
+
+func resolveListenAddr(bindAddr, port string) string {
+	p := strings.TrimPrefix(strings.TrimSpace(port), ":")
+	if p == "" {
+		p = "8080"
+	}
+	host := strings.TrimSpace(bindAddr)
+	host = strings.TrimPrefix(host, "[")
+	host = strings.TrimSuffix(host, "]")
+	if host == "" {
+		return ":" + p
+	}
+	return net.JoinHostPort(host, p)
+}
+
+func runServer(ctx context.Context, srv *http.Server, shutdownTimeout time.Duration) error {
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", srv.Addr, err)
+	}
+	return runServerWithListener(ctx, srv, ln, shutdownTimeout)
+}
+
+func runServerWithListener(ctx context.Context, srv *http.Server, ln net.Listener, shutdownTimeout time.Duration) error {
+	errCh := make(chan error, 1)
+	go func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			errCh <- err
+			return
+		}
+		errCh <- nil
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		log.Printf("shutdown signal received; draining connections (timeout=%s)", shutdownTimeout)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		shutdownErr := srv.Shutdown(shutdownCtx)
+		serveErr := <-errCh
+		if shutdownErr != nil {
+			return shutdownErr
+		}
+		return serveErr
 	}
 }
 

@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (gitignored) and replace with your GCP project ID.
+project_id = "YOUR_PROJECT_ID"
+
+# Always Free regions: us-west1 (Oregon), us-central1 (Iowa), us-east1 (South Carolina).
+region = "us-west1"
+zone   = "us-west1-b"
+
+# Optional overrides:
+# instance_name          = "splitledger"
+# backup_bucket_name     = "YOUR_UNIQUE_BACKUP_BUCKET_NAME"
+# artifact_registry_repo = "splitledger"
+# disk_size_gb           = 30
+# backup_retention_days  = 30
+# enable_oslogin         = true

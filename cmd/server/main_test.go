@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nathanperkins/splitledger/internal/api"
 )
@@ -124,4 +129,160 @@ func TestResolveDevAuthAndSessionSecret(t *testing.T) {
 	if len(got) != 32 {
 		t.Fatalf("trimmed secret len = %d, want 32", len(got))
 	}
+}
+
+func TestParseAllowedEmails(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		want    []string
+		wantErr bool
+	}{
+		{"empty", "", nil, false},
+		{"whitespace only fails closed", "   , ,  ", nil, true},
+		{"invalid entry missing @", "alex@example.com, not-an-email", nil, true},
+		{"invalid entry internal space", "alex smith@example.com", nil, true},
+		{"normalizes and deduplicates", " Alex@Example.com, sam@example.com , alex@example.com ,", []string{"alex@example.com", "sam@example.com"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseAllowedEmails(tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseAllowedEmails(%q) error = nil, want error", tc.raw)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseAllowedEmails(%q) unexpected error: %v", tc.raw, err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("parseAllowedEmails(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveListenAddr(t *testing.T) {
+	cases := []struct {
+		bindAddr string
+		port     string
+		want     string
+	}{
+		{"", "8080", ":8080"},
+		{"", ":9090", ":9090"},
+		{"", "", ":8080"},
+		{"127.0.0.1", "8080", "127.0.0.1:8080"},
+		{"  127.0.0.1  ", " 9090 ", "127.0.0.1:9090"},
+		{"::1", "8080", "[::1]:8080"},
+		{"[::1]", "8080", "[::1]:8080"},
+	}
+	for _, tc := range cases {
+		if got := resolveListenAddr(tc.bindAddr, tc.port); got != tc.want {
+			t.Errorf("resolveListenAddr(%q, %q) = %q, want %q", tc.bindAddr, tc.port, got, tc.want)
+		}
+	}
+}
+
+func TestRunServerGracefulShutdown(t *testing.T) {
+	t.Run("drains in-flight request before exit", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen ephemeral port: %v", err)
+		}
+		addr := ln.Addr().String()
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		srv := &http.Server{
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				close(started)
+				<-release
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("drained"))
+			}),
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		serveErrCh := make(chan error, 1)
+		go func() {
+			serveErrCh <- runServerWithListener(ctx, srv, ln, 5*time.Second)
+		}()
+
+		respErrCh := make(chan error, 1)
+		go func() {
+			resp, reqErr := http.Get("http://" + addr)
+			if reqErr != nil {
+				respErrCh <- reqErr
+				return
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				respErrCh <- errors.New("unexpected status")
+				return
+			}
+			respErrCh <- nil
+		}()
+
+		<-started
+		cancel()
+		time.Sleep(50 * time.Millisecond)
+		close(release)
+
+		if err := <-respErrCh; err != nil {
+			t.Fatalf("in-flight request failed: %v", err)
+		}
+		select {
+		case err := <-serveErrCh:
+			if err != nil {
+				t.Fatalf("runServerWithListener returned error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for graceful shutdown")
+		}
+	})
+
+	t.Run("returns deadline exceeded when request stalls past timeout", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen ephemeral port: %v", err)
+		}
+		addr := ln.Addr().String()
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+		srv := &http.Server{
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				close(started)
+				<-release
+				w.WriteHeader(http.StatusOK)
+			}),
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		serveErrCh := make(chan error, 1)
+		go func() {
+			serveErrCh <- runServerWithListener(ctx, srv, ln, 50*time.Millisecond)
+		}()
+
+		go func() {
+			resp, reqErr := http.Get("http://" + addr)
+			if reqErr == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+
+		<-started
+		cancel()
+
+		select {
+		case err := <-serveErrCh:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("runServerWithListener error = %v, want context.DeadlineExceeded", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for shutdown timeout error")
+		}
+	})
 }

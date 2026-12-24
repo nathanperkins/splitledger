@@ -318,6 +318,7 @@ type scenarioContext struct {
 	secondViewJSON        []byte
 	lastSettlementMethod  string
 	oauthState            *http.Cookie
+	allowedEmails         []string
 	env                   string
 	balanceBeforeDue      map[string]int64
 	receiptExtractor      receipt.Extractor
@@ -391,16 +392,17 @@ func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth a
 	}
 
 	router, _ := api.NewRouter(api.Deps{
-		DB:           sqlDB,
-		Queries:      sc.queries,
-		Sessions:     sessions,
-		OAuth:        oauth,
-		Storage:      store,
-		Receipts:     sc.receiptExtractor,
-		StatementPDF: stmtPDF,
-		Push:         pushSvc,
-		Env:          env,
-		DevAuth:      devAuth,
+		DB:            sqlDB,
+		Queries:       sc.queries,
+		Sessions:      sessions,
+		OAuth:         oauth,
+		AllowedEmails: sc.allowedEmails,
+		Storage:       store,
+		Receipts:      sc.receiptExtractor,
+		StatementPDF:  stmtPDF,
+		Push:          pushSvc,
+		Env:           env,
+		DevAuth:       devAuth,
 	})
 	sc.server = httptest.NewServer(router)
 	sc.client = &http.Client{

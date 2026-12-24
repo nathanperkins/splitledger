@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+export HOME=/root
+
+# Add 1 GB swapfile (created 0600 from the start) so the 1 GB RAM e2-micro has headroom during image pulls/updates.
+if [[ ! -f /swapfile ]]; then
+  (umask 077 && fallocate -l 1G /swapfile)
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# Install prerequisites and add Docker's official Debian 12 APT repo (docker-compose-plugin is not in default Debian 12 repos).
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates \
+  curl \
+  unattended-upgrades \
+  apt-listchanges
+
+install -d -m 0755 /etc/apt/keyrings
+if [[ ! -f /etc/apt/keyrings/docker.asc ]]; then
+  curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+fi
+
+. /etc/os-release
+cat > /etc/apt/sources.list.d/docker.list <<EOF
+deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable
+EOF
+
+apt-get update
+apt-get install -y --no-install-recommends \
+  docker-ce \
+  docker-ce-cli \
+  containerd.io \
+  docker-compose-plugin
+
+systemctl enable --now docker
+systemctl enable --now unattended-upgrades
+
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+
+# Create application and persistent data directories (UID/GID 10001 matches Dockerfile).
+install -d -m 0750 /opt/splitledger
+install -d -m 0750 -o 10001 -g 10001 /var/lib/splitledger
+install -d -m 0750 -o 10001 -g 10001 /var/lib/splitledger/attachments
+
+# Configure Docker to authenticate with Artifact Registry via the VM metadata server.
+DOCKER_CONFIG=/root/.docker gcloud auth configure-docker "${region}-docker.pkg.dev" --quiet
+
+# Ensure dedicated system user/group 10001 exists on the host for sandboxed backup execution.
+if ! getent group 10001 >/dev/null 2>&1; then
+  groupadd --system --gid 10001 splitledger
+fi
+if ! id -u 10001 >/dev/null 2>&1; then
+  useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin splitledger
+fi
+
+# Restore receipt attachments from GCS on initial bootstrap only (when local dir is empty).
+if [[ -z "$(ls -A /var/lib/splitledger/attachments 2>/dev/null || true)" ]]; then
+  if gcloud storage ls "gs://${backup_bucket}/attachments/" >/dev/null 2>&1; then
+    gcloud storage rsync --recursive "gs://${backup_bucket}/attachments" /var/lib/splitledger/attachments
+    chown -R 10001:10001 /var/lib/splitledger/attachments
+  fi
+fi
+
+# Periodic append-only receipt backup to GCS, sandboxed as UID/GID 10001.
+# gcloud storage rsync ignores symlinks by default and omits --delete-unmatched-destination-objects.
+cat > /etc/systemd/system/splitledger-sync-attachments.service <<EOF
+[Unit]
+Description=Backup SplitLedger receipt attachments to GCS
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=10001
+Group=10001
+Environment=CLOUDSDK_CONFIG=/tmp/gcloud
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/splitledger/attachments
+InaccessiblePaths=/opt/splitledger
+ExecStart=/usr/bin/gcloud storage rsync --recursive /var/lib/splitledger/attachments gs://${backup_bucket}/attachments
+EOF
+
+cat > /etc/systemd/system/splitledger-sync-attachments.timer <<'EOF'
+[Unit]
+Description=Run SplitLedger attachment backup every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now splitledger-sync-attachments.timer

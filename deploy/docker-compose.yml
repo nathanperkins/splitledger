@@ -1,0 +1,53 @@
+services:
+  splitledger:
+    image: ${SPLITLEDGER_IMAGE:?Set SPLITLEDGER_IMAGE via --env-file splitledger.env}
+    container_name: splitledger
+    # Host networking lets the container use the VM's outbound IPv6 directly on IPv6-only GCP VMs.
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - splitledger.env
+    environment:
+      ENV: production
+      DEV_AUTH: "false"
+      BIND_ADDR: "127.0.0.1"
+      PORT: "8080"
+      DATABASE_PATH: /data/splitledger.db
+      ATTACHMENTS_DIR: /data/attachments
+    volumes:
+      - /var/lib/splitledger:/data
+    stop_grace_period: 30s
+
+  cloudflared:
+    # Bump periodically to track Cloudflare Tunnel security updates:
+    # https://github.com/cloudflare/cloudflared/releases
+    # For guaranteed IPv6-only pulls, mirror this image into your Artifact Registry repo.
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.11.2}
+    container_name: cloudflared
+    # Host networking reaches SplitLedger on 127.0.0.1:8080 and connects to Cloudflare edge over IPv6.
+    # Keep Cloudflare Zero Trust MFA enabled and route only to http://127.0.0.1:8080.
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - cloudflared.env
+    environment:
+      TUNNEL_EDGE_IP_VERSION: "6"
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+    depends_on:
+      splitledger:
+        condition: service_healthy

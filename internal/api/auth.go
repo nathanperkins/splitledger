@@ -198,6 +198,12 @@ func (s *server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.isEmailAllowed(identity.Email) {
+		log.Printf("oauth callback rejected: email not in ALLOWED_EMAILS")
+		http.Error(w, "email is not allowed to sign in", http.StatusForbidden)
+		return
+	}
+
 	user, err := s.upsertGoogleUser(r.Context(), identity)
 	if err != nil {
 		if errors.Is(err, errAccountConflict) {
@@ -215,6 +221,14 @@ func (s *server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (s *server) isEmailAllowed(email string) bool {
+	if len(s.allowedEmails) == 0 {
+		return true
+	}
+	_, ok := s.allowedEmails[strings.ToLower(strings.TrimSpace(email))]
+	return ok
 }
 
 var errAccountConflict = errors.New("google sub mismatch for existing email")
