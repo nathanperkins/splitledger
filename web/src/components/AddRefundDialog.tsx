@@ -18,6 +18,7 @@ import {
   computeFullRefundPreview,
   computeItemsRefundPreview,
   computeProportionalRefundPreview,
+  computeRemainingRefundableCents,
   computeSingleItemDefaultCents,
   refundNetDeltaForUser,
   type RefundPreviewResult,
@@ -87,6 +88,10 @@ function AddRefundForm({
     hasStoredItems &&
     expense.refundable_items.some((it) => it.remaining_quantity > 0);
   const hasActiveRefunds = expense.refunds.length > 0;
+  const remainingRefundableCents = useMemo(
+    () => computeRemainingRefundableCents(expense),
+    [expense],
+  );
 
   const initialMode: RefundMode = hasRefundableItems
     ? 'items'
@@ -221,9 +226,20 @@ function AddRefundForm({
       return {
         amountCents: 0,
         defaultAmountCents: 0,
+        remainingRefundableCents,
         creditedByUser: {},
         itemAmounts: {},
         error: 'Enter a refund amount greater than $0.00.',
+      };
+    }
+    if (parsedTotal > remainingRefundableCents) {
+      return {
+        amountCents: 0,
+        defaultAmountCents: 0,
+        remainingRefundableCents,
+        creditedByUser: {},
+        itemAmounts: {},
+        error: `Refund amount (${formatCents(parsedTotal)}) exceeds remaining refundable balance (${formatCents(remainingRefundableCents)}).`,
       };
     }
     const credits: Record<string, number> = {};
@@ -235,6 +251,7 @@ function AddRefundForm({
         return {
           amountCents: parsedTotal,
           defaultAmountCents: parsedTotal,
+          remainingRefundableCents,
           creditedByUser: {},
           itemAmounts: {},
           error: `Enter a valid dollar credit for ${m.name}.`,
@@ -247,6 +264,7 @@ function AddRefundForm({
       return {
         amountCents: parsedTotal,
         defaultAmountCents: parsedTotal,
+        remainingRefundableCents,
         creditedByUser: credits,
         itemAmounts: {},
         error: `Custom credits total ${formatCents(sum)} — must equal ${formatCents(parsedTotal)}.`,
@@ -255,6 +273,7 @@ function AddRefundForm({
     return {
       amountCents: parsedTotal,
       defaultAmountCents: parsedTotal,
+      remainingRefundableCents,
       creditedByUser: credits,
       itemAmounts: {},
     };
@@ -267,6 +286,7 @@ function AddRefundForm({
     amountDollars,
     customCredits,
     members,
+    remainingRefundableCents,
   ]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -276,6 +296,10 @@ function AddRefundForm({
     }
     setError('');
 
+    if (remainingRefundableCents <= 0) {
+      setError('This expense has already been fully refunded ($0.00 remaining).');
+      return;
+    }
     if (mode === 'full' && hasActiveRefunds) {
       setError('Cannot create a full refund while active refunds already exist.');
       return;
@@ -367,8 +391,17 @@ function AddRefundForm({
             .join(' · ')}
           {expense.tax_cents > 0 ? ` (incl. ${formatCents(expense.tax_cents)} tax)` : ''}
           {expense.tip_cents > 0 ? ` (incl. ${formatCents(expense.tip_cents)} tip)` : ''}
+          {remainingRefundableCents < expense.amount_cents
+            ? ` · Remaining refundable: ${formatCents(remainingRefundableCents)}`
+            : ''}
         </div>
       </div>
+
+      {remainingRefundableCents === 0 && (
+        <div className="alert alert-danger" role="status">
+          This expense has already been fully refunded ($0.00 remaining).
+        </div>
+      )}
 
       <div className="field">
         <span className="field-label-text">Refund Mode</span>
@@ -525,7 +558,7 @@ function AddRefundForm({
               min="0.01"
               placeholder="0.00"
               className="input mono tabular"
-              required={selectedItems.length > 0}
+              required={selectedItems.length > 0 && remainingRefundableCents > 0}
               aria-invalid="false"
               data-error="refund-items-amount-err"
               value={itemsAmountDollars}
@@ -537,6 +570,11 @@ function AddRefundForm({
             <div id="refund-items-amount-err" className="error-msg">
               Enter a dollar amount greater than $0.00.
             </div>
+            {preview.cappedByRemaining && remainingRefundableCents > 0 && (
+              <span className="hint">
+                Capped at remaining refundable amount ({formatCents(remainingRefundableCents)}) because of discount/prior refunds.
+              </span>
+            )}
             <span className="hint">
               Auto-calculated from selected items plus proportional tax &amp; tip; editable if a return fee was deducted.
             </span>
@@ -560,7 +598,7 @@ function AddRefundForm({
             min="0.01"
             placeholder="0.00"
             className="input mono tabular"
-            required
+            required={remainingRefundableCents > 0}
             data-initial-focus="true"
             aria-invalid="false"
             data-error="refund-prop-amount-err"
@@ -572,6 +610,9 @@ function AddRefundForm({
           </div>
           <span className="hint">
             Scales strictly in proportion to the original expense split ratio.
+            {remainingRefundableCents < expense.amount_cents
+              ? ` Remaining refundable: ${formatCents(remainingRefundableCents)}.`
+              : ''}
           </span>
         </div>
       )}
@@ -587,7 +628,7 @@ function AddRefundForm({
               min="0.01"
               placeholder="0.00"
               className="input mono tabular"
-              required
+              required={remainingRefundableCents > 0}
               data-initial-focus="true"
               aria-invalid="false"
               data-error="refund-custom-amount-err"
@@ -597,6 +638,11 @@ function AddRefundForm({
             <div id="refund-custom-amount-err" className="error-msg">
               Enter a refund amount greater than $0.00.
             </div>
+            {remainingRefundableCents < expense.amount_cents && (
+              <span className="hint">
+                Remaining refundable: {formatCents(remainingRefundableCents)}.
+              </span>
+            )}
           </div>
           <div className="split-grid">
             {members.map((m) => (

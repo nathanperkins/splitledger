@@ -87,18 +87,19 @@ type RefundUserSnapshot struct {
 
 // RefundSplitInput holds the parameters required to compute exact refund credits.
 type RefundSplitInput struct {
-	Mode              RefundMode
-	ParentSplitMode   SplitMode
-	ParentAmountCents int64
-	ParentOwedByUser  map[string]int64
-	ParentItems       []ExpenseItem
-	ParentTaxCents    int64
-	ParentTipCents    int64
-	PriorRefundedQty  map[string]int
-	SelectedItems     []RefundItemSelection
-	AmountCents       int64
-	CustomCredits     map[string]int64
-	AllowedMembers    map[string]struct{}
+	Mode               RefundMode
+	ParentSplitMode    SplitMode
+	ParentAmountCents  int64
+	ParentOwedByUser   map[string]int64
+	ParentItems        []ExpenseItem
+	ParentTaxCents     int64
+	ParentTipCents     int64
+	PriorRefundedQty   map[string]int
+	SelectedItems      []RefundItemSelection
+	AmountCents        int64
+	MaxRefundableCents *int64
+	CustomCredits      map[string]int64
+	AllowedMembers     map[string]struct{}
 }
 
 // RefundSplitResult is the validated, exact-sum credit allocation for a refund.
@@ -158,6 +159,9 @@ func computeFullRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	if in.AmountCents > 0 && in.AmountCents != in.ParentAmountCents {
 		return RefundSplitResult{}, fmt.Errorf("full refund amount %s must match parent expense amount %s",
 			FormatCents(in.AmountCents), FormatCents(in.ParentAmountCents))
+	}
+	if err := checkMaxRefundable(in.ParentAmountCents, in.MaxRefundableCents); err != nil {
+		return RefundSplitResult{}, err
 	}
 	if err := validateCreditMapSum(in.ParentOwedByUser, in.ParentAmountCents, in.AllowedMembers, "parent split"); err != nil {
 		return RefundSplitResult{}, err
@@ -291,6 +295,21 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	targetAmount := defaultTotalBig.Int64()
 	if in.AmountCents > 0 {
 		targetAmount = in.AmountCents
+		if err := checkMaxRefundable(targetAmount, in.MaxRefundableCents); err != nil {
+			return RefundSplitResult{}, err
+		}
+	} else if in.MaxRefundableCents != nil {
+		maxCap := *in.MaxRefundableCents
+		if maxCap < 0 {
+			maxCap = 0
+		}
+		if targetAmount > maxCap {
+			if maxCap == 0 {
+				return RefundSplitResult{}, fmt.Errorf("refund amount %s exceeds remaining refundable balance (%s)",
+					FormatCents(targetAmount), FormatCents(0))
+			}
+			targetAmount = maxCap
+		}
 	}
 	if targetAmount <= 0 {
 		return RefundSplitResult{}, errors.New("refund amount must be positive")
@@ -366,6 +385,9 @@ func computeProportionalRefundSplits(in RefundSplitInput) (RefundSplitResult, er
 	if in.AmountCents <= 0 {
 		return RefundSplitResult{}, fmt.Errorf("proportional refund amount must be positive, got %d", in.AmountCents)
 	}
+	if err := checkMaxRefundable(in.AmountCents, in.MaxRefundableCents); err != nil {
+		return RefundSplitResult{}, err
+	}
 	if len(in.ParentOwedByUser) == 0 {
 		return RefundSplitResult{}, errors.New("proportional refund requires non-empty parent splits")
 	}
@@ -392,6 +414,9 @@ func computeCustomRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	if in.AmountCents <= 0 {
 		return RefundSplitResult{}, fmt.Errorf("custom refund amount must be positive, got %d", in.AmountCents)
 	}
+	if err := checkMaxRefundable(in.AmountCents, in.MaxRefundableCents); err != nil {
+		return RefundSplitResult{}, err
+	}
 	if err := validateCreditMapSum(in.CustomCredits, in.AmountCents, in.AllowedMembers, "custom credit"); err != nil {
 		return RefundSplitResult{}, err
 	}
@@ -400,6 +425,21 @@ func computeCustomRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		CreditedByUser: cloneInt64Map(in.CustomCredits),
 		Items:          []RefundItemSelection{},
 	}, nil
+}
+
+func checkMaxRefundable(amount int64, maxCap *int64) error {
+	if maxCap == nil {
+		return nil
+	}
+	capVal := *maxCap
+	if capVal < 0 {
+		capVal = 0
+	}
+	if amount > capVal {
+		return fmt.Errorf("refund amount %s exceeds remaining refundable balance (%s)",
+			FormatCents(amount), FormatCents(capVal))
+	}
+	return nil
 }
 
 func validateCreditMapSum(credits map[string]int64, expectedCents int64, allowed map[string]struct{}, label string) error {

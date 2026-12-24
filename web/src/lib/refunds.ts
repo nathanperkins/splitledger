@@ -4,6 +4,7 @@
  */
 
 import type { ExpenseDetailDTO, RefundableItemDTO } from '../api/client';
+import { formatCents } from './money';
 
 export interface SelectedRefundItem {
   expenseItemId: string;
@@ -13,9 +14,20 @@ export interface SelectedRefundItem {
 export interface RefundPreviewResult {
   amountCents: number;
   defaultAmountCents: number;
+  rawDefaultAmountCents?: number;
+  cappedByRemaining?: boolean;
+  remainingRefundableCents?: number;
   creditedByUser: Record<string, number>;
   itemAmounts: Record<string, number>;
   error?: string;
+}
+
+export function computeRemainingRefundableCents(expense: ExpenseDetailDTO): number {
+  const refunded = expense.refunds.reduce(
+    (sum, r) => (r.deleted_at ? sum : sum + r.amount_cents),
+    0,
+  );
+  return Math.max(0, expense.amount_cents - refunded);
 }
 
 function roundHalfUpRatio(a: number, b: number, d: number): number {
@@ -134,23 +146,68 @@ export function computeItemsRefundPreview(
     selectedSubTotal += retSub;
   }
 
+  const remainingRefundableCents = computeRemainingRefundableCents(expense);
   const taxTip = expense.tax_cents + expense.tip_cents;
   const extraTotal =
     parentSubtotal > 0 && taxTip > 0 && selectedSubTotal > 0
       ? roundHalfUpRatio(taxTip, selectedSubTotal, parentSubtotal)
       : 0;
-  const defaultTotal = selectedSubTotal + extraTotal;
+  const rawDefaultTotal = selectedSubTotal + extraTotal;
+  const cappedByRemaining = rawDefaultTotal > remainingRefundableCents;
+  const defaultTotal = cappedByRemaining ? remainingRefundableCents : rawDefaultTotal;
 
   const targetAmount =
     overrideAmountCents !== null ? overrideAmountCents : defaultTotal;
-  if (targetAmount <= 0) {
-    return {
-      amountCents: 0,
-      defaultAmountCents: defaultTotal,
-      creditedByUser: {},
-      itemAmounts: {},
-      error: 'Refund amount must be greater than $0.00.',
-    };
+  if (overrideAmountCents !== null) {
+    if (targetAmount <= 0) {
+      return {
+        amountCents: 0,
+        defaultAmountCents: defaultTotal,
+        rawDefaultAmountCents: rawDefaultTotal,
+        cappedByRemaining,
+        remainingRefundableCents,
+        creditedByUser: {},
+        itemAmounts: {},
+        error: 'Refund amount must be greater than $0.00.',
+      };
+    }
+    if (targetAmount > remainingRefundableCents) {
+      return {
+        amountCents: 0,
+        defaultAmountCents: defaultTotal,
+        rawDefaultAmountCents: rawDefaultTotal,
+        cappedByRemaining,
+        remainingRefundableCents,
+        creditedByUser: {},
+        itemAmounts: {},
+        error: `Refund amount (${formatCents(targetAmount)}) exceeds remaining refundable balance (${formatCents(remainingRefundableCents)}).`,
+      };
+    }
+  } else {
+    if (rawDefaultTotal > 0 && remainingRefundableCents <= 0) {
+      return {
+        amountCents: 0,
+        defaultAmountCents: 0,
+        rawDefaultAmountCents: rawDefaultTotal,
+        cappedByRemaining: true,
+        remainingRefundableCents: 0,
+        creditedByUser: {},
+        itemAmounts: {},
+        error: `Refund amount (${formatCents(rawDefaultTotal)}) exceeds remaining refundable balance ($0.00).`,
+      };
+    }
+    if (targetAmount <= 0) {
+      return {
+        amountCents: 0,
+        defaultAmountCents: defaultTotal,
+        rawDefaultAmountCents: rawDefaultTotal,
+        cappedByRemaining,
+        remainingRefundableCents,
+        creditedByUser: {},
+        itemAmounts: {},
+        error: 'Refund amount must be greater than $0.00.',
+      };
+    }
   }
 
   const lineWeights: Record<string, number> =
@@ -191,6 +248,9 @@ export function computeItemsRefundPreview(
   return {
     amountCents: targetAmount,
     defaultAmountCents: defaultTotal,
+    rawDefaultAmountCents: rawDefaultTotal,
+    cappedByRemaining,
+    remainingRefundableCents,
     creditedByUser: credited,
     itemAmounts: lineAlloc,
   };
@@ -200,13 +260,25 @@ export function computeProportionalRefundPreview(
   expense: ExpenseDetailDTO,
   amountCents: number | null,
 ): RefundPreviewResult {
+  const remainingRefundableCents = computeRemainingRefundableCents(expense);
   if (amountCents === null || amountCents <= 0) {
     return {
       amountCents: 0,
       defaultAmountCents: 0,
+      remainingRefundableCents,
       creditedByUser: {},
       itemAmounts: {},
       error: 'Enter a refund amount greater than $0.00.',
+    };
+  }
+  if (amountCents > remainingRefundableCents) {
+    return {
+      amountCents: 0,
+      defaultAmountCents: 0,
+      remainingRefundableCents,
+      creditedByUser: {},
+      itemAmounts: {},
+      error: `Refund amount (${formatCents(amountCents)}) exceeds remaining refundable balance (${formatCents(remainingRefundableCents)}).`,
     };
   }
   const weights: Record<string, number> = {};
@@ -216,12 +288,24 @@ export function computeProportionalRefundPreview(
   return {
     amountCents,
     defaultAmountCents: amountCents,
+    remainingRefundableCents,
     creditedByUser: allocateExactBigInt(amountCents, weights),
     itemAmounts: {},
   };
 }
 
 export function computeFullRefundPreview(expense: ExpenseDetailDTO): RefundPreviewResult {
+  const remainingRefundableCents = computeRemainingRefundableCents(expense);
+  if (expense.amount_cents > remainingRefundableCents) {
+    return {
+      amountCents: 0,
+      defaultAmountCents: expense.amount_cents,
+      remainingRefundableCents,
+      creditedByUser: {},
+      itemAmounts: {},
+      error: 'Cannot create a full refund while active refunds already exist.',
+    };
+  }
   const credited: Record<string, number> = {};
   for (const sp of expense.splits) {
     credited[sp.user_id] = sp.owed_cents;
@@ -229,6 +313,7 @@ export function computeFullRefundPreview(expense: ExpenseDetailDTO): RefundPrevi
   return {
     amountCents: expense.amount_cents,
     defaultAmountCents: expense.amount_cents,
+    remainingRefundableCents,
     creditedByUser: credited,
     itemAmounts: {},
   };

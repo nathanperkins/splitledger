@@ -1653,17 +1653,7 @@ func (s *server) commitImportRefundRowTx(
 	if err != nil {
 		return RefundDTO{}, err
 	}
-	var refundedTotal int64
-	for _, er := range existingRefunds {
-		if er.DeletedAt.Valid {
-			continue
-		}
-		refundedTotal += er.AmountCents
-	}
-	remaining := parent.AmountCents - refundedTotal
-	if remaining < 0 {
-		remaining = 0
-	}
+	remaining := computeRemainingRefundableCents(parent.AmountCents, existingRefunds, "")
 	if row.AmountCents > remaining {
 		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf(
 			"refund row %q (%s) exceeds remaining refundable balance (%s) on %q",
@@ -1684,11 +1674,12 @@ func (s *server) commitImportRefundRowTx(
 	}
 
 	splitRes, err := ledger.ComputeRefundSplits(ledger.RefundSplitInput{
-		Mode:              ledger.RefundProportional,
-		ParentAmountCents: parent.AmountCents,
-		ParentOwedByUser:  parentOwed,
-		AmountCents:       row.AmountCents,
-		AllowedMembers:    members.Set,
+		Mode:               ledger.RefundProportional,
+		ParentAmountCents:  parent.AmountCents,
+		ParentOwedByUser:   parentOwed,
+		AmountCents:        row.AmountCents,
+		MaxRefundableCents: &remaining,
+		AllowedMembers:     members.Set,
 	})
 	if err != nil {
 		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("refund row %q: %s", rowTitle, err.Error()))

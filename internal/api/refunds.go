@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"slices"
 	"strings"
@@ -220,7 +221,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodPost,
 		Path:        "/api/groups/{groupId}/refunds/{refundId}/restore",
 		Summary:     "Restore refund",
-		Description: "Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities allow it.",
+		Description: "Restores a soft-deleted unsnapshotted refund if remaining refundable item quantities and cumulative refundable dollar balance allow it.",
 		Tags:        []string{"Refunds"},
 	}, s.handleRestoreRefund)
 
@@ -348,6 +349,26 @@ func computePriorRefundedQuantities(refunds []sqlc.Refund, excludeRefundID strin
 		}
 	}
 	return qty
+}
+
+func computeActiveRefundedBig(refunds []sqlc.Refund, excludeRefundID string) *big.Int {
+	total := new(big.Int)
+	for _, r := range refunds {
+		if r.DeletedAt.Valid || (excludeRefundID != "" && r.ID == excludeRefundID) {
+			continue
+		}
+		total.Add(total, big.NewInt(r.AmountCents))
+	}
+	return total
+}
+
+func computeRemainingRefundableCents(parentAmountCents int64, refunds []sqlc.Refund, excludeRefundID string) int64 {
+	parentBig := big.NewInt(parentAmountCents)
+	refundedBig := computeActiveRefundedBig(refunds, excludeRefundID)
+	if refundedBig.Cmp(parentBig) >= 0 {
+		return 0
+	}
+	return new(big.Int).Sub(parentBig, refundedBig).Int64()
 }
 
 func truncateRunes(s string, maxRunes int) string {
@@ -520,19 +541,21 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			}
 		}
 
+		remainingCents := computeRemainingRefundableCents(parent.AmountCents, existingRefunds, "")
 		splitRes, err := ledger.ComputeRefundSplits(ledger.RefundSplitInput{
-			Mode:              mode,
-			ParentSplitMode:   ledger.SplitMode(parent.SplitMode),
-			ParentAmountCents: parent.AmountCents,
-			ParentOwedByUser:  parentOwed,
-			ParentItems:       parentItems,
-			ParentTaxCents:    parent.TaxCents,
-			ParentTipCents:    parent.TipCents,
-			PriorRefundedQty:  priorQty,
-			SelectedItems:     selected,
-			AmountCents:       requestedAmount,
-			CustomCredits:     in.Body.CustomCredits,
-			AllowedMembers:    members.Set,
+			Mode:               mode,
+			ParentSplitMode:    ledger.SplitMode(parent.SplitMode),
+			ParentAmountCents:  parent.AmountCents,
+			ParentOwedByUser:   parentOwed,
+			ParentItems:        parentItems,
+			ParentTaxCents:     parent.TaxCents,
+			ParentTipCents:     parent.TipCents,
+			PriorRefundedQty:   priorQty,
+			SelectedItems:      selected,
+			AmountCents:        requestedAmount,
+			MaxRefundableCents: &remainingCents,
+			CustomCredits:      in.Body.CustomCredits,
+			AllowedMembers:     members.Set,
 		})
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
@@ -941,37 +964,41 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 			itemNames[it.ID] = it.Name
 		}
 
-		// Guard against full + cross-mode conflicts and exceeding remaining refundable quantity.
-		if existing.Mode == string(ledger.RefundFull) || existing.Mode == string(ledger.RefundItems) {
-			expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
-				GroupID:   group.ID,
-				ExpenseID: parent.ID,
-			})
-			if err != nil {
-				return err
-			}
-			if existing.Mode == string(ledger.RefundFull) {
-				for _, r := range expRefunds {
-					if !r.DeletedAt.Valid && r.ID != existing.ID {
-						return huma.Error409Conflict("cannot restore a full refund when active refunds already exist on this expense")
-					}
-				}
-			} else {
-				priorQty := computePriorRefundedQuantities(expRefunds, existing.ID, itemRows)
-				for _, sel := range parseRefundItemsJSON(existing.RefundedItemsJson) {
-					it, ok := itemByID[sel.ExpenseItemID]
-					if !ok {
-						return huma.Error409Conflict("cannot restore refund because a referenced expense item no longer exists")
-					}
-					remaining := int(it.Quantity) - priorQty[sel.ExpenseItemID]
-					if remaining < 0 {
-						remaining = 0
-					}
-					if sel.Quantity > remaining {
-						return huma.Error409Conflict(fmt.Sprintf("cannot restore refund for %q: only %d remains refundable", it.Name, remaining))
-					}
+		// Guard against full + cross-mode conflicts, exceeding remaining refundable quantity,
+		// and exceeding the parent expense's cumulative refundable dollar cap.
+		expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
+			GroupID:   group.ID,
+			ExpenseID: parent.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if existing.Mode == string(ledger.RefundFull) {
+			for _, r := range expRefunds {
+				if !r.DeletedAt.Valid && r.ID != existing.ID {
+					return huma.Error409Conflict("cannot restore a full refund when active refunds already exist on this expense")
 				}
 			}
+		} else if existing.Mode == string(ledger.RefundItems) {
+			priorQty := computePriorRefundedQuantities(expRefunds, existing.ID, itemRows)
+			for _, sel := range parseRefundItemsJSON(existing.RefundedItemsJson) {
+				it, ok := itemByID[sel.ExpenseItemID]
+				if !ok {
+					return huma.Error409Conflict("cannot restore refund because a referenced expense item no longer exists")
+				}
+				remaining := int(it.Quantity) - priorQty[sel.ExpenseItemID]
+				if remaining < 0 {
+					remaining = 0
+				}
+				if sel.Quantity > remaining {
+					return huma.Error409Conflict(fmt.Sprintf("cannot restore refund for %q: only %d remains refundable", it.Name, remaining))
+				}
+			}
+		}
+		remainingCents := computeRemainingRefundableCents(parent.AmountCents, expRefunds, existing.ID)
+		if existing.AmountCents > remainingCents {
+			return huma.Error409Conflict(fmt.Sprintf("cannot restore refund (%s): exceeds remaining refundable balance (%s)",
+				ledger.FormatCents(existing.AmountCents), ledger.FormatCents(remainingCents)))
 		}
 
 		now := db.NowRFC3339()
