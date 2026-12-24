@@ -14,6 +14,8 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 )
 
@@ -787,9 +789,6 @@ func (sc *scenarioContext) whenDraftItemizedExpense(_, desc, date, paidByName st
 }
 
 func (sc *scenarioContext) whenSubmitItemizedWithTaxTip(taxStr, tipStr string) error {
-	if sc.itemizedDraft == nil {
-		return fmt.Errorf("no itemized draft prepared")
-	}
 	tax, err := parseDollarCents(taxStr)
 	if err != nil {
 		return err
@@ -797,6 +796,14 @@ func (sc *scenarioContext) whenSubmitItemizedWithTaxTip(taxStr, tipStr string) e
 	tip, err := parseDollarCents(tipStr)
 	if err != nil {
 		return err
+	}
+	if sc.receiptDraftActive {
+		sc.receiptDraftTax = tax
+		sc.receiptDraftTip = tip
+		return nil
+	}
+	if sc.itemizedDraft == nil {
+		return fmt.Errorf("no itemized draft prepared")
 	}
 	var detail api.ExpenseDetailDTO
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
@@ -2575,6 +2582,17 @@ func (sc *scenarioContext) givenReceiptAttachment(groupName, uri string) error {
 	}
 	fileID := strings.TrimPrefix(uri, "local://")
 	if _, err := sc.store.Put(ctx, fileID, []byte("fake-jpeg")); err != nil {
+		return err
+	}
+	if _, err := sc.queries.CreateAttachment(ctx, sqlc.CreateAttachmentParams{
+		ID:          fileID,
+		GroupID:     gid,
+		Uri:         uri,
+		ContentType: "image/jpeg",
+		SizeBytes:   int64(len("fake-jpeg")),
+		UploadedBy:  alex.ID,
+		CreatedAt:   db.NowRFC3339(),
+	}); err != nil {
 		return err
 	}
 	var detail api.ExpenseDetailDTO

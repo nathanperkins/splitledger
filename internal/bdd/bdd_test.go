@@ -20,8 +20,13 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
+
+func newHTTPTestServer(h http.Handler) *httptest.Server {
+	return httptest.NewServer(h)
+}
 
 func TestFeatures(t *testing.T) {
 	suite := godog.TestSuite{
@@ -116,6 +121,37 @@ func TestPhase2ExtrasFeatures(t *testing.T) {
 	}
 }
 
+func TestReceiptScanningFeatures(t *testing.T) {
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			sc := newScenarioContext(t)
+			ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+				if err := sc.startServer("development", true, auth.OAuthConfig{}); err != nil {
+					return c, err
+				}
+				return c, nil
+			})
+			ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+				sc.cleanup()
+				return c, nil
+			})
+			registerSteps(ctx, sc)
+			registerReceiptSteps(ctx, sc)
+		},
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"../../specs/04_receipt_scanning.feature"},
+			Tags:     "@phase3 && @api",
+			Strict:   true,
+			TestingT: t,
+		},
+	}
+
+	if suite.Run() != 0 {
+		t.Fatal("non-zero status returned, failed to run receipt scanning feature tests")
+	}
+}
+
 type pendingItemized struct {
 	description string
 	date        string
@@ -160,38 +196,45 @@ type scenarioContext struct {
 	activeGroup  string
 	activeUserID string
 
-	expensesByDesc       map[string]string
-	recurringByDesc      map[string]string
-	commentsByBody       map[string]string
-	cpLabels             map[string]map[string]string // label -> userID -> checkpointID
-	lastExpense          *api.ExpenseDetailDTO
-	lastRefund           *api.RefundDTO
-	lastRecurring        *api.RecurringRuleDTO
-	lastDueSuggestions   []api.RecurringRuleDTO
-	lastSpending         *api.SpendingSummaryDTO
-	lastExportCT         string
-	lastExportHeaders    http.Header
-	lastExportBody       []byte
-	lastBackup           *api.GroupBackupExport
-	lastCheckedUser      string
-	lastPreview          *api.EditPreviewResponse
-	lastLedger           *api.LedgerResponse
-	lastTagSuggest       *tagSuggestResp
-	lastVenmo            *venmoResponse
-	lastStatus           int
-	lastBody             []byte
-	lastResp             *http.Response
-	lastStatuses         []int
-	itemizedDraft        *pendingItemized
-	allowSeedOwed        bool
-	firstExpID           string
-	secondExpID          string
-	firstViewJSON        []byte
-	secondViewJSON       []byte
-	lastSettlementMethod string
-	oauthState           *http.Cookie
-	env                  string
-	balanceBeforeDue     map[string]int64
+	expensesByDesc        map[string]string
+	recurringByDesc       map[string]string
+	commentsByBody        map[string]string
+	cpLabels              map[string]map[string]string // label -> userID -> checkpointID
+	lastExpense           *api.ExpenseDetailDTO
+	lastRefund            *api.RefundDTO
+	lastRecurring         *api.RecurringRuleDTO
+	lastDueSuggestions    []api.RecurringRuleDTO
+	lastSpending          *api.SpendingSummaryDTO
+	lastExportCT          string
+	lastExportHeaders     http.Header
+	lastExportBody        []byte
+	lastBackup            *api.GroupBackupExport
+	lastCheckedUser       string
+	lastPreview           *api.EditPreviewResponse
+	lastLedger            *api.LedgerResponse
+	lastTagSuggest        *tagSuggestResp
+	lastVenmo             *venmoResponse
+	lastStatus            int
+	lastBody              []byte
+	lastResp              *http.Response
+	lastStatuses          []int
+	itemizedDraft         *pendingItemized
+	allowSeedOwed         bool
+	firstExpID            string
+	secondExpID           string
+	firstViewJSON         []byte
+	secondViewJSON        []byte
+	lastSettlementMethod  string
+	oauthState            *http.Cookie
+	env                   string
+	balanceBeforeDue      map[string]int64
+	receiptExtractor      receipt.Extractor
+	configuredGeminiModel string
+	lastScan              *api.ScanReceiptResponse
+	receiptDraftItems     []receiptItemDraft
+	receiptDraftActive    bool
+	receiptDraftTax       int64
+	receiptDraftTip       int64
 }
 
 func newScenarioContext(t *testing.T) *scenarioContext {
@@ -241,6 +284,7 @@ func (sc *scenarioContext) startServer(env string, devAuth bool, oauth auth.OAut
 		Sessions: sessions,
 		OAuth:    oauth,
 		Storage:  store,
+		Receipts: sc.receiptExtractor,
 		Env:      env,
 		DevAuth:  devAuth,
 	})

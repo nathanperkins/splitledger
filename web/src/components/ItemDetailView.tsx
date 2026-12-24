@@ -12,10 +12,12 @@ import {
   formatCents,
   formatSignedCents,
   parseDollarsToCents,
+  receiptPreviewUrl,
 } from '../lib/money';
 import { formatEventDate, formatShortDate } from '../lib/dates';
 import { AddRefundDialog } from './AddRefundDialog';
 import { EmojiReactions } from './EmojiReactions';
+import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
   computeItemizedGrandTotalCents,
@@ -129,6 +131,8 @@ export function ItemDetailView({
   const [postingComment, setPostingComment] = useState(false);
   const [mutatingDelete, setMutatingDelete] = useState(false);
   const [addRefundOpen, setAddRefundOpen] = useState(false);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [receiptImgError, setReceiptImgError] = useState(false);
   const [mutatingRefundIds, setMutatingRefundIds] = useState<Set<string>>(() => new Set());
   const mutatingRefundIdsRef = useRef<Set<string>>(new Set());
   const refreshSeqRef = useRef(0);
@@ -149,6 +153,8 @@ export function ItemDetailView({
     setLoadError('');
     setIsEditing(false);
     setAddRefundOpen(false);
+    setReceiptModalOpen(false);
+    setReceiptImgError(false);
     setActionError('');
     setCommentText('');
     api
@@ -171,6 +177,10 @@ export function ItemDetailView({
       controller.abort();
     };
   }, [groupId, expenseId]);
+
+  useEffect(() => {
+    setReceiptImgError(false);
+  }, [detail?.receipt_uri, detail?.deleted_at]);
 
   const startEdit = () => {
     if (!detail) {
@@ -851,6 +861,56 @@ export function ItemDetailView({
           </form>
         )}
 
+        {(() => {
+          const previewUrl = receiptPreviewUrl(detail.receipt_uri);
+          if (!previewUrl) {
+            return null;
+          }
+          return (
+            <section className="detail-receipt-section" aria-labelledby="detail-receipt-heading">
+              <div className="flex-between">
+                <h3 id="detail-receipt-heading" className="history-heading">
+                  Receipt Photo
+                </h3>
+                {!receiptImgError && !isDeleted && (
+                  <a
+                    href={previewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hint"
+                  >
+                    Open full image ↗
+                  </a>
+                )}
+              </div>
+              {receiptImgError || isDeleted ? (
+                <div className="alert" role="status">
+                  Receipt image unavailable{isDeleted ? ' (expense is deleted).' : '.'}
+                </div>
+              ) : (
+                <div className="detail-receipt-row">
+                  <button
+                    type="button"
+                    className="detail-receipt-thumb-btn"
+                    aria-label={`View full receipt photo for ${detail.description}`}
+                    onClick={() => setReceiptModalOpen(true)}
+                  >
+                    <img
+                      src={previewUrl}
+                      alt={`Receipt photo for ${detail.description}`}
+                      className="detail-receipt-thumb"
+                      onError={() => setReceiptImgError(true)}
+                    />
+                  </button>
+                  <span className="hint">
+                    Click thumbnail to inspect full receipt photo.
+                  </span>
+                </div>
+              )}
+            </section>
+          );
+        })()}
+
         {detail.items.length > 0 && (
           <div>
             <h3 className="history-heading" style={{ marginBottom: '0.4rem' }}>
@@ -1155,6 +1215,51 @@ export function ItemDetailView({
           void refreshDetail();
         }}
       />
+
+      {(() => {
+        const previewUrl = receiptPreviewUrl(detail.receipt_uri);
+        if (!previewUrl) {
+          return null;
+        }
+        return (
+          <ModalDialog
+            open={receiptModalOpen && !receiptImgError && !isDeleted}
+            onClose={() => setReceiptModalOpen(false)}
+            title="Receipt Photo"
+            subtitle={detail.description}
+            xl
+          >
+            <div className="form-stack">
+              <img
+                src={previewUrl}
+                alt={`Full receipt photo for ${detail.description}`}
+                className="detail-receipt-full-img"
+                onError={() => {
+                  setReceiptImgError(true);
+                  setReceiptModalOpen(false);
+                }}
+              />
+              <div className="form-actions">
+                <a
+                  href={previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn"
+                >
+                  Open in new tab ↗
+                </a>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setReceiptModalOpen(false)}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </ModalDialog>
+        );
+      })()}
     </div>
   );
 }

@@ -1,0 +1,595 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/textproto"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/nathanperkins/splitledger/internal/api"
+	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/receipt"
+	"github.com/nathanperkins/splitledger/internal/storage"
+)
+
+var (
+	sampleJPEG []byte
+	samplePNG  []byte
+	sampleWebP []byte
+)
+
+func init() {
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 250, G: 247, B: 242, A: 255})
+
+	var jbuf bytes.Buffer
+	if err := jpeg.Encode(&jbuf, img, &jpeg.Options{Quality: 85}); err != nil {
+		panic(err)
+	}
+	sampleJPEG = jbuf.Bytes()
+
+	var pbuf bytes.Buffer
+	if err := png.Encode(&pbuf, img); err != nil {
+		panic(err)
+	}
+	samplePNG = pbuf.Bytes()
+
+	// Valid VP8L 2x2 lossless WebP header (signature 0x2f, width-1=1, height-1=1).
+	sampleWebP = make([]byte, 26)
+	copy(sampleWebP[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(sampleWebP[4:8], uint32(len(sampleWebP)-8))
+	copy(sampleWebP[8:12], "WEBP")
+	copy(sampleWebP[12:16], "VP8L")
+	binary.LittleEndian.PutUint32(sampleWebP[16:20], 6)
+	sampleWebP[20] = 0x2f
+	bits := uint32(1) | (uint32(1) << 14) // 2x2
+	binary.LittleEndian.PutUint32(sampleWebP[21:25], bits)
+}
+
+func makeBombWebP(w, h int) []byte {
+	b := make([]byte, 30)
+	copy(b[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(b[4:8], uint32(len(b)-8))
+	copy(b[8:12], "WEBP")
+	copy(b[12:16], "VP8X")
+	binary.LittleEndian.PutUint32(b[16:20], 10)
+	wm := uint32(w - 1)
+	hm := uint32(h - 1)
+	b[24], b[25], b[26] = byte(wm), byte(wm>>8), byte(wm>>16)
+	b[27], b[28], b[29] = byte(hm), byte(hm>>8), byte(hm>>16)
+	return b
+}
+
+type stubExtractor struct {
+	res receipt.ExtractionResult
+	err error
+}
+
+func (s stubExtractor) Extract(_ context.Context, _ receipt.ExtractRequest) (receipt.ExtractionResult, error) {
+	return s.res, s.err
+}
+
+type failingStorage struct {
+	inner       storage.Adapter
+	putErr      error
+	deleteCalls atomic.Int32
+}
+
+func (f *failingStorage) Put(ctx context.Context, id string, data []byte) (string, error) {
+	if f.putErr != nil {
+		return "", f.putErr
+	}
+	return f.inner.Put(ctx, id, data)
+}
+
+func (f *failingStorage) Open(ctx context.Context, uri string) (io.ReadCloser, error) {
+	return f.inner.Open(ctx, uri)
+}
+
+func (f *failingStorage) Delete(ctx context.Context, uri string) error {
+	f.deleteCalls.Add(1)
+	return f.inner.Delete(ctx, uri)
+}
+
+func newReceiptTestHarnessWithStorage(t *testing.T, ext receipt.Extractor, adapter storage.Adapter) *testHarness {
+	t.Helper()
+	ctx := context.Background()
+
+	sqlDB, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	local, err := storage.NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("open storage: %v", err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+
+	store := adapter
+	if store == nil {
+		store = local
+	}
+
+	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
+	if err != nil {
+		t.Fatalf("new session manager: %v", err)
+	}
+
+	queries := sqlc.New(sqlDB)
+	now := db.NowRFC3339()
+
+	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("seed alex: %v", err)
+	}
+	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("seed sam: %v", err)
+	}
+	jordan, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_jordan", Email: "jordan@example.com", Name: "Jordan", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("seed jordan: %v", err)
+	}
+
+	r, _ := api.NewRouter(api.Deps{
+		DB:       sqlDB,
+		Queries:  queries,
+		Sessions: sessions,
+		Storage:  store,
+		Receipts: ext,
+		Env:      "development",
+		DevAuth:  true,
+	})
+	return &testHarness{
+		router:   r,
+		db:       sqlDB,
+		queries:  queries,
+		sessions: sessions,
+		store:    local,
+		alex:     alex,
+		sam:      sam,
+		jordan:   jordan,
+	}
+}
+
+func newReceiptTestHarness(t *testing.T, ext receipt.Extractor) *testHarness {
+	return newReceiptTestHarnessWithStorage(t, ext, nil)
+}
+
+func doMultipartUpload(
+	t *testing.T,
+	h *testHarness,
+	path, fieldName, filename, partContentType string,
+	payload []byte,
+	cookie *http.Cookie,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, filename))
+	if partContentType != "" {
+		hdr.Set("Content-Type", partContentType)
+	}
+	part, err := mw.CreatePart(hdr)
+	if err != nil {
+		t.Fatalf("create multipart part: %v", err)
+	}
+	if _, err := part.Write(payload); err != nil {
+		t.Fatalf("write multipart payload: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, path, &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, req)
+	return rec
+}
+
+func assertPrivateNoStoreVary(t *testing.T, rec *httptest.ResponseRecorder, label string) {
+	t.Helper()
+	if cc := rec.Header().Get("Cache-Control"); cc != "private, no-store" {
+		t.Errorf("%s Cache-Control = %q, want private, no-store", label, cc)
+	}
+	if !strings.Contains(strings.ToLower(rec.Header().Get("Vary")), "cookie") {
+		t.Errorf("%s Vary = %q, want Cookie", label, rec.Header().Get("Vary"))
+	}
+}
+
+func TestReceiptScanAuthMimeDimensionsBoundaryAndFormats(t *testing.T) {
+	h := newReceiptTestHarness(t, nil)
+	g := mustCreateGroup(t, h, "Household", []string{h.sam.Email}, true, h.alex.ID)
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+
+	scanPath := fmt.Sprintf("/api/groups/%s/receipts/scan", g.ID)
+
+	// Unauthenticated -> 401 problem+json + private no-store + Vary: Cookie.
+	unauth := doMultipartUpload(t, h, scanPath, "file", "r.jpg", "image/jpeg", sampleJPEG, nil)
+	if unauth.Code != http.StatusUnauthorized || !strings.Contains(unauth.Header().Get("Content-Type"), "application/problem+json") {
+		t.Fatalf("unauth scan = %d ct=%q body=%s", unauth.Code, unauth.Header().Get("Content-Type"), unauth.Body.String())
+	}
+	assertPrivateNoStoreVary(t, unauth, "unauth scan")
+
+	// Non-member -> 403 problem+json.
+	nonMember := doMultipartUpload(t, h, scanPath, "file", "r.jpg", "image/jpeg", sampleJPEG, jordanCookie)
+	if nonMember.Code != http.StatusForbidden || !strings.Contains(nonMember.Header().Get("Content-Type"), "application/problem+json") {
+		t.Fatalf("non-member scan = %d ct=%q body=%s", nonMember.Code, nonMember.Header().Get("Content-Type"), nonMember.Body.String())
+	}
+
+	// Nonexistent group -> 404.
+	missingGroup := doMultipartUpload(t, h, "/api/groups/does-not-exist/receipts/scan", "file", "r.jpg", "image/jpeg", sampleJPEG, alexCookie)
+	if missingGroup.Code != http.StatusNotFound {
+		t.Fatalf("missing group scan = %d, want 404", missingGroup.Code)
+	}
+
+	// Malformed non-multipart Content-Type -> 400 problem+json.
+	nonMP := httptest.NewRequest(http.MethodPost, scanPath, strings.NewReader(`{"not":"multipart"}`))
+	nonMP.Header.Set("Content-Type", "application/json")
+	nonMP.AddCookie(alexCookie)
+	nonMPRec := httptest.NewRecorder()
+	h.router.ServeHTTP(nonMPRec, nonMP)
+	if nonMPRec.Code != http.StatusBadRequest || !strings.Contains(nonMPRec.Header().Get("Content-Type"), "application/problem+json") {
+		t.Fatalf("non-multipart scan = %d ct=%q", nonMPRec.Code, nonMPRec.Header().Get("Content-Type"))
+	}
+
+	// Spoofed Content-Type / SVG / HTML / PDF / EXE rejected with 415.
+	badPayloads := []struct {
+		name string
+		data []byte
+	}{
+		{"evil.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)},
+		{"page.html", []byte(`<!DOCTYPE html><html><body>hi</body></html>`)},
+		{"doc.pdf", []byte(`%PDF-1.4 fake pdf document`)},
+		{"prog.exe", []byte{'M', 'Z', 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}},
+	}
+	for _, tc := range badPayloads {
+		rec := doMultipartUpload(t, h, scanPath, "file", tc.name, "image/jpeg", tc.data, alexCookie)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("bad upload %s = %d, want 415 (body=%s)", tc.name, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Header().Get("Content-Type"), "application/problem+json") {
+			t.Fatalf("bad upload %s ct=%q want application/problem+json", tc.name, rec.Header().Get("Content-Type"))
+		}
+	}
+
+	// Corrupt/polyglot magic-byte JPEG and decompression-bomb WebP rejected with 422.
+	corruptJPEG := []byte{0xff, 0xd8, 0xff, 0xe0, 'J', 'F', 'I', 'F', '<', 's', 'c', 'r', 'i', 'p', 't', '>'}
+	corruptRec := doMultipartUpload(t, h, scanPath, "file", "polyglot.jpg", "image/jpeg", corruptJPEG, alexCookie)
+	if corruptRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("corrupt/polyglot JPEG = %d, want 422 (body=%s)", corruptRec.Code, corruptRec.Body.String())
+	}
+	bombRec := doMultipartUpload(t, h, scanPath, "file", "bomb.webp", "image/webp", makeBombWebP(12000, 12000), alexCookie)
+	if bombRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("decompression bomb WebP = %d, want 422 (body=%s)", bombRec.Code, bombRec.Body.String())
+	}
+
+	// Missing "file" field -> 400.
+	wrongField := doMultipartUpload(t, h, scanPath, "image", "r.jpg", "image/jpeg", sampleJPEG, alexCookie)
+	if wrongField.Code != http.StatusBadRequest {
+		t.Fatalf("wrong field = %d, want 400", wrongField.Code)
+	}
+
+	// Empty file -> 422.
+	empty := doMultipartUpload(t, h, scanPath, "file", "empty.jpg", "image/jpeg", nil, alexCookie)
+	if empty.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("empty file = %d, want 422", empty.Code)
+	}
+
+	// Exact 10 MiB valid JPEG succeeds (201), while 10 MiB + 1 byte returns 413.
+	exact10 := make([]byte, 10<<20)
+	copy(exact10, sampleJPEG)
+	exactRec := doMultipartUpload(t, h, scanPath, "file", "exact10.jpg", "image/jpeg", exact10, alexCookie)
+	if exactRec.Code != http.StatusCreated {
+		t.Fatalf("exact 10 MiB upload = %d, want 201 (body=%s)", exactRec.Code, exactRec.Body.String())
+	}
+	over10 := make([]byte, (10<<20)+1)
+	copy(over10, sampleJPEG)
+	bigRec := doMultipartUpload(t, h, scanPath, "file", "big.jpg", "image/jpeg", over10, alexCookie)
+	if bigRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("10 MiB + 1 upload = %d, want 413 (body=%s)", bigRec.Code, bigRec.Body.String())
+	}
+
+	// Valid JPEG, PNG, WebP all succeed with server-side UUID filenames and preview auth.
+	formats := []struct {
+		clientName string
+		data       []byte
+		wantMIME   string
+		wantExt    string
+	}{
+		{"../../target-receipt.jpg", sampleJPEG, "image/jpeg", ".jpg"},
+		{"receipt.png", samplePNG, "image/png", ".png"},
+		{"receipt.webp", sampleWebP, "image/webp", ".webp"},
+	}
+	for _, tc := range formats {
+		rec := doMultipartUpload(t, h, scanPath, "file", tc.clientName, "application/octet-stream", tc.data, alexCookie)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("valid %s scan = %d: %s", tc.clientName, rec.Code, rec.Body.String())
+		}
+		assertPrivateNoStoreVary(t, rec, "scan "+tc.clientName)
+		var out api.ScanReceiptResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode scan response: %v", err)
+		}
+		if strings.Contains(out.AttachmentID, "target-receipt") || strings.Contains(out.AttachmentID, "..") {
+			t.Fatalf("client filename leaked into attachment_id: %q", out.AttachmentID)
+		}
+		if !strings.HasSuffix(out.AttachmentID, tc.wantExt) || !strings.HasPrefix(out.ReceiptURI, "local://") {
+			t.Fatalf("unexpected attachment_id=%q receipt_uri=%q", out.AttachmentID, out.ReceiptURI)
+		}
+		if out.ContentType != tc.wantMIME || out.SizeBytes != int64(len(tc.data)) {
+			t.Fatalf("unexpected mime/size: %q %d", out.ContentType, out.SizeBytes)
+		}
+		if out.ParserMode != receipt.ModeMock || len(out.Warnings) == 0 {
+			t.Fatalf("expected mock mode warning, got mode=%q warnings=%v", out.ParserMode, out.Warnings)
+		}
+
+		memberPreview := h.doJSON(t, http.MethodGet, out.PreviewURL, nil, alexCookie)
+		if memberPreview.Code != http.StatusOK {
+			t.Fatalf("member preview %s = %d, want 200", out.PreviewURL, memberPreview.Code)
+		}
+		assertPrivateNoStoreVary(t, memberPreview, "member preview")
+		if disp := memberPreview.Header().Get("Content-Disposition"); disp != `inline; filename="`+out.AttachmentID+`"` {
+			t.Fatalf("preview Content-Disposition = %q", disp)
+		}
+		if csp := memberPreview.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; sandbox" {
+			t.Fatalf("preview CSP = %q", csp)
+		}
+		if nosniff := memberPreview.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
+			t.Fatalf("preview nosniff = %q", nosniff)
+		}
+		if !bytes.Equal(memberPreview.Body.Bytes(), tc.data) {
+			t.Fatalf("preview bytes mismatch for %s", tc.clientName)
+		}
+
+		nonMemberPreview := h.doJSON(t, http.MethodGet, out.PreviewURL, nil, jordanCookie)
+		if nonMemberPreview.Code != http.StatusForbidden {
+			t.Fatalf("non-member preview %s = %d, want 403", out.PreviewURL, nonMemberPreview.Code)
+		}
+		assertPrivateNoStoreVary(t, nonMemberPreview, "non-member preview")
+	}
+
+	// Missing attachment 404 and unauthenticated 401 also carry private, no-store + Vary: Cookie.
+	missingPreview := h.doJSON(t, http.MethodGet, "/api/attachments/00000000-0000-4000-8000-000000000000.jpg", nil, alexCookie)
+	if missingPreview.Code != http.StatusNotFound {
+		t.Fatalf("missing preview = %d, want 404", missingPreview.Code)
+	}
+	assertPrivateNoStoreVary(t, missingPreview, "404 preview")
+	unauthPreview := h.doJSON(t, http.MethodGet, "/api/attachments/00000000-0000-4000-8000-000000000000.jpg", nil, nil)
+	if unauthPreview.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth preview = %d, want 401", unauthPreview.Code)
+	}
+	assertPrivateNoStoreVary(t, unauthPreview, "401 preview")
+}
+
+func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
+	h := newReceiptTestHarness(t, nil)
+	gA := mustCreateGroup(t, h, "Group A", []string{h.sam.Email}, true, h.alex.ID)
+	gB := mustCreateGroup(t, h, "Group B", nil, true, h.jordan.ID)
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+
+	scanReceipt := func(groupID string, cookie *http.Cookie, name string) api.ScanReceiptResponse {
+		rec := doMultipartUpload(t, h, fmt.Sprintf("/api/groups/%s/receipts/scan", groupID), "file", name, "image/jpeg", sampleJPEG, cookie)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("scan %s = %d: %s", name, rec.Code, rec.Body.String())
+		}
+		var out api.ScanReceiptResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode scan: %v", err)
+		}
+		return out
+	}
+
+	scanA1 := scanReceipt(gA.ID, alexCookie, "target-1.jpg")
+	scanA2 := scanReceipt(gA.ID, alexCookie, "target-2.jpg")
+
+	// Cross-group hijack on POST /expenses in Group B -> 403.
+	hijackPost := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", gB.ID), map[string]any{
+		"description":     "Hijack Attempt",
+		"expense_date":    "2026-12-20",
+		"amount_cents":    1000,
+		"paid_by_user_id": h.jordan.ID,
+		"receipt_uri":     scanA1.ReceiptURI,
+	}, jordanCookie)
+	if hijackPost.Code != http.StatusForbidden {
+		t.Fatalf("cross-group POST receipt_uri = %d, want 403", hijackPost.Code)
+	}
+
+	// Unknown and uppercase LOCAL:// URIs -> 422.
+	for _, badURI := range []string{
+		"local://00000000-0000-4000-8000-000000000000.jpg",
+		"LOCAL://" + scanA1.AttachmentID,
+	} {
+		rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", gB.ID), map[string]any{
+			"description":     "Bad Receipt",
+			"expense_date":    "2026-12-20",
+			"amount_cents":    1000,
+			"paid_by_user_id": h.jordan.ID,
+			"receipt_uri":     badURI,
+		}, jordanCookie)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("POST bad receipt_uri %q = %d, want 422", badURI, rec.Code)
+		}
+	}
+
+	// Valid expenses in Group A and Group B.
+	aExp := mustCreateExpense(t, h, gA.ID, h.alex.ID, map[string]any{
+		"description":     "Target Run",
+		"expense_date":    "2026-12-20",
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "itemized",
+		"receipt_uri":     scanA1.ReceiptURI,
+		"tax_cents":       400,
+		"tip_cents":       0,
+		"items": []map[string]any{
+			{"name": "Dish Soap", "amount_cents": 1000, "quantity": 1, "assigned_user_ids": []string{h.alex.ID, h.sam.ID}},
+			{"name": "Running Hat", "amount_cents": 3000, "quantity": 1, "assigned_user_ids": []string{h.sam.ID}},
+		},
+	})
+	aExp2 := mustCreateExpense(t, h, gA.ID, h.alex.ID, map[string]any{
+		"description":     "Second Expense",
+		"expense_date":    "2026-12-20",
+		"amount_cents":    1000,
+		"paid_by_user_id": h.alex.ID,
+	})
+	bExp := mustCreateExpense(t, h, gB.ID, h.jordan.ID, map[string]any{
+		"description":     "Jordan Coffee",
+		"expense_date":    "2026-12-20",
+		"amount_cents":    600,
+		"paid_by_user_id": h.jordan.ID,
+	})
+
+	// preview-edit parity: 403 cross-group, 422 unknown, 409 duplicate.
+	if rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", gB.ID, bExp.ID), map[string]any{"receipt_uri": scanA1.ReceiptURI}, jordanCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("preview-edit cross-group = %d, want 403", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", gA.ID, aExp2.ID), map[string]any{"receipt_uri": "local://00000000-0000-4000-8000-000000000000.jpg"}, alexCookie); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("preview-edit unknown = %d, want 422", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/preview-edit", gA.ID, aExp2.ID), map[string]any{"receipt_uri": scanA1.ReceiptURI}, alexCookie); rec.Code != http.StatusConflict {
+		t.Fatalf("preview-edit duplicate = %d, want 409", rec.Code)
+	}
+
+	// PATCH: cross-group 403, uppercase 422, duplicate 409, keep same 200, swap 200, clear 200.
+	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", gB.ID, bExp.ID), map[string]any{"receipt_uri": scanA1.ReceiptURI}, jordanCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("PATCH cross-group = %d, want 403", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", gA.ID, aExp2.ID), map[string]any{"receipt_uri": "LOCAL://" + scanA2.AttachmentID}, alexCookie); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("PATCH uppercase LOCAL:// = %d, want 422", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", gA.ID, aExp2.ID), map[string]any{"receipt_uri": scanA1.ReceiptURI}, alexCookie); rec.Code != http.StatusConflict {
+		t.Fatalf("PATCH duplicate = %d, want 409", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", gA.ID, aExp.ID), map[string]any{"description": "Target Run Updated", "receipt_uri": scanA1.ReceiptURI}, alexCookie); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH keeping same URI = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", gA.ID, aExp2.ID), map[string]any{"receipt_uri": scanA2.ReceiptURI}, alexCookie); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH swap URI = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", gA.ID, aExp2.ID), map[string]any{"receipt_uri": ""}, alexCookie); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clear URI = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Soft-deleted expense receipt: member gets 404, non-member gets 403 (no existence leak!).
+	if rec := h.doJSON(t, http.MethodDelete, fmt.Sprintf("/api/groups/%s/expenses/%s", gA.ID, aExp.ID), nil, alexCookie); rec.Code != http.StatusOK {
+		t.Fatalf("delete expense = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doJSON(t, http.MethodGet, scanA1.PreviewURL, nil, alexCookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("member GET soft-deleted receipt = %d, want 404", rec.Code)
+	}
+	if rec := h.doJSON(t, http.MethodGet, scanA1.PreviewURL, nil, jordanCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-member GET soft-deleted receipt = %d, want 403", rec.Code)
+	}
+
+	// Extractor failures: generic error -> 502, deadline exceeded -> 504; zero persisted rows.
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"upstream", errors.New("gemini down " + strings.Repeat("x", 500)), http.StatusBadGateway},
+		{"timeout", context.DeadlineExceeded, http.StatusGatewayTimeout},
+	} {
+		eh := newReceiptTestHarness(t, stubExtractor{err: tc.err})
+		eg := mustCreateGroup(t, eh, "ErrGroup", nil, true, eh.alex.ID)
+		rec := doMultipartUpload(t, eh, fmt.Sprintf("/api/groups/%s/receipts/scan", eg.ID), "file", "r.jpg", "image/jpeg", sampleJPEG, eh.sessionCookie(t, eh.alex.ID))
+		if rec.Code != tc.want {
+			t.Fatalf("extractor %s status = %d, want %d", tc.name, rec.Code, tc.want)
+		}
+		var cnt int
+		if err := eh.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM attachments").Scan(&cnt); err != nil {
+			t.Fatalf("count attachments: %v", err)
+		}
+		if cnt != 0 {
+			t.Fatalf("extractor %s persisted %d rows, want 0", tc.name, cnt)
+		}
+	}
+
+	// Storage.Put failure -> 500 with 0 DB rows.
+	localPutFail, err := storage.NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("local storage: %v", err)
+	}
+	t.Cleanup(func() { _ = localPutFail.Close() })
+	putFailStore := &failingStorage{inner: localPutFail, putErr: errors.New("disk full")}
+	ph := newReceiptTestHarnessWithStorage(t, nil, putFailStore)
+	pg := mustCreateGroup(t, ph, "PutFail", nil, true, ph.alex.ID)
+	putFailRec := doMultipartUpload(t, ph, fmt.Sprintf("/api/groups/%s/receipts/scan", pg.ID), "file", "r.jpg", "image/jpeg", sampleJPEG, ph.sessionCookie(t, ph.alex.ID))
+	if putFailRec.Code != http.StatusInternalServerError {
+		t.Fatalf("Storage.Put failure status = %d, want 500", putFailRec.Code)
+	}
+	var putCnt int
+	if err := ph.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM attachments").Scan(&putCnt); err != nil || putCnt != 0 {
+		t.Fatalf("Storage.Put failure DB count = %d (err=%v), want 0", putCnt, err)
+	}
+
+	// CreateAttachment DB failure -> 500 and Storage.Delete invoked to avoid orphan file.
+	localDBFail, err := storage.NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("local storage: %v", err)
+	}
+	t.Cleanup(func() { _ = localDBFail.Close() })
+	dbFailStore := &failingStorage{inner: localDBFail}
+	dh := newReceiptTestHarnessWithStorage(t, nil, dbFailStore)
+	dg := mustCreateGroup(t, dh, "DBFail", nil, true, dh.alex.ID)
+	// Force INSERT INTO attachments to fail cleanly via SQLite trigger.
+	if _, err := dh.db.ExecContext(context.Background(), `
+		CREATE TRIGGER fail_att_insert BEFORE INSERT ON attachments
+		BEGIN SELECT RAISE(ABORT, 'simulated insert failure'); END;
+	`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	dbFailRec := doMultipartUpload(t, dh, fmt.Sprintf("/api/groups/%s/receipts/scan", dg.ID), "file", "r.jpg", "image/jpeg", sampleJPEG, dh.sessionCookie(t, dh.alex.ID))
+	if dbFailRec.Code != http.StatusInternalServerError {
+		t.Fatalf("CreateAttachment failure status = %d, want 500 (body=%s)", dbFailRec.Code, dbFailRec.Body.String())
+	}
+	if dbFailStore.deleteCalls.Load() != 1 {
+		t.Fatalf("expected Storage.Delete called once on DB failure, got %d", dbFailStore.deleteCalls.Load())
+	}
+}
+
+func TestReceiptScanRateLimit429(t *testing.T) {
+	h := newReceiptTestHarness(t, nil)
+	g := mustCreateGroup(t, h, "RateGroup", nil, true, h.alex.ID)
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	scanPath := fmt.Sprintf("/api/groups/%s/receipts/scan", g.ID)
+
+	for i := 0; i < 20; i++ {
+		rec := doMultipartUpload(t, h, scanPath, "file", "r.jpg", "image/jpeg", sampleJPEG, alexCookie)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("scan %d = %d, want 201", i+1, rec.Code)
+		}
+	}
+	limited := doMultipartUpload(t, h, scanPath, "file", "r.jpg", "image/jpeg", sampleJPEG, alexCookie)
+	if limited.Code != http.StatusTooManyRequests {
+		t.Fatalf("21st scan = %d, want 429 (body=%s)", limited.Code, limited.Body.String())
+	}
+	if limited.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on 429 response")
+	}
+}

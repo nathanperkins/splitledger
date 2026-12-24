@@ -24,6 +24,7 @@ import {
 import { ItemDetailView } from './components/ItemDetailView';
 import { LedgerFeed } from './components/LedgerFeed';
 import { ModalDialog } from './components/ModalDialog';
+import { ScanReceiptDialog } from './components/ScanReceiptDialog';
 import { SettleUpDialog } from './components/SettleUpDialog';
 import { SpendingView } from './components/SpendingView';
 
@@ -98,6 +99,7 @@ export function App() {
   const [activityError, setActivityError] = useState('');
 
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
+  const [scanReceiptOpen, setScanReceiptOpen] = useState(false);
   const [settleUpOpen, setSettleUpOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [defaultSplitOpen, setDefaultSplitOpen] = useState(false);
@@ -139,6 +141,7 @@ export function App() {
     setActivities([]);
     setSelectedExpenseId(null);
     setStopConfirmTarget(null);
+    setScanReceiptOpen(false);
     setSearchQuery('');
     setActiveTag('all');
     setKnownTags([]);
@@ -475,6 +478,7 @@ export function App() {
     switchSeqRef.current += 1;
     setProfileOpen(false);
     setAddExpenseOpen(false);
+    setScanReceiptOpen(false);
     setSettleUpOpen(false);
     setNewGroupOpen(false);
     setDefaultSplitOpen(false);
@@ -923,6 +927,7 @@ export function App() {
                 ledger={syncedLedger}
                 currentUserId={user.id}
                 onAddExpense={() => setAddExpenseOpen(true)}
+                onScanReceipt={() => setScanReceiptOpen(true)}
                 onSettleUp={() => setSettleUpOpen(true)}
                 onOpenDefaultSplit={() => setDefaultSplitOpen(true)}
                 onOpenActivity={() => switchTab('activity')}
@@ -1059,6 +1064,17 @@ export function App() {
             currentUserId={user.id}
             onCreated={() => {
               setAddExpenseOpen(false);
+              bumpRefresh();
+            }}
+          />
+
+          <ScanReceiptDialog
+            open={scanReceiptOpen}
+            onClose={() => setScanReceiptOpen(false)}
+            group={syncedGroup}
+            currentUserId={user.id}
+            onCreated={() => {
+              setScanReceiptOpen(false);
               bumpRefresh();
             }}
           />

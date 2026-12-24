@@ -23,6 +23,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/seed"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
@@ -72,6 +73,8 @@ func main() {
 		RedirectURL:  os.Getenv("GOOGLE_REDIRECT_URL"),
 	}
 
+	receiptScanner := receipt.NewScanner(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
+
 	queries := sqlc.New(dbConn)
 	r, _ := api.NewRouter(api.Deps{
 		DB:       dbConn,
@@ -79,6 +82,7 @@ func main() {
 		Sessions: sessions,
 		OAuth:    oauthCfg,
 		Storage:  localStore,
+		Receipts: receiptScanner,
 		Env:      env,
 		DevAuth:  devAuth,
 	})
@@ -111,7 +115,7 @@ func main() {
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      45 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 

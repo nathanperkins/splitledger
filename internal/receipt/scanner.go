@@ -1,0 +1,533 @@
+package receipt
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"google.golang.org/genai"
+
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+const (
+	// DefaultModel is the default Gemini model used for receipt extraction.
+	DefaultModel = "gemini-flash-latest"
+
+	// ModeGemini indicates live Gemini API extraction was used.
+	ModeGemini = "gemini"
+
+	// ModeMock indicates offline deterministic mock extraction was used.
+	ModeMock = "mock"
+
+	// MockWarningText is surfaced whenever GEMINI_API_KEY is unset and mock data is returned.
+	MockWarningText = "Mock mode: GEMINI_API_KEY is not configured — showing sample extracted receipt items. Review and edit before saving."
+
+	extractTimeout  = 25 * time.Second
+	maxMergedTags   = 5
+	maxItems        = 200
+	maxItemQuantity = 10000
+	maxMerchantLen  = 200
+	maxItemNameLen  = 200
+	maxIconBytes    = 32
+	maxTagBytes     = 64
+)
+
+var maxLedgerBig = big.NewInt(ledger.MaxLedgerAmountCents)
+
+// LineItem represents a single extracted line item from a receipt image.
+type LineItem struct {
+	Name        string `json:"name"`
+	AmountCents int64  `json:"amount_cents"`
+	Quantity    int    `json:"quantity"`
+}
+
+// ExtractionResult is the structured output returned by a receipt extractor.
+type ExtractionResult struct {
+	Merchant      string     `json:"merchant"`
+	Date          string     `json:"date"`
+	Icon          string     `json:"icon"`
+	SuggestedTags []string   `json:"suggested_tags"`
+	Items         []LineItem `json:"items"`
+	TaxCents      int64      `json:"tax_cents"`
+	TipCents      int64      `json:"tip_cents"`
+	TotalCents    int64      `json:"total_cents"`
+	ParserMode    string     `json:"parser_mode"`
+	Warnings      []string   `json:"warnings"`
+}
+
+// ExtractRequest provides image bytes, sniffed MIME type, optional client filename hint,
+// and group merchant history for tag suggestions.
+type ExtractRequest struct {
+	Data            []byte
+	ContentType     string
+	Filename        string
+	MerchantHistory map[string][]string
+}
+
+// Extractor parses a receipt image into structured line items, totals, tags, and warnings.
+type Extractor interface {
+	Extract(ctx context.Context, req ExtractRequest) (ExtractionResult, error)
+}
+
+type generateFunc func(ctx context.Context, model string, req ExtractRequest) ([]byte, error)
+
+// Scanner extracts receipt data using Gemini when APIKey is configured, or falls back
+// to deterministic offline mock extraction when GEMINI_API_KEY is unset.
+type Scanner struct {
+	apiKey string
+	model  string
+
+	mu         sync.Mutex
+	client     *genai.Client
+	generateFn generateFunc
+	nowFn      func() time.Time
+}
+
+// NewScanner builds a receipt Scanner. When apiKey is blank, offline mock mode is used.
+// When model is blank, it defaults to DefaultModel ("gemini-flash-latest").
+func NewScanner(apiKey, model string) *Scanner {
+	cleanModel := strings.TrimSpace(model)
+	if cleanModel == "" {
+		cleanModel = DefaultModel
+	}
+	return &Scanner{
+		apiKey: strings.TrimSpace(apiKey),
+		model:  cleanModel,
+		nowFn:  func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// Model returns the configured Gemini model name.
+func (s *Scanner) Model() string {
+	if s == nil || s.model == "" {
+		return DefaultModel
+	}
+	return s.model
+}
+
+// Mode returns ModeGemini if an API key is configured, or ModeMock otherwise.
+func (s *Scanner) Mode() string {
+	if s == nil || s.apiKey == "" {
+		return ModeMock
+	}
+	return ModeGemini
+}
+
+// Extract analyzes req.Data using Gemini (with a 25s timeout and typed JSON schema)
+// or returns deterministic offline mock data when no API key is configured.
+func (s *Scanner) Extract(ctx context.Context, req ExtractRequest) (ExtractionResult, error) {
+	if s == nil || s.apiKey == "" {
+		now := time.Now().UTC()
+		if s != nil && s.nowFn != nil {
+			now = s.nowFn()
+		}
+		return NormalizeAndCheck(mockExtract(req.Filename, now), req.MerchantHistory), nil
+	}
+
+	extractCtx, cancel := context.WithTimeout(ctx, extractTimeout)
+	defer cancel()
+
+	var (
+		raw []byte
+		err error
+	)
+	if s.generateFn != nil {
+		raw, err = s.generateFn(extractCtx, s.Model(), req)
+	} else {
+		raw, err = s.callGemini(extractCtx, req)
+	}
+	if err != nil {
+		return ExtractionResult{}, err
+	}
+
+	parsed, err := parseGeminiJSON(raw)
+	if err != nil {
+		return ExtractionResult{}, err
+	}
+	parsed.ParserMode = ModeGemini
+	return NormalizeAndCheck(parsed, req.MerchantHistory), nil
+}
+
+func (s *Scanner) getClient() (*genai.Client, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client != nil {
+		return s.client, nil
+	}
+	// Use context.Background() so a canceled request never poisons the cached client.
+	client, err := genai.NewClient(context.Background(), &genai.ClientConfig{
+		APIKey:  s.apiKey,
+		Backend: genai.BackendGeminiAPI,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create gemini client: %w", err)
+	}
+	s.client = client
+	return client, nil
+}
+
+func receiptResponseSchema() *genai.Schema {
+	minZero := 0.0
+	minOne := 1.0
+	return &genai.Schema{
+		Type: genai.TypeObject,
+		Properties: map[string]*genai.Schema{
+			"merchant": {
+				Type:        genai.TypeString,
+				Description: "Store or restaurant name printed on the receipt.",
+			},
+			"date": {
+				Type:        genai.TypeString,
+				Description: "Receipt date formatted as YYYY-MM-DD, or empty string if unreadable.",
+			},
+			"icon": {
+				Type:        genai.TypeString,
+				Description: "Single emoji representing the merchant type.",
+			},
+			"suggested_tags": {
+				Type:        genai.TypeArray,
+				Description: "1 to 3 concise lowercase freeform category tags.",
+				Items:       &genai.Schema{Type: genai.TypeString},
+			},
+			"items": {
+				Type:        genai.TypeArray,
+				Description: "Purchased line items with integer cent line totals.",
+				Items: &genai.Schema{
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"name": {
+							Type:        genai.TypeString,
+							Description: "Concise item description.",
+						},
+						"amount_cents": {
+							Type:        genai.TypeInteger,
+							Minimum:     &minZero,
+							Description: "Line total in integer USD cents (non-negative).",
+						},
+						"quantity": {
+							Type:        genai.TypeInteger,
+							Minimum:     &minOne,
+							Description: "Item quantity (integer >= 1).",
+						},
+					},
+					Required: []string{"name", "amount_cents", "quantity"},
+				},
+			},
+			"tax_cents": {
+				Type:        genai.TypeInteger,
+				Minimum:     &minZero,
+				Description: "Total tax in integer USD cents.",
+			},
+			"tip_cents": {
+				Type:        genai.TypeInteger,
+				Minimum:     &minZero,
+				Description: "Total tip or gratuity in integer USD cents.",
+			},
+			"total_cents": {
+				Type:        genai.TypeInteger,
+				Minimum:     &minZero,
+				Description: "Final printed grand total in integer USD cents.",
+			},
+		},
+		Required: []string{"merchant", "date", "icon", "suggested_tags", "items", "tax_cents", "tip_cents", "total_cents"},
+	}
+}
+
+func (s *Scanner) callGemini(ctx context.Context, req ExtractRequest) ([]byte, error) {
+	client, err := s.getClient()
+	if err != nil {
+		return nil, err
+	}
+
+	autoCont := false
+	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_cents) and integer quantity (>=1), tax_cents, tip_cents, and final printed total_cents from this receipt image. Do not invent tax or tip if absent; use 0."
+	contents := []*genai.Content{
+		genai.NewContentFromParts([]*genai.Part{
+			genai.NewPartFromText(prompt),
+			genai.NewPartFromBytes(req.Data, req.ContentType),
+		}, genai.RoleUser),
+	}
+	cfg := &genai.GenerateContentConfig{
+		ResponseMIMEType:      "application/json",
+		ResponseSchema:        receiptResponseSchema(),
+		AutomaticContinuation: &autoCont,
+	}
+
+	resp, err := client.Models.GenerateContent(ctx, s.Model(), contents, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("gemini generate content: %w", err)
+	}
+	text := strings.TrimSpace(resp.Text())
+	if text == "" {
+		return nil, errors.New("gemini returned empty response")
+	}
+	return []byte(text), nil
+}
+
+func parseGeminiJSON(raw []byte) (ExtractionResult, error) {
+	var parsed ExtractionResult
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return ExtractionResult{}, fmt.Errorf("parse gemini JSON: %w", err)
+	}
+	return parsed, nil
+}
+
+func mockExtract(filename string, now time.Time) ExtractionResult {
+	lower := strings.ToLower(strings.TrimSpace(filename))
+	isMismatch := strings.Contains(lower, "mismatch")
+	dateStr := now.UTC().Format("2006-01-02")
+
+	if strings.Contains(lower, "dinner") || strings.Contains(lower, "ramen") {
+		total := int64(7500)
+		if isMismatch {
+			total = 7700
+		}
+		return ExtractionResult{
+			Merchant:      "Ramen House",
+			Date:          dateStr,
+			Icon:          "🍽️",
+			SuggestedTags: []string{"dining", "ramen"},
+			Items: []LineItem{
+				{Name: "Ramen Bowl", AmountCents: 3200, Quantity: 2},
+				{Name: "Gyoza", AmountCents: 1400, Quantity: 1},
+				{Name: "Matcha Tea", AmountCents: 1400, Quantity: 2},
+			},
+			TaxCents:   500,
+			TipCents:   1000,
+			TotalCents: total,
+			ParserMode: ModeMock,
+			Warnings:   []string{MockWarningText},
+		}
+	}
+
+	total := int64(4400)
+	if isMismatch {
+		total = 4600
+	}
+	return ExtractionResult{
+		Merchant:      "Target",
+		Date:          dateStr,
+		Icon:          "🛒",
+		SuggestedTags: []string{"groceries", "household"},
+		Items: []LineItem{
+			{Name: "Dish Soap", AmountCents: 1000, Quantity: 1},
+			{Name: "Running Hat", AmountCents: 3000, Quantity: 1},
+		},
+		TaxCents:   400,
+		TipCents:   0,
+		TotalCents: total,
+		ParserMode: ModeMock,
+		Warnings:   []string{MockWarningText},
+	}
+}
+
+// NormalizeAndCheck validates and sanitizes an ExtractionResult, merges suggested tags
+// with ledger.SuggestTags(merchant, history) (preserving merchant history tags first),
+// enforces DTO length/quantity/amount bounds using *big.Int arithmetic, guarantees non-nil
+// slices, and appends a mismatch warning whenever sum(items) + tax + tip differs from
+// printed total_cents. It is idempotent so both Scanner and HTTP handlers can safely call it.
+func NormalizeAndCheck(res ExtractionResult, history map[string][]string) ExtractionResult {
+	res.Merchant = truncateUTF8Bytes(strings.TrimSpace(res.Merchant), maxMerchantLen)
+	if res.Merchant == "" {
+		res.Merchant = "Receipt"
+	}
+
+	res.Date = sanitizeISODate(res.Date)
+	res.Icon = truncateUTF8Bytes(strings.TrimSpace(res.Icon), maxIconBytes)
+	res.ParserMode = strings.TrimSpace(res.ParserMode)
+	if res.ParserMode != ModeGemini && res.ParserMode != ModeMock {
+		res.ParserMode = ModeMock
+	}
+
+	warnings := make([]string, 0, len(res.Warnings)+3)
+	for _, w := range res.Warnings {
+		if trimmed := strings.TrimSpace(w); trimmed != "" && !slices.Contains(warnings, trimmed) {
+			warnings = append(warnings, trimmed)
+		}
+	}
+	if res.ParserMode == ModeMock && !hasWarningSubstring(warnings, "mock") {
+		warnings = append(warnings, MockWarningText)
+	}
+
+	cleanItems := make([]LineItem, 0, len(res.Items))
+	itemSum := new(big.Int)
+	for _, it := range res.Items {
+		if len(cleanItems) >= maxItems {
+			warnings = appendUnique(warnings, fmt.Sprintf("Truncated receipt items to maximum of %d entries.", maxItems))
+			break
+		}
+		name := truncateUTF8Bytes(strings.TrimSpace(it.Name), maxItemNameLen)
+		if name == "" && it.AmountCents == 0 {
+			continue
+		}
+		if name == "" {
+			name = "Item"
+		}
+		if it.AmountCents < 0 {
+			warnings = appendUnique(warnings, fmt.Sprintf("Skipped negative line item %q (%s) — discounts should be adjusted manually.", name, ledger.FormatCents(it.AmountCents)))
+			continue
+		}
+		amt := it.AmountCents
+		if amt > ledger.MaxLedgerAmountCents {
+			warnings = appendUnique(warnings, fmt.Sprintf("Line item %q amount exceeded maximum ledger limit and was capped.", name))
+			amt = ledger.MaxLedgerAmountCents
+		}
+		qty := it.Quantity
+		if qty < 1 {
+			qty = 1
+		} else if qty > maxItemQuantity {
+			warnings = appendUnique(warnings, fmt.Sprintf("Line item %q quantity exceeded %d and was capped.", name, maxItemQuantity))
+			qty = maxItemQuantity
+		}
+		cleanItems = append(cleanItems, LineItem{
+			Name:        name,
+			AmountCents: amt,
+			Quantity:    qty,
+		})
+		itemSum.Add(itemSum, big.NewInt(amt))
+	}
+	res.Items = cleanItems
+
+	if res.TaxCents < 0 {
+		warnings = appendUnique(warnings, "Negative tax amount from extractor was reset to $0.00.")
+		res.TaxCents = 0
+	} else if res.TaxCents > ledger.MaxLedgerAmountCents {
+		warnings = appendUnique(warnings, "Tax amount exceeded maximum ledger limit and was capped.")
+		res.TaxCents = ledger.MaxLedgerAmountCents
+	}
+	if res.TipCents < 0 {
+		warnings = appendUnique(warnings, "Negative tip amount from extractor was reset to $0.00.")
+		res.TipCents = 0
+	} else if res.TipCents > ledger.MaxLedgerAmountCents {
+		warnings = appendUnique(warnings, "Tip amount exceeded maximum ledger limit and was capped.")
+		res.TipCents = ledger.MaxLedgerAmountCents
+	}
+	if res.TotalCents < 0 {
+		warnings = appendUnique(warnings, "Negative printed total from extractor was ignored.")
+		res.TotalCents = 0
+	} else if res.TotalCents > ledger.MaxLedgerAmountCents {
+		warnings = appendUnique(warnings, "Printed total exceeded maximum ledger limit and was capped.")
+		res.TotalCents = ledger.MaxLedgerAmountCents
+	}
+
+	// Preserve merchant history / keyword-rule tags ahead of potentially noisy LLM tags.
+	histTags, histIcon := ledger.SuggestTags(res.Merchant, history)
+	merged := make([]string, 0, len(histTags)+len(res.SuggestedTags))
+	for _, t := range histTags {
+		if truncated := truncateUTF8Bytes(strings.TrimSpace(t), maxTagBytes); truncated != "" {
+			merged = append(merged, truncated)
+		}
+	}
+	for _, t := range res.SuggestedTags {
+		if truncated := truncateUTF8Bytes(strings.TrimSpace(t), maxTagBytes); truncated != "" {
+			merged = append(merged, truncated)
+		}
+	}
+	normTags := ledger.NormalizeTags(merged)
+	if len(normTags) > maxMergedTags {
+		normTags = normTags[:maxMergedTags]
+	}
+	if normTags == nil {
+		normTags = []string{}
+	}
+	res.SuggestedTags = normTags
+
+	if res.Icon == "" {
+		res.Icon = truncateUTF8Bytes(histIcon, maxIconBytes)
+	}
+	if res.Icon == "" {
+		res.Icon = "🧾"
+	}
+
+	computedTotal := new(big.Int).Add(itemSum, big.NewInt(res.TaxCents))
+	computedTotal.Add(computedTotal, big.NewInt(res.TipCents))
+	if computedTotal.Cmp(maxLedgerBig) > 0 {
+		warnings = appendUnique(warnings, "Computed sum of items, tax, and tip exceeds maximum ledger limit — please review and adjust.")
+	}
+
+	if res.TotalCents == 0 && computedTotal.Sign() > 0 {
+		if computedTotal.Cmp(maxLedgerBig) > 0 {
+			res.TotalCents = ledger.MaxLedgerAmountCents
+		} else {
+			res.TotalCents = computedTotal.Int64()
+		}
+	} else if res.TotalCents > 0 {
+		printedBig := big.NewInt(res.TotalCents)
+		if computedTotal.Cmp(printedBig) != 0 {
+			diff := new(big.Int).Sub(printedBig, computedTotal)
+			diff.Abs(diff)
+			if !hasWarningSubstring(warnings, "differ from printed total") {
+				warnings = append(warnings, fmt.Sprintf(
+					"Extracted items + tax + tip (%s) differ from printed total (%s) by %s — please verify before saving.",
+					formatBigCents(computedTotal),
+					formatBigCents(printedBig),
+					formatBigCents(diff),
+				))
+			}
+		}
+	}
+
+	res.Warnings = warnings
+	return res
+}
+
+func formatBigCents(v *big.Int) string {
+	if v.IsInt64() {
+		return ledger.FormatCents(v.Int64())
+	}
+	neg := v.Sign() < 0
+	abs := new(big.Int).Abs(v)
+	dollars, rem := new(big.Int).QuoRem(abs, big.NewInt(100), new(big.Int))
+	if neg {
+		return fmt.Sprintf("-$%s.%02d", dollars.String(), rem.Int64())
+	}
+	return fmt.Sprintf("$%s.%02d", dollars.String(), rem.Int64())
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(s[:cut])
+}
+
+func sanitizeISODate(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil || t.Format("2006-01-02") != s {
+		return ""
+	}
+	return s
+}
+
+func hasWarningSubstring(warnings []string, substr string) bool {
+	needle := strings.ToLower(substr)
+	for _, w := range warnings {
+		if strings.Contains(strings.ToLower(w), needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUnique(list []string, item string) []string {
+	if slices.Contains(list, item) {
+		return list
+	}
+	return append(list, item)
+}
