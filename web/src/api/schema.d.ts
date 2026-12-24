@@ -1047,6 +1047,7 @@ export interface components {
             cleared: boolean;
             committed_expenses: components["schemas"]["ExpenseDetailDTO"][] | null;
             committed_refunds: components["schemas"]["RefundDTO"][] | null;
+            committed_settlements: components["schemas"]["SettlementDTO"][] | null;
             draft: components["schemas"]["ImportDraftDTO"];
             /** Format: int64 */
             remaining_uncommitted_count: number;
@@ -1653,6 +1654,7 @@ export interface components {
             avatar_url: string;
             email: string;
             id: string;
+            is_stub: boolean;
             joined_at: string;
             name: string;
             /** @enum {string} */
@@ -1734,7 +1736,8 @@ export interface components {
             id: string;
             owner_user_id: string;
             /** @enum {string} */
-            parser_mode: "local_csv" | "local_pdf" | "gemini_pdf" | "mock_pdf";
+            parser_mode: "local_csv" | "local_pdf" | "gemini_pdf" | "mock_pdf" | "splitwise_json";
+            pending_stubs?: components["schemas"]["UserDTO"][] | null;
             rows: components["schemas"]["ImportDraftRowDTO"][] | null;
             /** Format: int64 */
             selected_rows: number;
@@ -1755,6 +1758,7 @@ export interface components {
             committed_at?: string;
             committed_expense_id?: string;
             committed_refund_id?: string;
+            committed_settlement_id?: string;
             description: string;
             draft_id: string;
             duplicate_of_description?: string;
@@ -1764,9 +1768,11 @@ export interface components {
             fingerprint: string;
             id: string;
             is_refund: boolean;
+            is_settlement: boolean;
             metadata: {
                 [key: string]: string;
             };
+            note?: string;
             paid_by_user_id: string;
             payee: string;
             replace_existing: boolean;
@@ -1776,6 +1782,8 @@ export interface components {
             /** Format: int64 */
             row_index: number;
             selected: boolean;
+            settlement_method?: string;
+            settlement_to_user_id?: string;
             split_config: components["schemas"]["ImportSplitConfig"];
             /** @enum {string} */
             split_mode: "default" | "equal" | "exact" | "percent" | "shares";
@@ -1793,7 +1801,7 @@ export interface components {
             id: string;
             owner_user_id: string;
             /** @enum {string} */
-            parser_mode: "local_csv" | "local_pdf" | "gemini_pdf" | "mock_pdf";
+            parser_mode: "local_csv" | "local_pdf" | "gemini_pdf" | "mock_pdf" | "splitwise_json";
             /** Format: int64 */
             selected_rows: number;
             /** @enum {string} */
@@ -1952,7 +1960,7 @@ export interface components {
             readonly $schema?: string;
             /**
              * Format: int64
-             * @description Positive amount in cents
+             * @description Positive amount in minor units
              */
             amount_minor?: number;
             /** @description Exclusive category for this row */
@@ -1961,10 +1969,14 @@ export interface components {
             description?: string;
             /** @description Whether row represents a merchant refund/credit */
             is_refund?: boolean;
+            /** @description Whether row represents a settlement payment between members */
+            is_settlement?: boolean;
             /** @description Optional arbitrary key/value metadata (max 30 entries) */
             metadata?: {
                 [key: string]: string;
             };
+            /** @description Optional note persisted as comment on expenses or note on settlements */
+            note?: string;
             /** @description Group member user ID paying (or receiving refund) */
             paid_by_user_id?: string;
             /** @description Optional payee name (payee or description is required) */
@@ -1977,6 +1989,13 @@ export interface components {
             row_date?: string;
             /** @description Whether row is selected for commit */
             selected?: boolean;
+            /**
+             * @description Payment method for settlement rows
+             * @enum {string}
+             */
+            settlement_method?: "venmo" | "zelle" | "cash" | "bank";
+            /** @description Recipient user ID for settlement rows */
+            settlement_to_user_id?: string;
             /** @description Per-row split configuration when split_mode is not 'default' */
             split_config?: components["schemas"]["ImportSplitConfig"];
             /**
@@ -2586,6 +2605,8 @@ export interface components {
             email: string;
             /** @description Unique user identifier */
             id: string;
+            /** @description Whether this user is a non-loginable placeholder member */
+            is_stub: boolean;
             /** @description Display name */
             name: string;
             /** @description Venmo handle without leading @ */

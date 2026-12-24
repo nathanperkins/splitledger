@@ -52,6 +52,7 @@ type GroupMemberDTO struct {
 	AvatarColor    string `json:"avatar_color"`
 	AvatarPhotoURL string `json:"avatar_photo_url"`
 	VenmoHandle    string `json:"venmo_handle"`
+	IsStub         bool   `json:"is_stub"`
 	Role           string `json:"role" enum:"owner,member"`
 	JoinedAt       string `json:"joined_at"`
 }
@@ -66,6 +67,7 @@ func groupMemberFromRow(m sqlc.ListGroupMembersRow) GroupMemberDTO {
 		AvatarColor:    m.AvatarColor,
 		AvatarPhotoURL: avatarPhotoURL(m.ID, m.AvatarUri),
 		VenmoHandle:    m.VenmoHandle,
+		IsStub:         m.IsStub == 1,
 		Role:           m.Role,
 		JoinedAt:       m.JoinedAt,
 	}
@@ -320,6 +322,9 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 			log.Printf("lookup member by id failed: %v", err)
 			return nil, huma.Error500InternalServerError("failed to look up member")
 		}
+		if member.IsStub == 1 {
+			return nil, huma.Error422UnprocessableEntity("placeholder users cannot be added directly")
+		}
 		if _, dup := seen[member.ID]; !dup {
 			seen[member.ID] = struct{}{}
 			memberIDs = append(memberIDs, member.ID)
@@ -338,6 +343,9 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 			}
 			log.Printf("lookup member by email failed: %v", err)
 			return nil, huma.Error500InternalServerError("failed to look up member")
+		}
+		if member.IsStub == 1 {
+			return nil, huma.Error422UnprocessableEntity("placeholder users cannot be added directly")
 		}
 		if _, dup := seen[member.ID]; !dup {
 			seen[member.ID] = struct{}{}
@@ -836,6 +844,10 @@ func (s *server) handleAddGroupMember(ctx context.Context, in *addGroupMemberInp
 		}
 		log.Printf("lookup user to add to group failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to look up user")
+	}
+
+	if target.IsStub == 1 {
+		return nil, huma.Error422UnprocessableEntity("placeholder users cannot be added directly")
 	}
 
 	alreadyMember, err := s.deps.Queries.IsGroupMember(ctx, sqlc.IsGroupMemberParams{

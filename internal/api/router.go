@@ -173,7 +173,9 @@ func authCacheHeadersMiddleware(next http.Handler) http.Handler {
 			strings.HasPrefix(p, "/api/import-drafts/") ||
 			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/invites")) ||
 			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/expenses/check-duplicates")) ||
-			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/imports/parse")) {
+			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/imports/parse")) ||
+			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/imports/splitwise/inspect")) ||
+			(strings.HasPrefix(p, "/api/groups/") && strings.HasSuffix(p, "/imports/splitwise/parse")) {
 			h := w.Header()
 			h.Set("Cache-Control", "private, no-store")
 			h.Add("Vary", "Cookie")

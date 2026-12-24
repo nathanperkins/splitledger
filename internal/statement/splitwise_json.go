@@ -1,0 +1,1028 @@
+package statement
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+// SplitwiseMemberInfo describes a Splitwise user referenced in a group or friend export.
+type SplitwiseMemberInfo struct {
+	SplitwiseUserID int64  `json:"splitwise_user_id"`
+	Name            string `json:"name"`
+	Email           string `json:"email,omitempty"`
+}
+
+// SplitwiseFriendSummary summarizes non-group expenses involving a specific friend.
+type SplitwiseFriendSummary struct {
+	SplitwiseUserID      int64  `json:"splitwise_user_id"`
+	Name                 string `json:"name"`
+	Email                string `json:"email,omitempty"`
+	ExpenseCount         int    `json:"expense_count"`
+	SettlementCount      int    `json:"settlement_count"`
+	MinDate              string `json:"min_date,omitempty"`
+	MaxDate              string `json:"max_date,omitempty"`
+	LatestSettlementDate string `json:"latest_settlement_date,omitempty"`
+}
+
+// SplitwiseGroupSummary summarizes one Splitwise group (or synthetic group 0 for non-group expenses).
+type SplitwiseGroupSummary struct {
+	SplitwiseGroupID     int64                    `json:"splitwise_group_id"`
+	Name                 string                   `json:"name"`
+	ExpenseCount         int                      `json:"expense_count"`
+	SettlementCount      int                      `json:"settlement_count"`
+	SkippedDeletedCount  int                      `json:"skipped_deleted_count"`
+	SkippedNonUSDCount   int                      `json:"skipped_non_usd_count"`
+	MinDate              string                   `json:"min_date,omitempty"`
+	MaxDate              string                   `json:"max_date,omitempty"`
+	LatestSettlementDate string                   `json:"latest_settlement_date,omitempty"`
+	Members              []SplitwiseMemberInfo    `json:"members"`
+	Friends              []SplitwiseFriendSummary `json:"friends,omitempty"`
+}
+
+// SplitwiseInspectResult is returned by InspectSplitwiseJSON strictly from in-memory bytes.
+type SplitwiseInspectResult struct {
+	CurrentUser *SplitwiseMemberInfo    `json:"current_user,omitempty"`
+	Groups      []SplitwiseGroupSummary `json:"groups"`
+}
+
+// SplitwiseParseOptions controls how ParseSplitwiseJSON filters, maps, and carries forward balances.
+type SplitwiseParseOptions struct {
+	SplitwiseGroupID      int64
+	FriendUserIDs         []int64
+	DateFrom              string
+	DateTo                string
+	IncludeSettlements    bool
+	IncludeOpeningBalance bool
+	MemberMap             map[int64]string
+	ExcludedUserIDs       map[int64]bool
+}
+
+// SplitwiseSkipStats reports exact skipped row counts for transparency.
+type SplitwiseSkipStats struct {
+	Deleted        int `json:"deleted"`
+	NonUSD         int `json:"non_usd"`
+	NonPositive    int `json:"non_positive"`
+	ExcludedMember int `json:"excluded_member"`
+	MultiPayer     int `json:"multi_payer"`
+	BeforeDateFrom int `json:"before_date_from"`
+	AfterDateTo    int `json:"after_date_to"`
+	Settlements    int `json:"settlements"`
+}
+
+// SplitwiseParseResult extends ParseResult with balance carry-forward preview and skip statistics.
+type SplitwiseParseResult struct {
+	ParseResult
+	PreCutoffBalances          map[string]int64   `json:"pre_cutoff_balances"`
+	ExpectedPostImportBalances map[string]int64   `json:"expected_post_import_balances"`
+	OpeningBalanceRowCount     int                `json:"opening_balance_row_count"`
+	Skipped                    SplitwiseSkipStats `json:"skipped"`
+}
+
+type swExport struct {
+	User     *swUser     `json:"user"`
+	Groups   []swGroup   `json:"groups"`
+	Friends  []swUser    `json:"friends"`
+	Expenses []swExpense `json:"expenses"`
+}
+
+type swUser struct {
+	ID        int64  `json:"id"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Email     string `json:"email"`
+}
+
+type swGroup struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Members []swUser `json:"members"`
+}
+
+type swCategory struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type swExpenseShare struct {
+	UserID     int64        `json:"user_id"`
+	PaidShare  swFlexString `json:"paid_share"`
+	OwedShare  swFlexString `json:"owed_share"`
+	NetBalance swFlexString `json:"net_balance"`
+	User       *swUser      `json:"user"`
+}
+
+type swRepayment struct {
+	From   int64        `json:"from"`
+	To     int64        `json:"to"`
+	Amount swFlexString `json:"amount"`
+}
+
+type swExpense struct {
+	ID                int64            `json:"id"`
+	GroupID           *int64           `json:"group_id"`
+	Description       string           `json:"description"`
+	Details           string           `json:"details"`
+	Payment           bool             `json:"payment"`
+	Cost              swFlexString     `json:"cost"`
+	CurrencyCode      string           `json:"currency_code"`
+	Date              string           `json:"date"`
+	CreatedAt         string           `json:"created_at"`
+	DeletedAt         *string          `json:"deleted_at"`
+	Repeats           bool             `json:"repeats"`
+	TransactionID     string           `json:"transaction_id"`
+	TransactionMethod string           `json:"transaction_method"`
+	Category          *swCategory      `json:"category"`
+	Users             []swExpenseShare `json:"users"`
+	Repayments        []swRepayment    `json:"repayments"`
+}
+
+// swFlexString decodes JSON strings, numbers, or null without floating-point rounding.
+type swFlexString string
+
+func (s *swFlexString) UnmarshalJSON(b []byte) error {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err != nil {
+			return err
+		}
+		*s = swFlexString(strings.TrimSpace(str))
+		return nil
+	}
+	*s = swFlexString(string(trimmed))
+	return nil
+}
+
+func (u swUser) displayName() string {
+	name := collapseSpaces(strings.TrimSpace(u.FirstName + " " + u.LastName))
+	if name != "" {
+		return name
+	}
+	if em := strings.TrimSpace(u.Email); em != "" {
+		local, _, _ := strings.Cut(em, "@")
+		if local != "" {
+			return local
+		}
+		return em
+	}
+	return fmt.Sprintf("User %d", u.ID)
+}
+
+func decodeSplitwiseExport(data []byte) (swExport, error) {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return swExport{}, fmt.Errorf("%w: expected top-level JSON object", ErrInvalidSplitwiseJSON)
+	}
+	var doc swExport
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return swExport{}, fmt.Errorf("%w: %v", ErrInvalidSplitwiseJSON, err)
+	}
+	if doc.Expenses == nil && doc.Groups == nil && doc.Friends == nil && doc.User == nil {
+		return swExport{}, fmt.Errorf("%w: missing groups, friends, or expenses", ErrInvalidSplitwiseJSON)
+	}
+	return doc, nil
+}
+
+func registerSWUser(users map[int64]SplitwiseMemberInfo, u swUser) {
+	if u.ID == 0 {
+		return
+	}
+	existing, ok := users[u.ID]
+	name := u.displayName()
+	email := strings.TrimSpace(u.Email)
+	if !ok {
+		users[u.ID] = SplitwiseMemberInfo{
+			SplitwiseUserID: u.ID,
+			Name:            name,
+			Email:           email,
+		}
+		return
+	}
+	if (existing.Name == "" || strings.HasPrefix(existing.Name, "User ")) && name != "" && !strings.HasPrefix(name, "User ") {
+		existing.Name = name
+	}
+	if existing.Email == "" && email != "" {
+		existing.Email = email
+	}
+	users[u.ID] = existing
+}
+
+func buildSWUserDirectory(doc swExport) map[int64]SplitwiseMemberInfo {
+	users := make(map[int64]SplitwiseMemberInfo)
+	if doc.User != nil {
+		registerSWUser(users, *doc.User)
+	}
+	for _, g := range doc.Groups {
+		for _, m := range g.Members {
+			registerSWUser(users, m)
+		}
+	}
+	for _, f := range doc.Friends {
+		registerSWUser(users, f)
+	}
+	for _, exp := range doc.Expenses {
+		for _, sh := range exp.Users {
+			if sh.User != nil {
+				u := *sh.User
+				if u.ID == 0 {
+					u.ID = sh.UserID
+				}
+				registerSWUser(users, u)
+			}
+		}
+	}
+	return users
+}
+
+func swExpenseGroupID(exp swExpense) int64 {
+	if exp.GroupID == nil {
+		return 0
+	}
+	return *exp.GroupID
+}
+
+func swExpenseDeleted(exp swExpense) bool {
+	return exp.DeletedAt != nil && strings.TrimSpace(*exp.DeletedAt) != ""
+}
+
+func parseSplitwiseDate(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) >= 10 {
+		if iso, ok := parseStatementDate(s[:10]); ok {
+			return iso, true
+		}
+	}
+	return parseStatementDate(s)
+}
+
+func swExpenseDate(exp swExpense) (string, bool) {
+	if d, ok := parseSplitwiseDate(exp.Date); ok {
+		return d, true
+	}
+	return parseSplitwiseDate(exp.CreatedAt)
+}
+
+func swExpenseCurrency(exp swExpense) string {
+	return strings.ToUpper(strings.TrimSpace(exp.CurrencyCode))
+}
+
+func isLikelySplitwiseJSONBytes(data []byte) bool {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+	return len(trimmed) > 0 && trimmed[0] == '{'
+}
+
+// IsSplitwiseJSONBytes reports whether data starts like a JSON object export.
+func IsSplitwiseJSONBytes(data []byte) bool {
+	return isLikelySplitwiseJSONBytes(data)
+}
+
+// InspectSplitwiseJSON decodes a Splitwise JSON export strictly in memory and returns
+// group summaries, member directories, non-group friend choices, and latest settlement dates.
+func InspectSplitwiseJSON(data []byte) (SplitwiseInspectResult, error) {
+	doc, err := decodeSplitwiseExport(data)
+	if err != nil {
+		return SplitwiseInspectResult{}, err
+	}
+
+	userDir := buildSWUserDirectory(doc)
+	var currentUser *SplitwiseMemberInfo
+	if doc.User != nil && doc.User.ID != 0 {
+		info := userDir[doc.User.ID]
+		currentUser = &info
+	}
+
+	groupOrder := make([]int64, 0, len(doc.Groups)+1)
+	groupsByID := make(map[int64]*SplitwiseGroupSummary, len(doc.Groups)+1)
+	memberSets := make(map[int64]map[int64]bool, len(doc.Groups)+1)
+
+	ensureGroup := func(gid int64, name string) *SplitwiseGroupSummary {
+		if existing, ok := groupsByID[gid]; ok {
+			return existing
+		}
+		summary := &SplitwiseGroupSummary{
+			SplitwiseGroupID: gid,
+			Name:             name,
+			Members:          []SplitwiseMemberInfo{},
+		}
+		groupsByID[gid] = summary
+		memberSets[gid] = make(map[int64]bool)
+		groupOrder = append(groupOrder, gid)
+		return summary
+	}
+
+	for _, g := range doc.Groups {
+		if g.ID <= 0 {
+			continue
+		}
+		name := strings.TrimSpace(g.Name)
+		if name == "" {
+			name = fmt.Sprintf("Group %d", g.ID)
+		}
+		summary := ensureGroup(g.ID, name)
+		for _, m := range g.Members {
+			if m.ID != 0 {
+				memberSets[g.ID][m.ID] = true
+			}
+		}
+		_ = summary
+	}
+
+	friendStats := make(map[int64]*SplitwiseFriendSummary)
+	ensureFriendStat := func(uid int64) *SplitwiseFriendSummary {
+		if existing, ok := friendStats[uid]; ok {
+			return existing
+		}
+		info, ok := userDir[uid]
+		if !ok {
+			info = SplitwiseMemberInfo{SplitwiseUserID: uid, Name: fmt.Sprintf("User %d", uid)}
+		}
+		fs := &SplitwiseFriendSummary{
+			SplitwiseUserID: uid,
+			Name:            info.Name,
+			Email:           info.Email,
+		}
+		friendStats[uid] = fs
+		return fs
+	}
+
+	for _, exp := range doc.Expenses {
+		gid := swExpenseGroupID(exp)
+		label := "Non-group expenses"
+		if gid > 0 {
+			label = fmt.Sprintf("Group %d", gid)
+		}
+		gs := ensureGroup(gid, label)
+
+		participants := collectExpenseUserIDs(exp)
+		for _, uid := range participants {
+			memberSets[gid][uid] = true
+		}
+
+		if swExpenseDeleted(exp) {
+			gs.SkippedDeletedCount++
+			continue
+		}
+		if swExpenseCurrency(exp) != "USD" {
+			gs.SkippedNonUSDCount++
+			continue
+		}
+
+		dateISO, hasDate := swExpenseDate(exp)
+		if hasDate {
+			if gs.MinDate == "" || dateISO < gs.MinDate {
+				gs.MinDate = dateISO
+			}
+			if gs.MaxDate == "" || dateISO > gs.MaxDate {
+				gs.MaxDate = dateISO
+			}
+		}
+		if exp.Payment {
+			gs.SettlementCount++
+			if hasDate && (gs.LatestSettlementDate == "" || dateISO > gs.LatestSettlementDate) {
+				gs.LatestSettlementDate = dateISO
+			}
+		} else {
+			gs.ExpenseCount++
+		}
+
+		if gid == 0 {
+			for _, uid := range participants {
+				if doc.User != nil && uid == doc.User.ID {
+					continue
+				}
+				fs := ensureFriendStat(uid)
+				if hasDate {
+					if fs.MinDate == "" || dateISO < fs.MinDate {
+						fs.MinDate = dateISO
+					}
+					if fs.MaxDate == "" || dateISO > fs.MaxDate {
+						fs.MaxDate = dateISO
+					}
+				}
+				if exp.Payment {
+					fs.SettlementCount++
+					if hasDate && (fs.LatestSettlementDate == "" || dateISO > fs.LatestSettlementDate) {
+						fs.LatestSettlementDate = dateISO
+					}
+				} else {
+					fs.ExpenseCount++
+				}
+			}
+		}
+	}
+
+	// Keep group order stable: real groups sorted by name, then group 0 ("Non-group expenses") last.
+	slices.SortFunc(groupOrder, func(a, b int64) int {
+		if a == 0 {
+			return 1
+		}
+		if b == 0 {
+			return -1
+		}
+		ga := groupsByID[a]
+		gb := groupsByID[b]
+		if cmp := strings.Compare(strings.ToLower(ga.Name), strings.ToLower(gb.Name)); cmp != 0 {
+			return cmp
+		}
+		if a < b {
+			return -1
+		}
+		if a > b {
+			return 1
+		}
+		return 0
+	})
+
+	groups := make([]SplitwiseGroupSummary, 0, len(groupOrder))
+	for _, gid := range groupOrder {
+		gs := groupsByID[gid]
+		mIDs := make([]int64, 0, len(memberSets[gid]))
+		for uid := range memberSets[gid] {
+			mIDs = append(mIDs, uid)
+		}
+		slices.Sort(mIDs)
+		members := make([]SplitwiseMemberInfo, 0, len(mIDs))
+		for _, uid := range mIDs {
+			info, ok := userDir[uid]
+			if !ok {
+				info = SplitwiseMemberInfo{SplitwiseUserID: uid, Name: fmt.Sprintf("User %d", uid)}
+			}
+			members = append(members, info)
+		}
+		gs.Members = members
+
+		if gid == 0 && len(friendStats) > 0 {
+			friends := make([]SplitwiseFriendSummary, 0, len(friendStats))
+			for _, fs := range friendStats {
+				friends = append(friends, *fs)
+			}
+			slices.SortFunc(friends, func(a, b SplitwiseFriendSummary) int {
+				if cmp := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); cmp != 0 {
+					return cmp
+				}
+				if a.SplitwiseUserID < b.SplitwiseUserID {
+					return -1
+				}
+				return 1
+			})
+			gs.Friends = friends
+		}
+		groups = append(groups, *gs)
+	}
+
+	return SplitwiseInspectResult{
+		CurrentUser: currentUser,
+		Groups:      groups,
+	}, nil
+}
+
+func collectExpenseUserIDs(exp swExpense) []int64 {
+	seen := make(map[int64]bool)
+	var out []int64
+	add := func(id int64) {
+		if id != 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, sh := range exp.Users {
+		paid, _, _, _ := parseSWExactMinor(string(sh.PaidShare))
+		owed, _, _, _ := parseSWExactMinor(string(sh.OwedShare))
+		if paid != 0 || owed != 0 || len(exp.Repayments) == 0 {
+			add(sh.UserID)
+		}
+	}
+	for _, rep := range exp.Repayments {
+		add(rep.From)
+		add(rep.To)
+	}
+	return out
+}
+
+// parseSWExactMinor strictly parses decimal currency strings using exact big.Int arithmetic.
+func parseSWExactMinor(raw string) (int64, bool, bool, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false, false, nil
+	}
+	return parseAmountMinor(s)
+}
+
+func mapSplitwiseCategory(cat *swCategory) string {
+	if cat == nil {
+		return ""
+	}
+	name := strings.TrimSpace(cat.Name)
+	if name == "" {
+		return ""
+	}
+	low := strings.ToLower(name)
+	switch low {
+	case "groceries":
+		return "Groceries"
+	case "dining out", "liquor", "food and drink - other", "coffee":
+		return "Dining"
+	case "household supplies", "furniture", "cleaning", "pets", "electronics", "home - other":
+		return "Household"
+	case "utilities", "electricity", "heat/gas", "water", "trash", "tv/phone/internet", "utilities - other":
+		return "Utilities"
+	case "rent", "mortgage", "maintenance", "insurance", "services":
+		return "Housing"
+	case "transportation", "gas/fuel", "car", "parking", "taxi", "bus/train", "bicycle", "transportation - other":
+		return "Transport"
+	case "hotel", "plane", "travel", "vacation":
+		return "Travel"
+	case "clothing", "gifts", "shopping":
+		return "Shopping"
+	case "medical expenses", "health":
+		return "Health"
+	case "entertainment", "movies", "music", "sports", "games", "entertainment - other", "life - other":
+		return "Entertainment"
+	case "general", "other", "payment", "payments":
+		return ledger.DefaultFallbackCategory
+	}
+	// Try matching existing starter categories directly or via keyword rules.
+	if resolved, err := ledger.ResolveCategory(name, ledger.DefaultCategories()); err == nil {
+		return resolved
+	}
+	suggested, _ := ledger.SuggestCategory(name, nil, nil, ledger.DefaultCategories())
+	return suggested
+}
+
+func mapSplitwiseMethod(method, description string) string {
+	m := strings.ToLower(strings.TrimSpace(method))
+	switch {
+	case strings.Contains(m, "venmo"):
+		return "venmo"
+	case strings.Contains(m, "zelle"):
+		return "zelle"
+	case strings.Contains(m, "cash"):
+		return "cash"
+	case m == "" || m == "offline":
+		descLow := strings.ToLower(description)
+		switch {
+		case strings.Contains(descLow, "venmo"):
+			return "venmo"
+		case strings.Contains(descLow, "zelle"):
+			return "zelle"
+		case strings.Contains(descLow, "cash"):
+			return "cash"
+		default:
+			return "bank"
+		}
+	default:
+		return "bank"
+	}
+}
+
+func addBalance(m map[string]int64, userID string, delta int64) {
+	if delta == 0 || userID == "" {
+		return
+	}
+	m[userID] = new(big.Int).Add(big.NewInt(m[userID]), big.NewInt(delta)).Int64()
+}
+
+// ParseSplitwiseJSON parses a Splitwise JSON export strictly in memory using exact integer minor units.
+func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParseResult, error) {
+	doc, err := decodeSplitwiseExport(data)
+	if err != nil {
+		return SplitwiseParseResult{}, err
+	}
+
+	dateFrom := strings.TrimSpace(opts.DateFrom)
+	if dateFrom != "" {
+		norm, ok := parseStatementDate(dateFrom)
+		if !ok {
+			return SplitwiseParseResult{}, fmt.Errorf("%w: invalid date_from %q", ErrInvalidSplitwiseJSON, opts.DateFrom)
+		}
+		dateFrom = norm
+	}
+	dateTo := strings.TrimSpace(opts.DateTo)
+	if dateTo != "" {
+		norm, ok := parseStatementDate(dateTo)
+		if !ok {
+			return SplitwiseParseResult{}, fmt.Errorf("%w: invalid date_to %q", ErrInvalidSplitwiseJSON, opts.DateTo)
+		}
+		dateTo = norm
+	}
+	if dateFrom != "" && dateTo != "" && dateFrom > dateTo {
+		return SplitwiseParseResult{}, fmt.Errorf("%w: date_from must not be after date_to", ErrInvalidSplitwiseJSON)
+	}
+
+	userDir := buildSWUserDirectory(doc)
+	friendFilter := make(map[int64]bool, len(opts.FriendUserIDs))
+	if opts.SplitwiseGroupID == 0 {
+		for _, fid := range opts.FriendUserIDs {
+			if fid != 0 {
+				friendFilter[fid] = true
+			}
+		}
+	}
+	selfID := int64(0)
+	if doc.User != nil {
+		selfID = doc.User.ID
+	}
+
+	lookupMapped := func(swUID int64) (string, error) {
+		mapped := strings.TrimSpace(opts.MemberMap[swUID])
+		if mapped == "" {
+			info, ok := userDir[swUID]
+			name := fmt.Sprintf("user %d", swUID)
+			if ok && info.Name != "" {
+				name = fmt.Sprintf("%s (%d)", info.Name, swUID)
+			}
+			return "", fmt.Errorf("%w: %s", ErrUnmappedSplitwiseMember, name)
+		}
+		return mapped, nil
+	}
+
+	type rawCandidate struct {
+		dateISO string
+		id      int64
+		row     ParsedRow
+	}
+
+	var (
+		warnings     []string
+		skipped      SplitwiseSkipStats
+		inRange      []rawCandidate
+		preCutoffNet = make(map[string]int64)
+	)
+
+	// Sort deterministically by date ASC, id ASC so opening balance and chronological commits are stable.
+	exps := slices.Clone(doc.Expenses)
+	slices.SortFunc(exps, func(a, b swExpense) int {
+		da, _ := swExpenseDate(a)
+		db, _ := swExpenseDate(b)
+		if da != db {
+			return strings.Compare(da, db)
+		}
+		if a.ID < b.ID {
+			return -1
+		}
+		if a.ID > b.ID {
+			return 1
+		}
+		return 0
+	})
+
+	for _, exp := range exps {
+		if swExpenseGroupID(exp) != opts.SplitwiseGroupID {
+			continue
+		}
+
+		// Apply non-group friend filter strictly so unrelated friends aren't pulled in.
+		if opts.SplitwiseGroupID == 0 && len(friendFilter) > 0 {
+			participants := collectExpenseUserIDs(exp)
+			hasSelectedFriend := false
+			hasOtherNonSelf := false
+			for _, uid := range participants {
+				if selfID != 0 && uid == selfID {
+					continue
+				}
+				if friendFilter[uid] {
+					hasSelectedFriend = true
+				} else {
+					hasOtherNonSelf = true
+				}
+			}
+			if !hasSelectedFriend || hasOtherNonSelf {
+				continue
+			}
+		}
+
+		if swExpenseDeleted(exp) {
+			skipped.Deleted++
+			continue
+		}
+		if swExpenseCurrency(exp) != "USD" {
+			skipped.NonUSD++
+			continue
+		}
+
+		dateISO, okDate := swExpenseDate(exp)
+		if !okDate {
+			skipped.NonPositive++
+			warnings = append(warnings, fmt.Sprintf("Skipped Splitwise row %q (id %d): missing or invalid date.", collapseSpaces(exp.Description), exp.ID))
+			continue
+		}
+
+		costMinor, _, hasCost, costErr := parseSWExactMinor(string(exp.Cost))
+		if costErr != nil || !hasCost || costMinor <= 0 {
+			skipped.NonPositive++
+			continue
+		}
+
+		participants := collectExpenseUserIDs(exp)
+		excluded := false
+		for _, uid := range participants {
+			if opts.ExcludedUserIDs[uid] {
+				excluded = true
+				break
+			}
+		}
+		if excluded {
+			skipped.ExcludedMember++
+			continue
+		}
+
+		desc := truncateRunes(collapseSpaces(exp.Description), MaxDescriptionRunes)
+		if desc == "" {
+			if exp.Payment {
+				desc = "Payment"
+			} else {
+				desc = "Splitwise expense"
+			}
+		}
+		note := truncateRunes(strings.TrimSpace(strings.ToValidUTF8(exp.Details, "")), MaxNoteRunes)
+
+		meta := map[string]string{
+			"splitwise_id": strconv.FormatInt(exp.ID, 10),
+		}
+		if txID := strings.TrimSpace(exp.TransactionID); txID != "" {
+			meta["splitwise_tx_id"] = txID
+		}
+
+		// Filter by DateTo before mapping/emitting.
+		if dateTo != "" && dateISO > dateTo {
+			skipped.AfterDateTo++
+			continue
+		}
+
+		isPreCutoff := dateFrom != "" && dateISO < dateFrom
+
+		if exp.Payment {
+			if !isPreCutoff && !opts.IncludeSettlements {
+				skipped.Settlements++
+				continue
+			}
+			// Invert Splitwise's debt-reversal repayment direction:
+			// repayments[{ from: recipient, to: payer, amount }] -> payer pays recipient.
+			var fromSW, toSW int64
+			var stMinor int64
+			switch len(exp.Repayments) {
+			case 1:
+				rep := exp.Repayments[0]
+				amt, _, hasAmt, repErr := parseSWExactMinor(string(rep.Amount))
+				if repErr != nil || !hasAmt || amt <= 0 {
+					amt = costMinor
+				}
+				fromSW = rep.To
+				toSW = rep.From
+				stMinor = amt
+			case 0:
+				var payers, recipients []int64
+				for _, sh := range exp.Users {
+					p, _, _, _ := parseSWExactMinor(string(sh.PaidShare))
+					o, _, _, _ := parseSWExactMinor(string(sh.OwedShare))
+					if p > 0 {
+						payers = append(payers, sh.UserID)
+					}
+					if o > 0 {
+						recipients = append(recipients, sh.UserID)
+					}
+				}
+				if len(payers) != 1 || len(recipients) != 1 {
+					skipped.MultiPayer++
+					warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): ambiguous payer/recipient.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					continue
+				}
+				fromSW = payers[0]
+				toSW = recipients[0]
+				stMinor = costMinor
+			default:
+				skipped.MultiPayer++
+				warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): multiple repayments cannot be represented as a single settlement.", dateISO, desc, ledger.FormatMinor(costMinor)))
+				continue
+			}
+			if fromSW == toSW {
+				skipped.NonPositive++
+				continue
+			}
+
+			fromMapped, err := lookupMapped(fromSW)
+			if err != nil {
+				return SplitwiseParseResult{}, err
+			}
+			toMapped, err := lookupMapped(toSW)
+			if err != nil {
+				return SplitwiseParseResult{}, err
+			}
+			if fromMapped == toMapped {
+				skipped.NonPositive++
+				continue
+			}
+
+			if isPreCutoff {
+				addBalance(preCutoffNet, fromMapped, stMinor)
+				addBalance(preCutoffNet, toMapped, -stMinor)
+				skipped.BeforeDateFrom++
+				continue
+			}
+
+			method := mapSplitwiseMethod(exp.TransactionMethod, desc)
+			inRange = append(inRange, rawCandidate{
+				dateISO: dateISO,
+				id:      exp.ID,
+				row: ParsedRow{
+					Date:               dateISO,
+					Description:        desc,
+					AmountMinor:        stMinor,
+					IsSettlement:       true,
+					PaidByUserID:       fromMapped,
+					SettlementToUserID: toMapped,
+					SettlementMethod:   method,
+					Note:               note,
+					Metadata:           meta,
+				},
+			})
+			continue
+		}
+
+		// Regular expense (payment == false): require exactly 1 payer (skip multi-payer with explicit warning).
+		var (
+			payerSW    int64
+			payerCount int
+			payerPaid  int64
+			owedBySW   = make(map[int64]int64)
+			owedSum    = new(big.Int)
+			shareBad   bool
+		)
+		for _, sh := range exp.Users {
+			paid, _, _, pErr := parseSWExactMinor(string(sh.PaidShare))
+			owed, _, _, oErr := parseSWExactMinor(string(sh.OwedShare))
+			if pErr != nil || oErr != nil || paid < 0 || owed < 0 {
+				shareBad = true
+				break
+			}
+			if paid > 0 {
+				payerCount++
+				payerSW = sh.UserID
+				payerPaid = paid
+			}
+			if owed > 0 {
+				owedBySW[sh.UserID] += owed
+				owedSum.Add(owedSum, big.NewInt(owed))
+			}
+		}
+		if shareBad {
+			skipped.NonPositive++
+			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid share amounts.", dateISO, desc, ledger.FormatMinor(costMinor)))
+			continue
+		}
+		if payerCount != 1 {
+			skipped.MultiPayer++
+			warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, ledger.FormatMinor(costMinor)))
+			continue
+		}
+		if payerPaid != costMinor || owedSum.Cmp(big.NewInt(costMinor)) != 0 {
+			skipped.MultiPayer++
+			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): shares do not sum to total cost.", dateISO, desc, ledger.FormatMinor(costMinor)))
+			continue
+		}
+
+		payerMapped, err := lookupMapped(payerSW)
+		if err != nil {
+			return SplitwiseParseResult{}, err
+		}
+		exactMapped := make(map[string]int64, len(owedBySW))
+		for swUID, owed := range owedBySW {
+			mapped, err := lookupMapped(swUID)
+			if err != nil {
+				return SplitwiseParseResult{}, err
+			}
+			exactMapped[mapped] += owed
+		}
+
+		if isPreCutoff {
+			addBalance(preCutoffNet, payerMapped, costMinor)
+			for uid, owed := range exactMapped {
+				addBalance(preCutoffNet, uid, -owed)
+			}
+			skipped.BeforeDateFrom++
+			continue
+		}
+
+		catHint := mapSplitwiseCategory(exp.Category)
+		inRange = append(inRange, rawCandidate{
+			dateISO: dateISO,
+			id:      exp.ID,
+			row: ParsedRow{
+				Date:         dateISO,
+				Description:  desc,
+				AmountMinor:  costMinor,
+				PaidByUserID: payerMapped,
+				SplitMode:    string(ledger.SplitExact),
+				ExactMinor:   exactMapped,
+				CategoryHint: catHint,
+				Note:         note,
+				Metadata:     meta,
+			},
+		})
+	}
+
+	// Clean zero entries from preCutoffNet.
+	for uid, val := range preCutoffNet {
+		if val == 0 {
+			delete(preCutoffNet, uid)
+		}
+	}
+
+	rows := make([]ParsedRow, 0, len(inRange)+len(preCutoffNet))
+	openingCount := 0
+	if opts.IncludeOpeningBalance && dateFrom != "" && len(preCutoffNet) > 0 {
+		transfers := ledger.SimplifyDebts(preCutoffNet)
+		for _, tr := range transfers {
+			if tr.AmountMinor <= 0 {
+				continue
+			}
+			// Debtor owes creditor tr.AmountMinor -> creditor paid tr.AmountMinor solely on behalf of debtor.
+			rows = append(rows, ParsedRow{
+				Date:         dateFrom,
+				Description:  "Opening balance carry-forward (Splitwise)",
+				AmountMinor:  tr.AmountMinor,
+				PaidByUserID: tr.ToUserID,
+				SplitMode:    string(ledger.SplitExact),
+				ExactMinor: map[string]int64{
+					tr.FromUserID: tr.AmountMinor,
+				},
+				CategoryHint: ledger.DefaultFallbackCategory,
+				Metadata: map[string]string{
+					"splitwise_opening_balance": "true",
+				},
+			})
+			openingCount++
+		}
+	}
+
+	for _, cand := range inRange {
+		if len(rows) >= MaxSplitwiseRows {
+			warnings = appendUniqueWarning(warnings, fmt.Sprintf("Truncated imported Splitwise rows to maximum of %d entries.", MaxSplitwiseRows))
+			break
+		}
+		rows = append(rows, cand.row)
+	}
+
+	if skipped.Deleted > 0 {
+		warnings = appendUniqueWarning(warnings, fmt.Sprintf("Skipped %d deleted Splitwise row(s).", skipped.Deleted))
+	}
+	if skipped.NonUSD > 0 {
+		warnings = appendUniqueWarning(warnings, fmt.Sprintf("Skipped %d non-USD Splitwise row(s); only USD transactions are supported.", skipped.NonUSD))
+	}
+	if skipped.ExcludedMember > 0 {
+		warnings = appendUniqueWarning(warnings, fmt.Sprintf("Skipped %d Splitwise row(s) involving excluded member(s).", skipped.ExcludedMember))
+	}
+	if skipped.MultiPayer > 0 {
+		warnings = appendUniqueWarning(warnings, fmt.Sprintf("Skipped %d multi-payer or ambiguous Splitwise row(s).", skipped.MultiPayer))
+	}
+
+	expectedNet := make(map[string]int64)
+	for _, r := range rows {
+		if r.IsSettlement {
+			addBalance(expectedNet, r.PaidByUserID, r.AmountMinor)
+			addBalance(expectedNet, r.SettlementToUserID, -r.AmountMinor)
+			continue
+		}
+		addBalance(expectedNet, r.PaidByUserID, r.AmountMinor)
+		for uid, owed := range r.ExactMinor {
+			addBalance(expectedNet, uid, -owed)
+		}
+	}
+	for uid, val := range expectedNet {
+		if val == 0 {
+			delete(expectedNet, uid)
+		}
+	}
+
+	if len(rows) == 0 {
+		return SplitwiseParseResult{}, ErrNoTransactions
+	}
+
+	if warnings == nil {
+		warnings = []string{}
+	}
+
+	return SplitwiseParseResult{
+		ParseResult: ParseResult{
+			Source:     SourceSplitwise,
+			ParserMode: ModeSplitwiseJSON,
+			Rows:       rows,
+			Warnings:   warnings,
+		},
+		PreCutoffBalances:          preCutoffNet,
+		ExpectedPostImportBalances: expectedNet,
+		OpeningBalanceRowCount:     openingCount,
+		Skipped:                    skipped,
+	}, nil
+}

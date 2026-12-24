@@ -1153,6 +1153,176 @@ func TestMigrationPre014ToLatestUpgradeRenamesCentsToMinorAndPreservesData(t *te
 	_ = fkRows.Close()
 }
 
+func TestMigrationPre015ToLatestUpgradeSupportsSplitwiseJSONAndPreservesFKs(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_015.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-015 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "015_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if !slices.Contains(preVersions, "014_rename_cents_to_minor.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-015 migrations to include 014_rename_cents_to_minor.sql, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_sam', 'sam@example.com', 'Sam', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, payee, description, category, tags_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Trader Joes', 'Groceries', 'Groceries', '["groceries"]', '2026-12-01', 10050, 'USD', 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, settled_date, created_by, created_at) VALUES ('s_1', 'g_1', 'u_sam', 'u_alex', 5025, 'venmo', '2026-12-10', 'u_sam', '` + now + `')`,
+		`INSERT INTO refunds (id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, created_by, created_at, updated_at) VALUES ('r_1', 'g_1', 'e_1', 'Partial return', '2026-12-12', 500, 'USD', 'u_alex', 'proportional', '[]', '{}', 'confirmed', '', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, filename_hint, warnings_json, created_at, updated_at) VALUES ('d_1', 'u_alex', 'g_1', 'generic', 'local_csv', 'test.csv', '[]', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, selected) VALUES ('dr_1', 'd_1', 0, '2026-12-01', 'Trader Joes', 'Groceries', 10050, 0, 'Groceries', '["groceries"]', '{"k":"v"}', 'u_alex', 'default', '{}', 'fp_1', 'e_1', 'exact_fingerprint', 0, NULL, 1)`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-015 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-015 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 015 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	assertMigrationApplied(t, ctx, upgraded, "015_splitwise_json_import.sql")
+
+	var isStub int
+	if err := upgraded.QueryRowContext(ctx, `SELECT is_stub FROM users WHERE id = 'u_alex'`).Scan(&isStub); err != nil || isStub != 0 {
+		t.Fatalf("expected users.is_stub default 0, got %d err=%v", isStub, err)
+	}
+
+	// Verify sqlite_master rewrote FK to import_drafts (not import_drafts_new).
+	var rowTableDDL string
+	if err := upgraded.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'import_draft_rows'`).Scan(&rowTableDDL); err != nil {
+		t.Fatalf("query import_draft_rows DDL: %v", err)
+	}
+	if strings.Contains(rowTableDDL, "import_drafts_new") {
+		t.Fatalf("import_draft_rows DDL still references import_drafts_new: %s", rowTableDDL)
+	}
+	if !strings.Contains(rowTableDDL, "import_drafts") {
+		t.Fatalf("import_draft_rows DDL missing import_drafts FK: %s", rowTableDDL)
+	}
+
+	// Verify existing row preserved with expected defaults.
+	var (
+		payee, desc, cat, meta, method, note string
+		amt, isRefund, isSettlement          int64
+		stTo, committedSt                    sql.NullString
+	)
+	if err := upgraded.QueryRowContext(ctx, `
+		SELECT payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, metadata_json, committed_settlement_id
+		FROM import_draft_rows WHERE id = 'dr_1'
+	`).Scan(&payee, &desc, &amt, &isRefund, &isSettlement, &stTo, &method, &note, &cat, &meta, &committedSt); err != nil {
+		t.Fatalf("query preserved dr_1: %v", err)
+	}
+	if payee != "Trader Joes" || desc != "Groceries" || amt != 10050 || isRefund != 0 || isSettlement != 0 || stTo.Valid || method != "" || note != "" || cat != "Groceries" || meta != `{"k":"v"}` || committedSt.Valid {
+		t.Fatalf("unexpected preserved dr_1 values: payee=%q desc=%q amt=%d isRef=%d isSt=%d stTo=%v method=%q note=%q cat=%q meta=%q cst=%v",
+			payee, desc, amt, isRefund, isSettlement, stTo, method, note, cat, meta, committedSt)
+	}
+
+	// splitwise_json parser_mode is now accepted.
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)
+		VALUES ('d_sw', 'u_alex', 'g_1', 'splitwise', 'splitwise_json', ?, ?)
+	`, now, now); err != nil {
+		t.Fatalf("expected splitwise_json parser_mode to succeed: %v", err)
+	}
+
+	// CHECK constraints enforce mutual exclusivity and valid settlement_method.
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, is_refund, is_settlement, paid_by_user_id, fingerprint)
+		VALUES ('dr_bad_both_flags', 'd_sw', 0, '2026-12-01', 'Bad', 100, 1, 1, 'u_alex', 'fp')
+	`); err == nil {
+		t.Fatal("expected CHECK constraint failure for is_refund=1 and is_settlement=1")
+	}
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, is_settlement, settlement_method, paid_by_user_id, fingerprint)
+		VALUES ('dr_bad_method', 'd_sw', 1, '2026-12-01', 'Bad', 100, 1, 'crypto', 'u_alex', 'fp')
+	`); err == nil {
+		t.Fatal("expected CHECK constraint failure for invalid settlement_method")
+	}
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint, committed_expense_id, committed_settlement_id)
+		VALUES ('dr_bad_two_committed', 'd_sw', 2, '2026-12-01', 'Bad', 100, 'u_alex', 'fp', 'e_1', 's_1')
+	`); err == nil {
+		t.Fatal("expected CHECK constraint failure for multiple committed_*_id columns set")
+	}
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint, committed_expense_id, committed_refund_id, committed_settlement_id)
+		VALUES ('dr_bad_all_committed', 'd_sw', 3, '2026-12-01', 'Bad', 100, 'u_alex', 'fp', 'e_1', 'r_1', 's_1')
+	`); err == nil {
+		t.Fatal("expected CHECK constraint failure for all three committed_*_id columns set")
+	}
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, is_settlement, settlement_to_user_id, settlement_method, note, paid_by_user_id, fingerprint, committed_settlement_id)
+		VALUES ('dr_valid_st', 'd_sw', 0, '2026-12-10', 'Payment', 5025, 1, 'u_alex', 'venmo', 'memo', 'u_sam', 'fp_st', 's_1')
+	`); err != nil {
+		t.Fatalf("expected valid settlement draft row to succeed: %v", err)
+	}
+
+	// PRAGMA foreign_key_check must return 0 rows and no error.
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 015")
+	}
+	if err := fkRows.Err(); err != nil {
+		_ = fkRows.Close()
+		t.Fatalf("PRAGMA foreign_key_check rows error: %v", err)
+	}
+	_ = fkRows.Close()
+}
+
 func TestFileMemoryDSNAndFixedWidthTimestamp(t *testing.T) {
 	ctx := context.Background()
 	conn, err := db.Open(ctx, "file::memory:?cache=private")

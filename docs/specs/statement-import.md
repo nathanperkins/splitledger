@@ -27,6 +27,11 @@ Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`,
    - When unchecked: PDF bytes never leave the server; if local extraction cannot parse rows cleanly, the UI explains the option to retry with opt-in enabled.
    - When checked: PDF bytes are sent strictly in memory to **`gemini-flash-latest`** (overridable via `GEMINI_MODEL`) using a typed JSON `ResponseSchema`, then immediately discarded.
 
+### 2.3 Splitwise JSON Export Import (100% Local)
+1. **Inspect step:** Uploads the Splitwise JSON export strictly in memory (up to 20 MiB) to discover groups (plus a synthetic non-group expenses scope with per-friend breakdowns), member directories, date bounds, latest settlement dates, skipped deleted/non-USD counts, case-insensitive email/name mapping suggestions against active non-stub group members, and whether the target group already has recorded history.
+2. **Member mapping & placeholder users:** Each Splitwise member maps to an existing group member, creates a non-loginable placeholder user (`is_stub = 1`, synthetic non-routable email `stub+<id>@stub.splitledger.local`, `google_sub = NULL`), or skips/excludes rows touching that user. Placeholder users cannot authenticate via session cookies, Google OAuth, or dev sign-in, are excluded from dev-user listings, join `group_members` only when referenced rows are committed, and are automatically cleaned up when an uncommitted draft or row referencing them is discarded.
+3. **Date filtering, settlements & opening balances:** Supports optional `from`/`to` dates with a quick *"Since last Splitwise settlement"* preset, friend filtering for non-group expenses, optional historical settlement inclusion (inverting Splitwise's debt-reversal `repayments` direction and mapping `transaction_method` to `venmo`/`zelle`/`cash`/`bank`), and optional opening balance carry-forward rows synthesized via exact debt simplification so post-import net balances match Splitwise to the penny. Skips deleted rows, non-USD rows, non-positive amounts, excluded-user rows, and multi-payer rows (with explicit per-row warnings); ignores Splitwise `repeats` flags; preserves `details` as initial comments on expenses and notes on settlements; records `splitwise_id` and `splitwise_tx_id` metadata; caps parsed output at 5,000 rows.
+
 ---
 
 ## 3. Duplicate Detection, Refund Matching & Auto-Tagging
@@ -36,9 +41,10 @@ Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`,
 - **Duplicate detection:** Flags a candidate expense or statement row (and defaults imported rows **unchecked**; warns non-blockingly in single-entry and receipt-scan dialogs) when either:
   - Its non-empty `fingerprint` matches an active expense's non-empty `import_fingerprint` (`exact_fingerprint`), or
   - An active expense has the exact same `amount_minor` and date within `±3` days regardless of description/merchant — classified as `similar_expense` when normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`, or `same_amount_date` otherwise.
+- **Settlement duplicate detection:** Flags candidate settlement rows matching an existing settlement's `(from_user_id, to_user_id, amount_minor, settled_date)` as `existing_settlement` and defaults them **unchecked**.
 - **Matches are ranked strongest first:** `exact_fingerprint` → `similar_expense` → `same_amount_date`, then smallest `|day_diff|`, highest `overlap_score`, newest `expense_date`, and ascending `expense_id`.
 - **Refund detection:** Positive credits / return rows flag `is_refund = true` and suggest the best matching parent expense (overlap coefficient `|A ∩ B| / min(|A|, |B|) >= 0.4`, `amount_minor <= parent`, within `-3..+60` days).
-- **Auto-tagging & default split:** Each candidate row receives auto-suggested `tags[]` (from group merchant history including overlap fallback, local keyword rules, or opt-in AI extraction) and inherits the target group's **default split** unless edited in the draft.
+- **Auto-tagging & default split:** Each candidate row receives auto-suggested `tags[]` (from group merchant history including overlap fallback, local keyword rules, or opt-in AI extraction) and inherits the target group's **default split** unless edited in the draft (Splitwise JSON expenses preserve exact per-member shares).
 
 ---
 
@@ -46,13 +52,15 @@ Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`,
 
 - Scoped strictly to `owner_user_id`: any request from another user — including a partner in the same group — returns `403 Forbidden`.
 - Persists **indefinitely** across page reloads and sessions (no automatic expiration) until the owner explicitly commits or discards rows.
+- Scalable review UI supports compact summary rows (auto-enabled above 25 rows with a Compact / Detailed toggle), filter chips (`All`, `Expenses`, `Settlements`, `Duplicates`), bulk selection actions (`Select all`, `Deselect all`, `Deselect duplicates`), and pagination (`50` rows per page).
 - Supported draft actions:
-  - Edit payee, description (at least one non-empty), date, amount, tags, multi-pair key/value `metadata` (with group metadata-key autocomplete, up to 30 validated entries), paid-by, split mode/shares, or override duplicate checkboxes.
-  - Opt in per duplicate non-refund row via a **Replace existing** checkbox (`replace_existing`, defaulted unchecked) to update `replace_expense_id` in place on commit — preserving its `id`, `comments`, `reactions`, `refunds`, `receipt_uri`, `icon`, `activity_logs`, curated category, existing `metadata` (merging any non-empty metadata added on the draft row without wiping untouched keys), and existing splits/items (when split mode is `default` and compatible) while reconciling post-settlement adjustments atomically inside the commit transaction. Committing a batch containing replacements opens a confirmation modal summarizing new expenses, replacements, and refunds. Rejects `replace_existing` on refund rows (`422`), invalid/cross-group targets (`422`), duplicate replacement targets in one commit (`422`), merged metadata exceeding 30 entries (`422`), or missing/deleted targets at commit time (`409`).
-  - Link refund rows to an existing parent expense (or import as standalone credit).
-  - Commit selected rows (partial commit supported; remaining uncommitted rows stay in the draft).
-  - Discard individual rows or the entire draft.
+  - Edit payee, description (at least one non-empty), date, amount, tags, multi-pair key/value `metadata` (with group metadata-key autocomplete, up to 30 validated entries), notes, paid-by, settlement recipient/method, split mode/shares, or override duplicate checkboxes.
+  - Opt in per duplicate non-refund, non-settlement row via a **Replace existing** checkbox (`replace_existing`, defaulted unchecked) to update `replace_expense_id` in place on commit — preserving its `id`, `comments`, `reactions`, `refunds`, `receipt_uri`, `icon`, `activity_logs`, curated category, existing `metadata` (merging any non-empty metadata added on the draft row without wiping untouched keys), and existing splits/items (when split mode is `default` and compatible) while reconciling post-settlement adjustments atomically inside the commit transaction. Committing a batch containing replacements, settlements, or Splitwise JSON imports opens a confirmation modal summarizing counts, balance reconciliation, pending placeholder members, and existing-group safety reminders. Rejects `replace_existing` on refund/settlement rows (`422`), invalid/cross-group targets (`422`), duplicate replacement targets in one commit (`422`), merged metadata exceeding 30 entries (`422`), or missing/deleted targets at commit time (`409`).
+  - Link refund rows to an existing parent expense.
+  - Commit selected rows atomically (enrolling referenced placeholder users in `group_members`, committing replacements first, and ordering remaining rows chronologically when settlements are present so historical settlement lines stamp checkpoints accurately; partial commit supported).
+  - Discard individual rows or the entire draft (automatically cleaning up orphaned placeholder users).
 
 ### Target Schema
+- `users(..., is_stub)`
 - `import_drafts(id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)`
-- `import_draft_rows(id, draft_id, row_date, payee, description, amount_minor, is_refund, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at)`
+- `import_draft_rows(id, draft_id, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id)`

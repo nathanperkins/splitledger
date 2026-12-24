@@ -444,6 +444,15 @@
               "null"
             ]
           },
+          "committed_settlements": {
+            "items": {
+              "$ref": "#/components/schemas/SettlementDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "draft": {
             "$ref": "#/components/schemas/ImportDraftDTO"
           },
@@ -466,6 +475,7 @@
           "committed_expenses",
           "replaced_expenses",
           "committed_refunds",
+          "committed_settlements",
           "remaining_uncommitted_count",
           "cleared"
         ],
@@ -2161,6 +2171,9 @@
           "id": {
             "type": "string"
           },
+          "is_stub": {
+            "type": "boolean"
+          },
           "joined_at": {
             "type": "string"
           },
@@ -2187,6 +2200,7 @@
           "avatar_color",
           "avatar_photo_url",
           "venmo_handle",
+          "is_stub",
           "role",
           "joined_at"
         ],
@@ -2404,9 +2418,19 @@
               "local_csv",
               "local_pdf",
               "gemini_pdf",
-              "mock_pdf"
+              "mock_pdf",
+              "splitwise_json"
             ],
             "type": "string"
+          },
+          "pending_stubs": {
+            "items": {
+              "$ref": "#/components/schemas/UserDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "rows": {
             "items": {
@@ -2495,6 +2519,9 @@
           "committed_refund_id": {
             "type": "string"
           },
+          "committed_settlement_id": {
+            "type": "string"
+          },
           "description": {
             "type": "string"
           },
@@ -2522,11 +2549,17 @@
           "is_refund": {
             "type": "boolean"
           },
+          "is_settlement": {
+            "type": "boolean"
+          },
           "metadata": {
             "additionalProperties": {
               "type": "string"
             },
             "type": "object"
+          },
+          "note": {
+            "type": "string"
           },
           "paid_by_user_id": {
             "type": "string"
@@ -2552,6 +2585,12 @@
           },
           "selected": {
             "type": "boolean"
+          },
+          "settlement_method": {
+            "type": "string"
+          },
+          "settlement_to_user_id": {
+            "type": "string"
           },
           "split_config": {
             "$ref": "#/components/schemas/ImportSplitConfig"
@@ -2591,6 +2630,7 @@
           "description",
           "amount_minor",
           "is_refund",
+          "is_settlement",
           "category",
           "tags",
           "metadata",
@@ -2631,7 +2671,8 @@
               "local_csv",
               "local_pdf",
               "gemini_pdf",
-              "mock_pdf"
+              "mock_pdf",
+              "splitwise_json"
             ],
             "type": "string"
           },
@@ -3226,7 +3267,7 @@
             "type": "string"
           },
           "amount_minor": {
-            "description": "Positive amount in cents",
+            "description": "Positive amount in minor units",
             "format": "int64",
             "minimum": 1,
             "type": "integer"
@@ -3245,12 +3286,21 @@
             "description": "Whether row represents a merchant refund/credit",
             "type": "boolean"
           },
+          "is_settlement": {
+            "description": "Whether row represents a settlement payment between members",
+            "type": "boolean"
+          },
           "metadata": {
             "additionalProperties": {
               "type": "string"
             },
             "description": "Optional arbitrary key/value metadata (max 30 entries)",
             "type": "object"
+          },
+          "note": {
+            "description": "Optional note persisted as comment on expenses or note on settlements",
+            "maxLength": 500,
+            "type": "string"
           },
           "paid_by_user_id": {
             "description": "Group member user ID paying (or receiving refund)",
@@ -3279,6 +3329,21 @@
           "selected": {
             "description": "Whether row is selected for commit",
             "type": "boolean"
+          },
+          "settlement_method": {
+            "description": "Payment method for settlement rows",
+            "enum": [
+              "venmo",
+              "zelle",
+              "cash",
+              "bank"
+            ],
+            "type": "string"
+          },
+          "settlement_to_user_id": {
+            "description": "Recipient user ID for settlement rows",
+            "maxLength": 128,
+            "type": "string"
           },
           "split_config": {
             "$ref": "#/components/schemas/ImportSplitConfig",
@@ -5207,6 +5272,10 @@
             "description": "Unique user identifier",
             "type": "string"
           },
+          "is_stub": {
+            "description": "Whether this user is a non-loginable placeholder member",
+            "type": "boolean"
+          },
           "name": {
             "description": "Display name",
             "type": "string"
@@ -5225,6 +5294,7 @@
           "avatar_color",
           "avatar_photo_url",
           "venmo_handle",
+          "is_stub",
           "created_at"
         ],
         "type": "object"

@@ -19,6 +19,9 @@ import {
   type ImportRowSplitMode,
   type ImportSplitConfig,
   type LedgerResponse,
+  type SplitwiseBalancePreview,
+  type SplitwiseInspectResponse,
+  type SplitwiseMemberMappingAction,
   type UpdateImportDraftRowInput,
 } from '../api/client';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
@@ -40,12 +43,30 @@ import {
   type MetadataPairRow,
 } from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
+import { SplitwiseSetupPanel } from './SplitwiseSetupPanel';
 import { TagsAutocompleteInput } from './TagsAutocompleteInput';
 
-const MAX_IMPORT_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB
+const MAX_IMPORT_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB (CSV/PDF)
+const MAX_SPLITWISE_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MiB (Splitwise JSON)
+const COMPACT_AUTO_THRESHOLD = 25;
+const ROWS_PER_PAGE = 50;
 const WEIGHT_SCALE_DECIMALS = 6;
 const ONE_HUNDRED_PERCENT_SCALED = 100_000_000n;
 const PERCENT_TOLERANCE_SCALED = 50_000n; // ±0.05% matching Go ledger engine
+
+type DraftFilterMode = 'all' | 'expenses' | 'settlements' | 'duplicates';
+type SettlementMethod = 'venmo' | 'zelle' | 'cash' | 'bank';
+
+const SETTLEMENT_METHOD_LABELS: Record<string, string> = {
+  venmo: 'Venmo',
+  zelle: 'Zelle',
+  cash: 'Cash',
+  bank: 'Bank',
+};
+
+function isJSONFilename(name: string): boolean {
+  return name.trim().toLowerCase().endsWith('.json');
+}
 
 interface ImportViewProps {
   group: GroupDetailDTO;
@@ -79,6 +100,10 @@ interface RowFormState {
   metadataPairs: MetadataPairRow[];
   paidByUserId: string;
   isRefund: boolean;
+  isSettlement: boolean;
+  settlementToUserId: string;
+  settlementMethod: SettlementMethod;
+  note: string;
   replaceExisting: boolean;
   replaceExpenseId: string;
   suggestedParentExpenseId: string;
@@ -226,6 +251,10 @@ function buildRowFormState(
     metadataPairs: createMetadataPairsFromRecord(row.metadata),
     paidByUserId: row.paid_by_user_id,
     isRefund: row.is_refund,
+    isSettlement: Boolean(row.is_settlement),
+    settlementToUserId: row.settlement_to_user_id ?? '',
+    settlementMethod: (row.settlement_method as SettlementMethod) || 'bank',
+    note: row.note ?? '',
     replaceExisting: Boolean(row.replace_existing),
     replaceExpenseId: row.replace_expense_id ?? '',
     suggestedParentExpenseId: row.suggested_parent_expense_id ?? '',
@@ -404,13 +433,30 @@ function compileRowPatch(
     description,
     amount_minor: amountMinor,
     is_refund: state.isRefund,
+    is_settlement: state.isSettlement,
+    note: state.note.trim(),
     category: state.category || undefined,
     tags: normalizeTagsText(state.tagsText),
     paid_by_user_id: state.paidByUserId,
     selected: state.selected,
   };
 
-  if (state.isRefund) {
+  if (state.isSettlement) {
+    if (!state.settlementToUserId) {
+      return { error: 'Select a recipient for this settlement.' };
+    }
+    if (state.settlementToUserId === state.paidByUserId) {
+      return { error: 'Sender and recipient must be different members.' };
+    }
+    payload.is_refund = false;
+    payload.settlement_to_user_id = state.settlementToUserId;
+    payload.settlement_method = state.settlementMethod || 'bank';
+    payload.split_mode = 'default';
+    if (serverRow.replace_existing || serverRow.replace_expense_id) {
+      payload.replace_existing = false;
+      payload.replace_expense_id = '';
+    }
+  } else if (state.isRefund) {
     // Refund rows ignore custom split overrides and replacement flags so they never block saving.
     payload.split_mode = 'default';
     if (serverRow.replace_existing || serverRow.replace_expense_id) {
@@ -469,6 +515,10 @@ function isRowDirty(
     local.category !== baseline.category ||
     local.paidByUserId !== baseline.paidByUserId ||
     local.isRefund !== baseline.isRefund ||
+    local.isSettlement !== baseline.isSettlement ||
+    local.settlementToUserId !== baseline.settlementToUserId ||
+    local.settlementMethod !== baseline.settlementMethod ||
+    local.note !== baseline.note ||
     local.replaceExisting !== baseline.replaceExisting ||
     local.replaceExpenseId !== baseline.replaceExpenseId ||
     local.suggestedParentExpenseId !== baseline.suggestedParentExpenseId ||
@@ -481,7 +531,7 @@ function isRowDirty(
   if (localTags !== baseTags) {
     return true;
   }
-  if (local.isRefund) {
+  if (local.isRefund || local.isSettlement) {
     return false;
   }
   const metaCompiled = compileMetadataDraft(local.metadataPairs);
@@ -539,9 +589,51 @@ export function ImportView({
     expenses: number;
     replaced: number;
     refunds: number;
+    settlements: number;
     cleared: boolean;
   } | null>(null);
   const [confirmCommitOpen, setConfirmCommitOpen] = useState(false);
+
+  const [splitwiseInspectState, setSplitwiseInspectState] = useState<{
+    file: File;
+    inspected: SplitwiseInspectResponse;
+  } | null>(null);
+  const [splitwiseBusy, setSplitwiseBusy] = useState(false);
+  const [splitwiseError, setSplitwiseError] = useState('');
+  const [balancePreview, setBalancePreview] = useState<SplitwiseBalancePreview | null>(null);
+  const [compactView, setCompactView] = useState(false);
+  const [filterMode, setFilterMode] = useState<DraftFilterMode>('all');
+  const [page, setPage] = useState(0);
+  const [expandedRowIds, setExpandedRowIds] = useState<Set<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const draftMembers = useMemo<GroupMemberDTO[]>(() => {
+    const existingIds = new Set(group.members.map((m) => m.id));
+    const extras: GroupMemberDTO[] = (activeDraft?.pending_stubs ?? [])
+      .filter((s) => !existingIds.has(s.id))
+      .map((s) => ({
+        id: s.id,
+        email: s.email,
+        name: s.name,
+        avatar_url: s.avatar_url,
+        avatar_emoji: s.avatar_emoji,
+        avatar_color: s.avatar_color,
+        avatar_photo_url: s.avatar_photo_url,
+        venmo_handle: s.venmo_handle,
+        is_stub: true,
+        role: 'member',
+        joined_at: s.created_at,
+      }));
+    return extras.length > 0 ? [...group.members, ...extras] : group.members;
+  }, [group.members, activeDraft?.pending_stubs]);
+
+  const draftMemberNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const m of draftMembers) {
+      map[m.id] = m.is_stub ? `${m.name} (placeholder)` : m.name;
+    }
+    return map;
+  }, [draftMembers]);
 
   const [rowForms, setRowForms] = useState<Record<string, RowFormState>>({});
   const [savingRowIds, setSavingRowIds] = useState<Set<string>>(() => new Set());
@@ -572,10 +664,12 @@ export function ImportView({
   const draftAbortRef = useRef<AbortController | null>(null);
   const mutationAbortRef = useRef<AbortController | null>(null);
   const busyParseRef = useRef(false);
+  const busyBulkRef = useRef(false);
   const busyRowIdsRef = useRef<Set<string>>(new Set());
   const busyCommitRef = useRef(false);
   const busyDiscardRef = useRef(false);
   const busyDiscardRowRef = useRef(false);
+  const splitwiseInspectSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingFocusReviewRef = useRef(false);
@@ -594,6 +688,7 @@ export function ImportView({
     mutationAbortRef.current = mutationController;
 
     busyParseRef.current = false;
+    busyBulkRef.current = false;
     busyRowIdsRef.current.clear();
     busyCommitRef.current = false;
     busyDiscardRef.current = false;
@@ -604,6 +699,15 @@ export function ImportView({
     setUploadError('');
     setRetryPdfState(null);
     setAllowGeminiPdf(false);
+    setSplitwiseInspectState(null);
+    setSplitwiseBusy(false);
+    setSplitwiseError('');
+    setBalancePreview(null);
+    setCompactView(false);
+    setFilterMode('all');
+    setPage(0);
+    setExpandedRowIds(new Set());
+    setBulkBusy(false);
     setActiveDraft(null);
     setLoadingDraftId(null);
     setDraftError('');
@@ -660,10 +764,31 @@ export function ImportView({
     }
   }, [activeDraft]);
 
+  const computeDraftMembers = (draft: ImportDraftDTO): GroupMemberDTO[] => {
+    const existingIds = new Set(group.members.map((m) => m.id));
+    const extras: GroupMemberDTO[] = (draft.pending_stubs ?? [])
+      .filter((s) => !existingIds.has(s.id))
+      .map((s) => ({
+        id: s.id,
+        email: s.email,
+        name: s.name,
+        avatar_url: s.avatar_url,
+        avatar_emoji: s.avatar_emoji,
+        avatar_color: s.avatar_color,
+        avatar_photo_url: s.avatar_photo_url,
+        venmo_handle: s.venmo_handle,
+        is_stub: true,
+        role: 'member',
+        joined_at: s.created_at,
+      }));
+    return extras.length > 0 ? [...group.members, ...extras] : group.members;
+  };
+
   const syncRowFormsFromDraft = (
     draft: ImportDraftDTO,
     options: { resetRowIds?: Set<string>; preserveDirty?: boolean } = {},
   ) => {
+    const membersForDraft = computeDraftMembers(draft);
     setRowForms((prev) => {
       const next: Record<string, RowFormState> = {};
       for (const row of draft.rows) {
@@ -672,18 +797,26 @@ export function ImportView({
         if (!forceReset && options.preserveDirty && existing) {
           next[row.id] = existing;
         } else {
-          next[row.id] = buildRowFormState(row, group.members);
+          next[row.id] = buildRowFormState(row, membersForDraft);
         }
       }
       return next;
     });
   };
 
-  const applyNewActiveDraft = (draft: ImportDraftDTO) => {
+  const applyNewActiveDraft = (
+    draft: ImportDraftDTO,
+    preview: SplitwiseBalancePreview | null = null,
+  ) => {
     draftSeqRef.current += 1;
     activeDraftIdRef.current = draft.id;
     pendingFocusReviewRef.current = true;
     setActiveDraft(draft);
+    setBalancePreview(preview);
+    setCompactView(draft.rows.length > COMPACT_AUTO_THRESHOLD);
+    setFilterMode('all');
+    setPage(0);
+    setExpandedRowIds(new Set());
     setRowErrors({});
     setSavedRowIds(new Set());
     setDraftError('');
@@ -730,9 +863,11 @@ export function ImportView({
     if (retryPdfState && file !== retryPdfState.file) {
       setRetryPdfState(null);
     }
-    if (file.size > MAX_IMPORT_UPLOAD_BYTES) {
+    const isSWJson = isJSONFilename(file.name);
+    const maxBytes = isSWJson ? MAX_SPLITWISE_UPLOAD_BYTES : MAX_IMPORT_UPLOAD_BYTES;
+    if (file.size > maxBytes) {
       setUploadError(
-        `Statement file "${file.name}" exceeds the 10 MiB limit (${(file.size / (1024 * 1024)).toFixed(1)} MiB).`,
+        `Statement file "${file.name}" exceeds the ${isSWJson ? 20 : 10} MiB limit (${(file.size / (1024 * 1024)).toFixed(1)} MiB).`,
       );
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -749,10 +884,35 @@ export function ImportView({
     busyParseRef.current = true;
     setUploading(true);
     setUploadError('');
+    setSplitwiseError('');
     setDraftError('');
     setCommitSuccess(null);
     setStatusMessage('');
     try {
+      if (isSWJson) {
+        const inspected = await api.inspectSplitwiseJSON(
+          targetGroupId,
+          file,
+          controller.signal,
+        );
+        if (
+          controller.signal.aborted ||
+          activeGroupIdRef.current !== targetGroupId ||
+          switchSeqRef.current !== seq
+        ) {
+          return;
+        }
+        setRetryPdfState(null);
+        setAllowGeminiPdf(false);
+        splitwiseInspectSeqRef.current += 1;
+        setSplitwiseInspectState({ file, inspected });
+        setStatusMessage(
+          `Inspected Splitwise JSON "${file.name}" — choose a group and map members to create your private draft.`,
+        );
+        return;
+      }
+
+      setSplitwiseInspectState(null);
       const draft = await api.parseStatement(
         targetGroupId,
         file,
@@ -796,6 +956,7 @@ export function ImportView({
       }
     } finally {
       if (
+        parseAbortRef.current === controller &&
         activeGroupIdRef.current === targetGroupId &&
         switchSeqRef.current === seq
       ) {
@@ -808,9 +969,78 @@ export function ImportView({
     }
   };
 
+  const handleCreateSplitwiseDraft = async (params: {
+    splitwiseGroupId: number;
+    friendUserIds: number[];
+    memberMappings: Record<string, SplitwiseMemberMappingAction>;
+    dateFrom: string;
+    dateTo: string;
+    includeSettlements: boolean;
+    includeOpeningBalance: boolean;
+  }) => {
+    if (!splitwiseInspectState || busyParseRef.current) {
+      return;
+    }
+    const targetGroupId = group.id;
+    const seq = switchSeqRef.current;
+    parseAbortRef.current?.abort();
+    const controller = new AbortController();
+    parseAbortRef.current = controller;
+
+    busyParseRef.current = true;
+    setSplitwiseBusy(true);
+    setSplitwiseError('');
+    setDraftError('');
+    setCommitSuccess(null);
+    try {
+      const res = await api.parseSplitwiseJSON(
+        targetGroupId,
+        {
+          file: splitwiseInspectState.file,
+          ...params,
+        },
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== seq
+      ) {
+        return;
+      }
+      setSplitwiseInspectState(null);
+      applyNewActiveDraft(res.draft, res.balance_preview);
+      setStatusMessage(
+        `Created Splitwise import draft with ${res.draft.total_rows} ${res.draft.total_rows === 1 ? 'row' : 'rows'}.`,
+      );
+      onDraftsChanged();
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== seq
+      ) {
+        return;
+      }
+      setSplitwiseError(
+        err instanceof Error ? err.message : 'Failed to parse Splitwise JSON export.',
+      );
+    } finally {
+      if (
+        parseAbortRef.current === controller &&
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === seq
+      ) {
+        busyParseRef.current = false;
+        setSplitwiseBusy(false);
+      }
+    }
+  };
+
   const handleOpenDraft = async (draftId: string) => {
     if (
       busyParseRef.current ||
+      busyBulkRef.current ||
       busyCommitRef.current ||
       busyDiscardRef.current ||
       busyDiscardRowRef.current ||
@@ -899,6 +1129,7 @@ export function ImportView({
     if (
       !activeDraft ||
       row.committed_at ||
+      busyBulkRef.current ||
       busyRowIdsRef.current.has(row.id) ||
       busyCommitRef.current ||
       busyDiscardRef.current ||
@@ -1139,7 +1370,7 @@ export function ImportView({
       return null;
     }
 
-    const compiled = compileRowPatch(local, row, group.members);
+    const compiled = compileRowPatch(local, row, draftMembers);
     if (compiled.error || !compiled.payload) {
       setRowErrors((prev) => ({
         ...prev,
@@ -1177,7 +1408,7 @@ export function ImportView({
       if (refreshedRow) {
         setRowForms((prev) => ({
           ...prev,
-          [row.id]: buildRowFormState(refreshedRow, group.members),
+          [row.id]: buildRowFormState(refreshedRow, computeDraftMembers(updated)),
         }));
       }
       setSavedRowIds((prev) => new Set(prev).add(row.id));
@@ -1303,6 +1534,7 @@ export function ImportView({
   const handleCommitSelected = async (skipConfirm = false) => {
     if (
       !activeDraft ||
+      busyBulkRef.current ||
       busyCommitRef.current ||
       busyDiscardRef.current ||
       busyDiscardRowRef.current ||
@@ -1311,6 +1543,22 @@ export function ImportView({
     ) {
       return;
     }
+
+    const revealRowOnError = (rowId: string) => {
+      const idx = activeDraft.rows.findIndex((r) => r.id === rowId);
+      if (idx >= 0) {
+        setFilterMode('all');
+        setPage(Math.floor(idx / ROWS_PER_PAGE));
+      }
+      setExpandedRowIds((prev) => {
+        if (prev.has(rowId)) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.add(rowId);
+        return next;
+      });
+    };
 
     const targetGroupId = group.id;
     const seq = switchSeqRef.current;
@@ -1324,6 +1572,7 @@ export function ImportView({
     const rowsToFlush: ImportDraftRowDTO[] = [];
     let selectedCount = 0;
     let selectedReplacements = 0;
+    let selectedSettlements = 0;
     for (const row of activeDraft.rows) {
       if (row.committed_at) {
         continue;
@@ -1331,10 +1580,14 @@ export function ImportView({
       const local = rowFormsRef.current[row.id];
       const isSelected = local ? local.selected : row.selected;
       const isRefund = local ? local.isRefund : row.is_refund;
-      const isReplace = !isRefund && (local ? local.replaceExisting : Boolean(row.replace_existing));
-      const dirty = isRowDirty(row, local, group.members);
+      const isSettlement = local ? local.isSettlement : Boolean(row.is_settlement);
+      const isReplace = !isRefund && !isSettlement && (local ? local.replaceExisting : Boolean(row.replace_existing));
+      const dirty = isRowDirty(row, local, draftMembers);
       if (isSelected) {
         selectedCount += 1;
+        if (isSettlement) {
+          selectedSettlements += 1;
+        }
         if (isReplace) {
           selectedReplacements += 1;
           const targetMissing =
@@ -1351,6 +1604,7 @@ export function ImportView({
             setDraftError(
               `Row "${label}" targets a deleted or missing expense. Uncheck "Replace existing" before committing.`,
             );
+            revealRowOnError(row.id);
             return;
           }
         }
@@ -1358,7 +1612,7 @@ export function ImportView({
           const localTitle =
             formatExpenseTitle(local.payee, local.description) ||
             formatExpenseTitle(row.payee, row.description);
-          const compiled = compileRowPatch(local, row, group.members);
+          const compiled = compileRowPatch(local, row, draftMembers);
           if (compiled.error) {
             setRowErrors((prev) => ({
               ...prev,
@@ -1367,6 +1621,7 @@ export function ImportView({
             setDraftError(
               `Fix validation errors on "${localTitle}" before committing.`,
             );
+            revealRowOnError(row.id);
             return;
           }
           if (local.isRefund && !local.suggestedParentExpenseId.trim()) {
@@ -1377,6 +1632,7 @@ export function ImportView({
             setDraftError(
               `Refund row "${localTitle}" must be linked to a parent expense before committing.`,
             );
+            revealRowOnError(row.id);
             return;
           }
         } else if (row.is_refund && !row.suggested_parent_expense_id) {
@@ -1387,6 +1643,7 @@ export function ImportView({
           setDraftError(
             `Refund row "${formatExpenseTitle(row.payee, row.description)}" must be linked to a parent expense before committing.`,
           );
+          revealRowOnError(row.id);
           return;
         }
         if (dirty) {
@@ -1400,7 +1657,7 @@ export function ImportView({
       return;
     }
 
-    if (!skipConfirm && selectedReplacements > 0) {
+    if (!skipConfirm && (selectedReplacements > 0 || selectedSettlements > 0 || activeDraft.parser_mode === 'splitwise_json')) {
       setConfirmCommitOpen(true);
       return;
     }
@@ -1445,19 +1702,32 @@ export function ImportView({
       }
 
       const replacedCount = res.replaced_expenses.length;
+      const settlementCount = res.committed_settlements.length;
       setActiveDraft((prev) => (prev && prev.id === draftId ? res.draft : prev));
       syncRowFormsFromDraft(res.draft, { preserveDirty: true });
       setCommitSuccess({
         expenses: res.committed_expenses.length,
         replaced: replacedCount,
         refunds: res.committed_refunds.length,
+        settlements: settlementCount,
         cleared: res.cleared,
       });
-      setStatusMessage(
-        replacedCount > 0
-          ? `Committed ${res.committed_expenses.length} new ${res.committed_expenses.length === 1 ? 'expense' : 'expenses'}, ${replacedCount} ${replacedCount === 1 ? 'replacement' : 'replacements'}, and ${res.committed_refunds.length} linked ${res.committed_refunds.length === 1 ? 'refund' : 'refunds'} to ${group.name}.`
-          : `Committed ${res.committed_expenses.length} ${res.committed_expenses.length === 1 ? 'expense' : 'expenses'} and ${res.committed_refunds.length} linked ${res.committed_refunds.length === 1 ? 'refund' : 'refunds'} to ${group.name}.`,
-      );
+      const summaryParts: string[] = [];
+      if (res.committed_expenses.length > 0 || (replacedCount === 0 && settlementCount === 0)) {
+        summaryParts.push(
+          `${res.committed_expenses.length}${replacedCount > 0 ? ' new' : ''} ${res.committed_expenses.length === 1 ? 'expense' : 'expenses'}`,
+        );
+      }
+      if (replacedCount > 0) {
+        summaryParts.push(`${replacedCount} ${replacedCount === 1 ? 'replacement' : 'replacements'}`);
+      }
+      if (res.committed_refunds.length > 0 || settlementCount === 0) {
+        summaryParts.push(`${res.committed_refunds.length} linked ${res.committed_refunds.length === 1 ? 'refund' : 'refunds'}`);
+      }
+      if (settlementCount > 0) {
+        summaryParts.push(`${settlementCount} ${settlementCount === 1 ? 'settlement' : 'settlements'}`);
+      }
+      setStatusMessage(`Committed ${summaryParts.join(', ')} to ${group.name}.`);
       onCommitted();
       refreshParentOptions();
     } catch (err) {
@@ -1544,7 +1814,146 @@ export function ImportView({
   };
 
   const anyRowBusy = savingRowIds.size > 0 || deletingRowIds.size > 0;
-  const globalBusy = uploading || committing || discarding || discardingRow || anyRowBusy;
+  const globalBusy = uploading || splitwiseBusy || bulkBusy || committing || discarding || discardingRow || anyRowBusy;
+
+  const handleBulkSelect = async (mode: 'all' | 'none' | 'deselect_duplicates') => {
+    if (
+      !activeDraft ||
+      busyBulkRef.current ||
+      busyParseRef.current ||
+      busyCommitRef.current ||
+      busyDiscardRef.current ||
+      busyDiscardRowRef.current ||
+      busyRowIdsRef.current.size > 0
+    ) {
+      return;
+    }
+    const targetGroupId = group.id;
+    const seq = switchSeqRef.current;
+    const draftId = activeDraft.id;
+    const draftSeq = draftSeqRef.current;
+
+    const toUpdate: Array<{ rowId: string; selected: boolean }> = [];
+    for (const row of filteredRows) {
+      if (row.committed_at) {
+        continue;
+      }
+      const local = rowFormsRef.current[row.id];
+      const currentSelected = local ? local.selected : row.selected;
+      const isDupRow = Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement';
+      let nextSelected = currentSelected;
+      if (mode === 'all') {
+        nextSelected = true;
+      } else if (mode === 'none') {
+        nextSelected = false;
+      } else if (mode === 'deselect_duplicates' && isDupRow) {
+        nextSelected = false;
+      }
+      if (nextSelected !== currentSelected) {
+        toUpdate.push({ rowId: row.id, selected: nextSelected });
+      }
+    }
+    if (toUpdate.length === 0) {
+      return;
+    }
+
+    busyBulkRef.current = true;
+    setBulkBusy(true);
+    setDraftError('');
+    let latestDraft: ImportDraftDTO | null = null;
+    const completed: Array<{ rowId: string; selected: boolean }> = [];
+    const flushCompleted = () => {
+      if (latestDraft) {
+        setActiveDraft(latestDraft);
+      }
+      if (completed.length > 0) {
+        setRowForms((prev) => {
+          const next = { ...prev };
+          for (const item of completed) {
+            if (next[item.rowId]) {
+              next[item.rowId] = { ...next[item.rowId], selected: item.selected };
+            }
+          }
+          return next;
+        });
+      }
+    };
+    const isCurrentContext = () =>
+      activeGroupIdRef.current === targetGroupId &&
+      switchSeqRef.current === seq &&
+      activeDraftIdRef.current === draftId &&
+      draftSeqRef.current === draftSeq;
+
+    try {
+      const chunkSize = 4;
+      for (let i = 0; i < toUpdate.length; i += chunkSize) {
+        const chunk = toUpdate.slice(i, i + chunkSize);
+        const settled = await Promise.allSettled(
+          chunk.map((item) =>
+            api.updateImportDraftRow(
+              draftId,
+              item.rowId,
+              { selected: item.selected },
+              mutationAbortRef.current?.signal,
+            ),
+          ),
+        );
+        if (!isCurrentContext()) {
+          return;
+        }
+        let firstErr: unknown = null;
+        for (let j = 0; j < settled.length; j += 1) {
+          const res = settled[j];
+          if (res.status === 'fulfilled') {
+            latestDraft = res.value;
+            completed.push(chunk[j]);
+          } else if (firstErr === null) {
+            firstErr = res.reason;
+          }
+        }
+        if (firstErr !== null) {
+          throw firstErr;
+        }
+      }
+      flushCompleted();
+      onDraftsChanged();
+      setStatusMessage(`Updated selection on ${completed.length} ${completed.length === 1 ? 'row' : 'rows'}.`);
+    } catch (err) {
+      if (!isCurrentContext()) {
+        return;
+      }
+      flushCompleted();
+      if (completed.length > 0) {
+        onDraftsChanged();
+      }
+      if (!mutationAbortRef.current?.signal.aborted) {
+        setDraftError(
+          err instanceof Error
+            ? completed.length > 0
+              ? `Updated ${completed.length} of ${toUpdate.length} rows before an error: ${err.message}`
+              : err.message
+            : 'Failed to update row selections.',
+        );
+      }
+    } finally {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
+        busyBulkRef.current = false;
+        setBulkBusy(false);
+      }
+    }
+  };
+
+  const toggleExpandRow = (rowId: string) => {
+    setExpandedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowId)) {
+        next.delete(rowId);
+      } else {
+        next.add(rowId);
+      }
+      return next;
+    });
+  };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -1579,10 +1988,20 @@ export function ImportView({
     let selectedNewExpenses = 0;
     let selectedReplacements = 0;
     let selectedRefunds = 0;
+    let selectedSettlements = 0;
+    let expensesTotal = 0;
     let refundsTotal = 0;
+    let settlementsTotal = 0;
     let duplicates = 0;
     let committed = 0;
     let dirtyCount = 0;
+    const selectedStubIds = new Set<string>();
+    const stubIdSet = new Set((activeDraft.pending_stubs ?? []).map((s) => s.id));
+    const trackStub = (uid: string | undefined) => {
+      if (uid && stubIdSet.has(uid)) {
+        selectedStubIds.add(uid);
+      }
+    };
     const replacementTargets: Array<{ rowTitle: string; targetTitle: string }> = [];
     for (const row of activeDraft.rows) {
       if (row.committed_at) {
@@ -1592,15 +2011,59 @@ export function ImportView({
       const local = rowForms[row.id];
       const isSelected = local ? local.selected : row.selected;
       const isRefund = local ? local.isRefund : row.is_refund;
-      const isReplace = !isRefund && (local ? local.replaceExisting : Boolean(row.replace_existing));
-      if (isRefund) {
+      const isSettlement = local ? local.isSettlement : Boolean(row.is_settlement);
+      const isReplace = !isRefund && !isSettlement && (local ? local.replaceExisting : Boolean(row.replace_existing));
+      if (isSettlement) {
+        settlementsTotal += 1;
+      } else if (isRefund) {
         refundsTotal += 1;
+      } else {
+        expensesTotal += 1;
       }
-      if (row.duplicate_of_expense_id) {
+      if (row.duplicate_of_expense_id || row.duplicate_reason === 'existing_settlement') {
         duplicates += 1;
       }
       if (isSelected) {
-        if (isRefund) {
+        if (stubIdSet.size > 0) {
+          trackStub(local ? local.paidByUserId : row.paid_by_user_id);
+          if (isSettlement) {
+            trackStub(local ? local.settlementToUserId : row.settlement_to_user_id);
+          } else if (local) {
+            if (local.splitMode === 'equal') {
+              for (const uid of local.participants) {
+                trackStub(uid);
+              }
+            } else if (local.splitMode === 'exact') {
+              for (const [uid, val] of Object.entries(local.exacts)) {
+                if (val.trim()) trackStub(uid);
+              }
+            } else if (local.splitMode === 'percent') {
+              for (const [uid, val] of Object.entries(local.percents)) {
+                if (val.trim()) trackStub(uid);
+              }
+            } else if (local.splitMode === 'shares') {
+              for (const [uid, val] of Object.entries(local.shares)) {
+                if (val.trim()) trackStub(uid);
+              }
+            }
+          } else if (row.split_config) {
+            for (const uid of row.split_config.participants ?? []) {
+              trackStub(uid);
+            }
+            for (const uid of Object.keys(row.split_config.exact_minor ?? {})) {
+              trackStub(uid);
+            }
+            for (const uid of Object.keys(row.split_config.percents ?? {})) {
+              trackStub(uid);
+            }
+            for (const uid of Object.keys(row.split_config.shares ?? {})) {
+              trackStub(uid);
+            }
+          }
+        }
+        if (isSettlement) {
+          selectedSettlements += 1;
+        } else if (isRefund) {
           selectedRefunds += 1;
         } else if (isReplace) {
           selectedReplacements += 1;
@@ -1617,7 +2080,7 @@ export function ImportView({
           selectedNewExpenses += 1;
         }
       }
-      if (isRowDirty(row, local, group.members)) {
+      if (isRowDirty(row, local, draftMembers)) {
         dirtyCount += 1;
       }
     }
@@ -1626,14 +2089,48 @@ export function ImportView({
       selectedExpenses: selectedNewExpenses,
       selectedReplacements,
       selectedRefunds,
-      selectedTotal: selectedNewExpenses + selectedReplacements + selectedRefunds,
+      selectedSettlements,
+      selectedTotal: selectedNewExpenses + selectedReplacements + selectedRefunds + selectedSettlements,
+      selectedStubIds,
       replacementTargets,
+      expensesTotal,
       refundsTotal,
+      settlementsTotal,
       duplicates,
       committed,
       dirtyCount,
     };
-  }, [activeDraft, rowForms, group.members]);
+  }, [activeDraft, rowForms, draftMembers]);
+
+  const filteredRows = useMemo(() => {
+    if (!activeDraft) {
+      return [];
+    }
+    if (filterMode === 'all') {
+      return activeDraft.rows;
+    }
+    return activeDraft.rows.filter((row) => {
+      const local = rowForms[row.id];
+      const isSettlement = local ? local.isSettlement : Boolean(row.is_settlement);
+      const isRefund = local ? local.isRefund : row.is_refund;
+      const isDup = Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement';
+      if (filterMode === 'settlements') {
+        return isSettlement;
+      }
+      if (filterMode === 'duplicates') {
+        return !row.committed_at && isDup;
+      }
+      // expenses
+      return !isSettlement && !isRefund;
+    });
+  }, [activeDraft, filterMode, rowForms]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / ROWS_PER_PAGE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedRows = useMemo(
+    () => filteredRows.slice(safePage * ROWS_PER_PAGE, (safePage + 1) * ROWS_PER_PAGE),
+    [filteredRows, safePage],
+  );
 
   const commitSummaryLabel = draftStats
     ? (() => {
@@ -1665,6 +2162,11 @@ export function ImportView({
             );
           }
         }
+        if (draftStats.selectedSettlements > 0) {
+          parts.push(
+            `${draftStats.selectedSettlements} ${draftStats.selectedSettlements === 1 ? 'settlement' : 'settlements'}`,
+          );
+        }
         return parts.length > 0
           ? `Commit Selected (${draftStats.selectedTotal}: ${parts.join(', ')})`
           : 'Commit Selected (0)';
@@ -1677,7 +2179,7 @@ export function ImportView({
     disabled: boolean,
   ) => {
     const amountMinor = parseDecimalToMinor(local.amountDollars);
-    const preview = compileSplitPreview(local, group.members, amountMinor);
+    const preview = compileSplitPreview(local, draftMembers, amountMinor);
     if (local.splitMode === 'default') {
       return null;
     }
@@ -1685,8 +2187,8 @@ export function ImportView({
     const setPercentVal = (memberId: string, val: string) => {
       updateRowField(row.id, (prev) => {
         const nextPercents = { ...prev.percents, [memberId]: val };
-        if (group.members.length === 2) {
-          const other = group.members.find((m) => m.id !== memberId);
+        if (draftMembers.length === 2) {
+          const other = draftMembers.find((m) => m.id !== memberId);
           const scaled = parseScaledDecimalBigInt(val, WEIGHT_SCALE_DECIMALS);
           if (
             other &&
@@ -1717,7 +2219,7 @@ export function ImportView({
               Equal split participants for {rowTitle}
             </legend>
             <div className="checkbox-row">
-              {group.members.map((m) => {
+              {draftMembers.map((m) => {
                 const checked = local.participants.includes(m.id);
                 return (
                   <label key={m.id} className="checkbox-pill">
@@ -1734,7 +2236,7 @@ export function ImportView({
                         }))
                       }
                     />
-                    <span>{m.name}</span>
+                    <span>{draftMemberNames[m.id] ?? m.name}</span>
                   </label>
                 );
               })}
@@ -1748,11 +2250,11 @@ export function ImportView({
               Percent split for {rowTitle}
             </legend>
             <div className="import-split-inputs">
-              {group.members.map((m) => {
+              {draftMembers.map((m) => {
                 const id = `import-row-${row.id}-pct-${m.id}`;
                 return (
                   <div key={m.id} className="import-split-member">
-                    <label htmlFor={id}>{m.name} %</label>
+                    <label htmlFor={id}>{draftMemberNames[m.id] ?? m.name} %</label>
                     <input
                       id={id}
                       type="number"
@@ -1777,11 +2279,11 @@ export function ImportView({
               Exact split amounts for {rowTitle}
             </legend>
             <div className="import-split-inputs">
-              {group.members.map((m) => {
+              {draftMembers.map((m) => {
                 const id = `import-row-${row.id}-exact-${m.id}`;
                 return (
                   <div key={m.id} className="import-split-member">
-                    <label htmlFor={id}>{m.name} $</label>
+                    <label htmlFor={id}>{draftMemberNames[m.id] ?? m.name} $</label>
                     <input
                       id={id}
                       type="number"
@@ -1810,11 +2312,11 @@ export function ImportView({
               Share weights for {rowTitle}
             </legend>
             <div className="import-split-inputs">
-              {group.members.map((m) => {
+              {draftMembers.map((m) => {
                 const id = `import-row-${row.id}-shares-${m.id}`;
                 return (
                   <div key={m.id} className="import-split-member">
-                    <label htmlFor={id}>{m.name} shares</label>
+                    <label htmlFor={id}>{draftMemberNames[m.id] ?? m.name} shares</label>
                     <input
                       id={id}
                       type="number"
@@ -1843,13 +2345,13 @@ export function ImportView({
           </div>
         ) : preview.breakdown ? (
           <div className="split-summary-box tabular">
-            {group.members
+            {draftMembers
               .filter(
                 (m) =>
                   (preview.breakdown?.[m.id] ?? 0) > 0 ||
                   local.splitMode !== 'equal',
               )
-              .map((m) => `${m.name}: ${formatMinor(preview.breakdown?.[m.id] ?? 0)}`)
+              .map((m) => `${draftMemberNames[m.id] ?? m.name}: ${formatMinor(preview.breakdown?.[m.id] ?? 0)}`)
               .join(' · ')}
           </div>
         ) : null}
@@ -1935,17 +2437,17 @@ export function ImportView({
             📄
           </div>
           <p className="receipt-dropzone-title">
-            Drop a CSV or PDF statement here, or choose a file
+            Drop a CSV, PDF, or Splitwise JSON file here, or choose a file
           </p>
           <p className="hint" style={{ margin: 0 }}>
-            Up to 10 MiB. Autopay and bill-payment rows are skipped automatically.
+            Up to 10 MiB (CSV/PDF) or 20 MiB (Splitwise JSON). Autopay and bill-payment rows are skipped automatically.
           </p>
           <input
             ref={fileInputRef}
             id={fileInputId}
             name="statement"
             type="file"
-            accept=".csv,text/csv,application/pdf,.pdf"
+            accept=".csv,text/csv,application/pdf,.pdf,.json,application/json"
             className="sr-only-file-input"
             disabled={globalBusy}
             onChange={(e) => void handleParseFile(e.target.files?.[0], allowGeminiPdf)}
@@ -1969,6 +2471,23 @@ export function ImportView({
           </span>
         </label>
       </section>
+
+      {splitwiseInspectState && (
+        <SplitwiseSetupPanel
+          key={`sw-setup-${splitwiseInspectSeqRef.current}`}
+          group={group}
+          currentUserId={currentUserId}
+          file={splitwiseInspectState.file}
+          inspected={splitwiseInspectState.inspected}
+          busy={splitwiseBusy || uploading}
+          error={splitwiseError}
+          onCancel={() => {
+            setSplitwiseInspectState(null);
+            setSplitwiseError('');
+          }}
+          onSubmit={(params) => void handleCreateSplitwiseDraft(params)}
+        />
+      )}
 
       {/* Private Drafts List Card */}
       <section className="card stack-sm" aria-label="Your private drafts">
@@ -2074,7 +2593,16 @@ export function ImportView({
                 <strong>
                   {commitSuccess.refunds}{' '}
                   {commitSuccess.refunds === 1 ? 'linked refund' : 'linked refunds'}
-                </strong>{' '}
+                </strong>
+                {commitSuccess.settlements > 0 && (
+                  <>
+                    , and{' '}
+                    <strong>
+                      {commitSuccess.settlements}{' '}
+                      {commitSuccess.settlements === 1 ? 'settlement' : 'settlements'}
+                    </strong>
+                  </>
+                )}{' '}
                 to {group.name}.
               </>
             ) : (
@@ -2083,12 +2611,25 @@ export function ImportView({
                 <strong>
                   {commitSuccess.expenses}{' '}
                   {commitSuccess.expenses === 1 ? 'expense' : 'expenses'}
-                </strong>{' '}
-                and{' '}
-                <strong>
-                  {commitSuccess.refunds}{' '}
-                  {commitSuccess.refunds === 1 ? 'linked refund' : 'linked refunds'}
-                </strong>{' '}
+                </strong>
+                {commitSuccess.refunds > 0 || commitSuccess.settlements === 0 ? (
+                  <>
+                    {commitSuccess.settlements > 0 ? ', ' : ' and '}
+                    <strong>
+                      {commitSuccess.refunds}{' '}
+                      {commitSuccess.refunds === 1 ? 'linked refund' : 'linked refunds'}
+                    </strong>
+                  </>
+                ) : null}
+                {commitSuccess.settlements > 0 && (
+                  <>
+                    {commitSuccess.refunds > 0 ? ', and ' : ' and '}
+                    <strong>
+                      {commitSuccess.settlements}{' '}
+                      {commitSuccess.settlements === 1 ? 'settlement' : 'settlements'}
+                    </strong>
+                  </>
+                )}{' '}
                 to {group.name}.
               </>
             )}
@@ -2147,6 +2688,12 @@ export function ImportView({
                     {draftStats.duplicates === 1 ? 'duplicate' : 'duplicates'}
                   </span>
                 )}
+                {draftStats.settlementsTotal > 0 && (
+                  <span className="badge badge-accent">
+                    {draftStats.settlementsTotal}{' '}
+                    {draftStats.settlementsTotal === 1 ? 'settlement' : 'settlements'}
+                  </span>
+                )}
                 {draftStats.refundsTotal > 0 && (
                   <span className="badge badge-ok">
                     {draftStats.refundsTotal}{' '}
@@ -2193,6 +2740,53 @@ export function ImportView({
             </div>
           </div>
 
+          {activeDraft.pending_stubs && activeDraft.pending_stubs.length > 0 && (
+            <div className="import-info-note" role="status">
+              <strong>Pending placeholder members:</strong>{' '}
+              {activeDraft.pending_stubs.map((s) => s.name).join(', ')} will be added to{' '}
+              <strong>{group.name}</strong> only when you commit rows referencing them (they cannot sign in).
+            </div>
+          )}
+
+          {balancePreview && (
+            <div className="import-balance-preview stack-sm" aria-label="Splitwise balance preview">
+              <div className="flex-between">
+                <strong>Initial Splitwise parse net</strong>
+                {balancePreview.opening_balance_row_count > 0 && (
+                  <span className="badge badge-accent">
+                    {balancePreview.opening_balance_row_count} opening balance{' '}
+                    {balancePreview.opening_balance_row_count === 1 ? 'row' : 'rows'} included
+                  </span>
+                )}
+              </div>
+              <p className="hint" style={{ margin: 0 }}>
+                Snapshot of the parsed Splitwise export (excludes existing ledger balances, deselections, and edits). Sign key: <strong>+ owed / − owes</strong>.
+              </p>
+              <div className="import-balance-grid tabular">
+                {Object.keys(balancePreview.pre_cutoff_balances).length > 0 && (
+                  <div>
+                    <div className="hint" style={{ fontWeight: 650 }}>Pre-cutoff net balance</div>
+                    <div className="card-meta">
+                      {Object.entries(balancePreview.pre_cutoff_balances)
+                        .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor)}`)
+                        .join(' · ')}
+                    </div>
+                  </div>
+                )}
+                {Object.keys(balancePreview.expected_post_import_balances).length > 0 && (
+                  <div>
+                    <div className="hint" style={{ fontWeight: 650 }}>Parsed export net</div>
+                    <div className="card-meta">
+                      {Object.entries(balancePreview.expected_post_import_balances)
+                        .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor)}`)
+                        .join(' · ')}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {activeDraft.warnings.length > 0 && (
             <div className="alert alert-warn stack-sm" role="status" style={{ gap: '0.25rem' }}>
               {activeDraft.warnings.map((w, i) => (
@@ -2201,26 +2795,111 @@ export function ImportView({
             </div>
           )}
 
+          {activeDraft.rows.length > 0 && (
+            <div className="import-toolbar">
+              <div className="import-filter-chips" role="group" aria-label="Filter draft rows">
+                {(
+                  [
+                    ['all', `All (${draftStats.total})`],
+                    ['expenses', `Expenses (${draftStats.expensesTotal})`],
+                    ['settlements', `Settlements (${draftStats.settlementsTotal})`],
+                    ['duplicates', `Duplicates (${draftStats.duplicates})`],
+                  ] as Array<[DraftFilterMode, string]>
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`btn btn-sm${filterMode === mode ? ' btn-primary' : ''}`}
+                    aria-pressed={filterMode === mode}
+                    onClick={() => {
+                      setFilterMode(mode);
+                      setPage(0);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="import-bulk-bar">
+                {(() => {
+                  const visibleOpenCount = filteredRows.filter((r) => !r.committed_at).length;
+                  const visibleDupCount = filteredRows.filter(
+                    (r) =>
+                      !r.committed_at &&
+                      (Boolean(r.duplicate_of_expense_id) ||
+                        r.duplicate_reason === 'existing_settlement'),
+                  ).length;
+                  const isFiltered = filterMode !== 'all';
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={globalBusy || visibleOpenCount === 0}
+                        onClick={() => void handleBulkSelect('all')}
+                      >
+                        {isFiltered ? `Select visible (${visibleOpenCount})` : 'Select all'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={globalBusy || visibleOpenCount === 0}
+                        onClick={() => void handleBulkSelect('none')}
+                      >
+                        {isFiltered ? `Deselect visible (${visibleOpenCount})` : 'Deselect all'}
+                      </button>
+                      {visibleDupCount > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={globalBusy}
+                          onClick={() => void handleBulkSelect('deselect_duplicates')}
+                        >
+                          Deselect duplicates
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-pressed={compactView}
+                  onClick={() => setCompactView((v) => !v)}
+                >
+                  {compactView ? 'Detailed view' : 'Compact view'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeDraft.rows.length === 0 ? (
             <div className="empty-cycle">
               All rows have been removed from this draft. You can discard the empty draft or upload another statement.
             </div>
+          ) : filteredRows.length === 0 ? (
+            <div className="empty-cycle">
+              No draft rows match the active filter.
+            </div>
           ) : (
             <div className="import-row-list">
-              {activeDraft.rows.map((row) => {
+              {pagedRows.map((row) => {
                 const isCommitted = Boolean(row.committed_at);
-                const local = rowForms[row.id] ?? buildRowFormState(row, group.members);
-                const dirty = isRowDirty(row, local, group.members);
+                const local = rowForms[row.id] ?? buildRowFormState(row, draftMembers);
+                const dirty = isRowDirty(row, local, draftMembers);
                 const isSaving = savingRowIds.has(row.id);
                 const isDeleting = deletingRowIds.has(row.id);
                 const isSaved = savedRowIds.has(row.id) && !dirty;
                 const rowError = rowErrors[row.id];
-                const isDup = !isCommitted && Boolean(row.duplicate_of_expense_id);
-                const isReplace = !isCommitted && !local.isRefund && local.replaceExisting;
+                const isSettlement = isCommitted ? Boolean(row.is_settlement) : local.isSettlement;
+                const isOpeningBalance = row.metadata?.splitwise_opening_balance === 'true';
+                const isDup = !isCommitted && (Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement');
+                const isReplace = !isCommitted && !local.isRefund && !isSettlement && local.replaceExisting;
                 const replaceTargetMissing =
                   isReplace && !row.replace_expense_description && Boolean(row.replace_expense_id);
                 const isUnlinkedRefund =
                   !isCommitted &&
+                  !isSettlement &&
                   local.isRefund &&
                   !local.suggestedParentExpenseId.trim();
                 const needsParentLink = isUnlinkedRefund && local.selected;
@@ -2228,13 +2907,28 @@ export function ImportView({
                   isCommitted ||
                   isSaving ||
                   isDeleting ||
+                  bulkBusy ||
                   committing ||
                   discarding ||
                   discardingRow ||
-                  uploading;
-                const rowTitle =
-                  formatExpenseTitle(local.payee, local.description) ||
-                  formatExpenseTitle(row.payee, row.description);
+                  uploading ||
+                  splitwiseBusy;
+                const fromName = draftMemberNames[local.paidByUserId] ?? local.paidByUserId;
+                const toName = local.settlementToUserId
+                  ? draftMemberNames[local.settlementToUserId] ?? local.settlementToUserId
+                  : 'Select recipient';
+                const rowTitle = isSettlement
+                  ? `${fromName} → ${toName}`
+                  : formatExpenseTitle(local.payee, local.description) ||
+                    formatExpenseTitle(row.payee, row.description);
+                const isExpanded = !compactView || expandedRowIds.has(row.id);
+                const splitLabel = isSettlement
+                  ? SETTLEMENT_METHOD_LABELS[local.settlementMethod] || 'Bank'
+                  : local.isRefund
+                    ? 'Refund'
+                    : local.splitMode === 'default'
+                      ? 'Default split'
+                      : SPLIT_MODE_LABELS[local.splitMode];
 
                 const rowIdPrefix = `import-row-${row.id}`;
                 const checkId = `${rowIdPrefix}-selected`;
@@ -2251,6 +2945,92 @@ export function ImportView({
                 const hasSuggestedOption =
                   Boolean(row.suggested_parent_expense_id) &&
                   !parentOptions.some((o) => o.id === row.suggested_parent_expense_id);
+
+                if (compactView && !isExpanded) {
+                  return (
+                    <article
+                      key={row.id}
+                      className={`import-compact-row${isCommitted ? ' is-committed' : ''}${isDup ? ' is-duplicate' : ''}${needsParentLink || rowError ? ' is-warning' : ''}`}
+                      data-row-id={row.id}
+                    >
+                      <label htmlFor={checkId} className="import-compact-check">
+                        <input
+                          id={checkId}
+                          type="checkbox"
+                          checked={isCommitted ? false : local.selected}
+                          disabled={controlsDisabled}
+                          onChange={(e) =>
+                            void handleToggleRowSelected(row, e.target.checked)
+                          }
+                        />
+                        <span className="visually-hidden">Select {rowTitle}</span>
+                      </label>
+                      <span className="import-compact-date mono tabular">
+                        {local.rowDate}
+                      </span>
+                      <span className="import-compact-type">
+                        {isCommitted ? (
+                          <span className="badge badge-ok">Committed</span>
+                        ) : isOpeningBalance ? (
+                          <span className="badge badge-accent">Opening Balance</span>
+                        ) : isSettlement ? (
+                          <span className="badge badge-accent">Settlement</span>
+                        ) : local.isRefund ? (
+                          <span className="badge badge-accent">Refund</span>
+                        ) : (
+                          <span className="badge">Expense</span>
+                        )}
+                      </span>
+                      <div className="import-compact-main">
+                        <span className="import-compact-title">{rowTitle}</span>
+                        <span className="card-meta">
+                          {isSettlement
+                            ? `${SETTLEMENT_METHOD_LABELS[local.settlementMethod] || 'Bank'}${local.note ? ` · ${local.note}` : ''}`
+                            : `${local.category || 'Other'} · ${splitLabel}`}
+                        </span>
+                      </div>
+                      <div className="import-compact-flags">
+                        {isDup && !isReplace && (
+                          <span className="badge badge-warn">
+                            {row.duplicate_reason === 'existing_settlement' ? 'Already settled' : 'Duplicate'}
+                          </span>
+                        )}
+                        {isReplace && (
+                          <span className="badge badge-accent">Will replace</span>
+                        )}
+                        {needsParentLink && (
+                          <span className="badge badge-warn">Needs parent</span>
+                        )}
+                        {dirty && <span className="badge badge-warn">Unsaved</span>}
+                      </div>
+                      <div className="import-compact-actions">
+                        <span className="import-row-amount mono tabular">
+                          {local.isRefund ? '-' : ''}
+                          {formatMinor(
+                            isCommitted
+                              ? row.amount_minor
+                              : parseDecimalToMinor(local.amountDollars) ?? row.amount_minor,
+                          )}
+                        </span>
+                        {!isCommitted && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            aria-label={`Edit ${rowTitle}`}
+                            onClick={() => toggleExpandRow(row.id)}
+                          >
+                            Edit
+                          </button>
+                        )}
+                      </div>
+                      {rowError && (
+                        <p className="import-compact-error" role="alert">
+                          {rowError}
+                        </p>
+                      )}
+                    </article>
+                  );
+                }
 
                 return (
                   <article
@@ -2273,12 +3053,29 @@ export function ImportView({
                       </label>
 
                       <div className="flex-wrap">
+                        {compactView && !isCommitted && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => toggleExpandRow(row.id)}
+                          >
+                            Collapse
+                          </button>
+                        )}
                         {isCommitted && (
                           <span className="badge badge-ok">Committed</span>
                         )}
+                        {isOpeningBalance && (
+                          <span className="badge badge-accent">Opening Balance</span>
+                        )}
+                        {isSettlement && (
+                          <span className="badge badge-accent">
+                            Settlement · {SETTLEMENT_METHOD_LABELS[local.settlementMethod] || 'Bank'}
+                          </span>
+                        )}
                         {isDup && (
                           <span className="badge badge-warn">
-                            Possible Duplicate
+                            {row.duplicate_reason === 'existing_settlement' ? 'Duplicate Settlement' : 'Possible Duplicate'}
                           </span>
                         )}
                         {isReplace && (
@@ -2304,7 +3101,14 @@ export function ImportView({
                       </div>
                     </div>
 
-                    {(isDup || isReplace) && !local.isRefund && (
+                    {isDup && isSettlement && (
+                      <div className="import-dup-note">
+                        <strong>{row.duplicate_reason_label || 'Matches existing settlement'}:</strong>{' '}
+                        A settlement with the same sender, recipient, amount, and date already exists in {group.name}. Unchecked by default to avoid double-counting.
+                      </div>
+                    )}
+
+                    {(isDup || isReplace) && !local.isRefund && !isSettlement && (
                       <div className="import-dup-note">
                         <div>
                           {replaceTargetMissing ? (
@@ -2362,10 +3166,181 @@ export function ImportView({
                     {isCommitted ? (
                       <div className="card-meta tabular">
                         {formatDateWithYear(row.row_date)} ·{' '}
-                        {row.is_refund
-                          ? `Linked refund${row.suggested_parent_description ? ` on ${row.suggested_parent_description}` : ''}`
-                          : `Imported expense · ${row.category || 'Other'}${row.tags.length > 0 ? ` · ${row.tags.map((t) => `#${t}`).join(' ')}` : ''}${Object.keys(row.metadata).length > 0 ? ` · ${formatMetadataCountLabel(Object.keys(row.metadata).length)}` : ''}`}
+                        {row.is_settlement
+                          ? `Settlement · ${draftMemberNames[row.paid_by_user_id] ?? row.paid_by_user_id} → ${draftMemberNames[row.settlement_to_user_id ?? ''] ?? row.settlement_to_user_id} via ${SETTLEMENT_METHOD_LABELS[row.settlement_method ?? 'bank'] || 'Bank'}${row.note ? ` · ${row.note}` : ''}`
+                          : row.is_refund
+                            ? `Linked refund${row.suggested_parent_description ? ` on ${row.suggested_parent_description}` : ''}`
+                            : `Imported expense · ${row.category || 'Other'}${row.tags.length > 0 ? ` · ${row.tags.map((t) => `#${t}`).join(' ')}` : ''}${Object.keys(row.metadata).length > 0 ? ` · ${formatMetadataCountLabel(Object.keys(row.metadata).length)}` : ''}`}
                       </div>
+                    ) : isSettlement ? (
+                      <>
+                        <div className="import-row-grid">
+                          <div className="field">
+                            <label htmlFor={`${rowIdPrefix}-from`}>From</label>
+                            <select
+                              id={`${rowIdPrefix}-from`}
+                              className="input input-compact"
+                              disabled={controlsDisabled}
+                              value={local.paidByUserId}
+                              onChange={(e) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  paidByUserId: e.target.value,
+                                }))
+                              }
+                            >
+                              {draftMembers.map((m) => (
+                                <option
+                                  key={m.id}
+                                  value={m.id}
+                                  disabled={m.id === local.settlementToUserId}
+                                >
+                                  {draftMemberNames[m.id] ?? m.name}
+                                  {m.id === currentUserId ? ' (You)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="field">
+                            <label htmlFor={`${rowIdPrefix}-to`}>To</label>
+                            <select
+                              id={`${rowIdPrefix}-to`}
+                              className="input input-compact"
+                              disabled={controlsDisabled}
+                              value={local.settlementToUserId}
+                              onChange={(e) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  settlementToUserId: e.target.value,
+                                }))
+                              }
+                            >
+                              <option value="">— Select recipient —</option>
+                              {draftMembers.map((m) => (
+                                <option
+                                  key={m.id}
+                                  value={m.id}
+                                  disabled={m.id === local.paidByUserId}
+                                >
+                                  {draftMemberNames[m.id] ?? m.name}
+                                  {m.id === currentUserId ? ' (You)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="field">
+                            <label htmlFor={`${rowIdPrefix}-method`}>Method</label>
+                            <select
+                              id={`${rowIdPrefix}-method`}
+                              className="input input-compact"
+                              disabled={controlsDisabled}
+                              value={local.settlementMethod}
+                              onChange={(e) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  settlementMethod: e.target.value as SettlementMethod,
+                                }))
+                              }
+                            >
+                              {(['venmo', 'zelle', 'cash', 'bank'] as SettlementMethod[]).map((method) => (
+                                <option key={method} value={method}>
+                                  {SETTLEMENT_METHOD_LABELS[method]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="field">
+                            <label htmlFor={dateId}>Date</label>
+                            <input
+                              id={dateId}
+                              type="date"
+                              className="input input-compact mono"
+                              disabled={controlsDisabled}
+                              value={local.rowDate}
+                              onChange={(e) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  rowDate: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+
+                          <div className="field">
+                            <label htmlFor={amtId}>Amount ($)</label>
+                            <input
+                              id={amtId}
+                              type="number"
+                              inputMode="decimal"
+                              step="0.01"
+                              min="0.01"
+                              className="input input-compact mono tabular"
+                              disabled={controlsDisabled}
+                              value={local.amountDollars}
+                              onChange={(e) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  amountDollars: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+
+                          <div className="field">
+                            <label htmlFor={`${rowIdPrefix}-note`}>Note</label>
+                            <input
+                              id={`${rowIdPrefix}-note`}
+                              type="text"
+                              className="input input-compact"
+                              maxLength={500}
+                              placeholder="Optional note"
+                              disabled={controlsDisabled}
+                              value={local.note}
+                              onChange={(e) =>
+                                updateRowField(row.id, (prev) => ({
+                                  ...prev,
+                                  note: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <div className="import-row-footer">
+                          <span className="hint tabular">
+                            {fromName} → {toName} · {SETTLEMENT_METHOD_LABELS[local.settlementMethod] || 'Bank'}
+                          </span>
+                          <div className="flex-wrap">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              aria-label={`Save Row ${rowTitle}`}
+                              disabled={!dirty || controlsDisabled}
+                              onClick={() => void handleSaveRow(row)}
+                            >
+                              {isSaving ? 'Saving…' : 'Save Row'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              aria-label={`Discard Row ${rowTitle}`}
+                              disabled={controlsDisabled}
+                              onClick={() =>
+                                setDiscardRowTarget({
+                                  draftId: activeDraft.id,
+                                  rowId: row.id,
+                                  label: rowTitle,
+                                })
+                              }
+                            >
+                              {isDeleting ? 'Removing…' : 'Discard Row'}
+                            </button>
+                          </div>
+                        </div>
+                      </>
                     ) : (
                       <>
                         <div className="import-row-grid">
@@ -2507,9 +3482,9 @@ export function ImportView({
                                 }))
                               }
                             >
-                              {group.members.map((m) => (
+                              {draftMembers.map((m) => (
                                 <option key={m.id} value={m.id}>
-                                  {m.name}
+                                  {draftMemberNames[m.id] ?? m.name}
                                   {m.id === currentUserId ? ' (You)' : ''}
                                 </option>
                               ))}
@@ -2539,6 +3514,27 @@ export function ImportView({
                               )}
                             </select>
                           </div>
+
+                          {(local.note || activeDraft.parser_mode === 'splitwise_json') && (
+                            <div className="field import-field-desc">
+                              <label htmlFor={`${rowIdPrefix}-note`}>Note (saved as comment)</label>
+                              <input
+                                id={`${rowIdPrefix}-note`}
+                                type="text"
+                                className="input input-compact"
+                                maxLength={500}
+                                placeholder="Optional note"
+                                disabled={controlsDisabled}
+                                value={local.note}
+                                onChange={(e) =>
+                                  updateRowField(row.id, (prev) => ({
+                                    ...prev,
+                                    note: e.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+                          )}
                         </div>
 
                         {!local.isRefund &&
@@ -2674,6 +3670,30 @@ export function ImportView({
               })}
             </div>
           )}
+
+          {totalPages > 1 && (
+            <nav className="import-pagination" aria-label="Draft rows pagination">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={safePage <= 0}
+                onClick={() => setPage(Math.max(0, safePage - 1))}
+              >
+                Previous
+              </button>
+              <span className="hint tabular">
+                Page {safePage + 1} of {totalPages} ({filteredRows.length} rows)
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={safePage >= totalPages - 1}
+                onClick={() => setPage(Math.min(totalPages - 1, safePage + 1))}
+              >
+                Next
+              </button>
+            </nav>
+          )}
         </section>
       )}
 
@@ -2766,7 +3786,7 @@ export function ImportView({
         )}
       </ModalDialog>
 
-      {/* Commit Confirmation Modal (shown when one or more rows replace existing expenses) */}
+      {/* Commit Confirmation Modal (shown for replacements, settlements, or Splitwise JSON imports) */}
       <ModalDialog
         open={confirmCommitOpen}
         dirty={committing}
@@ -2778,10 +3798,29 @@ export function ImportView({
             setConfirmCommitOpen(false);
           }
         }}
-        title="Confirm import & replacements"
+        title={
+          draftStats && draftStats.selectedReplacements > 0
+            ? 'Confirm import & replacements'
+            : 'Confirm import commit'
+        }
         subtitle={
           draftStats
-            ? `${draftStats.selectedExpenses} new ${draftStats.selectedExpenses === 1 ? 'expense' : 'expenses'}, ${draftStats.selectedReplacements} ${draftStats.selectedReplacements === 1 ? 'replacement' : 'replacements'}, ${draftStats.selectedRefunds} ${draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}`
+            ? [
+                draftStats.selectedExpenses > 0
+                  ? `${draftStats.selectedExpenses} new ${draftStats.selectedExpenses === 1 ? 'expense' : 'expenses'}`
+                  : '',
+                draftStats.selectedReplacements > 0
+                  ? `${draftStats.selectedReplacements} ${draftStats.selectedReplacements === 1 ? 'replacement' : 'replacements'}`
+                  : '',
+                draftStats.selectedRefunds > 0
+                  ? `${draftStats.selectedRefunds} ${draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}`
+                  : '',
+                draftStats.selectedSettlements > 0
+                  ? `${draftStats.selectedSettlements} ${draftStats.selectedSettlements === 1 ? 'settlement' : 'settlements'}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(', ')
             : undefined
         }
       >
@@ -2789,22 +3828,86 @@ export function ImportView({
           <div className="form-stack">
             <p style={{ margin: 0, fontSize: '0.9rem' }}>
               Committing will apply{' '}
-              <strong>
-                {draftStats.selectedExpenses} new{' '}
-                {draftStats.selectedExpenses === 1 ? 'expense' : 'expenses'}
-              </strong>
-              ,{' '}
-              <strong>
-                {draftStats.selectedReplacements}{' '}
-                {draftStats.selectedReplacements === 1 ? 'replacement' : 'replacements'}
-              </strong>
-              , and{' '}
-              <strong>
-                {draftStats.selectedRefunds}{' '}
-                {draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}
-              </strong>{' '}
+              {(() => {
+                const parts: string[] = [];
+                if (draftStats.selectedExpenses > 0) {
+                  parts.push(
+                    `${draftStats.selectedExpenses} new ${draftStats.selectedExpenses === 1 ? 'expense' : 'expenses'}`,
+                  );
+                }
+                if (draftStats.selectedReplacements > 0) {
+                  parts.push(
+                    `${draftStats.selectedReplacements} ${draftStats.selectedReplacements === 1 ? 'replacement' : 'replacements'}`,
+                  );
+                }
+                if (draftStats.selectedRefunds > 0) {
+                  parts.push(
+                    `${draftStats.selectedRefunds} ${draftStats.selectedRefunds === 1 ? 'refund' : 'refunds'}`,
+                  );
+                }
+                if (draftStats.selectedSettlements > 0) {
+                  parts.push(
+                    `${draftStats.selectedSettlements} ${draftStats.selectedSettlements === 1 ? 'settlement' : 'settlements'}`,
+                  );
+                }
+                if (parts.length === 1) {
+                  return <strong>{parts[0]}</strong>;
+                }
+                if (parts.length === 2) {
+                  return (
+                    <>
+                      <strong>{parts[0]}</strong> and <strong>{parts[1]}</strong>
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    {parts.slice(0, -1).map((p, idx) => (
+                      <span key={p}>
+                        {idx > 0 ? ', ' : ''}
+                        <strong>{p}</strong>
+                      </span>
+                    ))}
+                    , and <strong>{parts[parts.length - 1]}</strong>
+                  </>
+                );
+              })()}{' '}
               to <strong>{group.name}</strong>.
             </p>
+            {(draftStats.selectedSettlements > 0 ||
+              (activeDraft?.parser_mode === 'splitwise_json' && parentOptions.length > 0)) && (
+              <div className="import-dup-note">
+                <strong>Existing-group safety reminder:</strong>{' '}
+                {draftStats.selectedSettlements > 0
+                  ? `Selected settlements are committed chronologically by date alongside expenses so Settlement Line checkpoints stamp accurately. `
+                  : ''}
+                {parentOptions.length > 0
+                  ? `${group.name} already has recorded activity — verify none of the selected rows overlap with existing expenses or payments.`
+                  : 'Verify dates and member splits before committing.'}
+              </div>
+            )}
+            {balancePreview && Object.keys(balancePreview.expected_post_import_balances).length > 0 && (
+              <div className="import-info-note tabular">
+                <strong>Initial Splitwise parse net</strong> (+ owed / − owes; excludes existing ledger balances, deselections, and edits):{' '}
+                {Object.entries(balancePreview.expected_post_import_balances)
+                  .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor)}`)
+                  .join(' · ')}
+              </div>
+            )}
+            {(() => {
+              const stubsToAdd = (activeDraft?.pending_stubs ?? []).filter((s) =>
+                draftStats.selectedStubIds.has(s.id),
+              );
+              if (stubsToAdd.length === 0) {
+                return null;
+              }
+              return (
+                <div className="import-info-note">
+                  <strong>Placeholder members to add:</strong>{' '}
+                  {stubsToAdd.map((s) => s.name).join(', ')} (cannot sign in).
+                </div>
+              );
+            })()}
             {draftStats.replacementTargets.length > 0 && (
               <div className="import-info-note">
                 <strong>In-place replacements</strong> (preserves ID, history, comments, reactions, existing metadata — merging or overwriting any added here — receipt photo, and linked refunds):

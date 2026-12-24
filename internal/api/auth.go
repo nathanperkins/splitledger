@@ -28,6 +28,7 @@ type UserDTO struct {
 	AvatarColor    string `json:"avatar_color" doc:"Allowlisted avatar background color hex"`
 	AvatarPhotoURL string `json:"avatar_photo_url" doc:"Authenticated URL for custom uploaded profile photo, if set"`
 	VenmoHandle    string `json:"venmo_handle" doc:"Venmo handle without leading @"`
+	IsStub         bool   `json:"is_stub" doc:"Whether this user is a non-loginable placeholder member"`
 	CreatedAt      string `json:"created_at" doc:"Creation timestamp (RFC3339)"`
 }
 
@@ -41,6 +42,7 @@ func userToDTO(u sqlc.User) UserDTO {
 		AvatarColor:    u.AvatarColor,
 		AvatarPhotoURL: avatarPhotoURL(u.ID, u.AvatarUri),
 		VenmoHandle:    u.VenmoHandle,
+		IsStub:         u.IsStub == 1,
 		CreatedAt:      u.CreatedAt,
 	}
 }
@@ -223,6 +225,9 @@ func (s *server) upsertGoogleUser(ctx context.Context, identity auth.GoogleIdent
 
 	user, err := s.deps.Queries.GetUserByGoogleSub(ctx, sub)
 	if err == nil {
+		if user.IsStub == 1 {
+			return sqlc.User{}, errAccountConflict
+		}
 		hasCustomAvatar := (user.AvatarUri.Valid && strings.TrimSpace(user.AvatarUri.String) != "") || user.AvatarEmoji != ""
 		if !hasCustomAvatar && googleAvatarURL != "" && user.AvatarUrl != googleAvatarURL {
 			if refreshed, updateErr := s.deps.Queries.UpdateUserGoogleAvatarIfUnset(ctx, sqlc.UpdateUserGoogleAvatarIfUnsetParams{
@@ -241,6 +246,9 @@ func (s *server) upsertGoogleUser(ctx context.Context, identity auth.GoogleIdent
 	// Safe to match and link by email strictly because ExchangeCode verified EmailVerified == true.
 	existing, err := s.deps.Queries.GetUserByEmail(ctx, identity.Email)
 	if err == nil {
+		if existing.IsStub == 1 {
+			return sqlc.User{}, errAccountConflict
+		}
 		if existing.GoogleSub.Valid && existing.GoogleSub.String != "" && existing.GoogleSub.String != identity.Sub {
 			return sqlc.User{}, errAccountConflict
 		}
@@ -315,6 +323,9 @@ func (s *server) handleDevSwitch(ctx context.Context, in *devSwitchInput) (*auth
 		log.Printf("dev switch lookup failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to look up user")
 	}
+	if user.IsStub == 1 {
+		return nil, huma.Error403Forbidden("placeholder members cannot sign in")
+	}
 
 	token, err := s.deps.Sessions.Sign(user.ID)
 	if err != nil {
@@ -336,7 +347,7 @@ func (s *server) handleListDevUsers(ctx context.Context, _ *struct{}) (*devUsers
 		return nil, huma.Error503ServiceUnavailable("database unavailable")
 	}
 
-	users, err := s.deps.Queries.ListUsers(ctx)
+	users, err := s.deps.Queries.ListNonStubUsers(ctx)
 	if err != nil {
 		log.Printf("list dev users failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to list users")

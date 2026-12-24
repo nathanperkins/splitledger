@@ -59,3 +59,35 @@ SELECT EXISTS(
 
 -- name: ListUsers :many
 SELECT * FROM users ORDER BY name ASC, email ASC;
+
+-- name: ListNonStubUsers :many
+SELECT * FROM users WHERE is_stub = 0 ORDER BY name ASC, email ASC;
+
+-- name: CreateStubUser :one
+INSERT INTO users (id, email, name, avatar_url, avatar_emoji, avatar_color, avatar_uri, venmo_handle, google_sub, is_stub, created_at)
+VALUES (?, ?, ?, '', '👤', '', NULL, '', NULL, 1, ?)
+RETURNING *;
+
+-- name: DeleteOrphanStubUsers :exec
+DELETE FROM users
+WHERE users.is_stub = 1
+  AND users.id IN (sqlc.slice(user_ids))
+  AND NOT EXISTS (SELECT 1 FROM group_members gm WHERE gm.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM import_drafts d WHERE d.owner_user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM import_draft_rows r WHERE r.paid_by_user_id = users.id OR r.settlement_to_user_id = users.id OR r.split_config_json LIKE '%' || users.id || '%')
+  AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.paid_by_user_id = users.id OR e.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM expense_splits es WHERE es.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM expense_comments ec WHERE ec.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM reactions re WHERE re.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.from_user_id = users.id OR s.to_user_id = users.id OR s.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM user_checkpoints uc WHERE uc.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM settlement_user_checkpoints suc WHERE suc.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM expense_user_snapshots eus WHERE eus.user_id = users.id OR eus.paid_by_user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM adjustments a WHERE a.affected_user_id = users.id OR a.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM refunds rf WHERE rf.received_by_user_id = users.id OR rf.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM refund_user_snapshots rfs WHERE rfs.user_id = users.id OR rfs.received_by_user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM recurring_rules rr WHERE rr.paid_by_user_id = users.id OR rr.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM attachments att WHERE att.uploaded_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM group_invites gi WHERE gi.created_by = users.id OR gi.accepted_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM activity_logs al WHERE al.actor_user_id = users.id);
+

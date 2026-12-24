@@ -8,12 +8,50 @@ package sqlc
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
+
+const createStubUser = `-- name: CreateStubUser :one
+INSERT INTO users (id, email, name, avatar_url, avatar_emoji, avatar_color, avatar_uri, venmo_handle, google_sub, is_stub, created_at)
+VALUES (?, ?, ?, '', '👤', '', NULL, '', NULL, 1, ?)
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub
+`
+
+type CreateStubUserParams struct {
+	ID        string `json:"id"`
+	Email     string `json:"email"`
+	Name      string `json:"name"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (q *Queries) CreateStubUser(ctx context.Context, arg CreateStubUserParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, createStubUser,
+		arg.ID,
+		arg.Email,
+		arg.Name,
+		arg.CreatedAt,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.AvatarUrl,
+		&i.VenmoHandle,
+		&i.GoogleSub,
+		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
+		&i.IsStub,
+	)
+	return i, err
+}
 
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (id, email, name, avatar_url, avatar_emoji, avatar_color, avatar_uri, venmo_handle, google_sub, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub
 `
 
 type CreateUserParams struct {
@@ -54,12 +92,52 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.AvatarEmoji,
 		&i.AvatarColor,
 		&i.AvatarUri,
+		&i.IsStub,
 	)
 	return i, err
 }
 
+const deleteOrphanStubUsers = `-- name: DeleteOrphanStubUsers :exec
+DELETE FROM users
+WHERE users.is_stub = 1
+  AND users.id IN (/*SLICE:user_ids*/?)
+  AND NOT EXISTS (SELECT 1 FROM group_members gm WHERE gm.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM import_drafts d WHERE d.owner_user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM import_draft_rows r WHERE r.paid_by_user_id = users.id OR r.settlement_to_user_id = users.id OR r.split_config_json LIKE '%' || users.id || '%')
+  AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.paid_by_user_id = users.id OR e.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM expense_splits es WHERE es.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM expense_comments ec WHERE ec.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM reactions re WHERE re.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.from_user_id = users.id OR s.to_user_id = users.id OR s.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM user_checkpoints uc WHERE uc.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM settlement_user_checkpoints suc WHERE suc.user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM expense_user_snapshots eus WHERE eus.user_id = users.id OR eus.paid_by_user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM adjustments a WHERE a.affected_user_id = users.id OR a.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM refunds rf WHERE rf.received_by_user_id = users.id OR rf.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM refund_user_snapshots rfs WHERE rfs.user_id = users.id OR rfs.received_by_user_id = users.id)
+  AND NOT EXISTS (SELECT 1 FROM recurring_rules rr WHERE rr.paid_by_user_id = users.id OR rr.created_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM attachments att WHERE att.uploaded_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM group_invites gi WHERE gi.created_by = users.id OR gi.accepted_by = users.id)
+  AND NOT EXISTS (SELECT 1 FROM activity_logs al WHERE al.actor_user_id = users.id)
+`
+
+func (q *Queries) DeleteOrphanStubUsers(ctx context.Context, userIds []string) error {
+	query := deleteOrphanStubUsers
+	var queryParams []any
+	if len(userIds) > 0 {
+		for _, v := range userIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", strings.Repeat(",?", len(userIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri FROM users WHERE email = ?
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub FROM users WHERE email = ?
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -76,12 +154,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.AvatarEmoji,
 		&i.AvatarColor,
 		&i.AvatarUri,
+		&i.IsStub,
 	)
 	return i, err
 }
 
 const getUserByGoogleSub = `-- name: GetUserByGoogleSub :one
-SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri FROM users WHERE google_sub = ?
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub FROM users WHERE google_sub = ?
 `
 
 func (q *Queries) GetUserByGoogleSub(ctx context.Context, googleSub sql.NullString) (User, error) {
@@ -98,12 +177,13 @@ func (q *Queries) GetUserByGoogleSub(ctx context.Context, googleSub sql.NullStri
 		&i.AvatarEmoji,
 		&i.AvatarColor,
 		&i.AvatarUri,
+		&i.IsStub,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri FROM users WHERE id = ?
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub FROM users WHERE id = ?
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id string) (User, error) {
@@ -120,12 +200,52 @@ func (q *Queries) GetUserByID(ctx context.Context, id string) (User, error) {
 		&i.AvatarEmoji,
 		&i.AvatarColor,
 		&i.AvatarUri,
+		&i.IsStub,
 	)
 	return i, err
 }
 
+const listNonStubUsers = `-- name: ListNonStubUsers :many
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub FROM users WHERE is_stub = 0 ORDER BY name ASC, email ASC
+`
+
+func (q *Queries) ListNonStubUsers(ctx context.Context) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, listNonStubUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Name,
+			&i.AvatarUrl,
+			&i.VenmoHandle,
+			&i.GoogleSub,
+			&i.CreatedAt,
+			&i.AvatarEmoji,
+			&i.AvatarColor,
+			&i.AvatarUri,
+			&i.IsStub,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
-SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri FROM users ORDER BY name ASC, email ASC
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub FROM users ORDER BY name ASC, email ASC
 `
 
 func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
@@ -148,6 +268,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 			&i.AvatarEmoji,
 			&i.AvatarColor,
 			&i.AvatarUri,
+			&i.IsStub,
 		); err != nil {
 			return nil, err
 		}
@@ -166,7 +287,7 @@ const updateUserAvatarPhoto = `-- name: UpdateUserAvatarPhoto :one
 UPDATE users
 SET avatar_uri = ?
 WHERE id = ?
-RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub
 `
 
 type UpdateUserAvatarPhotoParams struct {
@@ -188,6 +309,7 @@ func (q *Queries) UpdateUserAvatarPhoto(ctx context.Context, arg UpdateUserAvata
 		&i.AvatarEmoji,
 		&i.AvatarColor,
 		&i.AvatarUri,
+		&i.IsStub,
 	)
 	return i, err
 }
@@ -198,7 +320,7 @@ SET avatar_url = ?1
 WHERE id = ?2
   AND (avatar_uri IS NULL OR avatar_uri = '')
   AND avatar_emoji = ''
-RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub
 `
 
 type UpdateUserGoogleAvatarIfUnsetParams struct {
@@ -220,6 +342,7 @@ func (q *Queries) UpdateUserGoogleAvatarIfUnset(ctx context.Context, arg UpdateU
 		&i.AvatarEmoji,
 		&i.AvatarColor,
 		&i.AvatarUri,
+		&i.IsStub,
 	)
 	return i, err
 }
@@ -235,7 +358,7 @@ SET google_sub = ?1,
     END
 WHERE id = ?4
   AND (google_sub IS NULL OR google_sub = '' OR google_sub = ?1)
-RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub
 `
 
 type UpdateUserGoogleLinkParams struct {
@@ -264,6 +387,7 @@ func (q *Queries) UpdateUserGoogleLink(ctx context.Context, arg UpdateUserGoogle
 		&i.AvatarEmoji,
 		&i.AvatarColor,
 		&i.AvatarUri,
+		&i.IsStub,
 	)
 	return i, err
 }
@@ -276,7 +400,7 @@ SET name = ?,
     avatar_color = ?,
     avatar_uri = ?
 WHERE id = ?
-RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub
 `
 
 type UpdateUserProfileParams struct {
@@ -309,6 +433,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		&i.AvatarEmoji,
 		&i.AvatarColor,
 		&i.AvatarUri,
+		&i.IsStub,
 	)
 	return i, err
 }

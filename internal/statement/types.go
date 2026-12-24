@@ -23,18 +23,23 @@ const (
 	SourceGeneric   = "generic"
 	SourcePDF       = "pdf"
 
-	ModeLocalCSV  = "local_csv"
-	ModeLocalPDF  = "local_pdf"
-	ModeGeminiPDF = "gemini_pdf"
-	ModeMockPDF   = "mock_pdf"
+	ModeLocalCSV      = "local_csv"
+	ModeLocalPDF      = "local_pdf"
+	ModeGeminiPDF     = "gemini_pdf"
+	ModeMockPDF       = "mock_pdf"
+	ModeSplitwiseJSON = "splitwise_json"
 
 	// DefaultModel is the default Gemini model used for opt-in transient PDF extraction.
 	DefaultModel = "gemini-flash-latest"
 
 	// MaxParsedRows caps parsed transactions per uploaded statement file.
 	MaxParsedRows = 1000
+	// MaxSplitwiseRows caps parsed transactions per uploaded Splitwise JSON export.
+	MaxSplitwiseRows = 5000
 	// MaxDescriptionRunes caps UTF-8 rune length of parsed descriptions.
 	MaxDescriptionRunes = 200
+	// MaxNoteRunes caps UTF-8 rune length of preserved notes/details.
+	MaxNoteRunes = 500
 	// MaxSuggestedTagsPerRow caps parser-supplied tags per transaction row.
 	MaxSuggestedTagsPerRow = 5
 	// MaxTagBytes caps individual tag byte length.
@@ -55,6 +60,12 @@ var (
 	// ErrUnsupportedCSV indicates the CSV header row could not be recognized.
 	ErrUnsupportedCSV = errors.New("unsupported CSV format: expected Date, Description, and Amount (or Debit/Credit or Cost) columns")
 
+	// ErrInvalidSplitwiseJSON indicates the uploaded bytes are not a valid Splitwise JSON export.
+	ErrInvalidSplitwiseJSON = errors.New("invalid Splitwise JSON export")
+
+	// ErrUnmappedSplitwiseMember indicates an included row references a Splitwise user with no mapping.
+	ErrUnmappedSplitwiseMember = errors.New("unmapped Splitwise member")
+
 	// ErrNoTransactions indicates parsing succeeded syntactically but produced zero candidate rows.
 	ErrNoTransactions = errors.New("no valid transactions found in statement")
 
@@ -65,12 +76,20 @@ var maxLedgerBig = big.NewInt(ledger.MaxLedgerAmountMinor)
 
 // ParsedRow is a single normalized candidate transaction extracted strictly in memory.
 type ParsedRow struct {
-	Date          string   `json:"date"`
-	Description   string   `json:"description"`
-	AmountMinor   int64    `json:"amount_minor"`
-	IsRefund      bool     `json:"is_refund"`
-	CategoryHint  string   `json:"category_hint,omitempty"`
-	SuggestedTags []string `json:"suggested_tags,omitempty"`
+	Date               string            `json:"date"`
+	Description        string            `json:"description"`
+	AmountMinor        int64             `json:"amount_minor"`
+	IsRefund           bool              `json:"is_refund"`
+	IsSettlement       bool              `json:"is_settlement,omitempty"`
+	PaidByUserID       string            `json:"paid_by_user_id,omitempty"`
+	SettlementToUserID string            `json:"settlement_to_user_id,omitempty"`
+	SettlementMethod   string            `json:"settlement_method,omitempty"`
+	Note               string            `json:"note,omitempty"`
+	SplitMode          string            `json:"split_mode,omitempty"`
+	ExactMinor         map[string]int64  `json:"exact_minor,omitempty"`
+	Metadata           map[string]string `json:"metadata,omitempty"`
+	CategoryHint       string            `json:"category_hint,omitempty"`
+	SuggestedTags      []string          `json:"suggested_tags,omitempty"`
 }
 
 // ParseResult contains normalized transactions and parser metadata.
