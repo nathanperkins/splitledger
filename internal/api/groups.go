@@ -5,8 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"math"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -373,44 +377,214 @@ func (s *server) handleGetGroup(ctx context.Context, in *groupPathInput) (*group
 	return &groupDetailOutput{Body: detail}, nil
 }
 
+type groupDefaultSplitAuditState struct {
+	DefaultSplitMode   string                `json:"default_split_mode"`
+	DefaultSplitConfig DefaultSplitConfigDTO `json:"default_split_config"`
+}
+
 func (s *server) handleUpdateGroupDefaultSplit(ctx context.Context, in *updateDefaultSplitInput) (*groupDetailOutput, error) {
-	_, group, err := s.requireGroupMember(ctx, in.GroupID)
-	if err != nil {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
 
-	members, err := s.deps.Queries.ListGroupMembers(ctx, group.ID)
-	if err != nil {
-		log.Printf("list group members for default split failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load group members")
-	}
-	memberIDs := make([]string, 0, len(members))
-	for _, m := range members {
-		memberIDs = append(memberIDs, m.ID)
-	}
-
 	mode := strings.TrimSpace(in.Body.DefaultSplitMode)
-	cfgJSON, err := validateAndMarshalDefaultSplit(mode, in.Body.DefaultSplitConfig, memberIDs)
-	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
-	}
+	var detail GroupDetailDTO
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
 
-	updated, err := s.deps.Queries.UpdateGroupDefaultSplit(ctx, sqlc.UpdateGroupDefaultSplitParams{
-		DefaultSplitMode:       mode,
-		DefaultSplitConfigJson: cfgJSON,
-		ID:                     group.ID,
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+
+		cfgJSON, err := validateAndMarshalDefaultSplit(mode, in.Body.DefaultSplitConfig, members.IDs)
+		if err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
+		}
+
+		oldMode := group.DefaultSplitMode
+		oldCfg := groupSummaryFromModel(group).DefaultSplitConfig
+		var newCfg DefaultSplitConfigDTO
+		if err := json.Unmarshal([]byte(cfgJSON), &newCfg); err != nil {
+			return err
+		}
+
+		if defaultSplitEqual(oldMode, oldCfg, mode, newCfg, members.IDs) {
+			detail, err = loadGroupDetailTx(ctx, q, group)
+			return err
+		}
+
+		updated, err := q.UpdateGroupDefaultSplit(ctx, sqlc.UpdateGroupDefaultSplitParams{
+			DefaultSplitMode:       mode,
+			DefaultSplitConfigJson: cfgJSON,
+			ID:                     group.ID,
+		})
+		if err != nil {
+			return err
+		}
+
+		beforeState := groupDefaultSplitAuditState{
+			DefaultSplitMode:   oldMode,
+			DefaultSplitConfig: oldCfg,
+		}
+		afterState := groupDefaultSplitAuditState{
+			DefaultSplitMode:   updated.DefaultSplitMode,
+			DefaultSplitConfig: groupSummaryFromModel(updated).DefaultSplitConfig,
+		}
+		oldDesc := formatDefaultSplitSummary(beforeState.DefaultSplitMode, beforeState.DefaultSplitConfig, members.Names, members.IDs)
+		newDesc := formatDefaultSplitSummary(afterState.DefaultSplitMode, afterState.DefaultSplitConfig, members.Names, members.IDs)
+		summary := fmt.Sprintf("%s changed default split from %s to %s", caller.Name, oldDesc, newDesc)
+
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "group",
+			EntityID:    group.ID,
+			Action:      "default_split_updated",
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+			CreatedAt:   db.NowRFC3339(),
+		}); err != nil {
+			return err
+		}
+
+		detail, err = loadGroupDetailTx(ctx, q, updated)
+		return err
 	})
 	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
 		log.Printf("update group default split failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to update default split")
 	}
-
-	detail, err := s.loadGroupDetail(ctx, updated)
-	if err != nil {
-		log.Printf("load updated group detail failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load group")
-	}
 	return &groupDetailOutput{Body: detail}, nil
+}
+
+func defaultSplitEqual(oldMode string, oldCfg DefaultSplitConfigDTO, newMode string, newCfg DefaultSplitConfigDTO, memberIDs []string) bool {
+	if oldMode != newMode {
+		return false
+	}
+	switch ledger.SplitMode(newMode) {
+	case ledger.SplitEqual:
+		oldParts := normalizeEqualParticipants(oldCfg.Participants, memberIDs)
+		newParts := normalizeEqualParticipants(newCfg.Participants, memberIDs)
+		return slices.Equal(oldParts, newParts)
+	case ledger.SplitPercent:
+		return floatMapsEqual(oldCfg.Percents, newCfg.Percents)
+	case ledger.SplitShares:
+		return floatMapsEqual(oldCfg.Shares, newCfg.Shares)
+	default:
+		return false
+	}
+}
+
+func normalizeEqualParticipants(participants []string, memberIDs []string) []string {
+	src := participants
+	if len(src) == 0 {
+		src = memberIDs
+	}
+	seen := make(map[string]struct{}, len(src))
+	out := make([]string, 0, len(src))
+	for _, id := range src {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func normalizeNonNegZero(v float64) float64 {
+	if v == 0 {
+		return 0
+	}
+	return v
+}
+
+func floatMapsEqual(a, b map[string]float64) bool {
+	for k, va := range a {
+		if math.Abs(va-b[k]) > 1e-6 {
+			return false
+		}
+	}
+	for k, vb := range b {
+		if _, ok := a[k]; !ok && math.Abs(vb) > 1e-6 {
+			return false
+		}
+	}
+	return true
+}
+
+func formatDefaultSplitSummary(mode string, cfg DefaultSplitConfigDTO, memberNames map[string]string, memberIDs []string) string {
+	sortByName := func(ids []string) []string {
+		sorted := slices.Clone(ids)
+		slices.SortFunc(sorted, func(a, b string) int {
+			na := strings.ToLower(memberDisplayName(memberNames, a))
+			nb := strings.ToLower(memberDisplayName(memberNames, b))
+			if na != nb {
+				return strings.Compare(na, nb)
+			}
+			return strings.Compare(a, b)
+		})
+		return sorted
+	}
+
+	switch ledger.SplitMode(mode) {
+	case ledger.SplitEqual:
+		parts := normalizeEqualParticipants(cfg.Participants, memberIDs)
+		allParts := normalizeEqualParticipants(nil, memberIDs)
+		if slices.Equal(parts, allParts) {
+			return "equal (all members)"
+		}
+		names := make([]string, 0, len(parts))
+		for _, id := range sortByName(parts) {
+			names = append(names, memberDisplayName(memberNames, id))
+		}
+		return fmt.Sprintf("equal (%s)", strings.Join(names, ", "))
+	case ledger.SplitPercent:
+		ids := make([]string, 0, len(cfg.Percents))
+		for id := range cfg.Percents {
+			ids = append(ids, id)
+		}
+		parts := make([]string, 0, len(ids))
+		for _, id := range sortByName(ids) {
+			val := normalizeNonNegZero(cfg.Percents[id])
+			parts = append(parts, fmt.Sprintf("%s %s%%", memberDisplayName(memberNames, id), strconv.FormatFloat(val, 'f', -1, 64)))
+		}
+		return fmt.Sprintf("percent (%s)", strings.Join(parts, ", "))
+	case ledger.SplitShares:
+		ids := make([]string, 0, len(cfg.Shares))
+		for id := range cfg.Shares {
+			ids = append(ids, id)
+		}
+		parts := make([]string, 0, len(ids))
+		for _, id := range sortByName(ids) {
+			val := normalizeNonNegZero(cfg.Shares[id])
+			parts = append(parts, fmt.Sprintf("%s %s", memberDisplayName(memberNames, id), strconv.FormatFloat(val, 'f', -1, 64)))
+		}
+		return fmt.Sprintf("shares (%s)", strings.Join(parts, ", "))
+	default:
+		if strings.TrimSpace(mode) == "" {
+			return "unknown"
+		}
+		return mode
+	}
+}
+
+func memberDisplayName(memberNames map[string]string, userID string) string {
+	if name := strings.TrimSpace(memberNames[userID]); name != "" {
+		return name
+	}
+	return userID
 }
 
 func (s *server) handleAddGroupMember(ctx context.Context, in *addGroupMemberInput) (*groupDetailOutput, error) {

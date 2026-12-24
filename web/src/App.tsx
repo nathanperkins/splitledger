@@ -193,6 +193,7 @@ export function App() {
   tabRef.current = tab;
   const preserveLedgerErrorRef = useRef(false);
   const preserveRecurringErrorRef = useRef(false);
+  const pendingScrollToRecurringRef = useRef(false);
   const ledgerTabRef = useRef<HTMLButtonElement>(null);
   const spendingTabRef = useRef<HTMLButtonElement>(null);
   const activityTabRef = useRef<HTMLButtonElement>(null);
@@ -209,6 +210,7 @@ export function App() {
       setLedgerError('');
     }
     if (nextTab !== 'spending') {
+      pendingScrollToRecurringRef.current = false;
       preserveRecurringErrorRef.current = false;
       setRecurringError('');
     }
@@ -218,6 +220,57 @@ export function App() {
       setImportRefreshTick((t) => t + 1);
     }
   }, []);
+
+  const scrollAndFocusRecurringSection = useCallback((): boolean => {
+    const el = document.getElementById('recurring-bills-section');
+    if (!el) {
+      return false;
+    }
+    const reduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    el.focus({ preventScroll: true });
+    return true;
+  }, []);
+
+  const handleViewSpendingRecurring = useCallback(() => {
+    setSelectedExpenseId(null);
+    pendingScrollToRecurringRef.current = true;
+    switchTab('spending');
+    window.requestAnimationFrame(() => {
+      scrollAndFocusRecurringSection();
+    });
+  }, [switchTab, scrollAndFocusRecurringSection]);
+
+  useEffect(() => {
+    const hasCurrentSpending =
+      spending !== null &&
+      spending.group_id === activeGroupId &&
+      spending.month === spendingMonth;
+    if (
+      tab !== 'spending' ||
+      spendingLoading ||
+      (!hasCurrentSpending && !spendingError) ||
+      !pendingScrollToRecurringRef.current
+    ) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (scrollAndFocusRecurringSection()) {
+        pendingScrollToRecurringRef.current = false;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    tab,
+    spending,
+    spendingLoading,
+    spendingError,
+    activeGroupId,
+    spendingMonth,
+    scrollAndFocusRecurringSection,
+  ]);
 
   const resetGroupViewState = useCallback(() => {
     setGroupDetail(null);
@@ -1293,8 +1346,13 @@ export function App() {
                   activities={activities}
                   loading={activityLoading}
                   error={activityError}
+                  members={syncedGroup?.members ?? []}
+                  openSettlements={syncedLedger?.open_settlements ?? []}
+                  checkpoints={syncedLedger?.checkpoints ?? []}
                   onRestore={handleRestoreActivity}
                   onOpenExpense={(id) => setSelectedExpenseId(id)}
+                  onViewLedger={() => switchTab('ledger')}
+                  onViewSpendingRecurring={handleViewSpendingRecurring}
                 />
               </div>
             ) : (

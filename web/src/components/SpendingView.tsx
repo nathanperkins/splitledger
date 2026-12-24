@@ -266,7 +266,12 @@ export function SpendingView({
         </>
       ) : null}
 
-      <article className="card stack-sm" aria-labelledby="recurring-bills-heading">
+      <article
+        id="recurring-bills-section"
+        className="card stack-sm"
+        aria-labelledby="recurring-bills-heading"
+        tabIndex={-1}
+      >
         <div className="flex-between">
           <h3 id="recurring-bills-heading" className="history-heading">
             Recurring Bills
