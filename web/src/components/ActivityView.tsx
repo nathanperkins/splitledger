@@ -15,6 +15,8 @@ import { UserAvatar } from './UserAvatar';
 import {
   formatFrequencyBadge,
   formatFrequencyPhrase,
+  formatFrequencyWeekdayLabel,
+  formatWeekdayFromISO,
   isDayOfMonthAnchored,
 } from '../lib/recurring';
 
@@ -714,12 +716,20 @@ function ActivityDetailPanel({
         });
       }
       const freq = nonEmptyString(target.frequency);
+      const nextRun = nonEmptyString(target.next_run_date);
       if (freq) {
         rows.push({
           key: 'frequency',
           label: 'Frequency',
           value: formatFrequencyBadge(freq),
         });
+        if (!isDayOfMonthAnchored(freq) && nextRun && formatWeekdayFromISO(nextRun)) {
+          rows.push({
+            key: 'schedule',
+            label: 'Schedule',
+            value: formatFrequencyWeekdayLabel(freq, nextRun),
+          });
+        }
       }
       if (typeof target.day_of_month === 'number' && isDayOfMonthAnchored(freq ?? 'monthly')) {
         const phrase = formatFrequencyPhrase(freq ?? 'monthly');
@@ -729,7 +739,6 @@ function ActivityDetailPanel({
           value: `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} on the ${formatDayOrdinal(target.day_of_month)}`,
         });
       }
-      const nextRun = nonEmptyString(target.next_run_date);
       if (nextRun) {
         rows.push({ key: 'next_run_date', label: 'Next run', value: formatDateWithYear(nextRun) });
       }
