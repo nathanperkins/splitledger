@@ -1,0 +1,420 @@
+package push
+
+import (
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
+)
+
+type memStore struct {
+	mu      sync.Mutex
+	subs    []Subscription
+	deleted []string
+}
+
+func (m *memStore) ListGroupSubscriptions(_ context.Context, _ string) ([]Subscription, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Subscription, len(m.subs))
+	copy(out, m.subs)
+	return out, nil
+}
+
+func (m *memStore) DeleteSubscription(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deleted = append(m.deleted, id)
+	return nil
+}
+
+type sentCall struct {
+	sub Subscription
+	msg Message
+}
+
+type stubSender struct {
+	mu     sync.Mutex
+	calls  []sentCall
+	errFor map[string]error
+	panic  bool
+	fn     func(ctx context.Context, sub Subscription, msg Message) error
+}
+
+func (s *stubSender) Send(ctx context.Context, sub Subscription, msg Message) error {
+	if s.panic {
+		panic("boom")
+	}
+	if s.fn != nil {
+		return s.fn(ctx, sub, msg)
+	}
+	s.mu.Lock()
+	s.calls = append(s.calls, sentCall{sub: sub, msg: msg})
+	err := s.errFor[sub.ID]
+	s.mu.Unlock()
+	return err
+}
+
+func generateTestVAPIDKeys(t *testing.T) (pub, priv string) {
+	t.Helper()
+	privKey, pubKey, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatalf("GenerateVAPIDKeys: %v", err)
+	}
+	return pubKey, privKey
+}
+
+func generateTestSubscriptionKeys(t *testing.T) (p256dh, auth string) {
+	t.Helper()
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate P-256 key: %v", err)
+	}
+	authBytes := make([]byte, 16)
+	if _, err := rand.Read(authBytes); err != nil {
+		t.Fatalf("generate auth secret: %v", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()),
+		base64.RawURLEncoding.EncodeToString(authBytes)
+}
+
+func TestServiceDisabledIsNoOp(t *testing.T) {
+	store := &memStore{
+		subs: []Subscription{
+			{ID: "s1", UserID: "u_sam", Endpoint: "https://push.example.com/1", P256dh: "k1", Auth: "a1"},
+		},
+	}
+	sender := &stubSender{}
+
+	for _, tc := range []struct {
+		name string
+		svc  *Service
+	}{
+		{"nil service", nil},
+		{"nil sender", NewService(store, nil, "pub")},
+		{"nil store", NewService(nil, sender, "pub")},
+		{"empty public key", NewService(store, sender, "   ")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.svc.Enabled() {
+				t.Fatalf("expected disabled service")
+			}
+			if tc.svc.VAPIDPublicKey() != "" {
+				t.Fatalf("expected empty public key when disabled")
+			}
+			tc.svc.NotifyGroup(context.Background(), "g1", "u_alex", Message{Title: "Hi", Body: "Test"})
+		})
+	}
+	if len(sender.calls) != 0 {
+		t.Fatalf("expected 0 sends when disabled, got %d", len(sender.calls))
+	}
+}
+
+func TestNotifyGroupSkipsActorAndFansOutAcrossDevices(t *testing.T) {
+	store := &memStore{
+		subs: []Subscription{
+			{ID: "s_alex_1", UserID: "u_alex", Endpoint: "https://push.example.com/alex-1", P256dh: "k", Auth: "a"},
+			{ID: "s_sam_1", UserID: "u_sam", Endpoint: "https://push.example.com/sam-1", P256dh: "k", Auth: "a"},
+			{ID: "s_sam_2", UserID: "u_sam", Endpoint: "https://push.example.com/sam-2", P256dh: "k", Auth: "a"},
+			{ID: "s_jordan_1", UserID: "u_jordan", Endpoint: "https://push.example.com/jordan-1", P256dh: "k", Auth: "a"},
+		},
+	}
+	sender := &stubSender{}
+	svc := NewService(store, sender, "test-vapid-pub")
+
+	svc.NotifyGroup(context.Background(), "g_home", "u_alex", Message{
+		Title: "Household",
+		Body:  "Alex added Dinner ($60.00)",
+		URL:   "https://evil.example/phish",
+		Tag:   "expense-1",
+	})
+
+	if len(sender.calls) != 3 {
+		t.Fatalf("expected 3 deliveries (skipping actor), got %d", len(sender.calls))
+	}
+	for _, c := range sender.calls {
+		if c.sub.UserID == "u_alex" {
+			t.Fatalf("must never notify actor u_alex")
+		}
+		if c.msg.URL != "/" {
+			t.Fatalf("expected unsafe URL to sanitize to '/', got %q", c.msg.URL)
+		}
+	}
+}
+
+func TestNotifyGroupBoundedConcurrencyAndPruning(t *testing.T) {
+	store := &memStore{
+		subs: []Subscription{
+			{ID: "s_gone", UserID: "u_sam", Endpoint: "https://push.example.com/gone", P256dh: "k", Auth: "a"},
+			{ID: "s_err", UserID: "u_sam", Endpoint: "https://push.example.com/err", P256dh: "k", Auth: "a"},
+			{ID: "s_ok", UserID: "u_jordan", Endpoint: "https://push.example.com/ok", P256dh: "k", Auth: "a"},
+			{ID: "s_bad", UserID: "u_jordan", Endpoint: "http://127.0.0.1/ssrf", P256dh: "k", Auth: "a"},
+		},
+	}
+	sender := &stubSender{
+		errFor: map[string]error{
+			"s_gone": ErrSubscriptionGone,
+			"s_err":  errors.New("temporary 503"),
+		},
+	}
+	svc := NewService(store, sender, "test-vapid-pub")
+	svc.NotifyGroup(context.Background(), "g_home", "u_alex", Message{Title: "Household", Body: "Test", URL: "/?tab=ledger"})
+
+	if len(store.deleted) != 1 || store.deleted[0] != "s_gone" {
+		t.Fatalf("expected only s_gone pruned, got %v", store.deleted)
+	}
+	if len(sender.calls) != 3 {
+		t.Fatalf("expected invalid SSRF endpoint skipped and 3 sends attempted, got %d", len(sender.calls))
+	}
+	for _, c := range sender.calls {
+		if c.msg.URL != "/?tab=ledger" {
+			t.Fatalf("expected relative URL preserved, got %q", c.msg.URL)
+		}
+	}
+
+	// Verify panic recovery.
+	panicSvc := NewService(store, &stubSender{panic: true}, "test-vapid-pub")
+	panicSvc.NotifyGroup(context.Background(), "g_home", "u_alex", Message{Title: "Household", Body: "Panic"})
+
+	// Verify concurrent fan-out is bounded to maxConcurrentFanOut (4).
+	many := make([]Subscription, 0, 8)
+	for i := 0; i < 8; i++ {
+		many = append(many, Subscription{
+			ID: "s_" + string(rune('a'+i)), UserID: "u_sam",
+			Endpoint: "https://push.example.com/" + string(rune('a'+i)), P256dh: "k", Auth: "a",
+		})
+	}
+	var inFlight, maxSeen atomic.Int32
+	concSender := &stubSender{
+		fn: func(_ context.Context, _ Subscription, _ Message) error {
+			cur := inFlight.Add(1)
+			defer inFlight.Add(-1)
+			for {
+				prev := maxSeen.Load()
+				if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(25 * time.Millisecond)
+			return nil
+		},
+	}
+	NewService(&memStore{subs: many}, concSender, "test-vapid-pub").NotifyGroup(
+		context.Background(), "g_home", "u_alex", Message{Title: "Household", Body: "FanOut"},
+	)
+	if got := maxSeen.Load(); got < 2 || got > maxConcurrentFanOut {
+		t.Fatalf("expected concurrency in [2..%d], got %d", maxConcurrentFanOut, got)
+	}
+}
+
+func TestValidateEndpointSSRF(t *testing.T) {
+	valid := []string{
+		"https://fcm.googleapis.com/fcm/send/abc123",
+		"https://fcm.googleapis.com:443/fcm/send/abc123",
+		"https://updates.push.services.mozilla.com/wpush/v2/token",
+		"https://web.push.apple.com/QAbc123",
+		"https://push.example.com/sub/sam",
+	}
+	for _, raw := range valid {
+		if err := ValidateEndpoint(raw); err != nil {
+			t.Errorf("expected valid endpoint %q, got error: %v", raw, err)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"http://fcm.googleapis.com/fcm/send/abc",
+		"file:///etc/passwd",
+		"https://push.example.com:8443/sub",
+		"https://localhost/push",
+		"https://sub.localhost/push",
+		"https://printer.local/push",
+		"https://metadata.google.internal/computeMetadata/v1/",
+		"https://127.0.0.1/push",
+		"https://[::1]/push",
+		"https://[::ffff:127.0.0.1]/push",
+		"https://[fe80::1%25eth0]/push",
+		"https://10.0.0.1/push",
+		"https://172.16.0.1/push",
+		"https://192.168.1.1/push",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://100.64.0.1/push",
+		"https://192.0.2.1/push",
+		"https://198.18.0.1/push",
+		"https://198.51.100.1/push",
+		"https://203.0.113.1/push",
+		"https://240.0.0.1/push",
+		"https://[64:ff9b::1]/push",
+		"https://[2001:db8::1]/push",
+		"https://[fec0::1]/push",
+		"https://0.0.0.0/push",
+		"https://user:pass@push.example.com/sub",
+		"https://push.example.com/sub#frag",
+	}
+	for _, raw := range invalid {
+		if err := ValidateEndpoint(raw); err == nil {
+			t.Errorf("expected endpoint %q to be rejected", raw)
+		}
+	}
+}
+
+func TestValidateSubscriptionKeyAndVAPIDKeys(t *testing.T) {
+	if err := ValidateSubscriptionKey("BLhN5v1a-_+/=", "p256dh"); err != nil {
+		t.Fatalf("expected valid key, got %v", err)
+	}
+	for _, bad := range []string{"", "   ", "bad key!", strings.Repeat("a", maxKeyLen+1)} {
+		if err := ValidateSubscriptionKey(bad, "p256dh"); err == nil {
+			t.Fatalf("expected key %q to fail validation", bad)
+		}
+	}
+
+	pub, priv := generateTestVAPIDKeys(t)
+	if _, err := NewWebPushSender(pub, priv, "MAILTO:admin@example.com"); err != nil {
+		t.Fatalf("expected valid VAPID keys with uppercase MAILTO, got %v", err)
+	}
+	if _, err := NewWebPushSender("not-valid", priv, ""); err == nil {
+		t.Fatal("expected invalid VAPID public key rejected")
+	}
+	if _, err := NewWebPushSender(pub, base64.RawURLEncoding.EncodeToString([]byte("short")), ""); err == nil {
+		t.Fatal("expected short VAPID private key rejected")
+	}
+}
+
+func TestWebPushSenderTransportHardening(t *testing.T) {
+	pub, priv := generateTestVAPIDKeys(t)
+	sender, err := NewWebPushSender(pub, priv, "mailto:test@example.com")
+	if err != nil {
+		t.Fatalf("NewWebPushSender: %v", err)
+	}
+
+	transport, ok := sender.httpClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("expected *http.Transport")
+	}
+	if transport.Proxy != nil {
+		t.Fatal("expected Proxy == nil on WebPushSender transport")
+	}
+
+	// Dual-stack fallback: IPv6 fails, IPv4 succeeds.
+	var dialed []string
+	sender.lookupIPs = func(_ context.Context, _ string) ([]netip.Addr, error) {
+		return []netip.Addr{
+			netip.MustParseAddr("2606:2800:220:1:248:1893:25c8:1946"),
+			netip.MustParseAddr("93.184.216.34"),
+		}, nil
+	}
+	c1, c2 := net.Pipe()
+	defer func() { _ = c1.Close(); _ = c2.Close() }()
+	sender.dialFn = func(_ context.Context, _ string, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		if strings.HasPrefix(addr, "[") {
+			return nil, errors.New("ipv6 unreachable")
+		}
+		return c1, nil
+	}
+	conn, err := sender.safeDialContext(context.Background(), "tcp", "push.example.com:443")
+	if err != nil {
+		t.Fatalf("expected IPv4 fallback to succeed, got %v", err)
+	}
+	if conn != c1 || len(dialed) != 2 {
+		t.Fatalf("expected 2 dial attempts ending with IPv4, got %v", dialed)
+	}
+
+	// Reject entire resolution if ANY returned IP is blocked.
+	sender.lookupIPs = func(_ context.Context, _ string) ([]netip.Addr, error) {
+		return []netip.Addr{
+			netip.MustParseAddr("93.184.216.34"),
+			netip.MustParseAddr("127.0.0.1"),
+		}, nil
+	}
+	if _, err := sender.safeDialContext(context.Background(), "tcp", "push.example.com:443"); err == nil {
+		t.Fatal("expected blocked IP in DNS response to be rejected")
+	}
+
+	// TLS test server exercises Send status handling, redirect blocking, and URL-error redaction.
+	var statusCode atomic.Int32
+	statusCode.Store(http.StatusCreated)
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		code := int(statusCode.Load())
+		if code == http.StatusFound {
+			w.Header().Set("Location", "http://127.0.0.1/internal")
+		}
+		w.WriteHeader(code)
+	}))
+	defer tlsSrv.Close()
+
+	// Point sender's HTTP client at the TLS test server while retaining CheckRedirect behavior.
+	testTransport := tlsSrv.Client().Transport.(*http.Transport).Clone()
+	testTransport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, tlsSrv.Listener.Addr().String())
+	}
+	sender.httpClient = &http.Client{
+		Transport:     testTransport,
+		Timeout:       2 * time.Second,
+		CheckRedirect: sender.httpClient.CheckRedirect,
+	}
+
+	p256dh, auth := generateTestSubscriptionKeys(t)
+	secretEndpoint := "https://push.example.com/secret-capability-token-xyz"
+	sub := Subscription{ID: "s1", UserID: "u1", Endpoint: secretEndpoint, P256dh: p256dh, Auth: auth}
+	msg := Message{Title: "Household", Body: "Hi", URL: "/"}
+
+	if err := sender.Send(context.Background(), sub, msg); err != nil {
+		t.Fatalf("expected 201 send ok, got %v", err)
+	}
+	statusCode.Store(http.StatusGone)
+	if err := sender.Send(context.Background(), sub, msg); !errors.Is(err, ErrSubscriptionGone) {
+		t.Fatalf("expected ErrSubscriptionGone on 410, got %v", err)
+	}
+	statusCode.Store(http.StatusNotFound)
+	if err := sender.Send(context.Background(), sub, msg); !errors.Is(err, ErrSubscriptionGone) {
+		t.Fatalf("expected ErrSubscriptionGone on 404, got %v", err)
+	}
+	statusCode.Store(http.StatusFound)
+	if err := sender.Send(context.Background(), sub, msg); err == nil {
+		t.Fatal("expected 302 redirect rejected")
+	}
+	statusCode.Store(http.StatusInternalServerError)
+	if err := sender.Send(context.Background(), sub, msg); err == nil || strings.Contains(err.Error(), "secret-capability") {
+		t.Fatalf("expected HTTP 500 error without endpoint leak, got %v", err)
+	}
+
+	// Transport *url.Error must strip secret endpoint URL from returned error.
+	tlsSrv.Close()
+	err = sender.Send(context.Background(), sub, msg)
+	if err == nil {
+		t.Fatal("expected transport error after server closed")
+	}
+	if strings.Contains(err.Error(), "secret-capability-token-xyz") || strings.Contains(err.Error(), secretEndpoint) {
+		t.Fatalf("transport error leaked raw push endpoint URL: %v", err)
+	}
+}
+
+func TestValidateRelativeURL(t *testing.T) {
+	cases := map[string]string{
+		"":                         "/",
+		"/":                        "/",
+		"/?group=g1&expense=e1":    "/?group=g1&expense=e1",
+		"//evil.example/path":      "/",
+		"https://evil.example/foo": "/",
+		"/\\evil.example":          "/",
+		"/bad\npath":               "/",
+	}
+	for in, want := range cases {
+		if got := ValidateRelativeURL(in); got != want {
+			t.Errorf("ValidateRelativeURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

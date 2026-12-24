@@ -125,11 +125,34 @@ type Group struct {
 	CreatedAt              string `json:"created_at"`
 }
 
+type GroupInvite struct {
+	ID         string         `json:"id"`
+	GroupID    string         `json:"group_id"`
+	TokenHash  string         `json:"token_hash"`
+	CreatedBy  string         `json:"created_by"`
+	ExpiresAt  string         `json:"expires_at"`
+	AcceptedBy sql.NullString `json:"accepted_by"`
+	AcceptedAt sql.NullString `json:"accepted_at"`
+	RevokedAt  sql.NullString `json:"revoked_at"`
+	CreatedAt  string         `json:"created_at"`
+}
+
 type GroupMember struct {
 	GroupID  string `json:"group_id"`
 	UserID   string `json:"user_id"`
 	Role     string `json:"role"`
 	JoinedAt string `json:"joined_at"`
+}
+
+type PushSubscription struct {
+	ID        string `json:"id"`
+	UserID    string `json:"user_id"`
+	Endpoint  string `json:"endpoint"`
+	P256dh    string `json:"p256dh"`
+	Auth      string `json:"auth"`
+	UserAgent string `json:"user_agent"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 type Reaction struct {

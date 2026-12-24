@@ -1,6 +1,27 @@
 {
   "components": {
     "schemas": {
+      "AcceptInviteOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AcceptInviteOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupDetailDTO"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "type": "object"
+      },
       "ActivityLogDTO": {
         "additionalProperties": false,
         "properties": {
@@ -1769,6 +1790,47 @@
         ],
         "type": "object"
       },
+      "GroupInviteCreatedDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/GroupInviteCreatedDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "group_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "invite_url": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "group_name",
+          "token",
+          "invite_url",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "GroupMemberDTO": {
         "additionalProperties": false,
         "properties": {
@@ -1931,6 +1993,53 @@
           "actor_user_id",
           "actor_name",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "InvitePreviewDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/InvitePreviewDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "already_member": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "group_icon": {
+            "type": "string"
+          },
+          "group_name": {
+            "type": "string"
+          },
+          "invited_by_name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "valid",
+              "expired",
+              "used",
+              "revoked"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_name",
+          "group_icon",
+          "invited_by_name",
+          "expires_at",
+          "status",
+          "already_member"
         ],
         "type": "object"
       },
@@ -2191,6 +2300,27 @@
         ],
         "type": "object"
       },
+      "OkOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/OkOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "OpenExpenseSummaryDTO": {
         "additionalProperties": false,
         "properties": {
@@ -2331,6 +2461,88 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "PushConfigDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PushConfigDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether server-side Web Push delivery is configured",
+            "type": "boolean"
+          },
+          "vapid_public_key": {
+            "description": "Base64url-encoded VAPID public key when enabled",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "vapid_public_key"
+        ],
+        "type": "object"
+      },
+      "PushKeysDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "description": "Client authentication secret",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "p256dh": {
+            "description": "Client P-256 ECDH public key",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "type": "object"
+      },
+      "PushSubscriptionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PushSubscriptionDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "endpoint",
+          "created_at",
+          "updated_at"
+        ],
         "type": "object"
       },
       "ReactionBody": {
@@ -3167,6 +3379,35 @@
         ],
         "type": "object"
       },
+      "SubscribePushInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SubscribePushInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "HTTPS Web Push endpoint URL",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushKeysDTO",
+            "description": "Web Push encryption keys"
+          }
+        },
+        "required": [
+          "endpoint",
+          "keys"
+        ],
+        "type": "object"
+      },
       "TagSpendingDTO": {
         "additionalProperties": false,
         "properties": {
@@ -3260,6 +3501,30 @@
           "to_name",
           "to_venmo_handle",
           "amount_cents"
+        ],
+        "type": "object"
+      },
+      "UnsubscribePushInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UnsubscribePushInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "HTTPS Web Push endpoint URL to remove",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint"
         ],
         "type": "object"
       },
@@ -4366,6 +4631,50 @@
         ]
       }
     },
+    "/api/groups/{groupId}/invites": {
+      "post": {
+        "description": "Generates a cryptographically random 7-day single-use invite token. Only its SHA-256 hash is stored.",
+        "operationId": "create-group-invite",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupInviteCreatedDTO"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create single-use group invite link",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
     "/api/groups/{groupId}/ledger": {
       "get": {
         "description": "Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Search and tag filters never alter balance totals.",
@@ -5343,6 +5652,217 @@
         "summary": "Health check",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/api/invites/{token}": {
+      "get": {
+        "description": "Returns safe preview metadata and validity status for an invite link.",
+        "operationId": "get-invite",
+        "parameters": [
+          {
+            "description": "Opaque single-use invite token",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "description": "Opaque single-use invite token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePreviewDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Preview group invite",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
+    "/api/invites/{token}/accept": {
+      "post": {
+        "description": "Atomically consumes a valid single-use invite link and adds the caller to the group.",
+        "operationId": "accept-invite",
+        "parameters": [
+          {
+            "description": "Opaque single-use invite token",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "description": "Opaque single-use invite token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptInviteOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Accept group invite",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
+    "/api/push/config": {
+      "get": {
+        "description": "Returns whether Web Push is enabled on the server and its VAPID public key.",
+        "operationId": "get-push-config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushConfigDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get Web Push configuration",
+        "tags": [
+          "Push"
+        ]
+      }
+    },
+    "/api/push/subscribe": {
+      "delete": {
+        "description": "Removes a Web Push subscription owned by the authenticated user.",
+        "operationId": "unsubscribe-push",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnsubscribePushInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Unsubscribe device from Web Push",
+        "tags": [
+          "Push"
+        ]
+      },
+      "post": {
+        "description": "Registers or updates a Web Push subscription owned by the authenticated user.",
+        "operationId": "subscribe-push",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "User-Agent",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscribePushInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSubscriptionDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Subscribe device to Web Push",
+        "tags": [
+          "Push"
         ]
       }
     }

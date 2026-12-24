@@ -23,6 +23,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/seed"
 	"github.com/nathanperkins/splitledger/internal/storage"
@@ -76,6 +77,21 @@ func main() {
 	receiptScanner := receipt.NewScanner(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
 
 	queries := sqlc.New(dbConn)
+	var pushSvc *push.Service
+	vapidPub := strings.TrimSpace(os.Getenv("VAPID_PUBLIC_KEY"))
+	vapidPriv := strings.TrimSpace(os.Getenv("VAPID_PRIVATE_KEY"))
+	vapidSubj := strings.TrimSpace(os.Getenv("VAPID_SUBJECT"))
+	if vapidPub != "" && vapidPriv != "" {
+		sender, err := push.NewWebPushSender(vapidPub, vapidPriv, vapidSubj)
+		if err != nil {
+			log.Printf("WARNING: disabling Web Push due to invalid VAPID config: %v", err)
+		} else {
+			pushSvc = push.NewService(push.NewSQLCStore(queries), sender, vapidPub)
+		}
+	} else if vapidPub != "" || vapidPriv != "" {
+		log.Printf("WARNING: both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are required; Web Push disabled")
+	}
+
 	r, _ := api.NewRouter(api.Deps{
 		DB:       dbConn,
 		Queries:  queries,
@@ -83,6 +99,7 @@ func main() {
 		OAuth:    oauthCfg,
 		Storage:  localStore,
 		Receipts: receiptScanner,
+		Push:     pushSvc,
 		Env:      env,
 		DevAuth:  devAuth,
 	})
@@ -206,6 +223,10 @@ func mountSPA(r *chi.Mux, distDir string) {
 		rel := strings.TrimPrefix(path.Clean("/"+req.URL.Path), "/")
 		if rel != "" && rel != "index.html" {
 			if info, err := fs.Stat(distFS, rel); err == nil && !info.IsDir() {
+				if rel == "sw.js" {
+					w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+					w.Header().Set("Cache-Control", "no-cache")
+				}
 				fileServer.ServeHTTP(w, req)
 				return
 			}

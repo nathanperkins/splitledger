@@ -53,8 +53,8 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 4 {
-		t.Fatalf("schema_migrations count = %d, want 4", count)
+	if count != 5 {
+		t.Fatalf("schema_migrations count = %d, want 5", count)
 	}
 }
 
@@ -602,6 +602,116 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	}
 	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, uOnlyAtt.ID); err == nil {
 		t.Fatal("expected ON DELETE RESTRICT error deleting user referenced by attachments")
+	}
+
+	// push_subscriptions CHECK, UNIQUE, and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+		VALUES ('ps_empty_ep', ?, '', 'k', 'a', '', ?, ?)
+	`, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for empty push endpoint")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+		VALUES ('ps_bad_user', 'u_missing', 'https://push.example.com/1', 'k', 'a', '', ?, ?)
+	`, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing user_id on push_subscriptions")
+	}
+	if _, err := q.UpsertPushSubscription(ctx, sqlc.UpsertPushSubscriptionParams{
+		ID:        "ps_1",
+		UserID:    alex.ID,
+		Endpoint:  "https://push.example.com/alex",
+		P256dh:    "k1",
+		Auth:      "a1",
+		UserAgent: "test",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert valid push subscription: %v", err)
+	}
+	// Cross-user upsert with same endpoint must not overwrite (returns sql.ErrNoRows).
+	if _, err := q.UpsertPushSubscription(ctx, sqlc.UpsertPushSubscriptionParams{
+		ID:        "ps_hijack",
+		UserID:    sam.ID,
+		Endpoint:  "https://push.example.com/alex",
+		P256dh:    "k2",
+		Auth:      "a2",
+		UserAgent: "evil",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows on cross-user endpoint collision, got %v", err)
+	}
+
+	// group_invites CHECK, UNIQUE, and FK constraints.
+	validHash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO group_invites (id, group_id, token_hash, created_by, expires_at, created_at)
+		VALUES ('inv_short', ?, 'too-short', ?, '2027-01-01T00:00:00.000000000Z', ?)
+	`, group.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for short token_hash")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO group_invites (id, group_id, token_hash, created_by, expires_at, accepted_by, accepted_at, created_at)
+		VALUES ('inv_half_acc', ?, ?, ?, '2027-01-01T00:00:00.000000000Z', ?, NULL, ?)
+	`, group.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", alex.ID, sam.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error when accepted_by set without accepted_at")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO group_invites (id, group_id, token_hash, created_by, expires_at, created_at)
+		VALUES ('inv_upper_hash', ?, ?, ?, '2027-01-01T00:00:00.000000000Z', ?)
+	`, group.ID, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for uppercase hex token_hash")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO group_invites (id, group_id, token_hash, created_by, expires_at, accepted_by, accepted_at, revoked_at, created_at)
+		VALUES ('inv_acc_and_rev', ?, ?, ?, '2027-01-01T00:00:00.000000000Z', ?, ?, ?, ?)
+	`, group.ID, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", alex.ID, sam.ID, now, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error when both accepted_at and revoked_at are set")
+	}
+	if _, err := q.CreateGroupInvite(ctx, sqlc.CreateGroupInviteParams{
+		ID:        "inv_ok",
+		GroupID:   group.ID,
+		TokenHash: validHash,
+		CreatedBy: alex.ID,
+		ExpiresAt: "2027-01-01T00:00:00.000000000Z",
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert valid group invite: %v", err)
+	}
+	if _, err := q.CreateGroupInvite(ctx, sqlc.CreateGroupInviteParams{
+		ID:        "inv_dup",
+		GroupID:   group.ID,
+		TokenHash: validHash,
+		CreatedBy: alex.ID,
+		ExpiresAt: "2027-01-01T00:00:00.000000000Z",
+		CreatedAt: now,
+	}); err == nil {
+		t.Fatal("expected UNIQUE constraint error for duplicate token_hash")
+	}
+	gOnlyInv, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_only_inv",
+		Name:                   "Invite Group",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create g_only_inv: %v", err)
+	}
+	if _, err := q.CreateGroupInvite(ctx, sqlc.CreateGroupInviteParams{
+		ID:        "inv_restrict",
+		GroupID:   gOnlyInv.ID,
+		TokenHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		CreatedBy: alex.ID,
+		ExpiresAt: "2027-01-01T00:00:00.000000000Z",
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert inv_restrict: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, gOnlyInv.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting group referenced by group_invites")
 	}
 }
 

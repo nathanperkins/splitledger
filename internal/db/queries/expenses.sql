@@ -124,7 +124,7 @@ INNER JOIN expenses e ON e.id = c.expense_id
 WHERE e.group_id = ?
 ORDER BY c.created_at ASC, c.rowid ASC;
 
--- name: AddReaction :exec
+-- name: AddReaction :execrows
 INSERT OR IGNORE INTO reactions (id, group_id, entity_type, entity_id, user_id, emoji, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?);
 

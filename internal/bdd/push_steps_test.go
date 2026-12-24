@@ -1,0 +1,253 @@
+package bdd_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/cucumber/godog"
+
+	"github.com/nathanperkins/splitledger/internal/push"
+)
+
+type recordedPush struct {
+	sub push.Subscription
+	msg push.Message
+}
+
+type bddPushSender struct {
+	mu     sync.Mutex
+	sent   []recordedPush
+	errFor map[string]error
+}
+
+func (b *bddPushSender) Send(_ context.Context, sub push.Subscription, msg push.Message) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sent = append(b.sent, recordedPush{sub: sub, msg: msg})
+	if err, ok := b.errFor[sub.Endpoint]; ok {
+		return err
+	}
+	return nil
+}
+
+func (b *bddPushSender) reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sent = nil
+}
+
+func (b *bddPushSender) forUser(userID string) []recordedPush {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []recordedPush
+	for _, item := range b.sent {
+		if item.sub.UserID == userID {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func registerPushSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
+	ctx.Step(`^"([^"]*)" has enabled Web Push notifications on an installed PWA device$`, sc.givenUserEnabledWebPush)
+	ctx.Step(`^"([^"]*)" adds an expense "([^"]*)" for "([^"]*)" split equally$`, sc.whenUserAddsEqualExpenseForPush)
+	ctx.Step(`^a Web Push payload is queued for "([^"]*)" describing "([^"]*)"$`, sc.thenPushQueuedForUserDescribing)
+	ctx.Step(`^NO Web Push notification is sent to "([^"]*)"$`, sc.thenNoPushSentToUser)
+	ctx.Step(`^"([^"]*)" edits a settled expense creating an adjustment above the line$`, sc.whenUserEditsSettledExpenseCreatingAdjustment)
+	ctx.Step(`^"([^"]*)" receives a push mentioning the post-settlement adjustment$`, sc.thenUserReceivesPostSettlementAdjustmentPush)
+}
+
+func (sc *scenarioContext) givenUserEnabledWebPush(userName string) error {
+	if sc.pushSender == nil {
+		return fmt.Errorf("push sender not initialized for Web Push scenario")
+	}
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	endpoint := fmt.Sprintf("https://push.example.com/sub/%s", strings.ToLower(strings.ReplaceAll(userName, " ", "-")))
+	code, body, err := sc.doJSON(http.MethodPost, "/api/push/subscribe", map[string]any{
+		"endpoint": endpoint,
+		"keys": map[string]string{
+			"p256dh": "BLhN5v1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z7A8B9C0D1E",
+			"auth":   "tBHItJI5svbpez7KI4CCXg",
+		},
+	}, u.ID, nil)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("subscribe push for %q failed (%d): %s", userName, code, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserAddsEqualExpenseForPush(actorName, desc, amtStr string) error {
+	if sc.pushSender == nil {
+		return fmt.Errorf("push sender not initialized")
+	}
+	sc.pushSender.reset()
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	participants := make([]string, 0, len(sc.usersByID))
+	for id := range sc.usersByID {
+		participants = append(participants, id)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    "2026-12-20",
+		"amount_cents":    amt,
+		"paid_by_user_id": actor.ID,
+		"split_mode":      "equal",
+		"participants":    participants,
+	}, actor.ID, &created)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create expense %q failed (%d): %s", desc, code, string(body))
+	}
+	sc.expensesByDesc[desc] = created.ID
+	return nil
+}
+
+func (sc *scenarioContext) thenPushQueuedForUserDescribing(userName, expectedSubstr string) error {
+	if sc.pushSender == nil {
+		return fmt.Errorf("push sender not initialized")
+	}
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	deliveries := sc.pushSender.forUser(u.ID)
+	if len(deliveries) == 0 {
+		return fmt.Errorf("expected push delivery for %s (%s), got none", userName, u.ID)
+	}
+	for _, d := range deliveries {
+		if strings.Contains(d.msg.Body, expectedSubstr) {
+			if d.msg.Title != "Household" {
+				return fmt.Errorf("expected push title %q, got %q", "Household", d.msg.Title)
+			}
+			if !strings.HasPrefix(d.msg.URL, "/") || strings.HasPrefix(d.msg.URL, "//") {
+				return fmt.Errorf("expected relative push URL starting with '/', got %q", d.msg.URL)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("no push for %s contained %q (got %+v)", userName, expectedSubstr, deliveries)
+}
+
+func (sc *scenarioContext) thenNoPushSentToUser(userName string) error {
+	if sc.pushSender == nil {
+		return fmt.Errorf("push sender not initialized")
+	}
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	deliveries := sc.pushSender.forUser(u.ID)
+	if len(deliveries) > 0 {
+		return fmt.Errorf("expected NO push notification for %s, got %+v", userName, deliveries)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserEditsSettledExpenseCreatingAdjustment(actorName string) error {
+	if sc.pushSender == nil {
+		return fmt.Errorf("push sender not initialized")
+	}
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	var otherID string
+	for _, u := range sc.usersByID {
+		if u.ID != actor.ID {
+			otherID = u.ID
+			break
+		}
+	}
+	if otherID == "" {
+		return fmt.Errorf("need a second group member to settle with")
+	}
+
+	// Settle current balance so existing expenses become snapshotted beneath a settlement line.
+	ledgerResp, err := sc.getLedger(sc.activeGroup, otherID, false, "", "")
+	if err != nil {
+		return err
+	}
+	if ledgerResp.YourBalanceCents == 0 {
+		return fmt.Errorf("expected non-zero balance before settlement checkpoint, got 0")
+	}
+	if ledgerResp.YourBalanceCents < 0 {
+		if err := sc.recordSettlementAPI(otherID, actor.ID, -ledgerResp.YourBalanceCents, "venmo", "2026-12-21", "S1"); err != nil {
+			return err
+		}
+	} else {
+		if err := sc.recordSettlementAPI(actor.ID, otherID, ledgerResp.YourBalanceCents, "venmo", "2026-12-21", "S1"); err != nil {
+			return err
+		}
+	}
+
+	expID := sc.expensesByDesc["Dinner"]
+	if expID == "" {
+		for _, id := range sc.expensesByDesc {
+			expID = id
+			break
+		}
+	}
+	if expID == "" {
+		return fmt.Errorf("no expense available to edit after settlement")
+	}
+
+	sc.pushSender.reset()
+
+	code, body, err := sc.doJSON(http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), map[string]any{
+		"amount_cents": 8000,
+	}, actor.ID, nil)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("edit settled expense failed (%d): %s", code, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenUserReceivesPostSettlementAdjustmentPush(userName string) error {
+	if sc.pushSender == nil {
+		return fmt.Errorf("push sender not initialized")
+	}
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	deliveries := sc.pushSender.forUser(u.ID)
+	if len(deliveries) == 0 {
+		return fmt.Errorf("expected post-settlement adjustment push for %s, got none", userName)
+	}
+	for _, d := range deliveries {
+		if strings.Contains(strings.ToLower(d.msg.Body), "post-settlement adjustment") {
+			if d.msg.Title != "Household" {
+				return fmt.Errorf("expected push title %q, got %q", "Household", d.msg.Title)
+			}
+			if !strings.HasPrefix(d.msg.URL, "/") || strings.HasPrefix(d.msg.URL, "//") {
+				return fmt.Errorf("expected relative push URL starting with '/', got %q", d.msg.URL)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("no push for %s mentioned post-settlement adjustment (got %+v)", userName, deliveries)
+}

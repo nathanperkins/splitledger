@@ -18,6 +18,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 // RefundItemInputDTO identifies an expense line item and returned quantity for an items-mode refund.
@@ -409,12 +410,19 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 		requestedAmount = *in.Body.AmountCents
 	}
 
-	var dto RefundDTO
+	var (
+		dto       RefundDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      in.ExpenseID,
 			GroupID: group.ID,
@@ -553,6 +561,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 		}
 		summary := fmt.Sprintf("%s logged a %s%s refund on %s",
 			caller.Name, statusLabel, ledger.FormatCents(created.AmountCents), parent.Description)
+		pushBody = summary
 		auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
@@ -585,6 +594,13 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 		return nil, huma.Error500InternalServerError("failed to create refund")
 	}
 
+	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+		Title: groupName,
+		Body:  pushBody,
+		URL:   "/",
+		Tag:   "refund-" + dto.ID,
+	})
+
 	return &refundOutput{Body: dto}, nil
 }
 
@@ -593,12 +609,19 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 		return nil, err
 	}
 
-	var dto RefundDTO
+	var (
+		dto       RefundDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		existing, err := q.GetRefundInGroup(ctx, sqlc.GetRefundInGroupParams{
 			ID:      in.RefundID,
 			GroupID: group.ID,
@@ -699,6 +722,7 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 		if existing.Status == string(ledger.RefundPending) && updated.Status == string(ledger.RefundConfirmed) {
 			action = "refund_confirmed"
 			summary = fmt.Sprintf("%s confirmed %s refund on %s", caller.Name, ledger.FormatCents(updated.AmountCents), parent.Description)
+			pushBody = summary
 		}
 		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
 		afterState := buildRefundAuditState(updated, parseSplitsJSON(updated.SplitsJson))
@@ -731,6 +755,15 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 		}
 		log.Printf("update refund failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to update refund")
+	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  pushBody,
+			URL:   "/",
+			Tag:   "refund-" + dto.ID,
+		})
 	}
 
 	return &refundOutput{Body: dto}, nil

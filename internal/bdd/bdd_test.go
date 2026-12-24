@@ -20,6 +20,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
@@ -152,6 +153,38 @@ func TestReceiptScanningFeatures(t *testing.T) {
 	}
 }
 
+func TestPhase3PushFeatures(t *testing.T) {
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			sc := newScenarioContext(t)
+			ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+				sc.pushSender = &bddPushSender{errFor: make(map[string]error)}
+				if err := sc.startServerWithPush("development", true, auth.OAuthConfig{}, sc.pushSender, "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U"); err != nil {
+					return c, err
+				}
+				return c, nil
+			})
+			ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+				sc.cleanup()
+				return c, nil
+			})
+			registerSteps(ctx, sc)
+			registerPushSteps(ctx, sc)
+		},
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"../../specs/06_venmo_recurring_spending_push.feature"},
+			Tags:     "@phase3 && @api",
+			Strict:   true,
+			TestingT: t,
+		},
+	}
+
+	if suite.Run() != 0 {
+		t.Fatal("non-zero status returned, failed to run phase3 push feature tests")
+	}
+}
+
 type pendingItemized struct {
 	description string
 	date        string
@@ -235,6 +268,7 @@ type scenarioContext struct {
 	receiptDraftActive    bool
 	receiptDraftTax       int64
 	receiptDraftTip       int64
+	pushSender            *bddPushSender
 }
 
 func newScenarioContext(t *testing.T) *scenarioContext {
@@ -253,6 +287,10 @@ func newScenarioContext(t *testing.T) *scenarioContext {
 }
 
 func (sc *scenarioContext) startServer(env string, devAuth bool, oauth auth.OAuthConfig) error {
+	return sc.startServerWithPush(env, devAuth, oauth, nil, "")
+}
+
+func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth auth.OAuthConfig, pushSender push.Sender, vapidPublicKey string) error {
 	sc.cleanup()
 	ctx := context.Background()
 
@@ -278,6 +316,11 @@ func (sc *scenarioContext) startServer(env string, devAuth bool, oauth auth.OAut
 	sc.sessions = sessions
 	sc.env = env
 
+	var pushSvc *push.Service
+	if pushSender != nil && vapidPublicKey != "" {
+		pushSvc = push.NewService(push.NewSQLCStore(sc.queries), pushSender, vapidPublicKey)
+	}
+
 	router, _ := api.NewRouter(api.Deps{
 		DB:       sqlDB,
 		Queries:  sc.queries,
@@ -285,6 +328,7 @@ func (sc *scenarioContext) startServer(env string, devAuth bool, oauth auth.OAut
 		OAuth:    oauth,
 		Storage:  store,
 		Receipts: sc.receiptExtractor,
+		Push:     pushSvc,
 		Env:      env,
 		DevAuth:  devAuth,
 	})

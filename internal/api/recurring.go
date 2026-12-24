@@ -18,6 +18,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 // RecurringSplitConfigDTO stores optional explicit split parameters when split_mode != "default".
@@ -562,12 +563,17 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 	var (
 		expenseDetail ExpenseDetailDTO
 		updatedRule   RecurringRuleDTO
+		actorID       string
+		groupName     string
+		pushBody      string
 	)
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
 			ID:      in.RuleID,
 			GroupID: group.ID,
@@ -678,6 +684,8 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			Splits:       splitRes.OwedByUser,
 			Tags:         tags,
 		}
+		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, rule.Description, ledger.FormatCents(splitRes.TotalCents))
+		pushBody = summary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -685,7 +693,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			EntityID:    expID,
 			Action:      "created",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, rule.Description, ledger.FormatCents(splitRes.TotalCents)),
+			Summary:     summary,
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -736,6 +744,13 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 		log.Printf("confirm recurring rule failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to confirm recurring bill")
 	}
+
+	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+		Title: groupName,
+		Body:  pushBody,
+		URL:   "/",
+		Tag:   "recurring-" + updatedRule.ID,
+	})
 
 	out := &confirmRecurringOutput{}
 	out.Body.Expense = expenseDetail
