@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "codegen": "openapi-typescript ../api/openapi.json -o src/api/schema.d.ts"
+    "codegen": "openapi-typesafe ../api/openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
     "react": "^19.1.0",
@@ -19,8 +19,8 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^6.4.0",
-    "openapi-typescript": "^7.8.0",
-    "typescript": "^5.8.3",
+    "openapi-typesafe": "1.0.0-rc.16",
+    "typescript": "^7.1.2",
     "vite": "^8.4.5"
   }
 }

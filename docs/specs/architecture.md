@@ -7,7 +7,7 @@
 | **Backend & Ledger Engine** | Go + `chi/v5` + **Huma v2** | Single static binary hosting the REST API, strict runtime struct validation, and OpenAPI 3.1 schema generation (`api/openapi.json`). |
 | **Database & Queries** | Pure-Go SQLite (`modernc.org/sqlite`, WAL mode, foreign keys on) + **`sqlc`** | Compile-time-checked SQL queries with zero CGO/Docker requirements locally; cleanly portable to hosted SQLite or Postgres. |
 | **Frontend PWA** | React + TypeScript (strict) + Vite (Vanilla CSS) | Installable mobile & desktop web app with responsive navigation, native camera input (`accept="image/*" capture="environment"`), and Web Push support. |
-| **API Type Sharing** | `openapi-typescript` | Generates `web/src/api/schema.d.ts` directly from Huma's OpenAPI 3.1 spec so Go structs and TypeScript callers share one contract. |
+| **API Type Sharing** | `openapi-typesafe` | Generates `web/src/api/schema.d.ts` directly from Huma's OpenAPI 3.1 spec so Go structs and TypeScript callers share one contract. |
 | **Web Platform Standards** | Native `<dialog>`, `light-dark()`, `:user-invalid`, `Temporal.PlainDate` | Accessible top-layer modals with scroll containment, OS-aware light/dark theming, post-interaction validation, and location-agnostic `YYYY-MM-DD` calendar dates (no timezone drift). |
 | **AI Extraction** | Google GenAI Go SDK (`google.golang.org/genai`) | Typed JSON `ResponseSchema` outputs for receipt scanning and opt-in PDF statement extraction, with deterministic offline mock mode when `GEMINI_API_KEY` is unset. |
 
