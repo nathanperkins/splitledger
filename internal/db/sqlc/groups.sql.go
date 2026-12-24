@@ -7,6 +7,7 @@ package sqlc
 
 import (
 	"context"
+	"database/sql"
 )
 
 const addGroupMember = `-- name: AddGroupMember :exec
@@ -111,7 +112,7 @@ func (q *Queries) IsGroupMember(ctx context.Context, arg IsGroupMemberParams) (b
 }
 
 const listGroupMembers = `-- name: ListGroupMembers :many
-SELECT u.id, u.email, u.name, u.avatar_url, u.venmo_handle, gm.role, gm.joined_at
+SELECT u.id, u.email, u.name, u.avatar_url, u.avatar_emoji, u.avatar_color, u.avatar_uri, u.venmo_handle, gm.role, gm.joined_at
 FROM group_members gm
 INNER JOIN users u ON u.id = gm.user_id
 WHERE gm.group_id = ?
@@ -119,13 +120,16 @@ ORDER BY gm.joined_at ASC, u.name ASC
 `
 
 type ListGroupMembersRow struct {
-	ID          string `json:"id"`
-	Email       string `json:"email"`
-	Name        string `json:"name"`
-	AvatarUrl   string `json:"avatar_url"`
-	VenmoHandle string `json:"venmo_handle"`
-	Role        string `json:"role"`
-	JoinedAt    string `json:"joined_at"`
+	ID          string         `json:"id"`
+	Email       string         `json:"email"`
+	Name        string         `json:"name"`
+	AvatarUrl   string         `json:"avatar_url"`
+	AvatarEmoji string         `json:"avatar_emoji"`
+	AvatarColor string         `json:"avatar_color"`
+	AvatarUri   sql.NullString `json:"avatar_uri"`
+	VenmoHandle string         `json:"venmo_handle"`
+	Role        string         `json:"role"`
+	JoinedAt    string         `json:"joined_at"`
 }
 
 func (q *Queries) ListGroupMembers(ctx context.Context, groupID string) ([]ListGroupMembersRow, error) {
@@ -142,6 +146,9 @@ func (q *Queries) ListGroupMembers(ctx context.Context, groupID string) ([]ListG
 			&i.Email,
 			&i.Name,
 			&i.AvatarUrl,
+			&i.AvatarEmoji,
+			&i.AvatarColor,
+			&i.AvatarUri,
 			&i.VenmoHandle,
 			&i.Role,
 			&i.JoinedAt,

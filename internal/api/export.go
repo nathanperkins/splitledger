@@ -572,15 +572,7 @@ func (s *server) buildJSONBackupTx(
 	memberDTOs := make([]GroupMemberDTO, 0, len(memberRows))
 	for _, m := range memberRows {
 		memberNames[m.ID] = m.Name
-		memberDTOs = append(memberDTOs, GroupMemberDTO{
-			ID:          m.ID,
-			Email:       m.Email,
-			Name:        m.Name,
-			AvatarURL:   m.AvatarUrl,
-			VenmoHandle: m.VenmoHandle,
-			Role:        m.Role,
-			JoinedAt:    m.JoinedAt,
-		})
+		memberDTOs = append(memberDTOs, groupMemberFromRow(m))
 	}
 
 	exps, err := q.ListGroupExpenses(ctx, group.ID)

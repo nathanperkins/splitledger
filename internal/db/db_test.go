@@ -56,8 +56,8 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 10 {
-		t.Fatalf("schema_migrations count = %d, want 10", count)
+	if count != 11 {
+		t.Fatalf("schema_migrations count = %d, want 11", count)
 	}
 }
 
@@ -155,8 +155,8 @@ func TestMigration006To007UpgradePreservesRowsAndFKs(t *testing.T) {
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 10 {
-		t.Fatalf("schema_migrations count = %d, want 10", migCount)
+	if migCount != 11 {
+		t.Fatalf("schema_migrations count = %d, want 11", migCount)
 	}
 
 	// Confirm both pre-007 rows survived intact.
@@ -307,8 +307,8 @@ func TestMigration007To008UpgradeBackfillsCategoriesAndPreservesFKs(t *testing.T
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 10 {
-		t.Fatalf("schema_migrations count = %d, want 10", migCount)
+	if migCount != 11 {
+		t.Fatalf("schema_migrations count = %d, want 11", migCount)
 	}
 
 	var groupCats string
@@ -459,8 +459,8 @@ func TestMigration008To009UpgradeAddsPayeeAndPreservesFKs(t *testing.T) {
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 10 {
-		t.Fatalf("schema_migrations count = %d, want 10", migCount)
+	if migCount != 11 {
+		t.Fatalf("schema_migrations count = %d, want 11", migCount)
 	}
 
 	for _, tc := range []struct {
@@ -571,8 +571,8 @@ func TestMigration009To010UpgradeAddsReplaceColumnsAndPreservesFKs(t *testing.T)
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 10 {
-		t.Fatalf("schema_migrations count = %d, want 10", migCount)
+	if migCount != 11 {
+		t.Fatalf("schema_migrations count = %d, want 11", migCount)
 	}
 
 	var replaceExisting int
@@ -604,6 +604,123 @@ func TestMigration009To010UpgradeAddsReplaceColumnsAndPreservesFKs(t *testing.T)
 	if fkRows.Next() {
 		_ = fkRows.Close()
 		t.Fatal("expected 0 foreign_key_check violations after migration 010")
+	}
+	_ = fkRows.Close()
+}
+
+func TestMigration010To011UpgradePreservesUsersAndValidatesColor(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_011.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-011 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "011_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if len(preVersions) != 10 {
+		_ = preDB.Close()
+		t.Fatalf("expected 10 pre-011 migrations, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, avatar_url, venmo_handle, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', 'https://lh3.googleusercontent.com/alex.png', 'alex-demo', '` + now + `')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_sam', 'sam@example.com', 'Sam', '` + now + `')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-011 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-011 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 011 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var migCount int
+	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	if migCount != 11 {
+		t.Fatalf("schema_migrations count = %d, want 11", migCount)
+	}
+
+	var name, avatarURL, avatarEmoji, avatarColor string
+	var avatarURI sql.NullString
+	if err := upgraded.QueryRowContext(ctx, `SELECT name, avatar_url, avatar_emoji, avatar_color, avatar_uri FROM users WHERE id = 'u_alex'`).
+		Scan(&name, &avatarURL, &avatarEmoji, &avatarColor, &avatarURI); err != nil {
+		t.Fatalf("query upgraded user: %v", err)
+	}
+	if name != "Alex" || avatarURL != "https://lh3.googleusercontent.com/alex.png" || avatarEmoji != "" || avatarColor != "" || avatarURI.Valid {
+		t.Fatalf("unexpected upgraded user row: name=%q url=%q emoji=%q color=%q uri=%v", name, avatarURL, avatarEmoji, avatarColor, avatarURI)
+	}
+
+	// Allowlisted color succeeds; arbitrary CSS/hex is rejected by CHECK constraint.
+	if _, err := upgraded.ExecContext(ctx, `UPDATE users SET avatar_emoji = '🦊', avatar_color = '#0f766e' WHERE id = 'u_alex'`); err != nil {
+		t.Fatalf("expected valid avatar update to succeed: %v", err)
+	}
+	if _, err := upgraded.ExecContext(ctx, `UPDATE users SET avatar_color = 'red;background:url(x)' WHERE id = 'u_alex'`); err == nil {
+		t.Fatal("expected CHECK constraint failure for invalid avatar_color")
+	}
+
+	// Unique non-null avatar_uri index prevents two users sharing the same photo URI.
+	if _, err := upgraded.ExecContext(ctx, `UPDATE users SET avatar_uri = 'local://avatar_1.png' WHERE id = 'u_alex'`); err != nil {
+		t.Fatalf("expected valid avatar_uri update to succeed: %v", err)
+	}
+	if _, err := upgraded.ExecContext(ctx, `UPDATE users SET avatar_uri = 'local://avatar_1.png' WHERE id = 'u_sam'`); err == nil {
+		t.Fatal("expected UNIQUE constraint failure for duplicate avatar_uri")
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 011")
 	}
 	_ = fkRows.Close()
 }

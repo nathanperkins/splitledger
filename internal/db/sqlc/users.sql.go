@@ -11,9 +11,9 @@ import (
 )
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (id, email, name, avatar_url, venmo_handle, google_sub, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at
+INSERT INTO users (id, email, name, avatar_url, avatar_emoji, avatar_color, avatar_uri, venmo_handle, google_sub, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
 `
 
 type CreateUserParams struct {
@@ -21,6 +21,9 @@ type CreateUserParams struct {
 	Email       string         `json:"email"`
 	Name        string         `json:"name"`
 	AvatarUrl   string         `json:"avatar_url"`
+	AvatarEmoji string         `json:"avatar_emoji"`
+	AvatarColor string         `json:"avatar_color"`
+	AvatarUri   sql.NullString `json:"avatar_uri"`
 	VenmoHandle string         `json:"venmo_handle"`
 	GoogleSub   sql.NullString `json:"google_sub"`
 	CreatedAt   string         `json:"created_at"`
@@ -32,6 +35,9 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		arg.Email,
 		arg.Name,
 		arg.AvatarUrl,
+		arg.AvatarEmoji,
+		arg.AvatarColor,
+		arg.AvatarUri,
 		arg.VenmoHandle,
 		arg.GoogleSub,
 		arg.CreatedAt,
@@ -45,12 +51,15 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.VenmoHandle,
 		&i.GoogleSub,
 		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at FROM users WHERE email = ?
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri FROM users WHERE email = ?
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -64,12 +73,15 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.VenmoHandle,
 		&i.GoogleSub,
 		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
 	)
 	return i, err
 }
 
 const getUserByGoogleSub = `-- name: GetUserByGoogleSub :one
-SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at FROM users WHERE google_sub = ?
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri FROM users WHERE google_sub = ?
 `
 
 func (q *Queries) GetUserByGoogleSub(ctx context.Context, googleSub sql.NullString) (User, error) {
@@ -83,12 +95,15 @@ func (q *Queries) GetUserByGoogleSub(ctx context.Context, googleSub sql.NullStri
 		&i.VenmoHandle,
 		&i.GoogleSub,
 		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at FROM users WHERE id = ?
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri FROM users WHERE id = ?
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id string) (User, error) {
@@ -102,12 +117,15 @@ func (q *Queries) GetUserByID(ctx context.Context, id string) (User, error) {
 		&i.VenmoHandle,
 		&i.GoogleSub,
 		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
 	)
 	return i, err
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at FROM users ORDER BY name ASC, email ASC
+SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri FROM users ORDER BY name ASC, email ASC
 `
 
 func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
@@ -127,6 +145,9 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 			&i.VenmoHandle,
 			&i.GoogleSub,
 			&i.CreatedAt,
+			&i.AvatarEmoji,
+			&i.AvatarColor,
+			&i.AvatarUri,
 		); err != nil {
 			return nil, err
 		}
@@ -141,14 +162,80 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 	return items, nil
 }
 
+const updateUserAvatarPhoto = `-- name: UpdateUserAvatarPhoto :one
+UPDATE users
+SET avatar_uri = ?
+WHERE id = ?
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
+`
+
+type UpdateUserAvatarPhotoParams struct {
+	AvatarUri sql.NullString `json:"avatar_uri"`
+	ID        string         `json:"id"`
+}
+
+func (q *Queries) UpdateUserAvatarPhoto(ctx context.Context, arg UpdateUserAvatarPhotoParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, updateUserAvatarPhoto, arg.AvatarUri, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.AvatarUrl,
+		&i.VenmoHandle,
+		&i.GoogleSub,
+		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
+	)
+	return i, err
+}
+
+const updateUserGoogleAvatarIfUnset = `-- name: UpdateUserGoogleAvatarIfUnset :one
+UPDATE users
+SET avatar_url = ?1
+WHERE id = ?2
+  AND (avatar_uri IS NULL OR avatar_uri = '')
+  AND avatar_emoji = ''
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
+`
+
+type UpdateUserGoogleAvatarIfUnsetParams struct {
+	AvatarUrl string `json:"avatar_url"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) UpdateUserGoogleAvatarIfUnset(ctx context.Context, arg UpdateUserGoogleAvatarIfUnsetParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, updateUserGoogleAvatarIfUnset, arg.AvatarUrl, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.AvatarUrl,
+		&i.VenmoHandle,
+		&i.GoogleSub,
+		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
+	)
+	return i, err
+}
+
 const updateUserGoogleLink = `-- name: UpdateUserGoogleLink :one
 UPDATE users
 SET google_sub = ?1,
     name = CASE WHEN CAST(?2 AS TEXT) = '' THEN name ELSE CAST(?2 AS TEXT) END,
-    avatar_url = CASE WHEN CAST(?3 AS TEXT) = '' THEN avatar_url ELSE CAST(?3 AS TEXT) END
+    avatar_url = CASE
+        WHEN CAST(?3 AS TEXT) = '' THEN avatar_url
+        WHEN (avatar_uri IS NOT NULL AND avatar_uri <> '') OR avatar_emoji <> '' THEN avatar_url
+        ELSE CAST(?3 AS TEXT)
+    END
 WHERE id = ?4
   AND (google_sub IS NULL OR google_sub = '' OR google_sub = ?1)
-RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
 `
 
 type UpdateUserGoogleLinkParams struct {
@@ -174,6 +261,9 @@ func (q *Queries) UpdateUserGoogleLink(ctx context.Context, arg UpdateUserGoogle
 		&i.VenmoHandle,
 		&i.GoogleSub,
 		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
 	)
 	return i, err
 }
@@ -181,19 +271,32 @@ func (q *Queries) UpdateUserGoogleLink(ctx context.Context, arg UpdateUserGoogle
 const updateUserProfile = `-- name: UpdateUserProfile :one
 UPDATE users
 SET name = ?,
-    venmo_handle = ?
+    venmo_handle = ?,
+    avatar_emoji = ?,
+    avatar_color = ?,
+    avatar_uri = ?
 WHERE id = ?
-RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at
+RETURNING id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri
 `
 
 type UpdateUserProfileParams struct {
-	Name        string `json:"name"`
-	VenmoHandle string `json:"venmo_handle"`
-	ID          string `json:"id"`
+	Name        string         `json:"name"`
+	VenmoHandle string         `json:"venmo_handle"`
+	AvatarEmoji string         `json:"avatar_emoji"`
+	AvatarColor string         `json:"avatar_color"`
+	AvatarUri   sql.NullString `json:"avatar_uri"`
+	ID          string         `json:"id"`
 }
 
 func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error) {
-	row := q.db.QueryRowContext(ctx, updateUserProfile, arg.Name, arg.VenmoHandle, arg.ID)
+	row := q.db.QueryRowContext(ctx, updateUserProfile,
+		arg.Name,
+		arg.VenmoHandle,
+		arg.AvatarEmoji,
+		arg.AvatarColor,
+		arg.AvatarUri,
+		arg.ID,
+	)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -203,6 +306,30 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		&i.VenmoHandle,
 		&i.GoogleSub,
 		&i.CreatedAt,
+		&i.AvatarEmoji,
+		&i.AvatarColor,
+		&i.AvatarUri,
 	)
 	return i, err
+}
+
+const usersShareGroup = `-- name: UsersShareGroup :one
+SELECT EXISTS(
+    SELECT 1
+    FROM group_members gm1
+    INNER JOIN group_members gm2 ON gm2.group_id = gm1.group_id
+    WHERE gm1.user_id = ? AND gm2.user_id = ?
+) AS shares_group
+`
+
+type UsersShareGroupParams struct {
+	UserID   string `json:"user_id"`
+	UserID_2 string `json:"user_id_2"`
+}
+
+func (q *Queries) UsersShareGroup(ctx context.Context, arg UsersShareGroupParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, usersShareGroup, arg.UserID, arg.UserID_2)
+	var shares_group bool
+	err := row.Scan(&shares_group)
+	return shares_group, err
 }

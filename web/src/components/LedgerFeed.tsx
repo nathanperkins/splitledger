@@ -23,6 +23,7 @@ import {
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { resetFieldAriaInvalid } from '../lib/formValidation';
 import { EmojiReactions } from './EmojiReactions';
+import { UserAvatar } from './UserAvatar';
 
 interface LedgerFeedProps {
   ledger: LedgerResponse;
@@ -315,6 +316,7 @@ export function LedgerFeed({
   busyRecurringIds,
 }: LedgerFeedProps) {
   const memberNames = Object.fromEntries(members.map((m) => [m.id, m.name]));
+  const membersById = Object.fromEntries(members.map((m) => [m.id, m]));
   const sumMatches = ledger.open_cycle_net_cents === ledger.your_balance_cents;
   const hasOpenItems =
     ledger.due_recurring.length > 0 ||
@@ -326,6 +328,21 @@ export function LedgerFeed({
 
   const paidByLabel = (paidById: string, fallbackName: string) =>
     paidById === currentUserId ? 'You paid' : `${fallbackName || memberNames[paidById] || 'Someone'} paid`;
+
+  const renderInlinePayer = (userId: string, fallbackName: string, label: string) => (
+    <span className="avatar-inline-meta">
+      <UserAvatar
+        size="sm"
+        user={
+          membersById[userId] ?? {
+            id: userId,
+            name: fallbackName || memberNames[userId] || 'Member',
+          }
+        }
+      />
+      <span>{label}</span>
+    </span>
+  );
 
   const receivedByLabel = (userId: string, fallbackName: string) =>
     userId === currentUserId
@@ -356,7 +373,11 @@ export function LedgerFeed({
               <div className="card-meta">
                 Settled in {adj.baseline_checkpoint_label} (
                 {formatShortDate(adj.baseline_settled_date)}) ·{' '}
-                {paidByLabel(adj.paid_by_user_id, adj.paid_by_name)}
+                {renderInlinePayer(
+                  adj.paid_by_user_id,
+                  adj.paid_by_name,
+                  paidByLabel(adj.paid_by_user_id, adj.paid_by_name),
+                )}
               </div>
             </div>
             <div className="card-right">
@@ -447,8 +468,11 @@ export function LedgerFeed({
               </div>
               <div className="card-meta">
                 {formatShortDate(exp.expense_date)} ·{' '}
-                {paidByLabel(exp.paid_by_user_id, exp.paid_by_name)}{' '}
-                {formatCents(exp.amount_cents)} · {splitModeCaption(exp)}
+                {renderInlinePayer(
+                  exp.paid_by_user_id,
+                  exp.paid_by_name,
+                  `${paidByLabel(exp.paid_by_user_id, exp.paid_by_name)} ${formatCents(exp.amount_cents)}`,
+                )}{' '} · {splitModeCaption(exp)}
                 {exp.comment_count > 0
                   ? ` · ${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`
                   : ''}
@@ -618,8 +642,11 @@ export function LedgerFeed({
               </div>
               <div className="card-meta">
                 {formatShortDate(item.expense_date)} ·{' '}
-                {paidByLabel(item.paid_by_user_id, item.paid_by_name)}{' '}
-                {formatCents(item.total_cents)} · Your settled share:{' '}
+                {renderInlinePayer(
+                  item.paid_by_user_id,
+                  item.paid_by_name,
+                  `${paidByLabel(item.paid_by_user_id, item.paid_by_name)} ${formatCents(item.total_cents)}`,
+                )}{' '} · Your settled share:{' '}
                 {formatCents(item.owed_cents)} ({item.checkpoint_label} ·{' '}
                 {formatShortDate(item.settled_date)})
               </div>
@@ -751,7 +778,11 @@ export function LedgerFeed({
                   ? ` → closed in ${adj.settled_checkpoint_label} (${formatShortDate(adj.settled_date)})`
                   : ''}
                 {' · '}
-                {paidByLabel(adj.paid_by_user_id, adj.paid_by_name)}
+                {renderInlinePayer(
+                  adj.paid_by_user_id,
+                  adj.paid_by_name,
+                  paidByLabel(adj.paid_by_user_id, adj.paid_by_name),
+                )}
               </div>
             </div>
             <div className="card-right">

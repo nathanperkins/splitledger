@@ -347,6 +347,10 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateReceiptImage(data []byte) (mime, ext string, errStatus int, errMsg string) {
+	return validateImageBytes(data, maxReceiptDimension, maxReceiptPixels)
+}
+
+func validateImageBytes(data []byte, maxDimension int, maxPixels int64) (mime, ext string, errStatus int, errMsg string) {
 	sniffed := http.DetectContentType(data)
 	var (
 		width  int
@@ -381,7 +385,7 @@ func validateReceiptImage(data []byte) (mime, ext string, errStatus int, errMsg 
 	if !ok || width <= 0 || height <= 0 {
 		return "", "", http.StatusUnprocessableEntity, "image dimensions are invalid"
 	}
-	if width > maxReceiptDimension || height > maxReceiptDimension || int64(width)*int64(height) > maxReceiptPixels {
+	if width > maxDimension || height > maxDimension || int64(width)*int64(height) > maxPixels {
 		return "", "", http.StatusUnprocessableEntity, "image dimensions exceed maximum supported resolution"
 	}
 	return sniffed, ext, 0, ""

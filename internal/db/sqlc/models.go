@@ -292,6 +292,9 @@ type User struct {
 	VenmoHandle string         `json:"venmo_handle"`
 	GoogleSub   sql.NullString `json:"google_sub"`
 	CreatedAt   string         `json:"created_at"`
+	AvatarEmoji string         `json:"avatar_emoji"`
+	AvatarColor string         `json:"avatar_color"`
+	AvatarUri   sql.NullString `json:"avatar_uri"`
 }
 
 type UserCheckpoint struct {

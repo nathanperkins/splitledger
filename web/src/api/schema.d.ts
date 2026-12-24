@@ -1617,6 +1617,9 @@ export interface components {
             token: string;
         };
         GroupMemberDTO: {
+            avatar_color: string;
+            avatar_emoji: string;
+            avatar_photo_url: string;
             avatar_url: string;
             email: string;
             id: string;
@@ -2484,6 +2487,12 @@ export interface components {
              * @example https://example.com/schemas/UpdateMeInputBody.json
              */
             readonly $schema?: string;
+            /** @description Allowlisted avatar background color hex preset (empty string clears it) */
+            avatar_color?: string;
+            /** @description Custom avatar emoji (empty string clears it; setting a non-empty emoji clears any uploaded photo) */
+            avatar_emoji?: string;
+            /** @description When true, removes the custom uploaded profile photo */
+            clear_avatar_photo?: boolean;
             /** @description Updated display name */
             name?: string;
             /** @description Updated Venmo handle (empty string clears it) */
@@ -2507,7 +2516,13 @@ export interface components {
              * @example https://example.com/schemas/UserDTO.json
              */
             readonly $schema?: string;
-            /** @description Profile avatar URL */
+            /** @description Allowlisted avatar background color hex */
+            avatar_color: string;
+            /** @description Custom avatar emoji */
+            avatar_emoji: string;
+            /** @description Authenticated URL for custom uploaded profile photo, if set */
+            avatar_photo_url: string;
+            /** @description Google OAuth HTTPS avatar URL */
             avatar_url: string;
             /** @description Creation timestamp (RFC3339) */
             created_at: string;

@@ -15,26 +15,33 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 // UserDTO represents an authenticated or listed user returned by the API.
 type UserDTO struct {
-	ID          string `json:"id" doc:"Unique user identifier"`
-	Email       string `json:"email" doc:"User email address"`
-	Name        string `json:"name" doc:"Display name"`
-	AvatarURL   string `json:"avatar_url" doc:"Profile avatar URL"`
-	VenmoHandle string `json:"venmo_handle" doc:"Venmo handle without leading @"`
-	CreatedAt   string `json:"created_at" doc:"Creation timestamp (RFC3339)"`
+	ID             string `json:"id" doc:"Unique user identifier"`
+	Email          string `json:"email" doc:"User email address"`
+	Name           string `json:"name" doc:"Display name"`
+	AvatarURL      string `json:"avatar_url" doc:"Google OAuth HTTPS avatar URL"`
+	AvatarEmoji    string `json:"avatar_emoji" doc:"Custom avatar emoji"`
+	AvatarColor    string `json:"avatar_color" doc:"Allowlisted avatar background color hex"`
+	AvatarPhotoURL string `json:"avatar_photo_url" doc:"Authenticated URL for custom uploaded profile photo, if set"`
+	VenmoHandle    string `json:"venmo_handle" doc:"Venmo handle without leading @"`
+	CreatedAt      string `json:"created_at" doc:"Creation timestamp (RFC3339)"`
 }
 
 func userToDTO(u sqlc.User) UserDTO {
 	return UserDTO{
-		ID:          u.ID,
-		Email:       u.Email,
-		Name:        u.Name,
-		AvatarURL:   u.AvatarUrl,
-		VenmoHandle: u.VenmoHandle,
-		CreatedAt:   u.CreatedAt,
+		ID:             u.ID,
+		Email:          u.Email,
+		Name:           u.Name,
+		AvatarURL:      sanitizeGoogleAvatarURL(u.AvatarUrl),
+		AvatarEmoji:    u.AvatarEmoji,
+		AvatarColor:    u.AvatarColor,
+		AvatarPhotoURL: avatarPhotoURL(u.ID, u.AvatarUri),
+		VenmoHandle:    u.VenmoHandle,
+		CreatedAt:      u.CreatedAt,
 	}
 }
 
@@ -62,8 +69,11 @@ type devSwitchInput struct {
 
 type updateMeInput struct {
 	Body struct {
-		Name        *string `json:"name,omitempty" maxLength:"120" doc:"Updated display name"`
-		VenmoHandle *string `json:"venmo_handle,omitempty" maxLength:"64" doc:"Updated Venmo handle (empty string clears it)"`
+		Name             *string `json:"name,omitempty" maxLength:"120" doc:"Updated display name"`
+		VenmoHandle      *string `json:"venmo_handle,omitempty" maxLength:"64" doc:"Updated Venmo handle (empty string clears it)"`
+		AvatarEmoji      *string `json:"avatar_emoji,omitempty" maxLength:"32" doc:"Custom avatar emoji (empty string clears it; setting a non-empty emoji clears any uploaded photo)"`
+		AvatarColor      *string `json:"avatar_color,omitempty" maxLength:"32" doc:"Allowlisted avatar background color hex preset (empty string clears it)"`
+		ClearAvatarPhoto *bool   `json:"clear_avatar_photo,omitempty" doc:"When true, removes the custom uploaded profile photo"`
 	}
 }
 
@@ -209,9 +219,19 @@ var errAccountConflict = errors.New("google sub mismatch for existing email")
 
 func (s *server) upsertGoogleUser(ctx context.Context, identity auth.GoogleIdentity) (sqlc.User, error) {
 	sub := sql.NullString{String: identity.Sub, Valid: true}
+	googleAvatarURL := sanitizeGoogleAvatarURL(identity.AvatarURL)
 
 	user, err := s.deps.Queries.GetUserByGoogleSub(ctx, sub)
 	if err == nil {
+		hasCustomAvatar := (user.AvatarUri.Valid && strings.TrimSpace(user.AvatarUri.String) != "") || user.AvatarEmoji != ""
+		if !hasCustomAvatar && googleAvatarURL != "" && user.AvatarUrl != googleAvatarURL {
+			if refreshed, updateErr := s.deps.Queries.UpdateUserGoogleAvatarIfUnset(ctx, sqlc.UpdateUserGoogleAvatarIfUnsetParams{
+				AvatarUrl: googleAvatarURL,
+				ID:        user.ID,
+			}); updateErr == nil {
+				return refreshed, nil
+			}
+		}
 		return user, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -227,7 +247,7 @@ func (s *server) upsertGoogleUser(ctx context.Context, identity auth.GoogleIdent
 		linked, linkErr := s.deps.Queries.UpdateUserGoogleLink(ctx, sqlc.UpdateUserGoogleLinkParams{
 			GoogleSub: sub,
 			Name:      identity.Name,
-			AvatarUrl: identity.AvatarURL,
+			AvatarUrl: googleAvatarURL,
 			ID:        existing.ID,
 		})
 		if linkErr != nil {
@@ -251,7 +271,7 @@ func (s *server) upsertGoogleUser(ctx context.Context, identity auth.GoogleIdent
 		ID:          db.NewID(),
 		Email:       identity.Email,
 		Name:        name,
-		AvatarUrl:   identity.AvatarURL,
+		AvatarUrl:   googleAvatarURL,
 		VenmoHandle: "",
 		GoogleSub:   sub,
 		CreatedAt:   db.NowRFC3339(),
@@ -355,41 +375,112 @@ func (s *server) handleUpdateMe(ctx context.Context, in *updateMeInput) (*userOu
 	if !ok {
 		return nil, huma.Error401Unauthorized("authentication required")
 	}
-	if s.deps.Queries == nil {
+	if s.deps.DB == nil || s.deps.Queries == nil {
 		return nil, huma.Error503ServiceUnavailable("database unavailable")
 	}
 
-	name := user.Name
+	var (
+		validatedName  *string
+		validatedVenmo *string
+		validatedEmoji *string
+		validatedColor *string
+	)
 	if in.Body.Name != nil {
 		trimmed := strings.TrimSpace(*in.Body.Name)
 		if trimmed == "" {
 			return nil, huma.Error422UnprocessableEntity("name must not be empty")
 		}
-		name = trimmed
+		validatedName = &trimmed
 	}
-
-	venmoHandle := user.VenmoHandle
 	if in.Body.VenmoHandle != nil {
 		trimmed := strings.TrimSpace(*in.Body.VenmoHandle)
 		if trimmed == "" {
-			venmoHandle = ""
+			empty := ""
+			validatedVenmo = &empty
 		} else {
 			links, err := ledger.BuildVenmoLinks(trimmed, 100, "")
 			if err != nil {
 				return nil, huma.Error422UnprocessableEntity(err.Error())
 			}
-			venmoHandle = links.Handle
+			h := links.Handle
+			validatedVenmo = &h
 		}
 	}
+	clearPhoto := in.Body.ClearAvatarPhoto != nil && *in.Body.ClearAvatarPhoto
+	if in.Body.AvatarEmoji != nil {
+		validated, err := validateAvatarEmoji(*in.Body.AvatarEmoji)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		validatedEmoji = &validated
+		if validated != "" {
+			clearPhoto = true
+		}
+	}
+	if in.Body.AvatarColor != nil {
+		validated, err := validateAvatarColor(*in.Body.AvatarColor)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		validatedColor = &validated
+	}
 
-	updated, err := s.deps.Queries.UpdateUserProfile(ctx, sqlc.UpdateUserProfileParams{
-		Name:        name,
-		VenmoHandle: venmoHandle,
-		ID:          user.ID,
+	var (
+		updated      sqlc.User
+		deleteOldURI string
+	)
+	err := s.runWriteTx(ctx, func(txCtx context.Context, q *sqlc.Queries) error {
+		current, getErr := q.GetUserByID(txCtx, user.ID)
+		if getErr != nil {
+			return getErr
+		}
+		name := current.Name
+		if validatedName != nil {
+			name = *validatedName
+		}
+		venmoHandle := current.VenmoHandle
+		if validatedVenmo != nil {
+			venmoHandle = *validatedVenmo
+		}
+		avatarEmoji := current.AvatarEmoji
+		if validatedEmoji != nil {
+			avatarEmoji = *validatedEmoji
+		}
+		avatarColor := current.AvatarColor
+		if validatedColor != nil {
+			avatarColor = *validatedColor
+		}
+		avatarURI := current.AvatarUri
+		if clearPhoto {
+			if current.AvatarUri.Valid && strings.TrimSpace(current.AvatarUri.String) != "" {
+				deleteOldURI = current.AvatarUri.String
+			}
+			avatarURI = sql.NullString{}
+		}
+
+		row, updErr := q.UpdateUserProfile(txCtx, sqlc.UpdateUserProfileParams{
+			Name:        name,
+			VenmoHandle: venmoHandle,
+			AvatarEmoji: avatarEmoji,
+			AvatarColor: avatarColor,
+			AvatarUri:   avatarURI,
+			ID:          user.ID,
+		})
+		if updErr != nil {
+			return updErr
+		}
+		updated = row
+		return nil
 	})
 	if err != nil {
 		log.Printf("update profile failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to update profile")
+	}
+
+	if deleteOldURI != "" && s.deps.Storage != nil {
+		if delErr := s.deps.Storage.Delete(context.Background(), deleteOldURI); delErr != nil && !errors.Is(delErr, storage.ErrNotFound) {
+			log.Printf("cleanup cleared avatar %q failed: %s", deleteOldURI, truncateForLog(delErr.Error()))
+		}
 	}
 	return &userOutput{Body: userToDTO(updated)}, nil
 }

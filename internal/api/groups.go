@@ -44,13 +44,31 @@ type GroupSummaryDTO struct {
 
 // GroupMemberDTO describes a member inside a group detail response.
 type GroupMemberDTO struct {
-	ID          string `json:"id"`
-	Email       string `json:"email"`
-	Name        string `json:"name"`
-	AvatarURL   string `json:"avatar_url"`
-	VenmoHandle string `json:"venmo_handle"`
-	Role        string `json:"role" enum:"owner,member"`
-	JoinedAt    string `json:"joined_at"`
+	ID             string `json:"id"`
+	Email          string `json:"email"`
+	Name           string `json:"name"`
+	AvatarURL      string `json:"avatar_url"`
+	AvatarEmoji    string `json:"avatar_emoji"`
+	AvatarColor    string `json:"avatar_color"`
+	AvatarPhotoURL string `json:"avatar_photo_url"`
+	VenmoHandle    string `json:"venmo_handle"`
+	Role           string `json:"role" enum:"owner,member"`
+	JoinedAt       string `json:"joined_at"`
+}
+
+func groupMemberFromRow(m sqlc.ListGroupMembersRow) GroupMemberDTO {
+	return GroupMemberDTO{
+		ID:             m.ID,
+		Email:          m.Email,
+		Name:           m.Name,
+		AvatarURL:      sanitizeGoogleAvatarURL(m.AvatarUrl),
+		AvatarEmoji:    m.AvatarEmoji,
+		AvatarColor:    m.AvatarColor,
+		AvatarPhotoURL: avatarPhotoURL(m.ID, m.AvatarUri),
+		VenmoHandle:    m.VenmoHandle,
+		Role:           m.Role,
+		JoinedAt:       m.JoinedAt,
+	}
 }
 
 // GroupDetailDTO describes a group along with its full member list.
@@ -236,15 +254,7 @@ func (s *server) loadGroupDetail(ctx context.Context, group sqlc.Group) (GroupDe
 	}
 	members := make([]GroupMemberDTO, 0, len(rows))
 	for _, m := range rows {
-		members = append(members, GroupMemberDTO{
-			ID:          m.ID,
-			Email:       m.Email,
-			Name:        m.Name,
-			AvatarURL:   m.AvatarUrl,
-			VenmoHandle: m.VenmoHandle,
-			Role:        m.Role,
-			JoinedAt:    m.JoinedAt,
-		})
+		members = append(members, groupMemberFromRow(m))
 	}
 	return GroupDetailDTO{
 		GroupSummaryDTO: groupSummaryFromModel(group),
