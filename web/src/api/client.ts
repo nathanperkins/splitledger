@@ -554,8 +554,15 @@ export const api = {
     groupId: string,
     description: string,
     signal?: AbortSignal,
+    payee?: string,
   ): Promise<TagSuggestResponse> => {
-    const qs = new URLSearchParams({ description });
+    const qs = new URLSearchParams();
+    if (payee?.trim()) {
+      qs.set('payee', payee.trim());
+    }
+    if (description.trim()) {
+      qs.set('description', description.trim());
+    }
     const raw = await request<RawTagSuggestResponse>(
       `/api/groups/${encodeURIComponent(groupId)}/tags/suggest?${qs.toString()}`,
       { signal },
@@ -1084,6 +1091,8 @@ export interface ScanReceiptResponse {
   content_type: string;
   size_bytes: number;
   merchant: string;
+  suggested_payee?: string;
+  suggested_description?: string;
   date: string;
   icon: string;
   suggested_category?: string;

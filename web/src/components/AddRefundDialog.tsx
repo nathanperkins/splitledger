@@ -6,6 +6,7 @@ import {
   type GroupMemberDTO,
 } from '../api/client';
 import { todayPlainDate } from '../lib/dates';
+import { formatExpenseTitle } from '../lib/expenseLabel';
 import { resetFieldAriaInvalid } from '../lib/formValidation';
 import {
   centsToInputValue,
@@ -50,7 +51,7 @@ export function AddRefundDialog({
       open={open}
       onClose={onClose}
       title="Add Refund"
-      subtitle={`${expense.icon ? `${expense.icon} ` : ''}${expense.description} · ${formatCents(expense.amount_cents)}`}
+      subtitle={`${expense.icon ? `${expense.icon} ` : ''}${formatExpenseTitle(expense.payee, expense.description)} · ${formatCents(expense.amount_cents)}`}
       wide
     >
       <AddRefundForm
@@ -353,7 +354,7 @@ function AddRefundForm({
         <div className="flex-between">
           <strong>
             {expense.icon ? `${expense.icon} ` : ''}
-            {expense.description}
+            {formatExpenseTitle(expense.payee, expense.description)}
           </strong>
           <span className="mono tabular" style={{ fontWeight: 750 }}>
             {formatCents(expense.amount_cents)}

@@ -246,6 +246,8 @@ var categoryKeywordRules = []categoryKeywordRule{
 			"clinic", "hospital", "urgent care", "medical", "therapy", "therapist",
 			"optometry", "prescription", "copay", "health", "fitness", "pilates",
 			"equinox", "planet fitness", "vitamin", "chiropractor",
+			"ibuprofen", "tylenol", "advil", "medicine", "medication",
+			"bandage", "bandages", "first aid", "thermometer",
 		},
 		wordOnly: []string{"cvs", "gym", "yoga", "vision"},
 	},
@@ -404,26 +406,48 @@ func lookupCategoryHistory(rawDescription, normalizedKey string, history map[str
 
 // SuggestCategory returns an auto-suggested exclusive category (guaranteed to be
 // present in groupCategories, or "Other" if unavailable) and a matching emoji icon.
+// It delegates to SuggestCategoryFromFields with an empty payee.
+func SuggestCategory(description string, tags []string, history map[string]string, groupCategories []string) (category string, icon string) {
+	return SuggestCategoryFromFields("", description, tags, history, groupCategories)
+}
+
+// SuggestCategoryFromFields returns an auto-suggested exclusive category (guaranteed to be
+// present in groupCategories, or "Other" if unavailable) and a matching emoji icon.
 //
 // Priority:
-//  1. Deterministic description keyword signals.
-//  2. Explicit tag signals matching group categories (custom or starter) or aliases.
-//  3. Group merchant/description history.
-//  4. Fallback to "Other".
-func SuggestCategory(description string, tags []string, history map[string]string, groupCategories []string) (category string, icon string) {
+//  1. Deterministic keyword match on description (if non-empty).
+//  2. Deterministic keyword match on payee (if non-empty).
+//  3. Explicit tag signals matching group categories (custom or starter) or aliases.
+//  4. Group merchant history lookup (preferring payee when non-empty, falling back to description).
+//  5. Fallback to "Other".
+func SuggestCategoryFromFields(payee, description string, tags []string, history map[string]string, groupCategories []string) (category string, icon string) {
 	cats := groupCategories
 	if len(cats) == 0 {
 		cats = DefaultCategories()
 	}
 
-	// 1. Deterministic description keyword signals.
-	if matchedCat, matchedIcon, ok := matchCategoryRule(description); ok {
-		if resolved, exists := resolveInGroup(matchedCat, cats); exists {
-			return resolved, matchedIcon
+	payee = strings.TrimSpace(payee)
+	description = strings.TrimSpace(description)
+
+	// 1. Deterministic keyword match on description first (if non-empty).
+	if description != "" {
+		if matchedCat, matchedIcon, ok := matchCategoryRule(description); ok {
+			if resolved, exists := resolveInGroup(matchedCat, cats); exists {
+				return resolved, matchedIcon
+			}
 		}
 	}
 
-	// 2. Explicit tag signals matching custom or starter group categories.
+	// 2. Deterministic keyword match on payee (if non-empty).
+	if payee != "" {
+		if matchedCat, matchedIcon, ok := matchCategoryRule(payee); ok {
+			if resolved, exists := resolveInGroup(matchedCat, cats); exists {
+				return resolved, matchedIcon
+			}
+		}
+	}
+
+	// 3. Explicit tag signals matching custom or starter group categories.
 	normTags := NormalizeTags(tags)
 	for _, tag := range normTags {
 		spaced := strings.ReplaceAll(tag, "-", " ")
@@ -445,15 +469,21 @@ func SuggestCategory(description string, tags []string, history map[string]strin
 		}
 	}
 
-	// 3. Group merchant/description history.
-	key := NormalizeMerchantKey(description)
-	if histCat, ok := lookupCategoryHistory(description, key, history); ok {
-		if resolved, exists := resolveInGroup(histCat, cats); exists {
-			return resolved, DefaultCategoryIcon(resolved)
+	// 4. Group merchant history lookup (preferring payee when non-empty, falling back to description).
+	historyQuery := payee
+	if historyQuery == "" {
+		historyQuery = description
+	}
+	if historyQuery != "" {
+		key := NormalizeMerchantKey(historyQuery)
+		if histCat, ok := lookupCategoryHistory(historyQuery, key, history); ok {
+			if resolved, exists := resolveInGroup(histCat, cats); exists {
+				return resolved, DefaultCategoryIcon(resolved)
+			}
 		}
 	}
 
-	// 4. Fallback to "Other".
+	// 5. Fallback to "Other".
 	fallback := fallbackOtherCategory(cats)
 	return fallback, DefaultCategoryIcon(fallback)
 }

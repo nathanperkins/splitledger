@@ -978,12 +978,14 @@ export interface components {
              * @description Candidate amount in cents
              */
             amount_cents: number;
-            /** @description Candidate expense description */
-            description: string;
+            /** @description Optional candidate expense description */
+            description?: string;
             /** @description Optional expense ID to exclude when editing */
             exclude_expense_id?: string;
             /** @description Candidate ISO date (YYYY-MM-DD) */
             expense_date: string;
+            /** @description Optional candidate payee name */
+            payee?: string;
         };
         CheckDuplicatesResponse: {
             /**
@@ -1068,8 +1070,8 @@ export interface components {
             comment?: string;
             /** @description ISO currency code (defaults to USD; only USD supported) */
             currency?: string;
-            /** @description Expense description */
-            description: string;
+            /** @description Optional expense description (payee or description is required) */
+            description?: string;
             /** @description Exact cent amounts per user ID */
             exact_cents?: {
                 [key: string]: number;
@@ -1088,6 +1090,8 @@ export interface components {
             paid_by_user_id: string;
             /** @description Participant IDs for equal splits */
             participants?: string[] | null;
+            /** @description Optional payee name (payee or description is required) */
+            payee?: string;
             /** @description Percentages per user ID (summing to 100) */
             percents?: {
                 [key: string]: number;
@@ -1164,8 +1168,8 @@ export interface components {
              * @description Original day of month (1..31); defaults to day of next_run_date
              */
             day_of_month?: number;
-            /** @description Recurring bill description */
-            description: string;
+            /** @description Optional recurring bill description (payee or description is required) */
+            description?: string;
             /** @description Exact cent amounts per user ID */
             exact_cents?: {
                 [key: string]: number;
@@ -1178,6 +1182,8 @@ export interface components {
             paid_by_user_id: string;
             /** @description Participant IDs for equal splits */
             participants?: string[] | null;
+            /** @description Optional payee name (payee or description is required) */
+            payee?: string;
             /** @description Percentages per user ID (summing to 100) */
             percents?: {
                 [key: string]: number;
@@ -1317,6 +1323,7 @@ export interface components {
             overlap_score: number;
             paid_by_name: string;
             paid_by_user_id: string;
+            payee: string;
             /** @enum {string} */
             reason: "exact_fingerprint" | "similar_expense" | "same_amount_date";
             reason_label: string;
@@ -1445,6 +1452,7 @@ export interface components {
             open_adjustment?: components["schemas"]["AdjustmentDTO"];
             paid_by_name: string;
             paid_by_user_id: string;
+            payee: string;
             reactions: components["schemas"]["ReactionGroupDTO"][] | null;
             receipt_uri?: string;
             recurring_rule_id?: string;
@@ -1485,6 +1493,7 @@ export interface components {
             };
             paid_by_user_id?: string;
             participants?: string[] | null;
+            payee?: string;
             percents?: {
                 [key: string]: number;
             };
@@ -1525,6 +1534,7 @@ export interface components {
             owed_cents: number;
             paid_by_name: string;
             paid_by_user_id: string;
+            payee: string;
             splits: {
                 [key: string]: number;
             };
@@ -1689,6 +1699,7 @@ export interface components {
             id: string;
             is_refund: boolean;
             paid_by_user_id: string;
+            payee: string;
             row_date: string;
             /** Format: int64 */
             row_index: number;
@@ -1851,6 +1862,7 @@ export interface components {
             };
             paid_by_name: string;
             paid_by_user_id: string;
+            payee: string;
             reactions: components["schemas"]["ReactionGroupDTO"][] | null;
             split_mode: string;
             splits: components["schemas"]["ExpenseSplitDTO"][] | null;
@@ -1873,12 +1885,14 @@ export interface components {
             amount_cents?: number;
             /** @description Exclusive category for this row */
             category?: string;
-            /** @description Merchant or expense description */
+            /** @description Optional expense description (payee or description is required) */
             description?: string;
             /** @description Whether row represents a merchant refund/credit */
             is_refund?: boolean;
             /** @description Group member user ID paying (or receiving refund) */
             paid_by_user_id?: string;
+            /** @description Optional payee name (payee or description is required) */
+            payee?: string;
             /** @description ISO transaction date (YYYY-MM-DD) */
             row_date?: string;
             /** @description Whether row is selected for commit */
@@ -2004,6 +2018,7 @@ export interface components {
             next_run_date: string;
             paid_by_name: string;
             paid_by_user_id: string;
+            payee: string;
             split_config: components["schemas"]["RecurringSplitConfigDTO"];
             /** @enum {string} */
             split_mode: "default" | "equal" | "exact" | "percent" | "shares";
@@ -2118,6 +2133,7 @@ export interface components {
             owed_cents: number;
             paid_by_name: string;
             paid_by_user_id: string;
+            payee: string;
             reactions: components["schemas"]["ReactionGroupDTO"][] | null;
             removed_above_line: boolean;
             settled_date: string;
@@ -2276,6 +2292,7 @@ export interface components {
             owed_cents: number;
             paid_by_name: string;
             paid_by_user_id: string;
+            payee: string;
             snapshot_id: string;
             tags: string[] | null;
             /** Format: int64 */
@@ -3783,7 +3800,9 @@ export interface operations {
     "suggest-tags": {
         parameters: {
             query?: {
-                /** @description Expense description or merchant name */
+                /** @description Optional payee name */
+                payee?: string;
+                /** @description Optional expense description */
                 description?: string;
             };
             header?: never;

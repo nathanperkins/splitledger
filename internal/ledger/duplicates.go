@@ -228,8 +228,16 @@ func meaningfulSharedTokens(a, b string) int {
 	return shared
 }
 
+func matchText(payee, description string) string {
+	if p := strings.TrimSpace(payee); p != "" {
+		return p
+	}
+	return description
+}
+
 // DuplicateCandidate describes an unsaved or edited expense being checked for duplicates.
 type DuplicateCandidate struct {
+	Payee            string
 	Description      string
 	ExpenseDate      string
 	AmountCents      int64
@@ -240,6 +248,7 @@ type DuplicateCandidate struct {
 // DuplicateExisting describes an existing ledger expense to compare against.
 type DuplicateExisting struct {
 	ExpenseID         string
+	Payee             string
 	Description       string
 	ExpenseDate       string
 	AmountCents       int64
@@ -252,6 +261,7 @@ type DuplicateExisting struct {
 // DuplicateMatch represents a single matched possible duplicate expense.
 type DuplicateMatch struct {
 	ExpenseID    string
+	Payee        string
 	Description  string
 	ExpenseDate  string
 	AmountCents  int64
@@ -264,6 +274,7 @@ type DuplicateMatch struct {
 
 // RefundCandidate describes a positive credit or return row seeking a parent expense.
 type RefundCandidate struct {
+	Payee       string
 	Description string
 	RefundDate  string
 	AmountCents int64
@@ -272,6 +283,7 @@ type RefundCandidate struct {
 // RefundParentMatch describes the suggested parent expense for a refund candidate.
 type RefundParentMatch struct {
 	ExpenseID    string
+	Payee        string
 	Description  string
 	ExpenseDate  string
 	AmountCents  int64
@@ -287,11 +299,12 @@ type RefundParentMatch struct {
 func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExisting) []DuplicateMatch {
 	candDateStr := strings.TrimSpace(cand.ExpenseDate)
 	candDate, hasCandDate := parseStrictISODate(candDateStr)
-	candTokens := buildTokenSets(cand.Description)
+	candMatchText := matchText(cand.Payee, cand.Description)
+	candTokens := buildTokenSets(candMatchText)
 
 	fp := strings.TrimSpace(cand.Fingerprint)
 	if fp == "" && hasCandDate {
-		fp = ExpenseFingerprint(candDateStr, cand.AmountCents, cand.Description)
+		fp = ExpenseFingerprint(candDateStr, cand.AmountCents, candMatchText)
 	}
 
 	matches := make([]DuplicateMatch, 0)
@@ -309,7 +322,7 @@ func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExistin
 		if hasBothDates {
 			dayDiff = daysBetweenUTC(candDate, exDate)
 		}
-		overlap := overlapFromSets(candTokens, buildTokenSets(ex.Description))
+		overlap := overlapFromSets(candTokens, buildTokenSets(matchText(ex.Payee, ex.Description)))
 
 		exFP := strings.TrimSpace(ex.ImportFingerprint)
 		isExact := fp != "" && exFP != "" && exFP == fp
@@ -329,6 +342,7 @@ func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExistin
 		}
 		matches = append(matches, DuplicateMatch{
 			ExpenseID:    ex.ExpenseID,
+			Payee:        ex.Payee,
 			Description:  ex.Description,
 			ExpenseDate:  ex.ExpenseDate,
 			AmountCents:  ex.AmountCents,
@@ -389,7 +403,7 @@ func SuggestRefundParent(cand RefundCandidate, existing []DuplicateExisting) *Re
 	if !ok {
 		return nil
 	}
-	candTokens := buildTokenSets(cand.Description)
+	candTokens := buildTokenSets(matchText(cand.Payee, cand.Description))
 
 	var best *RefundParentMatch
 	for _, ex := range existing {
@@ -404,12 +418,13 @@ func SuggestRefundParent(cand RefundCandidate, existing []DuplicateExisting) *Re
 		if dayDiff < RefundParentMinDays || dayDiff > RefundParentMaxDays {
 			continue
 		}
-		overlap := overlapFromSets(candTokens, buildTokenSets(ex.Description))
+		overlap := overlapFromSets(candTokens, buildTokenSets(matchText(ex.Payee, ex.Description)))
 		if overlap < DuplicateMinOverlap {
 			continue
 		}
 		candidate := RefundParentMatch{
 			ExpenseID:    ex.ExpenseID,
+			Payee:        ex.Payee,
 			Description:  ex.Description,
 			ExpenseDate:  ex.ExpenseDate,
 			AmountCents:  ex.AmountCents,

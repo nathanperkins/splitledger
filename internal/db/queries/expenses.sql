@@ -1,11 +1,11 @@
 -- name: CreateExpense :one
 INSERT INTO expenses (
-    id, group_id, description, icon, category, tags_json, metadata_json,
+    id, group_id, payee, description, icon, category, tags_json, metadata_json,
     expense_date, amount_cents, currency, paid_by_user_id, split_mode,
     tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at,
     created_by, created_at, updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetExpenseByID :one
@@ -16,7 +16,8 @@ SELECT * FROM expenses WHERE id = ? AND group_id = ?;
 
 -- name: UpdateExpense :one
 UPDATE expenses
-SET description = ?,
+SET payee = ?,
+    description = ?,
     icon = ?,
     category = ?,
     tags_json = ?,
@@ -59,7 +60,7 @@ WHERE group_id = ? AND deleted_at IS NULL
 ORDER BY expense_date DESC, created_at DESC, rowid DESC;
 
 -- name: ListDuplicateCandidateExpenses :many
-SELECT id, description, expense_date, amount_cents, paid_by_user_id, import_fingerprint
+SELECT id, payee, description, expense_date, amount_cents, paid_by_user_id, import_fingerprint
 FROM expenses
 WHERE group_id = ?
   AND deleted_at IS NULL

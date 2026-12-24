@@ -71,6 +71,7 @@ type ImportDraftRowDTO struct {
 	DraftID                  string            `json:"draft_id"`
 	RowIndex                 int               `json:"row_index"`
 	RowDate                  string            `json:"row_date"`
+	Payee                    string            `json:"payee"`
 	Description              string            `json:"description"`
 	AmountCents              int64             `json:"amount_cents"`
 	IsRefund                 bool              `json:"is_refund"`
@@ -163,7 +164,8 @@ type patchImportDraftRowInput struct {
 	RowID   string `path:"rowId" doc:"Import draft row identifier"`
 	Body    struct {
 		RowDate                  *string            `json:"row_date,omitempty" maxLength:"10" doc:"ISO transaction date (YYYY-MM-DD)"`
-		Description              *string            `json:"description,omitempty" maxLength:"200" doc:"Merchant or expense description"`
+		Payee                    *string            `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
+		Description              *string            `json:"description,omitempty" maxLength:"200" doc:"Optional expense description (payee or description is required)"`
 		AmountCents              *int64             `json:"amount_cents,omitempty" minimum:"1" doc:"Positive amount in cents"`
 		IsRefund                 *bool              `json:"is_refund,omitempty" doc:"Whether row represents a merchant refund/credit"`
 		Category                 *string            `json:"category,omitempty" maxLength:"40" doc:"Exclusive category for this row"`
@@ -763,16 +765,17 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			rowDate = parsedDate
 		}
 
-		desc := row.Description
+		rawPayee := row.Payee
+		if in.Body.Payee != nil {
+			rawPayee = strings.ToValidUTF8(*in.Body.Payee, "")
+		}
+		rawDesc := row.Description
 		if in.Body.Description != nil {
-			trimmed := strings.TrimSpace(strings.ToValidUTF8(*in.Body.Description, ""))
-			if trimmed == "" {
-				return huma.Error422UnprocessableEntity("description must not be empty")
-			}
-			if utf8.RuneCountInString(trimmed) > statement.MaxDescriptionRunes {
-				return huma.Error422UnprocessableEntity(fmt.Sprintf("description exceeds maximum of %d characters", statement.MaxDescriptionRunes))
-			}
-			desc = trimmed
+			rawDesc = strings.ToValidUTF8(*in.Body.Description, "")
+		}
+		payee, desc, mdErr := validatePayeeAndDescription(rawPayee, rawDesc)
+		if mdErr != nil {
+			return huma.Error422UnprocessableEntity(mdErr.Error())
 		}
 
 		amountCents := row.AmountCents
@@ -893,15 +896,16 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 		fp := row.Fingerprint
 		dupExpID := row.DuplicateOfExpenseID
 		dupReason := row.DuplicateReason
-		matchInputsChanged := in.Body.RowDate != nil || in.Body.Description != nil || in.Body.AmountCents != nil || in.Body.IsRefund != nil
+		matchInputsChanged := in.Body.RowDate != nil || in.Body.Payee != nil || in.Body.Description != nil || in.Body.AmountCents != nil || in.Body.IsRefund != nil
 		if matchInputsChanged {
-			fp = ledger.ExpenseFingerprint(rowDate, amountCents, desc)
+			fp = ledger.ExpenseFingerprint(rowDate, amountCents, expenseMatchKey(payee, desc))
 			existing := buildDuplicateExistingList(activeExps, members.Names)
 			if isRefund {
 				dupExpID = sql.NullString{}
 				dupReason = ""
 				if !wasRefund && in.Body.SuggestedParentExpenseID == nil && !suggestedParent.Valid {
 					if match := ledger.SuggestRefundParent(ledger.RefundCandidate{
+						Payee:       payee,
 						Description: desc,
 						RefundDate:  rowDate,
 						AmountCents: amountCents,
@@ -912,6 +916,7 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			} else {
 				suggestedParent = sql.NullString{}
 				matches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
+					Payee:       payee,
 					Description: desc,
 					ExpenseDate: rowDate,
 					AmountCents: amountCents,
@@ -929,6 +934,7 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 
 		if _, txErr := q.UpdateImportDraftRow(ctx, sqlc.UpdateImportDraftRowParams{
 			RowDate:                  rowDate,
+			Payee:                    payee,
 			Description:              desc,
 			AmountCents:              amountCents,
 			IsRefund:                 isRefundInt,
@@ -1190,8 +1196,9 @@ func (s *server) commitImportExpenseRowTx(
 	merchantHistory map[string][]string,
 	now string,
 ) (ExpenseDetailDTO, error) {
+	rowTitle := expenseDisplayTitle(row.Payee, row.Description)
 	if _, ok := members.Set[row.PaidByUserID]; !ok {
-		return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q paid_by_user_id must be a group member", row.Description))
+		return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q paid_by_user_id must be a group member", rowTitle))
 	}
 	splitModeArg := row.SplitMode
 	if splitModeArg == "default" {
@@ -1205,7 +1212,7 @@ func (s *server) commitImportExpenseRowTx(
 		nil, 0, 0,
 	)
 	if err != nil {
-		return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q: %s", row.Description, err.Error()))
+		return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q: %s", rowTitle, err.Error()))
 	}
 
 	normTags := parseStringSliceJSON(row.TagsJson)
@@ -1219,7 +1226,8 @@ func (s *server) commitImportExpenseRowTx(
 	} else if resolved, err := ledger.ResolveCategory(rowCategory, groupCats); err == nil {
 		rowCategory = resolved
 	}
-	_, icon := ledger.SuggestTags(row.Description, merchantHistory)
+	matchKey := expenseMatchKey(row.Payee, row.Description)
+	_, icon := ledger.SuggestTags(matchKey, merchantHistory)
 	if icon == "" || icon == "🧾" {
 		icon = ledger.DefaultCategoryIcon(rowCategory)
 	}
@@ -1227,7 +1235,7 @@ func (s *server) commitImportExpenseRowTx(
 	// Preserve row.Fingerprint when non-empty; store NULL when normalized merchant is empty.
 	fp := strings.TrimSpace(row.Fingerprint)
 	if fp == "" {
-		fp = ledger.ExpenseFingerprint(row.RowDate, splitRes.TotalCents, row.Description)
+		fp = ledger.ExpenseFingerprint(row.RowDate, splitRes.TotalCents, matchKey)
 	}
 	var fpNull sql.NullString
 	if fp != "" {
@@ -1238,6 +1246,7 @@ func (s *server) commitImportExpenseRowTx(
 	if _, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
 		ID:                expID,
 		GroupID:           group.ID,
+		Payee:             row.Payee,
 		Description:       row.Description,
 		Icon:              icon,
 		Category:          rowCategory,
@@ -1273,6 +1282,7 @@ func (s *server) commitImportExpenseRowTx(
 	}
 
 	auditAfter := expenseAuditState{
+		Payee:        row.Payee,
 		Description:  row.Description,
 		ExpenseDate:  row.RowDate,
 		AmountCents:  splitRes.TotalCents,
@@ -1282,7 +1292,7 @@ func (s *server) commitImportExpenseRowTx(
 		Category:     rowCategory,
 		Tags:         normTags,
 	}
-	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, row.Description, ledger.FormatCents(splitRes.TotalCents))
+	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatCents(splitRes.TotalCents))
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 		ID:          db.NewID(),
 		GroupID:     group.ID,
@@ -1322,11 +1332,12 @@ func (s *server) commitImportRefundRowTx(
 	latestCP *UserCheckpointDTO,
 	now string,
 ) (RefundDTO, error) {
+	rowTitle := expenseDisplayTitle(row.Payee, row.Description)
 	if _, ok := members.Set[row.PaidByUserID]; !ok {
-		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("refund row %q paid_by_user_id must be a group member", row.Description))
+		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("refund row %q paid_by_user_id must be a group member", rowTitle))
 	}
 	if !row.SuggestedParentExpenseID.Valid || strings.TrimSpace(row.SuggestedParentExpenseID.String) == "" {
-		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("refund row %q must be linked to a parent expense before committing", row.Description))
+		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("refund row %q must be linked to a parent expense before committing", rowTitle))
 	}
 	parentID := strings.TrimSpace(row.SuggestedParentExpenseID.String)
 	parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
@@ -1335,12 +1346,13 @@ func (s *server) commitImportRefundRowTx(
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("parent expense for refund row %q was not found in group", row.Description))
+			return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("parent expense for refund row %q was not found in group", rowTitle))
 		}
 		return RefundDTO{}, err
 	}
+	parentTitle := expenseDisplayTitle(parent.Payee, parent.Description)
 	if parent.DeletedAt.Valid {
-		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("cannot commit refund row %q against deleted expense %q", row.Description, parent.Description))
+		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("cannot commit refund row %q against deleted expense %q", rowTitle, parentTitle))
 	}
 
 	existingRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
@@ -1364,10 +1376,10 @@ func (s *server) commitImportRefundRowTx(
 	if row.AmountCents > remaining {
 		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf(
 			"refund row %q (%s) exceeds remaining refundable balance (%s) on %q",
-			row.Description,
+			rowTitle,
 			ledger.FormatCents(row.AmountCents),
 			ledger.FormatCents(remaining),
-			parent.Description,
+			parentTitle,
 		))
 	}
 
@@ -1388,14 +1400,14 @@ func (s *server) commitImportRefundRowTx(
 		AllowedMembers:    members.Set,
 	})
 	if err != nil {
-		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("refund row %q: %s", row.Description, err.Error()))
+		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("refund row %q: %s", rowTitle, err.Error()))
 	}
 
 	created, err := q.CreateRefund(ctx, sqlc.CreateRefundParams{
 		ID:                db.NewID(),
 		GroupID:           group.ID,
 		ExpenseID:         parent.ID,
-		Description:       row.Description,
+		Description:       rowTitle,
 		RefundDate:        row.RowDate,
 		AmountCents:       splitRes.AmountCents,
 		Currency:          ledger.DefaultCurrency,
@@ -1414,7 +1426,7 @@ func (s *server) commitImportRefundRowTx(
 		return RefundDTO{}, err
 	}
 
-	summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatCents(created.AmountCents), parent.Description)
+	summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatCents(created.AmountCents), parentTitle)
 	auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 		ID:          db.NewID(),
@@ -1441,7 +1453,7 @@ func (s *server) commitImportRefundRowTx(
 		return RefundDTO{}, err
 	}
 
-	return refundToDTO(created, parent.Description, map[string]string{}, members.Names, caller.ID, latestCP, false), nil
+	return refundToDTO(created, parentTitle, map[string]string{}, members.Names, caller.ID, latestCP, false), nil
 }
 
 func (s *server) handleDeleteImportDraft(ctx context.Context, in *importDraftPathInput) (*okOutput, error) {
@@ -1494,6 +1506,7 @@ func buildDuplicateExistingList(activeExps []sqlc.Expense, memberNames map[strin
 	for _, ex := range activeExps {
 		existing = append(existing, ledger.DuplicateExisting{
 			ExpenseID:         ex.ID,
+			Payee:             ex.Payee,
 			Description:       ex.Description,
 			ExpenseDate:       ex.ExpenseDate,
 			AmountCents:       ex.AmountCents,
@@ -1526,7 +1539,7 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 		if expByID != nil && rm.DuplicateOfExpenseID.Valid {
 			if ex, ok := expByID[rm.DuplicateOfExpenseID.String]; ok {
 				dupID = ex.ID
-				dupDesc = ex.Description
+				dupDesc = expenseDisplayTitle(ex.Payee, ex.Description)
 				dupReason = rm.DuplicateReason
 				if dupReason == ledger.DuplicateReasonExactFingerprint {
 					dupLabel = formatDuplicateReasonLabel(dupReason, 0)
@@ -1545,7 +1558,7 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 		if expByID != nil && rm.SuggestedParentExpenseID.Valid {
 			if ex, ok := expByID[rm.SuggestedParentExpenseID.String]; ok {
 				parentID = ex.ID
-				parentDesc = ex.Description
+				parentDesc = expenseDisplayTitle(ex.Payee, ex.Description)
 			}
 		}
 
@@ -1575,6 +1588,7 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 			DraftID:                  rm.DraftID,
 			RowIndex:                 int(rm.RowIndex),
 			RowDate:                  rm.RowDate,
+			Payee:                    rm.Payee,
 			Description:              rm.Description,
 			AmountCents:              rm.AmountCents,
 			IsRefund:                 rm.IsRefund == 1,

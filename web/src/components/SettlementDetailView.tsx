@@ -9,6 +9,7 @@ import {
   type SettlementDTO,
 } from '../api/client';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
+import { splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatCents, formatSignedCents } from '../lib/money';
 
 interface SettlementDetailViewProps {
@@ -695,10 +696,16 @@ export function SettlementDetailView({
                     <div className="card-main">
                       <div className="card-left">
                         <div className="card-title-row">
-                          <span>
-                            {exp.icon ? `${exp.icon} ` : ''}
-                            {exp.description}
-                          </span>
+                          {(() => {
+                            const { primary, secondary } = splitExpenseDisplay(exp.payee, exp.description);
+                            return (
+                              <span>
+                                {exp.icon ? `${exp.icon} ` : ''}
+                                {primary}
+                                {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                              </span>
+                            );
+                          })()}
                           {exp.category && (
                             <span className="badge badge-category">{exp.category}</span>
                           )}

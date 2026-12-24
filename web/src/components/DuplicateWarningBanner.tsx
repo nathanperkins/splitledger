@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type DuplicateMatchDTO } from '../api/client';
 import { formatDateWithYear } from '../lib/dates';
+import { formatExpenseTitle } from '../lib/expenseLabel';
 import { formatCents } from '../lib/money';
 
 interface UseDuplicateCheckOptions {
   groupId: string;
+  payee?: string;
   description: string;
   expenseDate: string;
   amountCents: number | null;
@@ -26,24 +28,26 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  */
 export function useDuplicateCheck({
   groupId,
+  payee = '',
   description,
   expenseDate,
   amountCents,
   excludeExpenseId,
   enabled = true,
 }: UseDuplicateCheckOptions) {
+  const normPayee = payee.trim();
   const normDesc = description.trim();
   const normDate = expenseDate.trim();
   const validAmount =
     amountCents !== null && Number.isFinite(amountCents) && amountCents > 0;
   const canCheck =
     enabled &&
-    normDesc.length >= 1 &&
+    (normPayee.length >= 1 || normDesc.length >= 1) &&
     ISO_DATE_RE.test(normDate) &&
     validAmount;
 
   const tupleKey = canCheck
-    ? `${groupId}\0${normDesc}\0${normDate}\0${amountCents}\0${excludeExpenseId ?? ''}`
+    ? `${groupId}\0${normPayee}\0${normDesc}\0${normDate}\0${amountCents}\0${excludeExpenseId ?? ''}`
     : '';
 
   const [matches, setMatches] = useState<DuplicateMatchDTO[]>([]);
@@ -89,7 +93,8 @@ export function useDuplicateCheck({
         .checkDuplicates(
           groupId,
           {
-            description: normDesc,
+            payee: normPayee || undefined,
+            description: normDesc || undefined,
             expense_date: normDate,
             amount_cents: amountCents!,
             exclude_expense_id: excludeExpenseId,
@@ -130,7 +135,7 @@ export function useDuplicateCheck({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [canCheck, tupleKey, groupId, normDesc, normDate, amountCents, excludeExpenseId]);
+  }, [canCheck, tupleKey, groupId, normPayee, normDesc, normDate, amountCents, excludeExpenseId]);
 
   const activeMatches = canCheck && checkedKey === tupleKey ? matches : [];
   const blockedOnSubmit = canCheck && blockedKey === tupleKey && activeMatches.length > 0;
@@ -161,7 +166,8 @@ export function useDuplicateCheck({
       const res = await api.checkDuplicates(
         groupId,
         {
-          description: normDesc,
+          payee: normPayee || undefined,
+          description: normDesc || undefined,
           expense_date: normDate,
           amount_cents: amountCents!,
           exclude_expense_id: excludeExpenseId,
@@ -198,6 +204,7 @@ export function useDuplicateCheck({
     checkedKey,
     tupleKey,
     groupId,
+    normPayee,
     normDesc,
     normDate,
     amountCents,
@@ -245,7 +252,7 @@ export function DuplicateWarningBanner({
         {matches.map((m) => (
           <li key={m.expense_id} className="dup-warning-item">
             <div className="dup-warning-main">
-              <strong>{m.description}</strong>
+              <strong>{formatExpenseTitle(m.payee, m.description)}</strong>
               <span className="dup-warning-meta">
                 {formatDateWithYear(m.expense_date)} · Paid by {m.paid_by_name}
               </span>

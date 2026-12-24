@@ -17,7 +17,7 @@ WHERE id = ?3
   AND group_id = ?4
   AND active = 1
   AND next_run_date = ?5
-RETURNING id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category
+RETURNING id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee
 `
 
 type AdvanceRecurringRuleNextRunParams struct {
@@ -55,23 +55,25 @@ func (q *Queries) AdvanceRecurringRuleNextRun(ctx context.Context, arg AdvanceRe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Category,
+		&i.Payee,
 	)
 	return i, err
 }
 
 const createRecurringRule = `-- name: CreateRecurringRule :one
 INSERT INTO recurring_rules (
-    id, group_id, description, icon, category, tags_json, amount_cents, currency,
+    id, group_id, payee, description, icon, category, tags_json, amount_cents, currency,
     paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date,
     active, created_by, created_at, updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee
 `
 
 type CreateRecurringRuleParams struct {
 	ID              string `json:"id"`
 	GroupID         string `json:"group_id"`
+	Payee           string `json:"payee"`
 	Description     string `json:"description"`
 	Icon            string `json:"icon"`
 	Category        string `json:"category"`
@@ -93,6 +95,7 @@ func (q *Queries) CreateRecurringRule(ctx context.Context, arg CreateRecurringRu
 	row := q.db.QueryRowContext(ctx, createRecurringRule,
 		arg.ID,
 		arg.GroupID,
+		arg.Payee,
 		arg.Description,
 		arg.Icon,
 		arg.Category,
@@ -128,6 +131,7 @@ func (q *Queries) CreateRecurringRule(ctx context.Context, arg CreateRecurringRu
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Category,
+		&i.Payee,
 	)
 	return i, err
 }
@@ -137,7 +141,7 @@ UPDATE recurring_rules
 SET active = 0,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND active = 1
-RETURNING id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category
+RETURNING id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee
 `
 
 type DeactivateRecurringRuleParams struct {
@@ -167,12 +171,13 @@ func (q *Queries) DeactivateRecurringRule(ctx context.Context, arg DeactivateRec
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Category,
+		&i.Payee,
 	)
 	return i, err
 }
 
 const getRecurringRuleInGroup = `-- name: GetRecurringRuleInGroup :one
-SELECT id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category FROM recurring_rules
+SELECT id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee FROM recurring_rules
 WHERE id = ? AND group_id = ?
 `
 
@@ -202,12 +207,13 @@ func (q *Queries) GetRecurringRuleInGroup(ctx context.Context, arg GetRecurringR
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Category,
+		&i.Payee,
 	)
 	return i, err
 }
 
 const listDueRecurringRules = `-- name: ListDueRecurringRules :many
-SELECT id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category FROM recurring_rules
+SELECT id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee FROM recurring_rules
 WHERE group_id = ? AND active = 1 AND next_run_date <= ?
 ORDER BY next_run_date ASC, created_at ASC, rowid ASC
 `
@@ -244,6 +250,7 @@ func (q *Queries) ListDueRecurringRules(ctx context.Context, arg ListDueRecurrin
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Category,
+			&i.Payee,
 		); err != nil {
 			return nil, err
 		}
@@ -259,7 +266,7 @@ func (q *Queries) ListDueRecurringRules(ctx context.Context, arg ListDueRecurrin
 }
 
 const listGroupRecurringRules = `-- name: ListGroupRecurringRules :many
-SELECT id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category FROM recurring_rules
+SELECT id, group_id, description, icon, tags_json, amount_cents, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee FROM recurring_rules
 WHERE group_id = ?
 ORDER BY active DESC, next_run_date ASC, created_at ASC, rowid ASC
 `
@@ -291,6 +298,7 @@ func (q *Queries) ListGroupRecurringRules(ctx context.Context, groupID string) (
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Category,
+			&i.Payee,
 		); err != nil {
 			return nil, err
 		}

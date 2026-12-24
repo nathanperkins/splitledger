@@ -139,11 +139,11 @@ func (q *Queries) CreateAdjustment(ctx context.Context, arg CreateAdjustmentPara
 
 const createExpenseUserSnapshot = `-- name: CreateExpenseUserSnapshot :one
 INSERT INTO expense_user_snapshots (
-    id, expense_id, user_checkpoint_id, user_id, description, icon, category, expense_date,
+    id, expense_id, user_checkpoint_id, user_id, payee, description, icon, category, expense_date,
     total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at, category
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at, category, payee
 `
 
 type CreateExpenseUserSnapshotParams struct {
@@ -151,6 +151,7 @@ type CreateExpenseUserSnapshotParams struct {
 	ExpenseID        string `json:"expense_id"`
 	UserCheckpointID string `json:"user_checkpoint_id"`
 	UserID           string `json:"user_id"`
+	Payee            string `json:"payee"`
 	Description      string `json:"description"`
 	Icon             string `json:"icon"`
 	Category         string `json:"category"`
@@ -169,6 +170,7 @@ func (q *Queries) CreateExpenseUserSnapshot(ctx context.Context, arg CreateExpen
 		arg.ExpenseID,
 		arg.UserCheckpointID,
 		arg.UserID,
+		arg.Payee,
 		arg.Description,
 		arg.Icon,
 		arg.Category,
@@ -196,6 +198,7 @@ func (q *Queries) CreateExpenseUserSnapshot(ctx context.Context, arg CreateExpen
 		&i.SplitsJson,
 		&i.CreatedAt,
 		&i.Category,
+		&i.Payee,
 	)
 	return i, err
 }
@@ -651,7 +654,7 @@ func (q *Queries) ListGroupCheckpoints(ctx context.Context, groupID string) ([]U
 }
 
 const listGroupExpenseSnapshots = `-- name: ListGroupExpenseSnapshots :many
-SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, s.payee
 FROM expense_user_snapshots s
 INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ?
@@ -682,6 +685,7 @@ func (q *Queries) ListGroupExpenseSnapshots(ctx context.Context, groupID string)
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
+			&i.Payee,
 		); err != nil {
 			return nil, err
 		}
@@ -768,7 +772,7 @@ func (q *Queries) ListGroupSettlements(ctx context.Context, groupID string) ([]S
 }
 
 const listLatestSnapshotsForExpense = `-- name: ListLatestSnapshotsForExpense :many
-SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
 FROM expense_user_snapshots s
 INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ? AND s.expense_id = ?
@@ -803,6 +807,7 @@ type ListLatestSnapshotsForExpenseRow struct {
 	SplitsJson            string `json:"splits_json"`
 	CreatedAt             string `json:"created_at"`
 	Category              string `json:"category"`
+	Payee                 string `json:"payee"`
 	CheckpointSeq         int64  `json:"checkpoint_seq"`
 	CheckpointSettledDate string `json:"checkpoint_settled_date"`
 }
@@ -831,6 +836,7 @@ func (q *Queries) ListLatestSnapshotsForExpense(ctx context.Context, arg ListLat
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
+			&i.Payee,
 			&i.CheckpointSeq,
 			&i.CheckpointSettledDate,
 		); err != nil {
@@ -848,7 +854,7 @@ func (q *Queries) ListLatestSnapshotsForExpense(ctx context.Context, arg ListLat
 }
 
 const listLatestSnapshotsForUser = `-- name: ListLatestSnapshotsForUser :many
-SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
 FROM expense_user_snapshots s
 INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ? AND s.user_id = ?
@@ -883,6 +889,7 @@ type ListLatestSnapshotsForUserRow struct {
 	SplitsJson            string `json:"splits_json"`
 	CreatedAt             string `json:"created_at"`
 	Category              string `json:"category"`
+	Payee                 string `json:"payee"`
 	CheckpointSeq         int64  `json:"checkpoint_seq"`
 	CheckpointSettledDate string `json:"checkpoint_settled_date"`
 }
@@ -911,6 +918,7 @@ func (q *Queries) ListLatestSnapshotsForUser(ctx context.Context, arg ListLatest
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
+			&i.Payee,
 			&i.CheckpointSeq,
 			&i.CheckpointSettledDate,
 		); err != nil {
@@ -1348,7 +1356,7 @@ func (q *Queries) ListSettlementUserCheckpointsBySettlement(ctx context.Context,
 }
 
 const listSnapshotsForCheckpoint = `-- name: ListSnapshotsForCheckpoint :many
-SELECT id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at, category FROM expense_user_snapshots
+SELECT id, expense_id, user_checkpoint_id, user_id, description, icon, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at, category, payee FROM expense_user_snapshots
 WHERE user_checkpoint_id = ?
 ORDER BY expense_date DESC, created_at DESC, rowid DESC
 `
@@ -1377,6 +1385,7 @@ func (q *Queries) ListSnapshotsForCheckpoint(ctx context.Context, userCheckpoint
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
+			&i.Payee,
 		); err != nil {
 			return nil, err
 		}
@@ -1392,7 +1401,7 @@ func (q *Queries) ListSnapshotsForCheckpoint(ctx context.Context, userCheckpoint
 }
 
 const listSnapshotsForExpense = `-- name: ListSnapshotsForExpense :many
-SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
+SELECT s.id, s.expense_id, s.user_checkpoint_id, s.user_id, s.description, s.icon, s.expense_date, s.total_cents, s.paid_by_user_id, s.owed_cents, s.user_net_cents, s.splits_json, s.created_at, s.category, s.payee, uc.seq AS checkpoint_seq, uc.settled_date AS checkpoint_settled_date
 FROM expense_user_snapshots s
 INNER JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
 WHERE uc.group_id = ? AND s.expense_id = ?
@@ -1419,6 +1428,7 @@ type ListSnapshotsForExpenseRow struct {
 	SplitsJson            string `json:"splits_json"`
 	CreatedAt             string `json:"created_at"`
 	Category              string `json:"category"`
+	Payee                 string `json:"payee"`
 	CheckpointSeq         int64  `json:"checkpoint_seq"`
 	CheckpointSettledDate string `json:"checkpoint_settled_date"`
 }
@@ -1447,6 +1457,7 @@ func (q *Queries) ListSnapshotsForExpense(ctx context.Context, arg ListSnapshots
 			&i.SplitsJson,
 			&i.CreatedAt,
 			&i.Category,
+			&i.Payee,
 			&i.CheckpointSeq,
 			&i.CheckpointSettledDate,
 		); err != nil {

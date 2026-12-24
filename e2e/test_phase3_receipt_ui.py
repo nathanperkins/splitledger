@@ -157,17 +157,17 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         )
         maybe_shot(page, shot_dir, "desktop-scan-receipt-empty.png", full_page=False)
 
-        # Upload target-receipt.jpg -> mock extraction + authenticated preview + Merchant focus.
+        # Upload target-receipt.jpg -> mock extraction + authenticated preview + Payee focus.
         file_input.set_input_files(str(target_jpg))
         preview_src = wait_for_img_loaded(page, "dialog[open] img.receipt-preview-img")
-        expect(dialog.locator('input[name="description"]')).to_be_focused()
+        expect(dialog.locator('input[name="payee"]')).to_be_focused()
 
         mock_banner = dialog.locator(".alert-warn").filter(has_text="Mock mode:")
         expect(mock_banner).to_be_visible()
         mock_text = mock_banner.text_content() or ""
         assert mock_text.count("Mock mode:") == 1, f"Duplicate Mock mode prefix: {mock_text!r}"
 
-        expect(dialog.locator('input[name="description"]')).to_have_value("Target")
+        expect(dialog.locator('input[name="payee"]')).to_have_value("Target")
         expect(dialog.locator('input[name="tags"]')).to_have_value("groceries, household")
         expect(dialog.locator('input[name="tax"]')).to_have_value("4.00")
         expect(dialog.locator('input[name="tip"]')).to_have_value("0.00")

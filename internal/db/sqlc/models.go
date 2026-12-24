@@ -73,6 +73,7 @@ type Expense struct {
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
 	Category          string         `json:"category"`
+	Payee             string         `json:"payee"`
 }
 
 type ExpenseComment struct {
@@ -115,6 +116,7 @@ type ExpenseUserSnapshot struct {
 	SplitsJson       string `json:"splits_json"`
 	CreatedAt        string `json:"created_at"`
 	Category         string `json:"category"`
+	Payee            string `json:"payee"`
 }
 
 type Group struct {
@@ -180,6 +182,7 @@ type ImportDraftRow struct {
 	CommittedExpenseID       sql.NullString `json:"committed_expense_id"`
 	CommittedRefundID        sql.NullString `json:"committed_refund_id"`
 	Category                 string         `json:"category"`
+	Payee                    string         `json:"payee"`
 }
 
 type PushSubscription struct {
@@ -221,6 +224,7 @@ type RecurringRule struct {
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 	Category        string `json:"category"`
+	Payee           string `json:"payee"`
 }
 
 type Refund struct {

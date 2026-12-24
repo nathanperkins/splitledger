@@ -193,7 +193,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(unrelated_dup).to_contain_text("Trader Joe's")
         expect(unrelated_dup).to_contain_text("$56.19")
         expect(unrelated_dup).to_contain_text("Same amount, 1 day apart")
-        expect(unrelated_dup).not_to_contain_text("similar merchant")
+        expect(unrelated_dup).not_to_contain_text("similar payee")
         expect(dialog.get_by_role("button", name="Add Anyway")).to_be_visible()
         dialog.get_by_role("button", name="Add Anyway").click()
         expect(dialog).to_be_hidden()

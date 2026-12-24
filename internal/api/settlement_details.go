@@ -18,6 +18,7 @@ import (
 type SettlementDetailExpenseDTO struct {
 	SnapshotID    string   `json:"snapshot_id"`
 	ExpenseID     string   `json:"expense_id"`
+	Payee         string   `json:"payee"`
 	Description   string   `json:"description"`
 	Icon          string   `json:"icon"`
 	Category      string   `json:"category"`
@@ -282,7 +283,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			if ok {
 				cat = canonicalCat(exp.Category)
 				tags = parseTagsJSON(exp.TagsJson)
-				desc = exp.Description
+				desc = expenseDisplayTitle(exp.Payee, exp.Description)
 				icon = exp.Icon
 			}
 			if tags == nil {
@@ -358,6 +359,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				hasBeenEdited = true
 			} else if expHasAdjustment[sn.ExpenseID] ||
 				exp.AmountCents != sn.TotalCents ||
+				exp.Payee != sn.Payee ||
 				exp.Description != sn.Description ||
 				exp.PaidByUserID != sn.PaidByUserID ||
 				exp.ExpenseDate != sn.ExpenseDate {
@@ -367,6 +369,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			expenses = append(expenses, SettlementDetailExpenseDTO{
 				SnapshotID:    sn.ID,
 				ExpenseID:     sn.ExpenseID,
+				Payee:         sn.Payee,
 				Description:   sn.Description,
 				Icon:          sn.Icon,
 				Category:      cat,

@@ -15,6 +15,7 @@ import {
   receiptPreviewUrl,
 } from '../lib/money';
 import { formatEventDate, formatShortDate } from '../lib/dates';
+import { formatExpenseTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
 import { EmojiReactions } from './EmojiReactions';
 import { ModalDialog } from './ModalDialog';
@@ -40,6 +41,7 @@ interface ItemDetailViewProps {
 }
 
 function buildEditPayload(
+  payee: string,
   desc: string,
   expDate: string,
   paidBy: string,
@@ -49,9 +51,10 @@ function buildEditPayload(
   members: GroupMemberDTO[],
   amountDollars: string,
 ): { body?: ExpenseEditFields; error?: string } {
+  const trimmedPayee = payee.trim();
   const trimmedDesc = desc.trim();
-  if (!trimmedDesc) {
-    return { error: 'Description is required.' };
+  if (!trimmedPayee && !trimmedDesc) {
+    return { error: 'Enter a payee, a description, or both.' };
   }
   const amountCents =
     draft.mode === 'itemized' ? null : parseDollarsToCents(amountDollars);
@@ -67,6 +70,7 @@ function buildEditPayload(
 
   return {
     body: {
+      payee: trimmedPayee,
       description: trimmedDesc,
       expense_date: expDate,
       paid_by_user_id: paidBy,
@@ -121,7 +125,10 @@ export function ItemDetailView({
 
   // Read-only by default — intentional Edit mode toggled via Edit button.
   const [isEditing, setIsEditing] = useState(false);
+  const [editPayee, setEditPayee] = useState('');
   const [editDesc, setEditDesc] = useState('');
+  const [editMissingName, setEditMissingName] = useState(false);
+  const editPayeeRef = useRef<HTMLInputElement>(null);
   const [editDate, setEditDate] = useState('');
   const [editDollars, setEditDollars] = useState('');
   const [editPaidBy, setEditPaidBy] = useState('');
@@ -208,6 +215,7 @@ export function ItemDetailView({
         exacts[sp.user_id] = sp.owed_cents;
       }
     }
+    setEditPayee(detail.payee ?? '');
     setEditDesc(detail.description);
     setEditDate(detail.expense_date);
     setEditDollars(centsToInputValue(detail.amount_cents));
@@ -238,6 +246,7 @@ export function ItemDetailView({
       return;
     }
     const compiled = buildEditPayload(
+      editPayee,
       editDesc,
       editDate,
       editPaidBy,
@@ -286,6 +295,7 @@ export function ItemDetailView({
     groupId,
     expenseId,
     contextKey,
+    editPayee,
     editDesc,
     editDate,
     editDollars,
@@ -299,7 +309,9 @@ export function ItemDetailView({
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
     const keyAtStart = contextKey;
+    setEditMissingName(false);
     const compiled = buildEditPayload(
+      editPayee,
       editDesc,
       editDate,
       editPaidBy,
@@ -310,6 +322,10 @@ export function ItemDetailView({
       editDollars,
     );
     if (compiled.error || !compiled.body) {
+      if (compiled.error === 'Enter a payee, a description, or both.') {
+        setEditMissingName(true);
+        editPayeeRef.current?.focus();
+      }
       setActionError(compiled.error ?? 'Please fix invalid fields.');
       return;
     }
@@ -572,21 +588,31 @@ export function ItemDetailView({
       <article className="card detail-card">
         <header className="detail-header">
           <div style={{ minInlineSize: 0, flex: '1 1 16rem' }}>
-            <div className="flex-wrap">
-              <h2 className="detail-title">
-                {detail.icon ? `${detail.icon} ` : ''}
-                {detail.description}
-              </h2>
-              {isDeleted && <span className="badge badge-danger">Deleted</span>}
-              {detail.category && (
-                <span className="badge badge-category">{detail.category}</span>
-              )}
-              {detail.tags.map((t) => (
-                <span key={t} className="badge">
-                  #{t}
-                </span>
-              ))}
-            </div>
+            {(() => {
+              const titleParts = splitExpenseDisplay(detail.payee, detail.description);
+              return (
+                <>
+                  {titleParts.secondary && (
+                    <div className="detail-payee">{titleParts.secondary}</div>
+                  )}
+                  <div className="flex-wrap">
+                    <h2 className="detail-title">
+                      {detail.icon ? `${detail.icon} ` : ''}
+                      {titleParts.primary}
+                    </h2>
+                    {isDeleted && <span className="badge badge-danger">Deleted</span>}
+                    {detail.category && (
+                      <span className="badge badge-category">{detail.category}</span>
+                    )}
+                    {detail.tags.map((t) => (
+                      <span key={t} className="badge">
+                        #{t}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
             <p className="card-meta" style={{ margin: '0.35rem 0 0' }}>
               {formatShortDate(detail.expense_date)} ·{' '}
               {detail.paid_by_user_id === currentUserId
@@ -700,36 +726,68 @@ export function ItemDetailView({
 
             <div className="form-row-2">
               <div className="field">
-                <label htmlFor="edit-desc">Description</label>
+                <label htmlFor="edit-payee">Payee (optional)</label>
+                <input
+                  ref={editPayeeRef}
+                  id="edit-payee"
+                  type="text"
+                  className="input"
+                  maxLength={120}
+                  aria-invalid={editMissingName ? 'true' : 'false'}
+                  placeholder="e.g. Target, Blue Bottle"
+                  value={editPayee}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setEditPayee(next);
+                    if (next.trim() || editDesc.trim()) {
+                      setEditMissingName(false);
+                      if (actionError === 'Enter a payee, a description, or both.') {
+                        setActionError('');
+                      }
+                    }
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="edit-desc">Description (optional)</label>
                 <input
                   id="edit-desc"
                   type="text"
                   className="input"
-                  required
-                  aria-invalid="false"
-                  data-error="edit-desc-err"
+                  maxLength={200}
+                  aria-invalid={editMissingName ? 'true' : 'false'}
+                  placeholder="e.g. Ibuprofen & bandages"
                   value={editDesc}
-                  onChange={(e) => setEditDesc(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setEditDesc(next);
+                    if (editPayee.trim() || next.trim()) {
+                      setEditMissingName(false);
+                      if (actionError === 'Enter a payee, a description, or both.') {
+                        setActionError('');
+                      }
+                    }
+                  }}
                 />
-                <div id="edit-desc-err" className="error-msg">
-                  Please enter a description.
-                </div>
               </div>
-              <div className="field">
-                <label htmlFor="edit-date">Date</label>
-                <input
-                  id="edit-date"
-                  type="date"
-                  className="input"
-                  required
-                  aria-invalid="false"
-                  data-error="edit-date-err"
-                  value={editDate}
-                  onChange={(e) => setEditDate(e.target.value)}
-                />
-                <div id="edit-date-err" className="error-msg">
-                  Please pick a valid date.
-                </div>
+            </div>
+            <p className="hint" style={{ marginTop: '-0.5rem' }}>
+              Enter a payee, a description, or both.
+            </p>
+            <div className="field">
+              <label htmlFor="edit-date">Date</label>
+              <input
+                id="edit-date"
+                type="date"
+                className="input"
+                required
+                aria-invalid="false"
+                data-error="edit-date-err"
+                value={editDate}
+                onChange={(e) => setEditDate(e.target.value)}
+              />
+              <div id="edit-date-err" className="error-msg">
+                Please pick a valid date.
               </div>
             </div>
 
@@ -936,12 +994,12 @@ export function ItemDetailView({
                   <button
                     type="button"
                     className="detail-receipt-thumb-btn"
-                    aria-label={`View full receipt photo for ${detail.description}`}
+                    aria-label={`View full receipt photo for ${formatExpenseTitle(detail.payee, detail.description)}`}
                     onClick={() => setReceiptModalOpen(true)}
                   >
                     <img
                       src={previewUrl}
-                      alt={`Receipt photo for ${detail.description}`}
+                      alt={`Receipt photo for ${formatExpenseTitle(detail.payee, detail.description)}`}
                       className="detail-receipt-thumb"
                       onError={() => setReceiptImgError(true)}
                     />
@@ -1270,13 +1328,13 @@ export function ItemDetailView({
             open={receiptModalOpen && !receiptImgError && !isDeleted}
             onClose={() => setReceiptModalOpen(false)}
             title="Receipt Photo"
-            subtitle={detail.description}
+            subtitle={formatExpenseTitle(detail.payee, detail.description)}
             xl
           >
             <div className="form-stack">
               <img
                 src={previewUrl}
-                alt={`Full receipt photo for ${detail.description}`}
+                alt={`Full receipt photo for ${formatExpenseTitle(detail.payee, detail.description)}`}
                 className="detail-receipt-full-img"
                 onError={() => {
                   setReceiptImgError(true);

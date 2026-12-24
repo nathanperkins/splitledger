@@ -21,7 +21,8 @@ import (
 
 type tagSuggestInput struct {
 	GroupID     string `path:"groupId" doc:"Group identifier"`
-	Description string `query:"description" maxLength:"200" doc:"Expense description or merchant name"`
+	Payee       string `query:"payee" maxLength:"120" doc:"Optional payee name"`
+	Description string `query:"description" maxLength:"200" doc:"Optional expense description"`
 }
 
 type tagSuggestOutput struct {
@@ -44,7 +45,8 @@ type expenseDetailOutput struct {
 type createExpenseInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		Description   string             `json:"description" minLength:"1" maxLength:"200" doc:"Expense description"`
+		Payee         string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
+		Description   string             `json:"description,omitempty" maxLength:"200" doc:"Optional expense description (payee or description is required)"`
 		ExpenseDate   string             `json:"expense_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
 		Icon          string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon (auto-suggested if omitted)"`
 		Category      string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
@@ -68,6 +70,7 @@ type createExpenseInput struct {
 }
 
 type expenseEditFieldsBody struct {
+	Payee        *string            `json:"payee,omitempty" maxLength:"120"`
 	Description  *string            `json:"description,omitempty" maxLength:"200"`
 	ExpenseDate  *string            `json:"expense_date,omitempty" maxLength:"10"`
 	Icon         *string            `json:"icon,omitempty" maxLength:"32"`
@@ -251,14 +254,27 @@ func (s *server) handleSuggestTags(ctx context.Context, in *tagSuggestInput) (*t
 		log.Printf("list expenses for tag suggest failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to compute tag suggestions")
 	}
+	payee := strings.TrimSpace(in.Payee)
+	desc := strings.TrimSpace(in.Description)
 	history := buildMerchantHistory(exps)
-	tags, icon := ledger.SuggestTags(in.Description, history)
+	tags, icon := ledger.SuggestTags(expenseMatchKey(payee, desc), history)
+	if len(tags) == 0 && payee != "" && desc != "" {
+		descTags, descIcon := ledger.SuggestTags(desc, history)
+		if len(descTags) > 0 {
+			tags = descTags
+		}
+		if icon == "" || icon == "🧾" {
+			icon = descIcon
+		}
+	}
 	if tags == nil {
 		tags = []string{}
 	}
 	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
-	category, catIcon := ledger.SuggestCategory(in.Description, tags, buildCategoryHistory(exps), groupCats)
-	if icon == "" || icon == "🧾" {
+	category, catIcon := ledger.SuggestCategoryFromFields(payee, desc, tags, buildCategoryHistory(exps), groupCats)
+	if catIcon != "" && catIcon != "🧾" {
+		icon = catIcon
+	} else if icon == "" || icon == "🧾" {
 		icon = catIcon
 	}
 	out := &tagSuggestOutput{}
@@ -273,9 +289,9 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		return nil, err
 	}
 
-	desc := strings.TrimSpace(in.Body.Description)
-	if desc == "" {
-		return nil, huma.Error422UnprocessableEntity("description must not be empty")
+	payee, desc, err := validatePayeeAndDescription(in.Body.Payee, in.Body.Description)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 	expDate, err := validateISODate(in.Body.ExpenseDate)
 	if err != nil {
@@ -372,14 +388,18 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			if listErr != nil {
 				return listErr
 			}
-			suggestedCat, suggestedIcon := ledger.SuggestCategory(desc, normTags, buildCategoryHistory(exps), groupCats)
+			suggestedCat, suggestedIcon := ledger.SuggestCategoryFromFields(payee, desc, normTags, buildCategoryHistory(exps), groupCats)
 			category = suggestedCat
 			if icon == "" {
-				_, tagIcon := ledger.SuggestTags(desc, buildMerchantHistory(exps))
-				if tagIcon != "" && tagIcon != "🧾" {
-					icon = tagIcon
-				} else {
+				if suggestedIcon != "" && suggestedIcon != "🧾" {
 					icon = suggestedIcon
+				} else {
+					_, tagIcon := ledger.SuggestTags(expenseMatchKey(payee, desc), buildMerchantHistory(exps))
+					if tagIcon != "" && tagIcon != "🧾" {
+						icon = tagIcon
+					} else {
+						icon = suggestedIcon
+					}
 				}
 			}
 		}
@@ -389,7 +409,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			if listErr != nil {
 				return listErr
 			}
-			_, tagIcon := ledger.SuggestTags(desc, buildMerchantHistory(exps))
+			_, tagIcon := ledger.SuggestTags(expenseMatchKey(payee, desc), buildMerchantHistory(exps))
 			if tagIcon != "" && tagIcon != "🧾" {
 				icon = tagIcon
 			} else {
@@ -409,6 +429,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		if _, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
 			ID:                expID,
 			GroupID:           group.ID,
+			Payee:             payee,
 			Description:       desc,
 			Icon:              icon,
 			Category:          category,
@@ -422,7 +443,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			TaxCents:          taxCents,
 			TipCents:          tipCents,
 			ReceiptUri:        receiptURI,
-			ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalCents, desc),
+			ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalCents, expenseMatchKey(payee, desc)),
 			DeletedAt:         sql.NullString{},
 			CreatedBy:         caller.ID,
 			CreatedAt:         now,
@@ -459,7 +480,9 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			}
 		}
 
+		title := expenseDisplayTitle(payee, desc)
 		auditAfter := expenseAuditState{
+			Payee:        payee,
 			Description:  desc,
 			ExpenseDate:  expDate,
 			AmountCents:  splitRes.TotalCents,
@@ -469,7 +492,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			Category:     category,
 			Tags:         normTags,
 		}
-		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, desc, ledger.FormatCents(splitRes.TotalCents))
+		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, ledger.FormatCents(splitRes.TotalCents))
 		pushBody = summary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
@@ -503,6 +526,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			createdRule, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
 				ID:              db.NewID(),
 				GroupID:         group.ID,
+				Payee:           payee,
 				Description:     desc,
 				Icon:            icon,
 				Category:        category,
@@ -537,7 +561,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				EntityID:    createdRule.ID,
 				Action:      "recurring_created",
 				ActorUserID: caller.ID,
-				Summary:     fmt.Sprintf("%s set %s (%s) to repeat monthly", caller.Name, desc, ledger.FormatCents(splitRes.TotalCents)),
+				Summary:     fmt.Sprintf("%s set %s (%s) to repeat monthly", caller.Name, title, ledger.FormatCents(splitRes.TotalCents)),
 				BeforeJson:  sql.NullString{},
 				AfterJson:   sql.NullString{String: marshalJSONString(recurringAudit, "{}"), Valid: true},
 				CreatedAt:   now,
@@ -655,8 +679,16 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 			return huma.Error409Conflict("cannot edit a deleted expense")
 		}
 
-		if in.Body.Description != nil && strings.TrimSpace(*in.Body.Description) == "" {
-			return huma.Error422UnprocessableEntity("description must not be empty")
+		mergedPayee := existing.Payee
+		if in.Body.Payee != nil {
+			mergedPayee = *in.Body.Payee
+		}
+		mergedDesc := existing.Description
+		if in.Body.Description != nil {
+			mergedDesc = *in.Body.Description
+		}
+		if _, _, err := validatePayeeAndDescription(mergedPayee, mergedDesc); err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
 		}
 		if in.Body.ExpenseDate != nil {
 			if _, err := validateISODate(*in.Body.ExpenseDate); err != nil {
@@ -856,13 +888,17 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			return err
 		}
 
-		desc := existing.Description
+		rawPayee := existing.Payee
+		if in.Body.Payee != nil {
+			rawPayee = *in.Body.Payee
+		}
+		rawDesc := existing.Description
 		if in.Body.Description != nil {
-			trimmed := strings.TrimSpace(*in.Body.Description)
-			if trimmed == "" {
-				return huma.Error422UnprocessableEntity("description must not be empty")
-			}
-			desc = trimmed
+			rawDesc = *in.Body.Description
+		}
+		payee, desc, err := validatePayeeAndDescription(rawPayee, rawDesc)
+		if err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
 		}
 
 		expDate := existing.ExpenseDate
@@ -1000,6 +1036,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			beforeOwed[sp.UserID] = sp.OwedCents
 		}
 		beforeState := expenseAuditState{
+			Payee:        existing.Payee,
 			Description:  existing.Description,
 			ExpenseDate:  existing.ExpenseDate,
 			AmountCents:  existing.AmountCents,
@@ -1012,6 +1049,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 
 		now := db.NowRFC3339()
 		updated, err := q.UpdateExpense(ctx, sqlc.UpdateExpenseParams{
+			Payee:             payee,
 			Description:       desc,
 			Icon:              icon,
 			Category:          category,
@@ -1025,7 +1063,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			TaxCents:          taxCents,
 			TipCents:          tipCents,
 			ReceiptUri:        receiptURI,
-			ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalCents, desc),
+			ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalCents, expenseMatchKey(payee, desc)),
 			UpdatedAt:         now,
 			ID:                existing.ID,
 			GroupID:           group.ID,
@@ -1077,16 +1115,18 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			return err
 		}
 
-		summary := fmt.Sprintf("%s edited %s", caller.Name, desc)
+		title := expenseDisplayTitle(payee, desc)
+		summary := fmt.Sprintf("%s edited %s", caller.Name, title)
 		if existing.AmountCents != updated.AmountCents {
 			summary = fmt.Sprintf("%s edited %s (%s → %s)",
-				caller.Name, desc, ledger.FormatCents(existing.AmountCents), ledger.FormatCents(updated.AmountCents))
+				caller.Name, title, ledger.FormatCents(existing.AmountCents), ledger.FormatCents(updated.AmountCents))
 		}
 		pushBody = summary
 		if adjDelta != 0 || adjDetail != "" {
 			pushBody = fmt.Sprintf("%s — post-settlement adjustment above the settlement line", summary)
 		}
 		afterState := expenseAuditState{
+			Payee:         updated.Payee,
 			Description:   updated.Description,
 			ExpenseDate:   updated.ExpenseDate,
 			AmountCents:   updated.AmountCents,
@@ -1214,12 +1254,13 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			return err
 		}
 
-		summary := fmt.Sprintf("%s deleted %s (%s)", caller.Name, deleted.Description, ledger.FormatCents(existing.AmountCents))
+		summary := fmt.Sprintf("%s deleted %s (%s)", caller.Name, expenseDisplayTitle(deleted.Payee, deleted.Description), ledger.FormatCents(existing.AmountCents))
 		if adjDelta != 0 || adjDetail != "" {
 			pushBody = fmt.Sprintf("%s — post-settlement adjustment reversal above the settlement line", summary)
 		}
 
 		beforeState := expenseAuditState{
+			Payee:        existing.Payee,
 			Description:  existing.Description,
 			ExpenseDate:  existing.ExpenseDate,
 			AmountCents:  existing.AmountCents,
@@ -1229,6 +1270,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			Category:     existing.Category,
 		}
 		afterState := expenseAuditState{
+			Payee:         deleted.Payee,
 			Description:   deleted.Description,
 			ExpenseDate:   deleted.ExpenseDate,
 			AmountCents:   0,
@@ -1338,6 +1380,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 		}
 
 		afterState := expenseAuditState{
+			Payee:         restored.Payee,
 			Description:   restored.Description,
 			ExpenseDate:   restored.ExpenseDate,
 			AmountCents:   restored.AmountCents,
@@ -1355,7 +1398,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			EntityID:    restored.ID,
 			Action:      "restored",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s restored %s (%s)", caller.Name, restored.Description, ledger.FormatCents(restored.AmountCents)),
+			Summary:     fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatCents(restored.AmountCents)),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -1416,7 +1459,7 @@ func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput
 		if exp.DeletedAt.Valid {
 			return huma.Error409Conflict("cannot comment on a deleted expense")
 		}
-		expDesc = exp.Description
+		expDesc = expenseDisplayTitle(exp.Payee, exp.Description)
 
 		now := db.NowRFC3339()
 		c, err := q.CreateExpenseComment(ctx, sqlc.CreateExpenseCommentParams{
@@ -1488,7 +1531,7 @@ func verifyReactionTargetInGroup(ctx context.Context, q *sqlc.Queries, groupID, 
 			}
 			return "", "", err
 		}
-		return exp.Description, exp.ID, nil
+		return expenseDisplayTitle(exp.Payee, exp.Description), exp.ID, nil
 	case "comment":
 		c, err := q.GetExpenseCommentInGroup(ctx, sqlc.GetExpenseCommentInGroupParams{
 			ID:      entityID,

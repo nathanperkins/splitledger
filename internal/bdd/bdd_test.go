@@ -46,6 +46,7 @@ func TestFeatures(t *testing.T) {
 			})
 			registerSteps(ctx, sc)
 			registerCategorySteps(ctx, sc)
+			registerPayeeSteps(ctx, sc)
 		},
 		Options: &godog.Options{
 			Format:   "pretty",
@@ -110,6 +111,7 @@ func TestPhase2ExtrasFeatures(t *testing.T) {
 			registerRefundSteps(ctx, sc)
 			registerPhase2ExtrasSteps(ctx, sc)
 			registerCategorySteps(ctx, sc)
+			registerPayeeSteps(ctx, sc)
 		},
 		Options: &godog.Options{
 			Format:   "pretty",

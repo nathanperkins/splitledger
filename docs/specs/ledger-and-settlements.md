@@ -23,15 +23,16 @@ Positive `net[U]` means **the group owes `U`**. Negative `net[U]` means **`U` ow
 
 Every expense records:
 - `expense_date` (`YYYY-MM-DD`, location-agnostic calendar date)
-- `description`
-- `icon` (optional single emoji summarizing the entry, auto-suggested from category/tags/merchant)
+- `payee` (optional store/vendor/recipient name, max 120 chars; at least one of `payee` or `description` is required)
+- `description` (optional expense description/memo, max 200 chars; at least one of `payee` or `description` is required)
+- `icon` (optional single emoji summarizing the entry, auto-suggested from category/tags/payee)
 - `category` (one exclusive category from the group's customizable category list, e.g., `"Groceries"`, `"Dining"`, `"Pets"`, defaulting to `"Other"` if no signal matches)
 - `tags[]` (freeform lowercase tags, e.g., `["groceries", "weekly", "date-night"]`)
 - `metadata` (optional arbitrary JSON key/value map, e.g., `{"merchant": "Costco", "order_id": "1234"}`)
 - `amount_cents`, `currency` (`"USD"`)
 - `paid_by_user_id`, `split_mode`, `splits`
 - `receipt_uri` (optional; see [architecture.md](./architecture.md))
-- `import_fingerprint` (SHA-256 fingerprint of normalized date, integer cents, and merchant name for duplicate detection)
+- `import_fingerprint` (SHA-256 fingerprint of normalized date, integer cents, and payee name for duplicate detection)
 - `items[]` (when itemized), `tax_cents`, `tip_cents`
 - `comments[]`
 - `reactions[]` (arbitrary list of `{ emoji, user_id, created_at }` entries on expenses and comments)
@@ -66,16 +67,18 @@ Every expense records:
 - Every expense belongs to **exactly one exclusive `category`** chosen from the group's customizable category list (giving non-overlapping budget rollups that sum directly to Net Spend), while also supporting **multiple freeform `tags[]`** (for cross-cutting labels like `#costco`, `#date-night`, `#vet`, `#reimbursable`) plus optional key/value **`metadata`**.
 - **Auto-suggestion pipeline** (applied as editable suggestions on create, receipt scan, recurring creation, and statement import):
   - **Category suggestion priority** (always resolves to a category currently configured on the group, falling back to `"Other"`):
-    1. **Deterministic description keyword rules:** Specific phrases (e.g., *Target Household* → `Household`, *Uber Eats* → `Dining`, *Lift Tickets* → `Travel`) win before broader merchant/category keywords (*Trader Joe's* → `Groceries`, *PG&E / Sonic* → `Utilities`, *BART / Parking* → `Transport`).
-    2. **Explicit tag signals:** Tags matching a configured group category name (including custom categories like `#pets` → `Pets`) or standard aliases (e.g., `#coffee` → `Dining`, `#rent` → `Housing`).
-    3. **Group merchant history:** Reuses the category from previously recorded expenses matching the normalized merchant key or token overlap coefficient `>= 0.4` with at least two meaningful shared tokens.
-    4. **Fallback:** `"Other"`.
+    1. **Deterministic description keyword rules:** Specific item/memo phrases on `description` (e.g., *Ibuprofen & bandages* → `Health`, *Yoga mat* → `Health`, *Coffee beans* → `Dining`) win first so the purchase reason overrides generic retail merchants.
+    2. **Deterministic payee keyword rules:** Falls back to `payee` keywords (e.g., *Trader Joe's* → `Groceries`, *PG&E / Sonic* → `Utilities`, *BART / Parking* → `Transport`) when `description` has no keyword match.
+    3. **Explicit tag signals:** Tags matching a configured group category name (including custom categories like `#pets` → `Pets`) or standard aliases (e.g., `#coffee` → `Dining`, `#rent` → `Housing`).
+    4. **Group merchant history:** Reuses the category from previously recorded expenses keyed by `payee` (falling back to `description` when `payee` is empty), matching normalized keys or token overlap coefficient `>= 0.4` with at least two meaningful shared tokens.
+    5. **Fallback:** `"Other"`.
     - Statement imports also honor an explicit CSV `Category` column (such as Splitwise exports) before falling back to the suggestion pipeline.
   - **Auto-tagging pipeline:** Reuses tags from group merchant history (exact normalized merchant key or overlap `>= 0.4` with `>= 2` meaningful shared tokens), local keyword rules, and AI suggestions during receipt scanning or opt-in PDF statement extraction.
-- Filtering the ledger supports free-text search (description, category, comments, adjustments, refunds), **exact category filtering** (`?category=`, case-insensitive), and **tag filtering** (`?tag=`) — filters never alter header balance totals.
+- Both `payee` and `description` are rendered without repeating text when only one is set (or when both match case-insensitively).
+- Filtering the ledger supports free-text search (payee, description, category, comments, adjustments, refunds), **exact category filtering** (`?category=`, case-insensitive), and **tag filtering** (`?tag=`) — filters never alter header balance totals.
 
 ### 3.2 Icon vs. Arbitrary Emoji Reactions
-- `icon`: Optional single visual emoji next to the expense title for quick scannability (auto-suggested from tags/category/merchant, user-editable).
+- `icon`: Optional single visual emoji next to the expense title for quick scannability (auto-suggested from tags/category/payee, user-editable).
 - `reactions[]`: An **arbitrary list** of emoji reactions attached to any expense or comment (multiple members can react with any emoji, add multiple emojis, or toggle their own reaction off).
 
 ---
@@ -138,13 +141,13 @@ flowchart TD
 - `users(id, email UNIQUE, name, avatar_url, venmo_handle, google_sub, created_at)`
 - `groups(id, name, icon, default_split_mode, default_split_config_json, simplify_debts, categories_json, created_at)`
 - `group_members(group_id, user_id, role, joined_at)`
-- `expenses(id, group_id, description, icon, category, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at)`
+- `expenses(id, group_id, payee, description, icon, category, tags_json, metadata_json, expense_date, amount_cents, currency, paid_by_user_id, split_mode, tax_cents, tip_cents, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at)`
 - `expense_splits(id, expense_id, user_id, owed_cents, share_value)`
 - `expense_items(id, expense_id, name, amount_cents, quantity, assigned_user_ids_json)`
 - `expense_comments(id, expense_id, user_id, body, created_at)`
 - `reactions(id, group_id, entity_type, entity_id, user_id, emoji, created_at)`
 - `settlements(id, group_id, from_user_id, to_user_id, amount_cents, method, note, settled_date, created_by, created_at)`
 - `user_checkpoints(id, group_id, user_id, settlement_id, seq, settled_date, created_at)`
-- `expense_user_snapshots(id, expense_id, user_checkpoint_id, user_id, description, icon, category, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at)`
+- `expense_user_snapshots(id, expense_id, user_checkpoint_id, user_id, payee, description, icon, category, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at)`
 - `adjustments(id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id, baseline_total_cents, baseline_splits_json, updated_total_cents, updated_splits_json, delta_cents, summary, settled_checkpoint_id, created_by, created_at, updated_at)`
 - `activity_logs(id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at)`

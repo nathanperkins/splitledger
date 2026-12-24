@@ -56,8 +56,8 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 8 {
-		t.Fatalf("schema_migrations count = %d, want 8", count)
+	if count != 9 {
+		t.Fatalf("schema_migrations count = %d, want 9", count)
 	}
 }
 
@@ -155,8 +155,8 @@ func TestMigration006To007UpgradePreservesRowsAndFKs(t *testing.T) {
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 8 {
-		t.Fatalf("schema_migrations count = %d, want 8", migCount)
+	if migCount != 9 {
+		t.Fatalf("schema_migrations count = %d, want 9", migCount)
 	}
 
 	// Confirm both pre-007 rows survived intact.
@@ -307,8 +307,8 @@ func TestMigration007To008UpgradeBackfillsCategoriesAndPreservesFKs(t *testing.T
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 8 {
-		t.Fatalf("schema_migrations count = %d, want 8", migCount)
+	if migCount != 9 {
+		t.Fatalf("schema_migrations count = %d, want 9", migCount)
 	}
 
 	var groupCats string
@@ -371,6 +371,123 @@ func TestMigration007To008UpgradeBackfillsCategoriesAndPreservesFKs(t *testing.T
 	if fkRows.Next() {
 		_ = fkRows.Close()
 		t.Fatal("expected 0 foreign_key_check violations after migration 008")
+	}
+	_ = fkRows.Close()
+}
+
+func TestMigration008To009UpgradeAddsPayeeAndPreservesFKs(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_009.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-009 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "009_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if len(preVersions) != 8 {
+		_ = preDB.Close()
+		t.Fatalf("expected 8 pre-009 migrations, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_sam', 'sam@example.com', 'Sam', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, category, tags_json, expense_date, amount_cents, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Weekly groceries', 'Groceries', '["groceries"]', '2026-12-01', 10000, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO recurring_rules (id, group_id, description, category, tags_json, amount_cents, paid_by_user_id, split_mode, day_of_month, next_run_date, active, created_by, created_at, updated_at) VALUES ('rr_1', 'g_1', 'Fiber internet', 'Utilities', '["internet"]', 5000, 'u_alex', 'default', 1, '2026-12-01', 1, 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at) VALUES ('s_1', 'g_1', 'u_sam', 'u_alex', 5000, 'venmo', '2026-12-10', 'u_sam', '` + now + `')`,
+		`INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at) VALUES ('c_1', 'g_1', 'u_sam', 's_1', 1, '2026-12-10', '` + now + `')`,
+		`INSERT INTO expense_user_snapshots (id, expense_id, user_checkpoint_id, user_id, description, icon, category, expense_date, total_cents, paid_by_user_id, owed_cents, user_net_cents, splits_json, created_at) VALUES ('snap_1', 'e_1', 'c_1', 'u_sam', 'Weekly groceries', '🛒', 'Groceries', '2026-12-01', 10000, 'u_alex', 5000, -5000, '{"u_alex":5000,"u_sam":5000}', '` + now + `')`,
+		`INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at) VALUES ('d_1', 'u_alex', 'g_1', 'generic', 'local_csv', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_cents, category, tags_json, paid_by_user_id, fingerprint) VALUES ('dr_1', 'd_1', 0, '2026-12-06', 'Uber Ride', 2400, 'Transport', '["transport"]', 'u_alex', 'fp_1')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-009 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-009 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 009 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var migCount int
+	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	if migCount != 9 {
+		t.Fatalf("schema_migrations count = %d, want 9", migCount)
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{`SELECT payee || '|' || description FROM expenses WHERE id = 'e_1'`, `|Weekly groceries`},
+		{`SELECT payee || '|' || description FROM recurring_rules WHERE id = 'rr_1'`, `|Fiber internet`},
+		{`SELECT payee || '|' || description FROM expense_user_snapshots WHERE id = 'snap_1'`, `|Weekly groceries`},
+		{`SELECT payee || '|' || description FROM import_draft_rows WHERE id = 'dr_1'`, `|Uber Ride`},
+	} {
+		var got string
+		if err := upgraded.QueryRowContext(ctx, tc.query).Scan(&got); err != nil {
+			t.Fatalf("query %q: %v", tc.query, err)
+		}
+		if got != tc.want {
+			t.Fatalf("query %q = %q, want %q", tc.query, got, tc.want)
+		}
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 009")
 	}
 	_ = fkRows.Close()
 }

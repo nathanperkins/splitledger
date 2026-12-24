@@ -42,6 +42,7 @@ type TransferSuggestionDTO struct {
 // OpenExpenseSummaryDTO describes an unsettled expense above the caller's settlement line.
 type OpenExpenseSummaryDTO struct {
 	ID           string             `json:"id"`
+	Payee        string             `json:"payee"`
 	Description  string             `json:"description"`
 	Icon         string             `json:"icon"`
 	Category     string             `json:"category"`
@@ -70,6 +71,7 @@ type SettledItemDTO struct {
 	CheckpointSeq      int                `json:"checkpoint_seq"`
 	CheckpointLabel    string             `json:"checkpoint_label"`
 	SettledDate        string             `json:"settled_date"`
+	Payee              string             `json:"payee"`
 	Description        string             `json:"description"`
 	Icon               string             `json:"icon"`
 	Category           string             `json:"category"`
@@ -563,7 +565,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			continue
 		}
 		if qLower != "" {
-			fields := append([]string{exp.Description, expCategory}, commentsByExp[exp.ID]...)
+			fields := append([]string{exp.Payee, exp.Description, expCategory}, commentsByExp[exp.ID]...)
 			if !matchesQueryFilter(qLower, fields...) {
 				continue
 			}
@@ -586,6 +588,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 
 		openExpenses = append(openExpenses, OpenExpenseSummaryDTO{
 			ID:           exp.ID,
+			Payee:        exp.Payee,
 			Description:  exp.Description,
 			Icon:         exp.Icon,
 			Category:     expCategory,
@@ -632,7 +635,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			continue
 		}
 		if qLower != "" {
-			fields := []string{r.Description, parent.Description, r.Note}
+			fields := []string{r.Description, parent.Payee, parent.Description, r.Note}
 			if !matchesQueryFilter(qLower, fields...) {
 				continue
 			}
@@ -652,7 +655,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			itemNamesByExp[r.ExpenseID] = itemNames
 		}
 		openRefunds = append(openRefunds, refundToDTO(
-			r, parent.Description, itemNames, members.Names, caller.ID, latestCP, settledRefundIDs[r.ID],
+			r, expenseDisplayTitle(parent.Payee, parent.Description), itemNames, members.Names, caller.ID, latestCP, settledRefundIDs[r.ID],
 		))
 	}
 
@@ -672,7 +675,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			continue
 		}
 		if qLower != "" {
-			fields := append([]string{exp.Description, adj.Summary}, commentsByExp[exp.ID]...)
+			fields := append([]string{exp.Payee, exp.Description, adj.Summary}, commentsByExp[exp.ID]...)
 			if !matchesQueryFilter(qLower, fields...) {
 				continue
 			}
@@ -751,7 +754,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				continue
 			}
 			if qLower != "" {
-				fields := append([]string{exp.Description, adj.Summary}, commentsByExp[exp.ID]...)
+				fields := append([]string{exp.Payee, exp.Description, adj.Summary}, commentsByExp[exp.ID]...)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
@@ -776,7 +779,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				continue
 			}
 			if qLower != "" {
-				fields := append([]string{sn.Description, exp.Description, snapCat}, commentsByExp[sn.ExpenseID]...)
+				fields := append([]string{sn.Payee, exp.Payee, sn.Description, exp.Description, snapCat}, commentsByExp[sn.ExpenseID]...)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
@@ -800,6 +803,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CheckpointSeq:      int(sn.CheckpointSeq),
 				CheckpointLabel:    checkpointLabel(int(sn.CheckpointSeq)),
 				SettledDate:        sn.CheckpointSettledDate,
+				Payee:              sn.Payee,
 				Description:        sn.Description,
 				Icon:               sn.Icon,
 				Category:           snapCat,
@@ -830,7 +834,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				continue
 			}
 			if qLower != "" {
-				fields := []string{rs.Description, parent.Description}
+				fields := []string{rs.Description, parent.Payee, parent.Description}
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
@@ -876,7 +880,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		if !matchesTagFilter(tags, normTag) {
 			continue
 		}
-		if qLower != "" && !matchesQueryFilter(qLower, rr.Description) {
+		if qLower != "" && !matchesQueryFilter(qLower, rr.Payee, rr.Description) {
 			continue
 		}
 		dueRecurring = append(dueRecurring, recurringRuleToDTO(rr, members.Names, asOf))

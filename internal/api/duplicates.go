@@ -33,6 +33,7 @@ func nullableFingerprint(dateISO string, amountCents int64, description string) 
 // DuplicateMatchDTO describes an active group expense that may duplicate a candidate.
 type DuplicateMatchDTO struct {
 	ExpenseID    string  `json:"expense_id"`
+	Payee        string  `json:"payee"`
 	Description  string  `json:"description"`
 	ExpenseDate  string  `json:"expense_date"`
 	AmountCents  int64   `json:"amount_cents"`
@@ -48,7 +49,8 @@ type DuplicateMatchDTO struct {
 type CheckDuplicatesInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		Description      string `json:"description" minLength:"1" maxLength:"200" doc:"Candidate expense description"`
+		Payee            string `json:"payee,omitempty" maxLength:"120" doc:"Optional candidate payee name"`
+		Description      string `json:"description,omitempty" maxLength:"200" doc:"Optional candidate expense description"`
 		ExpenseDate      string `json:"expense_date" maxLength:"10" doc:"Candidate ISO date (YYYY-MM-DD)"`
 		AmountCents      int64  `json:"amount_cents" minimum:"1" doc:"Candidate amount in cents"`
 		ExcludeExpenseID string `json:"exclude_expense_id,omitempty" maxLength:"128" doc:"Optional expense ID to exclude when editing"`
@@ -85,9 +87,9 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 		return nil, err
 	}
 
-	desc := strings.TrimSpace(in.Body.Description)
-	if desc == "" {
-		return nil, huma.Error422UnprocessableEntity("description must not be empty")
+	payee, desc, err := validatePayeeAndDescription(in.Body.Payee, in.Body.Description)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 	expDate, err := validateISODate(in.Body.ExpenseDate)
 	if err != nil {
@@ -104,7 +106,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 	maxDate := parsedDate.AddDate(0, 0, ledger.DuplicateDateWindowDays).Format("2006-01-02")
 
 	excludeID := strings.TrimSpace(in.Body.ExcludeExpenseID)
-	fingerprint := ledger.ExpenseFingerprint(expDate, in.Body.AmountCents, desc)
+	fingerprint := ledger.ExpenseFingerprint(expDate, in.Body.AmountCents, expenseMatchKey(payee, desc))
 
 	resp := CheckDuplicatesResponse{
 		Fingerprint: fingerprint,
@@ -133,6 +135,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 		for _, ex := range candidates {
 			existing = append(existing, ledger.DuplicateExisting{
 				ExpenseID:         ex.ID,
+				Payee:             ex.Payee,
 				Description:       ex.Description,
 				ExpenseDate:       ex.ExpenseDate,
 				AmountCents:       ex.AmountCents,
@@ -142,6 +145,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 			})
 		}
 		matches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
+			Payee:            payee,
 			Description:      desc,
 			ExpenseDate:      expDate,
 			AmountCents:      in.Body.AmountCents,
@@ -155,6 +159,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 		for _, m := range matches {
 			dtos = append(dtos, DuplicateMatchDTO{
 				ExpenseID:    m.ExpenseID,
+				Payee:        m.Payee,
 				Description:  m.Description,
 				ExpenseDate:  m.ExpenseDate,
 				AmountCents:  m.AmountCents,
@@ -192,11 +197,11 @@ func formatDuplicateReasonLabel(reason string, dayDiff int) string {
 	case ledger.DuplicateReasonSimilarExpense:
 		switch absDays {
 		case 0:
-			return "Same amount & date, similar merchant"
+			return "Same amount & date, similar payee"
 		case 1:
-			return "Same amount, 1 day apart, similar merchant"
+			return "Same amount, 1 day apart, similar payee"
 		default:
-			return fmt.Sprintf("Same amount, %d days apart, similar merchant", absDays)
+			return fmt.Sprintf("Same amount, %d days apart, similar payee", absDays)
 		}
 	case ledger.DuplicateReasonSameAmountDate:
 		switch absDays {
