@@ -22,6 +22,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
+	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
@@ -185,6 +186,47 @@ func TestPhase3PushFeatures(t *testing.T) {
 	}
 }
 
+func TestStatementImportFeatures(t *testing.T) {
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			sc := newScenarioContext(t)
+			ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+				sc.statementPDFSpy = &bddStatementPDFSpy{
+					model: statement.NewGeminiPDFExtractor("", "").Model(),
+					res: statement.ParseResult{
+						Source:     statement.SourcePDF,
+						ParserMode: statement.ModeGeminiPDF,
+						Rows: []statement.ParsedRow{
+							{Date: "2026-12-20", Description: "BILT DINING", AmountCents: 4500, IsRefund: false, SuggestedTags: []string{"dining"}},
+						},
+					},
+				}
+				if err := sc.startServer("development", true, auth.OAuthConfig{}); err != nil {
+					return c, err
+				}
+				return c, nil
+			})
+			ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+				sc.cleanup()
+				return c, nil
+			})
+			registerSteps(ctx, sc)
+			registerStatementImportSteps(ctx, sc)
+		},
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"../../specs/05_statement_import_drafts.feature"},
+			Tags:     "@phase4 && @api",
+			Strict:   true,
+			TestingT: t,
+		},
+	}
+
+	if suite.Run() != 0 {
+		t.Fatal("non-zero status returned, failed to run statement import feature tests")
+	}
+}
+
 type pendingItemized struct {
 	description string
 	date        string
@@ -232,6 +274,7 @@ type scenarioContext struct {
 	expensesByDesc        map[string]string
 	recurringByDesc       map[string]string
 	commentsByBody        map[string]string
+	draftsByAlias         map[string]string
 	cpLabels              map[string]map[string]string // label -> userID -> checkpointID
 	lastExpense           *api.ExpenseDetailDTO
 	lastRefund            *api.RefundDTO
@@ -263,6 +306,9 @@ type scenarioContext struct {
 	env                   string
 	balanceBeforeDue      map[string]int64
 	receiptExtractor      receipt.Extractor
+	statementPDFSpy       *bddStatementPDFSpy
+	lastImportDraft       *api.ImportDraftDTO
+	lastCommitResp        *api.CommitImportDraftResponse
 	configuredGeminiModel string
 	lastScan              *api.ScanReceiptResponse
 	receiptDraftItems     []receiptItemDraft
@@ -281,6 +327,7 @@ func newScenarioContext(t *testing.T) *scenarioContext {
 		expensesByDesc:   make(map[string]string),
 		recurringByDesc:  make(map[string]string),
 		commentsByBody:   make(map[string]string),
+		draftsByAlias:    make(map[string]string),
 		cpLabels:         make(map[string]map[string]string),
 		balanceBeforeDue: make(map[string]int64),
 		allowSeedOwed:    true,
@@ -322,16 +369,22 @@ func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth a
 		pushSvc = push.NewService(push.NewSQLCStore(sc.queries), pushSender, vapidPublicKey)
 	}
 
+	var stmtPDF statement.PDFExtractor
+	if sc.statementPDFSpy != nil {
+		stmtPDF = sc.statementPDFSpy
+	}
+
 	router, _ := api.NewRouter(api.Deps{
-		DB:       sqlDB,
-		Queries:  sc.queries,
-		Sessions: sessions,
-		OAuth:    oauth,
-		Storage:  store,
-		Receipts: sc.receiptExtractor,
-		Push:     pushSvc,
-		Env:      env,
-		DevAuth:  devAuth,
+		DB:           sqlDB,
+		Queries:      sc.queries,
+		Sessions:     sessions,
+		OAuth:        oauth,
+		Storage:      store,
+		Receipts:     sc.receiptExtractor,
+		StatementPDF: stmtPDF,
+		Push:         pushSvc,
+		Env:          env,
+		DevAuth:      devAuth,
 	})
 	sc.server = httptest.NewServer(router)
 	sc.client = &http.Client{

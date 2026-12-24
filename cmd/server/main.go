@@ -26,6 +26,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/seed"
+	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
@@ -75,6 +76,7 @@ func main() {
 	}
 
 	receiptScanner := receipt.NewScanner(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
+	statementPDF := statement.NewGeminiPDFExtractor(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
 
 	queries := sqlc.New(dbConn)
 	var pushSvc *push.Service
@@ -93,15 +95,16 @@ func main() {
 	}
 
 	r, _ := api.NewRouter(api.Deps{
-		DB:       dbConn,
-		Queries:  queries,
-		Sessions: sessions,
-		OAuth:    oauthCfg,
-		Storage:  localStore,
-		Receipts: receiptScanner,
-		Push:     pushSvc,
-		Env:      env,
-		DevAuth:  devAuth,
+		DB:           dbConn,
+		Queries:      queries,
+		Sessions:     sessions,
+		OAuth:        oauthCfg,
+		Storage:      localStore,
+		Receipts:     receiptScanner,
+		StatementPDF: statementPDF,
+		Push:         pushSvc,
+		Env:          env,
+		DevAuth:      devAuth,
 	})
 
 	if devAuth {

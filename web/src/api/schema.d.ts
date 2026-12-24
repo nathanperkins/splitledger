@@ -652,6 +652,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/import-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List private import drafts
+         * @description Returns only the authenticated caller's private statement import drafts with summary counts (active drafts by default).
+         */
+        get: operations["list-import-drafts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import-drafts/{draftId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get private import draft
+         * @description Returns a single caller-owned statement import draft and its candidate rows. Strictly 403 Forbidden for any other user.
+         */
+        get: operations["get-import-draft"];
+        put?: never;
+        post?: never;
+        /**
+         * Discard import draft
+         * @description Deletes a caller-owned import draft and cascades all of its rows.
+         */
+        delete: operations["delete-import-draft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import-drafts/{draftId}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit selected draft rows
+         * @description Atomically commits all selected uncommitted rows into group expenses and confirmed proportional linked refunds.
+         */
+        post: operations["commit-import-draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/import-drafts/{draftId}/rows/{rowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard draft row
+         * @description Deletes an uncommitted row from a caller-owned import draft.
+         */
+        delete: operations["delete-import-draft-row"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit draft row
+         * @description Updates fields on an uncommitted row inside a caller-owned import draft and refreshes fingerprint and duplicate/refund suggestions.
+         */
+        patch: operations["update-import-draft-row"];
+        trace?: never;
+    };
     "/api/invites/{token}": {
         parameters: {
             query?: never;
@@ -867,6 +955,20 @@ export interface components {
             readonly $schema?: string;
             fingerprint: string;
             matches: components["schemas"]["DuplicateMatchDTO"][] | null;
+        };
+        CommitImportDraftResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CommitImportDraftResponse.json
+             */
+            readonly $schema?: string;
+            cleared: boolean;
+            committed_expenses: components["schemas"]["ExpenseDetailDTO"][] | null;
+            committed_refunds: components["schemas"]["RefundDTO"][] | null;
+            draft: components["schemas"]["ImportDraftDTO"];
+            /** Format: int64 */
+            remaining_uncommitted_count: number;
         };
         ConfirmRecurringInputBody: {
             /**
@@ -1490,6 +1592,98 @@ export interface components {
             id: string;
             summary: string;
         };
+        ImportDraftDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ImportDraftDTO.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            committed_rows: number;
+            created_at: string;
+            /** Format: int64 */
+            duplicate_rows: number;
+            filename_hint: string;
+            id: string;
+            owner_user_id: string;
+            /** @enum {string} */
+            parser_mode: "local_csv" | "local_pdf" | "gemini_pdf" | "mock_pdf";
+            rows: components["schemas"]["ImportDraftRowDTO"][] | null;
+            /** Format: int64 */
+            selected_rows: number;
+            /** @enum {string} */
+            source: "usaa" | "citi" | "usbank" | "bilt" | "splitwise" | "generic" | "pdf";
+            target_group_id: string;
+            /** Format: int64 */
+            total_rows: number;
+            /** Format: int64 */
+            uncommitted_rows: number;
+            updated_at: string;
+            warnings: string[] | null;
+        };
+        ImportDraftRowDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            committed_at?: string;
+            committed_expense_id?: string;
+            committed_refund_id?: string;
+            description: string;
+            draft_id: string;
+            duplicate_of_description?: string;
+            duplicate_of_expense_id?: string;
+            duplicate_reason?: string;
+            duplicate_reason_label?: string;
+            fingerprint: string;
+            id: string;
+            is_refund: boolean;
+            paid_by_user_id: string;
+            row_date: string;
+            /** Format: int64 */
+            row_index: number;
+            selected: boolean;
+            split_config: components["schemas"]["ImportSplitConfig"];
+            /** @enum {string} */
+            split_mode: "default" | "equal" | "exact" | "percent" | "shares";
+            suggested_parent_description?: string;
+            suggested_parent_expense_id?: string;
+            tags: string[] | null;
+        };
+        ImportDraftSummaryDTO: {
+            /** Format: int64 */
+            committed_rows: number;
+            created_at: string;
+            /** Format: int64 */
+            duplicate_rows: number;
+            filename_hint: string;
+            id: string;
+            owner_user_id: string;
+            /** @enum {string} */
+            parser_mode: "local_csv" | "local_pdf" | "gemini_pdf" | "mock_pdf";
+            /** Format: int64 */
+            selected_rows: number;
+            /** @enum {string} */
+            source: "usaa" | "citi" | "usbank" | "bilt" | "splitwise" | "generic" | "pdf";
+            target_group_id: string;
+            /** Format: int64 */
+            total_rows: number;
+            /** Format: int64 */
+            uncommitted_rows: number;
+            updated_at: string;
+            warnings: string[] | null;
+        };
+        ImportSplitConfig: {
+            exact_cents?: {
+                [key: string]: number;
+            };
+            participants?: string[] | null;
+            percents?: {
+                [key: string]: number;
+            };
+            shares?: {
+                [key: string]: number;
+            };
+        };
         InvitePreviewDTO: {
             /**
              * Format: uri
@@ -1540,6 +1734,15 @@ export interface components {
              */
             readonly $schema?: string;
             groups: components["schemas"]["GroupSummaryDTO"][] | null;
+        };
+        ListImportDraftsOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ListImportDraftsOutputBody.json
+             */
+            readonly $schema?: string;
+            drafts: components["schemas"]["ImportDraftSummaryDTO"][] | null;
         };
         ListRecurringOutputBody: {
             /**
@@ -1601,6 +1804,40 @@ export interface components {
             updated_at: string;
             /** Format: int64 */
             user_net_cents: number;
+        };
+        PatchImportDraftRowInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PatchImportDraftRowInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Positive amount in cents
+             */
+            amount_cents?: number;
+            /** @description Merchant or expense description */
+            description?: string;
+            /** @description Whether row represents a merchant refund/credit */
+            is_refund?: boolean;
+            /** @description Group member user ID paying (or receiving refund) */
+            paid_by_user_id?: string;
+            /** @description ISO transaction date (YYYY-MM-DD) */
+            row_date?: string;
+            /** @description Whether row is selected for commit */
+            selected?: boolean;
+            /** @description Per-row split configuration when split_mode is not 'default' */
+            split_config?: components["schemas"]["ImportSplitConfig"];
+            /**
+             * @description Split mode override or 'default' to inherit group default
+             * @enum {string}
+             */
+            split_mode?: "default" | "equal" | "exact" | "percent" | "shares";
+            /** @description Linked parent expense ID for refund rows (empty string clears) */
+            suggested_parent_expense_id?: string;
+            /** @description Normalized category tags */
+            tags?: string[] | null;
         };
         PatchRefundInputBody: {
             /**
@@ -3339,6 +3576,208 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-import-drafts": {
+        parameters: {
+            query?: {
+                /** @description Optional target group ID filter */
+                group_id?: string;
+                /** @description When true, includes fully committed drafts in addition to active drafts */
+                include_cleared?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListImportDraftsOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-import-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import draft identifier */
+                draftId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDraftDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-import-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import draft identifier */
+                draftId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "commit-import-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import draft identifier */
+                draftId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitImportDraftResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-import-draft-row": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import draft identifier */
+                draftId: string;
+                /** @description Import draft row identifier */
+                rowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDraftDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-import-draft-row": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import draft identifier */
+                draftId: string;
+                /** @description Import draft row identifier */
+                rowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchImportDraftRowInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDraftDTO"];
                 };
             };
             /** @description Error */
