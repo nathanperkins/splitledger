@@ -8,7 +8,7 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build
 
-FROM golang:1.26-alpine AS go-builder
+FROM golang:1.27-alpine AS go-builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/splitle
 
 FROM litestream/litestream:0.5.21-scratch AS litestream
 
-FROM alpine:3.21
+FROM alpine:3.25
 RUN apk upgrade --no-cache \
 	&& apk add --no-cache ca-certificates tzdata \
 	&& addgroup -g 10001 -S splitledger \
