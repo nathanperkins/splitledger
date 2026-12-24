@@ -19,7 +19,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/splitle
 FROM litestream/litestream:0.5.21-scratch AS litestream
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk upgrade --no-cache \
+	&& apk add --no-cache ca-certificates tzdata \
 	&& addgroup -g 10001 -S splitledger \
 	&& adduser -u 10001 -S -G splitledger -h /app splitledger
 

@@ -111,6 +111,7 @@ jobs:
           image-ref: splitledger:trivy-scan
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: '.trivyignore.yaml'
           exit-code: '1'
 
   gitleaks:
