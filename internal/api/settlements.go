@@ -871,6 +871,11 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		log.Printf("ledger load due recurring rules failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to load due recurring bills")
 	}
+	dueCounts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+	if err != nil {
+		log.Printf("ledger load recurring instance counts failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load recurring bill counts")
+	}
 	dueRecurring := make([]RecurringRuleDTO, 0, len(dueRecurringRows))
 	for _, rr := range dueRecurringRows {
 		if !matchesCategoryFilter(rr.Category, filterCategory) {
@@ -883,7 +888,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		if qLower != "" && !matchesQueryFilter(qLower, rr.Payee, rr.Description) {
 			continue
 		}
-		dueRecurring = append(dueRecurring, recurringRuleToDTO(rr, members.Names, asOf))
+		dto := recurringRuleToDTO(rr, members.Names, asOf)
+		dto.InstanceCount = dueCounts[rr.ID]
+		dueRecurring = append(dueRecurring, dto)
 	}
 
 	return &getLedgerOutput{

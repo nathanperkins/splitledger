@@ -7,15 +7,18 @@ export type AppRoute =
   | { kind: 'tab'; groupId: string; tab: AppTab; month?: string }
   | { kind: 'expense'; groupId: string; expenseId: string }
   | { kind: 'settlement'; groupId: string; checkpointId: string }
+  | { kind: 'recurring'; groupId: string; ruleId: string }
   | { kind: 'legacy-deep-link'; groupId: string | null; expenseId: string | null };
 
-export type ExpenseBackOrigin = 'ledger' | 'activity' | 'settlement';
+export type ExpenseBackOrigin = 'ledger' | 'activity' | 'settlement' | 'recurring' | 'settings' | 'expense';
 
 export interface AppHistoryState {
   appNav: true;
   depth: number;
   backTo?: ExpenseBackOrigin;
   backCheckpointId?: string;
+  backRuleId?: string;
+  backExpenseId?: string;
 }
 
 export const PENDING_ROUTE_KEY = 'splitledger.pending_route';
@@ -123,6 +126,9 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
       if (section === 'settlements') {
         return { kind: 'settlement', groupId, checkpointId: itemId };
       }
+      if (section === 'recurring') {
+        return { kind: 'recurring', groupId, ruleId: itemId };
+      }
     }
   }
 
@@ -154,6 +160,8 @@ export function buildRoutePath(route: AppRoute): string {
       return `/groups/${encodeURIComponent(route.groupId)}/expenses/${encodeURIComponent(route.expenseId)}`;
     case 'settlement':
       return `/groups/${encodeURIComponent(route.groupId)}/settlements/${encodeURIComponent(route.checkpointId)}`;
+    case 'recurring':
+      return `/groups/${encodeURIComponent(route.groupId)}/recurring/${encodeURIComponent(route.ruleId)}`;
     case 'legacy-deep-link': {
       if (route.groupId && route.expenseId) {
         return `/groups/${encodeURIComponent(route.groupId)}/expenses/${encodeURIComponent(route.expenseId)}`;
@@ -189,7 +197,10 @@ export function readHistoryBackTo(state: unknown): ExpenseBackOrigin | undefined
   }
   return state.backTo === 'ledger' ||
     state.backTo === 'activity' ||
-    state.backTo === 'settlement'
+    state.backTo === 'settlement' ||
+    state.backTo === 'recurring' ||
+    state.backTo === 'settings' ||
+    state.backTo === 'expense'
     ? state.backTo
     : undefined;
 }
@@ -203,10 +214,30 @@ export function readHistoryBackCheckpointId(state: unknown): string | undefined 
     : undefined;
 }
 
+export function readHistoryBackRuleId(state: unknown): string | undefined {
+  if (!isAppHistoryState(state)) {
+    return undefined;
+  }
+  return typeof state.backRuleId === 'string' && state.backRuleId.trim()
+    ? state.backRuleId.trim()
+    : undefined;
+}
+
+export function readHistoryBackExpenseId(state: unknown): string | undefined {
+  if (!isAppHistoryState(state)) {
+    return undefined;
+  }
+  return typeof state.backExpenseId === 'string' && state.backExpenseId.trim()
+    ? state.backExpenseId.trim()
+    : undefined;
+}
+
 export function makeHistoryState(
   depth: number,
   backTo?: ExpenseBackOrigin,
   backCheckpointId?: string,
+  backRuleId?: string,
+  backExpenseId?: string,
 ): AppHistoryState {
   const normalized = Number.isInteger(depth) && depth >= 0 ? depth : 0;
   const state: AppHistoryState = { appNav: true, depth: normalized };
@@ -215,6 +246,12 @@ export function makeHistoryState(
   }
   if (backCheckpointId && backCheckpointId.trim()) {
     state.backCheckpointId = backCheckpointId.trim();
+  }
+  if (backRuleId && backRuleId.trim()) {
+    state.backRuleId = backRuleId.trim();
+  }
+  if (backExpenseId && backExpenseId.trim()) {
+    state.backExpenseId = backExpenseId.trim();
   }
   return state;
 }

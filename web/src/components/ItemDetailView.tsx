@@ -6,6 +6,7 @@ import {
   type ExpenseDetailDTO,
   type ExpenseEditFields,
   type GroupMemberDTO,
+  type RecurringRuleDTO,
 } from '../api/client';
 import {
   minorToInputValue,
@@ -43,10 +44,12 @@ interface ItemDetailViewProps {
   groupCategories: string[];
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
+  recurringRules?: RecurringRuleDTO[];
   currentUserId: string;
   currentUserName: string;
   backLabel?: string;
   onBack: () => void;
+  onOpenRecurring?: (ruleId: string) => void;
   onMutated: () => void;
 }
 
@@ -127,10 +130,12 @@ export function ItemDetailView({
   groupCategories,
   suggestedTags = [],
   suggestedMetadataKeys = [],
+  recurringRules = [],
   currentUserId,
   currentUserName,
   backLabel = 'Back to Ledger',
   onBack,
+  onOpenRecurring,
   onMutated,
 }: ItemDetailViewProps) {
   const [detail, setDetail] = useState<ExpenseDetailDTO | null>(null);
@@ -165,6 +170,9 @@ export function ItemDetailView({
   const [receiptImgError, setReceiptImgError] = useState(false);
   const [mutatingRefundIds, setMutatingRefundIds] = useState<Set<string>>(() => new Set());
   const mutatingRefundIdsRef = useRef<Set<string>>(new Set());
+  const [recurringPickerOpen, setRecurringPickerOpen] = useState(false);
+  const [selectedRuleId, setSelectedRuleId] = useState('');
+  const [mutatingRecurringLink, setMutatingRecurringLink] = useState(false);
   const refreshSeqRef = useRef(0);
 
   // Guard async handlers against stale groupId/expenseId switches or unmounts.
@@ -671,6 +679,166 @@ export function ItemDetailView({
                   ))}
               </dl>
             )}
+            {(() => {
+              const linkedRuleId = detail.recurring_rule_id ?? '';
+              const linkedRule = linkedRuleId
+                ? recurringRules.find((r) => r.id === linkedRuleId)
+                : undefined;
+              const linkedRuleTitle = linkedRule
+                ? formatExpenseTitle(linkedRule.payee, linkedRule.description)
+                : 'Recurring rule';
+              const showLinkBar = Boolean(linkedRuleId) || (!isDeleted && recurringRules.length > 0);
+              if (!showLinkBar) {
+                return null;
+              }
+              const handleLinkRule = async () => {
+                const targetId = selectedRuleId || recurringRules[0]?.id;
+                if (!targetId || mutatingRecurringLink) {
+                  return;
+                }
+                const keyAtStart = contextKey;
+                setActionError('');
+                setMutatingRecurringLink(true);
+                try {
+                  const res = await api.attachExpenseToRecurring(groupId, targetId, detail.id);
+                  if (activeKeyRef.current !== keyAtStart) {
+                    return;
+                  }
+                  setDetail(res.expense);
+                  setRecurringPickerOpen(false);
+                  onMutated();
+                } catch (err) {
+                  if (activeKeyRef.current !== keyAtStart) {
+                    return;
+                  }
+                  setActionError(
+                    err instanceof Error ? err.message : 'Failed to link expense to recurring bill.',
+                  );
+                } finally {
+                  if (activeKeyRef.current === keyAtStart) {
+                    setMutatingRecurringLink(false);
+                  }
+                }
+              };
+              const handleUnlinkRule = async () => {
+                if (!linkedRuleId || mutatingRecurringLink) {
+                  return;
+                }
+                const keyAtStart = contextKey;
+                setActionError('');
+                setMutatingRecurringLink(true);
+                try {
+                  const res = await api.detachExpenseFromRecurring(groupId, linkedRuleId, detail.id);
+                  if (activeKeyRef.current !== keyAtStart) {
+                    return;
+                  }
+                  setDetail(res.expense);
+                  setRecurringPickerOpen(false);
+                  onMutated();
+                } catch (err) {
+                  if (activeKeyRef.current !== keyAtStart) {
+                    return;
+                  }
+                  setActionError(
+                    err instanceof Error ? err.message : 'Failed to unlink expense from recurring bill.',
+                  );
+                } finally {
+                  if (activeKeyRef.current === keyAtStart) {
+                    setMutatingRecurringLink(false);
+                  }
+                }
+              };
+              return (
+                <div className="item-recurring-bar">
+                  {linkedRuleId && !recurringPickerOpen ? (
+                    <>
+                      {onOpenRecurring ? (
+                        <button
+                          type="button"
+                          className="chip item-recurring-pill"
+                          onClick={() => onOpenRecurring(linkedRuleId)}
+                        >
+                          <span aria-hidden="true">🔁</span> Recurring: {linkedRuleTitle}
+                        </button>
+                      ) : (
+                        <span className="badge badge-accent">
+                          <span aria-hidden="true">🔁</span> Recurring: {linkedRuleTitle}
+                        </span>
+                      )}
+                      {!isDeleted && recurringRules.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={mutatingRecurringLink}
+                          onClick={() => {
+                            setSelectedRuleId(linkedRuleId);
+                            setRecurringPickerOpen(true);
+                          }}
+                        >
+                          Change
+                        </button>
+                      )}
+                      {!isDeleted && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={mutatingRecurringLink}
+                          onClick={() => void handleUnlinkRule()}
+                        >
+                          {mutatingRecurringLink ? 'Unlinking…' : 'Unlink'}
+                        </button>
+                      )}
+                    </>
+                  ) : !linkedRuleId && !recurringPickerOpen ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setSelectedRuleId(recurringRules[0]?.id ?? '');
+                        setRecurringPickerOpen(true);
+                      }}
+                    >
+                      <span aria-hidden="true">🔁</span> Link to recurring bill
+                    </button>
+                  ) : (
+                    <div className="item-recurring-picker">
+                      <label htmlFor="item-recurring-select" className="visually-hidden">
+                        Select recurring bill
+                      </label>
+                      <select
+                        id="item-recurring-select"
+                        className="input input-compact"
+                        value={selectedRuleId || recurringRules[0]?.id || ''}
+                        onChange={(e) => setSelectedRuleId(e.target.value)}
+                      >
+                        {recurringRules.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {formatExpenseTitle(r.payee, r.description)} ({formatMinor(r.amount_minor)})
+                            {!r.active ? ' [Stopped]' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={mutatingRecurringLink}
+                        onClick={() => void handleLinkRule()}
+                      >
+                        {mutatingRecurringLink ? 'Linking…' : 'Link'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={mutatingRecurringLink}
+                        onClick={() => setRecurringPickerOpen(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="detail-amount-block">

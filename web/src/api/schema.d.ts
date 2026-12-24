@@ -459,7 +459,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get recurring bill detail and instance history
+         * @description Returns an active or stopped recurring bill rule along with linked expense instances and cost trend statistics.
+         */
+        get: operations["get-recurring-rule"];
         put?: never;
         post?: never;
         /**
@@ -469,7 +473,11 @@ export interface paths {
         delete: operations["stop-recurring-rule"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update recurring bill rule
+         * @description Non-retroactively updates an active recurring bill rule without modifying previously posted expenses.
+         */
+        patch: operations["update-recurring-rule"];
         trace?: never;
     };
     "/api/groups/{groupId}/recurring/{ruleId}/confirm": {
@@ -486,6 +494,66 @@ export interface paths {
          * @description Atomically posts the expense above the settlement line (with optional amount/date/payer adjustments) and advances next_run_date by one cadence period.
          */
         post: operations["confirm-recurring-rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/recurring/{ruleId}/expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Attach an existing expense to a recurring rule
+         * @description Associates an existing non-deleted group expense with this recurring rule without affecting balances or checkpoints.
+         */
+        post: operations["attach-expense-to-recurring-rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/recurring/{ruleId}/expenses/{expenseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Detach an expense from a recurring rule
+         * @description Unlinks a linked expense from this recurring rule without deleting the expense or affecting balances.
+         */
+        delete: operations["detach-expense-from-recurring-rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/recurring/{ruleId}/linkable-expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List linkable expenses for a recurring rule
+         * @description Returns up to 50 non-deleted expenses in the group not currently attached to this recurring rule.
+         */
+        get: operations["list-linkable-recurring-expenses"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -978,6 +1046,16 @@ export interface components {
             updated_total_minor: number;
             /** Format: int64 */
             updated_user_net_minor: number;
+        };
+        AttachExpenseToRecurringInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AttachExpenseToRecurringInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Existing expense ID to attach to this recurring rule */
+            expense_id: string;
         };
         AuthSessionOutputBody: {
             /**
@@ -1870,6 +1948,21 @@ export interface components {
             /** Format: int64 */
             your_balance_minor: number;
         };
+        LinkableExpenseDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            category: string;
+            currency: string;
+            current_recurring_rule_id?: string;
+            current_recurring_rule_title?: string;
+            description: string;
+            expense_date: string;
+            icon: string;
+            id: string;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            payee: string;
+        };
         ListGroupsOutputBody: {
             /**
              * Format: uri
@@ -1887,6 +1980,15 @@ export interface components {
              */
             readonly $schema?: string;
             drafts: components["schemas"]["ImportDraftSummaryDTO"][] | null;
+        };
+        ListLinkableExpensesOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ListLinkableExpensesOutputBody.json
+             */
+            readonly $schema?: string;
+            expenses: components["schemas"]["LinkableExpenseDTO"][] | null;
         };
         ListRecurringOutputBody: {
             /**
@@ -2110,6 +2212,33 @@ export interface components {
             /** @description Configured Gemini model name when live extraction is enabled */
             gemini_model: string;
         };
+        RecurringExpenseLinkOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RecurringExpenseLinkOutputBody.json
+             */
+            readonly $schema?: string;
+            expense: components["schemas"]["ExpenseDetailDTO"];
+            rule: components["schemas"]["RecurringRuleDTO"];
+        };
+        RecurringInstanceDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            category: string;
+            currency: string;
+            description: string;
+            expense_date: string;
+            icon: string;
+            id: string;
+            is_settled: boolean;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            payee: string;
+            split_mode: string;
+            /** Format: int64 */
+            user_net_minor: number;
+        };
         RecurringRuleDTO: {
             /**
              * Format: uri
@@ -2132,6 +2261,8 @@ export interface components {
             group_id: string;
             icon: string;
             id: string;
+            /** Format: int64 */
+            instance_count: number;
             is_due: boolean;
             next_run_date: string;
             paid_by_name: string;
@@ -2142,6 +2273,17 @@ export interface components {
             split_mode: "default" | "equal" | "exact" | "percent" | "shares";
             tags: string[] | null;
             updated_at: string;
+        };
+        RecurringRuleDetailDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RecurringRuleDetailDTO.json
+             */
+            readonly $schema?: string;
+            instances: components["schemas"]["RecurringInstanceDTO"][] | null;
+            rule: components["schemas"]["RecurringRuleDTO"];
+            stats: components["schemas"]["RecurringStatsDTO"];
         };
         RecurringRuleWrappedOutputBody: {
             /**
@@ -2167,6 +2309,26 @@ export interface components {
             shares?: {
                 [key: string]: number;
             };
+        };
+        RecurringStatsDTO: {
+            /** Format: int64 */
+            average_minor: number;
+            /** Format: int64 */
+            delta_from_prev_minor: number;
+            has_previous: boolean;
+            /** Format: int64 */
+            instance_count: number;
+            latest_date: string;
+            /** Format: int64 */
+            latest_minor: number;
+            /** Format: int64 */
+            max_minor: number;
+            /** Format: int64 */
+            min_minor: number;
+            /** Format: int64 */
+            previous_minor: number;
+            /** Format: int64 */
+            total_minor: number;
         };
         RefundDTO: {
             /**
@@ -2572,6 +2734,64 @@ export interface components {
             name?: string;
             /** @description Updated Venmo handle (empty string clears it) */
             venmo_handle?: string;
+        };
+        UpdateRecurringInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UpdateRecurringInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Optional updated expected amount in cents
+             */
+            amount_minor?: number;
+            /** @description Optional updated exclusive category */
+            category?: string;
+            /** @description Optional updated ISO currency code */
+            currency?: string;
+            /**
+             * Format: int64
+             * @description Optional updated anchor day of month (1..31)
+             */
+            day_of_month?: number;
+            /** @description Optional updated description */
+            description?: string;
+            /** @description Exact cent amounts per user ID */
+            exact_minor?: {
+                [key: string]: number;
+            };
+            /**
+             * @description Optional updated recurrence cadence
+             * @enum {string}
+             */
+            frequency?: "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+            /** @description Optional updated emoji icon */
+            icon?: string;
+            /** @description Optional updated next due ISO date (YYYY-MM-DD) */
+            next_run_date?: string;
+            /** @description Optional updated usual payer user ID */
+            paid_by_user_id?: string;
+            /** @description Participant IDs for equal splits */
+            participants?: string[] | null;
+            /** @description Optional updated payee name */
+            payee?: string;
+            /** @description Percentages per user ID (summing to 100) */
+            percents?: {
+                [key: string]: number;
+            };
+            /** @description Positive share weights per user ID */
+            shares?: {
+                [key: string]: number;
+            };
+            /**
+             * @description Optional updated split mode
+             * @enum {string}
+             */
+            split_mode?: "default" | "equal" | "exact" | "percent" | "shares";
+            /** @description Optional replacement tags list */
+            tags?: string[] | null;
         };
         UserCheckpointDTO: {
             created_at: string;
@@ -3599,6 +3819,43 @@ export interface operations {
             };
         };
     };
+    "get-recurring-rule": {
+        parameters: {
+            query?: {
+                /** @description Optional ISO date (YYYY-MM-DD) used to evaluate due state; defaults to today UTC */
+                as_of?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Recurring rule identifier */
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecurringRuleDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "stop-recurring-rule": {
         parameters: {
             query?: never;
@@ -3612,6 +3869,44 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecurringRuleWrappedOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-recurring-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Recurring rule identifier */
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRecurringInputBody"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -3658,6 +3953,117 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfirmRecurringOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "attach-expense-to-recurring-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Recurring rule identifier */
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachExpenseToRecurringInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecurringExpenseLinkOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "detach-expense-from-recurring-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Recurring rule identifier */
+                ruleId: string;
+                /** @description Linked expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecurringExpenseLinkOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-linkable-recurring-expenses": {
+        parameters: {
+            query?: {
+                /** @description Optional case-insensitive filter matching payee, description, date, or amount */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Recurring rule identifier */
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListLinkableExpensesOutputBody"];
                 };
             };
             /** @description Error */

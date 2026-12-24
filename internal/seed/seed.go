@@ -449,6 +449,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		return grp.ID, fmt.Errorf("seed Oct groceries: %w", err)
 	}
 
+	var octPGE idResp
 	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"payee":           "PG&E",
 		"description":     "October Electric & Gas",
@@ -460,7 +461,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
 		"tags":            []string{"utilities"},
-	}, http.StatusCreated, nil); err != nil {
+	}, http.StatusCreated, &octPGE); err != nil {
 		return grp.ID, fmt.Errorf("seed Oct utilities: %w", err)
 	}
 
@@ -565,6 +566,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		return grp.ID, fmt.Errorf("seed Nov concert: %w", err)
 	}
 
+	var novPGE idResp
 	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"payee":           "PG&E",
 		"description":     "November Electric & Gas",
@@ -576,7 +578,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
 		"tags":            []string{"utilities"},
-	}, http.StatusCreated, nil); err != nil {
+	}, http.StatusCreated, &novPGE); err != nil {
 		return grp.ID, fmt.Errorf("seed Nov utilities: %w", err)
 	}
 
@@ -610,6 +612,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		return grp.ID, fmt.Errorf("seed TJ's groceries: %w", err)
 	}
 
+	var decPGE idResp
 	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"payee":           "PG&E",
 		"description":     "Electric Bill",
@@ -621,7 +624,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
 		"tags":            []string{"utilities"},
-	}, http.StatusCreated, nil); err != nil {
+	}, http.StatusCreated, &decPGE); err != nil {
 		return grp.ID, fmt.Errorf("seed electric bill: %w", err)
 	}
 
@@ -1051,6 +1054,32 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	for _, rule := range recurringRules {
 		if err := c.do(ctx, alex.ID, http.MethodPost, base+"/recurring", rule, http.StatusCreated, nil); err != nil {
 			return grp.ID, fmt.Errorf("seed recurring rule %q: %w", rule["description"], err)
+		}
+	}
+
+	// Non-due PG&E monthly rule linked to the 3 existing historical PG&E expenses
+	// ($96.00 -> $112.00 -> $40.00) so demo mode shows real history & trend with zero balance impact.
+	var pgeRule idResp
+	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/recurring", map[string]any{
+		"payee":           "PG&E",
+		"description":     "Electric & Gas",
+		"icon":            "⚡",
+		"category":        "Utilities",
+		"tags":            []string{"utilities"},
+		"amount_minor":    9600,
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "default",
+		"frequency":       "monthly",
+		"day_of_month":    18,
+		"next_run_date":   "2027-01-18",
+	}, http.StatusCreated, &pgeRule); err != nil {
+		return grp.ID, fmt.Errorf("seed PG&E recurring rule: %w", err)
+	}
+	for _, expID := range []string{octPGE.ID, novPGE.ID, decPGE.ID} {
+		if err := c.do(ctx, alex.ID, http.MethodPost, base+"/recurring/"+pgeRule.ID+"/expenses", map[string]any{
+			"expense_id": expID,
+		}, http.StatusOK, nil); err != nil {
+			return grp.ID, fmt.Errorf("link PG&E expense %s to recurring rule: %w", expID, err)
 		}
 	}
 

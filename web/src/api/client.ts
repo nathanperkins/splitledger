@@ -28,7 +28,13 @@ type RawSettlementDetailAdjustmentDTO =
 type RawSettlementCycleSpendingDTO =
   components['schemas']['SettlementCycleSpendingDTO'];
 type RawRecurringRuleDTO = components['schemas']['RecurringRuleDTO'];
+type RawRecurringInstanceDTO = components['schemas']['RecurringInstanceDTO'];
+type RawRecurringStatsDTO = components['schemas']['RecurringStatsDTO'];
+type RawRecurringRuleDetailDTO = components['schemas']['RecurringRuleDetailDTO'];
+type RawLinkableExpenseDTO = components['schemas']['LinkableExpenseDTO'];
 type RawListRecurringResponse = components['schemas']['ListRecurringOutputBody'];
+type RawListLinkableExpensesResponse = components['schemas']['ListLinkableExpensesOutputBody'];
+type RawRecurringExpenseLinkResponse = components['schemas']['RecurringExpenseLinkOutputBody'];
 type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurringOutputBody'];
 type RawRecurringRuleWrappedResponse = components['schemas']['RecurringRuleWrappedOutputBody'];
 type RawCheckDuplicatesResponse = components['schemas']['CheckDuplicatesResponse'];
@@ -271,6 +277,14 @@ export type SettlementCheckpointDetailResponse = Omit<
 export type RecurringRuleDTO = Omit<RawRecurringRuleDTO, 'tags'> & {
   tags: string[];
 };
+export type RecurringInstanceDTO = RawRecurringInstanceDTO;
+export type RecurringStatsDTO = RawRecurringStatsDTO;
+export type RecurringRuleDetailDTO = Omit<RawRecurringRuleDetailDTO, 'rule' | 'instances'> & {
+  rule: RecurringRuleDTO;
+  instances: RecurringInstanceDTO[];
+};
+export type LinkableExpenseDTO = RawLinkableExpenseDTO;
+export type UpdateRecurringInput = components['schemas']['UpdateRecurringInputBody'];
 export type ListRecurringResponse = {
   rules: RecurringRuleDTO[];
   due_suggestions: RecurringRuleDTO[];
@@ -942,6 +956,82 @@ export const api = {
     return {
       rules: (raw.rules ?? []).map(normRecurringRule),
       due_suggestions: (raw.due_suggestions ?? []).map(normRecurringRule),
+    };
+  },
+
+  getRecurringRule: async (
+    groupId: string,
+    ruleId: string,
+    signal?: AbortSignal,
+  ): Promise<RecurringRuleDetailDTO> => {
+    const raw = await request<RawRecurringRuleDetailDTO>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}`,
+      { signal },
+    );
+    return {
+      rule: normRecurringRule(raw.rule),
+      instances: raw.instances ?? [],
+      stats: raw.stats,
+    };
+  },
+
+  updateRecurringRule: async (
+    groupId: string,
+    ruleId: string,
+    body: UpdateRecurringInput,
+  ): Promise<{ rule: RecurringRuleDTO }> => {
+    const raw = await request<RawRecurringRuleWrappedResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}`,
+      { method: 'PATCH', body },
+    );
+    return { rule: normRecurringRule(raw.rule) };
+  },
+
+  listLinkableExpenses: async (
+    groupId: string,
+    ruleId: string,
+    q?: string,
+    signal?: AbortSignal,
+  ): Promise<LinkableExpenseDTO[]> => {
+    const params = new URLSearchParams();
+    if (q && q.trim()) {
+      params.set('q', q.trim());
+    }
+    const qs = params.toString();
+    const raw = await request<RawListLinkableExpensesResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}/linkable-expenses${qs ? `?${qs}` : ''}`,
+      { signal },
+    );
+    return raw.expenses ?? [];
+  },
+
+  attachExpenseToRecurring: async (
+    groupId: string,
+    ruleId: string,
+    expenseId: string,
+  ): Promise<{ expense: ExpenseDetailDTO; rule: RecurringRuleDTO }> => {
+    const raw = await request<RawRecurringExpenseLinkResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}/expenses`,
+      { method: 'POST', body: { expense_id: expenseId } },
+    );
+    return {
+      expense: normExpenseDetail(raw.expense),
+      rule: normRecurringRule(raw.rule),
+    };
+  },
+
+  detachExpenseFromRecurring: async (
+    groupId: string,
+    ruleId: string,
+    expenseId: string,
+  ): Promise<{ expense: ExpenseDetailDTO; rule: RecurringRuleDTO }> => {
+    const raw = await request<RawRecurringExpenseLinkResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}/expenses/${encodeURIComponent(expenseId)}`,
+      { method: 'DELETE' },
+    );
+    return {
+      expense: normExpenseDetail(raw.expense),
+      rule: normRecurringRule(raw.rule),
     };
   },
 

@@ -26,6 +26,11 @@ func registerPhase2ExtrasSteps(ctx *godog.ScenarioContext, sc *scenarioContext) 
 	ctx.Step(`^the duplicate confirmation is rejected with HTTP 409 Conflict and no duplicate expense is created$`, sc.thenDuplicateConfirmRejected409)
 	ctx.Step(`^"([^"]*)" skips the suggested "([^"]*)" bill for "([^"]*)"$`, sc.whenUserSkipsRecurring)
 	ctx.Step(`^the rule's next_run_date advances to "([^"]*)" without creating a new expense$`, sc.thenRuleNextRunAdvancesWithoutExpense)
+	ctx.Step(`^"([^"]*)" updates the recurring "([^"]*)" rule amount to "([^"]*)" and frequency to "([^"]*)"$`, sc.whenUserUpdatesRecurringRule)
+	ctx.Step(`^the recurring "([^"]*)" rule has amount "([^"]*)" and frequency "([^"]*)" while the earlier "([^"]*)" and "([^"]*)" expenses remain unchanged$`, sc.thenRecurringRuleUpdatedNonRetroactive)
+	ctx.Step(`^"([^"]*)" attaches expense "([^"]*)" dated "([^"]*)" to recurring rule "([^"]*)"$`, sc.whenUserAttachesExpenseToRecurring)
+	ctx.Step(`^viewing recurring rule "([^"]*)" shows (\d+) linked instances totaling "([^"]*)"$`, sc.thenRecurringRuleDetailShowsStats)
+	ctx.Step(`^"([^"]*)" detaches expense "([^"]*)" dated "([^"]*)" from recurring rule "([^"]*)"$`, sc.whenUserDetachesExpenseFromRecurring)
 
 	// Monthly net spending & tag breakdown
 	ctx.Step(`^"([^"]*)" adds "([^"]*)" expense of "([^"]*)" tagged "([^"]*)" in "([^"]*)"$`, sc.givenAddTaggedExpenseInMonth)
@@ -339,6 +344,167 @@ func (sc *scenarioContext) thenRuleNextRunAdvancesWithoutExpense(wantDate string
 			return fmt.Errorf("unexpected expense created for skipped date 2027-01-01")
 		}
 	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserUpdatesRecurringRule(userName, desc, amtStr, freq string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[desc]
+	if ruleID == "" {
+		return fmt.Errorf("unknown recurring rule %q", desc)
+	}
+	amt, err := parseDollarMinor(amtStr)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Rule api.RecurringRuleDTO `json:"rule"`
+	}
+	code, body, err := sc.doJSON(http.MethodPatch, fmt.Sprintf("/api/groups/%s/recurring/%s", sc.activeGroup, ruleID), map[string]any{
+		"amount_minor": amt,
+		"frequency":    freq,
+	}, u.ID, &res)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("patch recurring rule %q failed (%d): %s", desc, code, string(body))
+	}
+	sc.lastRecurring = &res.Rule
+	return nil
+}
+
+func (sc *scenarioContext) thenRecurringRuleUpdatedNonRetroactive(desc, amtStr, freq, earlier1Str, earlier2Str string) error {
+	ruleID := sc.recurringByDesc[desc]
+	if ruleID == "" {
+		return fmt.Errorf("unknown recurring rule %q", desc)
+	}
+	wantAmt, err := parseDollarMinor(amtStr)
+	if err != nil {
+		return err
+	}
+	want1, err := parseDollarMinor(earlier1Str)
+	if err != nil {
+		return err
+	}
+	want2, err := parseDollarMinor(earlier2Str)
+	if err != nil {
+		return err
+	}
+	var detail api.RecurringRuleDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/recurring/%s", sc.activeGroup, ruleID), nil, sc.activeUserID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get recurring rule %q failed (%d, %v): %s", desc, code, err, string(body))
+	}
+	if detail.Rule.AmountMinor != wantAmt || detail.Rule.Frequency != freq {
+		return fmt.Errorf("rule = (%d, %q), want (%d, %q)", detail.Rule.AmountMinor, detail.Rule.Frequency, wantAmt, freq)
+	}
+	found := map[int64]bool{}
+	for _, inst := range detail.Instances {
+		found[inst.AmountMinor] = true
+	}
+	if !found[want1] || !found[want2] {
+		return fmt.Errorf("expected earlier instances %d and %d unchanged, got %+v", want1, want2, detail.Instances)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) findExpenseIDByDescAndDate(desc, expDate string) (string, error) {
+	l, err := sc.getLedger(sc.activeGroup, sc.activeUserID, true, "", "")
+	if err != nil {
+		return "", err
+	}
+	for _, e := range l.OpenExpenses {
+		if e.Description == desc && e.ExpenseDate == expDate {
+			return e.ID, nil
+		}
+	}
+	for _, e := range l.SettledItems {
+		if e.Description == desc && e.ExpenseDate == expDate {
+			return e.ExpenseID, nil
+		}
+	}
+	return "", fmt.Errorf("expense %q dated %s not found", desc, expDate)
+}
+
+func (sc *scenarioContext) whenUserAttachesExpenseToRecurring(userName, expDesc, expDate, ruleDesc string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[ruleDesc]
+	if ruleID == "" {
+		return fmt.Errorf("unknown recurring rule %q", ruleDesc)
+	}
+	expID, err := sc.findExpenseIDByDescAndDate(expDesc, expDate)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Expense api.ExpenseDetailDTO `json:"expense"`
+		Rule    api.RecurringRuleDTO `json:"rule"`
+	}
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/expenses", sc.activeGroup, ruleID), map[string]any{
+		"expense_id": expID,
+	}, u.ID, &res)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("attach expense failed (%d, %v): %s", code, err, string(body))
+	}
+	sc.lastExpense = &res.Expense
+	sc.lastRecurring = &res.Rule
+	return nil
+}
+
+func (sc *scenarioContext) thenRecurringRuleDetailShowsStats(ruleDesc string, wantCount int, wantTotalStr string) error {
+	ruleID := sc.recurringByDesc[ruleDesc]
+	if ruleID == "" {
+		return fmt.Errorf("unknown recurring rule %q", ruleDesc)
+	}
+	wantTotal, err := parseDollarMinor(wantTotalStr)
+	if err != nil {
+		return err
+	}
+	var detail api.RecurringRuleDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/recurring/%s", sc.activeGroup, ruleID), nil, sc.activeUserID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get recurring rule %q failed (%d, %v): %s", ruleDesc, code, err, string(body))
+	}
+	if detail.Rule.InstanceCount != wantCount || detail.Stats.InstanceCount != wantCount || len(detail.Instances) != wantCount {
+		return fmt.Errorf("instance count mismatch: rule=%d stats=%d instances=%d want=%d",
+			detail.Rule.InstanceCount, detail.Stats.InstanceCount, len(detail.Instances), wantCount)
+	}
+	if detail.Stats.TotalMinor != wantTotal {
+		return fmt.Errorf("stats total_minor = %d, want %d", detail.Stats.TotalMinor, wantTotal)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserDetachesExpenseFromRecurring(userName, expDesc, expDate, ruleDesc string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[ruleDesc]
+	if ruleID == "" {
+		return fmt.Errorf("unknown recurring rule %q", ruleDesc)
+	}
+	expID, err := sc.findExpenseIDByDescAndDate(expDesc, expDate)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Expense api.ExpenseDetailDTO `json:"expense"`
+		Rule    api.RecurringRuleDTO `json:"rule"`
+	}
+	code, body, err := sc.doJSON(http.MethodDelete, fmt.Sprintf("/api/groups/%s/recurring/%s/expenses/%s", sc.activeGroup, ruleID, expID), nil, u.ID, &res)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("detach expense failed (%d, %v): %s", code, err, string(body))
+	}
+	sc.lastExpense = &res.Expense
+	sc.lastRecurring = &res.Rule
 	return nil
 }
 

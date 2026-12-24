@@ -74,6 +74,7 @@ type Expense struct {
 	UpdatedAt         string         `json:"updated_at"`
 	Category          string         `json:"category"`
 	Payee             string         `json:"payee"`
+	RecurringRuleID   sql.NullString `json:"recurring_rule_id"`
 }
 
 type ExpenseComment struct {

@@ -7,6 +7,7 @@ package sqlc
 
 import (
 	"context"
+	"database/sql"
 )
 
 const advanceRecurringRuleNextRun = `-- name: AdvanceRecurringRuleNextRun :one
@@ -59,6 +60,41 @@ func (q *Queries) AdvanceRecurringRuleNextRun(ctx context.Context, arg AdvanceRe
 		&i.Frequency,
 	)
 	return i, err
+}
+
+const countGroupRecurringRuleInstances = `-- name: CountGroupRecurringRuleInstances :many
+SELECT recurring_rule_id, COUNT(*) AS instance_count
+FROM expenses
+WHERE group_id = ? AND recurring_rule_id IS NOT NULL AND deleted_at IS NULL
+GROUP BY recurring_rule_id
+`
+
+type CountGroupRecurringRuleInstancesRow struct {
+	RecurringRuleID sql.NullString `json:"recurring_rule_id"`
+	InstanceCount   int64          `json:"instance_count"`
+}
+
+func (q *Queries) CountGroupRecurringRuleInstances(ctx context.Context, groupID string) ([]CountGroupRecurringRuleInstancesRow, error) {
+	rows, err := q.db.QueryContext(ctx, countGroupRecurringRuleInstances, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountGroupRecurringRuleInstancesRow{}
+	for rows.Next() {
+		var i CountGroupRecurringRuleInstancesRow
+		if err := rows.Scan(&i.RecurringRuleID, &i.InstanceCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const createRecurringRule = `-- name: CreateRecurringRule :one
@@ -319,4 +355,144 @@ func (q *Queries) ListGroupRecurringRules(ctx context.Context, groupID string) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const listRecurringRuleExpenses = `-- name: ListRecurringRuleExpenses :many
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id FROM expenses
+WHERE group_id = ? AND recurring_rule_id = ? AND deleted_at IS NULL
+ORDER BY expense_date DESC, created_at DESC, rowid DESC
+`
+
+type ListRecurringRuleExpensesParams struct {
+	GroupID         string         `json:"group_id"`
+	RecurringRuleID sql.NullString `json:"recurring_rule_id"`
+}
+
+func (q *Queries) ListRecurringRuleExpenses(ctx context.Context, arg ListRecurringRuleExpensesParams) ([]Expense, error) {
+	rows, err := q.db.QueryContext(ctx, listRecurringRuleExpenses, arg.GroupID, arg.RecurringRuleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Expense{}
+	for rows.Next() {
+		var i Expense
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.Description,
+			&i.Icon,
+			&i.TagsJson,
+			&i.MetadataJson,
+			&i.ExpenseDate,
+			&i.AmountMinor,
+			&i.Currency,
+			&i.PaidByUserID,
+			&i.SplitMode,
+			&i.TaxMinor,
+			&i.TipMinor,
+			&i.ReceiptUri,
+			&i.ImportFingerprint,
+			&i.DeletedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Category,
+			&i.Payee,
+			&i.RecurringRuleID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateRecurringRule = `-- name: UpdateRecurringRule :one
+UPDATE recurring_rules
+SET payee = ?,
+    description = ?,
+    icon = ?,
+    category = ?,
+    tags_json = ?,
+    amount_minor = ?,
+    currency = ?,
+    paid_by_user_id = ?,
+    split_mode = ?,
+    split_config_json = ?,
+    frequency = ?,
+    day_of_month = ?,
+    next_run_date = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ?
+RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency
+`
+
+type UpdateRecurringRuleParams struct {
+	Payee           string `json:"payee"`
+	Description     string `json:"description"`
+	Icon            string `json:"icon"`
+	Category        string `json:"category"`
+	TagsJson        string `json:"tags_json"`
+	AmountMinor     int64  `json:"amount_minor"`
+	Currency        string `json:"currency"`
+	PaidByUserID    string `json:"paid_by_user_id"`
+	SplitMode       string `json:"split_mode"`
+	SplitConfigJson string `json:"split_config_json"`
+	Frequency       string `json:"frequency"`
+	DayOfMonth      int64  `json:"day_of_month"`
+	NextRunDate     string `json:"next_run_date"`
+	UpdatedAt       string `json:"updated_at"`
+	ID              string `json:"id"`
+	GroupID         string `json:"group_id"`
+}
+
+func (q *Queries) UpdateRecurringRule(ctx context.Context, arg UpdateRecurringRuleParams) (RecurringRule, error) {
+	row := q.db.QueryRowContext(ctx, updateRecurringRule,
+		arg.Payee,
+		arg.Description,
+		arg.Icon,
+		arg.Category,
+		arg.TagsJson,
+		arg.AmountMinor,
+		arg.Currency,
+		arg.PaidByUserID,
+		arg.SplitMode,
+		arg.SplitConfigJson,
+		arg.Frequency,
+		arg.DayOfMonth,
+		arg.NextRunDate,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.GroupID,
+	)
+	var i RecurringRule
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Description,
+		&i.Icon,
+		&i.TagsJson,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.PaidByUserID,
+		&i.SplitMode,
+		&i.SplitConfigJson,
+		&i.DayOfMonth,
+		&i.NextRunDate,
+		&i.Active,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Category,
+		&i.Payee,
+		&i.Frequency,
+	)
+	return i, err
 }
