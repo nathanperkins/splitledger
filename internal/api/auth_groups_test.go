@@ -685,3 +685,88 @@ func TestCSRFOriginAndSecurityHeadersMiddleware(t *testing.T) {
 		t.Fatalf("cross-site PATCH status = %d, want 403", patchRec.Code)
 	}
 }
+
+func TestGetAuthSession(t *testing.T) {
+	t.Run("dev unauthenticated and authenticated", func(t *testing.T) {
+		h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+
+		rec := h.doJSON(t, http.MethodGet, "/api/auth/session", nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("unauth session status = %d, want 200", rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+			t.Errorf("Cache-Control = %q, want private, no-store", got)
+		}
+		if !strings.Contains(strings.Join(rec.Header().Values("Vary"), ","), "Cookie") {
+			t.Errorf("Vary = %v, want Cookie", rec.Header().Values("Vary"))
+		}
+		var body struct {
+			Authenticated  bool         `json:"authenticated"`
+			User           *api.UserDTO `json:"user"`
+			DevAuthEnabled bool         `json:"dev_auth_enabled"`
+			OAuthEnabled   bool         `json:"oauth_enabled"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode session: %v", err)
+		}
+		if body.Authenticated || body.User != nil {
+			t.Errorf("unauth body = %+v, want authenticated=false user=nil", body)
+		}
+		if !body.DevAuthEnabled || body.OAuthEnabled {
+			t.Errorf("unexpected flags: %+v", body)
+		}
+
+		alexCookie := h.sessionCookie(t, h.alex.ID)
+		authRec := h.doJSON(t, http.MethodGet, "/api/auth/session", nil, alexCookie)
+		if authRec.Code != http.StatusOK {
+			t.Fatalf("auth session status = %d, want 200", authRec.Code)
+		}
+		var authBody struct {
+			Authenticated bool         `json:"authenticated"`
+			User          *api.UserDTO `json:"user"`
+		}
+		if err := json.Unmarshal(authRec.Body.Bytes(), &authBody); err != nil {
+			t.Fatalf("decode auth session: %v", err)
+		}
+		if !authBody.Authenticated || authBody.User == nil || authBody.User.ID != h.alex.ID {
+			t.Errorf("auth body = %+v, want Alex authenticated", authBody)
+		}
+	})
+
+	t.Run("production with oauth configured", func(t *testing.T) {
+		h := newTestHarness(t, "production", true, auth.OAuthConfig{
+			ClientID:     "client-id",
+			ClientSecret: "client-secret",
+			RedirectURL:  "https://splitledger.app/api/auth/google/callback",
+		})
+		rec := h.doJSON(t, http.MethodGet, "/api/auth/session", nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("prod session status = %d, want 200", rec.Code)
+		}
+		var body struct {
+			Authenticated  bool `json:"authenticated"`
+			DevAuthEnabled bool `json:"dev_auth_enabled"`
+			OAuthEnabled   bool `json:"oauth_enabled"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode prod session: %v", err)
+		}
+		if body.DevAuthEnabled {
+			t.Errorf("expected dev_auth_enabled=false in production")
+		}
+		if !body.OAuthEnabled {
+			t.Errorf("expected oauth_enabled=true when OAuth configured")
+		}
+
+		// Also verify cache headers on /api/auth/me (401) and /api/auth/dev-users (403).
+		for _, path := range []string{"/api/auth/me", "/api/auth/dev-users"} {
+			r := h.doJSON(t, http.MethodGet, path, nil, nil)
+			if got := r.Header().Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("%s Cache-Control = %q, want private, no-store", path, got)
+			}
+			if !strings.Contains(strings.Join(r.Header().Values("Vary"), ","), "Cookie") {
+				t.Errorf("%s Vary = %v, want Cookie", path, r.Header().Values("Vary"))
+			}
+		}
+	})
+}

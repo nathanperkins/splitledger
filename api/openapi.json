@@ -236,6 +236,42 @@
         ],
         "type": "object"
       },
+      "AuthSessionOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AuthSessionOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "authenticated": {
+            "description": "Whether the caller has a valid session cookie",
+            "type": "boolean"
+          },
+          "dev_auth_enabled": {
+            "description": "Whether the local dev user switcher is enabled",
+            "type": "boolean"
+          },
+          "oauth_enabled": {
+            "description": "Whether Google OAuth login is configured",
+            "type": "boolean"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserDTO",
+            "description": "Authenticated user profile when signed in"
+          }
+        },
+        "required": [
+          "authenticated",
+          "dev_auth_enabled",
+          "oauth_enabled"
+        ],
+        "type": "object"
+      },
       "CreateCommentInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2635,6 +2671,38 @@
           }
         },
         "summary": "Update current user profile",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/session": {
+      "get": {
+        "description": "Returns current authentication status and enabled login methods without emitting 401/403 when signed out.",
+        "operationId": "get-auth-session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSessionOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get auth session status",
         "tags": [
           "Auth"
         ]

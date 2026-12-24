@@ -88,6 +88,26 @@ export interface paths {
         patch: operations["update-me"];
         trace?: never;
     };
+    "/api/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get auth session status
+         * @description Returns current authentication status and enabled login methods without emitting 401/403 when signed out.
+         */
+        get: operations["get-auth-session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups": {
         parameters: {
             query?: never;
@@ -501,6 +521,22 @@ export interface components {
             updated_total_cents: number;
             /** Format: int64 */
             updated_user_net_cents: number;
+        };
+        AuthSessionOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AuthSessionOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Whether the caller has a valid session cookie */
+            authenticated: boolean;
+            /** @description Whether the local dev user switcher is enabled */
+            dev_auth_enabled: boolean;
+            /** @description Whether Google OAuth login is configured */
+            oauth_enabled: boolean;
+            /** @description Authenticated user profile when signed in */
+            user?: components["schemas"]["UserDTO"];
         };
         CreateCommentInputBody: {
             /**
@@ -1373,6 +1409,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-auth-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSessionOutputBody"];
                 };
             };
             /** @description Error */

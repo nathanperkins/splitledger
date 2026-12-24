@@ -74,9 +74,27 @@ type logoutOutput struct {
 	}
 }
 
+type authSessionOutput struct {
+	Body struct {
+		Authenticated  bool     `json:"authenticated" doc:"Whether the caller has a valid session cookie"`
+		User           *UserDTO `json:"user,omitempty" doc:"Authenticated user profile when signed in"`
+		DevAuthEnabled bool     `json:"dev_auth_enabled" doc:"Whether the local dev user switcher is enabled"`
+		OAuthEnabled   bool     `json:"oauth_enabled" doc:"Whether Google OAuth login is configured"`
+	}
+}
+
 func (s *server) registerAuthRoutes(r *chi.Mux, humaAPI huma.API) {
 	r.Get("/api/auth/google/login", s.handleGoogleLogin)
 	r.Get("/api/auth/google/callback", s.handleGoogleCallback)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-auth-session",
+		Method:      http.MethodGet,
+		Path:        "/api/auth/session",
+		Summary:     "Get auth session status",
+		Description: "Returns current authentication status and enabled login methods without emitting 401/403 when signed out.",
+		Tags:        []string{"Auth"},
+	}, s.handleGetSession)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dev-switch-user",
@@ -308,6 +326,18 @@ func (s *server) handleListDevUsers(ctx context.Context, _ *struct{}) (*devUsers
 	out.Body.Users = make([]UserDTO, 0, len(users))
 	for _, u := range users {
 		out.Body.Users = append(out.Body.Users, userToDTO(u))
+	}
+	return out, nil
+}
+
+func (s *server) handleGetSession(ctx context.Context, _ *struct{}) (*authSessionOutput, error) {
+	out := &authSessionOutput{}
+	out.Body.DevAuthEnabled = s.devAuthEnabled
+	out.Body.OAuthEnabled = s.deps.OAuth.Configured()
+	if user, ok := auth.UserFromContext(ctx); ok {
+		dto := userToDTO(*user)
+		out.Body.Authenticated = true
+		out.Body.User = &dto
 	}
 	return out, nil
 }

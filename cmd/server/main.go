@@ -23,6 +23,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/seed"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
@@ -71,15 +72,33 @@ func main() {
 		RedirectURL:  os.Getenv("GOOGLE_REDIRECT_URL"),
 	}
 
+	queries := sqlc.New(dbConn)
 	r, _ := api.NewRouter(api.Deps{
 		DB:       dbConn,
-		Queries:  sqlc.New(dbConn),
+		Queries:  queries,
 		Sessions: sessions,
 		OAuth:    oauthCfg,
 		Storage:  localStore,
 		Env:      env,
 		DevAuth:  devAuth,
 	})
+
+	if devAuth {
+		seeded, err := seed.RunIfDevEmpty(context.Background(), seed.Options{
+			DB:             dbConn,
+			Queries:        queries,
+			Sessions:       sessions,
+			Router:         r,
+			DevAuthEnabled: devAuth,
+			SeedDemoEnv:    os.Getenv("SEED_DEMO"),
+		})
+		if err != nil {
+			log.Fatalf("seed demo data: %v", err)
+		}
+		if seeded {
+			log.Printf("seeded demo users, Household, and Tahoe Trip groups")
+		}
+	}
 
 	const distDir = "web/dist"
 	if info, err := os.Stat(distDir); err == nil && info.IsDir() {

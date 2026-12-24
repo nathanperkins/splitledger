@@ -74,6 +74,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeadersMiddleware(isProd))
 	r.Use(csrfOriginMiddleware)
+	r.Use(authCacheHeadersMiddleware)
 	if deps.Sessions != nil && deps.Queries != nil {
 		r.Use(auth.AuthMiddleware(deps.Sessions, deps.Queries))
 	}
@@ -121,6 +122,18 @@ func csrfOriginMiddleware(next http.Handler) http.Handler {
 					return
 				}
 			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func authCacheHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/session", "/api/auth/me", "/api/auth/dev-users":
+			h := w.Header()
+			h.Set("Cache-Control", "private, no-store")
+			h.Add("Vary", "Cookie")
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -1,0 +1,508 @@
+import type { components } from './schema';
+
+type RawGroupSummaryDTO = components['schemas']['GroupSummaryDTO'];
+type RawGroupDetailDTO = components['schemas']['GroupDetailDTO'];
+type RawLedgerResponse = components['schemas']['LedgerResponse'];
+type RawOpenExpenseSummaryDTO = components['schemas']['OpenExpenseSummaryDTO'];
+type RawSettledItemDTO = components['schemas']['SettledItemDTO'];
+type RawExpenseDetailDTO = components['schemas']['ExpenseDetailDTO'];
+type RawExpenseItemDTO = components['schemas']['ExpenseItemDTO'];
+type RawExpenseCommentDTO = components['schemas']['ExpenseCommentDTO'];
+type RawReactionGroupDTO = components['schemas']['ReactionGroupDTO'];
+type RawEditPreviewResponse = components['schemas']['EditPreviewResponse'];
+type RawTagSuggestResponse = components['schemas']['TagSuggestOutputBody'];
+type RawCreateSettlementResponse = components['schemas']['CreateSettlementOutputBody'];
+
+export type UserDTO = components['schemas']['UserDTO'];
+export type GroupMemberDTO = components['schemas']['GroupMemberDTO'];
+type RawDefaultSplitConfigDTO = components['schemas']['DefaultSplitConfigDTO'];
+export type DefaultSplitConfigDTO = Omit<RawDefaultSplitConfigDTO, 'participants'> & {
+  participants?: string[];
+};
+export type SettlementDTO = components['schemas']['SettlementDTO'];
+export type AdjustmentDTO = components['schemas']['AdjustmentDTO'];
+export type TransferSuggestionDTO = components['schemas']['TransferSuggestionDTO'];
+export type ExpenseSplitDTO = components['schemas']['ExpenseSplitDTO'];
+export type ActivityLogDTO = components['schemas']['ActivityLogDTO'];
+export type VenmoLinkResponse = components['schemas']['VenmoLinkOutputBody'];
+export type CreateExpenseInput = components['schemas']['CreateExpenseInputBody'];
+export type ExpenseEditFields = components['schemas']['ExpenseEditFieldsBody'];
+export type CreateSettlementInput = components['schemas']['CreateSettlementInputBody'];
+export type CreateGroupInput = components['schemas']['CreateGroupInputBody'];
+export type UpdateDefaultSplitInput = components['schemas']['UpdateDefaultSplitInputBody'];
+export type ErrorModel = components['schemas']['ErrorModel'];
+
+export type GroupSummaryDTO = Omit<RawGroupSummaryDTO, 'default_split_config'> & {
+  default_split_config: DefaultSplitConfigDTO;
+};
+export type GroupDetailDTO = Omit<RawGroupDetailDTO, 'members' | 'default_split_config'> & {
+  members: GroupMemberDTO[];
+  default_split_config: DefaultSplitConfigDTO;
+};
+export type ReactionGroupDTO = Omit<RawReactionGroupDTO, 'user_ids' | 'user_names'> & {
+  user_ids: string[];
+  user_names: string[];
+};
+export type ExpenseItemDTO = Omit<RawExpenseItemDTO, 'assigned_user_ids'> & {
+  assigned_user_ids: string[];
+};
+export type ExpenseCommentDTO = Omit<RawExpenseCommentDTO, 'reactions'> & {
+  reactions: ReactionGroupDTO[];
+};
+export type OpenExpenseSummaryDTO = Omit<
+  RawOpenExpenseSummaryDTO,
+  'tags' | 'reactions' | 'splits'
+> & {
+  tags: string[];
+  reactions: ReactionGroupDTO[];
+  splits: ExpenseSplitDTO[];
+};
+export type SettledItemDTO = Omit<RawSettledItemDTO, 'tags' | 'reactions'> & {
+  tags: string[];
+  reactions: ReactionGroupDTO[];
+};
+export type LedgerResponse = Omit<
+  RawLedgerResponse,
+  | 'balances'
+  | 'simplified_transfers'
+  | 'open_expenses'
+  | 'open_adjustments'
+  | 'open_settlements'
+  | 'checkpoints'
+  | 'settled_items'
+> & {
+  balances: NonNullable<RawLedgerResponse['balances']>;
+  simplified_transfers: TransferSuggestionDTO[];
+  open_expenses: OpenExpenseSummaryDTO[];
+  open_adjustments: AdjustmentDTO[];
+  open_settlements: SettlementDTO[];
+  checkpoints: NonNullable<RawLedgerResponse['checkpoints']>;
+  settled_items: SettledItemDTO[];
+};
+export type ExpenseDetailDTO = Omit<
+  RawExpenseDetailDTO,
+  'tags' | 'splits' | 'items' | 'comments' | 'reactions' | 'adjustments' | 'history'
+> & {
+  tags: string[];
+  splits: ExpenseSplitDTO[];
+  items: ExpenseItemDTO[];
+  comments: ExpenseCommentDTO[];
+  reactions: ReactionGroupDTO[];
+  adjustments: AdjustmentDTO[];
+  history: NonNullable<RawExpenseDetailDTO['history']>;
+};
+export type EditPreviewResponse = Omit<
+  RawEditPreviewResponse,
+  'updated_splits' | 'previews'
+> & {
+  updated_splits: ExpenseSplitDTO[];
+  previews: NonNullable<RawEditPreviewResponse['previews']>;
+};
+export type TagSuggestResponse = Omit<RawTagSuggestResponse, 'tags'> & {
+  tags: string[];
+};
+export type CreateSettlementResponse = Omit<
+  RawCreateSettlementResponse,
+  'new_checkpoints' | 'balances' | 'simplified_transfers'
+> & {
+  new_checkpoints: NonNullable<RawCreateSettlementResponse['new_checkpoints']>;
+  balances: NonNullable<RawCreateSettlementResponse['balances']>;
+  simplified_transfers: TransferSuggestionDTO[];
+};
+
+const normReactions = (raw: RawReactionGroupDTO[] | null | undefined): ReactionGroupDTO[] =>
+  (raw ?? []).map((r) => ({
+    ...r,
+    user_ids: r.user_ids ?? [],
+    user_names: r.user_names ?? [],
+  }));
+
+const normDefaultSplitConfig = (raw: RawDefaultSplitConfigDTO): DefaultSplitConfigDTO => ({
+  ...raw,
+  participants: raw.participants ?? undefined,
+});
+
+const normGroupSummary = (raw: RawGroupSummaryDTO): GroupSummaryDTO => ({
+  ...raw,
+  default_split_config: normDefaultSplitConfig(raw.default_split_config),
+});
+
+const normGroupDetail = (raw: RawGroupDetailDTO): GroupDetailDTO => ({
+  ...raw,
+  default_split_config: normDefaultSplitConfig(raw.default_split_config),
+  members: raw.members ?? [],
+});
+
+const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
+  ...raw,
+  balances: raw.balances ?? [],
+  simplified_transfers: raw.simplified_transfers ?? [],
+  open_expenses: (raw.open_expenses ?? []).map((e) => ({
+    ...e,
+    tags: e.tags ?? [],
+    reactions: normReactions(e.reactions),
+    splits: e.splits ?? [],
+  })),
+  open_adjustments: raw.open_adjustments ?? [],
+  open_settlements: raw.open_settlements ?? [],
+  checkpoints: raw.checkpoints ?? [],
+  settled_items: (raw.settled_items ?? []).map((s) => ({
+    ...s,
+    tags: s.tags ?? [],
+    reactions: normReactions(s.reactions),
+  })),
+});
+
+const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({
+  ...raw,
+  tags: raw.tags ?? [],
+  splits: raw.splits ?? [],
+  items: (raw.items ?? []).map((it) => ({
+    ...it,
+    assigned_user_ids: it.assigned_user_ids ?? [],
+  })),
+  comments: (raw.comments ?? []).map((c) => ({
+    ...c,
+    reactions: normReactions(c.reactions),
+  })),
+  reactions: normReactions(raw.reactions),
+  adjustments: raw.adjustments ?? [],
+  history: raw.history ?? [],
+});
+
+const normPreview = (raw: RawEditPreviewResponse): EditPreviewResponse => ({
+  ...raw,
+  updated_splits: raw.updated_splits ?? [],
+  previews: raw.previews ?? [],
+});
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly details: string[];
+
+  constructor(status: number, message: string, details: string[] = []) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.details = details;
+  }
+}
+
+async function request<T>(
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    signal?: AbortSignal;
+  } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  let body: string | undefined;
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(options.body);
+  }
+
+  const res = await fetch(path, {
+    method: options.method ?? 'GET',
+    headers,
+    body,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal: options.signal,
+  });
+
+  if (!res.ok) {
+    let message = `Request failed (HTTP ${res.status})`;
+    const details: string[] = [];
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.includes('json')) {
+      try {
+        const parsed = (await res.json()) as Partial<ErrorModel> & {
+          error?: string;
+          message?: string;
+        };
+        if (parsed.detail && parsed.detail.trim()) {
+          message = parsed.detail.trim();
+        } else if (parsed.title && parsed.title.trim()) {
+          message = parsed.title.trim();
+        } else if (parsed.error && parsed.error.trim()) {
+          message = parsed.error.trim();
+        } else if (parsed.message && parsed.message.trim()) {
+          message = parsed.message.trim();
+        }
+        if (Array.isArray(parsed.errors)) {
+          for (const e of parsed.errors) {
+            if (e?.message) {
+              const loc = e.location ? `${e.location}: ` : '';
+              details.push(`${loc}${e.message}`);
+            }
+          }
+          if (details.length > 0 && !parsed.detail) {
+            message = details[0];
+          }
+        }
+      } catch {
+        // Keep HTTP fallback message
+      }
+    } else if (contentType.startsWith('text/plain')) {
+      try {
+        const text = (await res.text()).trim();
+        if (text) {
+          message = text.length > 200 ? `${text.slice(0, 200)}…` : text;
+        }
+      } catch {
+        // Keep HTTP fallback message
+      }
+    }
+    throw new ApiError(res.status, message, details);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  getSession: (signal?: AbortSignal) =>
+    request<components['schemas']['AuthSessionOutputBody']>('/api/auth/session', {
+      signal,
+    }),
+
+  getMe: (signal?: AbortSignal) => request<UserDTO>('/api/auth/me', { signal }),
+
+  updateMe: (body: { name?: string; venmo_handle?: string }) =>
+    request<UserDTO>('/api/auth/me', { method: 'PATCH', body }),
+
+  listDevUsers: async (signal?: AbortSignal) => {
+    const res = await request<{ users: UserDTO[] | null }>('/api/auth/dev-users', {
+      signal,
+    });
+    return { users: res.users ?? [] };
+  },
+
+  devSwitch: (userId: string) =>
+    request<UserDTO>('/api/auth/dev-switch', {
+      method: 'POST',
+      body: { user_id: userId },
+    }),
+
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  listGroups: async (signal?: AbortSignal) => {
+    const res = await request<{ groups: RawGroupSummaryDTO[] | null }>('/api/groups', {
+      signal,
+    });
+    return { groups: (res.groups ?? []).map(normGroupSummary) };
+  },
+
+  createGroup: async (body: CreateGroupInput) =>
+    normGroupDetail(await request<RawGroupDetailDTO>('/api/groups', { method: 'POST', body })),
+
+  getGroup: async (groupId: string, signal?: AbortSignal) =>
+    normGroupDetail(
+      await request<RawGroupDetailDTO>(`/api/groups/${encodeURIComponent(groupId)}`, {
+        signal,
+      }),
+    ),
+
+  updateDefaultSplit: async (groupId: string, body: UpdateDefaultSplitInput) =>
+    normGroupDetail(
+      await request<RawGroupDetailDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/default-split`,
+        { method: 'PATCH', body },
+      ),
+    ),
+
+  addGroupMember: async (
+    groupId: string,
+    body: { user_id?: string; email?: string },
+  ) =>
+    normGroupDetail(
+      await request<RawGroupDetailDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/members`,
+        { method: 'POST', body },
+      ),
+    ),
+
+  getLedger: async (
+    groupId: string,
+    params: { q?: string; tag?: string; includeSettled?: boolean } = {},
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.q && params.q.trim()) {
+      qs.set('q', params.q.trim());
+    }
+    if (params.tag && params.tag.trim() && params.tag !== 'all') {
+      qs.set('tag', params.tag.trim());
+    }
+    if (params.includeSettled) {
+      qs.set('include_settled', 'true');
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return normLedger(
+      await request<RawLedgerResponse>(
+        `/api/groups/${encodeURIComponent(groupId)}/ledger${suffix}`,
+        { signal },
+      ),
+    );
+  },
+
+  suggestTags: async (
+    groupId: string,
+    description: string,
+    signal?: AbortSignal,
+  ): Promise<TagSuggestResponse> => {
+    const qs = new URLSearchParams({ description });
+    const raw = await request<RawTagSuggestResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/tags/suggest?${qs.toString()}`,
+      { signal },
+    );
+    return { ...raw, tags: raw.tags ?? [] };
+  },
+
+  createExpense: async (groupId: string, body: CreateExpenseInput) =>
+    normExpenseDetail(
+      await request<RawExpenseDetailDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/expenses`,
+        { method: 'POST', body },
+      ),
+    ),
+
+  getExpense: async (groupId: string, expenseId: string, signal?: AbortSignal) =>
+    normExpenseDetail(
+      await request<RawExpenseDetailDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}`,
+        { signal },
+      ),
+    ),
+
+  previewEditExpense: async (
+    groupId: string,
+    expenseId: string,
+    body: ExpenseEditFields,
+    signal?: AbortSignal,
+  ) =>
+    normPreview(
+      await request<RawEditPreviewResponse>(
+        `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}/preview-edit`,
+        { method: 'POST', body, signal },
+      ),
+    ),
+
+  updateExpense: async (
+    groupId: string,
+    expenseId: string,
+    body: ExpenseEditFields,
+  ) =>
+    normExpenseDetail(
+      await request<RawExpenseDetailDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}`,
+        { method: 'PATCH', body },
+      ),
+    ),
+
+  deleteExpense: async (groupId: string, expenseId: string) =>
+    normExpenseDetail(
+      await request<RawExpenseDetailDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}`,
+        { method: 'DELETE' },
+      ),
+    ),
+
+  restoreExpense: async (groupId: string, expenseId: string) =>
+    normExpenseDetail(
+      await request<RawExpenseDetailDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}/restore`,
+        { method: 'POST' },
+      ),
+    ),
+
+  createComment: async (groupId: string, expenseId: string, body: string) => {
+    const raw = await request<RawExpenseCommentDTO>(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}/comments`,
+      { method: 'POST', body: { body } },
+    );
+    return { ...raw, reactions: normReactions(raw.reactions) };
+  },
+
+  addReaction: async (
+    groupId: string,
+    entityType: 'expense' | 'comment',
+    entityId: string,
+    emoji: string,
+  ) => {
+    const raw = await request<{
+      entity_type: string;
+      entity_id: string;
+      reactions: RawReactionGroupDTO[] | null;
+    }>(`/api/groups/${encodeURIComponent(groupId)}/reactions`, {
+      method: 'POST',
+      body: { entity_type: entityType, entity_id: entityId, emoji },
+    });
+    return { ...raw, reactions: normReactions(raw.reactions) };
+  },
+
+  removeReaction: async (
+    groupId: string,
+    entityType: 'expense' | 'comment',
+    entityId: string,
+    emoji: string,
+  ) => {
+    const raw = await request<{
+      entity_type: string;
+      entity_id: string;
+      reactions: RawReactionGroupDTO[] | null;
+    }>(`/api/groups/${encodeURIComponent(groupId)}/reactions`, {
+      method: 'DELETE',
+      body: { entity_type: entityType, entity_id: entityId, emoji },
+    });
+    return { ...raw, reactions: normReactions(raw.reactions) };
+  },
+
+  createSettlement: async (
+    groupId: string,
+    body: CreateSettlementInput,
+  ): Promise<CreateSettlementResponse> => {
+    const raw = await request<RawCreateSettlementResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/settlements`,
+      { method: 'POST', body },
+    );
+    return {
+      ...raw,
+      new_checkpoints: raw.new_checkpoints ?? [],
+      balances: raw.balances ?? [],
+      simplified_transfers: raw.simplified_transfers ?? [],
+    };
+  },
+
+  getVenmoLink: (
+    groupId: string,
+    params: { toUserId: string; amountCents?: number; note?: string },
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({ to_user_id: params.toUserId });
+    if (params.amountCents && params.amountCents > 0) {
+      qs.set('amount_cents', String(params.amountCents));
+    }
+    if (params.note && params.note.trim()) {
+      qs.set('note', params.note.trim());
+    }
+    return request<VenmoLinkResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/venmo-link?${qs.toString()}`,
+      { signal },
+    );
+  },
+
+  getActivity: async (groupId: string, signal?: AbortSignal) => {
+    const res = await request<{ activities: ActivityLogDTO[] | null }>(
+      `/api/groups/${encodeURIComponent(groupId)}/activity`,
+      { signal },
+    );
+    return { activities: res.activities ?? [] };
+  },
+};

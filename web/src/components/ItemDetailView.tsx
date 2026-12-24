@@ -1,0 +1,895 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  api,
+  ApiError,
+  type EditPreviewResponse,
+  type ExpenseDetailDTO,
+  type ExpenseEditFields,
+  type GroupMemberDTO,
+} from '../api/client';
+import {
+  centsToInputValue,
+  formatCents,
+  formatSignedCents,
+  parseDollarsToCents,
+} from '../lib/money';
+import { formatEventDate, formatShortDate } from '../lib/dates';
+import { EmojiReactions } from './EmojiReactions';
+import {
+  compileSplitDraft,
+  computeItemizedGrandTotalCents,
+  createInitialSplitDraft,
+  SplitEditor,
+  type SplitDraftState,
+  type SplitMode,
+} from './SplitEditor';
+
+interface ItemDetailViewProps {
+  groupId: string;
+  expenseId: string;
+  members: GroupMemberDTO[];
+  currentUserId: string;
+  currentUserName: string;
+  onBack: () => void;
+  onMutated: () => void;
+}
+
+function buildEditPayload(
+  desc: string,
+  expDate: string,
+  paidBy: string,
+  tagsText: string,
+  draft: SplitDraftState,
+  members: GroupMemberDTO[],
+  amountDollars: string,
+): { body?: ExpenseEditFields; error?: string } {
+  const trimmedDesc = desc.trim();
+  if (!trimmedDesc) {
+    return { error: 'Description is required.' };
+  }
+  const amountCents =
+    draft.mode === 'itemized' ? null : parseDollarsToCents(amountDollars);
+  const compiled = compileSplitDraft(draft, members, amountCents);
+  if (compiled.error || !compiled.payload) {
+    return { error: compiled.error ?? 'Invalid split configuration.' };
+  }
+
+  const tags = tagsText
+    .split(',')
+    .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
+    .filter(Boolean);
+
+  return {
+    body: {
+      description: trimmedDesc,
+      expense_date: expDate,
+      paid_by_user_id: paidBy,
+      tags,
+      split_mode: compiled.payload.split_mode,
+      amount_cents: compiled.payload.amount_cents,
+      participants: compiled.payload.participants,
+      percents: compiled.payload.percents,
+      exact_cents: compiled.payload.exact_cents,
+      shares: compiled.payload.shares,
+      items: compiled.payload.items,
+      tax_cents: compiled.payload.tax_cents,
+      tip_cents: compiled.payload.tip_cents,
+    },
+  };
+}
+
+function displayHistoryDate(event: string, summary: string, detail: string, createdAt: string): string {
+  if (event === 'created' || event === 'settled') {
+    const match = /\b(\d{4}-\d{2}-\d{2})\b/.exec(detail) ?? /\b(\d{4}-\d{2}-\d{2})\b/.exec(summary);
+    if (match) {
+      return formatShortDate(match[1]);
+    }
+  }
+  return formatEventDate(createdAt);
+}
+
+export function ItemDetailView({
+  groupId,
+  expenseId,
+  members,
+  currentUserId,
+  currentUserName,
+  onBack,
+  onMutated,
+}: ItemDetailViewProps) {
+  const [detail, setDetail] = useState<ExpenseDetailDTO | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
+
+  // Read-only by default — intentional Edit mode toggled via Edit button.
+  const [isEditing, setIsEditing] = useState(false);
+  const [editDesc, setEditDesc] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editDollars, setEditDollars] = useState('');
+  const [editPaidBy, setEditPaidBy] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [editSplit, setEditSplit] = useState<SplitDraftState>(() =>
+    createInitialSplitDraft(members),
+  );
+  const [preview, setPreview] = useState<EditPreviewResponse | null>(null);
+  const [previewNote, setPreviewNote] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const [commentText, setCommentText] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
+  const [mutatingDelete, setMutatingDelete] = useState(false);
+
+  // Guard async handlers against stale groupId/expenseId switches or unmounts.
+  const contextKey = `${groupId}:${expenseId}`;
+  const activeKeyRef = useRef(contextKey);
+  activeKeyRef.current = contextKey;
+
+  useEffect(() => {
+    const mountedKey = `${groupId}:${expenseId}`;
+    activeKeyRef.current = mountedKey;
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError('');
+    setIsEditing(false);
+    setActionError('');
+    setCommentText('');
+    api
+      .getExpense(groupId, expenseId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && activeKeyRef.current === mountedKey) {
+          setDetail(res);
+          setLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || activeKeyRef.current !== mountedKey) {
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : 'Failed to load expense.');
+        setLoading(false);
+      });
+    return () => {
+      activeKeyRef.current = '';
+      controller.abort();
+    };
+  }, [groupId, expenseId]);
+
+  const startEdit = () => {
+    if (!detail) {
+      return;
+    }
+    const mode = detail.split_mode as SplitMode;
+    const percents: Record<string, number> = {};
+    const shares: Record<string, number> = {};
+    const exacts: Record<string, number> = {};
+    const participants: string[] = [];
+    for (const sp of detail.splits) {
+      participants.push(sp.user_id);
+      if (mode === 'percent') {
+        percents[sp.user_id] = sp.share_value;
+      } else if (mode === 'shares') {
+        shares[sp.user_id] = sp.share_value;
+      } else if (mode === 'exact') {
+        exacts[sp.user_id] = sp.owed_cents;
+      }
+    }
+    setEditDesc(detail.description);
+    setEditDate(detail.expense_date);
+    setEditDollars(centsToInputValue(detail.amount_cents));
+    setEditPaidBy(detail.paid_by_user_id);
+    setEditTags(detail.tags.join(', '));
+    setEditSplit(
+      createInitialSplitDraft(members, mode, {
+        participants,
+        percents: mode === 'percent' ? percents : undefined,
+        shares: mode === 'shares' ? shares : undefined,
+        exacts: mode === 'exact' ? exacts : undefined,
+        items: detail.items,
+        taxCents: detail.tax_cents,
+        tipCents: detail.tip_cents,
+        amountCents: detail.amount_cents,
+      }),
+    );
+    setPreview(null);
+    setPreviewNote('');
+    setActionError('');
+    setIsEditing(true);
+  };
+
+  // Debounced live edit preview against POST .../preview-edit (non-blocking).
+  useEffect(() => {
+    if (!isEditing || !detail) {
+      return;
+    }
+    const compiled = buildEditPayload(
+      editDesc,
+      editDate,
+      editPaidBy,
+      editTags,
+      editSplit,
+      members,
+      editDollars,
+    );
+    if (compiled.error || !compiled.body) {
+      setPreview(null);
+      // Avoid flashing red validation errors while the user is clearing/typing required fields.
+      setPreviewNote('');
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setPreviewNote('');
+      api
+        .previewEditExpense(groupId, expenseId, compiled.body!, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted && activeKeyRef.current === contextKey) {
+            setPreview(res);
+          }
+        })
+        .catch((err) => {
+          if (controller.signal.aborted || activeKeyRef.current !== contextKey) {
+            return;
+          }
+          setPreview(null);
+          setPreviewNote(
+            err instanceof ApiError
+              ? `Preview unavailable: ${err.message}`
+              : 'Live preview temporarily unavailable — you can still save changes.',
+          );
+        });
+    }, 180);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    isEditing,
+    detail,
+    groupId,
+    expenseId,
+    contextKey,
+    editDesc,
+    editDate,
+    editDollars,
+    editPaidBy,
+    editTags,
+    editSplit,
+    members,
+  ]);
+
+  const handleSaveEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    const keyAtStart = contextKey;
+    const compiled = buildEditPayload(
+      editDesc,
+      editDate,
+      editPaidBy,
+      editTags,
+      editSplit,
+      members,
+      editDollars,
+    );
+    if (compiled.error || !compiled.body) {
+      setActionError(compiled.error ?? 'Please fix invalid fields.');
+      return;
+    }
+    setSaving(true);
+    setActionError('');
+    try {
+      const updated = await api.updateExpense(groupId, expenseId, compiled.body);
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      setDetail(updated);
+      setIsEditing(false);
+      onMutated();
+    } catch (err) {
+      if (activeKeyRef.current === keyAtStart) {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to save changes.',
+        );
+      }
+    } finally {
+      if (activeKeyRef.current === keyAtStart) {
+        setSaving(false);
+      }
+    }
+  };
+
+  const handleDeleteOrRestore = async () => {
+    if (!detail) {
+      return;
+    }
+    const keyAtStart = contextKey;
+    setMutatingDelete(true);
+    setActionError('');
+    try {
+      const updated = detail.deleted_at
+        ? await api.restoreExpense(groupId, expenseId)
+        : await api.deleteExpense(groupId, expenseId);
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      setDetail(updated);
+      setIsEditing(false);
+      onMutated();
+    } catch (err) {
+      if (activeKeyRef.current === keyAtStart) {
+        setActionError(err instanceof Error ? err.message : 'Action failed.');
+      }
+    } finally {
+      if (activeKeyRef.current === keyAtStart) {
+        setMutatingDelete(false);
+      }
+    }
+  };
+
+  const handlePostComment = async (e: FormEvent) => {
+    e.preventDefault();
+    const body = commentText.trim();
+    if (!body) {
+      return;
+    }
+    const keyAtStart = contextKey;
+    setPostingComment(true);
+    setActionError('');
+    try {
+      await api.createComment(groupId, expenseId, body);
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      // Clear input strictly once POST succeeded so refresh errors cannot cause duplicate posts.
+      setCommentText('');
+      onMutated();
+      try {
+        const refreshed = await api.getExpense(groupId, expenseId);
+        if (activeKeyRef.current === keyAtStart) {
+          setDetail(refreshed);
+        }
+      } catch {
+        if (activeKeyRef.current === keyAtStart) {
+          setActionError('Comment posted, but failed to refresh timeline. Reload to view latest.');
+        }
+      }
+    } catch (err) {
+      if (activeKeyRef.current === keyAtStart) {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to post comment.',
+        );
+      }
+    } finally {
+      if (activeKeyRef.current === keyAtStart) {
+        setPostingComment(false);
+      }
+    }
+  };
+
+  const handleToggleReaction = async (
+    entityType: 'expense' | 'comment',
+    entityId: string,
+    emoji: string,
+    currentlyReacted: boolean,
+  ) => {
+    const keyAtStart = contextKey;
+    try {
+      const res = currentlyReacted
+        ? await api.removeReaction(groupId, entityType, entityId, emoji)
+        : await api.addReaction(groupId, entityType, entityId, emoji);
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      setDetail((prev) => {
+        if (!prev) {
+          return prev;
+        }
+        if (entityType === 'expense') {
+          return { ...prev, reactions: res.reactions };
+        }
+        return {
+          ...prev,
+          comments: prev.comments.map((c) =>
+            c.id === entityId ? { ...c, reactions: res.reactions } : c,
+          ),
+        };
+      });
+      onMutated();
+    } catch (err) {
+      if (activeKeyRef.current === keyAtStart) {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to update reaction.',
+        );
+      }
+    }
+  };
+
+  if (loading) {
+    return (
+      <section className="card detail-card">
+        <button type="button" className="btn btn-sm" onClick={onBack}>
+          ← Back to Ledger
+        </button>
+        <p className="muted">Loading expense details…</p>
+      </section>
+    );
+  }
+
+  if (loadError || !detail) {
+    return (
+      <section className="card detail-card">
+        <button type="button" className="btn btn-sm" onClick={onBack}>
+          ← Back to Ledger
+        </button>
+        <div className="alert alert-danger" role="alert">
+          {loadError || 'Expense not found.'}
+        </div>
+      </section>
+    );
+  }
+
+  const isDeleted = Boolean(detail.deleted_at);
+  const metadataEntries = Object.entries(detail.metadata);
+  const isItemized = editSplit.mode === 'itemized';
+  const itemizedTotal = isItemized ? computeItemizedGrandTotalCents(editSplit) : null;
+  const editAmountCents = isItemized ? null : parseDollarsToCents(editDollars);
+  const memberNameById = Object.fromEntries(members.map((m) => [m.id, m.name]));
+
+  return (
+    <div className="stack-md">
+      <div>
+        <button type="button" className="btn btn-sm" onClick={onBack}>
+          ← Back to Ledger
+        </button>
+      </div>
+
+      <article className="card detail-card">
+        <header className="detail-header">
+          <div style={{ minInlineSize: 0, flex: '1 1 16rem' }}>
+            <div className="flex-wrap">
+              <h2 className="detail-title">
+                {detail.icon ? `${detail.icon} ` : ''}
+                {detail.description}
+              </h2>
+              {isDeleted && <span className="badge badge-danger">Deleted</span>}
+              {detail.tags.map((t) => (
+                <span key={t} className="badge">
+                  #{t}
+                </span>
+              ))}
+            </div>
+            <p className="card-meta" style={{ margin: '0.35rem 0 0' }}>
+              {formatShortDate(detail.expense_date)} ·{' '}
+              {detail.paid_by_user_id === currentUserId
+                ? 'You paid'
+                : `${detail.paid_by_name} paid`}{' '}
+              · {detail.split_mode}
+              {detail.latest_snapshot
+                ? ` · Settled in ${detail.latest_snapshot.checkpoint_label} (${formatShortDate(
+                    detail.latest_snapshot.checkpoint_settled_date,
+                  )})`
+                : ' · Open (unsettled)'}
+            </p>
+            {metadataEntries.length > 0 && (
+              <div className="metadata-row" style={{ marginTop: '0.45rem' }}>
+                {metadataEntries.map(([k, v]) => (
+                  <span key={k} className="badge">
+                    {k}: {v}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="detail-amount-block">
+            <div className="detail-total tabular">
+              {formatCents(detail.amount_cents)}
+            </div>
+            <div className="card-meta tabular">
+              {detail.splits
+                .map((s) => `${s.user_name} ${formatCents(s.owed_cents)}`)
+                .join(' · ')}
+            </div>
+            {detail.latest_snapshot && (
+              <div className="card-meta tabular">
+                Settled baseline: {formatCents(detail.latest_snapshot.total_cents)}
+              </div>
+            )}
+
+            {!isEditing && (
+              <div className="detail-actions">
+                {!isDeleted && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={startEdit}
+                  >
+                    Edit
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isDeleted ? 'btn-primary' : 'btn-danger'}`}
+                  disabled={mutatingDelete}
+                  onClick={handleDeleteOrRestore}
+                >
+                  {mutatingDelete
+                    ? 'Working…'
+                    : isDeleted
+                      ? 'Restore'
+                      : 'Delete'}
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
+
+        {actionError && (
+          <div className="alert alert-danger" role="alert">
+            {actionError}
+          </div>
+        )}
+
+        {isEditing && (
+          <form className="edit-panel" onSubmit={handleSaveEdit}>
+            <div className="flex-between">
+              <strong style={{ fontSize: '0.875rem' }}>
+                Edit Expense, Payer &amp; Split
+              </strong>
+              {detail.latest_snapshot && (
+                <div className="flex-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      const snap = detail.latest_snapshot!;
+                      const snapSplits = snap.splits ?? {};
+                      setEditDollars(centsToInputValue(snap.total_cents));
+                      setEditPaidBy(snap.paid_by_user_id);
+                      setEditSplit(
+                        createInitialSplitDraft(members, 'exact', {
+                          exacts: snapSplits,
+                          amountCents: snap.total_cents,
+                        }),
+                      );
+                    }}
+                  >
+                    Revert {formatCents(detail.latest_snapshot.total_cents)}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="form-row-2">
+              <div className="field">
+                <label htmlFor="edit-desc">Description</label>
+                <input
+                  id="edit-desc"
+                  type="text"
+                  className="input"
+                  required
+                  aria-invalid="false"
+                  data-error="edit-desc-err"
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                />
+                <div id="edit-desc-err" className="error-msg">
+                  Please enter a description.
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="edit-date">Date</label>
+                <input
+                  id="edit-date"
+                  type="date"
+                  className="input"
+                  required
+                  aria-invalid="false"
+                  data-error="edit-date-err"
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                />
+                <div id="edit-date-err" className="error-msg">
+                  Please pick a valid date.
+                </div>
+              </div>
+            </div>
+
+            <div className="form-row-2">
+              <div className="field">
+                <label htmlFor="edit-amount">
+                  {isItemized ? 'Computed Total ($)' : 'Total ($)'}
+                </label>
+                <input
+                  id="edit-amount"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  className="input mono tabular"
+                  required={!isItemized}
+                  disabled={isItemized}
+                  aria-invalid="false"
+                  data-error="edit-amount-err"
+                  value={
+                    isItemized
+                      ? itemizedTotal !== null
+                        ? centsToInputValue(itemizedTotal)
+                        : ''
+                      : editDollars
+                  }
+                  onChange={(e) => setEditDollars(e.target.value)}
+                />
+                <div id="edit-amount-err" className="error-msg">
+                  Enter a dollar amount greater than $0.00.
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="edit-paid-by">Paid by</label>
+                <select
+                  id="edit-paid-by"
+                  className="input"
+                  aria-invalid="false"
+                  value={editPaidBy}
+                  onChange={(e) => setEditPaidBy(e.target.value)}
+                >
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                      {m.id === currentUserId ? ' (You)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="field">
+              <label htmlFor="edit-tags">Tags (comma-separated)</label>
+              <input
+                id="edit-tags"
+                type="text"
+                className="input"
+                placeholder="groceries, dining"
+                aria-invalid="false"
+                value={editTags}
+                onChange={(e) => setEditTags(e.target.value)}
+              />
+            </div>
+
+            <SplitEditor
+              members={members}
+              draft={editSplit}
+              onChange={setEditSplit}
+              amountCents={editAmountCents}
+              idPrefix="edit-split"
+            />
+
+            {previewNote && (
+              <div className="preview-box alert-warn">{previewNote}</div>
+            )}
+
+            {preview && !previewNote && (
+              <div
+                className={`preview-box ${
+                  preview.caller_preview?.creates_or_updates_adjustment
+                    ? 'preview-box-warn'
+                    : preview.caller_preview?.removes_existing_adjustment
+                      ? 'preview-box-ok'
+                      : ''
+                }`}
+              >
+                {preview.caller_preview?.creates_or_updates_adjustment ? (
+                  <>
+                    <strong>
+                      Post-settlement impact ({preview.caller_preview.baseline_checkpoint_label}{' '}
+                      · {formatShortDate(preview.caller_preview.baseline_settled_date)} stays
+                      locked):
+                    </strong>
+                    <span className="tabular">
+                      Already settled{' '}
+                      <strong>
+                        {formatCents(preview.caller_preview.already_settled_total_cents)}
+                      </strong>{' '}
+                      → Updated to{' '}
+                      <strong>{formatCents(preview.caller_preview.updated_total_cents)}</strong>{' '}
+                      → Will settle next{' '}
+                      <strong
+                        className={
+                          preview.caller_preview.will_settle_next_delta_cents >= 0
+                            ? 'tone-pos'
+                            : 'tone-neg'
+                        }
+                      >
+                        {formatSignedCents(
+                          preview.caller_preview.will_settle_next_delta_cents,
+                        )}
+                      </strong>
+                    </span>
+                  </>
+                ) : preview.caller_preview?.removes_existing_adjustment ? (
+                  <strong className="tone-pos">
+                    Matches settled baseline — saving will remove the open Adjustment card.
+                  </strong>
+                ) : (
+                  <span className="muted">
+                    Unsettled expense — updates directly in place above your settlement line.
+                  </span>
+                )}
+                <span className="muted tabular">
+                  New shares:{' '}
+                  {preview.updated_splits
+                    .map((s) => `${s.user_name} ${formatCents(s.owed_cents)}`)
+                    .join(' · ')}
+                </span>
+              </div>
+            )}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setIsEditing(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={saving}
+              >
+                {saving ? 'Saving…' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {detail.items.length > 0 && (
+          <div>
+            <h3 className="history-heading" style={{ marginBottom: '0.4rem' }}>
+              Line Items
+            </h3>
+            <table className="itemized-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Assigned</th>
+                  <th className="num">Qty</th>
+                  <th className="num">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detail.items.map((it, idx) => (
+                  <tr key={it.id ?? idx}>
+                    <td>{it.name}</td>
+                    <td className="muted">
+                      {it.assigned_user_ids
+                        .map((id) => memberNameById[id] ?? id)
+                        .join(', ')}
+                    </td>
+                    <td className="num">{it.quantity}</td>
+                    <td className="num">{formatCents(it.amount_cents)}</td>
+                  </tr>
+                ))}
+                {detail.tax_cents > 0 && (
+                  <tr>
+                    <td colSpan={3} className="muted">
+                      Tax (allocated proportionally)
+                    </td>
+                    <td className="num">{formatCents(detail.tax_cents)}</td>
+                  </tr>
+                )}
+                {detail.tip_cents > 0 && (
+                  <tr>
+                    <td colSpan={3} className="muted">
+                      Tip (allocated proportionally)
+                    </td>
+                    <td className="num">{formatCents(detail.tip_cents)}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="flex-wrap">
+          <span className="hint" style={{ fontWeight: 650 }}>
+            Reactions:
+          </span>
+          <EmojiReactions
+            reactions={detail.reactions}
+            allowAdd
+            onToggle={(emoji, reacted) =>
+              handleToggleReaction('expense', detail.id, emoji, reacted)
+            }
+          />
+        </div>
+
+        {/* Comment composer directly above Complete Item History */}
+        <form className="comment-composer" onSubmit={handlePostComment}>
+          <label htmlFor="detail-comment-input" className="visually-hidden">
+            Write a comment
+          </label>
+          <input
+            id="detail-comment-input"
+            type="text"
+            className="input"
+            placeholder={`Write a comment as ${currentUserName}…`}
+            value={commentText}
+            maxLength={2000}
+            aria-invalid="false"
+            onChange={(e) => setCommentText(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={postingComment || !commentText.trim()}
+          >
+            {postingComment ? 'Posting…' : 'Post'}
+          </button>
+        </form>
+
+        <section className="stack-sm" aria-labelledby="item-history-heading">
+          <h3 id="item-history-heading" className="history-heading">
+            Complete Item History
+          </h3>
+          <ol className="history-list">
+            {detail.history.map((h) => {
+              const matchingComment =
+                h.event === 'comment'
+                  ? detail.comments.find(
+                      (c) =>
+                        c.id === h.id ||
+                        (c.body === h.detail && c.created_at === h.created_at),
+                    )
+                  : undefined;
+              const toneClass =
+                h.event === 'settled'
+                  ? 'tone-pos'
+                  : h.event === 'edited'
+                    ? 'tone-warn'
+                    : h.event === 'deleted'
+                      ? 'tone-neg'
+                      : '';
+              const cpSuffix =
+                h.checkpoint_label && !h.summary.includes(h.checkpoint_label)
+                  ? ` (${h.checkpoint_label})`
+                  : '';
+              const heading =
+                h.event === 'comment'
+                  ? `Comment by ${h.actor_name || 'Member'}`
+                  : `${h.summary}${cpSuffix}`;
+              const showDetail =
+                Boolean(h.detail) && (h.event === 'comment' || h.detail !== h.summary);
+              return (
+                <li key={`${h.event}-${h.id}`} className="history-item">
+                  <div className={`history-item-head ${toneClass}`}>
+                    {displayHistoryDate(h.event, h.summary, h.detail, h.created_at)} ·{' '}
+                    {heading}
+                  </div>
+                  {showDetail && (
+                    <div className="history-item-detail">{h.detail}</div>
+                  )}
+                  {matchingComment && (
+                    <div style={{ marginTop: '0.25rem' }}>
+                      <EmojiReactions
+                        reactions={matchingComment.reactions}
+                        allowAdd
+                        onToggle={(emoji, reacted) =>
+                          handleToggleReaction(
+                            'comment',
+                            matchingComment.id,
+                            emoji,
+                            reacted,
+                          )
+                        }
+                      />
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      </article>
+    </div>
+  );
+}
