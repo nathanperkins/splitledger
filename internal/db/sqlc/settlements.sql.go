@@ -1051,6 +1051,140 @@ func (q *Queries) ListOpenSettlementsForUser(ctx context.Context, arg ListOpenSe
 	return items, nil
 }
 
+const listSettledAdjustmentsForUser = `-- name: ListSettledAdjustmentsForUser :many
+SELECT a.id, a.group_id, a.expense_id, a.affected_user_id, a.kind, a.baseline_checkpoint_id, a.baseline_total_cents, a.baseline_user_net_cents, a.baseline_splits_json, a.updated_total_cents, a.updated_user_net_cents, a.updated_splits_json, a.delta_cents, a.summary, a.settled_checkpoint_id, a.created_by, a.created_at, a.updated_at
+FROM adjustments a
+INNER JOIN user_checkpoints uc
+    ON uc.id = a.settled_checkpoint_id
+   AND uc.group_id = a.group_id
+   AND uc.user_id = a.affected_user_id
+WHERE a.group_id = ?1
+  AND a.affected_user_id = ?2
+  AND a.settled_checkpoint_id IS NOT NULL
+ORDER BY uc.seq DESC, a.updated_at DESC, a.rowid DESC
+`
+
+type ListSettledAdjustmentsForUserParams struct {
+	GroupID        string `json:"group_id"`
+	AffectedUserID string `json:"affected_user_id"`
+}
+
+func (q *Queries) ListSettledAdjustmentsForUser(ctx context.Context, arg ListSettledAdjustmentsForUserParams) ([]Adjustment, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledAdjustmentsForUser, arg.GroupID, arg.AffectedUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Adjustment{}
+	for rows.Next() {
+		var i Adjustment
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.ExpenseID,
+			&i.AffectedUserID,
+			&i.Kind,
+			&i.BaselineCheckpointID,
+			&i.BaselineTotalCents,
+			&i.BaselineUserNetCents,
+			&i.BaselineSplitsJson,
+			&i.UpdatedTotalCents,
+			&i.UpdatedUserNetCents,
+			&i.UpdatedSplitsJson,
+			&i.DeltaCents,
+			&i.Summary,
+			&i.SettledCheckpointID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSettledSettlementsForUser = `-- name: ListSettledSettlementsForUser :many
+SELECT
+    s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_cents, s.method, s.note, s.settled_date, s.created_by, s.created_at,
+    suc.user_checkpoint_id AS user_checkpoint_id,
+    uc.seq AS checkpoint_seq,
+    uc.settled_date AS checkpoint_settled_date
+FROM settlement_user_checkpoints suc
+INNER JOIN settlements s ON s.id = suc.settlement_id
+INNER JOIN user_checkpoints uc ON uc.id = suc.user_checkpoint_id
+WHERE uc.group_id = ?1
+  AND suc.user_id = ?2
+  AND s.group_id = uc.group_id
+  AND uc.user_id = suc.user_id
+ORDER BY uc.seq DESC, s.settled_date DESC, s.created_at DESC, s.rowid DESC
+`
+
+type ListSettledSettlementsForUserParams struct {
+	GroupID string `json:"group_id"`
+	UserID  string `json:"user_id"`
+}
+
+type ListSettledSettlementsForUserRow struct {
+	ID                    string `json:"id"`
+	GroupID               string `json:"group_id"`
+	FromUserID            string `json:"from_user_id"`
+	ToUserID              string `json:"to_user_id"`
+	AmountCents           int64  `json:"amount_cents"`
+	Method                string `json:"method"`
+	Note                  string `json:"note"`
+	SettledDate           string `json:"settled_date"`
+	CreatedBy             string `json:"created_by"`
+	CreatedAt             string `json:"created_at"`
+	UserCheckpointID      string `json:"user_checkpoint_id"`
+	CheckpointSeq         int64  `json:"checkpoint_seq"`
+	CheckpointSettledDate string `json:"checkpoint_settled_date"`
+}
+
+func (q *Queries) ListSettledSettlementsForUser(ctx context.Context, arg ListSettledSettlementsForUserParams) ([]ListSettledSettlementsForUserRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledSettlementsForUser, arg.GroupID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSettledSettlementsForUserRow{}
+	for rows.Next() {
+		var i ListSettledSettlementsForUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.FromUserID,
+			&i.ToUserID,
+			&i.AmountCents,
+			&i.Method,
+			&i.Note,
+			&i.SettledDate,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UserCheckpointID,
+			&i.CheckpointSeq,
+			&i.CheckpointSettledDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSettlementUserCheckpointsBySettlement = `-- name: ListSettlementUserCheckpointsBySettlement :many
 SELECT settlement_id, user_id, user_checkpoint_id FROM settlement_user_checkpoints
 WHERE settlement_id = ?

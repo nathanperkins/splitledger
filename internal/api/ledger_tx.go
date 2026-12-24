@@ -57,13 +57,14 @@ type ExpenseCommentDTO struct {
 
 // UserCheckpointDTO represents a personal settlement line checkpoint for a member.
 type UserCheckpointDTO struct {
-	ID           string `json:"id"`
-	UserID       string `json:"user_id"`
-	SettlementID string `json:"settlement_id"`
-	Seq          int    `json:"seq"`
-	Label        string `json:"label"`
-	SettledDate  string `json:"settled_date"`
-	CreatedAt    string `json:"created_at"`
+	ID           string         `json:"id"`
+	UserID       string         `json:"user_id"`
+	SettlementID string         `json:"settlement_id"`
+	Seq          int            `json:"seq"`
+	Label        string         `json:"label"`
+	SettledDate  string         `json:"settled_date"`
+	CreatedAt    string         `json:"created_at"`
+	Settlement   *SettlementDTO `json:"settlement,omitempty"`
 }
 
 // ExpenseSnapshotDTO represents an immutable expense snapshot locked under a checkpoint.
@@ -112,6 +113,9 @@ type AdjustmentDTO struct {
 	DeltaCents              int64            `json:"delta_cents"`
 	Summary                 string           `json:"summary"`
 	SettledCheckpointID     string           `json:"settled_checkpoint_id,omitempty"`
+	SettledCheckpointSeq    int              `json:"settled_checkpoint_seq,omitempty"`
+	SettledCheckpointLabel  string           `json:"settled_checkpoint_label,omitempty"`
+	SettledDate             string           `json:"settled_date,omitempty"`
 	CreatedBy               string           `json:"created_by"`
 	CreatedAt               string           `json:"created_at"`
 	UpdatedAt               string           `json:"updated_at"`
@@ -1231,9 +1235,19 @@ func adjustmentToDTO(
 	names map[string]string,
 ) AdjustmentDTO {
 	cp := cpByID[adj.BaselineCheckpointID]
-	var settledCP string
+	var (
+		settledCPID    string
+		settledCPSeq   int
+		settledCPLabel string
+		settledDate    string
+	)
 	if adj.SettledCheckpointID.Valid {
-		settledCP = adj.SettledCheckpointID.String
+		settledCPID = adj.SettledCheckpointID.String
+		if scp, ok := cpByID[settledCPID]; ok {
+			settledCPSeq = int(scp.Seq)
+			settledCPLabel = checkpointLabel(int(scp.Seq))
+			settledDate = scp.SettledDate
+		}
 	}
 	return AdjustmentDTO{
 		ID:                      adj.ID,
@@ -1258,7 +1272,10 @@ func adjustmentToDTO(
 		UpdatedSplits:           parseSplitsJSON(adj.UpdatedSplitsJson),
 		DeltaCents:              adj.DeltaCents,
 		Summary:                 adj.Summary,
-		SettledCheckpointID:     settledCP,
+		SettledCheckpointID:     settledCPID,
+		SettledCheckpointSeq:    settledCPSeq,
+		SettledCheckpointLabel:  settledCPLabel,
+		SettledDate:             settledDate,
 		CreatedBy:               adj.CreatedBy,
 		CreatedAt:               adj.CreatedAt,
 		UpdatedAt:               adj.UpdatedAt,

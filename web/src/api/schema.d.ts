@@ -901,6 +901,10 @@ export interface components {
             paid_by_name: string;
             paid_by_user_id: string;
             settled_checkpoint_id?: string;
+            settled_checkpoint_label?: string;
+            /** Format: int64 */
+            settled_checkpoint_seq?: number;
+            settled_date?: string;
             summary: string;
             updated_at: string;
             updated_splits: {
@@ -1717,10 +1721,12 @@ export interface components {
             open_expenses: components["schemas"]["OpenExpenseSummaryDTO"][] | null;
             open_refunds: components["schemas"]["RefundDTO"][] | null;
             open_settlements: components["schemas"]["SettlementDTO"][] | null;
+            settled_adjustments: components["schemas"]["AdjustmentDTO"][] | null;
             /** Format: int64 */
             settled_count: number;
             settled_items: components["schemas"]["SettledItemDTO"][] | null;
             settled_refunds: components["schemas"]["SettledRefundDTO"][] | null;
+            settled_settlements: components["schemas"]["SettledSettlementDTO"][] | null;
             simplified_transfers: components["schemas"]["TransferSuggestionDTO"][] | null;
             simplify_debts: boolean;
             /** Format: int64 */
@@ -2096,6 +2102,27 @@ export interface components {
             /** Format: int64 */
             user_net_cents: number;
         };
+        SettledSettlementDTO: {
+            /** Format: int64 */
+            amount_cents: number;
+            checkpoint_id: string;
+            checkpoint_label: string;
+            /** Format: int64 */
+            checkpoint_seq: number;
+            checkpoint_settled_date: string;
+            created_at: string;
+            created_by: string;
+            from_name: string;
+            from_user_id: string;
+            group_id: string;
+            id: string;
+            /** @enum {string} */
+            method: "venmo" | "zelle" | "cash" | "bank";
+            note: string;
+            settled_date: string;
+            to_name: string;
+            to_user_id: string;
+        };
         SettlementDTO: {
             /** Format: int64 */
             amount_cents: number;
@@ -2227,6 +2254,7 @@ export interface components {
             /** Format: int64 */
             seq: number;
             settled_date: string;
+            settlement?: components["schemas"]["SettlementDTO"];
             settlement_id: string;
             user_id: string;
         };

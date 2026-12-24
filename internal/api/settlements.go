@@ -103,6 +103,26 @@ type SettlementDTO struct {
 	CreatedAt   string `json:"created_at"`
 }
 
+// SettledSettlementDTO describes a recorded payment closed beneath a caller's checkpoint.
+type SettledSettlementDTO struct {
+	ID                    string `json:"id"`
+	GroupID               string `json:"group_id"`
+	FromUserID            string `json:"from_user_id"`
+	FromName              string `json:"from_name"`
+	ToUserID              string `json:"to_user_id"`
+	ToName                string `json:"to_name"`
+	AmountCents           int64  `json:"amount_cents"`
+	Method                string `json:"method" enum:"venmo,zelle,cash,bank"`
+	Note                  string `json:"note"`
+	SettledDate           string `json:"settled_date"`
+	CreatedBy             string `json:"created_by"`
+	CreatedAt             string `json:"created_at"`
+	CheckpointID          string `json:"checkpoint_id"`
+	CheckpointSeq         int    `json:"checkpoint_seq"`
+	CheckpointLabel       string `json:"checkpoint_label"`
+	CheckpointSettledDate string `json:"checkpoint_settled_date"`
+}
+
 // LedgerResponse represents the caller's personalized ledger feed with per-user settlement lines.
 type LedgerResponse struct {
 	GroupID             string                  `json:"group_id"`
@@ -121,6 +141,8 @@ type LedgerResponse struct {
 	SettledCount        int                     `json:"settled_count"`
 	SettledItems        []SettledItemDTO        `json:"settled_items"`
 	SettledRefunds      []SettledRefundDTO      `json:"settled_refunds"`
+	SettledSettlements  []SettledSettlementDTO  `json:"settled_settlements"`
+	SettledAdjustments  []AdjustmentDTO         `json:"settled_adjustments"`
 }
 
 // ActivityLogDTO describes an entry in a group's chronological activity log.
@@ -236,6 +258,23 @@ func (s *server) registerSettlementRoutes(humaAPI huma.API) {
 	}, s.handleGetActivity)
 }
 
+func settlementToDTO(st sqlc.Settlement, names map[string]string) SettlementDTO {
+	return SettlementDTO{
+		ID:          st.ID,
+		GroupID:     st.GroupID,
+		FromUserID:  st.FromUserID,
+		FromName:    names[st.FromUserID],
+		ToUserID:    st.ToUserID,
+		ToName:      names[st.ToUserID],
+		AmountCents: st.AmountCents,
+		Method:      st.Method,
+		Note:        st.Note,
+		SettledDate: st.SettledDate,
+		CreatedBy:   st.CreatedBy,
+		CreatedAt:   st.CreatedAt,
+	}
+}
+
 func buildBalanceAndTransferDTOs(members groupMembersData, balances map[string]int64) ([]MemberBalanceDTO, []TransferSuggestionDTO) {
 	balDTOs := make([]MemberBalanceDTO, 0, len(members.IDs))
 	for _, id := range members.IDs {
@@ -346,10 +385,19 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		cpByID[cp.ID] = cp
 	}
 
+	stByID := make(map[string]SettlementDTO, len(dd.stRows))
+	for _, st := range dd.stRows {
+		stByID[st.ID] = settlementToDTO(st, members.Names)
+	}
+
 	checkpoints := make([]UserCheckpointDTO, 0, len(cpRows))
 	var latestCP *UserCheckpointDTO
 	for i, cp := range cpRows {
 		dto := checkpointToDTO(cp)
+		if stDTO, ok := stByID[cp.SettlementID]; ok && (stDTO.FromUserID == caller.ID || stDTO.ToUserID == caller.ID) {
+			stCopy := stDTO
+			dto.Settlement = &stCopy
+		}
 		checkpoints = append(checkpoints, dto)
 		if i == 0 {
 			cpCopy := dto
@@ -601,25 +649,75 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		} else if st.ToUserID == caller.ID {
 			cycleNet.Sub(cycleNet, big.NewInt(st.AmountCents))
 		}
-		openSettlements = append(openSettlements, SettlementDTO{
-			ID:          st.ID,
-			GroupID:     st.GroupID,
-			FromUserID:  st.FromUserID,
-			FromName:    members.Names[st.FromUserID],
-			ToUserID:    st.ToUserID,
-			ToName:      members.Names[st.ToUserID],
-			AmountCents: st.AmountCents,
-			Method:      st.Method,
-			Note:        st.Note,
-			SettledDate: st.SettledDate,
-			CreatedBy:   st.CreatedBy,
-			CreatedAt:   st.CreatedAt,
-		})
+		openSettlements = append(openSettlements, settlementToDTO(st, members.Names))
 	}
 
 	settledItems := []SettledItemDTO{}
 	settledRefunds := []SettledRefundDTO{}
+	settledSettlements := []SettledSettlementDTO{}
+	settledAdjustments := []AdjustmentDTO{}
 	if in.IncludeSettled {
+		if normTag == "" {
+			settledStRows, err := q.ListSettledSettlementsForUser(ctx, sqlc.ListSettledSettlementsForUserParams{
+				GroupID: group.ID,
+				UserID:  caller.ID,
+			})
+			if err != nil {
+				log.Printf("ledger load settled settlements failed: %v", err)
+				return nil, huma.Error500InternalServerError("failed to load settled settlements")
+			}
+			for _, st := range settledStRows {
+				fromName := members.Names[st.FromUserID]
+				toName := members.Names[st.ToUserID]
+				if qLower != "" {
+					if !matchesQueryFilter(qLower, fromName, toName, st.Method, st.Note) {
+						continue
+					}
+				}
+				settledSettlements = append(settledSettlements, SettledSettlementDTO{
+					ID:                    st.ID,
+					GroupID:               st.GroupID,
+					FromUserID:            st.FromUserID,
+					FromName:              fromName,
+					ToUserID:              st.ToUserID,
+					ToName:                toName,
+					AmountCents:           st.AmountCents,
+					Method:                st.Method,
+					Note:                  st.Note,
+					SettledDate:           st.SettledDate,
+					CreatedBy:             st.CreatedBy,
+					CreatedAt:             st.CreatedAt,
+					CheckpointID:          st.UserCheckpointID,
+					CheckpointSeq:         int(st.CheckpointSeq),
+					CheckpointLabel:       checkpointLabel(int(st.CheckpointSeq)),
+					CheckpointSettledDate: st.CheckpointSettledDate,
+				})
+			}
+		}
+
+		settledAdjRows, err := q.ListSettledAdjustmentsForUser(ctx, sqlc.ListSettledAdjustmentsForUserParams{
+			GroupID:        group.ID,
+			AffectedUserID: caller.ID,
+		})
+		if err != nil {
+			log.Printf("ledger load settled adjustments failed: %v", err)
+			return nil, huma.Error500InternalServerError("failed to load settled adjustments")
+		}
+		for _, adj := range settledAdjRows {
+			exp := expByID[adj.ExpenseID]
+			tags := parseTagsJSON(exp.TagsJson)
+			if !matchesTagFilter(tags, normTag) {
+				continue
+			}
+			if qLower != "" {
+				fields := append([]string{exp.Description, adj.Summary}, commentsByExp[exp.ID]...)
+				if !matchesQueryFilter(qLower, fields...) {
+					continue
+				}
+			}
+			settledAdjustments = append(settledAdjustments, adjustmentToDTO(adj, exp, cpByID, members.Names))
+		}
+
 		for _, sn := range latestSnaps {
 			exp := expByID[sn.ExpenseID]
 			tags := parseTagsJSON(exp.TagsJson)
@@ -744,6 +842,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			SettledCount:        len(latestSnaps) + len(latestRefundSnaps),
 			SettledItems:        settledItems,
 			SettledRefunds:      settledRefunds,
+			SettledSettlements:  settledSettlements,
+			SettledAdjustments:  settledAdjustments,
 		},
 	}, nil
 }
@@ -819,6 +919,8 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		balances := ledger.ComputeLifetimeBalancesWithRefunds(members.IDs, dd.domainExps, dd.domainRefunds, dd.domainSts)
 		balDTOs, transferDTOs = buildBalanceAndTransferDTOs(members, balances)
 
+		createdSt = settlementToDTO(st, members.Names)
+
 		involved := []string{fromID, toID}
 		slices.Sort(involved)
 
@@ -831,7 +933,10 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			if err != nil {
 				return err
 			}
-			newCheckpoints = append(newCheckpoints, checkpointToDTO(cp))
+			stCopy := createdSt
+			cpDTO := checkpointToDTO(cp)
+			cpDTO.Settlement = &stCopy
+			newCheckpoints = append(newCheckpoints, cpDTO)
 		}
 
 		summary := fmt.Sprintf("%s paid %s %s via %s",
@@ -889,21 +994,6 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			CreatedAt:   now,
 		}); err != nil {
 			return err
-		}
-
-		createdSt = SettlementDTO{
-			ID:          st.ID,
-			GroupID:     st.GroupID,
-			FromUserID:  st.FromUserID,
-			FromName:    members.Names[st.FromUserID],
-			ToUserID:    st.ToUserID,
-			ToName:      members.Names[st.ToUserID],
-			AmountCents: st.AmountCents,
-			Method:      st.Method,
-			Note:        st.Note,
-			SettledDate: st.SettledDate,
-			CreatedBy:   st.CreatedBy,
-			CreatedAt:   st.CreatedAt,
 		}
 		return nil
 	})

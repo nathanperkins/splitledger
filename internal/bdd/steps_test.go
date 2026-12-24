@@ -144,6 +144,9 @@ func registerSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^"([^"]*)" edits "([^"]*)" from "([^"]*)" to "([^"]*)" \(split equally across all three\)$`, sc.whenEditExpenseAmount)
 	ctx.Step(`^"([^"]*)" sees an Adjustment card above (?:[^"]+)'s "([^"]*)" line showing (?:[^"]+) owes "([^"]*)" next$`, sc.thenUserSeesAdjustmentOwesNext)
 	ctx.Step(`^"OpenCycleNet\(U\) == LifetimeNet\(U\)" holds for "([^"]*)", "([^"]*)", and "([^"]*)"$`, sc.thenOpenCycleMatchesForThree)
+	ctx.Step(`^"([^"]*)"'s settled history lists checkpoints "([^"]*)" then "([^"]*)" with triggering payment details:$`, sc.thenSettledHistoryCheckpoints)
+	ctx.Step(`^"([^"]*)"'s settled payments under "([^"]*)" include both "([^"]*)" via "([^"]*)" and "([^"]*)" via "([^"]*)"$`, sc.thenSettledPaymentsIncludeBoth)
+	ctx.Step(`^"([^"]*)"'s settled adjustments under "([^"]*)" include "([^"]*)" with delta "([^"]*)"$`, sc.thenSettledAdjustmentsInclude)
 
 	// --- 06: Venmo ---
 	ctx.Step(`^"([^"]*)" opens "Settle Up \(Venmo\)"$`, sc.whenUserOpensVenmoSettleUp)
@@ -2269,6 +2272,115 @@ func (sc *scenarioContext) thenOpenCycleMatchesForThree(n1, n2, n3 string) error
 		}
 	}
 	return nil
+}
+
+func (sc *scenarioContext) thenSettledHistoryCheckpoints(userName, firstLabel, secondLabel string, tbl *godog.Table) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	l, err := sc.getLedger(sc.activeGroup, u.ID, true, "", "")
+	if err != nil {
+		return err
+	}
+	if len(l.Checkpoints) != 2 {
+		return fmt.Errorf("%s checkpoints len = %d, want 2 (%+v)", userName, len(l.Checkpoints), l.Checkpoints)
+	}
+	if l.Checkpoints[0].Label != firstLabel || l.Checkpoints[1].Label != secondLabel {
+		return fmt.Errorf("%s checkpoint order = [%s, %s], want [%s, %s]",
+			userName, l.Checkpoints[0].Label, l.Checkpoints[1].Label, firstLabel, secondLabel)
+	}
+	if l.LatestCheckpoint == nil || l.LatestCheckpoint.ID != l.Checkpoints[0].ID || l.LatestCheckpoint.Settlement == nil {
+		return fmt.Errorf("%s latest_checkpoint missing or lacks triggering settlement: %+v", userName, l.LatestCheckpoint)
+	}
+	rows := tableToMaps(tbl)
+	if len(rows) != len(l.Checkpoints) {
+		return fmt.Errorf("expected %d table rows, got %d", len(l.Checkpoints), len(rows))
+	}
+	for i, row := range rows {
+		cp := l.Checkpoints[i]
+		if cp.Settlement == nil {
+			return fmt.Errorf("%s checkpoint %s missing triggering settlement", userName, cp.Label)
+		}
+		wantAmt, err := parseDollarCents(row["amount"])
+		if err != nil {
+			return err
+		}
+		if cp.Label != row["label"] ||
+			cp.SettledDate != row["date"] ||
+			cp.Settlement.FromName != row["from"] ||
+			cp.Settlement.ToName != row["to"] ||
+			cp.Settlement.AmountCents != wantAmt ||
+			cp.Settlement.Method != row["method"] {
+			return fmt.Errorf("checkpoint %d mismatch: got label=%s date=%s settlement=%+v; want %+v",
+				i, cp.Label, cp.SettledDate, cp.Settlement, row)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenSettledPaymentsIncludeBoth(userName, cpLabel, amt1Str, method1, amt2Str, method2 string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	amt1, err := parseDollarCents(amt1Str)
+	if err != nil {
+		return err
+	}
+	amt2, err := parseDollarCents(amt2Str)
+	if err != nil {
+		return err
+	}
+	l, err := sc.getLedger(sc.activeGroup, u.ID, true, "", "")
+	if err != nil {
+		return err
+	}
+	var match1ID, match2ID string
+	for _, st := range l.SettledSettlements {
+		if st.CheckpointLabel != cpLabel {
+			if (st.AmountCents == amt1 && st.Method == method1) || (st.AmountCents == amt2 && st.Method == method2) {
+				return fmt.Errorf("%s payment (%s %s) unexpectedly appeared under checkpoint %s instead of %s",
+					userName, ledger.FormatCents(st.AmountCents), st.Method, st.CheckpointLabel, cpLabel)
+			}
+			continue
+		}
+		if match1ID == "" && st.ID != match2ID && st.AmountCents == amt1 && st.Method == method1 {
+			match1ID = st.ID
+			continue
+		}
+		if match2ID == "" && st.ID != match1ID && st.AmountCents == amt2 && st.Method == method2 {
+			match2ID = st.ID
+			continue
+		}
+	}
+	if match1ID == "" || match2ID == "" || match1ID == match2ID {
+		return fmt.Errorf("%s settled_settlements under %s missing two distinct expected payments (%s %s: %q, %s %s: %q): %+v",
+			userName, cpLabel, amt1Str, method1, match1ID, amt2Str, method2, match2ID, l.SettledSettlements)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenSettledAdjustmentsInclude(userName, cpLabel, desc, deltaStr string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	wantDelta, err := parseDollarCents(deltaStr)
+	if err != nil {
+		return err
+	}
+	l, err := sc.getLedger(sc.activeGroup, u.ID, true, "", "")
+	if err != nil {
+		return err
+	}
+	for _, adj := range l.SettledAdjustments {
+		if adj.SettledCheckpointLabel == cpLabel && adj.Description == desc && adj.DeltaCents == wantDelta {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s settled_adjustments under %s missing %q delta %s: %+v",
+		userName, cpLabel, desc, deltaStr, l.SettledAdjustments)
 }
 
 // --- 06: Venmo ---

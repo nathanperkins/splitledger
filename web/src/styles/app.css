@@ -32,8 +32,8 @@
   --palette-ok-bg-dark: #142d22;
   --palette-ok-fg-light: #14532d;
   --palette-ok-fg-dark: #86efac;
-  --palette-ok-border-light: #86efac;
-  --palette-ok-border-dark: #2f6f4c;
+  --palette-ok-border-light: #2e8555;
+  --palette-ok-border-dark: #46a76c;
 
   --palette-warn-bg-light: #fef7e6;
   --palette-warn-bg-dark: #302412;
@@ -837,10 +837,16 @@ body {
   align-items: center;
   gap: 0.75rem;
   margin-block: 0.5rem;
+  min-inline-size: 0;
+}
+
+.settlement-line-history {
+  margin-block: 0.85rem 0.25rem;
 }
 
 .settlement-divider {
-  flex: 1;
+  flex: 1 1 1.25rem;
+  min-inline-size: 0.75rem;
   height: 2px;
   background-image: repeating-linear-gradient(
     to right,
@@ -851,6 +857,8 @@ body {
 }
 
 .settlement-pill {
+  flex: 0 1 auto;
+  min-inline-size: 0;
   padding: 0.35rem 0.75rem;
   border-radius: var(--radius-pill);
   border: 1px solid var(--color-ok-border);
@@ -858,14 +866,66 @@ body {
   color: var(--color-ok-fg);
   font-size: 0.75rem;
   font-weight: 700;
+  line-height: 1.35;
   text-align: center;
-  max-inline-size: 80%;
+  max-inline-size: 86%;
+  overflow-wrap: anywhere;
 }
 
 .settled-toggle-wrap {
   display: flex;
   justify-content: center;
   margin-top: 0.25rem;
+}
+
+.settled-history-groups {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.settled-cycle-group {
+  display: grid;
+  gap: 0.625rem;
+}
+
+.ledger-card-settlement-closed {
+  background-color: var(--color-surface);
+  border-inline-start: 3px solid var(--color-ok-border);
+}
+
+.ledger-card-adj-settled {
+  border-inline-start: 3px solid var(--color-warn-border);
+}
+
+.settled-fallback-heading {
+  margin: 0.5rem 0 0;
+  padding-inline: 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+  color: var(--color-muted);
+}
+
+@media (forced-colors: active) {
+  .settlement-divider {
+    background-image: none;
+    border-top: 2px dashed CanvasText;
+    height: 0;
+    opacity: 1;
+  }
+}
+
+@media (max-width: 560px) {
+  .settlement-line {
+    gap: 0.5rem;
+  }
+
+  .settlement-pill {
+    max-inline-size: 92%;
+    padding: 0.35rem 0.625rem;
+    font-size: 0.72rem;
+  }
 }
 
 /* Reactions */

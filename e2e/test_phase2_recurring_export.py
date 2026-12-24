@@ -188,7 +188,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(adjust_input).to_have_value("50.00")
 
             # Verify suggestion card appears visually above the personal settlement line
-            sep = page.get_by_role("separator", name="Personal settlement line")
+            sep = page.locator(".settlement-line").first
             rec_box = rec_card.bounding_box()
             sep_box = sep.bounding_box()
             assert (

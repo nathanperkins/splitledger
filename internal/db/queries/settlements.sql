@@ -36,6 +36,21 @@ INNER JOIN settlements s ON s.id = suc.settlement_id
 WHERE s.group_id = ?
 ORDER BY s.settled_date ASC, s.created_at ASC, suc.user_id ASC;
 
+-- name: ListSettledSettlementsForUser :many
+SELECT
+    s.*,
+    suc.user_checkpoint_id AS user_checkpoint_id,
+    uc.seq AS checkpoint_seq,
+    uc.settled_date AS checkpoint_settled_date
+FROM settlement_user_checkpoints suc
+INNER JOIN settlements s ON s.id = suc.settlement_id
+INNER JOIN user_checkpoints uc ON uc.id = suc.user_checkpoint_id
+WHERE uc.group_id = sqlc.arg(group_id)
+  AND suc.user_id = sqlc.arg(user_id)
+  AND s.group_id = uc.group_id
+  AND uc.user_id = suc.user_id
+ORDER BY uc.seq DESC, s.settled_date DESC, s.created_at DESC, s.rowid DESC;
+
 -- name: CreateUserCheckpoint :one
 INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -155,6 +170,18 @@ WHERE id = ? AND settled_checkpoint_id IS NULL;
 SELECT * FROM adjustments
 WHERE group_id = ? AND affected_user_id = ? AND settled_checkpoint_id IS NULL
 ORDER BY updated_at DESC, rowid DESC;
+
+-- name: ListSettledAdjustmentsForUser :many
+SELECT a.*
+FROM adjustments a
+INNER JOIN user_checkpoints uc
+    ON uc.id = a.settled_checkpoint_id
+   AND uc.group_id = a.group_id
+   AND uc.user_id = a.affected_user_id
+WHERE a.group_id = sqlc.arg(group_id)
+  AND a.affected_user_id = sqlc.arg(affected_user_id)
+  AND a.settled_checkpoint_id IS NOT NULL
+ORDER BY uc.seq DESC, a.updated_at DESC, a.rowid DESC;
 
 -- name: ListOpenAdjustmentsForExpense :many
 SELECT * FROM adjustments
