@@ -38,7 +38,7 @@ type DuplicateMatchDTO struct {
 	AmountCents  int64   `json:"amount_cents"`
 	PaidByUserID string  `json:"paid_by_user_id"`
 	PaidByName   string  `json:"paid_by_name"`
-	Reason       string  `json:"reason" enum:"exact_fingerprint,similar_expense"`
+	Reason       string  `json:"reason" enum:"exact_fingerprint,similar_expense,same_amount_date"`
 	ReasonLabel  string  `json:"reason_label"`
 	DayDiff      int     `json:"day_diff"`
 	OverlapScore float64 `json:"overlap_score"`
@@ -71,7 +71,7 @@ func (s *server) registerDuplicateRoutes(humaAPI huma.API) {
 		Method:      http.MethodPost,
 		Path:        "/api/groups/{groupId}/expenses/check-duplicates",
 		Summary:     "Check for possible duplicate expenses",
-		Description: "Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or similar merchant, amount, and date within ±3 days.",
+		Description: "Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or the same amount within ±3 days (ranked exact_fingerprint, similar_expense, same_amount_date).",
 		Tags:        []string{"Expenses"},
 	}, s.handleCheckDuplicates)
 }
@@ -182,19 +182,44 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 }
 
 func formatDuplicateReasonLabel(reason string, dayDiff int) string {
-	if reason == ledger.DuplicateReasonExactFingerprint {
-		return "Exact match"
-	}
 	absDays := dayDiff
 	if absDays < 0 {
 		absDays = -absDays
 	}
-	switch absDays {
-	case 0:
-		return "Same amount & date, similar merchant"
-	case 1:
-		return "Same amount, 1 day apart, similar merchant"
+	switch reason {
+	case ledger.DuplicateReasonExactFingerprint:
+		return "Exact match"
+	case ledger.DuplicateReasonSimilarExpense:
+		switch absDays {
+		case 0:
+			return "Same amount & date, similar merchant"
+		case 1:
+			return "Same amount, 1 day apart, similar merchant"
+		default:
+			return fmt.Sprintf("Same amount, %d days apart, similar merchant", absDays)
+		}
+	case ledger.DuplicateReasonSameAmountDate:
+		switch absDays {
+		case 0:
+			return "Same amount & date"
+		case 1:
+			return "Same amount, 1 day apart"
+		default:
+			return fmt.Sprintf("Same amount, %d days apart", absDays)
+		}
 	default:
-		return fmt.Sprintf("Same amount, %d days apart, similar merchant", absDays)
+		return "Possible duplicate"
 	}
+}
+
+func isoDateDayDiff(candDateStr, exDateStr string) (int, bool) {
+	candDate, err := time.Parse("2006-01-02", strings.TrimSpace(candDateStr))
+	if err != nil {
+		return 0, false
+	}
+	exDate, err := time.Parse("2006-01-02", strings.TrimSpace(exDateStr))
+	if err != nil {
+		return 0, false
+	}
+	return int((candDate.UTC().Unix() - exDate.UTC().Unix()) / 86400), true
 }

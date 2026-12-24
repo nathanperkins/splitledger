@@ -255,6 +255,12 @@ type reactionsResp struct {
 	Reactions  []api.ReactionGroupDTO `json:"reactions"`
 }
 
+type recordedExpense struct {
+	ID          string
+	AmountCents int64
+	ExpenseDate string
+}
+
 type scenarioContext struct {
 	t        *testing.T
 	tempDir  string
@@ -272,6 +278,7 @@ type scenarioContext struct {
 	activeUserID string
 
 	expensesByDesc        map[string]string
+	expenseRecords        map[string]recordedExpense
 	recurringByDesc       map[string]string
 	commentsByBody        map[string]string
 	draftsByAlias         map[string]string
@@ -290,6 +297,8 @@ type scenarioContext struct {
 	lastLedger            *api.LedgerResponse
 	lastTagSuggest        *tagSuggestResp
 	lastDupCheck          *api.CheckDuplicatesResponse
+	lastDupCheckAmount    int64
+	lastDupCheckDate      string
 	lastVenmo             *venmoResponse
 	lastStatus            int
 	lastBody              []byte
@@ -325,6 +334,7 @@ func newScenarioContext(t *testing.T) *scenarioContext {
 		usersByID:        make(map[string]sqlc.User),
 		groupsByName:     make(map[string]string),
 		expensesByDesc:   make(map[string]string),
+		expenseRecords:   make(map[string]recordedExpense),
 		recurringByDesc:  make(map[string]string),
 		commentsByBody:   make(map[string]string),
 		draftsByAlias:    make(map[string]string),

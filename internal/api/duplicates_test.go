@@ -169,14 +169,18 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 		return out
 	}
 
-	// 6. Punctuation-only candidate returns empty fingerprint and zero collisions.
+	// 6. Punctuation-only candidate returns empty fingerprint (never exact_fingerprint)
+	// while still flagging same-amount/date entries as same_amount_date.
 	emptyResp := check(map[string]any{
 		"description":  "---",
 		"expense_date": "2026-12-20",
 		"amount_cents": 500,
 	})
-	if emptyResp.Fingerprint != "" || len(emptyResp.Matches) != 0 {
-		t.Fatalf("expected empty fingerprint and 0 matches for punctuation-only desc, got %+v", emptyResp)
+	if emptyResp.Fingerprint != "" {
+		t.Fatalf("expected empty fingerprint for punctuation-only desc, got %q", emptyResp.Fingerprint)
+	}
+	if len(emptyResp.Matches) != 1 || emptyResp.Matches[0].Reason != "same_amount_date" || emptyResp.Matches[0].ReasonLabel != "Same amount & date" {
+		t.Fatalf("expected 1 same_amount_date match for punctuation-only desc, got %+v", emptyResp.Matches)
 	}
 
 	// 7. Exact fingerprint match.
@@ -208,7 +212,20 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 		t.Fatalf("unexpected fuzzy reason label: %q", fuzzyResp.Matches[0].ReasonLabel)
 	}
 
-	// 9. ±4 days non-match.
+	// 8b. Completely unrelated description with same amount within ±3 days matches as same_amount_date.
+	unrelatedResp := check(map[string]any{
+		"description":  "Groceries for dinner",
+		"expense_date": "2026-12-21",
+		"amount_cents": 14200,
+	})
+	if len(unrelatedResp.Matches) != 1 || unrelatedResp.Matches[0].Reason != "same_amount_date" || unrelatedResp.Matches[0].DayDiff != 1 {
+		t.Fatalf("expected 1 same_amount_date match at +1 day, got %+v", unrelatedResp.Matches)
+	}
+	if unrelatedResp.Matches[0].ReasonLabel != "Same amount, 1 day apart" {
+		t.Fatalf("unexpected same_amount_date reason label: %q", unrelatedResp.Matches[0].ReasonLabel)
+	}
+
+	// 9. ±4 days non-match (even with exact same amount).
 	outOfWindow := check(map[string]any{
 		"description":  "COSTCO WHSE #0421",
 		"expense_date": "2026-12-24",

@@ -23,6 +23,7 @@ const (
 
 	DuplicateReasonExactFingerprint = "exact_fingerprint"
 	DuplicateReasonSimilarExpense   = "similar_expense"
+	DuplicateReasonSameAmountDate   = "same_amount_date"
 
 	secondsPerDay = 86400
 )
@@ -312,18 +313,19 @@ func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExistin
 
 		exFP := strings.TrimSpace(ex.ImportFingerprint)
 		isExact := fp != "" && exFP != "" && exFP == fp
-		isSimilar := hasBothDates &&
+		isSameAmountDate := hasBothDates &&
 			ex.AmountCents == cand.AmountCents &&
-			absInt(dayDiff) <= DuplicateDateWindowDays &&
-			overlap >= DuplicateMinOverlap
+			absInt(dayDiff) <= DuplicateDateWindowDays
 
-		if !isExact && !isSimilar {
+		if !isExact && !isSameAmountDate {
 			continue
 		}
 
-		reason := DuplicateReasonSimilarExpense
+		reason := DuplicateReasonSameAmountDate
 		if isExact {
 			reason = DuplicateReasonExactFingerprint
+		} else if overlap >= DuplicateMinOverlap {
+			reason = DuplicateReasonSimilarExpense
 		}
 		matches = append(matches, DuplicateMatch{
 			ExpenseID:    ex.ExpenseID,
@@ -339,13 +341,8 @@ func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExistin
 	}
 
 	slices.SortFunc(matches, func(a, b DuplicateMatch) int {
-		aExact := a.Reason == DuplicateReasonExactFingerprint
-		bExact := b.Reason == DuplicateReasonExactFingerprint
-		if aExact != bExact {
-			if aExact {
-				return -1
-			}
-			return 1
+		if rankDiff := duplicateReasonRank(a.Reason) - duplicateReasonRank(b.Reason); rankDiff != 0 {
+			return rankDiff
 		}
 		if diff := absInt(a.DayDiff) - absInt(b.DayDiff); diff != 0 {
 			return diff
@@ -366,6 +363,19 @@ func FindPossibleDuplicates(cand DuplicateCandidate, existing []DuplicateExistin
 	})
 
 	return matches
+}
+
+func duplicateReasonRank(reason string) int {
+	switch reason {
+	case DuplicateReasonExactFingerprint:
+		return 0
+	case DuplicateReasonSimilarExpense:
+		return 1
+	case DuplicateReasonSameAmountDate:
+		return 2
+	default:
+		return 3
+	}
 }
 
 // SuggestRefundParent selects the best active parent expense for a refund candidate

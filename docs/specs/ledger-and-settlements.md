@@ -49,9 +49,10 @@ Every expense records:
 
 ### 2.3 Universal Duplicate Detection
 - Every expense creation and update flow — **single manual entry**, **expense edits**, **receipt scanning**, **recurring bill confirmations**, and **statement imports** — computes `import_fingerprint = sha256(date|amount_cents|normalized_merchant)` (stored as `NULL` when normalized merchant text is empty) and shares the same duplicate detection rules.
-- `POST /api/groups/{groupId}/expenses/check-duplicates` is rate-limited per user, queries active (non-deleted) group expenses within `±3` days or matching `import_fingerprint`, returns up to the top 20 matches without mutating data, and flags a match when either:
-  - Its non-empty `fingerprint` equals an active expense's non-empty `import_fingerprint`, or
-  - An active expense has the exact same `amount_cents`, `expense_date` within `±3` days, and normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`.
+- `POST /api/groups/{groupId}/expenses/check-duplicates` is rate-limited per user, queries active (non-deleted) group expenses within `±3` days or matching `import_fingerprint`, returns up to the top 20 matches without mutating data, and flags **any** active expense where either:
+  - Its non-empty `fingerprint` equals an active expense's non-empty `import_fingerprint` (`exact_fingerprint`), or
+  - An active expense has the exact same `amount_cents` and `expense_date` within `±3` days regardless of description/merchant — labeled `similar_expense` when normalized merchant **overlap coefficient** `|A ∩ B| / min(|A|, |B|) >= 0.4`, or `same_amount_date` otherwise.
+- Matches are ranked strongest first: `exact_fingerprint` → `similar_expense` → `same_amount_date`, then smallest `|day_diff|`, highest `overlap_score`, newest `expense_date`, and ascending `expense_id`.
 - Duplicate matches produce **non-blocking amber warnings** listing each matching expense (description, date, amount, payer, and match reason) and switch the submit button to **Add Anyway** / **Save Anyway**. If the user submits before the debounced check settles and matches are found, submission pauses once to show the alert banner; clicking **Add Anyway** / **Save Anyway** saves directly for the current `(description, date, amount)` values. Editing any of those fields clears the warning state.
 
 ---

@@ -1493,9 +1493,13 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 				dupDesc = ex.Description
 				dupReason = rm.DuplicateReason
 				if dupReason == ledger.DuplicateReasonExactFingerprint {
-					dupLabel = "Exact match"
+					dupLabel = formatDuplicateReasonLabel(dupReason, 0)
 				} else if dupReason != "" {
-					dupLabel = "Possible duplicate"
+					if dayDiff, ok := isoDateDayDiff(rm.RowDate, ex.ExpenseDate); ok {
+						dupLabel = formatDuplicateReasonLabel(dupReason, dayDiff)
+					} else {
+						dupLabel = "Possible duplicate"
+					}
 				}
 			}
 		}

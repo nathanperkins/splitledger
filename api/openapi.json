@@ -1164,7 +1164,8 @@
           "reason": {
             "enum": [
               "exact_fingerprint",
-              "similar_expense"
+              "similar_expense",
+              "same_amount_date"
             ],
             "type": "string"
           },
@@ -4836,7 +4837,7 @@
     },
     "/api/groups/{groupId}/expenses/check-duplicates": {
       "post": {
-        "description": "Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or similar merchant, amount, and date within ±3 days.",
+        "description": "Read-only rate-limited check returning up to 20 active group expenses matching the candidate by exact fingerprint or the same amount within ±3 days (ranked exact_fingerprint, similar_expense, same_amount_date).",
         "operationId": "check-duplicate-expenses",
         "parameters": [
           {
