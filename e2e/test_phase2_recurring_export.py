@@ -131,7 +131,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mpage.goto(base_url, wait_until="networkidle")
             mpage.get_by_role("button", name="Alex").click()
 
-            expect(mpage.locator(".balance-amount")).to_have_text("+$129.10")
+            expect(mpage.locator(".balance-amount")).to_have_text("+$158.10")
             m_rec = mpage.locator(".ledger-card-recurring").filter(
                 has_text="Sonic Fiber Internet"
             )
@@ -179,8 +179,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.goto(base_url, wait_until="networkidle")
             page.get_by_role("button", name="Alex").click()
 
-            expect(page.locator(".balance-amount")).to_have_text("+$129.10")
-            expect(page.get_by_text("Open sum: +$129.10 ✓ matches balance")).to_be_visible()
+            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+            expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
 
             rec_card = page.locator(".ledger-card-recurring").filter(
                 has_text="Sonic Fiber Internet"
@@ -210,7 +210,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(err_msg).to_be_visible()
             expect(err_msg).to_contain_text("Enter an amount greater than $0.00.")
             expect(adjust_input).to_be_focused()
-            expect(page.locator(".balance-amount")).to_have_text("+$129.10")
+            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
 
             adjust_input.fill("12.345")
             rec_card.get_by_role("button", name="Confirm").click()
@@ -222,10 +222,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             adjust_input.fill("55.00")
             rec_card.get_by_role("button", name="Confirm").click()
 
-            # Balance updates +$129.10 + $27.50 = +$156.60; suggestion card disappears
-            expect(page.locator(".balance-amount")).to_have_text("+$156.60")
-            expect(page.get_by_text("Open sum: +$156.60 ✓ matches balance")).to_be_visible()
-            expect(page.locator(".ledger-card-recurring")).to_have_count(0)
+            # Balance updates +$158.10 + $27.50 = +$185.60; Sonic suggestion card disappears
+            expect(page.locator(".balance-amount")).to_have_text("+$185.60")
+            expect(page.get_by_text("Open sum: +$185.60 ✓ matches balance")).to_be_visible()
+            expect(page.locator(".ledger-card-recurring").filter(has_text="Sonic Fiber Internet")).to_have_count(0)
 
             # Confirmed expense appears above the settlement line
             confirmed_exp = page.locator(".ledger-card").filter(
@@ -266,11 +266,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             water_card = page.locator(".ledger-card-recurring").filter(has_text="Water Bill")
             expect(water_card).to_be_visible()
             expect(water_card).to_contain_text("Dec 5, 2026")
-            expect(page.locator(".balance-amount")).to_have_text("+$156.60")
+            expect(page.locator(".balance-amount")).to_have_text("+$185.60")
 
             water_card.get_by_role("button", name="Skip").click()
-            expect(page.locator(".ledger-card-recurring")).to_have_count(0)
-            expect(page.locator(".balance-amount")).to_have_text("+$156.60")
+            expect(page.locator(".ledger-card-recurring").filter(has_text="Water Bill")).to_have_count(0)
+            expect(page.locator(".balance-amount")).to_have_text("+$185.60")
             expect(page.locator(".ledger-card").filter(has_text="Water Bill")).to_have_count(0)
 
             # --- 3. Create a new expense with "Repeat monthly" checked ---
@@ -302,7 +302,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             spotify_card = page.locator(".ledger-card").filter(has_text="Spotify Duo").first
             expect(spotify_card).to_be_visible()
             expect(spotify_card.locator(".card-amount")).to_have_text("$16.99")
-            expect(page.locator(".ledger-card-recurring")).to_have_count(0)
+            expect(page.locator(".ledger-card-recurring").filter(has_text="Spotify Duo")).to_have_count(0)
 
             # --- 4. Spending tab: Export CSV & Export JSON (real downloads) ---
             page.get_by_role("tab", name="Spending").click()

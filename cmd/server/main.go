@@ -120,7 +120,7 @@ func main() {
 			log.Fatalf("seed demo data: %v", err)
 		}
 		if seeded {
-			log.Printf("seeded demo users, Household, and Tahoe Trip groups")
+			log.Printf("seeded demo users, Household, Tahoe Trip, and Costa Rica Trip groups")
 		}
 	}
 

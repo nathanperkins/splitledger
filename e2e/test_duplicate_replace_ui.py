@@ -207,7 +207,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
         page.reload(wait_until="networkidle")
         page.get_by_role("tab", name="Import").click()
-        panel.get_by_role("button", name="Open Draft", exact=False).click()
+        panel.get_by_role("button", name="Open Draft dup-import.csv").click()
         review_card = panel.locator(".import-review-card")
         row = review_card.locator(".import-row-card").filter(has_text="BI-RITE MARKET #042")
         expect(row.get_by_label("Replace existing")).to_be_checked()
