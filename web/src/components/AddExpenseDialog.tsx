@@ -1,0 +1,395 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { api, type GroupDetailDTO } from '../api/client';
+import { todayPlainDate } from '../lib/dates';
+import { centsToInputValue, parseDollarsToCents } from '../lib/money';
+import { defaultSplitRatioLabel } from './BalanceCard';
+import { ModalDialog } from './ModalDialog';
+import {
+  compileSplitDraft,
+  computeItemizedGrandTotalCents,
+  createInitialSplitDraft,
+  SplitEditor,
+  type SplitDraftState,
+  type SplitMode,
+} from './SplitEditor';
+
+interface AddExpenseDialogProps {
+  open: boolean;
+  onClose: () => void;
+  group: GroupDetailDTO;
+  currentUserId: string;
+  onCreated: () => void;
+}
+
+function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
+  const mode = (group.default_split_mode || 'equal') as SplitMode;
+  return createInitialSplitDraft(group.members, mode, {
+    participants: group.default_split_config.participants,
+    percents: group.default_split_config.percents,
+    shares: group.default_split_config.shares,
+  });
+}
+
+export function AddExpenseDialog({
+  open,
+  onClose,
+  group,
+  currentUserId,
+  onCreated,
+}: AddExpenseDialogProps) {
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      title="Add Expense"
+      subtitle={`Group default: ${defaultSplitRatioLabel(group)} (can override below)`}
+      wide
+    >
+      <AddExpenseForm
+        group={group}
+        currentUserId={currentUserId}
+        onCancel={onClose}
+        onCreated={onCreated}
+      />
+    </ModalDialog>
+  );
+}
+
+function AddExpenseForm({
+  group,
+  currentUserId,
+  onCancel,
+  onCreated,
+}: {
+  group: GroupDetailDTO;
+  currentUserId: string;
+  onCancel: () => void;
+  onCreated: () => void;
+}) {
+  const [description, setDescription] = useState('');
+  const [icon, setIcon] = useState('');
+  const [iconTouched, setIconTouched] = useState(false);
+  const [tagsText, setTagsText] = useState('');
+  const [tagsTouched, setTagsTouched] = useState(false);
+  const [expenseDate, setExpenseDate] = useState(() => todayPlainDate());
+  const [amountDollars, setAmountDollars] = useState('');
+  const [paidBy, setPaidBy] = useState(currentUserId);
+  const [overrideSplit, setOverrideSplit] = useState(false);
+  const [splitDraft, setSplitDraft] = useState<SplitDraftState>(() =>
+    buildDefaultSplitDraft(group),
+  );
+  const [comment, setComment] = useState('');
+  const [metaNote, setMetaNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  // Auto-suggest tags & icon as description is typed (until user edits them).
+  useEffect(() => {
+    const q = description.trim();
+    if (q.length < 3 || (tagsTouched && iconTouched)) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      api
+        .suggestTags(group.id, q, controller.signal)
+        .then((res) => {
+          if (controller.signal.aborted) {
+            return;
+          }
+          if (!tagsTouched && res.tags.length > 0) {
+            setTagsText(res.tags.join(', '));
+          }
+          if (!iconTouched && res.icon) {
+            setIcon(res.icon);
+          }
+        })
+        .catch(() => {
+          // Non-critical autocomplete hint
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [group.id, description, tagsTouched, iconTouched]);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const desc = description.trim();
+    if (!desc) {
+      setError('Please enter a description.');
+      return;
+    }
+    const amountCents =
+      overrideSplit && splitDraft.mode === 'itemized'
+        ? null
+        : parseDollarsToCents(amountDollars);
+
+    if (!overrideSplit && (amountCents === null || amountCents <= 0)) {
+      setError('Please enter an amount greater than $0.00.');
+      return;
+    }
+
+    const tags = tagsText
+      .split(',')
+      .map((t) => t.trim().replace(/^#+/, '').toLowerCase())
+      .filter(Boolean);
+
+    const metadata: Record<string, string> | undefined = metaNote.trim()
+      ? { note: metaNote.trim() }
+      : undefined;
+
+    if (!overrideSplit) {
+      setSubmitting(true);
+      try {
+        await api.createExpense(group.id, {
+          description: desc,
+          expense_date: expenseDate,
+          icon: icon.trim() || undefined,
+          tags,
+          metadata,
+          amount_cents: amountCents!,
+          paid_by_user_id: paidBy,
+          comment: comment.trim() || undefined,
+        });
+        onCreated();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to create expense.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    const compiled = compileSplitDraft(splitDraft, group.members, amountCents);
+    if (compiled.error || !compiled.payload) {
+      setError(compiled.error ?? 'Invalid split configuration.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.createExpense(group.id, {
+        description: desc,
+        expense_date: expenseDate,
+        icon: icon.trim() || undefined,
+        tags,
+        metadata,
+        amount_cents: compiled.payload.amount_cents,
+        paid_by_user_id: paidBy,
+        split_mode: compiled.payload.split_mode,
+        participants: compiled.payload.participants,
+        percents: compiled.payload.percents,
+        exact_cents: compiled.payload.exact_cents,
+        shares: compiled.payload.shares,
+        items: compiled.payload.items,
+        tax_cents: compiled.payload.tax_cents,
+        tip_cents: compiled.payload.tip_cents,
+        comment: comment.trim() || undefined,
+      });
+      onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create expense.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const isItemized = overrideSplit && splitDraft.mode === 'itemized';
+  const itemizedTotal = isItemized ? computeItemizedGrandTotalCents(splitDraft) : null;
+  const amountCentsForPreview = isItemized ? null : parseDollarsToCents(amountDollars);
+
+  return (
+    <form className="form-stack" onSubmit={handleSubmit}>
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="form-row-2">
+        <div className="field">
+          <label htmlFor="add-exp-desc">Description</label>
+          <input
+            id="add-exp-desc"
+            type="text"
+            className="input"
+            placeholder="e.g. Trader Joe's, Dinner, PG&E"
+            required
+            data-initial-focus="true"
+            aria-invalid="false"
+            data-error="add-exp-desc-err"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <div id="add-exp-desc-err" className="error-msg">
+            Please enter an expense description.
+          </div>
+        </div>
+
+        <div className="field">
+          <label htmlFor="add-exp-date">Date</label>
+          <input
+            id="add-exp-date"
+            type="date"
+            className="input"
+            required
+            aria-invalid="false"
+            data-error="add-exp-date-err"
+            value={expenseDate}
+            onChange={(e) => setExpenseDate(e.target.value)}
+          />
+          <div id="add-exp-date-err" className="error-msg">
+            Please choose a valid calendar date.
+          </div>
+        </div>
+      </div>
+
+      <div className="form-row-2">
+        <div className="field">
+          <label htmlFor="add-exp-amount">
+            {isItemized ? 'Computed Total ($)' : 'Amount ($)'}
+          </label>
+          <input
+            id="add-exp-amount"
+            type="number"
+            step="0.01"
+            min="0.01"
+            placeholder="0.00"
+            className="input mono tabular"
+            required={!isItemized}
+            disabled={isItemized}
+            aria-invalid="false"
+            data-error="add-exp-amount-err"
+            value={
+              isItemized
+                ? itemizedTotal !== null
+                  ? centsToInputValue(itemizedTotal)
+                  : ''
+                : amountDollars
+            }
+            onChange={(e) => setAmountDollars(e.target.value)}
+          />
+          <div id="add-exp-amount-err" className="error-msg">
+            Enter a dollar amount greater than $0.00.
+          </div>
+        </div>
+
+        <div className="field">
+          <label htmlFor="add-exp-paid-by">Paid by</label>
+          <select
+            id="add-exp-paid-by"
+            className="input"
+            aria-invalid="false"
+            value={paidBy}
+            onChange={(e) => setPaidBy(e.target.value)}
+          >
+            {group.members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+                {m.id === currentUserId ? ' (You)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="form-row-2">
+        <div className="field">
+          <label htmlFor="add-exp-tags">Tags (auto-suggested)</label>
+          <input
+            id="add-exp-tags"
+            type="text"
+            className="input"
+            placeholder="groceries, household"
+            aria-invalid="false"
+            value={tagsText}
+            onChange={(e) => {
+              setTagsTouched(true);
+              setTagsText(e.target.value);
+            }}
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="add-exp-icon">Icon (optional emoji)</label>
+          <input
+            id="add-exp-icon"
+            type="text"
+            className="input"
+            placeholder="🛒"
+            maxLength={16}
+            aria-invalid="false"
+            value={icon}
+            onChange={(e) => {
+              setIconTouched(true);
+              setIcon(e.target.value);
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="field">
+        <label className="checkbox-pill">
+          <input
+            type="checkbox"
+            checked={overrideSplit}
+            onChange={(e) => setOverrideSplit(e.target.checked)}
+          />
+          <span>
+            Override group default split ({defaultSplitRatioLabel(group)})
+          </span>
+        </label>
+      </div>
+
+      {overrideSplit && (
+        <SplitEditor
+          members={group.members}
+          draft={splitDraft}
+          onChange={setSplitDraft}
+          amountCents={amountCentsForPreview}
+          idPrefix="add-exp-split"
+        />
+      )}
+
+      <div className="form-row-2">
+        <div className="field">
+          <label htmlFor="add-exp-comment">Initial comment (optional)</label>
+          <input
+            id="add-exp-comment"
+            type="text"
+            className="input"
+            placeholder="Note for the group…"
+            aria-invalid="false"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="add-exp-meta">Metadata note (optional)</label>
+          <input
+            id="add-exp-meta"
+            type="text"
+            className="input"
+            placeholder="Store or order ref"
+            aria-invalid="false"
+            value={metaNote}
+            onChange={(e) => setMetaNote(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="form-actions">
+        <button type="button" className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={submitting}>
+          {submitting ? 'Adding…' : 'Add Expense'}
+        </button>
+      </div>
+    </form>
+  );
+}

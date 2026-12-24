@@ -1,0 +1,740 @@
+import type { ExpenseItemDTO, GroupMemberDTO } from '../api/client';
+import {
+  allocateByWeights,
+  centsToInputValue,
+  formatCents,
+  formatNum,
+  parseDollarsToCents,
+} from '../lib/money';
+
+export type SplitMode = 'equal' | 'percent' | 'exact' | 'shares' | 'itemized';
+
+export interface SplitDraftItem {
+  key: string;
+  name: string;
+  dollars: string;
+  quantity: string;
+  assignedUserIds: string[];
+}
+
+export interface SplitDraftState {
+  mode: SplitMode;
+  participants: string[];
+  percents: Record<string, string>;
+  exacts: Record<string, string>;
+  shares: Record<string, string>;
+  items: SplitDraftItem[];
+  taxDollars: string;
+  tipDollars: string;
+}
+
+export function createInitialSplitDraft(
+  members: GroupMemberDTO[],
+  defaultMode: SplitMode = 'equal',
+  options: {
+    participants?: string[];
+    percents?: Record<string, number>;
+    shares?: Record<string, number>;
+    exacts?: Record<string, number>;
+    items?: ExpenseItemDTO[];
+    taxCents?: number;
+    tipCents?: number;
+    amountCents?: number;
+  } = {},
+): SplitDraftState {
+  const memberIds = members.map((m) => m.id);
+  const participants =
+    options.participants && options.participants.length > 0
+      ? options.participants.filter((id) => memberIds.includes(id))
+      : memberIds;
+
+  const hasPercentsMap = options.percents !== undefined;
+  const hasSharesMap = options.shares !== undefined;
+  const hasExactsMap = options.exacts !== undefined;
+  const equalPct = memberIds.length > 0 ? 100 / memberIds.length : 0;
+
+  const percents: Record<string, string> = {};
+  const shares: Record<string, string> = {};
+  const exacts: Record<string, string> = {};
+
+  const eqAlloc =
+    !hasExactsMap && options.amountCents && options.amountCents > 0
+      ? allocateByWeights(
+          options.amountCents,
+          Object.fromEntries(memberIds.map((id) => [id, 1])),
+        )
+      : {};
+
+  for (const id of memberIds) {
+    percents[id] = hasPercentsMap
+      ? id in options.percents!
+        ? formatNum(options.percents![id])
+        : '0'
+      : formatNum(equalPct);
+
+    shares[id] = hasSharesMap
+      ? id in options.shares!
+        ? formatNum(options.shares![id])
+        : '0'
+      : '1';
+
+    exacts[id] = hasExactsMap
+      ? id in options.exacts!
+        ? centsToInputValue(options.exacts![id])
+        : '0.00'
+      : id in eqAlloc
+        ? centsToInputValue(eqAlloc[id])
+        : '0.00';
+  }
+
+  const items: SplitDraftItem[] =
+    options.items && options.items.length > 0
+      ? options.items.map((it, idx) => ({
+          key: it.id || `item-${idx}`,
+          name: it.name,
+          dollars: centsToInputValue(it.amount_cents),
+          quantity: String(it.quantity),
+          assignedUserIds: [...it.assigned_user_ids],
+        }))
+      : [
+          {
+            key: `item-${Date.now()}`,
+            name: '',
+            dollars: '',
+            quantity: '1',
+            assignedUserIds: memberIds.slice(),
+          },
+        ];
+
+  return {
+    mode: defaultMode,
+    participants: participants.length > 0 ? participants : memberIds,
+    percents,
+    exacts,
+    shares,
+    items,
+    taxDollars: options.taxCents ? centsToInputValue(options.taxCents) : '0.00',
+    tipDollars: options.tipCents ? centsToInputValue(options.tipCents) : '0.00',
+  };
+}
+
+export function computeItemizedGrandTotalCents(draft: SplitDraftState): number | null {
+  let total = 0;
+  for (const row of draft.items) {
+    const raw = row.dollars.trim();
+    if (!raw) {
+      continue;
+    }
+    const c = parseDollarsToCents(raw);
+    if (c === null) {
+      return null;
+    }
+    total += c;
+  }
+  const tax = parseDollarsToCents(draft.taxDollars || '0');
+  const tip = parseDollarsToCents(draft.tipDollars || '0');
+  if (tax === null || tip === null) {
+    return null;
+  }
+  return total + tax + tip;
+}
+
+export interface CompiledSplitPayload {
+  split_mode: SplitMode;
+  amount_cents?: number;
+  participants?: string[];
+  percents?: Record<string, number>;
+  exact_cents?: Record<string, number>;
+  shares?: Record<string, number>;
+  items?: ExpenseItemDTO[];
+  tax_cents?: number;
+  tip_cents?: number;
+}
+
+export function compileSplitDraft(
+  draft: SplitDraftState,
+  members: GroupMemberDTO[],
+  amountCents: number | null,
+): {
+  payload?: CompiledSplitPayload;
+  totalCents?: number;
+  breakdown?: Record<string, number>;
+  error?: string;
+} {
+  const memberIds = members.map((m) => m.id);
+
+  if (draft.mode === 'equal') {
+    if (draft.participants.length === 0) {
+      return { error: 'Select at least one participant.' };
+    }
+    if (amountCents === null || amountCents <= 0) {
+      return { error: 'Enter an amount greater than $0.00.' };
+    }
+    const weights = Object.fromEntries(draft.participants.map((id) => [id, 1]));
+    return {
+      payload: {
+        split_mode: 'equal',
+        amount_cents: amountCents,
+        participants: draft.participants,
+      },
+      totalCents: amountCents,
+      breakdown: allocateByWeights(amountCents, weights),
+    };
+  }
+
+  if (draft.mode === 'percent') {
+    if (amountCents === null || amountCents <= 0) {
+      return { error: 'Enter an amount greater than $0.00.' };
+    }
+    const percents: Record<string, number> = {};
+    let sum = 0;
+    for (const id of memberIds) {
+      const val = Number(draft.percents[id] ?? '0');
+      if (!Number.isFinite(val) || val < 0) {
+        return { error: 'Percentages must be non-negative numbers.' };
+      }
+      percents[id] = val;
+      sum += val;
+    }
+    if (Math.abs(sum - 100) > 0.05) {
+      return {
+        error: `Percentages sum to ${formatNum(sum)}% — must equal 100% (±0.05%).`,
+      };
+    }
+    return {
+      payload: { split_mode: 'percent', amount_cents: amountCents, percents },
+      totalCents: amountCents,
+      breakdown: allocateByWeights(amountCents, percents),
+    };
+  }
+
+  if (draft.mode === 'exact') {
+    if (amountCents === null || amountCents <= 0) {
+      return { error: 'Enter an amount greater than $0.00.' };
+    }
+    const exactCents: Record<string, number> = {};
+    let sum = 0;
+    for (const id of memberIds) {
+      const parsed = parseDollarsToCents(draft.exacts[id] || '0');
+      if (parsed === null) {
+        return { error: 'Exact amounts must be valid non-negative dollars.' };
+      }
+      exactCents[id] = parsed;
+      sum += parsed;
+    }
+    if (sum !== amountCents) {
+      return {
+        error: `Exact splits total ${formatCents(sum)} — must equal ${formatCents(amountCents)}.`,
+      };
+    }
+    return {
+      payload: {
+        split_mode: 'exact',
+        amount_cents: amountCents,
+        exact_cents: exactCents,
+      },
+      totalCents: amountCents,
+      breakdown: exactCents,
+    };
+  }
+
+  if (draft.mode === 'shares') {
+    if (amountCents === null || amountCents <= 0) {
+      return { error: 'Enter an amount greater than $0.00.' };
+    }
+    const shares: Record<string, number> = {};
+    let sum = 0;
+    for (const id of memberIds) {
+      const val = Number(draft.shares[id] ?? '0');
+      if (!Number.isFinite(val) || val < 0) {
+        return { error: 'Share weights must be non-negative numbers.' };
+      }
+      if (val > 0) {
+        shares[id] = val;
+        sum += val;
+      }
+    }
+    if (sum <= 0) {
+      return { error: 'At least one member must have a positive share weight.' };
+    }
+    return {
+      payload: { split_mode: 'shares', amount_cents: amountCents, shares },
+      totalCents: amountCents,
+      breakdown: allocateByWeights(amountCents, shares),
+    };
+  }
+
+  // itemized
+  const compiledItems: ExpenseItemDTO[] = [];
+  const subtotals: Record<string, number> = Object.fromEntries(
+    memberIds.map((id) => [id, 0]),
+  );
+  const allAssigned = new Set<string>();
+  let subtotalSum = 0;
+  for (const row of draft.items) {
+    const name = row.name.trim();
+    if (!name) {
+      return { error: 'Every line item needs a name.' };
+    }
+    const lineCents = parseDollarsToCents(row.dollars);
+    if (lineCents === null || lineCents < 0) {
+      return { error: `Invalid line total for "${name}".` };
+    }
+    const qtyRaw = row.quantity.trim();
+    if (!/^\d+$/.test(qtyRaw)) {
+      return { error: `Quantity for "${name}" must be a positive whole number.` };
+    }
+    const qty = Number.parseInt(qtyRaw, 10);
+    if (!Number.isSafeInteger(qty) || qty < 1) {
+      return { error: `Quantity for "${name}" must be at least 1.` };
+    }
+    if (row.assignedUserIds.length === 0) {
+      return { error: `Assign "${name}" to at least one member.` };
+    }
+    compiledItems.push({
+      name,
+      amount_cents: lineCents,
+      quantity: qty,
+      assigned_user_ids: row.assignedUserIds,
+    });
+    const weights: Record<string, number> = {};
+    for (const id of row.assignedUserIds) {
+      weights[id] = 1;
+      allAssigned.add(id);
+    }
+    const split = allocateByWeights(lineCents, weights);
+    for (const [id, c] of Object.entries(split)) {
+      subtotals[id] = (subtotals[id] ?? 0) + c;
+    }
+    subtotalSum += lineCents;
+  }
+  const taxCents = parseDollarsToCents(draft.taxDollars || '0');
+  const tipCents = parseDollarsToCents(draft.tipDollars || '0');
+  if (taxCents === null || tipCents === null) {
+    return { error: 'Tax and tip must be valid non-negative dollar amounts.' };
+  }
+  const grandTotal = subtotalSum + taxCents + tipCents;
+  if (grandTotal <= 0) {
+    return { error: 'Itemized grand total must be greater than $0.00.' };
+  }
+
+  // Match Go ledger engine: if item subtotals sum to $0.00, split tax & tip equally across assigned members.
+  const propWeights =
+    subtotalSum === 0
+      ? Object.fromEntries(Array.from(allAssigned).map((id) => [id, 1]))
+      : subtotals;
+  const taxAlloc = allocateByWeights(taxCents, propWeights);
+  const tipAlloc = allocateByWeights(tipCents, propWeights);
+  const breakdown: Record<string, number> = {};
+  for (const id of memberIds) {
+    breakdown[id] = (subtotals[id] ?? 0) + (taxAlloc[id] ?? 0) + (tipAlloc[id] ?? 0);
+  }
+  return {
+    payload: {
+      split_mode: 'itemized',
+      amount_cents: grandTotal,
+      items: compiledItems,
+      tax_cents: taxCents,
+      tip_cents: tipCents,
+    },
+    totalCents: grandTotal,
+    breakdown,
+  };
+}
+
+interface SplitEditorProps {
+  members: GroupMemberDTO[];
+  draft: SplitDraftState;
+  onChange: (next: SplitDraftState) => void;
+  amountCents: number | null;
+  allowedModes?: SplitMode[];
+  idPrefix: string;
+}
+
+const MODE_LABELS: Record<SplitMode, string> = {
+  equal: 'Equal',
+  percent: 'Percent (%)',
+  exact: 'Exact ($)',
+  shares: 'Shares',
+  itemized: 'Itemized',
+};
+
+export function SplitEditor({
+  members,
+  draft,
+  onChange,
+  amountCents,
+  allowedModes = ['equal', 'percent', 'exact', 'shares', 'itemized'],
+  idPrefix,
+}: SplitEditorProps) {
+  const compiled = compileSplitDraft(draft, members, amountCents);
+
+  const switchMode = (mode: SplitMode) => {
+    const memberIds = members.map((m) => m.id);
+    if (mode === 'exact' && amountCents && amountCents > 0) {
+      const alloc = allocateByWeights(
+        amountCents,
+        Object.fromEntries(memberIds.map((id) => [id, 1])),
+      );
+      const exacts: Record<string, string> = {};
+      for (const id of memberIds) {
+        exacts[id] = centsToInputValue(alloc[id] ?? 0);
+      }
+      onChange({ ...draft, mode, exacts });
+      return;
+    }
+    onChange({ ...draft, mode });
+  };
+
+  const setPercentValue = (userId: string, val: string) => {
+    const nextPercents = { ...draft.percents, [userId]: val };
+    if (members.length === 2) {
+      const other = members.find((m) => m.id !== userId);
+      const n = Number(val);
+      if (other && val.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= 100) {
+        nextPercents[other.id] = formatNum(Math.max(0, 100 - n));
+      }
+    }
+    onChange({ ...draft, percents: nextPercents });
+  };
+
+  const applyPreset = (p0: number, p1: number) => {
+    if (members.length !== 2) {
+      return;
+    }
+    onChange({
+      ...draft,
+      mode: 'percent',
+      percents: {
+        [members[0].id]: String(p0),
+        [members[1].id]: String(p1),
+      },
+    });
+  };
+
+  return (
+    <div className="split-editor">
+      <div className="hint" style={{ fontWeight: 650 }}>
+        Split mode
+      </div>
+      <div className="split-mode-row" role="group" aria-label="Split mode">
+        {allowedModes.map((m) => (
+          <button
+            key={m}
+            type="button"
+            className="chip"
+            aria-pressed={draft.mode === m}
+            onClick={() => switchMode(m)}
+          >
+            {MODE_LABELS[m]}
+          </button>
+        ))}
+      </div>
+
+      {draft.mode === 'equal' && (
+        <fieldset className="fieldset-plain">
+          <legend className="visually-hidden">Equal split participants</legend>
+          <div className="checkbox-row">
+            {members.map((m) => {
+              const checked = draft.participants.includes(m.id);
+              return (
+                <label key={m.id} className="checkbox-pill">
+                  <input
+                    type="checkbox"
+                    aria-invalid="false"
+                    checked={checked}
+                    onChange={() => {
+                      const next = checked
+                        ? draft.participants.filter((id) => id !== m.id)
+                        : [...draft.participants, m.id];
+                      onChange({ ...draft, participants: next });
+                    }}
+                  />
+                  <span>{m.name}</span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
+
+      {draft.mode === 'percent' && (
+        <div className="split-grid">
+          {members.map((m) => (
+            <div key={m.id} className="split-member-row">
+              <label htmlFor={`${idPrefix}-pct-${m.id}`}>{m.name}</label>
+              <div className="flex-wrap">
+                <input
+                  id={`${idPrefix}-pct-${m.id}`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  className="input input-compact mono tabular"
+                  style={{ inlineSize: '5.5rem' }}
+                  aria-invalid="false"
+                  value={draft.percents[m.id] ?? ''}
+                  onChange={(e) => setPercentValue(m.id, e.target.value)}
+                />
+                <span className="muted">%</span>
+              </div>
+            </div>
+          ))}
+          {members.length === 2 && (
+            <div className="flex-wrap">
+              {[
+                [50, 50],
+                [60, 40],
+                [70, 30],
+                [100, 0],
+              ].map(([a, b]) => (
+                <button
+                  key={`${a}-${b}`}
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => applyPreset(a, b)}
+                >
+                  {a}/{b}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {draft.mode === 'exact' && (
+        <div className="split-grid">
+          {members.map((m) => (
+            <div key={m.id} className="split-member-row">
+              <label htmlFor={`${idPrefix}-exact-${m.id}`}>{m.name}</label>
+              <div className="flex-wrap">
+                <span className="muted mono">$</span>
+                <input
+                  id={`${idPrefix}-exact-${m.id}`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  className="input input-compact mono tabular"
+                  style={{ inlineSize: '6.5rem' }}
+                  aria-invalid="false"
+                  value={draft.exacts[m.id] ?? ''}
+                  onChange={(e) =>
+                    onChange({
+                      ...draft,
+                      exacts: { ...draft.exacts, [m.id]: e.target.value },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {draft.mode === 'shares' && (
+        <div className="split-grid">
+          {members.map((m) => (
+            <div key={m.id} className="split-member-row">
+              <label htmlFor={`${idPrefix}-share-${m.id}`}>{m.name} shares</label>
+              <input
+                id={`${idPrefix}-share-${m.id}`}
+                type="number"
+                step="any"
+                min="0.01"
+                className="input input-compact mono tabular"
+                style={{ inlineSize: '5.5rem' }}
+                aria-invalid="false"
+                value={draft.shares[m.id] ?? ''}
+                onChange={(e) =>
+                  onChange({
+                    ...draft,
+                    shares: { ...draft.shares, [m.id]: e.target.value },
+                  })
+                }
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {draft.mode === 'itemized' && (
+        <div className="split-grid">
+          {draft.items.map((row, idx) => {
+            const itemLabel = row.name.trim() || `Item ${idx + 1}`;
+            return (
+              <div key={row.key} className="itemized-row-card">
+                <div className="itemized-row-top">
+                  <input
+                    type="text"
+                    className="input input-compact"
+                    placeholder="Item name"
+                    aria-label={`Item ${idx + 1} name`}
+                    aria-invalid="false"
+                    value={row.name}
+                    onChange={(e) => {
+                      const next = draft.items.map((r) =>
+                        r.key === row.key ? { ...r, name: e.target.value } : r,
+                      );
+                      onChange({ ...draft, items: next });
+                    }}
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    className="input input-compact mono tabular"
+                    placeholder="Total $"
+                    aria-label={`${itemLabel} line total dollars`}
+                    aria-invalid="false"
+                    value={row.dollars}
+                    onChange={(e) => {
+                      const next = draft.items.map((r) =>
+                        r.key === row.key ? { ...r, dollars: e.target.value } : r,
+                      );
+                      onChange({ ...draft, items: next });
+                    }}
+                  />
+                  <input
+                    type="number"
+                    step="1"
+                    min="1"
+                    className="input input-compact mono tabular"
+                    placeholder="Qty"
+                    aria-label={`${itemLabel} quantity`}
+                    aria-invalid="false"
+                    value={row.quantity}
+                    onChange={(e) => {
+                      const next = draft.items.map((r) =>
+                        r.key === row.key ? { ...r, quantity: e.target.value } : r,
+                      );
+                      onChange({ ...draft, items: next });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    aria-label={`Remove ${itemLabel}`}
+                    disabled={draft.items.length === 1}
+                    onClick={() => {
+                      onChange({
+                        ...draft,
+                        items: draft.items.filter((r) => r.key !== row.key),
+                      });
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+                <fieldset className="fieldset-plain">
+                  <legend className="visually-hidden">
+                    Assignees for {itemLabel}
+                  </legend>
+                  <div className="checkbox-row">
+                    <span className="hint" aria-hidden="true">
+                      Assigned:
+                    </span>
+                    {members.map((m) => {
+                      const assigned = row.assignedUserIds.includes(m.id);
+                      return (
+                        <label key={m.id} className="checkbox-pill">
+                          <input
+                            type="checkbox"
+                            aria-invalid="false"
+                            checked={assigned}
+                            onChange={() => {
+                              const nextIds = assigned
+                                ? row.assignedUserIds.filter((id) => id !== m.id)
+                                : [...row.assignedUserIds, m.id];
+                              const next = draft.items.map((r) =>
+                                r.key === row.key
+                                  ? { ...r, assignedUserIds: nextIds }
+                                  : r,
+                              );
+                              onChange({ ...draft, items: next });
+                            }}
+                          />
+                          <span>{m.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              </div>
+            );
+          })}
+          <div className="flex-between">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onChange({
+                  ...draft,
+                  items: [
+                    ...draft.items,
+                    {
+                      key: `item-${Date.now()}-${draft.items.length}`,
+                      name: '',
+                      dollars: '',
+                      quantity: '1',
+                      assignedUserIds: members.map((m) => m.id),
+                    },
+                  ],
+                })
+              }
+            >
+              + Add Line Item
+            </button>
+            <div className="flex-wrap">
+              <label className="hint" htmlFor={`${idPrefix}-tax`}>
+                Tax $
+              </label>
+              <input
+                id={`${idPrefix}-tax`}
+                type="number"
+                step="0.01"
+                min="0"
+                className="input input-compact mono tabular"
+                style={{ inlineSize: '5.5rem' }}
+                aria-invalid="false"
+                value={draft.taxDollars}
+                onChange={(e) => onChange({ ...draft, taxDollars: e.target.value })}
+              />
+              <label className="hint" htmlFor={`${idPrefix}-tip`}>
+                Tip $
+              </label>
+              <input
+                id={`${idPrefix}-tip`}
+                type="number"
+                step="0.01"
+                min="0"
+                className="input input-compact mono tabular"
+                style={{ inlineSize: '5.5rem' }}
+                aria-invalid="false"
+                value={draft.tipDollars}
+                onChange={(e) => onChange({ ...draft, tipDollars: e.target.value })}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {compiled.breakdown ? (
+        <div className="split-summary-box tabular">
+          {members
+            .filter(
+              (m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal',
+            )
+            .map((m) => `${m.name}: ${formatCents(compiled.breakdown?.[m.id] ?? 0)}`)
+            .join(' · ')}
+          {compiled.totalCents !== undefined && draft.mode === 'itemized'
+            ? ` (Total: ${formatCents(compiled.totalCents)})`
+            : ''}
+        </div>
+      ) : compiled.error && (amountCents !== null || draft.mode === 'itemized') ? (
+        <div className="alert alert-danger" role="alert">
+          {compiled.error}
+        </div>
+      ) : null}
+    </div>
+  );
+}
