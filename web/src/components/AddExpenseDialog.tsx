@@ -9,6 +9,11 @@ import {
 } from '../api/client';
 import { todayPlainDate } from '../lib/dates';
 import { centsToInputValue, parseDollarsToCents } from '../lib/money';
+import {
+  formatFrequencyNextHint,
+  RECURRING_FREQUENCY_OPTIONS,
+  type RecurringFrequency,
+} from '../lib/recurring';
 import { defaultSplitRatioLabel } from './BalanceCard';
 import {
   DuplicateWarningBanner,
@@ -137,6 +142,7 @@ function AddExpenseForm({
   const [comment, setComment] = useState('');
   const [metadataPairs, setMetadataPairs] = useState<MetadataPairRow[]>([]);
   const [repeatMonthly, setRepeatMonthly] = useState(false);
+  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>('monthly');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [missingNameError, setMissingNameError] = useState(false);
@@ -285,6 +291,7 @@ function AddExpenseForm({
           paid_by_user_id: paidBy,
           comment: comment.trim() || undefined,
           repeat_monthly: repeatMonthly || undefined,
+          recurring_frequency: repeatMonthly ? repeatFrequency : undefined,
         });
         if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
           return;
@@ -336,6 +343,7 @@ function AddExpenseForm({
         tip_cents: compiled.payload.tip_cents,
         comment: comment.trim() || undefined,
         repeat_monthly: !itemized && repeatMonthly ? true : undefined,
+        recurring_frequency: !itemized && repeatMonthly ? repeatFrequency : undefined,
       });
       if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
         return;
@@ -833,24 +841,65 @@ function AddExpenseForm({
       />
 
       <div className="field">
-        <label className="checkbox-pill" htmlFor="add-exp-repeat-monthly">
-          <input
-            id="add-exp-repeat-monthly"
-            name="repeat_monthly"
-            type="checkbox"
-            checked={!isItemized && repeatMonthly}
-            disabled={isItemized}
-            aria-describedby="add-exp-repeat-hint"
-            onChange={(e) => setRepeatMonthly(e.target.checked)}
-          />
-          <span>Repeat monthly</span>
-        </label>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: '0.75rem',
+          }}
+        >
+          <label className="checkbox-pill" htmlFor="add-exp-repeat-monthly">
+            <input
+              id="add-exp-repeat-monthly"
+              name="repeat_monthly"
+              type="checkbox"
+              checked={!isItemized && repeatMonthly}
+              disabled={isItemized}
+              aria-describedby="add-exp-repeat-hint"
+              onChange={(e) => setRepeatMonthly(e.target.checked)}
+            />
+            <span>Repeat</span>
+          </label>
+          {!isItemized && repeatMonthly && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+              }}
+            >
+              <label
+                htmlFor="add-exp-repeat-frequency"
+                style={{ fontSize: '0.82rem', fontWeight: 600 }}
+              >
+                Frequency
+              </label>
+              <select
+                id="add-exp-repeat-frequency"
+                name="recurring_frequency"
+                className="input input-compact"
+                style={{ width: 'auto' }}
+                value={repeatFrequency}
+                onChange={(e) =>
+                  setRepeatFrequency(e.target.value as RecurringFrequency)
+                }
+              >
+                {RECURRING_FREQUENCY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
         <span id="add-exp-repeat-hint" className="hint">
           {isItemized
-            ? 'Itemized receipts cannot repeat monthly.'
+            ? 'Itemized receipts cannot repeat automatically.'
             : repeatMonthly
-              ? 'Surfaces as a suggested bill next month ($0.00 balance impact until confirmed).'
-              : 'Optional: schedule a monthly reminder card you can confirm or adjust when due.'}
+              ? `Surfaces as a suggested bill ${formatFrequencyNextHint(repeatFrequency)} ($0.00 balance impact until confirmed).`
+              : 'Optional: schedule a recurring reminder card you can confirm or adjust when due.'}
         </span>
       </div>
 

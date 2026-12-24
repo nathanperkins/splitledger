@@ -8,6 +8,10 @@ import { formatDateWithYear } from '../lib/dates';
 import { splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatCents, formatNum } from '../lib/money';
 import {
+  formatFrequencyBadge,
+  isDayOfMonthAnchored,
+} from '../lib/recurring';
+import {
   createInitialSplitDraft,
   SplitEditor,
   type SplitDraftState,
@@ -177,12 +181,13 @@ export function GroupSettingsView({
           </p>
         ) : activeRecurring.length === 0 ? (
           <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            No active monthly bills yet. Check &ldquo;Repeat monthly&rdquo; when adding an expense to schedule one.
+            No active recurring bills yet. Check &ldquo;Repeat&rdquo; when adding an expense to schedule one.
           </p>
         ) : (
           <div className="recurring-list">
             {activeRecurring.map((rule) => {
               const busy = busyRecurringIds.has(rule.id);
+              const showAnchorDay = isDayOfMonthAnchored(rule.frequency);
               return (
                 <div key={rule.id} className="recurring-row">
                   <div className="recurring-row-main">
@@ -197,6 +202,7 @@ export function GroupSettingsView({
                           </span>
                         );
                       })()}
+                      <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
                       {rule.is_due && (
                         <span className="badge badge-accent">Due now</span>
                       )}
@@ -210,8 +216,9 @@ export function GroupSettingsView({
                       ))}
                     </div>
                     <div className="card-meta">
-                      {formatCents(rule.amount_cents)} · Paid by {rule.paid_by_name} · Day{' '}
-                      {rule.day_of_month} · Next: {formatDateWithYear(rule.next_run_date)}
+                      {formatCents(rule.amount_cents)} · Paid by {rule.paid_by_name}
+                      {showAnchorDay ? ` · Day ${rule.day_of_month}` : ''} · Next:{' '}
+                      {formatDateWithYear(rule.next_run_date)}
                     </div>
                   </div>
                   <button

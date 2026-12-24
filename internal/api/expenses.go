@@ -63,27 +63,28 @@ type expenseDetailOutput struct {
 type createExpenseInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		Payee         string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
-		Description   string             `json:"description,omitempty" maxLength:"200" doc:"Optional expense description (payee or description is required)"`
-		ExpenseDate   string             `json:"expense_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
-		Icon          string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon (auto-suggested if omitted)"`
-		Category      string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
-		Tags          []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags (max 20, <= 64 bytes each)"`
-		Metadata      map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
-		AmountCents   int64              `json:"amount_cents,omitempty" minimum:"0" doc:"Total amount in cents (optional only for itemized mode)"`
-		Currency      *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD; only USD supported)"`
-		PaidByUserID  string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the payer"`
-		SplitMode     string             `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized" doc:"Split mode (omit to apply group default)"`
-		Participants  []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
-		ExactCents    map[string]int64   `json:"exact_cents,omitempty" doc:"Exact cent amounts per user ID"`
-		Percents      map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
-		Shares        map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
-		Items         []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200" doc:"Line items for itemized splits"`
-		TaxCents      int64              `json:"tax_cents,omitempty" minimum:"0" doc:"Tax amount in cents for itemized splits"`
-		TipCents      int64              `json:"tip_cents,omitempty" minimum:"0" doc:"Tip amount in cents for itemized splits"`
-		ReceiptURI    string             `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional local:// receipt attachment URI"`
-		Comment       string             `json:"comment,omitempty" maxLength:"2000" doc:"Optional initial comment"`
-		RepeatMonthly bool               `json:"repeat_monthly,omitempty" doc:"When true, creates a monthly recurring bill rule for the next calendar month (unsupported for itemized expenses)"`
+		Payee              string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
+		Description        string             `json:"description,omitempty" maxLength:"200" doc:"Optional expense description (payee or description is required)"`
+		ExpenseDate        string             `json:"expense_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
+		Icon               string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon (auto-suggested if omitted)"`
+		Category           string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
+		Tags               []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags (max 20, <= 64 bytes each)"`
+		Metadata           map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
+		AmountCents        int64              `json:"amount_cents,omitempty" minimum:"0" doc:"Total amount in cents (optional only for itemized mode)"`
+		Currency           *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD; only USD supported)"`
+		PaidByUserID       string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the payer"`
+		SplitMode          string             `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized" doc:"Split mode (omit to apply group default)"`
+		Participants       []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
+		ExactCents         map[string]int64   `json:"exact_cents,omitempty" doc:"Exact cent amounts per user ID"`
+		Percents           map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
+		Shares             map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
+		Items              []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200" doc:"Line items for itemized splits"`
+		TaxCents           int64              `json:"tax_cents,omitempty" minimum:"0" doc:"Tax amount in cents for itemized splits"`
+		TipCents           int64              `json:"tip_cents,omitempty" minimum:"0" doc:"Tip amount in cents for itemized splits"`
+		ReceiptURI         string             `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional local:// receipt attachment URI"`
+		Comment            string             `json:"comment,omitempty" maxLength:"2000" doc:"Optional initial comment"`
+		RepeatMonthly      bool               `json:"repeat_monthly,omitempty" doc:"When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses)"`
+		RecurringFrequency string             `json:"recurring_frequency,omitempty" enum:"weekly,biweekly,monthly,quarterly,yearly" doc:"Recurrence cadence when repeat_monthly is true (defaults to monthly)"`
 	}
 }
 
@@ -618,11 +619,15 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 
 		var createdRecurringRuleID string
 		if in.Body.RepeatMonthly {
+			frequency, err := ledger.ValidateRecurringFrequency(in.Body.RecurringFrequency)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
 			dayOfMonth, err := dayOfMonthFromISODate(expDate)
 			if err != nil {
 				return huma.Error422UnprocessableEntity(err.Error())
 			}
-			nextRunDate, err := advanceOneMonth(expDate, dayOfMonth)
+			nextRunDate, err := ledger.AdvanceRecurringDate(expDate, dayOfMonth, frequency)
 			if err != nil {
 				return huma.Error422UnprocessableEntity(err.Error())
 			}
@@ -643,6 +648,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				PaidByUserID:    paidBy,
 				SplitMode:       ruleSplitMode,
 				SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
+				Frequency:       frequency,
 				DayOfMonth:      int64(dayOfMonth),
 				NextRunDate:     nextRunDate,
 				Active:          1,
@@ -668,7 +674,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				EntityID:    createdRule.ID,
 				Action:      "recurring_created",
 				ActorUserID: caller.ID,
-				Summary:     fmt.Sprintf("%s set %s (%s) to repeat monthly", caller.Name, title, ledger.FormatCents(splitRes.TotalCents)),
+				Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, ledger.FormatCents(splitRes.TotalCents), frequency),
 				BeforeJson:  sql.NullString{},
 				AfterJson:   sql.NullString{String: marshalJSONString(recurringAudit, "{}"), Valid: true},
 				CreatedAt:   now,

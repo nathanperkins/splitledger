@@ -278,20 +278,21 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog = page.locator("dialog[open]")
             expect(dialog).to_be_visible()
 
-            # Verify Repeat monthly is disabled when itemized split mode is selected
+            # Verify Repeat is disabled when itemized split mode is selected
             dialog.get_by_label("Override group default split").check()
             dialog.get_by_role("button", name="Itemized").click()
-            repeat_cb = dialog.get_by_label("Repeat monthly")
+            repeat_cb = dialog.get_by_label("Repeat")
             expect(repeat_cb).to_be_disabled()
-            expect(dialog.get_by_text("Itemized receipts cannot repeat monthly.")).to_be_visible()
+            expect(dialog.get_by_text("Itemized receipts cannot repeat automatically.")).to_be_visible()
 
-            # Switch back to default split and enable Repeat monthly (dynamic date = today UTC)
+            # Switch back to default split and enable Repeat (default Monthly, dynamic date = today UTC)
             dialog.get_by_label("Override group default split").uncheck()
             expect(repeat_cb).to_be_enabled()
             dialog.get_by_label("Description").fill("Spotify Duo")
             dialog.get_by_label("Amount ($)").fill("16.99")
             dialog.locator("#add-exp-date").fill(today_iso)
             repeat_cb.check()
+            expect(dialog.get_by_label("Frequency")).to_have_value("monthly")
             expect(
                 dialog.get_by_text("Surfaces as a suggested bill next month")
             ).to_be_visible()

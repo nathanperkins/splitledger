@@ -436,14 +436,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List recurring monthly bills and due suggestions
+         * List recurring bills and due suggestions
          * @description Returns all recurring bill rules for the group and those currently due on or before as_of.
          */
         get: operations["list-recurring-rules"];
         put?: never;
         /**
-         * Create recurring monthly bill
-         * @description Creates a monthly recurring bill schedule that surfaces as a suggested bill on each due date.
+         * Create recurring bill
+         * @description Creates a recurring bill schedule (weekly, biweekly, monthly, quarterly, or yearly) that surfaces as a suggested bill on each due date.
          */
         post: operations["create-recurring-rule"];
         delete?: never;
@@ -463,8 +463,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Stop recurring monthly bill
-         * @description Deactivates a recurring rule so it no longer surfaces future monthly suggestions.
+         * Stop recurring bill
+         * @description Deactivates a recurring rule so it no longer surfaces future suggestions.
          */
         delete: operations["stop-recurring-rule"];
         options?: never;
@@ -483,7 +483,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm suggested recurring bill
-         * @description Atomically posts the expense above the settlement line (with optional amount/date/payer adjustments) and advances next_run_date by one calendar month.
+         * @description Atomically posts the expense above the settlement line (with optional amount/date/payer adjustments) and advances next_run_date by one cadence period.
          */
         post: operations["confirm-recurring-rule"];
         delete?: never;
@@ -503,7 +503,7 @@ export interface paths {
         put?: never;
         /**
          * Skip suggested recurring bill
-         * @description Advances next_run_date by one calendar month without creating an expense.
+         * @description Advances next_run_date by one cadence period without creating an expense.
          */
         post: operations["skip-recurring-rule"];
         delete?: never;
@@ -1119,7 +1119,12 @@ export interface components {
             };
             /** @description Optional local:// receipt attachment URI */
             receipt_uri?: string;
-            /** @description When true, creates a monthly recurring bill rule for the next calendar month (unsupported for itemized expenses) */
+            /**
+             * @description Recurrence cadence when repeat_monthly is true (defaults to monthly)
+             * @enum {string}
+             */
+            recurring_frequency?: "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+            /** @description When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses) */
             repeat_monthly?: boolean;
             /** @description Positive share weights per user ID */
             shares?: {
@@ -1177,7 +1182,7 @@ export interface components {
             readonly $schema?: string;
             /**
              * Format: int64
-             * @description Expected monthly amount in cents
+             * @description Expected bill amount in cents
              */
             amount_cents: number;
             /** @description Optional exclusive category (auto-suggested if omitted) */
@@ -1186,7 +1191,7 @@ export interface components {
             currency?: string;
             /**
              * Format: int64
-             * @description Original day of month (1..31); defaults to day of next_run_date
+             * @description Original anchor day of month (1..31) for monthly/quarterly/yearly rules; defaults to day of next_run_date
              */
             day_of_month?: number;
             /** @description Optional recurring bill description (payee or description is required) */
@@ -1195,6 +1200,11 @@ export interface components {
             exact_cents?: {
                 [key: string]: number;
             };
+            /**
+             * @description Recurrence cadence (defaults to monthly)
+             * @enum {string}
+             */
+            frequency?: "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
             /** @description Optional emoji icon */
             icon?: string;
             /** @description Next due ISO date (YYYY-MM-DD) */
@@ -2054,6 +2064,8 @@ export interface components {
             /** Format: int64 */
             day_of_month: number;
             description: string;
+            /** @enum {string} */
+            frequency: "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
             group_id: string;
             icon: string;
             id: string;

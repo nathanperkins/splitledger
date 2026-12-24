@@ -12,6 +12,11 @@ import {
 } from '../lib/dates';
 import { formatCents, formatNum, formatSignedCents } from '../lib/money';
 import { UserAvatar } from './UserAvatar';
+import {
+  formatFrequencyBadge,
+  formatFrequencyPhrase,
+  isDayOfMonthAnchored,
+} from '../lib/recurring';
 
 type CheckpointItem = NonNullable<LedgerResponse['checkpoints']>[number];
 
@@ -174,7 +179,8 @@ function formatHumanLabel(key: string): string {
     status: 'Status',
     note: 'Note',
     method: 'Method',
-    day_of_month: 'Monthly day',
+    frequency: 'Frequency',
+    day_of_month: 'Day of month',
     next_run_date: 'Next run',
     active: 'Active',
     deleted: 'Deleted',
@@ -291,7 +297,12 @@ function formatFieldValue(
       return formatCents(value);
     }
     if (key === 'day_of_month') {
-      return `Every month on the ${formatDayOrdinal(value)}`;
+      const freq = nonEmptyString(record.frequency) ?? 'monthly';
+      if (!isDayOfMonthAnchored(freq)) {
+        return '—';
+      }
+      const phrase = formatFrequencyPhrase(freq);
+      return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} on the ${formatDayOrdinal(value)}`;
     }
     return formatNum(value);
   }
@@ -305,6 +316,9 @@ function formatFieldValue(
     }
     if (key === 'method') {
       return formatMethodLabel(trimmed);
+    }
+    if (key === 'frequency') {
+      return formatFrequencyBadge(trimmed);
     }
     if (key === 'mode' || key === 'split_mode' || key === 'default_split_mode') {
       return formatModeLabel(trimmed);
@@ -699,11 +713,20 @@ function ActivityDetailPanel({
           mono: true,
         });
       }
-      if (typeof target.day_of_month === 'number') {
+      const freq = nonEmptyString(target.frequency);
+      if (freq) {
+        rows.push({
+          key: 'frequency',
+          label: 'Frequency',
+          value: formatFrequencyBadge(freq),
+        });
+      }
+      if (typeof target.day_of_month === 'number' && isDayOfMonthAnchored(freq ?? 'monthly')) {
+        const phrase = formatFrequencyPhrase(freq ?? 'monthly');
         rows.push({
           key: 'day_of_month',
-          label: 'Monthly day',
-          value: `Every month on the ${formatDayOrdinal(target.day_of_month)}`,
+          label: 'Day of month',
+          value: `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} on the ${formatDayOrdinal(target.day_of_month)}`,
         });
       }
       const nextRun = nonEmptyString(target.next_run_date);

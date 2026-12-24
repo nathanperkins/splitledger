@@ -674,8 +674,19 @@
             "maxLength": 256,
             "type": "string"
           },
+          "recurring_frequency": {
+            "description": "Recurrence cadence when repeat_monthly is true (defaults to monthly)",
+            "enum": [
+              "weekly",
+              "biweekly",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
           "repeat_monthly": {
-            "description": "When true, creates a monthly recurring bill rule for the next calendar month (unsupported for itemized expenses)",
+            "description": "When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses)",
             "type": "boolean"
           },
           "shares": {
@@ -808,7 +819,7 @@
             "type": "string"
           },
           "amount_cents": {
-            "description": "Expected monthly amount in cents",
+            "description": "Expected bill amount in cents",
             "format": "int64",
             "minimum": 1,
             "type": "integer"
@@ -824,7 +835,7 @@
             "type": "string"
           },
           "day_of_month": {
-            "description": "Original day of month (1..31); defaults to day of next_run_date",
+            "description": "Original anchor day of month (1..31) for monthly/quarterly/yearly rules; defaults to day of next_run_date",
             "format": "int64",
             "maximum": 31,
             "minimum": 0,
@@ -842,6 +853,17 @@
             },
             "description": "Exact cent amounts per user ID",
             "type": "object"
+          },
+          "frequency": {
+            "description": "Recurrence cadence (defaults to monthly)",
+            "enum": [
+              "weekly",
+              "biweekly",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
           },
           "icon": {
             "description": "Optional emoji icon",
@@ -3554,6 +3576,16 @@
           "description": {
             "type": "string"
           },
+          "frequency": {
+            "enum": [
+              "weekly",
+              "biweekly",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
           "group_id": {
             "type": "string"
           },
@@ -3618,6 +3650,7 @@
           "paid_by_name",
           "split_mode",
           "split_config",
+          "frequency",
           "day_of_month",
           "next_run_date",
           "active",
@@ -6567,13 +6600,13 @@
             "description": "Error"
           }
         },
-        "summary": "List recurring monthly bills and due suggestions",
+        "summary": "List recurring bills and due suggestions",
         "tags": [
           "Recurring"
         ]
       },
       "post": {
-        "description": "Creates a monthly recurring bill schedule that surfaces as a suggested bill on each due date.",
+        "description": "Creates a recurring bill schedule (weekly, biweekly, monthly, quarterly, or yearly) that surfaces as a suggested bill on each due date.",
         "operationId": "create-recurring-rule",
         "parameters": [
           {
@@ -6619,7 +6652,7 @@
             "description": "Error"
           }
         },
-        "summary": "Create recurring monthly bill",
+        "summary": "Create recurring bill",
         "tags": [
           "Recurring"
         ]
@@ -6627,7 +6660,7 @@
     },
     "/api/groups/{groupId}/recurring/{ruleId}": {
       "delete": {
-        "description": "Deactivates a recurring rule so it no longer surfaces future monthly suggestions.",
+        "description": "Deactivates a recurring rule so it no longer surfaces future suggestions.",
         "operationId": "stop-recurring-rule",
         "parameters": [
           {
@@ -6673,7 +6706,7 @@
             "description": "Error"
           }
         },
-        "summary": "Stop recurring monthly bill",
+        "summary": "Stop recurring bill",
         "tags": [
           "Recurring"
         ]
@@ -6681,7 +6714,7 @@
     },
     "/api/groups/{groupId}/recurring/{ruleId}/confirm": {
       "post": {
-        "description": "Atomically posts the expense above the settlement line (with optional amount/date/payer adjustments) and advances next_run_date by one calendar month.",
+        "description": "Atomically posts the expense above the settlement line (with optional amount/date/payer adjustments) and advances next_run_date by one cadence period.",
         "operationId": "confirm-recurring-rule",
         "parameters": [
           {
@@ -6745,7 +6778,7 @@
     },
     "/api/groups/{groupId}/recurring/{ruleId}/skip": {
       "post": {
-        "description": "Advances next_run_date by one calendar month without creating an expense.",
+        "description": "Advances next_run_date by one cadence period without creating an expense.",
         "operationId": "skip-recurring-rule",
         "parameters": [
           {
