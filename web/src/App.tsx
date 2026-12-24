@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import {
   api,
+  ApiError,
   type ActivityLogDTO,
   type GroupDetailDTO,
   type GroupSummaryDTO,
   type LedgerResponse,
+  type RecurringRuleDTO,
   type SpendingSummaryDTO,
   type UserDTO,
 } from './api/client';
-import { currentYearMonth } from './lib/dates';
+import { currentYearMonth, formatDateWithYear } from './lib/dates';
+import { formatCents } from './lib/money';
 import { ActivityView } from './components/ActivityView';
 import { AddExpenseDialog } from './components/AddExpenseDialog';
 import { BalanceCard } from './components/BalanceCard';
@@ -20,6 +23,7 @@ import {
 } from './components/GroupDialogs';
 import { ItemDetailView } from './components/ItemDetailView';
 import { LedgerFeed } from './components/LedgerFeed';
+import { ModalDialog } from './components/ModalDialog';
 import { SettleUpDialog } from './components/SettleUpDialog';
 import { SpendingView } from './components/SpendingView';
 
@@ -69,11 +73,25 @@ export function App() {
     () => new Set(),
   );
   const confirmingRefundIdsRef = useRef<Set<string>>(new Set());
+  const [busyRecurringIds, setBusyRecurringIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const busyRecurringIdsRef = useRef<Set<string>>(new Set());
+  const [stopConfirmTarget, setStopConfirmTarget] = useState<{
+    rule: RecurringRuleDTO;
+    source: 'ledger' | 'spending';
+  } | null>(null);
 
   const [spendingMonth, setSpendingMonth] = useState(() => currentYearMonth());
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
   const [spendingLoading, setSpendingLoading] = useState(false);
   const [spendingError, setSpendingError] = useState('');
+  const [recurringRulesState, setRecurringRulesState] = useState<{
+    groupId: string;
+    rules: RecurringRuleDTO[];
+  } | null>(null);
+  const [recurringLoading, setRecurringLoading] = useState(false);
+  const [recurringError, setRecurringError] = useState('');
 
   const [activities, setActivities] = useState<ActivityLogDTO[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
@@ -89,6 +107,10 @@ export function App() {
   const switchSeqRef = useRef(0);
   const activeGroupIdRef = useRef(activeGroupId);
   activeGroupIdRef.current = activeGroupId;
+  const tabRef = useRef<ActiveTab>(tab);
+  tabRef.current = tab;
+  const preserveLedgerErrorRef = useRef(false);
+  const preserveRecurringErrorRef = useRef(false);
   const ledgerTabRef = useRef<HTMLButtonElement>(null);
   const spendingTabRef = useRef<HTMLButtonElement>(null);
   const activityTabRef = useRef<HTMLButtonElement>(null);
@@ -97,20 +119,39 @@ export function App() {
     setRefreshTick((t) => t + 1);
   }, []);
 
+  const switchTab = useCallback((nextTab: ActiveTab) => {
+    setTab(nextTab);
+    if (nextTab !== 'ledger') {
+      preserveLedgerErrorRef.current = false;
+      setLedgerError('');
+    }
+    if (nextTab !== 'spending') {
+      preserveRecurringErrorRef.current = false;
+      setRecurringError('');
+    }
+  }, []);
+
   const resetGroupViewState = useCallback(() => {
     setGroupDetail(null);
     setLedger(null);
     setSpending(null);
+    setRecurringRulesState(null);
     setActivities([]);
     setSelectedExpenseId(null);
+    setStopConfirmTarget(null);
     setSearchQuery('');
     setActiveTag('all');
     setKnownTags([]);
     setShowSettled(false);
     confirmingRefundIdsRef.current.clear();
     setConfirmingRefundIds(new Set());
+    busyRecurringIdsRef.current.clear();
+    setBusyRecurringIds(new Set());
+    preserveLedgerErrorRef.current = false;
+    preserveRecurringErrorRef.current = false;
     setLedgerError('');
     setSpendingError('');
+    setRecurringError('');
     setActivityError('');
   }, []);
 
@@ -258,10 +299,17 @@ export function App() {
             return;
           }
           setLedger(res);
-          setLedgerError('');
+          if (preserveLedgerErrorRef.current) {
+            preserveLedgerErrorRef.current = false;
+          } else {
+            setLedgerError('');
+          }
           setSettledLoading(false);
           setKnownTags((prev) => {
             const set = new Set(prev);
+            for (const r of res.due_recurring) {
+              for (const t of r.tags) set.add(t);
+            }
             for (const e of res.open_expenses) {
               for (const t of e.tags) set.add(t);
             }
@@ -315,6 +363,41 @@ export function App() {
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, tab, spendingMonth, refreshTick]);
 
+  // Load active recurring bills when Spending tab is active.
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending') {
+      return;
+    }
+    const targetGroupId = activeGroupId;
+    const controller = new AbortController();
+    setRecurringLoading(true);
+    if (!preserveRecurringErrorRef.current) {
+      setRecurringError('');
+    }
+    api
+      .listRecurring(targetGroupId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setRecurringRulesState({ groupId: targetGroupId, rules: res.rules });
+          if (preserveRecurringErrorRef.current) {
+            preserveRecurringErrorRef.current = false;
+          } else {
+            setRecurringError('');
+          }
+          setRecurringLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setRecurringError(
+            err instanceof Error ? err.message : 'Failed to load recurring bills.',
+          );
+          setRecurringLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [activeGroupAuthorized, activeGroupId, tab, refreshTick]);
+
   // Load activity log when Activity tab is active.
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId || tab !== 'activity') {
@@ -347,9 +430,10 @@ export function App() {
       setSelectedExpenseId(null);
       return;
     }
+    switchSeqRef.current += 1;
     resetGroupViewState();
     setActiveGroupId(groupId);
-    setTab('ledger');
+    switchTab('ledger');
   };
 
   const handleDevSwitch = async (userId: string) => {
@@ -399,7 +483,7 @@ export function App() {
     setGroupsReadyForUser(null);
     setGroups([]);
     setActiveGroupId(null);
-    setTab('ledger');
+    switchTab('ledger');
     setAuth((prev) =>
       prev.kind === 'loading'
         ? prev
@@ -479,6 +563,108 @@ export function App() {
     }
   };
 
+  const runRecurringAction = async (
+    ruleId: string,
+    source: 'ledger' | 'spending',
+    action: (groupId: string) => Promise<void>,
+    fallbackMsg: string,
+  ) => {
+    if (!activeGroupId || busyRecurringIdsRef.current.has(ruleId)) {
+      return;
+    }
+    const targetGroupId = activeGroupId;
+    const startSeq = switchSeqRef.current;
+    busyRecurringIdsRef.current.add(ruleId);
+    setBusyRecurringIds(new Set(busyRecurringIdsRef.current));
+    if (source === 'ledger') {
+      preserveLedgerErrorRef.current = false;
+      setLedgerError('');
+    } else {
+      preserveRecurringErrorRef.current = false;
+      setRecurringError('');
+    }
+    try {
+      await action(targetGroupId);
+      if (
+        activeGroupIdRef.current !== targetGroupId ||
+        switchSeqRef.current !== startSeq
+      ) {
+        return;
+      }
+      bumpRefresh();
+    } catch (err) {
+      if (
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === startSeq
+      ) {
+        const msg = err instanceof Error ? err.message : fallbackMsg;
+        const routeToSpending = source === 'spending' || tabRef.current === 'spending';
+        if (routeToSpending) {
+          setRecurringError(msg);
+          if (err instanceof ApiError && err.status === 409) {
+            preserveRecurringErrorRef.current = true;
+            bumpRefresh();
+          }
+        } else {
+          setLedgerError(msg);
+          if (err instanceof ApiError && err.status === 409) {
+            preserveLedgerErrorRef.current = true;
+            bumpRefresh();
+          }
+        }
+      }
+    } finally {
+      busyRecurringIdsRef.current.delete(ruleId);
+      if (
+        activeGroupIdRef.current === targetGroupId &&
+        switchSeqRef.current === startSeq
+      ) {
+        setBusyRecurringIds(new Set(busyRecurringIdsRef.current));
+      }
+    }
+  };
+
+  const handleConfirmRecurring = (rule: RecurringRuleDTO, amountCents: number) => {
+    void runRecurringAction(
+      rule.id,
+      'ledger',
+      async (gid) => {
+        await api.confirmRecurring(gid, rule.id, {
+          expected_run_date: rule.next_run_date,
+          amount_cents: amountCents,
+        });
+      },
+      'Failed to confirm recurring bill.',
+    );
+  };
+
+  const handleSkipRecurring = (rule: RecurringRuleDTO) => {
+    void runRecurringAction(
+      rule.id,
+      'ledger',
+      async (gid) => {
+        await api.skipRecurring(gid, rule.id, rule.next_run_date);
+      },
+      'Failed to skip recurring bill.',
+    );
+  };
+
+  const handleConfirmStopRecurring = () => {
+    if (!stopConfirmTarget) {
+      return;
+    }
+    const { rule, source } = stopConfirmTarget;
+    setStopConfirmTarget(null);
+    void runRecurringAction(
+      rule.id,
+      source,
+      async (gid) => {
+        await api.stopRecurring(gid, rule.id);
+      },
+      'Failed to stop recurring bill.',
+    );
+  };
+
   const handleRestoreActivity = async (activity: ActivityLogDTO) => {
     if (!activeGroupId) {
       return;
@@ -524,7 +710,7 @@ export function App() {
     if (nextIdx >= 0) {
       e.preventDefault();
       const next = order[nextIdx];
-      setTab(next);
+      switchTab(next);
       refs[next].current?.focus();
     }
   };
@@ -547,6 +733,10 @@ export function App() {
     groupDetail && groupDetail.id === activeGroupId ? groupDetail : null;
   const syncedLedger =
     ledger && ledger.group_id === activeGroupId ? ledger : null;
+  const syncedRecurringRules =
+    recurringRulesState && recurringRulesState.groupId === activeGroupId
+      ? recurringRulesState.rules
+      : [];
 
   if (auth.kind === 'loading') {
     return (
@@ -693,7 +883,7 @@ export function App() {
           {authError}
         </div>
       )}
-      {ledgerError && (
+      {ledgerError && tab === 'ledger' && !selectedExpenseId && (
         <div className="alert alert-danger" role="alert">
           {ledgerError}
         </div>
@@ -735,7 +925,7 @@ export function App() {
                 onAddExpense={() => setAddExpenseOpen(true)}
                 onSettleUp={() => setSettleUpOpen(true)}
                 onOpenDefaultSplit={() => setDefaultSplitOpen(true)}
-                onOpenActivity={() => setTab('activity')}
+                onOpenActivity={() => switchTab('activity')}
               />
             )}
 
@@ -754,7 +944,7 @@ export function App() {
                 aria-selected={tab === 'ledger'}
                 aria-controls="panel-ledger"
                 tabIndex={tab === 'ledger' ? 0 : -1}
-                onClick={() => setTab('ledger')}
+                onClick={() => switchTab('ledger')}
               >
                 Ledger
               </button>
@@ -767,7 +957,7 @@ export function App() {
                 aria-selected={tab === 'spending'}
                 aria-controls="panel-spending"
                 tabIndex={tab === 'spending' ? 0 : -1}
-                onClick={() => setTab('spending')}
+                onClick={() => switchTab('spending')}
               >
                 Spending
               </button>
@@ -780,7 +970,7 @@ export function App() {
                 aria-selected={tab === 'activity'}
                 aria-controls="panel-activity"
                 tabIndex={tab === 'activity' ? 0 : -1}
-                onClick={() => setTab('activity')}
+                onClick={() => switchTab('activity')}
               >
                 Activity
               </button>
@@ -805,6 +995,12 @@ export function App() {
                     onToggleReaction={handleToggleFeedReaction}
                     onConfirmRefund={handleConfirmFeedRefund}
                     confirmingRefundIds={confirmingRefundIds}
+                    onConfirmRecurring={handleConfirmRecurring}
+                    onSkipRecurring={handleSkipRecurring}
+                    onStopRecurring={(rule) =>
+                      setStopConfirmTarget({ rule, source: 'ledger' })
+                    }
+                    busyRecurringIds={busyRecurringIds}
                   />
                 ) : (
                   <div className="card">
@@ -817,6 +1013,7 @@ export function App() {
             ) : tab === 'spending' ? (
               <div id="panel-spending" role="tabpanel" aria-labelledby="tab-spending">
                 <SpendingView
+                  groupId={activeGroupId}
                   month={spendingMonth}
                   onChangeMonth={setSpendingMonth}
                   summary={
@@ -828,6 +1025,13 @@ export function App() {
                   }
                   loading={spendingLoading}
                   error={spendingError}
+                  recurringRules={syncedRecurringRules}
+                  recurringLoading={recurringLoading}
+                  recurringError={recurringError}
+                  onStopRecurring={(rule) =>
+                    setStopConfirmTarget({ rule, source: 'spending' })
+                  }
+                  busyRecurringIds={busyRecurringIds}
                 />
               </div>
             ) : (
@@ -901,6 +1105,46 @@ export function App() {
         </>
       )}
 
+      <ModalDialog
+        open={stopConfirmTarget !== null}
+        onClose={() => setStopConfirmTarget(null)}
+        title="Stop repeating monthly bill?"
+        subtitle={
+          stopConfirmTarget
+            ? `${stopConfirmTarget.rule.description} · Next due ${formatDateWithYear(stopConfirmTarget.rule.next_run_date)}`
+            : undefined
+        }
+      >
+        {stopConfirmTarget && (
+          <div className="form-stack">
+            <p style={{ margin: 0, fontSize: '0.9rem' }}>
+              <strong>{stopConfirmTarget.rule.description}</strong> (
+              {formatCents(stopConfirmTarget.rule.amount_cents)}/month) will no
+              longer appear as a suggested recurring bill. Existing expenses in
+              your ledger will not be affected.
+            </p>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn"
+                data-initial-focus="true"
+                onClick={() => setStopConfirmTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busyRecurringIds.has(stopConfirmTarget.rule.id)}
+                onClick={handleConfirmStopRecurring}
+              >
+                Stop repeating
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+
       <CreateGroupDialog
         open={newGroupOpen}
         onClose={() => setNewGroupOpen(false)}
@@ -908,13 +1152,14 @@ export function App() {
         currentUserId={user.id}
         onCreated={(created) => {
           setNewGroupOpen(false);
+          switchSeqRef.current += 1;
           resetGroupViewState();
           setGroupDetail(created);
           setGroups((prev) =>
             prev.some((g) => g.id === created.id) ? prev : [...prev, created],
           );
           setActiveGroupId(created.id);
-          setTab('ledger');
+          switchTab('ledger');
           bumpRefresh();
         }}
       />

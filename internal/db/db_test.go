@@ -53,8 +53,8 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 2 {
-		t.Fatalf("schema_migrations count = %d, want 2", count)
+	if count != 3 {
+		t.Fatalf("schema_migrations count = %d, want 3", count)
 	}
 }
 
@@ -391,6 +391,125 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		)
 	`, sam.ID, alex.ID, now); err == nil {
 		t.Fatal("expected UNIQUE (refund_id, user_checkpoint_id, user_id) error")
+	}
+
+	// recurring_rules CHECK and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_zero', ?, 'Internet', 0, ?, 'default', 1, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.amount_cents = 0")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_mode', ?, 'Internet', 5000, ?, 'itemized', 1, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.split_mode='itemized'")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_day0', ?, 'Internet', 5000, ?, 'default', 0, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.day_of_month = 0")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_day32', ?, 'Internet', 5000, ?, 'default', 32, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.day_of_month = 32")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_active', ?, 'Internet', 5000, ?, 'default', 15, '2026-12-15', 2, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.active = 2")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_neg', ?, 'Internet', -500, ?, 'default', 1, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for negative recurring_rules.amount_cents")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_fk', 'g_missing', 'Internet', 5000, ?, 'default', 15, '2026-12-15', 1, ?, ?, ?
+		)
+	`, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing group_id on recurring_rules")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_payer_fk', ?, 'Internet', 5000, 'u_missing', 'default', 15, '2026-12-15', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing paid_by_user_id on recurring_rules")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_creator_fk', ?, 'Internet', 5000, ?, 'default', 15, '2026-12-15', 1, 'u_missing', ?, ?
+		)
+	`, group.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing created_by on recurring_rules")
+	}
+	if _, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
+		ID:              "rr_ok",
+		GroupID:         group.ID,
+		Description:     "Sonic Fiber Internet",
+		Icon:            "🌐",
+		TagsJson:        `["utilities","internet"]`,
+		AmountCents:     5000,
+		Currency:        "USD",
+		PaidByUserID:    alex.ID,
+		SplitMode:       "default",
+		SplitConfigJson: "{}",
+		DayOfMonth:      31,
+		NextRunDate:     "2026-12-31",
+		Active:          1,
+		CreatedBy:       alex.ID,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}); err != nil {
+		t.Fatalf("insert valid recurring rule: %v", err)
+	}
+	// ON DELETE RESTRICT prevents deleting a group or user referenced by recurring_rules.
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, group.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting group referenced by recurring_rules")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, alex.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting user referenced by recurring_rules")
 	}
 }
 

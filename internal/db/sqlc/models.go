@@ -132,6 +132,25 @@ type Reaction struct {
 	CreatedAt  string `json:"created_at"`
 }
 
+type RecurringRule struct {
+	ID              string `json:"id"`
+	GroupID         string `json:"group_id"`
+	Description     string `json:"description"`
+	Icon            string `json:"icon"`
+	TagsJson        string `json:"tags_json"`
+	AmountCents     int64  `json:"amount_cents"`
+	Currency        string `json:"currency"`
+	PaidByUserID    string `json:"paid_by_user_id"`
+	SplitMode       string `json:"split_mode"`
+	SplitConfigJson string `json:"split_config_json"`
+	DayOfMonth      int64  `json:"day_of_month"`
+	NextRunDate     string `json:"next_run_date"`
+	Active          int64  `json:"active"`
+	CreatedBy       string `json:"created_by"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
+}
+
 type Refund struct {
 	ID                string         `json:"id"`
 	GroupID           string         `json:"group_id"`

@@ -272,6 +272,76 @@
         ],
         "type": "object"
       },
+      "ConfirmRecurringInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ConfirmRecurringInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "description": "Optional adjusted amount in cents for this occurrence",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "expected_run_date": {
+            "description": "Required idempotency guard matching the rule's current next_run_date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "minLength": 10,
+            "type": "string"
+          },
+          "expense_date": {
+            "description": "Optional expense ISO date (defaults to rule's next_run_date)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "note": {
+            "description": "Optional note recorded as an initial comment",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "description": "Optional payer override for this occurrence",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_run_date"
+        ],
+        "type": "object"
+      },
+      "ConfirmRecurringOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ConfirmRecurringOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expense": {
+            "$ref": "#/components/schemas/ExpenseDetailDTO"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/RecurringRuleDTO"
+          }
+        },
+        "required": [
+          "expense",
+          "rule"
+        ],
+        "type": "object"
+      },
       "CreateCommentInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -396,6 +466,10 @@
             "maxLength": 256,
             "type": "string"
           },
+          "repeat_monthly": {
+            "description": "When true, creates a monthly recurring bill rule for the next calendar month (unsupported for itemized expenses)",
+            "type": "boolean"
+          },
           "shares": {
             "additionalProperties": {
               "format": "double",
@@ -511,6 +585,124 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "CreateRecurringInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateRecurringInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_cents": {
+            "description": "Expected monthly amount in cents",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "currency": {
+            "description": "ISO currency code (defaults to USD)",
+            "maxLength": 8,
+            "type": "string"
+          },
+          "day_of_month": {
+            "description": "Original day of month (1..31); defaults to day of next_run_date",
+            "format": "int64",
+            "maximum": 31,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": {
+            "description": "Recurring bill description",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "exact_cents": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Exact cent amounts per user ID",
+            "type": "object"
+          },
+          "icon": {
+            "description": "Optional emoji icon",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "next_run_date": {
+            "description": "Next due ISO date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "description": "User ID of the usual payer",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "participants": {
+            "description": "Participant IDs for equal splits",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "percents": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Percentages per user ID (summing to 100)",
+            "type": "object"
+          },
+          "shares": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Positive share weights per user ID",
+            "type": "object"
+          },
+          "split_mode": {
+            "description": "Split mode (defaults to group default)",
+            "enum": [
+              "default",
+              "equal",
+              "exact",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          },
+          "tags": {
+            "description": "Optional freeform tags",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "description",
+          "amount_cents",
+          "paid_by_user_id",
+          "next_run_date"
         ],
         "type": "object"
       },
@@ -1142,6 +1334,9 @@
           "receipt_uri": {
             "type": "string"
           },
+          "recurring_rule_id": {
+            "type": "string"
+          },
           "refundable_items": {
             "items": {
               "$ref": "#/components/schemas/RefundableItemDTO"
@@ -1769,6 +1964,15 @@
               "null"
             ]
           },
+          "due_recurring": {
+            "items": {
+              "$ref": "#/components/schemas/RecurringRuleDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "group_id": {
             "type": "string"
           },
@@ -1861,6 +2065,7 @@
           "simplify_debts",
           "balances",
           "simplified_transfers",
+          "due_recurring",
           "open_expenses",
           "open_refunds",
           "open_adjustments",
@@ -1896,6 +2101,43 @@
         },
         "required": [
           "groups"
+        ],
+        "type": "object"
+      },
+      "ListRecurringOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListRecurringOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "due_suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/RecurringRuleDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RecurringRuleDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rules",
+          "due_suggestions"
         ],
         "type": "object"
       },
@@ -2205,6 +2447,171 @@
           "entity_id",
           "reactions"
         ],
+        "type": "object"
+      },
+      "RecurringRuleDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RecurringRuleDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "day_of_month": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_due": {
+            "type": "boolean"
+          },
+          "next_run_date": {
+            "type": "string"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "split_config": {
+            "$ref": "#/components/schemas/RecurringSplitConfigDTO"
+          },
+          "split_mode": {
+            "enum": [
+              "default",
+              "equal",
+              "exact",
+              "percent",
+              "shares"
+            ],
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "description",
+          "icon",
+          "tags",
+          "amount_cents",
+          "currency",
+          "paid_by_user_id",
+          "paid_by_name",
+          "split_mode",
+          "split_config",
+          "day_of_month",
+          "next_run_date",
+          "active",
+          "is_due",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "RecurringRuleWrappedOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RecurringRuleWrappedOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/RecurringRuleDTO"
+          }
+        },
+        "required": [
+          "rule"
+        ],
+        "type": "object"
+      },
+      "RecurringSplitConfigDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "exact_cents": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Exact cent amounts per user ID",
+            "type": "object"
+          },
+          "participants": {
+            "description": "Participant user IDs for equal splits",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "percents": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Percentages per user ID (summing to 100)",
+            "type": "object"
+          },
+          "shares": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "Positive share weights per user ID",
+            "type": "object"
+          }
+        },
         "type": "object"
       },
       "RefundDTO": {
@@ -2678,6 +3085,30 @@
           "settled_date",
           "created_by",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "SkipRecurringInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SkipRecurringInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expected_run_date": {
+            "description": "Required idempotency guard matching the rule's current next_run_date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "minLength": 10,
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_run_date"
         ],
         "type": "object"
       },
@@ -3981,6 +4412,17 @@
               "description": "Include settled items beneath checkpoints",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC",
+            "explode": false,
+            "in": "query",
+            "name": "as_of",
+            "schema": {
+              "description": "Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC",
+              "maxLength": 10,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4168,6 +4610,295 @@
         "summary": "Add emoji reaction",
         "tags": [
           "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring": {
+      "get": {
+        "description": "Returns all recurring bill rules for the group and those currently due on or before as_of.",
+        "operationId": "list-recurring-rules",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional ISO date (YYYY-MM-DD) used to evaluate due recurring bills; defaults to today UTC",
+            "explode": false,
+            "in": "query",
+            "name": "as_of",
+            "schema": {
+              "description": "Optional ISO date (YYYY-MM-DD) used to evaluate due recurring bills; defaults to today UTC",
+              "maxLength": 10,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListRecurringOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List recurring monthly bills and due suggestions",
+        "tags": [
+          "Recurring"
+        ]
+      },
+      "post": {
+        "description": "Creates a monthly recurring bill schedule that surfaces as a suggested bill on each due date.",
+        "operationId": "create-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRecurringInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringRuleDTO"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create recurring monthly bill",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}": {
+      "delete": {
+        "description": "Deactivates a recurring rule so it no longer surfaces future monthly suggestions.",
+        "operationId": "stop-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringRuleWrappedOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Stop recurring monthly bill",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}/confirm": {
+      "post": {
+        "description": "Atomically posts the expense above the settlement line (with optional amount/date/payer adjustments) and advances next_run_date by one calendar month.",
+        "operationId": "confirm-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRecurringInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmRecurringOutputBody"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Confirm suggested recurring bill",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}/skip": {
+      "post": {
+        "description": "Advances next_run_date by one calendar month without creating an expense.",
+        "operationId": "skip-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkipRecurringInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringRuleWrappedOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Skip suggested recurring bill",
+        "tags": [
+          "Recurring"
         ]
       }
     },

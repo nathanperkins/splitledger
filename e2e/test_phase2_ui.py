@@ -302,10 +302,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Empty month state via Previous month button
             page.get_by_role("button", name="Previous month").click()
-            expect(page.get_by_text("2026-11")).to_be_visible()
+            expect(page.get_by_text("2026-11", exact=True)).to_be_visible()
             expect(page.get_by_text("No expenses or refunds recorded for November 2026")).to_be_visible()
             page.get_by_role("button", name="Next month").click()
-            expect(page.get_by_text("2026-12")).to_be_visible()
+            expect(page.get_by_text("2026-12", exact=True)).to_be_visible()
 
             # --- 6. Mobile viewport check (390x844, light mode, open refunds + Spending, zero overflow) ---
             mctx = browser.new_context(viewport={"width": 390, "height": 844}, color_scheme="light")

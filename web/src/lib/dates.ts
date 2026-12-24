@@ -139,6 +139,27 @@ export function formatShortDate(isoDate: string): string {
   return trimmed;
 }
 
+export function formatDateWithYear(isoDate: string): string {
+  const trimmed = isoDate.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const temporal = getTemporal();
+  if (temporal) {
+    try {
+      const plain = temporal.PlainDate.from(trimmed);
+      return plain.toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
 export function formatEventDate(rfc3339OrDate: string): string {
   const trimmed = rfc3339OrDate.trim();
   if (!trimmed) {

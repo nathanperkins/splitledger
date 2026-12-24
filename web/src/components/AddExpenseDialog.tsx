@@ -80,6 +80,7 @@ function AddExpenseForm({
   );
   const [comment, setComment] = useState('');
   const [metaNote, setMetaNote] = useState('');
+  const [repeatMonthly, setRepeatMonthly] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -122,10 +123,8 @@ function AddExpenseForm({
       setError('Please enter a description.');
       return;
     }
-    const amountCents =
-      overrideSplit && splitDraft.mode === 'itemized'
-        ? null
-        : parseDollarsToCents(amountDollars);
+    const itemized = overrideSplit && splitDraft.mode === 'itemized';
+    const amountCents = itemized ? null : parseDollarsToCents(amountDollars);
 
     if (!overrideSplit && (amountCents === null || amountCents <= 0)) {
       setError('Please enter an amount greater than $0.00.');
@@ -153,6 +152,7 @@ function AddExpenseForm({
           amount_cents: amountCents!,
           paid_by_user_id: paidBy,
           comment: comment.trim() || undefined,
+          repeat_monthly: repeatMonthly || undefined,
         });
         onCreated();
       } catch (err) {
@@ -188,6 +188,7 @@ function AddExpenseForm({
         tax_cents: compiled.payload.tax_cents,
         tip_cents: compiled.payload.tip_cents,
         comment: comment.trim() || undefined,
+        repeat_monthly: !itemized && repeatMonthly ? true : undefined,
       });
       onCreated();
     } catch (err) {
@@ -380,6 +381,28 @@ function AddExpenseForm({
             onChange={(e) => setMetaNote(e.target.value)}
           />
         </div>
+      </div>
+
+      <div className="field">
+        <label className="checkbox-pill" htmlFor="add-exp-repeat-monthly">
+          <input
+            id="add-exp-repeat-monthly"
+            name="repeat_monthly"
+            type="checkbox"
+            checked={!isItemized && repeatMonthly}
+            disabled={isItemized}
+            aria-describedby="add-exp-repeat-hint"
+            onChange={(e) => setRepeatMonthly(e.target.checked)}
+          />
+          <span>Repeat monthly</span>
+        </label>
+        <span id="add-exp-repeat-hint" className="hint">
+          {isItemized
+            ? 'Itemized receipts cannot repeat monthly.'
+            : repeatMonthly
+              ? 'Surfaces as a suggested bill next month ($0.00 balance impact until confirmed).'
+              : 'Optional: schedule a monthly reminder card you can confirm or adjust when due.'}
+        </span>
       </div>
 
       <div className="form-actions">

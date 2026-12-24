@@ -244,6 +244,51 @@ func (q *Queries) ListExpenseRefunds(ctx context.Context, arg ListExpenseRefunds
 	return items, nil
 }
 
+const listGroupRefundSnapshots = `-- name: ListGroupRefundSnapshots :many
+SELECT rs.id, rs.refund_id, rs.expense_id, rs.user_checkpoint_id, rs.user_id, rs.description, rs.refund_date, rs.amount_cents, rs.received_by_user_id, rs.credited_cents, rs.user_net_cents, rs.splits_json, rs.created_at
+FROM refund_user_snapshots rs
+INNER JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
+WHERE uc.group_id = ?
+ORDER BY uc.seq ASC, rs.created_at ASC, rs.rowid ASC
+`
+
+func (q *Queries) ListGroupRefundSnapshots(ctx context.Context, groupID string) ([]RefundUserSnapshot, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupRefundSnapshots, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RefundUserSnapshot{}
+	for rows.Next() {
+		var i RefundUserSnapshot
+		if err := rows.Scan(
+			&i.ID,
+			&i.RefundID,
+			&i.ExpenseID,
+			&i.UserCheckpointID,
+			&i.UserID,
+			&i.Description,
+			&i.RefundDate,
+			&i.AmountCents,
+			&i.ReceivedByUserID,
+			&i.CreditedCents,
+			&i.UserNetCents,
+			&i.SplitsJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGroupRefunds = `-- name: ListGroupRefunds :many
 SELECT id, group_id, expense_id, description, refund_date, amount_cents, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
 WHERE group_id = ?

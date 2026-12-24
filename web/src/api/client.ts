@@ -16,6 +16,10 @@ type RawRefundDTO = components['schemas']['RefundDTO'];
 type RawRefundableItemDTO = components['schemas']['RefundableItemDTO'];
 type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
 type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
+type RawRecurringRuleDTO = components['schemas']['RecurringRuleDTO'];
+type RawListRecurringResponse = components['schemas']['ListRecurringOutputBody'];
+type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurringOutputBody'];
+type RawRecurringRuleWrappedResponse = components['schemas']['RecurringRuleWrappedOutputBody'];
 
 export type UserDTO = components['schemas']['UserDTO'];
 export type GroupMemberDTO = components['schemas']['GroupMemberDTO'];
@@ -40,6 +44,7 @@ export type RefundItemDTO = components['schemas']['RefundItemDTO'];
 export type RefundItemInputDTO = components['schemas']['RefundItemInputDTO'];
 export type SettledRefundDTO = RawSettledRefundDTO;
 export type TagSpendingDTO = components['schemas']['TagSpendingDTO'];
+export type ConfirmRecurringInput = components['schemas']['ConfirmRecurringInputBody'];
 export type ErrorModel = components['schemas']['ErrorModel'];
 
 export type GroupSummaryDTO = Omit<RawGroupSummaryDTO, 'default_split_config'> & {
@@ -80,10 +85,18 @@ export type RefundableItemDTO = Omit<RawRefundableItemDTO, 'assigned_user_ids'> 
 export type SpendingSummaryDTO = Omit<RawSpendingSummaryDTO, 'by_tag'> & {
   by_tag: TagSpendingDTO[];
 };
+export type RecurringRuleDTO = Omit<RawRecurringRuleDTO, 'tags'> & {
+  tags: string[];
+};
+export type ListRecurringResponse = {
+  rules: RecurringRuleDTO[];
+  due_suggestions: RecurringRuleDTO[];
+};
 export type LedgerResponse = Omit<
   RawLedgerResponse,
   | 'balances'
   | 'simplified_transfers'
+  | 'due_recurring'
   | 'open_expenses'
   | 'open_refunds'
   | 'open_adjustments'
@@ -94,6 +107,7 @@ export type LedgerResponse = Omit<
 > & {
   balances: NonNullable<RawLedgerResponse['balances']>;
   simplified_transfers: TransferSuggestionDTO[];
+  due_recurring: RecurringRuleDTO[];
   open_expenses: OpenExpenseSummaryDTO[];
   open_refunds: RefundDTO[];
   open_adjustments: AdjustmentDTO[];
@@ -182,10 +196,16 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   by_tag: raw.by_tag ?? [],
 });
 
+const normRecurringRule = (raw: RawRecurringRuleDTO): RecurringRuleDTO => ({
+  ...raw,
+  tags: raw.tags ?? [],
+});
+
 const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
   ...raw,
   balances: raw.balances ?? [],
   simplified_transfers: raw.simplified_transfers ?? [],
+  due_recurring: (raw.due_recurring ?? []).map(normRecurringRule),
   open_expenses: (raw.open_expenses ?? []).map((e) => ({
     ...e,
     tags: e.tags ?? [],
@@ -615,4 +635,154 @@ export const api = {
       ),
     );
   },
+
+  listRecurring: async (
+    groupId: string,
+    signal?: AbortSignal,
+  ): Promise<ListRecurringResponse> => {
+    const raw = await request<RawListRecurringResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring`,
+      { signal },
+    );
+    return {
+      rules: (raw.rules ?? []).map(normRecurringRule),
+      due_suggestions: (raw.due_suggestions ?? []).map(normRecurringRule),
+    };
+  },
+
+  confirmRecurring: async (
+    groupId: string,
+    ruleId: string,
+    body: ConfirmRecurringInput,
+  ): Promise<{ expense: ExpenseDetailDTO; rule: RecurringRuleDTO }> => {
+    const raw = await request<RawConfirmRecurringResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}/confirm`,
+      { method: 'POST', body },
+    );
+    return {
+      expense: normExpenseDetail(raw.expense),
+      rule: normRecurringRule(raw.rule),
+    };
+  },
+
+  skipRecurring: async (
+    groupId: string,
+    ruleId: string,
+    expectedRunDate: string,
+  ): Promise<{ rule: RecurringRuleDTO }> => {
+    const raw = await request<RawRecurringRuleWrappedResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}/skip`,
+      {
+        method: 'POST',
+        body: { expected_run_date: expectedRunDate },
+      },
+    );
+    return { rule: normRecurringRule(raw.rule) };
+  },
+
+  stopRecurring: async (
+    groupId: string,
+    ruleId: string,
+  ): Promise<{ rule: RecurringRuleDTO }> => {
+    const raw = await request<RawRecurringRuleWrappedResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}`,
+      { method: 'DELETE' },
+    );
+    return { rule: normRecurringRule(raw.rule) };
+  },
+
+  exportUrl: (groupId: string, format: 'csv' | 'json'): string =>
+    `/api/groups/${encodeURIComponent(groupId)}/export?format=${format}`,
+
+  downloadExport: async (
+    groupId: string,
+    format: 'csv' | 'json',
+  ): Promise<{ filename: string }> => {
+    const url = `/api/groups/${encodeURIComponent(groupId)}/export?format=${format}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      let message = `Export failed (HTTP ${res.status})`;
+      const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+      if (contentType.includes('json')) {
+        try {
+          const parsed = (await res.json()) as Partial<ErrorModel> & {
+            error?: string;
+            message?: string;
+          };
+          if (parsed.detail && parsed.detail.trim()) {
+            message = parsed.detail.trim();
+          } else if (parsed.title && parsed.title.trim()) {
+            message = parsed.title.trim();
+          } else if (parsed.error && parsed.error.trim()) {
+            message = parsed.error.trim();
+          } else if (parsed.message && parsed.message.trim()) {
+            message = parsed.message.trim();
+          }
+        } catch {
+          // Keep HTTP fallback message
+        }
+      } else if (contentType.startsWith('text/plain')) {
+        try {
+          const text = (await res.text()).trim();
+          if (text) {
+            message = text.length > 200 ? `${text.slice(0, 200)}…` : text;
+          }
+        } catch {
+          // Keep HTTP fallback message
+        }
+      }
+      throw new ApiError(res.status, message);
+    }
+
+    const fallbackName =
+      format === 'csv' ? 'splitledger-export.csv' : 'splitledger-backup.json';
+    const filename = parseContentDispositionFilename(
+      res.headers.get('content-disposition'),
+      fallbackName,
+    );
+
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    let anchor: HTMLAnchorElement | null = null;
+    try {
+      anchor = document.createElement('a');
+      anchor.href = blobUrl;
+      anchor.download = filename;
+      anchor.rel = 'noopener';
+      anchor.style.display = 'none';
+      document.body.append(anchor);
+      anchor.click();
+    } catch (err) {
+      URL.revokeObjectURL(blobUrl);
+      throw err;
+    } finally {
+      anchor?.remove();
+    }
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    return { filename };
+  },
 };
+
+function parseContentDispositionFilename(
+  header: string | null,
+  fallback: string,
+): string {
+  if (!header) {
+    return fallback;
+  }
+  const match =
+    /filename\s*=\s*"([^"]+)"/i.exec(header) ??
+    /filename\s*=\s*([^;\s]+)/i.exec(header);
+  if (!match?.[1]) {
+    return fallback;
+  }
+  // Strip any path separators, quotes, or control characters for safety.
+  const cleaned = match[1]
+    .replace(/[/\\"\r\n\0]/g, '')
+    .trim();
+  return cleaned || fallback;
+}

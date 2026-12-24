@@ -1,0 +1,727 @@
+package bdd_test
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/cucumber/godog"
+
+	"github.com/nathanperkins/splitledger/internal/api"
+)
+
+func registerPhase2ExtrasSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
+	// Recurring monthly bills (suggested-then-confirmed)
+	ctx.Step(`^"([^"]*)" adds an expense "([^"]*)" on "([^"]*)" for "([^"]*)" with "Repeat monthly" enabled$`, sc.givenAddExpenseRepeatMonthly)
+	ctx.Step(`^"([^"]*)" checks due recurring bills on "([^"]*)"$`, sc.whenUserChecksDueRecurringOn)
+	ctx.Step(`^"([^"]*)" for "([^"]*)" appears as a due suggestion dated "([^"]*)" with "([^"]*)" balance impact$`, sc.thenDueSuggestionAppearsZeroImpact)
+	ctx.Step(`^"([^"]*)" confirms the suggested "([^"]*)" bill for "([^"]*)" adjusted to "([^"]*)"$`, sc.whenUserConfirmsRecurringAdjusted)
+	ctx.Step(`^one expense "([^"]*)" for "([^"]*)" dated "([^"]*)" is created$`, sc.thenOneExpenseCreatedForDate)
+	ctx.Step(`^the rule's next_run_date advances to "([^"]*)"$`, sc.thenRuleNextRunDateIs)
+	ctx.Step(`^"([^"]*)" attempts to confirm "([^"]*)" for "([^"]*)" a second time$`, sc.whenUserAttemptsDuplicateConfirm)
+	ctx.Step(`^the duplicate confirmation is rejected with HTTP 409 Conflict and no duplicate expense is created$`, sc.thenDuplicateConfirmRejected409)
+	ctx.Step(`^"([^"]*)" skips the suggested "([^"]*)" bill for "([^"]*)"$`, sc.whenUserSkipsRecurring)
+	ctx.Step(`^the rule's next_run_date advances to "([^"]*)" without creating a new expense$`, sc.thenRuleNextRunAdvancesWithoutExpense)
+
+	// Monthly net spending & tag breakdown
+	ctx.Step(`^"([^"]*)" adds "([^"]*)" expense of "([^"]*)" tagged "([^"]*)" in "([^"]*)"$`, sc.givenAddTaggedExpenseInMonth)
+	ctx.Step(`^"([^"]*)" adds a (confirmed|pending) "([^"]*)" refund linked to "([^"]*)" in "([^"]*)"$`, sc.givenAddStatusRefundInMonth)
+	ctx.Step(`^the "([^"]*)" spending summary reports:$`, sc.thenSpendingSummaryReportsTable)
+	ctx.Step(`^the tag breakdown shows "([^"]*)" under "([^"]*)" and "([^"]*)" under "([^"]*)" without doubling headline Net Spend$`, sc.thenTagBreakdownMatchesWithoutDoubling)
+
+	// CSV & JSON export
+	ctx.Step(`^"([^"]*)" contains expenses, linked refunds, and a settlement checkpoint$`, sc.givenGroupWithRichExportData)
+	ctx.Step(`^"([^"]*)" downloads CSV export$`, sc.whenUserDownloadsCSVExport)
+	ctx.Step(`^the response has Content-Type "([^"]*)" containing expense, tags, refund, and settlement_line rows$`, sc.thenCSVExportContainsAllRowTypes)
+	ctx.Step(`^"([^"]*)" downloads JSON backup export$`, sc.whenUserDownloadsJSONExport)
+	ctx.Step(`^the response contains full splits, snapshots, adjustments, comments, reactions, metadata, and activity logs$`, sc.thenJSONBackupIsLossless)
+}
+
+func (sc *scenarioContext) givenAddExpenseRepeatMonthly(actorName, desc, date, amtStr string) error {
+	sc.allowSeedOwed = false
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    date,
+		"amount_cents":    amt,
+		"paid_by_user_id": actor.ID,
+		"tags":            []string{"utilities", "internet"},
+		"repeat_monthly":  true,
+	}, actor.ID, &detail)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create recurring expense %q failed (%d): %s", desc, code, string(body))
+	}
+	if detail.RecurringRuleID == "" {
+		return fmt.Errorf("expected recurring_rule_id on created expense %q", desc)
+	}
+	sc.lastExpense = &detail
+	sc.expensesByDesc[desc] = detail.ID
+	sc.recurringByDesc[desc] = detail.RecurringRuleID
+
+	// Snapshot member balances before checking due recurring suggestions so we can prove $0.00 impact.
+	for name, u := range sc.usersByName {
+		l, err := sc.getLedger(sc.activeGroup, u.ID, false, "", "")
+		if err != nil {
+			return err
+		}
+		sc.balanceBeforeDue[name] = l.YourBalanceCents
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserChecksDueRecurringOn(userName, asOf string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	sc.lastCheckedUser = userName
+	var res struct {
+		Rules          []api.RecurringRuleDTO `json:"rules"`
+		DueSuggestions []api.RecurringRuleDTO `json:"due_suggestions"`
+	}
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/recurring?as_of=%s", sc.activeGroup, asOf), nil, u.ID, &res)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("GET recurring failed (%d): %s", code, string(body))
+	}
+	sc.lastDueSuggestions = res.DueSuggestions
+	if len(res.Rules) > 0 {
+		r := res.Rules[0]
+		sc.lastRecurring = &r
+	}
+
+	// Also verify ledger?as_of=... surfaces the same due suggestions with unchanged balances.
+	var ledgerResp api.LedgerResponse
+	code, body, err = sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?as_of=%s", sc.activeGroup, asOf), nil, u.ID, &ledgerResp)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("GET ledger?as_of failed (%d): %s", code, string(body))
+	}
+	sc.lastLedger = &ledgerResp
+	return nil
+}
+
+func (sc *scenarioContext) thenDueSuggestionAppearsZeroImpact(desc, amtStr, dueDate, impactStr string) error {
+	wantAmt, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	wantImpact, err := parseDollarCents(impactStr)
+	if err != nil {
+		return err
+	}
+	if wantImpact != 0 {
+		return fmt.Errorf("expected $0.00 impact assertion, got %s", impactStr)
+	}
+	found := false
+	for _, s := range sc.lastDueSuggestions {
+		if s.Description == desc && s.AmountCents == wantAmt && s.NextRunDate == dueDate && s.IsDue {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("due suggestion %q (%s, %s) not found in %+v", desc, amtStr, dueDate, sc.lastDueSuggestions)
+	}
+	if sc.lastLedger == nil {
+		return fmt.Errorf("expected ledger response with due_recurring")
+	}
+	foundInLedger := false
+	for _, s := range sc.lastLedger.DueRecurring {
+		if s.Description == desc && s.NextRunDate == dueDate {
+			foundInLedger = true
+			break
+		}
+	}
+	if !foundInLedger {
+		return fmt.Errorf("due suggestion %q missing from ledger.due_recurring (%+v)", desc, sc.lastLedger.DueRecurring)
+	}
+	// Assert sc.lastLedger.YourBalanceCents directly against the pre-due balance.
+	if prev, ok := sc.balanceBeforeDue[sc.lastCheckedUser]; ok && sc.lastLedger.YourBalanceCents != prev {
+		return fmt.Errorf("lastLedger (%s) YourBalanceCents = %d, want unchanged %d", sc.lastCheckedUser, sc.lastLedger.YourBalanceCents, prev)
+	}
+	if sc.lastLedger.OpenCycleNetCents != sc.lastLedger.YourBalanceCents {
+		return fmt.Errorf("lastLedger OpenCycleNet (%d) != YourBalance (%d)", sc.lastLedger.OpenCycleNetCents, sc.lastLedger.YourBalanceCents)
+	}
+	for name, u := range sc.usersByName {
+		l, err := sc.getLedger(sc.activeGroup, u.ID, false, "", "")
+		if err != nil {
+			return err
+		}
+		if err := assertOpenCycleNetInvariant(l, u.ID, name); err != nil {
+			return err
+		}
+		if prev, ok := sc.balanceBeforeDue[name]; ok && l.YourBalanceCents != prev {
+			return fmt.Errorf("%s balance changed from %d to %d before confirming recurring bill", name, prev, l.YourBalanceCents)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserConfirmsRecurringAdjusted(userName, desc, expectedDate, adjAmtStr string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[desc]
+	if ruleID == "" {
+		return fmt.Errorf("unknown recurring rule %q", desc)
+	}
+	amt, err := parseDollarCents(adjAmtStr)
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Expense api.ExpenseDetailDTO `json:"expense"`
+		Rule    api.RecurringRuleDTO `json:"rule"`
+	}
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/confirm", sc.activeGroup, ruleID), map[string]any{
+		"expected_run_date": expectedDate,
+		"amount_cents":      amt,
+	}, u.ID, &res)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("confirm recurring failed (%d): %s", code, string(body))
+	}
+	sc.lastExpense = &res.Expense
+	sc.lastRecurring = &res.Rule
+	return nil
+}
+
+func (sc *scenarioContext) thenOneExpenseCreatedForDate(desc, amtStr, expDate string) error {
+	wantAmt, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	l, err := sc.getLedger(sc.activeGroup, sc.activeUserID, false, "", "")
+	if err != nil {
+		return err
+	}
+	count := 0
+	for _, e := range l.OpenExpenses {
+		if e.Description == desc && e.ExpenseDate == expDate {
+			count++
+			if e.AmountCents != wantAmt {
+				return fmt.Errorf("confirmed expense %q amount = %d, want %d", desc, e.AmountCents, wantAmt)
+			}
+		}
+	}
+	if count != 1 {
+		return fmt.Errorf("found %d expenses for %q dated %s, want 1", count, desc, expDate)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenRuleNextRunDateIs(wantDate string) error {
+	if sc.lastRecurring == nil {
+		return fmt.Errorf("no recurring rule in context")
+	}
+	// Re-fetch from GET /recurring to verify persistence rather than relying solely on the mutation response.
+	var res struct {
+		Rules []api.RecurringRuleDTO `json:"rules"`
+	}
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/recurring", sc.activeGroup), nil, sc.activeUserID, &res)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("re-fetch GET /recurring failed (%d, %v): %s", code, err, string(body))
+	}
+	for _, r := range res.Rules {
+		if r.ID == sc.lastRecurring.ID {
+			if r.NextRunDate != wantDate {
+				return fmt.Errorf("persisted rule next_run_date = %q, want %q", r.NextRunDate, wantDate)
+			}
+			rCopy := r
+			sc.lastRecurring = &rCopy
+			return nil
+		}
+	}
+	return fmt.Errorf("recurring rule %s not found in GET /recurring", sc.lastRecurring.ID)
+}
+
+func (sc *scenarioContext) whenUserAttemptsDuplicateConfirm(userName, desc, expectedDate string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[desc]
+	if ruleID == "" {
+		return fmt.Errorf("unknown recurring rule %q", desc)
+	}
+	_, _, _, err = sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/confirm", sc.activeGroup, ruleID), map[string]any{
+		"expected_run_date": expectedDate,
+	}, u.ID)
+	return err
+}
+
+func (sc *scenarioContext) thenDuplicateConfirmRejected409() error {
+	if sc.lastStatus != http.StatusConflict {
+		return fmt.Errorf("duplicate confirm status = %d, want 409 (body=%s)", sc.lastStatus, string(sc.lastBody))
+	}
+	l, err := sc.getLedger(sc.activeGroup, sc.activeUserID, false, "", "")
+	if err != nil {
+		return err
+	}
+	count := 0
+	for _, e := range l.OpenExpenses {
+		if e.Description == "Sonic Fiber Internet" && e.ExpenseDate == "2026-12-01" {
+			count++
+		}
+	}
+	if count != 1 {
+		return fmt.Errorf("duplicate expense created: count = %d, want 1", count)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserSkipsRecurring(userName, desc, expectedDate string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[desc]
+	if ruleID == "" {
+		return fmt.Errorf("unknown recurring rule %q", desc)
+	}
+	var res struct {
+		Rule api.RecurringRuleDTO `json:"rule"`
+	}
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/skip", sc.activeGroup, ruleID), map[string]any{
+		"expected_run_date": expectedDate,
+	}, u.ID, &res)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("skip recurring failed (%d): %s", code, string(body))
+	}
+	sc.lastRecurring = &res.Rule
+	return nil
+}
+
+func (sc *scenarioContext) thenRuleNextRunAdvancesWithoutExpense(wantDate string) error {
+	if err := sc.thenRuleNextRunDateIs(wantDate); err != nil {
+		return err
+	}
+	l, err := sc.getLedger(sc.activeGroup, sc.activeUserID, false, "", "")
+	if err != nil {
+		return err
+	}
+	for _, e := range l.OpenExpenses {
+		if e.Description == "Sonic Fiber Internet" && e.ExpenseDate == "2027-01-01" {
+			return fmt.Errorf("unexpected expense created for skipped date 2027-01-01")
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenAddTaggedExpenseInMonth(actorName, desc, amtStr, tagsCSV, month string) error {
+	sc.allowSeedOwed = false
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	var tags []string
+	for _, part := range strings.Split(tagsCSV, ",") {
+		if t := strings.TrimSpace(part); t != "" {
+			tags = append(tags, t)
+		}
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    month + "-10",
+		"amount_cents":    amt,
+		"paid_by_user_id": actor.ID,
+		"tags":            tags,
+	}, actor.ID, &detail)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create tagged expense %q failed (%d): %s", desc, code, string(body))
+	}
+	sc.lastExpense = &detail
+	sc.expensesByDesc[desc] = detail.ID
+	return nil
+}
+
+func (sc *scenarioContext) givenAddStatusRefundInMonth(actorName, status, amtStr, expDesc, month string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarCents(amtStr)
+	if err != nil {
+		return err
+	}
+	expID := sc.expensesByDesc[expDesc]
+	if expID == "" {
+		return fmt.Errorf("unknown expense %q", expDesc)
+	}
+	return sc.postRefund(actor.ID, expID, map[string]any{
+		"refund_date":  month + "-15",
+		"mode":         "proportional",
+		"status":       status,
+		"amount_cents": amt,
+	}, true)
+}
+
+func (sc *scenarioContext) thenSpendingSummaryReportsTable(month string, tbl *godog.Table) error {
+	s, err := sc.getSpending(month)
+	if err != nil {
+		return err
+	}
+	sc.lastSpending = s
+	for _, row := range tableToMaps(tbl) {
+		want, err := parseDollarCents(row["value"])
+		if err != nil {
+			return err
+		}
+		var got int64
+		switch row["metric"] {
+		case "Gross Spend":
+			got = s.GrossSpendCents
+		case "Confirmed Refunds":
+			got = s.ConfirmedRefundsCents
+		case "Net Spend":
+			got = s.NetSpendCents
+		case "Pending Returns":
+			got = s.PendingRefundsCents
+		default:
+			return fmt.Errorf("unknown spending metric %q", row["metric"])
+		}
+		if got != want {
+			return fmt.Errorf("spending %s = %d, want %d", row["metric"], got, want)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenTagBreakdownMatchesWithoutDoubling(amt1Str, tag1, amt2Str, tag2 string) error {
+	if sc.lastSpending == nil {
+		return fmt.Errorf("no spending summary in context")
+	}
+	want1, err := parseDollarCents(amt1Str)
+	if err != nil {
+		return err
+	}
+	want2, err := parseDollarCents(amt2Str)
+	if err != nil {
+		return err
+	}
+	byTag := make(map[string]api.TagSpendingDTO, len(sc.lastSpending.ByTag))
+	for _, t := range sc.lastSpending.ByTag {
+		byTag[t.Tag] = t
+	}
+	t1, ok1 := byTag[tag1]
+	if !ok1 {
+		return fmt.Errorf("tag %q missing from by_tag (%+v)", tag1, sc.lastSpending.ByTag)
+	}
+	t2, ok2 := byTag[tag2]
+	if !ok2 {
+		return fmt.Errorf("tag %q missing from by_tag (%+v)", tag2, sc.lastSpending.ByTag)
+	}
+	if t1.NetSpendCents != want1 {
+		return fmt.Errorf("tag %q net spend = %d, want %d", tag1, t1.NetSpendCents, want1)
+	}
+	if t2.NetSpendCents != want2 {
+		return fmt.Errorf("tag %q net spend = %d, want %d", tag2, t2.NetSpendCents, want2)
+	}
+	if sc.lastSpending.NetSpendCents != want1 {
+		return fmt.Errorf("headline NetSpend = %d, want %d (must not double-count multi-tagged expense)", sc.lastSpending.NetSpendCents, want1)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenGroupWithRichExportData(groupName string) error {
+	if gid, ok := sc.groupsByName[groupName]; ok {
+		sc.activeGroup = gid
+	}
+	alex, err := sc.userByName("Alex")
+	if err != nil {
+		return err
+	}
+	sam, err := sc.userByName("Sam")
+	if err != nil {
+		return err
+	}
+
+	// 1. Expense with tags, metadata, initial comment, and repeat_monthly.
+	var exp api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     "Trader Joe's Groceries",
+		"icon":            "🛒",
+		"expense_date":    "2026-12-05",
+		"amount_cents":    10000,
+		"paid_by_user_id": alex.ID,
+		"tags":            []string{"groceries", "household"},
+		"metadata":        map[string]string{"store": "Trader Joe's", "order_ref": "TJ-42"},
+		"comment":         "Weekly stock-up",
+		"repeat_monthly":  true,
+	}, alex.ID, &exp)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("seed export expense failed (%d, %v): %s", code, err, string(body))
+	}
+	sc.expensesByDesc[exp.Description] = exp.ID
+
+	// 2. Itemized expense so JSON backup verifies expense_items as well.
+	var itemExp api.ExpenseDetailDTO
+	code, body, err = sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     "Target Supplies",
+		"expense_date":    "2026-12-06",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "itemized",
+		"tax_cents":       200,
+		"items": []map[string]any{
+			{"name": "Paper Towels", "amount_cents": 2000, "quantity": 1, "assigned_user_ids": []string{alex.ID, sam.ID}},
+		},
+		"tags": []string{"household"},
+	}, alex.ID, &itemExp)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("seed export itemized expense failed (%d, %v): %s", code, err, string(body))
+	}
+
+	// 3. Reaction on expense.
+	code, body, _, err = sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/reactions", sc.activeGroup), map[string]any{
+		"entity_type": "expense",
+		"entity_id":   exp.ID,
+		"emoji":       "🛒",
+	}, sam.ID)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("seed export reaction failed (%d, %v): %s", code, err, string(body))
+	}
+
+	// 4. Linked confirmed refund before settlement so refund_user_snapshots is populated too.
+	if err := sc.postRefund(alex.ID, exp.ID, map[string]any{
+		"description":  "Returned bruised produce",
+		"refund_date":  "2026-12-08",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_cents": 1000,
+		"note":         "Store credit applied",
+	}, true); err != nil {
+		return err
+	}
+
+	// 5. Settlement creating checkpoint C1 + expense_user_snapshots + refund_user_snapshots + settlement_user_checkpoints.
+	// Net owed by Sam: +$50 (TJ) + $11 (Target) - $5 (refund) = $56.00 (5600 cents).
+	if err := sc.recordSettlementAPI(sam.ID, alex.ID, 5600, "venmo", "2026-12-10", "C1"); err != nil {
+		return err
+	}
+
+	// 6. Post-settlement edit creating open adjustments.
+	code, body, _, err = sc.do(http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, exp.ID), map[string]any{
+		"amount_cents": 11000,
+	}, alex.ID)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("seed export adjustment edit failed (%d, %v): %s", code, err, string(body))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserDownloadsCSVExport(userName string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	code, body, resp, err := sc.do(http.MethodGet, fmt.Sprintf("/api/groups/%s/export?format=csv", sc.activeGroup), nil, u.ID)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("CSV export status = %d, want 200 (body=%s)", code, string(body))
+	}
+	sc.lastExportCT = resp.Header.Get("Content-Type")
+	sc.lastExportHeaders = resp.Header.Clone()
+	sc.lastExportBody = body
+	return nil
+}
+
+func (sc *scenarioContext) thenCSVExportContainsAllRowTypes(wantCT string) error {
+	if !strings.HasPrefix(strings.ToLower(sc.lastExportCT), strings.ToLower(wantCT)) {
+		return fmt.Errorf("Content-Type = %q, want prefix %q", sc.lastExportCT, wantCT)
+	}
+	if disp := sc.lastExportHeaders.Get("Content-Disposition"); !strings.Contains(disp, "attachment;") || !strings.Contains(disp, ".csv") {
+		return fmt.Errorf("unexpected Content-Disposition: %q", disp)
+	}
+	if cc := sc.lastExportHeaders.Get("Cache-Control"); cc != "private, no-store" {
+		return fmt.Errorf("Cache-Control = %q, want private, no-store", cc)
+	}
+	if nosniff := sc.lastExportHeaders.Get("X-Content-Type-Options"); nosniff != "nosniff" {
+		return fmt.Errorf("X-Content-Type-Options = %q, want nosniff", nosniff)
+	}
+
+	rows, err := csv.NewReader(bytes.NewReader(sc.lastExportBody)).ReadAll()
+	if err != nil {
+		return fmt.Errorf("parse CSV: %w", err)
+	}
+	if len(rows) < 5 {
+		return fmt.Errorf("expected at least header + 4 rows, got %d", len(rows))
+	}
+	col := make(map[string]int, len(rows[0]))
+	for i, name := range rows[0] {
+		col[name] = i
+	}
+	for _, reqCol := range []string{"record_type", "description", "tags", "amount_cents", "amount", "status", "linked_expense_id"} {
+		if _, ok := col[reqCol]; !ok {
+			return fmt.Errorf("CSV missing required column %q in header %v", reqCol, rows[0])
+		}
+	}
+
+	seenTypes := make(map[string]bool)
+	seenExpenseTagsAndAmt := false
+	seenRefundInheritedTagsAndAmt := false
+	for _, r := range rows[1:] {
+		rt := r[col["record_type"]]
+		seenTypes[rt] = true
+		if rt == "expense" && r[col["description"]] == "Trader Joe's Groceries" {
+			if strings.Contains(r[col["tags"]], "groceries") && r[col["amount_cents"]] == "11000" && r[col["amount"]] == "110.00" {
+				seenExpenseTagsAndAmt = true
+			}
+		}
+		if rt == "refund" && r[col["description"]] == "Returned bruised produce" {
+			if strings.Contains(r[col["tags"]], "groceries") && r[col["amount_cents"]] == "1000" && r[col["amount"]] == "10.00" {
+				seenRefundInheritedTagsAndAmt = true
+			}
+		}
+	}
+	for _, need := range []string{"expense", "refund", "settlement", "settlement_line"} {
+		if !seenTypes[need] {
+			return fmt.Errorf("CSV export missing record_type %q (seen=%v)", need, seenTypes)
+		}
+	}
+	if !seenExpenseTagsAndAmt {
+		return fmt.Errorf("CSV export missing expected Trader Joe's expense tags/amount")
+	}
+	if !seenRefundInheritedTagsAndAmt {
+		return fmt.Errorf("CSV export missing expected refund inherited tags/amount")
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserDownloadsJSONExport(userName string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	code, body, resp, err := sc.do(http.MethodGet, fmt.Sprintf("/api/groups/%s/export?format=json", sc.activeGroup), nil, u.ID)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("JSON export status = %d, want 200 (body=%s)", code, string(body))
+	}
+	sc.lastExportCT = resp.Header.Get("Content-Type")
+	sc.lastExportHeaders = resp.Header.Clone()
+	sc.lastExportBody = body
+	var backup api.GroupBackupExport
+	if err := json.Unmarshal(body, &backup); err != nil {
+		return fmt.Errorf("decode JSON backup: %w", err)
+	}
+	sc.lastBackup = &backup
+	return nil
+}
+
+func (sc *scenarioContext) thenJSONBackupIsLossless() error {
+	if !strings.HasPrefix(strings.ToLower(sc.lastExportCT), "application/json") {
+		return fmt.Errorf("JSON export Content-Type = %q, want application/json", sc.lastExportCT)
+	}
+	b := sc.lastBackup
+	if b == nil {
+		return fmt.Errorf("no JSON backup decoded")
+	}
+	if b.SchemaVersion != 1 {
+		return fmt.Errorf("schema_version = %d, want 1", b.SchemaVersion)
+	}
+	if len(b.Members) != 2 {
+		return fmt.Errorf("members len = %d, want 2", len(b.Members))
+	}
+	if len(b.Settlements) != 1 || b.Settlements[0].AmountCents != 5600 {
+		return fmt.Errorf("unexpected settlements in JSON backup: %+v", b.Settlements)
+	}
+	if len(b.Expenses) != 2 {
+		return fmt.Errorf("expenses len = %d, want 2", len(b.Expenses))
+	}
+
+	var foundTJ, foundItemized bool
+	for _, exp := range b.Expenses {
+		switch exp.Description {
+		case "Trader Joe's Groceries":
+			foundTJ = true
+			if len(exp.Splits) != 2 {
+				return fmt.Errorf("expected 2 splits on TJ expense, got %d", len(exp.Splits))
+			}
+			if len(exp.Tags) != 2 || exp.Tags[0] != "groceries" || exp.Tags[1] != "household" {
+				return fmt.Errorf("unexpected TJ tags: %v", exp.Tags)
+			}
+			if len(exp.Comments) != 1 || exp.Comments[0].Body != "Weekly stock-up" {
+				return fmt.Errorf("unexpected TJ comments: %+v", exp.Comments)
+			}
+			if len(exp.Reactions) != 1 || exp.Reactions[0].Emoji != "🛒" {
+				return fmt.Errorf("unexpected TJ reactions: %+v", exp.Reactions)
+			}
+			if exp.Metadata["order_ref"] != "TJ-42" || exp.Metadata["store"] != "Trader Joe's" {
+				return fmt.Errorf("unexpected TJ metadata: %v", exp.Metadata)
+			}
+		case "Target Supplies":
+			foundItemized = true
+			if len(exp.Items) != 1 || exp.Items[0].Name != "Paper Towels" {
+				return fmt.Errorf("expected itemized Paper Towels in JSON backup, got %+v", exp.Items)
+			}
+		}
+	}
+	if !foundTJ || !foundItemized {
+		return fmt.Errorf("missing expected expenses in JSON backup: tj=%t itemized=%t", foundTJ, foundItemized)
+	}
+	if len(b.ReactionRows) != 1 || b.ReactionRows[0].Emoji != "🛒" || b.ReactionRows[0].ID == "" || b.ReactionRows[0].CreatedAt == "" {
+		return fmt.Errorf("unexpected raw reaction_rows: %+v", b.ReactionRows)
+	}
+	if len(b.Snapshots.ExpenseUserSnapshots) == 0 {
+		return fmt.Errorf("expected expense_user_snapshots in JSON backup")
+	}
+	if len(b.Snapshots.RefundUserSnapshots) == 0 {
+		return fmt.Errorf("expected refund_user_snapshots in JSON backup")
+	}
+	if len(b.Checkpoints) != 2 {
+		return fmt.Errorf("checkpoints len = %d, want 2", len(b.Checkpoints))
+	}
+	if len(b.SettlementUserCheckpoints) != 2 {
+		return fmt.Errorf("settlement_user_checkpoints len = %d, want 2", len(b.SettlementUserCheckpoints))
+	}
+	if len(b.Adjustments) != 2 {
+		return fmt.Errorf("adjustments len = %d, want 2", len(b.Adjustments))
+	}
+	if len(b.Refunds) != 1 || b.Refunds[0].AmountCents != 1000 || b.Refunds[0].Description != "Returned bruised produce" {
+		return fmt.Errorf("unexpected refunds in JSON backup: %+v", b.Refunds)
+	}
+	if len(b.RecurringRules) != 1 || b.RecurringRules[0].Description != "Trader Joe's Groceries" {
+		return fmt.Errorf("unexpected recurring_rules in JSON backup: %+v", b.RecurringRules)
+	}
+	if len(b.ActivityLogs) == 0 {
+		return fmt.Errorf("expected activity_logs in JSON backup")
+	}
+	return nil
+}
