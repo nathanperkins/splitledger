@@ -75,7 +75,7 @@ tasks:
   dev:web:
     desc: Run Vite frontend dev server (proxies /api to localhost:8080; override HOST=0.0.0.0 for LAN)
     cmds:
-      - pnpm --dir web run dev -- --host "{{.HOST}}"
+      - pnpm --dir web run dev --host "{{.HOST}}"
 
   # ---------------------------------------------------------------------------
   # Build & Run
