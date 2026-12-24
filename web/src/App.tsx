@@ -49,6 +49,7 @@ import { SettlementDetailView } from './components/SettlementDetailView';
 import { ScanReceiptDialog } from './components/ScanReceiptDialog';
 import { SettleUpDialog } from './components/SettleUpDialog';
 import { SpendingView } from './components/SpendingView';
+import { UserAvatar } from './components/UserAvatar';
 
 type AuthState =
   | { kind: 'loading' }
@@ -1708,10 +1709,13 @@ export function App() {
                     className="btn dev-user-btn"
                     onClick={() => handleDevSwitch(u.id)}
                   >
-                    <span>
-                      <strong>{u.name}</strong>{' '}
-                      <span className="muted" style={{ fontWeight: 400 }}>
-                        {u.email}
+                    <span className="avatar-inline">
+                      <UserAvatar user={u} size="sm" />
+                      <span>
+                        <strong>{u.name}</strong>{' '}
+                        <span className="muted" style={{ fontWeight: 400 }}>
+                          {u.email}
+                        </span>
                       </span>
                     </span>
                     <span className="muted mono">
@@ -1814,11 +1818,14 @@ export function App() {
           </button>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm avatar-inline-btn"
             onClick={() => setProfileOpen(true)}
           >
-            {user.name}
-            {user.venmo_handle ? ` (@${user.venmo_handle})` : ''}
+            <UserAvatar user={user} size="sm" />
+            <span>
+              {user.name}
+              {user.venmo_handle ? ` (@${user.venmo_handle})` : ''}
+            </span>
           </button>
         </div>
       </header>
@@ -1846,12 +1853,15 @@ export function App() {
               <button
                 key={u.id}
                 type="button"
-                className="viewer-pill"
+                className="viewer-pill avatar-inline-btn"
                 aria-pressed={u.id === user.id}
                 onClick={() => handleDevSwitch(u.id)}
               >
-                {u.name}
-                {u.id === user.id ? ' (You)' : ''}
+                <UserAvatar user={u} size="sm" />
+                <span>
+                  {u.name}
+                  {u.id === user.id ? ' (You)' : ''}
+                </span>
               </button>
             ))}
           </div>
@@ -2324,9 +2334,66 @@ export function App() {
         open={profileOpen}
         onClose={() => setProfileOpen(false)}
         user={user}
+        onSynced={(updated) => {
+          setAuth((prev) =>
+            prev.kind === 'signed_in'
+              ? {
+                  ...prev,
+                  user: updated,
+                  devUsers: prev.devUsers.map((u) => (u.id === updated.id ? updated : u)),
+                }
+              : prev,
+          );
+          setGroupDetail((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  members: prev.members.map((m) =>
+                    m.id === updated.id
+                      ? {
+                          ...m,
+                          name: updated.name,
+                          venmo_handle: updated.venmo_handle,
+                          avatar_emoji: updated.avatar_emoji,
+                          avatar_color: updated.avatar_color,
+                          avatar_photo_url: updated.avatar_photo_url,
+                          avatar_url: updated.avatar_url,
+                        }
+                      : m,
+                  ),
+                }
+              : prev,
+          );
+        }}
         onUpdated={(updated) => {
           setAuth((prev) =>
-            prev.kind === 'signed_in' ? { ...prev, user: updated } : prev,
+            prev.kind === 'signed_in'
+              ? {
+                  ...prev,
+                  user: updated,
+                  devUsers: prev.devUsers.map((u) => (u.id === updated.id ? updated : u)),
+                }
+              : prev,
+          );
+          setGroupDetail((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  members: prev.members.map((m) =>
+                    m.id === updated.id
+                      ? {
+                          ...m,
+                          name: updated.name,
+                          venmo_handle: updated.venmo_handle,
+                          avatar_emoji: updated.avatar_emoji,
+                          avatar_color: updated.avatar_color,
+                          avatar_photo_url: updated.avatar_photo_url,
+                          avatar_url: updated.avatar_url,
+                        }
+                      : m,
+                  ),
+                }
+              : prev,
           );
           setProfileOpen(false);
           bumpRefresh();

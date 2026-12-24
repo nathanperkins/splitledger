@@ -392,15 +392,7 @@ func loadGroupDetailTx(ctx context.Context, q *sqlc.Queries, group sqlc.Group) (
 	}
 	members := make([]GroupMemberDTO, 0, len(rows))
 	for _, m := range rows {
-		members = append(members, GroupMemberDTO{
-			ID:          m.ID,
-			Email:       m.Email,
-			Name:        m.Name,
-			AvatarURL:   m.AvatarUrl,
-			VenmoHandle: m.VenmoHandle,
-			Role:        m.Role,
-			JoinedAt:    m.JoinedAt,
-		})
+		members = append(members, groupMemberFromRow(m))
 	}
 	return GroupDetailDTO{
 		GroupSummaryDTO: groupSummaryFromModel(group),

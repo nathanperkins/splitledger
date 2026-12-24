@@ -7,7 +7,15 @@ import {
   serializePushSubscription,
   urlBase64ToUint8Array,
 } from '../lib/push';
+import {
+  ALLOWED_AVATAR_MIME_TYPES,
+  AVATAR_COLOR_PRESETS,
+  AVATAR_EMOJI_PRESETS,
+  MAX_AVATAR_UPLOAD_BYTES,
+  sanitizeAvatarColor,
+} from '../lib/avatars';
 import { ModalDialog } from './ModalDialog';
+import { UserAvatar } from './UserAvatar';
 
 export function CreateGroupDialog({
   open,
@@ -285,25 +293,28 @@ export function ProfileSettingsDialog({
   onClose,
   user,
   onUpdated,
+  onSynced,
   onLogout,
 }: {
   open: boolean;
   onClose: () => void;
   user: UserDTO;
   onUpdated: (user: UserDTO) => void;
+  onSynced?: (user: UserDTO) => void;
   onLogout: () => void;
 }) {
   return (
     <ModalDialog
       open={open}
       onClose={onClose}
-      title="Profile & Venmo"
+      title="Profile & Avatar"
       subtitle={user.email}
     >
       <ProfileSettingsForm
         user={user}
         onCancel={onClose}
         onUpdated={onUpdated}
+        onSynced={onSynced}
         onLogout={onLogout}
       />
     </ModalDialog>
@@ -531,34 +542,117 @@ function ProfileSettingsForm({
   user,
   onCancel,
   onUpdated,
+  onSynced,
   onLogout,
 }: {
   user: UserDTO;
   onCancel: () => void;
   onUpdated: (user: UserDTO) => void;
+  onSynced?: (user: UserDTO) => void;
   onLogout: () => void;
 }) {
   const [name, setName] = useState(user.name);
   const [venmoHandle, setVenmoHandle] = useState(user.venmo_handle);
+  const [avatarEmoji, setAvatarEmoji] = useState(user.avatar_emoji ?? '');
+  const [avatarColor, setAvatarColor] = useState(
+    sanitizeAvatarColor(user.avatar_color) ?? '',
+  );
+  const [emojiTouched, setEmojiTouched] = useState(false);
   const [error, setError] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
   const [saving, setSaving] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const busyRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const hasPhoto = Boolean(user.avatar_photo_url);
+  const previewClearsPhoto = emojiTouched && avatarEmoji.trim() !== '';
+
+  const handlePhotoChange = async (file: File | undefined) => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+    if (!file || busyRef.current) {
+      return;
+    }
+    setError('');
+    setStatusMsg('');
+    if (file.type && !ALLOWED_AVATAR_MIME_TYPES.has(file.type)) {
+      setError('Please choose a JPEG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size === 0) {
+      setError('Selected image file is empty.');
+      return;
+    }
+    if (file.size > MAX_AVATAR_UPLOAD_BYTES) {
+      setError('Profile photo must be 2 MiB or smaller.');
+      return;
+    }
+    busyRef.current = true;
+    setPhotoBusy(true);
+    try {
+      const updated = await api.uploadAvatar(file);
+      setEmojiTouched(false);
+      setStatusMsg('Profile photo updated.');
+      onSynced?.(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to upload profile photo.');
+    } finally {
+      busyRef.current = false;
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    if (busyRef.current || !hasPhoto) {
+      return;
+    }
+    setError('');
+    setStatusMsg('');
+    busyRef.current = true;
+    setPhotoBusy(true);
+    try {
+      const updated = await api.updateMe({ clear_avatar_photo: true });
+      setStatusMsg('Profile photo removed.');
+      onSynced?.(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to remove profile photo.');
+    } finally {
+      busyRef.current = false;
+      setPhotoBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) {
+      return;
+    }
     setError('');
+    setStatusMsg('');
+    busyRef.current = true;
     setSaving(true);
     try {
-      const updated = await api.updateMe({
+      const body: Parameters<typeof api.updateMe>[0] = {
         name: name.trim(),
         venmo_handle: venmoHandle.trim(),
-      });
+        avatar_color: avatarColor,
+      };
+      if (emojiTouched || avatarEmoji.trim() !== (user.avatar_emoji ?? '').trim()) {
+        body.avatar_emoji = avatarEmoji.trim();
+      }
+      const updated = await api.updateMe(body);
       onUpdated(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update profile.');
     } finally {
+      busyRef.current = false;
       setSaving(false);
     }
   };
+
+  const controlsDisabled = saving || photoBusy;
 
   return (
     <form className="form-stack" onSubmit={handleSubmit}>
@@ -567,6 +661,149 @@ function ProfileSettingsForm({
           {error}
         </div>
       )}
+      {statusMsg && (
+        <div className="alert" role="status" aria-live="polite">
+          {statusMsg}
+        </div>
+      )}
+
+      <section className="avatar-settings-card" aria-labelledby="profile-avatar-heading">
+        <div className="avatar-settings-preview-row">
+          <UserAvatar
+            size="lg"
+            decorative={false}
+            user={{
+              id: user.id,
+              name: name || user.name,
+              avatar_emoji: avatarEmoji,
+              avatar_color: avatarColor,
+              avatar_photo_url: previewClearsPhoto ? '' : user.avatar_photo_url,
+              avatar_url: user.avatar_url,
+            }}
+          />
+          <div className="avatar-settings-actions">
+            <h2 id="profile-avatar-heading" className="notifications-title">
+              Avatar
+            </h2>
+            <div className="flex-wrap">
+              <input
+                ref={fileInputRef}
+                id="profile-avatar-file"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only-file-input"
+                disabled={controlsDisabled}
+                onChange={(e) => void handlePhotoChange(e.target.files?.[0])}
+              />
+              <label htmlFor="profile-avatar-file" className="btn btn-sm">
+                {photoBusy ? 'Uploading…' : 'Upload Photo'}
+              </label>
+              {hasPhoto && (
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={controlsDisabled}
+                  onClick={() => void handleRemovePhoto()}
+                >
+                  Remove Photo
+                </button>
+              )}
+            </div>
+            <p className="hint" style={{ margin: 0 }}>
+              JPEG, PNG, or WebP up to 2 MiB.
+            </p>
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="avatar-picker-label">Emoji preset</span>
+          <div className="avatar-emoji-grid" role="group" aria-label="Emoji avatar presets">
+            {AVATAR_EMOJI_PRESETS.map((preset) => {
+              const selected = !previewClearsPhoto && !hasPhoto
+                ? avatarEmoji.trim() === preset
+                : avatarEmoji.trim() === preset && emojiTouched;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  className="avatar-emoji-btn"
+                  aria-label={`Use ${preset} emoji`}
+                  aria-pressed={selected}
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    setAvatarEmoji(preset);
+                    setEmojiTouched(true);
+                    setError('');
+                    setStatusMsg('');
+                  }}
+                >
+                  <span aria-hidden="true">{preset}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="avatar-custom-emoji-row">
+            <label htmlFor="profile-avatar-emoji" className="hint">
+              Custom emoji
+            </label>
+            <input
+              id="profile-avatar-emoji"
+              type="text"
+              className="input input-compact avatar-custom-emoji-input"
+              maxLength={32}
+              placeholder="e.g. 🚀"
+              disabled={controlsDisabled}
+              value={avatarEmoji}
+              onChange={(e) => {
+                setAvatarEmoji(e.target.value);
+                setEmojiTouched(true);
+                setError('');
+                setStatusMsg('');
+              }}
+            />
+            {avatarEmoji.trim() !== '' && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setAvatarEmoji('');
+                  setEmojiTouched(true);
+                }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {hasPhoto && previewClearsPhoto && (
+            <p className="hint" style={{ margin: 0 }}>
+              Saving an emoji will replace your uploaded photo.
+            </p>
+          )}
+        </div>
+
+        <div className="field">
+          <span className="avatar-picker-label">Color</span>
+          <div className="avatar-color-grid" role="group" aria-label="Avatar background color">
+            {AVATAR_COLOR_PRESETS.map((preset) => (
+              <button
+                key={preset.hex}
+                type="button"
+                className={`avatar-color-swatch user-avatar-bg-${preset.hex.slice(1)}`}
+                aria-label={`${preset.label} color`}
+                aria-pressed={avatarColor === preset.hex}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setAvatarColor(preset.hex);
+                  setError('');
+                  setStatusMsg('');
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      </section>
+
       <div className="field">
         <label htmlFor="profile-name">Display name</label>
         <input
@@ -577,6 +814,7 @@ function ProfileSettingsForm({
           data-initial-focus="true"
           aria-invalid="false"
           data-error="profile-name-err"
+          disabled={controlsDisabled}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -597,6 +835,7 @@ function ProfileSettingsForm({
           placeholder="alex-demo"
           aria-invalid="false"
           aria-describedby="profile-venmo-hint"
+          disabled={controlsDisabled}
           value={venmoHandle}
           onChange={(e) => setVenmoHandle(e.target.value)}
         />
@@ -605,14 +844,14 @@ function ProfileSettingsForm({
       <PushNotificationsSection userId={user.id} />
 
       <div className="flex-between" style={{ paddingTop: '0.5rem', borderTop: '1px solid var(--color-border)' }}>
-        <button type="button" className="btn btn-danger btn-sm" onClick={onLogout}>
+        <button type="button" className="btn btn-danger btn-sm" onClick={onLogout} disabled={controlsDisabled}>
           Sign Out
         </button>
         <div className="flex-wrap">
-          <button type="button" className="btn" onClick={onCancel}>
+          <button type="button" className="btn" onClick={onCancel} disabled={controlsDisabled}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
+          <button type="submit" className="btn btn-primary" disabled={controlsDisabled}>
             {saving ? 'Saving…' : 'Save Profile'}
           </button>
         </div>

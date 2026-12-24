@@ -50,6 +50,7 @@ type server struct {
 	inviteCreateLimiter *receiptRateLimiter
 	inviteAccessLimiter *receiptRateLimiter
 	dupCheckLimiter     *receiptRateLimiter
+	avatarLimiter       *receiptRateLimiter
 }
 
 // HealthResponse describes the JSON payload returned by GET /api/health.
@@ -90,6 +91,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		inviteCreateLimiter: newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
 		inviteAccessLimiter: newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
 		dupCheckLimiter:     newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
+		avatarLimiter:       newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
 	}
 
 	r := chi.NewRouter()
@@ -106,6 +108,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 
 	s.registerHealthRoutes(humaAPI)
 	s.registerAuthRoutes(r, humaAPI)
+	s.registerAvatarRoutes(r)
 	s.registerGroupRoutes(humaAPI)
 	s.registerInviteRoutes(humaAPI)
 	s.registerPushRoutes(humaAPI)
@@ -161,6 +164,7 @@ func authCacheHeadersMiddleware(next http.Handler) http.Handler {
 		p := r.URL.Path
 		if p == "/api/auth/session" ||
 			p == "/api/auth/me" ||
+			p == "/api/auth/me/avatar" ||
 			p == "/api/auth/dev-users" ||
 			strings.HasPrefix(p, "/api/push/") ||
 			strings.HasPrefix(p, "/api/invites/") ||

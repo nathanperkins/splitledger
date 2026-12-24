@@ -40,7 +40,7 @@ SELECT EXISTS(
 ) AS is_member;
 
 -- name: ListGroupMembers :many
-SELECT u.id, u.email, u.name, u.avatar_url, u.venmo_handle, gm.role, gm.joined_at
+SELECT u.id, u.email, u.name, u.avatar_url, u.avatar_emoji, u.avatar_color, u.avatar_uri, u.venmo_handle, gm.role, gm.joined_at
 FROM group_members gm
 INNER JOIN users u ON u.id = gm.user_id
 WHERE gm.group_id = ?

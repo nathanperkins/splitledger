@@ -470,8 +470,29 @@ export const api = {
 
   getMe: (signal?: AbortSignal) => request<UserDTO>('/api/auth/me', { signal }),
 
-  updateMe: (body: { name?: string; venmo_handle?: string }) =>
-    request<UserDTO>('/api/auth/me', { method: 'PATCH', body }),
+  updateMe: (body: {
+    name?: string;
+    venmo_handle?: string;
+    avatar_emoji?: string;
+    avatar_color?: string;
+    clear_avatar_photo?: boolean;
+  }) => request<UserDTO>('/api/auth/me', { method: 'PATCH', body }),
+
+  uploadAvatar: async (file: File, signal?: AbortSignal): Promise<UserDTO> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch('/api/auth/me/avatar', {
+      method: 'POST',
+      body: formData,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal,
+    });
+    if (!res.ok) {
+      throw await readApiError(res, `Profile photo upload failed (HTTP ${res.status})`);
+    }
+    return (await res.json()) as UserDTO;
+  },
 
   listDevUsers: async (signal?: AbortSignal) => {
     const res = await request<{ users: UserDTO[] | null }>('/api/auth/dev-users', {

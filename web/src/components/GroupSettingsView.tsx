@@ -13,6 +13,7 @@ import {
   type SplitDraftState,
   type SplitMode,
 } from './SplitEditor';
+import { UserAvatar } from './UserAvatar';
 
 const ICON_PRESETS = ['🏡', '🏠', '🏔️', '✈️', '🍽️', '🛒', '🎉', '🚗'];
 
@@ -121,19 +122,22 @@ export function GroupSettingsView({
         <ul className="settings-member-list">
           {group.members.map((m) => (
             <li key={m.id} className="settings-member-row">
-              <div className="settings-member-main">
-                <div className="settings-member-name">
-                  <span>{m.name}</span>
-                  {m.id === currentUserId && (
-                    <span className="muted" style={{ fontWeight: 500 }}>
-                      {' '}
-                      (You)
-                    </span>
-                  )}
-                </div>
-                <div className="card-meta">
-                  {m.email}
-                  {m.venmo_handle ? ` · @${m.venmo_handle}` : ''}
+              <div className="settings-member-identity">
+                <UserAvatar user={m} size="md" />
+                <div className="settings-member-main">
+                  <div className="settings-member-name">
+                    <span>{m.name}</span>
+                    {m.id === currentUserId && (
+                      <span className="muted" style={{ fontWeight: 500 }}>
+                        {' '}
+                        (You)
+                      </span>
+                    )}
+                  </div>
+                  <div className="card-meta">
+                    {m.email}
+                    {m.venmo_handle ? ` · @${m.venmo_handle}` : ''}
+                  </div>
                 </div>
               </div>
               <span

@@ -2123,6 +2123,15 @@
       "GroupMemberDTO": {
         "additionalProperties": false,
         "properties": {
+          "avatar_color": {
+            "type": "string"
+          },
+          "avatar_emoji": {
+            "type": "string"
+          },
+          "avatar_photo_url": {
+            "type": "string"
+          },
           "avatar_url": {
             "type": "string"
           },
@@ -2154,6 +2163,9 @@
           "email",
           "name",
           "avatar_url",
+          "avatar_emoji",
+          "avatar_color",
+          "avatar_photo_url",
           "venmo_handle",
           "role",
           "joined_at"
@@ -5007,6 +5019,20 @@
             "readOnly": true,
             "type": "string"
           },
+          "avatar_color": {
+            "description": "Allowlisted avatar background color hex preset (empty string clears it)",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "avatar_emoji": {
+            "description": "Custom avatar emoji (empty string clears it; setting a non-empty emoji clears any uploaded photo)",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "clear_avatar_photo": {
+            "description": "When true, removes the custom uploaded profile photo",
+            "type": "boolean"
+          },
           "name": {
             "description": "Updated display name",
             "maxLength": 120,
@@ -5072,8 +5098,20 @@
             "readOnly": true,
             "type": "string"
           },
+          "avatar_color": {
+            "description": "Allowlisted avatar background color hex",
+            "type": "string"
+          },
+          "avatar_emoji": {
+            "description": "Custom avatar emoji",
+            "type": "string"
+          },
+          "avatar_photo_url": {
+            "description": "Authenticated URL for custom uploaded profile photo, if set",
+            "type": "string"
+          },
           "avatar_url": {
-            "description": "Profile avatar URL",
+            "description": "Google OAuth HTTPS avatar URL",
             "type": "string"
           },
           "created_at": {
@@ -5102,6 +5140,9 @@
           "email",
           "name",
           "avatar_url",
+          "avatar_emoji",
+          "avatar_color",
+          "avatar_photo_url",
           "venmo_handle",
           "created_at"
         ],

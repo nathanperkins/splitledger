@@ -24,6 +24,7 @@ import {
   MetadataPairsEditor,
   type MetadataPairRow,
 } from './MetadataPairsEditor';
+import { UserAvatar } from './UserAvatar';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
@@ -634,9 +635,22 @@ export function ItemDetailView({
             })()}
             <p className="card-meta" style={{ margin: '0.35rem 0 0' }}>
               {formatShortDate(detail.expense_date)} ·{' '}
-              {detail.paid_by_user_id === currentUserId
-                ? 'You paid'
-                : `${detail.paid_by_name} paid`}{' '}
+              <span className="avatar-inline-meta">
+                <UserAvatar
+                  size="sm"
+                  user={
+                    members.find((m) => m.id === detail.paid_by_user_id) ?? {
+                      id: detail.paid_by_user_id,
+                      name: detail.paid_by_name || 'Member',
+                    }
+                  }
+                />
+                <span>
+                  {detail.paid_by_user_id === currentUserId
+                    ? 'You paid'
+                    : `${detail.paid_by_name} paid`}
+                </span>
+              </span>{' '}
               · {detail.split_mode}
               {detail.latest_snapshot
                 ? ` · Settled in ${detail.latest_snapshot.checkpoint_label} (${formatShortDate(
@@ -1305,8 +1319,21 @@ export function ItemDetailView({
               return (
                 <li key={`${h.event}-${h.id}`} className="history-item">
                   <div className={`history-item-head ${toneClass}`}>
-                    {displayHistoryDate(h.event, h.summary, h.detail, h.created_at)} ·{' '}
-                    {heading}
+                    <span className="avatar-inline-meta">
+                      <UserAvatar
+                        size="sm"
+                        user={
+                          members.find((m) => m.id === h.actor_user_id) ?? {
+                            id: h.actor_user_id || h.actor_name || 'member',
+                            name: h.actor_name || 'Member',
+                          }
+                        }
+                      />
+                      <span>
+                        {displayHistoryDate(h.event, h.summary, h.detail, h.created_at)} ·{' '}
+                        {heading}
+                      </span>
+                    </span>
                   </div>
                   {showDetail && (
                     <div className="history-item-detail">{h.detail}</div>

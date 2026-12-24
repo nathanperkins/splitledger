@@ -11,6 +11,7 @@ import {
   formatEventDateWithYear,
 } from '../lib/dates';
 import { formatCents, formatNum, formatSignedCents } from '../lib/money';
+import { UserAvatar } from './UserAvatar';
 
 type CheckpointItem = NonNullable<LedgerResponse['checkpoints']>[number];
 
@@ -978,6 +979,14 @@ export function ActivityView({
     return map;
   }, [members]);
 
+  const membersById = useMemo(() => {
+    const map = new Map<string, GroupMemberDTO>();
+    for (const m of members) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [members]);
+
   const settlementsById = useMemo(() => {
     const map = new Map<string, SettlementDTO>();
     for (const st of openSettlements) {
@@ -1093,7 +1102,19 @@ export function ActivityView({
                   <span className="activity-summary">{a.summary}</span>
                 </div>
                 <div className="activity-meta">
-                  {formatEventDate(a.created_at)} · by {a.actor_name || 'Member'}
+                  {formatEventDate(a.created_at)} · by{' '}
+                  <span className="avatar-inline-meta">
+                    <UserAvatar
+                      size="sm"
+                      user={
+                        membersById.get(a.actor_user_id) ?? {
+                          id: a.actor_user_id,
+                          name: a.actor_name || 'Member',
+                        }
+                      }
+                    />
+                    <span>{a.actor_name || 'Member'}</span>
+                  </span>
                 </div>
               </div>
               <div className="activity-actions">
