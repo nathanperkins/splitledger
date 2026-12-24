@@ -12,3 +12,4 @@ zone   = "us-west1-b"
 # disk_size_gb           = 30
 # backup_retention_days  = 30
 # enable_oslogin         = true
+# github_repository      = "nathanperkins/splitledger"
