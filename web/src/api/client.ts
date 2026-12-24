@@ -66,6 +66,8 @@ export type DefaultSplitConfigDTO = Omit<RawDefaultSplitConfigDTO, 'participants
   participants?: string[];
 };
 export type SettlementDTO = components['schemas']['SettlementDTO'];
+export type SettledSettlementDTO = components['schemas']['SettledSettlementDTO'];
+export type UserCheckpointDTO = components['schemas']['UserCheckpointDTO'];
 export type AdjustmentDTO = components['schemas']['AdjustmentDTO'];
 export type TransferSuggestionDTO = components['schemas']['TransferSuggestionDTO'];
 export type ExpenseSplitDTO = components['schemas']['ExpenseSplitDTO'];
@@ -147,6 +149,8 @@ export type LedgerResponse = Omit<
   | 'checkpoints'
   | 'settled_items'
   | 'settled_refunds'
+  | 'settled_settlements'
+  | 'settled_adjustments'
 > & {
   balances: NonNullable<RawLedgerResponse['balances']>;
   simplified_transfers: TransferSuggestionDTO[];
@@ -158,6 +162,8 @@ export type LedgerResponse = Omit<
   checkpoints: NonNullable<RawLedgerResponse['checkpoints']>;
   settled_items: SettledItemDTO[];
   settled_refunds: SettledRefundDTO[];
+  settled_settlements: SettledSettlementDTO[];
+  settled_adjustments: AdjustmentDTO[];
 };
 export type ExpenseDetailDTO = Omit<
   RawExpenseDetailDTO,
@@ -268,6 +274,8 @@ const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
     ...sr,
     credited_by_user: sr.credited_by_user ?? {},
   })),
+  settled_settlements: raw.settled_settlements ?? [],
+  settled_adjustments: raw.settled_adjustments ?? [],
 });
 
 const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({

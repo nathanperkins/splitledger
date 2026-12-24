@@ -206,6 +206,16 @@
           "settled_checkpoint_id": {
             "type": "string"
           },
+          "settled_checkpoint_label": {
+            "type": "string"
+          },
+          "settled_checkpoint_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settled_date": {
+            "type": "string"
+          },
           "summary": {
             "type": "string"
           },
@@ -2644,6 +2654,15 @@
               "null"
             ]
           },
+          "settled_adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/AdjustmentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "settled_count": {
             "format": "int64",
             "type": "integer"
@@ -2660,6 +2679,15 @@
           "settled_refunds": {
             "items": {
               "$ref": "#/components/schemas/SettledRefundDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settled_settlements": {
+            "items": {
+              "$ref": "#/components/schemas/SettledSettlementDTO"
             },
             "type": [
               "array",
@@ -2698,7 +2726,9 @@
           "checkpoints",
           "settled_count",
           "settled_items",
-          "settled_refunds"
+          "settled_refunds",
+          "settled_settlements",
+          "settled_adjustments"
         ],
         "type": "object"
       },
@@ -3855,6 +3885,86 @@
         ],
         "type": "object"
       },
+      "SettledSettlementDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checkpoint_id": {
+            "type": "string"
+          },
+          "checkpoint_label": {
+            "type": "string"
+          },
+          "checkpoint_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checkpoint_settled_date": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "from_name": {
+            "type": "string"
+          },
+          "from_user_id": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "venmo",
+              "zelle",
+              "cash",
+              "bank"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "settled_date": {
+            "type": "string"
+          },
+          "to_name": {
+            "type": "string"
+          },
+          "to_user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "from_user_id",
+          "from_name",
+          "to_user_id",
+          "to_name",
+          "amount_cents",
+          "method",
+          "note",
+          "settled_date",
+          "created_by",
+          "created_at",
+          "checkpoint_id",
+          "checkpoint_seq",
+          "checkpoint_label",
+          "checkpoint_settled_date"
+        ],
+        "type": "object"
+      },
       "SettlementDTO": {
         "additionalProperties": false,
         "properties": {
@@ -4221,6 +4331,9 @@
           },
           "settled_date": {
             "type": "string"
+          },
+          "settlement": {
+            "$ref": "#/components/schemas/SettlementDTO"
           },
           "settlement_id": {
             "type": "string"

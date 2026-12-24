@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nathanperkins/splitledger/internal/db"
@@ -53,8 +56,165 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 6 {
-		t.Fatalf("schema_migrations count = %d, want 6", count)
+	if count != 7 {
+		t.Fatalf("schema_migrations count = %d, want 7", count)
+	}
+}
+
+func TestMigration006To007UpgradePreservesRowsAndFKs(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-007 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && !strings.HasPrefix(e.Name(), "007_") {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if len(preVersions) != 6 {
+		_ = preDB.Close()
+		t.Fatalf("expected 6 pre-007 migrations, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	// Seed pre-007 data including settlement_user_checkpoints rows.
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_sam', 'sam@example.com', 'Sam', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at) VALUES ('s_1', 'g_1', 'u_sam', 'u_alex', 5000, 'venmo', '2026-12-10', 'u_sam', '` + now + `')`,
+		`INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at) VALUES ('s_2', 'g_1', 'u_sam', 'u_alex', 2000, 'zelle', '2026-12-18', 'u_sam', '` + now + `')`,
+		`INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_cents, method, settled_date, created_by, created_at) VALUES ('s_3', 'g_1', 'u_sam', 'u_alex', 3000, 'bank', '2026-12-20', 'u_sam', '` + now + `')`,
+		`INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at) VALUES ('c_1', 'g_1', 'u_sam', 's_1', 1, '2026-12-10', '` + now + `')`,
+		`INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at) VALUES ('c_2', 'g_1', 'u_sam', 's_3', 2, '2026-12-20', '` + now + `')`,
+		`INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id) VALUES ('s_1', 'u_sam', 'c_1')`,
+		`INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id) VALUES ('s_2', 'u_sam', 'c_2')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-007 stmt %q: %v", stmt, err)
+		}
+	}
+	// Confirm the old UNIQUE(user_checkpoint_id) constraint actually blocked multi-settlement closes pre-007.
+	if _, err := preDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_3', 'u_sam', 'c_2')
+	`); err == nil {
+		_ = preDB.Close()
+		t.Fatal("expected pre-007 schema to reject second settlement for c_2")
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-007 db: %v", err)
+	}
+
+	// Run full db.Open to apply migration 007 on top of existing data.
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var migCount int
+	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	if migCount != 7 {
+		t.Fatalf("schema_migrations count = %d, want 7", migCount)
+	}
+
+	// Confirm both pre-007 rows survived intact.
+	rows, err := upgraded.QueryContext(ctx, `SELECT settlement_id, user_id, user_checkpoint_id FROM settlement_user_checkpoints ORDER BY settlement_id`)
+	if err != nil {
+		t.Fatalf("query preserved rows: %v", err)
+	}
+	var gotRows []string
+	for rows.Next() {
+		var sid, uid, cid string
+		if err := rows.Scan(&sid, &uid, &cid); err != nil {
+			_ = rows.Close()
+			t.Fatalf("scan preserved row: %v", err)
+		}
+		gotRows = append(gotRows, sid+":"+uid+":"+cid)
+	}
+	_ = rows.Close()
+	wantRows := []string{"s_1:u_sam:c_1", "s_2:u_sam:c_2"}
+	if !slices.Equal(gotRows, wantRows) {
+		t.Fatalf("preserved rows = %v, want %v", gotRows, wantRows)
+	}
+
+	// Confirm inserting a second settlement closed by c_2 now succeeds.
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_3', 'u_sam', 'c_2')
+	`); err != nil {
+		t.Fatalf("expected post-007 insert for s_3 -> c_2 to succeed, got: %v", err)
+	}
+
+	// Confirm PRAGMA foreign_key_check returns 0 rows.
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 007")
+	}
+	_ = fkRows.Close()
+
+	// Confirm all three FK constraints (settlement_id, user_id, user_checkpoint_id) reject missing parents.
+	for _, tc := range []struct {
+		name string
+		sid  string
+		uid  string
+		cid  string
+	}{
+		{"missing settlement_id", "s_missing", "u_alex", "c_1"},
+		{"missing user_id", "s_1", "u_missing", "c_1"},
+		{"missing user_checkpoint_id", "s_1", "u_alex", "c_missing"},
+	} {
+		if _, err := upgraded.ExecContext(ctx, `
+			INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+			VALUES (?, ?, ?)
+		`, tc.sid, tc.uid, tc.cid); err == nil {
+			t.Fatalf("expected FK failure for %s after migration 007", tc.name)
+		}
 	}
 }
 
@@ -223,7 +383,8 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		t.Fatalf("insert checkpoint c_2: %v", err)
 	}
 
-	// UNIQUE (user_checkpoint_id) on settlement_user_checkpoints.
+	// Multiple settlements closed by the same user_checkpoint_id are allowed (migration 007),
+	// while PRIMARY KEY (settlement_id, user_id) and FKs remain enforced.
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
 		VALUES ('s_1', ?, 'c_1')
@@ -233,8 +394,29 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
 		VALUES ('s_2', ?, 'c_1')
+	`, sam.ID); err != nil {
+		t.Fatalf("expected second settlement closed by same checkpoint c_1 to succeed, got: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_1', ?, 'c_2')
 	`, sam.ID); err == nil {
-		t.Fatal("expected UNIQUE (user_checkpoint_id) error on settlement_user_checkpoints")
+		t.Fatal("expected PRIMARY KEY (settlement_id, user_id) error on settlement_user_checkpoints")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_1', ?, 'c_missing')
+	`, alex.ID); err == nil {
+		t.Fatal("expected FK error for missing user_checkpoint_id on settlement_user_checkpoints")
+	}
+	var sucIdxCount int
+	if err := sqlDB.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'index'
+		  AND tbl_name = 'settlement_user_checkpoints'
+		  AND name = 'idx_settlement_user_checkpoints_checkpoint'
+	`).Scan(&sucIdxCount); err != nil || sucIdxCount != 1 {
+		t.Fatalf("expected idx_settlement_user_checkpoints_checkpoint index, count=%d err=%v", sucIdxCount, err)
 	}
 
 	// delta_cents <> 0 CHECK constraint.

@@ -98,3 +98,17 @@ Feature: Per-User Settlement Lines and Post-Settlement Edits
     When "Alex" edits "Cabin" from "$300.00" to "$330.00" (split equally across all three)
     Then "Sam" sees an Adjustment card above Sam's "2026-12-15" line showing Sam owes "+$10.00" next
     And "OpenCycleNet(U) == LifetimeNet(U)" holds for "Alex", "Sam", and "Jordan"
+
+  Scenario: Multi-cycle settlement history preserves C1 and C2 settlement lines, partial payments, and settled adjustments
+    Given "Sam" settles "$30.00" via "venmo" on "2026-12-15" creating checkpoint "C1"
+    And "Alex" edits "Sushi Dinner" from "$100.00" to "$116.00"
+    And "Alex" adds an expense "Brunch" on "2026-12-18" for "$40.00" paid by "Alex" split equally with "Sam"
+    When "Sam" pays "Alex" "$10.00" via "zelle" on "2026-12-19"
+    And "Sam" pays "Alex" "$18.00" via "venmo" on "2026-12-20" creating checkpoint "C2"
+    Then "Alex"'s settled history lists checkpoints "C2" then "C1" with triggering payment details:
+      | label | date       | from | to   | amount | method |
+      | C2    | 2026-12-20 | Sam  | Alex | $18.00 | venmo  |
+      | C1    | 2026-12-15 | Sam  | Alex | $30.00 | venmo  |
+    And "Alex"'s settled payments under "C2" include both "$18.00" via "venmo" and "$10.00" via "zelle"
+    And "Alex"'s settled adjustments under "C2" include "Sushi Dinner" with delta "+$8.00"
+    And the open cycle sum equals each user's lifetime net balance

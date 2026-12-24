@@ -124,7 +124,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(confirmed_card.get_by_text("You: -$9.00")).to_be_visible()
 
             # Verify both refunds appear visually above the settlement line
-            settlement_sep = page.get_by_role("separator", name="Personal settlement line")
+            settlement_sep = page.locator(".settlement-line").first
             pending_box = pending_card.bounding_box()
             confirmed_box = confirmed_card.bounding_box()
             sep_box = settlement_sep.bounding_box()

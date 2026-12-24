@@ -8,6 +8,9 @@ import type {
   RefundDTO,
   SettledItemDTO,
   SettledRefundDTO,
+  SettledSettlementDTO,
+  SettlementDTO,
+  UserCheckpointDTO,
 } from '../api/client';
 import {
   centsToInputValue,
@@ -245,6 +248,33 @@ function refundModeCaption(mode: RefundDTO['mode']): string {
   }
 }
 
+function formatPaymentMethod(method: SettlementDTO['method']): string {
+  switch (method) {
+    case 'venmo':
+      return 'Venmo';
+    case 'zelle':
+      return 'Zelle';
+    case 'cash':
+      return 'Cash';
+    case 'bank':
+      return 'Bank';
+    default:
+      return method;
+  }
+}
+
+function formatSettlementSummary(
+  st: Pick<SettlementDTO, 'from_user_id' | 'from_name' | 'to_user_id' | 'to_name' | 'amount_cents' | 'method'>,
+  currentUserId: string,
+  memberNames: Record<string, string>,
+): string {
+  const fromLabel =
+    st.from_user_id === currentUserId ? 'You' : st.from_name || memberNames[st.from_user_id] || 'Someone';
+  const toLabel =
+    st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
+  return `${fromLabel} paid ${toLabel} ${formatCents(st.amount_cents)} via ${formatPaymentMethod(st.method)}`;
+}
+
 export function LedgerFeed({
   ledger,
   members,
@@ -299,7 +329,7 @@ export function LedgerFeed({
             <div className="card-left">
               <div className="card-title-row">
                 <span>
-                  ⇄ {isReversal ? 'Reversal' : 'Adjustment'} ·{' '}
+                  <span aria-hidden="true">⇄</span> {isReversal ? 'Reversal' : 'Adjustment'} ·{' '}
                   {adj.icon ? `${adj.icon} ` : ''}
                   {adj.description}
                 </span>
@@ -454,7 +484,9 @@ export function LedgerFeed({
           <div className="card-main">
             <div className="card-left">
               <div className="card-title-row">
-                <span>↩ {ref.description}</span>
+                <span>
+                  <span aria-hidden="true">↩</span> {ref.description}
+                </span>
                 <span className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}>
                   {isPending ? 'Pending credit' : 'Linked refund'}
                 </span>
@@ -578,7 +610,9 @@ export function LedgerFeed({
         <div className="card-main">
           <div className="card-left">
             <div className="card-title-row">
-              <span>↩ {sr.description}</span>
+              <span>
+                <span aria-hidden="true">↩</span> {sr.description}
+              </span>
               <span className="badge badge-ok">Settled refund</span>
             </div>
             <div className="card-meta">
@@ -599,6 +633,153 @@ export function LedgerFeed({
       </button>
     </article>
   );
+
+  const renderSettledSettlementCard = (
+    st: SettledSettlementDTO,
+    cp: UserCheckpointDTO | null,
+  ) => {
+    const fromLabel =
+      st.from_user_id === currentUserId ? 'You' : st.from_name || memberNames[st.from_user_id] || 'Someone';
+    const toLabel =
+      st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
+    const isEarlierPayment = cp !== null && cp.settlement_id !== st.id;
+    const sameDate = st.settled_date === st.checkpoint_settled_date;
+    const dateSuffix = sameDate ? '' : ` (${formatShortDate(st.checkpoint_settled_date)})`;
+    const cycleMeta = st.checkpoint_label
+      ? isEarlierPayment
+        ? ` · Earlier payment closed in ${st.checkpoint_label}${dateSuffix}`
+        : ` · Closed cycle ${st.checkpoint_label}${dateSuffix}`
+      : '';
+    return (
+      <article
+        key={`${st.id}:${st.checkpoint_id || 'other'}`}
+        className="ledger-card ledger-card-settled ledger-card-settlement-closed"
+      >
+        <div className="card-main">
+          <div className="card-left">
+            <div className="card-title-row">
+              <span>
+                <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
+              </span>
+              <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
+              {st.checkpoint_label && (
+                <span className="badge">Settled in {st.checkpoint_label}</span>
+              )}
+            </div>
+            <div className="card-meta">
+              {formatShortDate(st.settled_date)}
+              {st.note ? ` · ${st.note}` : ''}
+              {cycleMeta}
+            </div>
+          </div>
+          <div className="card-right">
+            <div className="card-amount tabular tone-pos">
+              {formatCents(st.amount_cents)}
+            </div>
+            <div className="card-meta">Payment</div>
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  const renderSettledAdjustmentCard = (adj: AdjustmentDTO) => {
+    const baselineShare = adj.baseline_splits[currentUserId] ?? 0;
+    const updatedShare = adj.updated_splits[currentUserId] ?? 0;
+    const isReversal = adj.kind === 'reversal';
+    return (
+      <article
+        key={adj.id}
+        className="ledger-card ledger-card-settled ledger-card-adj-settled"
+      >
+        <button
+          type="button"
+          className="card-click"
+          onClick={() => onOpenExpense(adj.expense_id)}
+        >
+          <div className="card-main">
+            <div className="card-left">
+              <div className="card-title-row">
+                <span>
+                  <span aria-hidden="true">⇄</span> {isReversal ? 'Reversal' : 'Adjustment'} ·{' '}
+                  {adj.icon ? `${adj.icon} ` : ''}
+                  {adj.description}
+                </span>
+                {adj.settled_checkpoint_label && (
+                  <span className="badge">Settled in {adj.settled_checkpoint_label}</span>
+                )}
+              </div>
+              <div className="card-meta">
+                From {adj.baseline_checkpoint_label} ({formatShortDate(adj.baseline_settled_date)})
+                {adj.settled_checkpoint_label && adj.settled_date
+                  ? ` → closed in ${adj.settled_checkpoint_label} (${formatShortDate(adj.settled_date)})`
+                  : ''}
+                {' · '}
+                {paidByLabel(adj.paid_by_user_id, adj.paid_by_name)}
+              </div>
+            </div>
+            <div className="card-right">
+              <div
+                className={`card-amount tabular ${
+                  adj.delta_cents > 0 ? 'tone-pos' : adj.delta_cents < 0 ? 'tone-neg' : ''
+                }`}
+              >
+                {formatSignedCents(adj.delta_cents)}
+              </div>
+              <div className="card-meta">View history</div>
+            </div>
+          </div>
+
+          <div className="adj-grid">
+            <div>
+              <div className="adj-col-label">Baseline ({adj.baseline_checkpoint_label})</div>
+              <div className="adj-col-val tabular">
+                {formatCents(adj.baseline_total_cents)}{' '}
+                <span className="muted" style={{ fontWeight: 400 }}>
+                  (your share: {formatCents(baselineShare)})
+                </span>
+              </div>
+            </div>
+            <div>
+              <div className="adj-col-label">Updated to</div>
+              <div className="adj-col-val tabular">
+                {formatCents(adj.updated_total_cents)}{' '}
+                <span className="muted" style={{ fontWeight: 400 }}>
+                  (your share: {formatCents(updatedShare)})
+                </span>
+              </div>
+            </div>
+            <div>
+              <div className="adj-col-label">Settled delta</div>
+              <div
+                className={`adj-col-val tabular ${
+                  adj.delta_cents > 0 ? 'tone-pos' : adj.delta_cents < 0 ? 'tone-neg' : ''
+                }`}
+              >
+                {formatSignedCents(adj.delta_cents)}
+              </div>
+            </div>
+          </div>
+        </button>
+      </article>
+    );
+  };
+
+  const renderSettlementLine = (cp: UserCheckpointDTO, isLatest: boolean) => {
+    const paymentSummary = cp.settlement
+      ? formatSettlementSummary(cp.settlement, currentUserId, memberNames)
+      : '';
+    return (
+      <div className={`settlement-line${isLatest ? '' : ' settlement-line-history'}`}>
+        <div className="settlement-divider" aria-hidden="true" />
+        <span className="settlement-pill">
+          <span aria-hidden="true">✓</span> Settled up · {formatShortDate(cp.settled_date)} ({cp.label})
+          {paymentSummary ? ` · ${paymentSummary}` : ''}
+        </span>
+        <div className="settlement-divider" aria-hidden="true" />
+      </div>
+    );
+  };
 
   // Merge open expenses and open refunds chronologically (newest date first, then created_at desc).
   const openTimeline: Array<
@@ -625,30 +806,125 @@ export function LedgerFeed({
     return b.createdAt.localeCompare(a.createdAt);
   });
 
-  // Merge settled expenses and settled refunds chronologically (newest date first).
-  const settledTimeline: Array<
+  const hasFilter = searchQuery.trim() !== '' || activeTag !== 'all';
+
+  // Group settled history by checkpoint (API returns checkpoints in seq DESC order: C2, C1, ...).
+  // Any record with a missing or unrecognized checkpoint_id lands in a fallback group so nothing vanishes.
+  const knownCPIds = new Set(ledger.checkpoints.map((cp) => cp.id));
+  const settlementsByCP = new Map<string, SettledSettlementDTO[]>();
+  const orphanSettlements: SettledSettlementDTO[] = [];
+  for (const st of ledger.settled_settlements) {
+    if (!st.checkpoint_id || !knownCPIds.has(st.checkpoint_id)) {
+      orphanSettlements.push(st);
+      continue;
+    }
+    const list = settlementsByCP.get(st.checkpoint_id);
+    if (list) {
+      list.push(st);
+    } else {
+      settlementsByCP.set(st.checkpoint_id, [st]);
+    }
+  }
+  const adjustmentsByCP = new Map<string, AdjustmentDTO[]>();
+  const orphanAdjustments: AdjustmentDTO[] = [];
+  for (const adj of ledger.settled_adjustments) {
+    const cpId = adj.settled_checkpoint_id;
+    if (!cpId || !knownCPIds.has(cpId)) {
+      orphanAdjustments.push(adj);
+      continue;
+    }
+    const list = adjustmentsByCP.get(cpId);
+    if (list) {
+      list.push(adj);
+    } else {
+      adjustmentsByCP.set(cpId, [adj]);
+    }
+  }
+  const itemsByCP = new Map<string, SettledItemDTO[]>();
+  const orphanItems: SettledItemDTO[] = [];
+  for (const item of ledger.settled_items) {
+    if (!item.checkpoint_id || !knownCPIds.has(item.checkpoint_id)) {
+      orphanItems.push(item);
+      continue;
+    }
+    const list = itemsByCP.get(item.checkpoint_id);
+    if (list) {
+      list.push(item);
+    } else {
+      itemsByCP.set(item.checkpoint_id, [item]);
+    }
+  }
+  const refundsByCP = new Map<string, SettledRefundDTO[]>();
+  const orphanRefunds: SettledRefundDTO[] = [];
+  for (const sr of ledger.settled_refunds) {
+    if (!sr.checkpoint_id || !knownCPIds.has(sr.checkpoint_id)) {
+      orphanRefunds.push(sr);
+      continue;
+    }
+    const list = refundsByCP.get(sr.checkpoint_id);
+    if (list) {
+      list.push(sr);
+    } else {
+      refundsByCP.set(sr.checkpoint_id, [sr]);
+    }
+  }
+
+  const sortSettledTimeline = (
+    items: SettledItemDTO[],
+    refunds: SettledRefundDTO[],
+  ): Array<
     | { kind: 'expense'; date: string; id: string; item: SettledItemDTO }
     | { kind: 'refund'; date: string; id: string; item: SettledRefundDTO }
-  > = [
-    ...ledger.settled_items.map((item) => ({
-      kind: 'expense' as const,
-      date: item.expense_date,
-      id: item.snapshot_id,
-      item,
-    })),
-    ...ledger.settled_refunds.map((item) => ({
-      kind: 'refund' as const,
-      date: item.refund_date,
-      id: item.snapshot_id,
-      item,
-    })),
-  ].sort((a, b) => {
-    const byDate = b.date.localeCompare(a.date);
-    if (byDate !== 0) {
-      return byDate;
-    }
-    return b.id.localeCompare(a.id);
-  });
+  > =>
+    [
+      ...items.map((item) => ({
+        kind: 'expense' as const,
+        date: item.expense_date,
+        id: item.snapshot_id,
+        item,
+      })),
+      ...refunds.map((item) => ({
+        kind: 'refund' as const,
+        date: item.refund_date,
+        id: item.snapshot_id,
+        item,
+      })),
+    ].sort((a, b) => {
+      const byDate = b.date.localeCompare(a.date);
+      if (byDate !== 0) {
+        return byDate;
+      }
+      return b.id.localeCompare(a.id);
+    });
+
+  const checkpointGroups = ledger.checkpoints
+    .map((cp, index) => {
+      const settlements = settlementsByCP.get(cp.id) ?? [];
+      const adjustments = adjustmentsByCP.get(cp.id) ?? [];
+      const timeline = sortSettledTimeline(
+        itemsByCP.get(cp.id) ?? [],
+        refundsByCP.get(cp.id) ?? [],
+      );
+      const entryCount = settlements.length + adjustments.length + timeline.length;
+      return { cp, index, settlements, adjustments, timeline, entryCount };
+    })
+    .filter((group) => (hasFilter ? group.entryCount > 0 : group.index > 0 || group.entryCount > 0));
+
+  const orphanTimeline = sortSettledTimeline(orphanItems, orphanRefunds);
+  const hasOrphanSettled =
+    orphanSettlements.length > 0 || orphanAdjustments.length > 0 || orphanTimeline.length > 0;
+
+  const hasSettledHistory = ledger.settled_count > 0 || ledger.checkpoints.length > 0;
+  const showMoreLabel =
+    ledger.settled_count > 0
+      ? `Show more (${ledger.settled_count} settled ${
+          ledger.settled_count === 1 ? 'item' : 'items'
+        }) ▾`
+      : `Show more (${ledger.checkpoints.length} settled ${
+          ledger.checkpoints.length === 1 ? 'cycle' : 'cycles'
+        }) ▾`;
+  const hideSettledLabel =
+    ledger.settled_count > 0 ? 'Hide settled items ▴' : 'Hide settled history ▴';
 
   return (
     <div className="stack-md">
@@ -725,8 +1001,14 @@ export function LedgerFeed({
               : renderOpenRefundCard(entry.item),
           )}
           {ledger.open_settlements.map((st) => {
-            const fromLabel = st.from_user_id === currentUserId ? 'You' : st.from_name;
-            const toLabel = st.to_user_id === currentUserId ? 'you' : st.to_name;
+            const fromLabel =
+              st.from_user_id === currentUserId
+                ? 'You'
+                : st.from_name || memberNames[st.from_user_id] || 'Someone';
+            const toLabel =
+              st.to_user_id === currentUserId
+                ? 'you'
+                : st.to_name || memberNames[st.to_user_id] || 'Someone';
             return (
               <article
                 key={st.id}
@@ -736,9 +1018,9 @@ export function LedgerFeed({
                   <div className="card-left">
                     <div className="card-title-row">
                       <span>
-                        💸 {fromLabel} paid {toLabel}
+                        <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
                       </span>
-                      <span className="badge badge-ok">{st.method}</span>
+                      <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
                     </div>
                     <div className="card-meta">
                       {formatShortDate(st.settled_date)}
@@ -757,7 +1039,7 @@ export function LedgerFeed({
         </div>
       ) : (
         <div className="empty-cycle">
-          {searchQuery || activeTag !== 'all'
+          {hasFilter
             ? 'No open items match your current filter.'
             : latestCP
               ? `Nothing open above your ${formatShortDate(latestCP.settled_date)} settlement line. Any future edits to settled items will appear as an Adjustment card right here.`
@@ -767,15 +1049,9 @@ export function LedgerFeed({
 
       {latestCP && (
         <>
-          <div className="settlement-line" role="separator" aria-label="Personal settlement line">
-            <div className="settlement-divider" />
-            <span className="settlement-pill">
-              ✓ Settled up · {formatShortDate(latestCP.settled_date)} ({latestCP.label})
-            </span>
-            <div className="settlement-divider" />
-          </div>
+          {renderSettlementLine(latestCP, true)}
 
-          {ledger.settled_count > 0 && (
+          {hasSettledHistory && (
             <div className="settled-toggle-wrap">
               <button
                 type="button"
@@ -786,25 +1062,48 @@ export function LedgerFeed({
                 {settledLoading
                   ? 'Loading settled items…'
                   : showSettled
-                    ? 'Hide settled items ▴'
-                    : `Show more (${ledger.settled_count} settled ${
-                        ledger.settled_count === 1 ? 'item' : 'items'
-                      }) ▾`}
+                    ? hideSettledLabel
+                    : showMoreLabel}
               </button>
             </div>
           )}
 
           {showSettled && (
-            <div className="feed-list">
-              {settledTimeline.length > 0 ? (
-                settledTimeline.map((entry) =>
-                  entry.kind === 'expense'
-                    ? renderSettledItemCard(entry.item)
-                    : renderSettledRefundCard(entry.item),
-                )
+            <div className="settled-history-groups">
+              {checkpointGroups.length > 0 || hasOrphanSettled ? (
+                <>
+                  {checkpointGroups.map(({ cp, index, settlements, adjustments, timeline }) => (
+                    <div
+                      key={cp.id}
+                      className="settled-cycle-group"
+                      data-cycle-label={cp.label}
+                    >
+                      {index > 0 && renderSettlementLine(cp, false)}
+                      {settlements.map((st) => renderSettledSettlementCard(st, cp))}
+                      {adjustments.map(renderSettledAdjustmentCard)}
+                      {timeline.map((entry) =>
+                        entry.kind === 'expense'
+                          ? renderSettledItemCard(entry.item)
+                          : renderSettledRefundCard(entry.item),
+                      )}
+                    </div>
+                  ))}
+                  {hasOrphanSettled && (
+                    <div className="settled-cycle-group" data-cycle-label="other">
+                      <h3 className="settled-fallback-heading">Other settled history</h3>
+                      {orphanSettlements.map((st) => renderSettledSettlementCard(st, null))}
+                      {orphanAdjustments.map(renderSettledAdjustmentCard)}
+                      {orphanTimeline.map((entry) =>
+                        entry.kind === 'expense'
+                          ? renderSettledItemCard(entry.item)
+                          : renderSettledRefundCard(entry.item),
+                      )}
+                    </div>
+                  )}
+                </>
               ) : (
                 <div className="empty-cycle">
-                  {searchQuery || activeTag !== 'all'
+                  {hasFilter
                     ? 'No settled items match your current filter.'
                     : 'No settled snapshots recorded yet.'}
                 </div>
