@@ -1,6 +1,6 @@
 Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web Push
   As a couple using SplitLedger every week
-  I want effortless Venmo settle-up, recurring monthly bills, tag-based net spending, backups, and Web Push alerts
+  I want effortless Venmo settle-up, recurring bills, tag-based net spending, backups, and Web Push alerts
   So that SplitLedger replaces Splitwise end to end
 
   Background:
@@ -32,6 +32,15 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     Then the duplicate confirmation is rejected with HTTP 409 Conflict and no duplicate expense is created
     When "Alex" skips the suggested "Sonic Fiber Internet" bill for "2027-01-01"
     Then the rule's next_run_date advances to "2027-02-01" without creating a new expense
+
+  @phase2 @api
+  Scenario: Quarterly recurring bills clamp month-end dates and advance by three months on confirm
+    Given "Alex" adds an expense "Water District" on "2026-11-30" for "$120.00" repeating "quarterly"
+    When "Sam" checks due recurring bills on "2027-03-01"
+    Then "Water District" for "$120.00" appears as a due suggestion dated "2027-02-28" with "$0.00" balance impact
+    When "Sam" confirms the suggested "Water District" bill for "2027-02-28" adjusted to "$125.00"
+    Then one expense "Water District" for "$125.00" dated "2027-02-28" is created
+    And the rule's next_run_date advances to "2027-05-30"
 
   @phase2 @api
   Scenario: Monthly net spending subtracts confirmed refunds and avoids double-counting multi-tagged items

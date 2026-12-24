@@ -16,6 +16,7 @@ import (
 func registerPhase2ExtrasSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	// Recurring monthly bills (suggested-then-confirmed)
 	ctx.Step(`^"([^"]*)" adds an expense "([^"]*)" on "([^"]*)" for "([^"]*)" with "Repeat monthly" enabled$`, sc.givenAddExpenseRepeatMonthly)
+	ctx.Step(`^"([^"]*)" adds an expense "([^"]*)" on "([^"]*)" for "([^"]*)" repeating "([^"]*)"$`, sc.givenAddExpenseRepeatFrequency)
 	ctx.Step(`^"([^"]*)" checks due recurring bills on "([^"]*)"$`, sc.whenUserChecksDueRecurringOn)
 	ctx.Step(`^"([^"]*)" for "([^"]*)" appears as a due suggestion dated "([^"]*)" with "([^"]*)" balance impact$`, sc.thenDueSuggestionAppearsZeroImpact)
 	ctx.Step(`^"([^"]*)" confirms the suggested "([^"]*)" bill for "([^"]*)" adjusted to "([^"]*)"$`, sc.whenUserConfirmsRecurringAdjusted)
@@ -41,6 +42,10 @@ func registerPhase2ExtrasSteps(ctx *godog.ScenarioContext, sc *scenarioContext) 
 }
 
 func (sc *scenarioContext) givenAddExpenseRepeatMonthly(actorName, desc, date, amtStr string) error {
+	return sc.givenAddExpenseRepeatFrequency(actorName, desc, date, amtStr, "")
+}
+
+func (sc *scenarioContext) givenAddExpenseRepeatFrequency(actorName, desc, date, amtStr, freq string) error {
 	sc.allowSeedOwed = false
 	actor, err := sc.userByName(actorName)
 	if err != nil {
@@ -50,15 +55,19 @@ func (sc *scenarioContext) givenAddExpenseRepeatMonthly(actorName, desc, date, a
 	if err != nil {
 		return err
 	}
-	var detail api.ExpenseDetailDTO
-	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+	payload := map[string]any{
 		"description":     desc,
 		"expense_date":    date,
 		"amount_cents":    amt,
 		"paid_by_user_id": actor.ID,
 		"tags":            []string{"utilities", "internet"},
 		"repeat_monthly":  true,
-	}, actor.ID, &detail)
+	}
+	if freq != "" {
+		payload["recurring_frequency"] = freq
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), payload, actor.ID, &detail)
 	if err != nil {
 		return err
 	}

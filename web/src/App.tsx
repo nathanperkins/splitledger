@@ -30,6 +30,10 @@ import {
   type ExpenseBackOrigin,
 } from './lib/router';
 import { formatExpenseTitle } from './lib/expenseLabel';
+import {
+  formatFrequencyAdjective,
+  formatFrequencyPerUnit,
+} from './lib/recurring';
 import { ActivityView } from './components/ActivityView';
 import { AddExpenseDialog } from './components/AddExpenseDialog';
 import { BalanceCard } from './components/BalanceCard';
@@ -2273,7 +2277,11 @@ export function App() {
       <ModalDialog
         open={stopConfirmTarget !== null}
         onClose={() => setStopConfirmTarget(null)}
-        title="Stop repeating monthly bill?"
+        title={
+          stopConfirmTarget
+            ? `Stop repeating ${formatFrequencyAdjective(stopConfirmTarget.rule.frequency)} bill?`
+            : 'Stop repeating bill?'
+        }
         subtitle={
           stopConfirmTarget
             ? `${formatExpenseTitle(stopConfirmTarget.rule.payee, stopConfirmTarget.rule.description)} · Next due ${formatDateWithYear(stopConfirmTarget.rule.next_run_date)}`
@@ -2284,7 +2292,7 @@ export function App() {
           <div className="form-stack">
             <p style={{ margin: 0, fontSize: '0.9rem' }}>
               <strong>{formatExpenseTitle(stopConfirmTarget.rule.payee, stopConfirmTarget.rule.description)}</strong> (
-              {formatCents(stopConfirmTarget.rule.amount_cents)}/month) will no
+              {formatCents(stopConfirmTarget.rule.amount_cents)}/{formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no
               longer appear as a suggested recurring bill. Existing expenses in
               your ledger will not be affected.
             </p>

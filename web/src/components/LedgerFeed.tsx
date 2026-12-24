@@ -22,6 +22,7 @@ import {
 } from '../lib/money';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { resetFieldAriaInvalid } from '../lib/formValidation';
+import { formatFrequencyRepeatDetail } from '../lib/recurring';
 import { EmojiReactions } from './EmojiReactions';
 import { UserAvatar } from './UserAvatar';
 
@@ -143,8 +144,8 @@ function RecurringSuggestionCard({
             ))}
           </div>
           <div className="card-meta">
-            Due {formatDateWithYear(rule.next_run_date)} · {paidByLabel} · Repeats
-            monthly (day {rule.day_of_month})
+            Due {formatDateWithYear(rule.next_run_date)} · {paidByLabel} ·{' '}
+            {formatFrequencyRepeatDetail(rule.frequency, rule.day_of_month)}
           </div>
         </div>
         <div className="card-right recurring-card-right">

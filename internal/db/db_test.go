@@ -24,6 +24,32 @@ func openTestDB(t *testing.T) (*sql.DB, *sqlc.Queries) {
 	return sqlDB, sqlc.New(sqlDB)
 }
 
+func countMigrationFiles(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	count := 0
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+			count++
+		}
+	}
+	return count
+}
+
+func assertMigrationApplied(t *testing.T, ctx context.Context, conn *sql.DB, version string) {
+	t.Helper()
+	var exists int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = ?", version).Scan(&exists); err != nil {
+		t.Fatalf("check schema_migrations for %s: %v", version, err)
+	}
+	if exists != 1 {
+		t.Fatalf("expected migration %s to be applied in schema_migrations", version)
+	}
+}
+
 func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "nested", "splitledger.db")
@@ -52,13 +78,15 @@ func TestMigrationsIdempotentAndWALOnFile(t *testing.T) {
 	}
 	defer func() { _ = conn2.Close() }()
 
+	wantCount := countMigrationFiles(t)
 	var count int
 	if err := conn2.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if count != 11 {
-		t.Fatalf("schema_migrations count = %d, want 11", count)
+	if count != wantCount {
+		t.Fatalf("schema_migrations count = %d, want %d", count, wantCount)
 	}
+	assertMigrationApplied(t, ctx, conn2, "012_recurring_frequency.sql")
 }
 
 func TestMigration006To007UpgradePreservesRowsAndFKs(t *testing.T) {
@@ -155,8 +183,9 @@ func TestMigration006To007UpgradePreservesRowsAndFKs(t *testing.T) {
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 11 {
-		t.Fatalf("schema_migrations count = %d, want 11", migCount)
+	wantMigCount := countMigrationFiles(t)
+	if migCount != wantMigCount {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, wantMigCount)
 	}
 
 	// Confirm both pre-007 rows survived intact.
@@ -307,8 +336,9 @@ func TestMigration007To008UpgradeBackfillsCategoriesAndPreservesFKs(t *testing.T
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 11 {
-		t.Fatalf("schema_migrations count = %d, want 11", migCount)
+	wantMigCount := countMigrationFiles(t)
+	if migCount != wantMigCount {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, wantMigCount)
 	}
 
 	var groupCats string
@@ -459,8 +489,9 @@ func TestMigration008To009UpgradeAddsPayeeAndPreservesFKs(t *testing.T) {
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 11 {
-		t.Fatalf("schema_migrations count = %d, want 11", migCount)
+	wantMigCount := countMigrationFiles(t)
+	if migCount != wantMigCount {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, wantMigCount)
 	}
 
 	for _, tc := range []struct {
@@ -571,8 +602,9 @@ func TestMigration009To010UpgradeAddsReplaceColumnsAndPreservesFKs(t *testing.T)
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 11 {
-		t.Fatalf("schema_migrations count = %d, want 11", migCount)
+	wantMigCount := countMigrationFiles(t)
+	if migCount != wantMigCount {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, wantMigCount)
 	}
 
 	var replaceExisting int
@@ -684,9 +716,11 @@ func TestMigration010To011UpgradePreservesUsersAndValidatesColor(t *testing.T) {
 	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
 		t.Fatalf("count schema_migrations: %v", err)
 	}
-	if migCount != 11 {
-		t.Fatalf("schema_migrations count = %d, want 11", migCount)
+	wantMigCount := countMigrationFiles(t)
+	if migCount != wantMigCount {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, wantMigCount)
 	}
+	assertMigrationApplied(t, ctx, upgraded, "011_user_avatars.sql")
 
 	var name, avatarURL, avatarEmoji, avatarColor string
 	var avatarURI sql.NullString
@@ -721,6 +755,119 @@ func TestMigration010To011UpgradePreservesUsersAndValidatesColor(t *testing.T) {
 	if fkRows.Next() {
 		_ = fkRows.Close()
 		t.Fatal("expected 0 foreign_key_check violations after migration 011")
+	}
+	_ = fkRows.Close()
+}
+
+func TestMigration010To012UpgradeAddsFrequencyAndPreservesFKs(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_012.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-012 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "012_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if len(preVersions) == 0 || !slices.Contains(preVersions, "010_import_replace_expense.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected non-empty pre-012 migrations including 010_import_replace_expense.sql, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO recurring_rules (id, group_id, payee, description, category, tags_json, amount_cents, paid_by_user_id, split_mode, day_of_month, next_run_date, active, created_by, created_at, updated_at) VALUES ('rr_existing', 'g_1', 'Sonic', 'Fiber internet', 'Utilities', '["internet"]', 5000, 'u_alex', 'default', 1, '2026-12-01', 1, 'u_alex', '` + now + `', '` + now + `')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-012 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-012 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 012 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var migCount int
+	if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
+		t.Fatalf("count schema_migrations: %v", err)
+	}
+	wantMigCount := countMigrationFiles(t)
+	if migCount != wantMigCount {
+		t.Fatalf("schema_migrations count = %d, want %d", migCount, wantMigCount)
+	}
+	assertMigrationApplied(t, ctx, upgraded, "012_recurring_frequency.sql")
+
+	var freq string
+	if err := upgraded.QueryRowContext(ctx, `SELECT frequency FROM recurring_rules WHERE id = 'rr_existing'`).Scan(&freq); err != nil {
+		t.Fatalf("query upgraded frequency: %v", err)
+	}
+	if freq != "monthly" {
+		t.Fatalf("existing recurring_rule frequency = %q, want monthly", freq)
+	}
+
+	for _, bad := range []string{"daily", "custom", "", "annual"} {
+		if _, err := upgraded.ExecContext(ctx, `UPDATE recurring_rules SET frequency = ? WHERE id = 'rr_existing'`, bad); err == nil {
+			t.Fatalf("expected CHECK constraint failure for frequency = %q", bad)
+		}
+	}
+	for _, valid := range []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"} {
+		if _, err := upgraded.ExecContext(ctx, `UPDATE recurring_rules SET frequency = ? WHERE id = 'rr_existing'`, valid); err != nil {
+			t.Fatalf("expected valid frequency %q update to succeed: %v", valid, err)
+		}
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 012")
 	}
 	_ = fkRows.Close()
 }
@@ -1173,6 +1320,16 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 	`, group.ID, alex.ID, now, now); err == nil {
 		t.Fatal("expected FK constraint error for missing created_by on recurring_rules")
 	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_cents, paid_by_user_id, split_mode,
+			frequency, day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_freq', ?, 'Internet', 5000, ?, 'default', 'daily', 15, '2026-12-15', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.frequency='daily'")
+	}
 	if _, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
 		ID:              "rr_ok",
 		GroupID:         group.ID,
@@ -1185,6 +1342,7 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		PaidByUserID:    alex.ID,
 		SplitMode:       "default",
 		SplitConfigJson: "{}",
+		Frequency:       "monthly",
 		DayOfMonth:      31,
 		NextRunDate:     "2026-12-31",
 		Active:          1,

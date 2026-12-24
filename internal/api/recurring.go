@@ -29,7 +29,7 @@ type RecurringSplitConfigDTO struct {
 	Shares       map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
 }
 
-// RecurringRuleDTO describes a monthly recurring bill schedule and due suggestion.
+// RecurringRuleDTO describes a recurring bill schedule and due suggestion.
 type RecurringRuleDTO struct {
 	ID           string                  `json:"id"`
 	GroupID      string                  `json:"group_id"`
@@ -44,6 +44,7 @@ type RecurringRuleDTO struct {
 	PaidByName   string                  `json:"paid_by_name"`
 	SplitMode    string                  `json:"split_mode" enum:"default,equal,exact,percent,shares"`
 	SplitConfig  RecurringSplitConfigDTO `json:"split_config"`
+	Frequency    string                  `json:"frequency" enum:"weekly,biweekly,monthly,quarterly,yearly"`
 	DayOfMonth   int                     `json:"day_of_month"`
 	NextRunDate  string                  `json:"next_run_date"`
 	Active       bool                    `json:"active"`
@@ -73,7 +74,7 @@ type createRecurringInput struct {
 		Icon         string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon"`
 		Category     string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
 		Tags         []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags"`
-		AmountCents  int64              `json:"amount_cents" minimum:"1" doc:"Expected monthly amount in cents"`
+		AmountCents  int64              `json:"amount_cents" minimum:"1" doc:"Expected bill amount in cents"`
 		Currency     *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD)"`
 		PaidByUserID string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the usual payer"`
 		SplitMode    string             `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Split mode (defaults to group default)"`
@@ -81,7 +82,8 @@ type createRecurringInput struct {
 		ExactCents   map[string]int64   `json:"exact_cents,omitempty" doc:"Exact cent amounts per user ID"`
 		Percents     map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
 		Shares       map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
-		DayOfMonth   int                `json:"day_of_month,omitempty" minimum:"0" maximum:"31" doc:"Original day of month (1..31); defaults to day of next_run_date"`
+		Frequency    string             `json:"frequency,omitempty" enum:"weekly,biweekly,monthly,quarterly,yearly" doc:"Recurrence cadence (defaults to monthly)"`
+		DayOfMonth   int                `json:"day_of_month,omitempty" minimum:"0" maximum:"31" doc:"Original anchor day of month (1..31) for monthly/quarterly/yearly rules; defaults to day of next_run_date"`
 		NextRunDate  string             `json:"next_run_date" maxLength:"10" doc:"Next due ISO date (YYYY-MM-DD)"`
 	}
 }
@@ -133,7 +135,7 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 		OperationID: "list-recurring-rules",
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/recurring",
-		Summary:     "List recurring monthly bills and due suggestions",
+		Summary:     "List recurring bills and due suggestions",
 		Description: "Returns all recurring bill rules for the group and those currently due on or before as_of.",
 		Tags:        []string{"Recurring"},
 	}, s.handleListRecurring)
@@ -143,8 +145,8 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 		Method:        http.MethodPost,
 		Path:          "/api/groups/{groupId}/recurring",
 		DefaultStatus: http.StatusCreated,
-		Summary:       "Create recurring monthly bill",
-		Description:   "Creates a monthly recurring bill schedule that surfaces as a suggested bill on each due date.",
+		Summary:       "Create recurring bill",
+		Description:   "Creates a recurring bill schedule (weekly, biweekly, monthly, quarterly, or yearly) that surfaces as a suggested bill on each due date.",
 		Tags:          []string{"Recurring"},
 	}, s.handleCreateRecurring)
 
@@ -154,7 +156,7 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 		Path:          "/api/groups/{groupId}/recurring/{ruleId}/confirm",
 		DefaultStatus: http.StatusCreated,
 		Summary:       "Confirm suggested recurring bill",
-		Description:   "Atomically posts the expense above the settlement line (with optional amount/date/payer adjustments) and advances next_run_date by one calendar month.",
+		Description:   "Atomically posts the expense above the settlement line (with optional amount/date/payer adjustments) and advances next_run_date by one cadence period.",
 		Tags:          []string{"Recurring"},
 	}, s.handleConfirmRecurring)
 
@@ -163,7 +165,7 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 		Method:      http.MethodPost,
 		Path:        "/api/groups/{groupId}/recurring/{ruleId}/skip",
 		Summary:     "Skip suggested recurring bill",
-		Description: "Advances next_run_date by one calendar month without creating an expense.",
+		Description: "Advances next_run_date by one cadence period without creating an expense.",
 		Tags:        []string{"Recurring"},
 	}, s.handleSkipRecurring)
 
@@ -171,8 +173,8 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 		OperationID: "stop-recurring-rule",
 		Method:      http.MethodDelete,
 		Path:        "/api/groups/{groupId}/recurring/{ruleId}",
-		Summary:     "Stop recurring monthly bill",
-		Description: "Deactivates a recurring rule so it no longer surfaces future monthly suggestions.",
+		Summary:     "Stop recurring bill",
+		Description: "Deactivates a recurring rule so it no longer surfaces future suggestions.",
 		Tags:        []string{"Recurring"},
 	}, s.handleStopRecurring)
 
@@ -191,30 +193,7 @@ func resolveAsOfDate(raw string) (string, error) {
 // advanceOneMonth advances an ISO YYYY-MM-DD date by one calendar month while
 // clamping the stored dayOfMonth (1..31) to the last day of the target month.
 func advanceOneMonth(isoDate string, dayOfMonth int) (string, error) {
-	t, err := time.Parse("2006-01-02", isoDate)
-	if err != nil {
-		return "", fmt.Errorf("invalid ISO date %q: %w", isoDate, err)
-	}
-	year, month, _ := t.Date()
-	nextYear := year
-	nextMonth := month + 1
-	if nextMonth > time.December {
-		nextMonth = time.January
-		nextYear++
-	}
-	if nextYear > 9999 {
-		return "", fmt.Errorf("next_run_date year %d exceeds maximum supported year 9999", nextYear)
-	}
-	// Day 0 of (nextMonth + 1) resolves to the last calendar day of nextMonth.
-	lastDay := time.Date(nextYear, nextMonth+1, 0, 0, 0, 0, 0, time.UTC).Day()
-	day := dayOfMonth
-	if day < 1 {
-		day = 1
-	}
-	if day > lastDay {
-		day = lastDay
-	}
-	return fmt.Sprintf("%04d-%02d-%02d", nextYear, int(nextMonth), day), nil
+	return ledger.AdvanceRecurringDate(isoDate, dayOfMonth, ledger.RecurringFrequencyMonthly)
 }
 
 func dayOfMonthFromISODate(isoDate string) (int, error) {
@@ -243,6 +222,10 @@ func recurringRuleToDTO(r sqlc.RecurringRule, memberNames map[string]string, asO
 	if cat == "" {
 		cat = ledger.DefaultFallbackCategory
 	}
+	freq, err := ledger.ValidateRecurringFrequency(r.Frequency)
+	if err != nil {
+		freq = ledger.RecurringFrequencyMonthly
+	}
 	return RecurringRuleDTO{
 		ID:           r.ID,
 		GroupID:      r.GroupID,
@@ -257,6 +240,7 @@ func recurringRuleToDTO(r sqlc.RecurringRule, memberNames map[string]string, asO
 		PaidByName:   memberNames[r.PaidByUserID],
 		SplitMode:    r.SplitMode,
 		SplitConfig:  parseRecurringSplitConfigJSON(r.SplitConfigJson),
+		Frequency:    freq,
 		DayOfMonth:   int(r.DayOfMonth),
 		NextRunDate:  r.NextRunDate,
 		Active:       active,
@@ -416,6 +400,10 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
+	frequency, err := ledger.ValidateRecurringFrequency(in.Body.Frequency)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
 	dayOfMonth := in.Body.DayOfMonth
 	if dayOfMonth == 0 {
 		dayOfMonth, err = dayOfMonthFromISODate(nextRunDate)
@@ -545,6 +533,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			PaidByUserID:    paidBy,
 			SplitMode:       ruleSplitMode,
 			SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
+			Frequency:       frequency,
 			DayOfMonth:      int64(dayOfMonth),
 			NextRunDate:     nextRunDate,
 			Active:          1,
@@ -563,7 +552,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			EntityID:    created.ID,
 			Action:      "recurring_created",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s set %s (%s) to repeat monthly", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatCents(created.AmountCents)),
+			Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatCents(created.AmountCents), frequency),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(recurringRuleToDTO(created, members.Names, asOf), "{}"), Valid: true},
 			CreatedAt:   now,
@@ -671,7 +660,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			return huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
 		}
 
-		nextRunDate, err := advanceOneMonth(rule.NextRunDate, int(rule.DayOfMonth))
+		nextRunDate, err := ledger.AdvanceRecurringDate(rule.NextRunDate, int(rule.DayOfMonth), rule.Frequency)
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
 		}
@@ -859,7 +848,7 @@ func (s *server) handleSkipRecurring(ctx context.Context, in *skipRecurringInput
 			return huma.Error409Conflict(fmt.Sprintf("recurring bill for %s was already confirmed or skipped (next due %s)", expectedRunDate, rule.NextRunDate))
 		}
 
-		nextRunDate, err := advanceOneMonth(rule.NextRunDate, int(rule.DayOfMonth))
+		nextRunDate, err := ledger.AdvanceRecurringDate(rule.NextRunDate, int(rule.DayOfMonth), rule.Frequency)
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
 		}
@@ -963,7 +952,7 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 			EntityID:    stopped.ID,
 			Action:      "recurring_stopped",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s stopped monthly repeat for %s", caller.Name, expenseDisplayTitle(stopped.Payee, stopped.Description)),
+			Summary:     fmt.Sprintf("%s stopped %s repeat for %s", caller.Name, updatedRule.Frequency, expenseDisplayTitle(stopped.Payee, stopped.Description)),
 			BeforeJson:  sql.NullString{String: marshalJSONString(recurringRuleToDTO(rule, members.Names, asOf), "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
 			CreatedAt:   now,

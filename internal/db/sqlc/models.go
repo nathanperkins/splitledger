@@ -227,6 +227,7 @@ type RecurringRule struct {
 	UpdatedAt       string `json:"updated_at"`
 	Category        string `json:"category"`
 	Payee           string `json:"payee"`
+	Frequency       string `json:"frequency"`
 }
 
 type Refund struct {
