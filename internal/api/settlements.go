@@ -840,6 +840,42 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		if len(newCheckpoints) > 0 {
 			pushBody = fmt.Sprintf("%s — Settlement Line checkpoint stamped", summary)
 		}
+		sortedCheckpoints := slices.Clone(newCheckpoints)
+		slices.SortFunc(sortedCheckpoints, func(a, b UserCheckpointDTO) int {
+			na := strings.ToLower(memberDisplayName(members.Names, a.UserID))
+			nb := strings.ToLower(memberDisplayName(members.Names, b.UserID))
+			if na != nb {
+				return strings.Compare(na, nb)
+			}
+			return strings.Compare(a.UserID, b.UserID)
+		})
+		var cpLabels []string
+		for _, cp := range sortedCheckpoints {
+			cpLabels = append(cpLabels, fmt.Sprintf("%s: %s", memberDisplayName(members.Names, cp.UserID), cp.Label))
+		}
+		auditAfter := struct {
+			SettlementID string   `json:"settlement_id"`
+			FromUserID   string   `json:"from_user_id"`
+			FromName     string   `json:"from_name"`
+			ToUserID     string   `json:"to_user_id"`
+			ToName       string   `json:"to_name"`
+			AmountCents  int64    `json:"amount_cents"`
+			Method       string   `json:"method"`
+			SettledDate  string   `json:"settled_date"`
+			Note         string   `json:"note,omitempty"`
+			Checkpoints  []string `json:"checkpoints,omitempty"`
+		}{
+			SettlementID: st.ID,
+			FromUserID:   st.FromUserID,
+			FromName:     members.Names[st.FromUserID],
+			ToUserID:     st.ToUserID,
+			ToName:       members.Names[st.ToUserID],
+			AmountCents:  st.AmountCents,
+			Method:       st.Method,
+			SettledDate:  st.SettledDate,
+			Note:         st.Note,
+			Checkpoints:  cpLabels,
+		}
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -849,7 +885,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			ActorUserID: caller.ID,
 			Summary:     summary,
 			BeforeJson:  sql.NullString{},
-			AfterJson:   sql.NullString{},
+			AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
 			CreatedAt:   now,
 		}); err != nil {
 			return err

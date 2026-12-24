@@ -1,44 +1,905 @@
-import { useRef, useState } from 'react';
-import type { ActivityLogDTO } from '../api/client';
-import { formatEventDate } from '../lib/dates';
+import { useMemo, useRef, useState } from 'react';
+import type {
+  ActivityLogDTO,
+  GroupMemberDTO,
+  LedgerResponse,
+  SettlementDTO,
+} from '../api/client';
+import {
+  formatDateWithYear,
+  formatEventDate,
+  formatEventDateWithYear,
+} from '../lib/dates';
+import { formatCents, formatNum, formatSignedCents } from '../lib/money';
+
+type CheckpointItem = NonNullable<LedgerResponse['checkpoints']>[number];
 
 interface ActivityViewProps {
   activities: ActivityLogDTO[];
   loading: boolean;
   error: string;
+  members: GroupMemberDTO[];
+  openSettlements: SettlementDTO[];
+  checkpoints: CheckpointItem[];
   onRestore: (activity: ActivityLogDTO) => Promise<void>;
   onOpenExpense: (expenseId: string) => void;
+  onViewLedger: () => void;
+  onViewSpendingRecurring: () => void;
 }
+
+type JsonRecord = Record<string, unknown>;
 
 function actionBadgeClass(action: string): string {
   switch (action) {
     case 'deleted':
     case 'refund_deleted':
+    case 'recurring_stopped':
       return 'badge-danger';
     case 'settled':
     case 'refund_confirmed':
     case 'refund_restored':
     case 'restored':
+    case 'recurring_created':
+    case 'member_joined':
       return 'badge-ok';
     case 'edited':
     case 'refund_created':
     case 'refund_updated':
+    case 'recurring_skipped':
+    case 'default_split_updated':
       return 'badge-warn';
+    case 'invite_created':
+      return 'badge-accent';
     default:
       return '';
   }
+}
+
+function parseJsonRecord(raw: string | undefined): JsonRecord | null {
+  if (!raw || !raw.trim()) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as JsonRecord;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isPlainObject(value: unknown): value is JsonRecord {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function resolveMemberName(
+  userId: string,
+  memberNames: Map<string, string>,
+): string {
+  return memberNames.get(userId) ?? userId;
+}
+
+function formatDayOrdinal(day: number): string {
+  const n = Math.trunc(day);
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) {
+    return `${n}th`;
+  }
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+function formatMethodLabel(method: string): string {
+  switch (method.toLowerCase()) {
+    case 'venmo':
+      return 'Venmo';
+    case 'zelle':
+      return 'Zelle';
+    case 'cash':
+      return 'Cash';
+    case 'bank':
+      return 'Bank';
+    default:
+      return method.charAt(0).toUpperCase() + method.slice(1);
+  }
+}
+
+function formatModeLabel(mode: string): string {
+  switch (mode.toLowerCase()) {
+    case 'equal':
+      return 'Equal';
+    case 'percent':
+      return 'Percent';
+    case 'shares':
+      return 'Shares';
+    case 'exact':
+      return 'Exact';
+    case 'itemized':
+      return 'Itemized';
+    case 'proportional':
+      return 'Proportional';
+    case 'items':
+      return 'Line items';
+    case 'default':
+      return 'Group default';
+    default:
+      return mode.charAt(0).toUpperCase() + mode.slice(1);
+  }
+}
+
+function formatHumanLabel(key: string): string {
+  const known: Record<string, string> = {
+    description: 'Description',
+    expense_date: 'Date',
+    refund_date: 'Refund date',
+    settled_date: 'Settled date',
+    amount_cents: 'Amount',
+    paid_by_user_id: 'Paid by',
+    paid_by_name: 'Paid by',
+    received_by_user_id: 'Received by',
+    received_by_name: 'Received by',
+    from_user_id: 'From',
+    from_name: 'From',
+    to_user_id: 'To',
+    to_name: 'To',
+    split_mode: 'Split mode',
+    split_config: 'Split rule',
+    default_split_mode: 'Default split mode',
+    default_split_config: 'Default split rule',
+    splits: 'Splits',
+    credited_by_user: 'Credited splits',
+    tags: 'Tags',
+    mode: 'Mode',
+    status: 'Status',
+    note: 'Note',
+    method: 'Method',
+    day_of_month: 'Monthly day',
+    next_run_date: 'Next run',
+    active: 'Active',
+    deleted: 'Deleted',
+    checkpoints: 'Checkpoints stamped',
+    adjustment_delta_cents: 'Adjustment delta',
+    adjustment_detail: 'Adjustment note',
+    participants: 'Participants',
+    percents: 'Percentages',
+    shares: 'Shares',
+    exact_cents: 'Exact amounts',
+  };
+  if (known[key]) {
+    return known[key];
+  }
+  const spaced = key.replaceAll('_', ' ').trim();
+  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : key;
+}
+
+function formatWeightEntries(
+  obj: JsonRecord,
+  memberNames: Map<string, string>,
+  kind: 'cents' | 'percent' | 'shares',
+): string {
+  const parts = Object.entries(obj)
+    .sort(([a], [b]) =>
+      resolveMemberName(a, memberNames).localeCompare(
+        resolveMemberName(b, memberNames),
+      ),
+    )
+    .map(([uid, val]) => {
+      const name = resolveMemberName(uid, memberNames);
+      if (typeof val !== 'number' || !Number.isFinite(val)) {
+        return `${name}: ${String(val ?? '—')}`;
+      }
+      if (kind === 'cents') {
+        return `${name}: ${formatCents(val)}`;
+      }
+      if (kind === 'percent') {
+        return `${name}: ${formatNum(val)}%`;
+      }
+      return `${name}: ${formatNum(val)}`;
+    });
+  return parts.length > 0 ? parts.join(' · ') : 'None';
+}
+
+function formatSplitConfig(
+  cfg: JsonRecord,
+  mode: string | null,
+  memberNames: Map<string, string>,
+  totalMemberCount: number,
+): string {
+  const segments: string[] = [];
+  if (Array.isArray(cfg.participants)) {
+    const ids = cfg.participants.filter((v): v is string => typeof v === 'string');
+    if (ids.length === 0 || (totalMemberCount > 0 && ids.length === totalMemberCount)) {
+      segments.push('All members');
+    } else {
+      segments.push(
+        ids
+          .map((id) => resolveMemberName(id, memberNames))
+          .sort((a, b) => a.localeCompare(b))
+          .join(', '),
+      );
+    }
+  }
+  if (isPlainObject(cfg.percents) && Object.keys(cfg.percents).length > 0) {
+    segments.push(formatWeightEntries(cfg.percents, memberNames, 'percent'));
+  }
+  if (isPlainObject(cfg.shares) && Object.keys(cfg.shares).length > 0) {
+    segments.push(formatWeightEntries(cfg.shares, memberNames, 'shares'));
+  }
+  if (isPlainObject(cfg.exact_cents) && Object.keys(cfg.exact_cents).length > 0) {
+    segments.push(formatWeightEntries(cfg.exact_cents, memberNames, 'cents'));
+  }
+  if (segments.length > 0) {
+    return segments.join(' · ');
+  }
+  if (mode === 'equal') {
+    return 'All members equally';
+  }
+  if (mode === 'default') {
+    return 'Follows group default';
+  }
+  return '—';
+}
+
+function formatFieldValue(
+  key: string,
+  value: unknown,
+  record: JsonRecord,
+  memberNames: Map<string, string>,
+  totalMemberCount: number,
+): string {
+  if (value === null || value === undefined) {
+    return '—';
+  }
+  if (typeof value === 'boolean') {
+    if (key === 'active') {
+      return value ? 'Active' : 'Stopped';
+    }
+    return value ? 'Yes' : 'No';
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      return '—';
+    }
+    if (key === 'adjustment_delta_cents') {
+      return formatSignedCents(value);
+    }
+    if (key.endsWith('_cents')) {
+      return formatCents(value);
+    }
+    if (key === 'day_of_month') {
+      return `Every month on the ${formatDayOrdinal(value)}`;
+    }
+    return formatNum(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return '—';
+    }
+    if (key.endsWith('_user_id')) {
+      return resolveMemberName(trimmed, memberNames);
+    }
+    if (key === 'method') {
+      return formatMethodLabel(trimmed);
+    }
+    if (key === 'mode' || key === 'split_mode' || key === 'default_split_mode') {
+      return formatModeLabel(trimmed);
+    }
+    if (key === 'status') {
+      return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+    }
+    if (key.endsWith('_date')) {
+      return formatDateWithYear(trimmed);
+    }
+    if (key.endsWith('_at')) {
+      return formatEventDateWithYear(trimmed);
+    }
+    return trimmed;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return key === 'participants' ? 'All members' : 'None';
+    }
+    if (key === 'tags') {
+      return value.map((v) => `#${String(v)}`).join(' ');
+    }
+    if (key === 'participants' || key === 'user_ids') {
+      return value
+        .map((v) => resolveMemberName(String(v), memberNames))
+        .join(', ');
+    }
+    return value
+      .map((item) =>
+        isPlainObject(item)
+          ? formatNestedRecord(item, memberNames, totalMemberCount)
+          : String(item),
+      )
+      .join(', ');
+  }
+  if (isPlainObject(value)) {
+    if (key === 'default_split_config' || key === 'split_config') {
+      const modeVal =
+        nonEmptyString(record.default_split_mode) ??
+        nonEmptyString(record.split_mode);
+      return formatSplitConfig(value, modeVal, memberNames, totalMemberCount);
+    }
+    if (key === 'splits' || key === 'credited_by_user' || key === 'exact_cents') {
+      return formatWeightEntries(value, memberNames, 'cents');
+    }
+    if (key === 'percents') {
+      return formatWeightEntries(value, memberNames, 'percent');
+    }
+    if (key === 'shares') {
+      return formatWeightEntries(value, memberNames, 'shares');
+    }
+    return formatNestedRecord(value, memberNames, totalMemberCount);
+  }
+  return String(value);
+}
+
+function formatNestedRecord(
+  obj: JsonRecord,
+  memberNames: Map<string, string>,
+  totalMemberCount: number,
+): string {
+  const entries = Object.entries(obj);
+  if (entries.length === 0) {
+    return 'None';
+  }
+  return entries
+    .map(
+      ([k, v]) =>
+        `${formatHumanLabel(k)}: ${formatFieldValue(k, v, obj, memberNames, totalMemberCount)}`,
+    )
+    .join(' · ');
+}
+
+interface DetailRow {
+  key: string;
+  label: string;
+  value: string;
+  mono?: boolean;
+}
+
+interface DiffRow {
+  key: string;
+  label: string;
+  before: string;
+  after: string;
+}
+
+const SKIP_GENERIC_KEYS = new Set([
+  'id',
+  'group_id',
+  'expense_id',
+  'refund_id',
+  'settlement_id',
+  'source_expense_id',
+  'created_by',
+  'created_at',
+  'updated_at',
+  'icon',
+  'is_due',
+  'currency',
+]);
+
+function isRefundActivity(a: ActivityLogDTO): boolean {
+  return a.entity_type === 'refund' || a.action.startsWith('refund_');
+}
+
+function isRecurringActivity(a: ActivityLogDTO): boolean {
+  return a.entity_type === 'recurring' || a.action.startsWith('recurring_');
+}
+
+function isSettlementActivity(a: ActivityLogDTO): boolean {
+  return a.entity_type === 'settlement' || a.action === 'settled';
+}
+
+function parseSettlementSummaryFallback(
+  summary: string,
+): { from?: string; to?: string; amount?: string; method?: string } {
+  const m = /^(.+?)\s+paid\s+(.+?)\s+(\$[\d,]+(?:\.\d{2})?)\s+via\s+([A-Za-z0-9_-]+)/i.exec(
+    summary.trim(),
+  );
+  if (!m) {
+    return {};
+  }
+  return {
+    from: m[1].trim(),
+    to: m[2].trim(),
+    amount: m[3].trim(),
+    method: formatMethodLabel(m[4].trim()),
+  };
+}
+
+function extractParentExpenseId(
+  a: ActivityLogDTO,
+  before: JsonRecord | null,
+  after: JsonRecord | null,
+): string | null {
+  if (isRefundActivity(a)) {
+    const fromJson =
+      nonEmptyString(after?.expense_id) ?? nonEmptyString(before?.expense_id);
+    if (fromJson) {
+      return fromJson;
+    }
+    if (a.entity_type === 'expense' && a.entity_id.trim()) {
+      return a.entity_id.trim();
+    }
+    return null;
+  }
+  if (isRecurringActivity(a)) {
+    return (
+      nonEmptyString(after?.source_expense_id) ??
+      nonEmptyString(before?.source_expense_id)
+    );
+  }
+  if (a.entity_type === 'expense' && a.entity_id.trim()) {
+    return a.entity_id.trim();
+  }
+  return null;
+}
+
+function buildGenericDetailRows(
+  record: JsonRecord,
+  memberNames: Map<string, string>,
+  totalMemberCount: number,
+): DetailRow[] {
+  const rows: DetailRow[] = [];
+  for (const [key, value] of Object.entries(record)) {
+    if (SKIP_GENERIC_KEYS.has(key)) {
+      continue;
+    }
+    if (key === 'paid_by_user_id' && nonEmptyString(record.paid_by_name)) {
+      continue;
+    }
+    if (key === 'received_by_user_id' && nonEmptyString(record.received_by_name)) {
+      continue;
+    }
+    if (key === 'from_user_id' && nonEmptyString(record.from_name)) {
+      continue;
+    }
+    if (key === 'to_user_id' && nonEmptyString(record.to_name)) {
+      continue;
+    }
+    if (value === '' || value === null || value === undefined) {
+      continue;
+    }
+    if ((key === 'deleted' || key === 'adjustment_delta_cents') && !value) {
+      continue;
+    }
+    rows.push({
+      key,
+      label: formatHumanLabel(key),
+      value: formatFieldValue(key, value, record, memberNames, totalMemberCount),
+      mono: key.endsWith('_cents'),
+    });
+  }
+  return rows;
+}
+
+function buildDiffRows(
+  before: JsonRecord,
+  after: JsonRecord,
+  memberNames: Map<string, string>,
+  totalMemberCount: number,
+): DiffRow[] {
+  const keys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)]));
+  const diffs: DiffRow[] = [];
+  for (const key of keys) {
+    if (SKIP_GENERIC_KEYS.has(key)) {
+      continue;
+    }
+    if (
+      key === 'paid_by_user_id' &&
+      (nonEmptyString(before.paid_by_name) || nonEmptyString(after.paid_by_name))
+    ) {
+      continue;
+    }
+    if (
+      key === 'received_by_user_id' &&
+      (nonEmptyString(before.received_by_name) || nonEmptyString(after.received_by_name))
+    ) {
+      continue;
+    }
+    if (
+      key === 'from_user_id' &&
+      (nonEmptyString(before.from_name) || nonEmptyString(after.from_name))
+    ) {
+      continue;
+    }
+    if (
+      key === 'to_user_id' &&
+      (nonEmptyString(before.to_name) || nonEmptyString(after.to_name))
+    ) {
+      continue;
+    }
+    const rawBefore = key === 'deleted' ? Boolean(before[key]) : before[key];
+    const rawAfter = key === 'deleted' ? Boolean(after[key]) : after[key];
+    const bVal = formatFieldValue(key, rawBefore, before, memberNames, totalMemberCount);
+    const aVal = formatFieldValue(key, rawAfter, after, memberNames, totalMemberCount);
+    if (bVal === aVal) {
+      continue;
+    }
+    diffs.push({
+      key,
+      label: formatHumanLabel(key),
+      before: bVal,
+      after: aVal,
+    });
+  }
+  return diffs;
+}
+
+function ActivityDetailPanel({
+  activity,
+  panelId,
+  memberNames,
+  totalMemberCount,
+  settlementsById,
+  checkpointsBySettlementId,
+  onOpenExpense,
+  onViewLedger,
+  onViewSpendingRecurring,
+}: {
+  activity: ActivityLogDTO;
+  panelId: string;
+  memberNames: Map<string, string>;
+  totalMemberCount: number;
+  settlementsById: Map<string, SettlementDTO>;
+  checkpointsBySettlementId: Map<string, CheckpointItem[]>;
+  onOpenExpense: (expenseId: string) => void;
+  onViewLedger: () => void;
+  onViewSpendingRecurring: () => void;
+}) {
+  const before = parseJsonRecord(activity.before_json);
+  const after = parseJsonRecord(activity.after_json);
+  const isRefund = isRefundActivity(activity);
+  const isRecurring = isRecurringActivity(activity);
+  const isSettlement = isSettlementActivity(activity);
+  const isDefaultSplit = activity.action === 'default_split_updated';
+  const sourceExpenseId = isRecurring
+    ? extractParentExpenseId(activity, before, after)
+    : null;
+
+  let heading = 'Activity Details';
+  let rows: DetailRow[] = [];
+  let diffs: DiffRow[] = [];
+
+  if (isDefaultSplit && (before || after)) {
+    heading = 'Default Split Change';
+    const beforeMode = nonEmptyString(before?.default_split_mode);
+    const afterMode = nonEmptyString(after?.default_split_mode);
+    const beforeCfg = isPlainObject(before?.default_split_config)
+      ? before.default_split_config
+      : {};
+    const afterCfg = isPlainObject(after?.default_split_config)
+      ? after.default_split_config
+      : {};
+    diffs = [
+      {
+        key: 'default_split_mode',
+        label: 'Split mode',
+        before: beforeMode ? formatModeLabel(beforeMode) : '—',
+        after: afterMode ? formatModeLabel(afterMode) : '—',
+      },
+      {
+        key: 'default_split_config',
+        label: 'Split rule',
+        before: formatSplitConfig(beforeCfg, beforeMode, memberNames, totalMemberCount),
+        after: formatSplitConfig(afterCfg, afterMode, memberNames, totalMemberCount),
+      },
+    ];
+  } else if (isRecurring) {
+    heading = 'Recurring Bill Details';
+    const target = after ?? before;
+    if (before && after) {
+      diffs = buildDiffRows(before, after, memberNames, totalMemberCount);
+    }
+    if (target) {
+      const desc = nonEmptyString(target.description);
+      if (desc) rows.push({ key: 'description', label: 'Description', value: desc });
+      if (typeof target.amount_cents === 'number') {
+        rows.push({
+          key: 'amount_cents',
+          label: 'Amount',
+          value: formatCents(target.amount_cents),
+          mono: true,
+        });
+      }
+      if (typeof target.day_of_month === 'number') {
+        rows.push({
+          key: 'day_of_month',
+          label: 'Monthly day',
+          value: `Every month on the ${formatDayOrdinal(target.day_of_month)}`,
+        });
+      }
+      const nextRun = nonEmptyString(target.next_run_date);
+      if (nextRun) {
+        rows.push({ key: 'next_run_date', label: 'Next run', value: formatDateWithYear(nextRun) });
+      }
+      const payer =
+        nonEmptyString(target.paid_by_name) ??
+        (nonEmptyString(target.paid_by_user_id)
+          ? resolveMemberName(target.paid_by_user_id as string, memberNames)
+          : null);
+      if (payer) rows.push({ key: 'paid_by', label: 'Paid by', value: payer });
+      const mode = nonEmptyString(target.split_mode);
+      if (mode) {
+        const cfg = isPlainObject(target.split_config) ? target.split_config : {};
+        const splitValue =
+          mode === 'default' && Object.keys(cfg).length === 0
+            ? 'Follows group default'
+            : `${formatModeLabel(mode)} · ${formatSplitConfig(cfg, mode, memberNames, totalMemberCount)}`;
+        rows.push({
+          key: 'split_mode',
+          label: 'Split',
+          value: splitValue,
+        });
+      }
+      if (Array.isArray(target.tags) && target.tags.length > 0) {
+        rows.push({
+          key: 'tags',
+          label: 'Tags',
+          value: target.tags.map((t) => `#${String(t)}`).join(' '),
+        });
+      }
+      if (typeof target.active === 'boolean') {
+        rows.push({ key: 'active', label: 'Status', value: target.active ? 'Active' : 'Stopped' });
+      }
+    }
+  } else if (isSettlement) {
+    heading = 'Settlement Details';
+    const live = settlementsById.get(activity.entity_id);
+    const liveCheckpoints = checkpointsBySettlementId.get(activity.entity_id) ?? [];
+    const fallback = parseSettlementSummaryFallback(activity.summary);
+
+    const fromUserId = nonEmptyString(after?.from_user_id);
+    const toUserId = nonEmptyString(after?.to_user_id);
+    const fromName =
+      nonEmptyString(after?.from_name) ??
+      (fromUserId ? resolveMemberName(fromUserId, memberNames) : null) ??
+      live?.from_name ??
+      fallback.from;
+    const toName =
+      nonEmptyString(after?.to_name) ??
+      (toUserId ? resolveMemberName(toUserId, memberNames) : null) ??
+      live?.to_name ??
+      fallback.to;
+    if (fromName && toName) {
+      rows.push({ key: 'transfer', label: 'Transfer', value: `${fromName} → ${toName}` });
+    }
+    if (typeof after?.amount_cents === 'number') {
+      rows.push({ key: 'amount_cents', label: 'Amount', value: formatCents(after.amount_cents), mono: true });
+    } else if (live) {
+      rows.push({ key: 'amount_cents', label: 'Amount', value: formatCents(live.amount_cents), mono: true });
+    } else if (fallback.amount) {
+      rows.push({ key: 'amount_cents', label: 'Amount', value: fallback.amount, mono: true });
+    }
+    const method = nonEmptyString(after?.method) ?? live?.method;
+    if (method) {
+      rows.push({ key: 'method', label: 'Method', value: formatMethodLabel(method) });
+    } else if (fallback.method) {
+      rows.push({ key: 'method', label: 'Method', value: fallback.method });
+    }
+    const settledDate = nonEmptyString(after?.settled_date) ?? live?.settled_date;
+    if (settledDate) {
+      rows.push({ key: 'settled_date', label: 'Date', value: formatDateWithYear(settledDate) });
+    } else {
+      rows.push({ key: 'recorded', label: 'Recorded', value: formatEventDateWithYear(activity.created_at) });
+    }
+    const note = nonEmptyString(after?.note) ?? nonEmptyString(live?.note);
+    if (note) {
+      rows.push({ key: 'note', label: 'Note', value: note });
+    }
+    const cpLabels =
+      Array.isArray(after?.checkpoints) && after.checkpoints.length > 0
+        ? after.checkpoints.map((c) => String(c))
+        : liveCheckpoints.map((cp) => `${resolveMemberName(cp.user_id, memberNames)}: ${cp.label}`);
+    if (cpLabels.length > 0) {
+      rows.push({ key: 'checkpoints', label: 'Checkpoints stamped', value: cpLabels.join(', ') });
+    }
+  } else if (isRefund) {
+    heading = 'Refund Details';
+    if (before && after) {
+      diffs = buildDiffRows(before, after, memberNames, totalMemberCount);
+    }
+    const target = after ?? before;
+    if (target) {
+      const desc = nonEmptyString(target.description);
+      if (desc) rows.push({ key: 'description', label: 'Description', value: desc });
+      if (typeof target.amount_cents === 'number') {
+        rows.push({ key: 'amount_cents', label: 'Amount', value: formatCents(target.amount_cents), mono: true });
+      }
+      const mode = nonEmptyString(target.mode);
+      if (mode) rows.push({ key: 'mode', label: 'Mode', value: formatModeLabel(mode) });
+      const status = nonEmptyString(target.status);
+      if (status) {
+        rows.push({
+          key: 'status',
+          label: 'Status',
+          value: status.charAt(0).toUpperCase() + status.slice(1),
+        });
+      }
+      const refundDate = nonEmptyString(target.refund_date);
+      if (refundDate) {
+        rows.push({ key: 'refund_date', label: 'Refund date', value: formatDateWithYear(refundDate) });
+      }
+      const receivedBy = nonEmptyString(target.received_by_user_id);
+      if (receivedBy) {
+        rows.push({
+          key: 'received_by_user_id',
+          label: 'Received by',
+          value: resolveMemberName(receivedBy, memberNames),
+        });
+      }
+      const note = nonEmptyString(target.note);
+      if (note) rows.push({ key: 'note', label: 'Note', value: note });
+      if (isPlainObject(target.credited_by_user) && Object.keys(target.credited_by_user).length > 0) {
+        rows.push({
+          key: 'credited_by_user',
+          label: 'Credited splits',
+          value: formatWeightEntries(target.credited_by_user, memberNames, 'cents'),
+        });
+      }
+      if (target.deleted === true) {
+        rows.push({ key: 'deleted', label: 'Deleted', value: 'Yes' });
+      }
+    }
+  } else if (before && after) {
+    heading = 'Changes';
+    diffs = buildDiffRows(before, after, memberNames, totalMemberCount);
+    if (diffs.length === 0) {
+      rows = buildGenericDetailRows(after, memberNames, totalMemberCount);
+    }
+  } else if (after ?? before) {
+    rows = buildGenericDetailRows((after ?? before) as JsonRecord, memberNames, totalMemberCount);
+  }
+
+  // Ensure every entry renders meaningful structured info even when before/after JSON is empty.
+  if (rows.length === 0 && diffs.length === 0) {
+    rows = [
+      { key: 'event', label: 'Event', value: activity.action.replaceAll('_', ' ') },
+      { key: 'actor', label: 'Actor', value: activity.actor_name || 'Member' },
+      { key: 'date', label: 'Date', value: formatEventDateWithYear(activity.created_at) },
+      { key: 'summary', label: 'Summary', value: activity.summary },
+    ];
+  }
+
+  return (
+    <div id={panelId} className="activity-detail-panel">
+      <div className="activity-detail-heading">{heading}</div>
+
+      {diffs.length > 0 && (
+        <div className="activity-diff-list">
+          {diffs.map((d) => (
+            <div key={d.key} className="activity-diff-row">
+              <span className="activity-detail-label">{d.label}</span>
+              <div className="activity-diff-values">
+                <span className="activity-diff-before">{d.before}</span>
+                <span className="muted" aria-hidden="true">
+                  →
+                </span>
+                <span className="activity-diff-after">{d.after}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <dl className="activity-detail-grid">
+          {rows.map((row) => (
+            <div key={row.key} className="activity-detail-row">
+              <dt className="activity-detail-label">{row.label}</dt>
+              <dd className={`activity-detail-value ${row.mono ? 'mono tabular' : ''}`}>
+                {row.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {isDefaultSplit && (
+        <p className="hint" style={{ margin: 0 }}>
+          Applies only to future expenses — existing open and settled items are never altered.
+        </p>
+      )}
+
+      {(isRecurring || isSettlement) && (
+        <div className="activity-detail-actions">
+          {sourceExpenseId && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={`View Expense for ${activity.summary}`}
+              onClick={() => onOpenExpense(sourceExpenseId)}
+            >
+              View Expense
+            </button>
+          )}
+          {isRecurring && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={`View in Spending for ${activity.summary}`}
+              onClick={onViewSpendingRecurring}
+            >
+              View in Spending
+            </button>
+          )}
+          {isSettlement && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={`View on Ledger for ${activity.summary}`}
+              onClick={onViewLedger}
+            >
+              View on Ledger
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function ActivityView({
   activities,
   loading,
   error,
+  members,
+  openSettlements,
+  checkpoints,
   onRestore,
   onOpenExpense,
+  onViewLedger,
+  onViewSpendingRecurring,
 }: ActivityViewProps) {
   const [restoringIds, setRestoringIds] = useState<Set<string>>(() => new Set());
   const restoringIdsRef = useRef<Set<string>>(new Set());
   const [restoreError, setRestoreError] = useState('');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+
+  const memberNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of members) {
+      map.set(m.id, m.name);
+    }
+    return map;
+  }, [members]);
+
+  const settlementsById = useMemo(() => {
+    const map = new Map<string, SettlementDTO>();
+    for (const st of openSettlements) {
+      map.set(st.id, st);
+    }
+    return map;
+  }, [openSettlements]);
+
+  const checkpointsBySettlementId = useMemo(() => {
+    const map = new Map<string, CheckpointItem[]>();
+    for (const cp of checkpoints) {
+      const list = map.get(cp.settlement_id) ?? [];
+      list.push(cp);
+      map.set(cp.settlement_id, list);
+    }
+    return map;
+  }, [checkpoints]);
 
   if (loading) {
     return (
@@ -65,6 +926,18 @@ export function ActivityView({
       </div>
     );
   }
+
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
 
   const handleRestoreClick = async (activity: ActivityLogDTO) => {
     if (restoringIdsRef.current.has(activity.id)) {
@@ -98,40 +971,123 @@ export function ActivityView({
       {activities.map((a) => {
         const badgeClass = actionBadgeClass(a.action);
         const isRestoring = restoringIds.has(a.id);
+        const isExpanded = expandedIds.has(a.id);
+        const panelId = `activity-details-${a.id}`;
+        const isRefund = isRefundActivity(a);
+        const isExpense = a.entity_type === 'expense' && !isRefund;
+        const hasAuditJson = Boolean(
+          (a.before_json && a.before_json.trim()) ||
+            (a.after_json && a.after_json.trim()),
+        );
+        const refundParentId = isRefund
+          ? extractParentExpenseId(
+              a,
+              parseJsonRecord(a.before_json),
+              parseJsonRecord(a.after_json),
+            )
+          : null;
+
         return (
           <article key={a.id} className="activity-row">
-            <div className="activity-main">
-              <div className="flex-wrap">
-                <span className={`badge ${badgeClass}`}>
-                  {a.action.replaceAll('_', ' ')}
-                </span>
-                <span className="activity-summary">{a.summary}</span>
+            <div className="activity-top">
+              <div className="activity-main">
+                <div className="flex-wrap">
+                  <span className={`badge ${badgeClass}`}>
+                    {a.action.replaceAll('_', ' ')}
+                  </span>
+                  <span className="activity-summary">{a.summary}</span>
+                </div>
+                <div className="activity-meta">
+                  {formatEventDate(a.created_at)} · by {a.actor_name || 'Member'}
+                </div>
               </div>
-              <div className="activity-meta">
-                {formatEventDate(a.created_at)} · by {a.actor_name || 'Member'}
+              <div className="activity-actions">
+                {a.can_restore && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    aria-label={`Undo ${a.summary}`}
+                    disabled={isRestoring}
+                    onClick={() => void handleRestoreClick(a)}
+                  >
+                    {isRestoring ? 'Restoring…' : 'Undo'}
+                  </button>
+                )}
+                {isExpense && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label={`View expense for ${a.summary}`}
+                      onClick={() => onOpenExpense(a.entity_id)}
+                    >
+                      View
+                    </button>
+                    {hasAuditJson && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        aria-expanded={isExpanded}
+                        aria-controls={panelId}
+                        aria-label={`Details for ${a.summary}`}
+                        onClick={() => toggleExpanded(a.id)}
+                      >
+                        {isExpanded ? 'Hide' : 'Details'}
+                      </button>
+                    )}
+                  </>
+                )}
+                {isRefund && (
+                  <>
+                    {refundParentId && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-label={`View Expense for ${a.summary}`}
+                        onClick={() => onOpenExpense(refundParentId)}
+                      >
+                        View Expense
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-expanded={isExpanded}
+                      aria-controls={panelId}
+                      aria-label={`Details for ${a.summary}`}
+                      onClick={() => toggleExpanded(a.id)}
+                    >
+                      {isExpanded ? 'Hide' : 'Details'}
+                    </button>
+                  </>
+                )}
+                {!isExpense && !isRefund && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-expanded={isExpanded}
+                    aria-controls={panelId}
+                    aria-label={`View details for ${a.summary}`}
+                    onClick={() => toggleExpanded(a.id)}
+                  >
+                    {isExpanded ? 'Hide' : 'View'}
+                  </button>
+                )}
               </div>
             </div>
-            <div className="flex-wrap">
-              {a.can_restore && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={isRestoring}
-                  onClick={() => void handleRestoreClick(a)}
-                >
-                  {isRestoring ? 'Restoring…' : 'Undo'}
-                </button>
-              )}
-              {a.entity_type === 'expense' && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onOpenExpense(a.entity_id)}
-                >
-                  View
-                </button>
-              )}
-            </div>
+            {isExpanded && (
+              <ActivityDetailPanel
+                activity={a}
+                panelId={panelId}
+                memberNames={memberNames}
+                totalMemberCount={members.length}
+                settlementsById={settlementsById}
+                checkpointsBySettlementId={checkpointsBySettlementId}
+                onOpenExpense={onOpenExpense}
+                onViewLedger={onViewLedger}
+                onViewSpendingRecurring={onViewSpendingRecurring}
+              />
+            )}
           </article>
         );
       })}

@@ -450,6 +450,13 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				return err
 			}
 			createdRecurringRuleID = createdRule.ID
+			recurringAudit := struct {
+				RecurringRuleDTO
+				SourceExpenseID string `json:"source_expense_id"`
+			}{
+				RecurringRuleDTO: recurringRuleToDTO(createdRule, members.Names, ""),
+				SourceExpenseID:  expID,
+			}
 			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
@@ -459,7 +466,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				ActorUserID: caller.ID,
 				Summary:     fmt.Sprintf("%s set %s (%s) to repeat monthly", caller.Name, desc, ledger.FormatCents(splitRes.TotalCents)),
 				BeforeJson:  sql.NullString{},
-				AfterJson:   sql.NullString{String: marshalJSONString(recurringRuleToDTO(createdRule, members.Names, ""), "{}"), Valid: true},
+				AfterJson:   sql.NullString{String: marshalJSONString(recurringAudit, "{}"), Valid: true},
 				CreatedAt:   now,
 			}); err != nil {
 				return err
