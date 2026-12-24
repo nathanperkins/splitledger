@@ -203,6 +203,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         page.get_by_role("button", name="Scan Receipt").click()
         sdialog = page.locator("dialog[open]")
         expect(sdialog).to_be_visible()
+        sdialog.locator('input[type="checkbox"][name="allow_gemini"]').check()
         sdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(receipt_jpg))
         wait_for_img_loaded(page, "dialog[open] img.receipt-preview-img")
 

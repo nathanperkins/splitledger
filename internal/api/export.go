@@ -236,10 +236,8 @@ type csvExportRow struct {
 }
 
 func (s *server) handleExportGroup(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
-	h.Set("Cache-Control", "private, no-store")
-	h.Add("Vary", "Cookie")
-	h.Set("X-Content-Type-Options", "nosniff")
+	// authCacheHeadersMiddleware already sets Cache-Control: private, no-store and Vary: Cookie.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	groupID := chi.URLParam(r, "groupId")
 	if _, _, err := s.requireGroupMember(r.Context(), groupID); err != nil {

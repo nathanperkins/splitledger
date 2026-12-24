@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1143,5 +1144,54 @@ func TestUpdateGroupDetailsAndActivityLog(t *testing.T) {
 	}
 	if before["icon"] != familyEmoji || after["icon"] != "" {
 		t.Fatalf("unexpected icon-clear diff: before=%+v after=%+v", before, after)
+	}
+}
+
+func TestAPICacheHeadersDefaultPrivateNoStore(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+
+	groupsRec := h.doJSON(t, http.MethodGet, "/api/groups", nil, alexCookie)
+	if groupsRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/groups status = %d, want 200 (body=%s)", groupsRec.Code, groupsRec.Body.String())
+	}
+	if cc := groupsRec.Header().Get("Cache-Control"); cc != "private, no-store" {
+		t.Fatalf("GET /api/groups Cache-Control = %q, want %q", cc, "private, no-store")
+	}
+	if vary := groupsRec.Header().Values("Vary"); !slices.Equal(vary, []string{"Cookie"}) {
+		t.Fatalf("GET /api/groups Vary = %q, want [Cookie]", vary)
+	}
+
+	unauthRec := h.doJSON(t, http.MethodGet, "/api/groups", nil, nil)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth GET /api/groups status = %d, want 401", unauthRec.Code)
+	}
+	if cc := unauthRec.Header().Get("Cache-Control"); cc != "private, no-store" {
+		t.Fatalf("unauth GET /api/groups Cache-Control = %q, want %q", cc, "private, no-store")
+	}
+	if vary := unauthRec.Header().Values("Vary"); !slices.Equal(vary, []string{"Cookie"}) {
+		t.Fatalf("unauth GET /api/groups Vary = %q, want [Cookie]", vary)
+	}
+
+	attachRec := h.doJSON(t, http.MethodGet, "/api/attachments/missing", nil, nil)
+	if attachRec.Code != http.StatusBadRequest {
+		t.Fatalf("GET /api/attachments/missing status = %d, want 400", attachRec.Code)
+	}
+	if cc := attachRec.Header().Get("Cache-Control"); cc != "private, no-store" {
+		t.Fatalf("GET /api/attachments/missing Cache-Control = %q, want %q", cc, "private, no-store")
+	}
+	if vary := attachRec.Header().Values("Vary"); !slices.Equal(vary, []string{"Cookie"}) {
+		t.Fatalf("GET /api/attachments/missing Vary = %q, want [Cookie]", vary)
+	}
+
+	healthRec := h.doJSON(t, http.MethodGet, "/api/health", nil, nil)
+	if healthRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/health status = %d, want 200 (body=%s)", healthRec.Code, healthRec.Body.String())
+	}
+	if cc := healthRec.Header().Get("Cache-Control"); cc != "" {
+		t.Fatalf("GET /api/health Cache-Control = %q, want empty", cc)
+	}
+	if vary := healthRec.Header().Values("Vary"); len(vary) != 0 {
+		t.Fatalf("GET /api/health Vary = %q, want empty", vary)
 	}
 }

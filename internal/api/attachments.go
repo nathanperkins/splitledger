@@ -21,9 +21,7 @@ func (s *server) registerAttachmentRoutes(r *chi.Mux) {
 }
 
 func (s *server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
-	// Set private cache headers upfront so 401/403/404 responses are never cached by intermediaries.
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Add("Vary", "Cookie")
+	// authCacheHeadersMiddleware already sets Cache-Control: private, no-store and Vary: Cookie.
 
 	// Reject encoded/raw traversal attempts before any lookup or auth leak.
 	escaped := strings.ToLower(r.URL.EscapedPath())
