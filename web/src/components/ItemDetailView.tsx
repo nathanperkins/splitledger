@@ -28,6 +28,7 @@ import {
   type SupportedCurrency,
 } from '../lib/money';
 import { formatEventDate, formatShortDate } from '../lib/dates';
+import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
 import { EmojiReactions } from './EmojiReactions';
@@ -1778,8 +1779,22 @@ export function ItemDetailView({
                 h.event === 'comment'
                   ? `Comment by ${h.actor_name || 'Member'}`
                   : `${h.summary}${cpSuffix}`;
+              const editDiffLines =
+                h.event === 'edited'
+                  ? buildExpenseDiffLines(h.before_json, h.after_json, {
+                      members: memberNameById,
+                      groupCurrency,
+                      headline: h.summary,
+                    })
+                  : [];
+              const isRedundantEditDetail =
+                editDiffLines.length > 0 &&
+                (h.detail === 'Updated metadata' ||
+                  (/^Edited from .+ to .+$/.test(h.detail) && !h.detail.includes('adjustment')));
               const showDetail =
-                Boolean(h.detail) && (h.event === 'comment' || h.detail !== h.summary);
+                Boolean(h.detail) &&
+                !isRedundantEditDetail &&
+                (h.event === 'comment' || h.detail !== h.summary);
               return (
                 <li key={`${h.event}-${h.id}`} className="history-item">
                   <div className={`history-item-head ${toneClass}`}>
@@ -1799,6 +1814,28 @@ export function ItemDetailView({
                       </span>
                     </span>
                   </div>
+                  {editDiffLines.length > 0 && (
+                    <ul className="edit-diff-list">
+                      {editDiffLines.map((line) => {
+                        const showPrefix = line.text.startsWith(`${line.label}: `);
+                        return (
+                          <li
+                            key={line.key}
+                            className={`edit-diff-item${line.financial ? ' edit-diff-item-financial' : ''}`}
+                          >
+                            {showPrefix ? (
+                              <>
+                                <span className="edit-diff-label">{line.label}:</span>{' '}
+                                <span>{line.value}</span>
+                              </>
+                            ) : (
+                              <span>{line.text}</span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                   {showDetail && (
                     <div className="history-item-detail">{h.detail}</div>
                   )}

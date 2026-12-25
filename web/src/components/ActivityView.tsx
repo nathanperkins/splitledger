@@ -10,6 +10,11 @@ import {
   formatEventDateWithYear,
   getEventYearMonth,
 } from '../lib/dates';
+import {
+  buildExpenseDiffLines,
+  partitionExpenseDiffLines,
+  type ExpenseDiffLine,
+} from '../lib/expenseDiff';
 import { formatMinor, formatNum, formatSignedMinor } from '../lib/money';
 import { DateBadge, MonthDivider } from './DateBadge';
 import { UserAvatar } from './UserAvatar';
@@ -681,6 +686,25 @@ function buildDiffRows(
   return diffs;
 }
 
+function renderDiffLineItem(line: ExpenseDiffLine) {
+  const showPrefix = line.text.startsWith(`${line.label}: `);
+  return (
+    <li
+      key={line.key}
+      className={`edit-diff-item${line.financial ? ' edit-diff-item-financial' : ''}`}
+    >
+      {showPrefix ? (
+        <>
+          <span className="edit-diff-label">{line.label}:</span>{' '}
+          <span>{line.value}</span>
+        </>
+      ) : (
+        <span>{line.text}</span>
+      )}
+    </li>
+  );
+}
+
 function ActivityDetailPanel({
   activity,
   panelId,
@@ -716,8 +740,16 @@ function ActivityDetailPanel({
   const isImportBatch = isImportBatchActivity(activity);
   const isDefaultSplit = activity.action === 'default_split_updated';
   const isGroupUpdated = activity.action === 'group_updated';
+  const isExpenseEdited = activity.entity_type === 'expense' && activity.action === 'edited';
   const isRecurringLinkEvent =
     activity.action === 'recurring_linked' || activity.action === 'recurring_unlinked';
+  const expenseDiffLines: ExpenseDiffLine[] = isExpenseEdited
+    ? buildExpenseDiffLines(activity.before_json, activity.after_json, {
+        members: memberNames,
+        groupCurrency,
+        headline: activity.summary,
+      })
+    : [];
   const batchCurrency = nonEmptyString(after?.currency) ?? groupCurrency;
   const batchItems = isImportBatch ? parseImportBatchItems(after?.items, batchCurrency) : [];
   const batchTotalItems =
@@ -1127,6 +1159,26 @@ function ActivityDetailPanel({
         mono: true,
       });
     }
+  } else if (isExpenseEdited && expenseDiffLines.length > 0) {
+    heading = 'Changes';
+    const adjDetail = nonEmptyString(after?.adjustment_detail);
+    if (adjDetail) {
+      rows.push({ key: 'adjustment_detail', label: 'Adjustment note', value: adjDetail });
+    }
+    const adjDelta =
+      typeof after?.adjustment_delta_minor === 'number' &&
+      Number.isFinite(after.adjustment_delta_minor) &&
+      after.adjustment_delta_minor !== 0
+        ? after.adjustment_delta_minor
+        : null;
+    if (adjDelta !== null) {
+      rows.push({
+        key: 'adjustment_delta_minor',
+        label: 'Adjustment delta',
+        value: formatSignedMinor(adjDelta, nonEmptyString(after?.currency) ?? groupCurrency),
+        mono: true,
+      });
+    }
   } else if (before && after) {
     heading = 'Changes';
     diffs = buildDiffRows(before, after, memberNames, totalMemberCount, groupCurrency);
@@ -1138,7 +1190,7 @@ function ActivityDetailPanel({
   }
 
   // Ensure every entry renders meaningful structured info even when before/after JSON is empty.
-  if (rows.length === 0 && diffs.length === 0) {
+  if (rows.length === 0 && diffs.length === 0 && expenseDiffLines.length === 0) {
     rows = [
       { key: 'event', label: 'Event', value: activity.action.replaceAll('_', ' ') },
       { key: 'actor', label: 'Actor', value: activity.actor_name || 'Member' },
@@ -1150,6 +1202,12 @@ function ActivityDetailPanel({
   return (
     <div id={panelId} className="activity-detail-panel">
       <div className="activity-detail-heading">{heading}</div>
+
+      {expenseDiffLines.length > 0 && (
+        <ul className="edit-diff-list">
+          {expenseDiffLines.map(renderDiffLineItem)}
+        </ul>
+      )}
 
       {diffs.length > 0 && (
         <div className="activity-diff-list">
@@ -1384,6 +1442,7 @@ export function ActivityView({
   const restoringIdsRef = useRef<Set<string>>(new Set());
   const [restoreError, setRestoreError] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [showAllChangesIds, setShowAllChangesIds] = useState<Set<string>>(() => new Set());
 
   const memberNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -1457,6 +1516,18 @@ export function ActivityView({
     });
   };
 
+  const toggleShowAllChanges = (id: string) => {
+    setShowAllChangesIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
   const handleRestoreClick = async (activity: ActivityLogDTO) => {
     if (restoringIdsRef.current.has(activity.id)) {
       return;
@@ -1500,11 +1571,23 @@ export function ActivityView({
           const panelId = `activity-details-${a.id}`;
           const isRefund = isRefundActivity(a);
           const isExpense = a.entity_type === 'expense' && !isRefund;
+          const isExpenseEdited = isExpense && a.action === 'edited';
           const isImportBatch = isImportBatchActivity(a);
           const hasAuditJson = Boolean(
             (a.before_json && a.before_json.trim()) ||
               (a.after_json && a.after_json.trim()),
           );
+          const inlineDiffLines = isExpenseEdited
+            ? buildExpenseDiffLines(a.before_json, a.after_json, {
+                members: memberNames,
+                groupCurrency,
+                headline: a.summary,
+              })
+            : [];
+          const inlineDiffPartition =
+            inlineDiffLines.length > 0 ? partitionExpenseDiffLines(inlineDiffLines) : null;
+          const showAllChanges = showAllChangesIds.has(a.id);
+          const diffMoreId = `activity-diff-more-${a.id}`;
           const refundParentId = isRefund
             ? extractParentExpenseId(
                 a,
@@ -1635,6 +1718,36 @@ export function ActivityView({
                         </button>
                       )}
                     </div>
+                  </div>
+                )}
+                {!isExpanded && inlineDiffPartition && (
+                  <div className="activity-inline-diffs">
+                    <ul id={diffMoreId} className="edit-diff-list">
+                      {inlineDiffPartition.visible.map(renderDiffLineItem)}
+                      {showAllChanges &&
+                        inlineDiffPartition.hidden.map(renderDiffLineItem)}
+                    </ul>
+                    {inlineDiffPartition.hidden.length > 0 && (
+                      <button
+                        type="button"
+                        className="edit-diff-toggle"
+                        aria-expanded={showAllChanges}
+                        aria-controls={diffMoreId}
+                        onClick={() => toggleShowAllChanges(a.id)}
+                      >
+                        {showAllChanges ? (
+                          <>
+                            Hide extra changes <span aria-hidden="true">▴</span>
+                          </>
+                        ) : (
+                          <>
+                            Show {inlineDiffPartition.hidden.length} more{' '}
+                            {inlineDiffPartition.hidden.length === 1 ? 'change' : 'changes'}{' '}
+                            <span aria-hidden="true">▾</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
                 )}
             {isExpanded && (
