@@ -1955,12 +1955,19 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 		return nil, err
 	}
 
-	var detail ExpenseDetailDTO
+	var (
+		detail    ExpenseDetailDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		existing, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      in.ExpenseID,
 			GroupID: group.ID,
@@ -2008,6 +2015,12 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			return err
 		}
 
+		summary := fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatMinorCurrency(restored.AmountMinor, restored.Currency))
+		pushBody = summary
+		if adjDelta != 0 || adjDetail != "" {
+			pushBody = fmt.Sprintf("%s — post-settlement adjustment above the settlement line", summary)
+		}
+
 		resOrigAmt, resOrigCurr, resFXRate, resFXDate, resFXSrc := fxFieldsFromSQL(
 			restored.OriginalAmountMinor, restored.OriginalCurrency, restored.FxRate, restored.FxRateDate, restored.FxSource,
 		)
@@ -2038,7 +2051,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			EntityID:    restored.ID,
 			Action:      "restored",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatMinorCurrency(restored.AmountMinor, restored.Currency)),
+			Summary:     summary,
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -2056,6 +2069,15 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 		}
 		log.Printf("restore expense failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to restore expense")
+	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(detail.ID),
+			Tag:   "expense-" + detail.ID,
+		})
 	}
 
 	return &expenseDetailOutput{Body: detail}, nil
