@@ -404,6 +404,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/members/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge placeholder member into real user
+         * @description Owner-only atomic operation that reassigns all references to a placeholder (is_stub) member inside the group to a real member and deletes the placeholder user if no references remain anywhere.
+         */
+        post: operations["merge-stub-member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/members/{stubUserId}/merge-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview placeholder member merge
+         * @description Returns counts of records in the group referencing the placeholder member before an owner merges them into a real user.
+         */
+        get: operations["preview-merge-stub-member"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/reactions": {
         parameters: {
             query?: never;
@@ -2016,6 +2056,67 @@ export interface components {
             name: string;
             user_id: string;
             venmo_handle: string;
+        };
+        MergeStubInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/MergeStubInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Placeholder (is_stub) user ID in this group */
+            stub_user_id: string;
+            /** @description Real (non-stub) target user ID in this group */
+            target_user_id: string;
+        };
+        MergeStubOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/MergeStubOutputBody.json
+             */
+            readonly $schema?: string;
+            group: components["schemas"]["GroupDetailDTO"];
+            summary: components["schemas"]["MergeStubSummaryDTO"];
+        };
+        MergeStubSummaryDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/MergeStubSummaryDTO.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            activity_logs_updated: number;
+            /** Format: int64 */
+            adjustments_updated: number;
+            /** Format: int64 */
+            attachments_updated: number;
+            /** Format: int64 */
+            checkpoints_updated: number;
+            /** Format: int64 */
+            comments_updated: number;
+            /** Format: int64 */
+            draft_rows_updated: number;
+            /** Format: int64 */
+            expenses_updated: number;
+            /** Format: int64 */
+            reactions_updated: number;
+            /** Format: int64 */
+            recurring_updated: number;
+            /** Format: int64 */
+            refunds_updated: number;
+            /** Format: int64 */
+            settlements_removed: number;
+            /** Format: int64 */
+            settlements_updated: number;
+            /** Format: int64 */
+            splits_merged: number;
+            /** Format: int64 */
+            splits_updated: number;
+            stub_user_deleted: boolean;
+            stub_user_id: string;
+            target_user_id: string;
         };
         OkOutputBody: {
             /**
@@ -3663,6 +3764,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GroupDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "merge-stub-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group ID */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeStubInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStubOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-merge-stub-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group ID */
+                groupId: string;
+                /** @description Placeholder (is_stub) user ID */
+                stubUserId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStubSummaryDTO"];
                 };
             };
             /** @description Error */

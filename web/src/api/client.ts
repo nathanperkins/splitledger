@@ -647,6 +647,28 @@ export const api = {
       ),
     ),
 
+  previewMergeStubMember: async (groupId: string, stubUserId: string) =>
+    request<components['schemas']['MergeStubSummaryDTO']>(
+      `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(stubUserId)}/merge-preview`,
+    ),
+
+  mergeStubMember: async (
+    groupId: string,
+    body: { stub_user_id: string; target_user_id: string },
+  ) => {
+    const res = await request<{
+      group: RawGroupDetailDTO;
+      summary: components['schemas']['MergeStubSummaryDTO'];
+    }>(`/api/groups/${encodeURIComponent(groupId)}/members/merge`, {
+      method: 'POST',
+      body,
+    });
+    return {
+      group: normGroupDetail(res.group),
+      summary: res.summary,
+    };
+  },
+
   getLedger: async (
     groupId: string,
     params: { q?: string; category?: string; tag?: string; includeSettled?: boolean } = {},
