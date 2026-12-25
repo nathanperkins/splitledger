@@ -420,6 +420,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	var exp api.ExpenseDetailDTO
 	_ = json.Unmarshal(body, &exp)
 
+	wantExpURL := "/groups/" + env.group.ID + "/expenses/" + exp.ID
 	events := env.sender.events()
 	if len(events) != 2 {
 		t.Fatalf("expected 2 attempts to Sam devices, got %d: %+v", len(events), events)
@@ -430,6 +431,9 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 		}
 		if ev.msg.Body != "Alex added Dinner ($60.00)" {
 			t.Fatalf("unexpected push body: %q", ev.msg.Body)
+		}
+		if ev.msg.URL != wantExpURL {
+			t.Fatalf("unexpected expense create push url: got %q, want %q", ev.msg.URL, wantExpURL)
 		}
 	}
 	if _, err := env.q.GetPushSubscriptionByEndpoint(context.Background(), "https://push.example.com/sam-gone"); err != sql.ErrNoRows {
@@ -444,7 +448,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("comment failed (%d): %s", resp.StatusCode, string(body))
 	}
-	if got := env.sender.events(); len(got) != 1 || got[0].sub.UserID != env.sam.ID || !strings.Contains(got[0].msg.Body, "commented on Dinner") {
+	if got := env.sender.events(); len(got) != 1 || got[0].sub.UserID != env.sam.ID || !strings.Contains(got[0].msg.Body, "commented on Dinner") || got[0].msg.URL != wantExpURL {
 		t.Fatalf("unexpected comment push events: %+v", got)
 	}
 
@@ -458,7 +462,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("reaction failed (%d): %s", resp.StatusCode, string(body))
 	}
-	if got := env.sender.events(); len(got) != 1 || !strings.Contains(got[0].msg.Body, "reacted ❤️") {
+	if got := env.sender.events(); len(got) != 1 || !strings.Contains(got[0].msg.Body, "reacted ❤️") || got[0].msg.URL != wantExpURL {
 		t.Fatalf("unexpected reaction push events: %+v", got)
 	}
 	env.sender.reset()
@@ -474,7 +478,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 		t.Fatalf("expected 0 duplicate pushes on idempotent reaction retry, got %+v", got)
 	}
 
-	// 4. Recurring bill confirm triggers push to Sam.
+	// 4. Recurring bill confirm triggers push to Sam deep-linked to the created expense.
 	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring", env.group.ID), map[string]any{
 		"description":     "Internet",
 		"amount_minor":    5000,
@@ -493,11 +497,18 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("confirm recurring failed (%d): %s", resp.StatusCode, string(body))
 	}
-	if got := env.sender.events(); len(got) != 1 || got[0].sub.UserID != env.sam.ID || !strings.Contains(got[0].msg.Body, "confirmed recurring Internet") {
-		t.Fatalf("unexpected recurring confirm push events: %+v", got)
+	var confirmOut struct {
+		Expense api.ExpenseDetailDTO `json:"expense"`
+	}
+	if err := json.Unmarshal(body, &confirmOut); err != nil {
+		t.Fatalf("decode confirm recurring: %v", err)
+	}
+	wantRecurringExpURL := "/groups/" + env.group.ID + "/expenses/" + confirmOut.Expense.ID
+	if got := env.sender.events(); len(got) != 1 || got[0].sub.UserID != env.sam.ID || !strings.Contains(got[0].msg.Body, "confirmed recurring Internet") || got[0].msg.URL != wantRecurringExpURL {
+		t.Fatalf("unexpected recurring confirm push events: %+v (want url %q)", got, wantRecurringExpURL)
 	}
 
-	// 5. Refund logged (pending) then confirmed triggers pushes to Sam.
+	// 5. Refund logged (pending) then confirmed triggers pushes to Sam deep-linked to parent expense.
 	env.sender.reset()
 	amt := int64(1000)
 	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", env.group.ID, exp.ID), map[string]any{
@@ -511,8 +522,8 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	}
 	var ref api.RefundDTO
 	_ = json.Unmarshal(body, &ref)
-	if got := env.sender.events(); len(got) != 1 || !strings.Contains(got[0].msg.Body, "pending $10.00 refund") {
-		t.Fatalf("unexpected pending refund push events: %+v", got)
+	if got := env.sender.events(); len(got) != 1 || !strings.Contains(got[0].msg.Body, "pending $10.00 refund") || got[0].msg.URL != wantExpURL {
+		t.Fatalf("unexpected pending refund push events: %+v (want url %q)", got, wantExpURL)
 	}
 
 	env.sender.reset()
@@ -522,8 +533,8 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("confirm refund failed (%d): %s", resp.StatusCode, string(body))
 	}
-	if got := env.sender.events(); len(got) != 1 || !strings.Contains(got[0].msg.Body, "confirmed $10.00 refund") {
-		t.Fatalf("unexpected confirmed refund push events: %+v", got)
+	if got := env.sender.events(); len(got) != 1 || !strings.Contains(got[0].msg.Body, "confirmed $10.00 refund") || got[0].msg.URL != wantExpURL {
+		t.Fatalf("unexpected confirmed refund push events: %+v (want url %q)", got, wantExpURL)
 	}
 
 	// Delete the refund so we can later test deleting a settled expense reversal push.
@@ -532,7 +543,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 		t.Fatalf("delete refund failed: %d", resp.StatusCode)
 	}
 
-	// 6. Settlement triggers push to Alex (actor is Sam) mentioning Settlement Line checkpoint.
+	// 6. Settlement triggers push to Alex (actor is Sam) mentioning Settlement Line checkpoint and deep-linking to Alex's checkpoint.
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", env.group.ID), map[string]any{
 		"from_user_id": env.sam.ID,
@@ -544,8 +555,24 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("settlement failed (%d): %s", resp.StatusCode, string(body))
 	}
-	if got := env.sender.events(); len(got) != 1 || got[0].sub.UserID != env.alex.ID || !strings.Contains(got[0].msg.Body, "Settlement Line checkpoint") {
-		t.Fatalf("unexpected settlement push events: %+v", got)
+	var stOut struct {
+		NewCheckpoints []api.UserCheckpointDTO `json:"new_checkpoints"`
+	}
+	if err := json.Unmarshal(body, &stOut); err != nil {
+		t.Fatalf("decode settlement: %v", err)
+	}
+	var alexCPID string
+	for _, cp := range stOut.NewCheckpoints {
+		if cp.UserID == env.alex.ID {
+			alexCPID = cp.ID
+		}
+	}
+	if alexCPID == "" {
+		t.Fatalf("expected checkpoint for Alex in %+v", stOut.NewCheckpoints)
+	}
+	wantSettlementURL := "/groups/" + env.group.ID + "/settlements/" + alexCPID
+	if got := env.sender.events(); len(got) != 1 || got[0].sub.UserID != env.alex.ID || !strings.Contains(got[0].msg.Body, "Settlement Line checkpoint") || got[0].msg.URL != wantSettlementURL {
+		t.Fatalf("unexpected settlement push events: %+v (want url %q)", got, wantSettlementURL)
 	}
 
 	// 7. PATCH settled expense sends post-settlement adjustment push.
@@ -556,7 +583,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("patch settled expense failed (%d): %s", resp.StatusCode, string(body))
 	}
-	if got := env.sender.events(); len(got) != 1 || !strings.Contains(strings.ToLower(got[0].msg.Body), "post-settlement adjustment") {
+	if got := env.sender.events(); len(got) != 1 || !strings.Contains(strings.ToLower(got[0].msg.Body), "post-settlement adjustment") || got[0].msg.URL != wantExpURL {
 		t.Fatalf("unexpected settled edit push events: %+v", got)
 	}
 
@@ -566,7 +593,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete settled expense failed (%d): %s", resp.StatusCode, string(body))
 	}
-	if got := env.sender.events(); len(got) != 1 || !strings.Contains(strings.ToLower(got[0].msg.Body), "post-settlement adjustment reversal") {
+	if got := env.sender.events(); len(got) != 1 || !strings.Contains(strings.ToLower(got[0].msg.Body), "post-settlement adjustment reversal") || got[0].msg.URL != wantExpURL {
 		t.Fatalf("unexpected settled delete push events: %+v", got)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -746,7 +745,7 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  truncateRunes(pushBody, maxPushBodyRunes),
-			URL:   "/?group=" + url.QueryEscape(in.GroupID),
+			URL:   groupSettingsURL(in.GroupID),
 			Tag:   "group-" + in.GroupID,
 		})
 	}
@@ -961,7 +960,7 @@ func (s *server) handleUpdateGroupDefaultSplit(ctx context.Context, in *updateDe
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  truncateRunes(pushBody, maxPushBodyRunes),
-			URL:   "/?group=" + url.QueryEscape(in.GroupID),
+			URL:   groupSettingsURL(in.GroupID),
 			Tag:   "group-" + in.GroupID,
 		})
 	}

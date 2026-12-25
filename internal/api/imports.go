@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"path"
 	"slices"
 	"strconv"
@@ -1617,7 +1616,7 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 		s.notifyGroup(ctx, groupID, caller.ID, push.Message{
 			Title: groupName,
 			Body:  pushBody,
-			URL:   "/?group=" + url.QueryEscape(groupID),
+			URL:   groupActivityURL(groupID),
 			Tag:   "import-" + in.DraftID,
 		})
 	}

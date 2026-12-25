@@ -656,6 +656,10 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 	if !strings.Contains(events[0].msg.Body, "1 expense and 1 refund") {
 		t.Fatalf("unexpected push body: %q", events[0].msg.Body)
 	}
+	wantURL := "/groups/" + env.group.ID + "/activity"
+	if events[0].msg.URL != wantURL {
+		t.Fatalf("unexpected push url: got %q, want %q", events[0].msg.URL, wantURL)
+	}
 
 	// Editing or deleting an already-committed row returns 409 Conflict.
 	r409Edit, _ := env.doJSON(t, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+draft.Rows[0].ID, env.alex.ID, map[string]any{"description": "Nope"})

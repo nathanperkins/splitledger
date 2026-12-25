@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -398,7 +397,7 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 		s.notifyGroup(ctx, groupID, actorID, push.Message{
 			Title: groupName,
 			Body:  truncateRunes(pushBody, maxPushBodyRunes),
-			URL:   "/?group=" + url.QueryEscape(groupID),
+			URL:   groupSettingsURL(groupID),
 			Tag:   "group-" + groupID,
 		})
 	}
