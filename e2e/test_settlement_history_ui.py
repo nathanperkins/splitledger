@@ -295,6 +295,63 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert_no_horizontal_overflow(mpage, "mobile-multi-settlement")
             maybe_shot(mpage, shot_dir, "mobile-multi-settlement-ledger.png", full_page=True)
             mctx.close()
+
+            # 10. Clean settled group with zero open items omits redundant settled copy, empty box, and $0.00 open-sum badge.
+            clean_ctx = browser.new_context(viewport={"width": 1280, "height": 860}, color_scheme="light")
+            cpage = clean_ctx.new_page()
+            attach_error_listeners(cpage, console_errors, page_errors)
+            cpage.goto(base_url, wait_until="networkidle")
+            cpage.get_by_role("button", name="Alex").first.click()
+            expect(cpage.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            cpage.evaluate(
+                """async () => {
+                    const postJson = async (url, body) => {
+                        const res = await fetch(url, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(body),
+                        });
+                        if (!res.ok) throw new Error(`${url} failed: ${res.status} ${await res.text()}`);
+                        return res.json();
+                    };
+                    const me = await (await fetch('/api/auth/me')).json();
+                    const gData = await (await fetch('/api/groups')).json();
+                    const hh = gData.groups.find((g) => g.name === 'Household');
+                    const hhDetail = await (await fetch(`/api/groups/${hh.id}`)).json();
+                    const sam = hhDetail.members.find((m) => m.name === 'Sam');
+                    const grp = await postJson('/api/groups', {
+                        name: 'Clean Settled',
+                        default_split_mode: 'equal',
+                        simplify_debts: true,
+                        member_ids: [sam.id],
+                    });
+                    await postJson(`/api/groups/${grp.id}/expenses`, {
+                        description: 'Coffee',
+                        expense_date: '2026-12-20',
+                        amount_minor: 2000,
+                        paid_by_user_id: me.id,
+                        split_mode: 'equal',
+                        participants: [me.id, sam.id],
+                        tags: [],
+                    });
+                    await postJson(`/api/groups/${grp.id}/settlements`, {
+                        from_user_id: sam.id,
+                        to_user_id: me.id,
+                        amount_minor: 1000,
+                        method: 'venmo',
+                        settled_date: '2026-12-21',
+                    });
+                }"""
+            )
+            cpage.reload(wait_until="networkidle")
+            cpage.get_by_role("group", name="Groups").get_by_role("button", name="Clean Settled").click()
+            expect(cpage.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
+            expect(cpage.get_by_text("✓ All settled up")).to_be_visible()
+            expect(cpage.locator(".settlement-line")).to_have_count(1)
+            expect(cpage.locator(".balance-note")).to_have_count(0)
+            expect(cpage.locator(".empty-cycle")).to_have_count(0)
+            expect(cpage.locator(".open-sum-badge")).to_have_count(0)
+            clean_ctx.close()
         finally:
             browser.close()
 

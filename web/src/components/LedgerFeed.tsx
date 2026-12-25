@@ -1367,6 +1367,17 @@ export function LedgerFeed({
     orphanAdjustments.length > 0 || orphanTimeline.length > 0;
 
   const hasSettledHistory = ledger.settled_count > 0 || ledger.checkpoints.length > 0;
+  const showOpenSumBadge =
+    hasFilter ||
+    hasOpenItems ||
+    ledger.open_cycle_net_minor !== 0 ||
+    ledger.your_balance_minor !== 0;
+  const showEmptyCycleBox =
+    !hasOpenItems &&
+    (hasFilter ||
+      (!latestCP && !hasSettledHistory) ||
+      (!showSettled && hasSettledHistory && !latestCP));
+  const showOpenSection = hasOpenItems || showEmptyCycleBox;
   const showMoreLabel =
     ledger.settled_count > 0
       ? `Show more (${ledger.settled_count} settled ${
@@ -1433,22 +1444,26 @@ export function LedgerFeed({
               </button>
             ))}
           </div>
-          <div className="tag-row-right">
-            <span className="open-sum-badge tabular">
-              Open sum: {formatSignedMinor(ledger.open_cycle_net_minor, groupCurrency)}{' '}
-              {sumMatches ? '✓ matches balance' : '≠ check balance'}
-            </span>
-            {bulkEditEnabled && visibleSelectableIds.length > 0 && (
-              <button
-                type="button"
-                className={`btn btn-sm bulk-select-toggle${selectionMode ? ' is-active' : ''}`}
-                aria-pressed={selectionMode}
-                onClick={toggleSelectionMode}
-              >
-                {selectionMode ? 'Done' : 'Select'}
-              </button>
-            )}
-          </div>
+          {(showOpenSumBadge || (bulkEditEnabled && visibleSelectableIds.length > 0)) && (
+            <div className="tag-row-right">
+              {showOpenSumBadge && (
+                <span className="open-sum-badge tabular">
+                  Open sum: {formatSignedMinor(ledger.open_cycle_net_minor, groupCurrency)}{' '}
+                  {sumMatches ? '✓ matches balance' : '≠ check balance'}
+                </span>
+              )}
+              {bulkEditEnabled && visibleSelectableIds.length > 0 && (
+                <button
+                  type="button"
+                  className={`btn btn-sm bulk-select-toggle${selectionMode ? ' is-active' : ''}`}
+                  aria-pressed={selectionMode}
+                  onClick={toggleSelectionMode}
+                >
+                  {selectionMode ? 'Done' : 'Select'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1522,124 +1537,124 @@ export function LedgerFeed({
         </div>
       )}
 
-      <div className="section-label">
-        <span>
-          Open Cycle · Above {latestCP ? 'Your Settlement Line' : 'First Settlement'}
-        </span>
-      </div>
+      {showOpenSection && (
+        <>
+          <div className="section-label">
+            <span>
+              Open Cycle · Above {latestCP ? 'Your Settlement Line' : 'First Settlement'}
+            </span>
+          </div>
 
-      {hasOpenItems ? (
-        <div className="feed-list">
-          {ledger.due_recurring.map((rule) => (
-            <RecurringSuggestionCard
-              key={rule.id}
-              rule={rule}
-              currency={groupCurrency}
-              paidByLabel={
-                rule.paid_by_user_id === currentUserId
-                  ? 'Paid by you'
-                  : `Paid by ${rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'}`
-              }
-              busy={busyRecurringIds.has(rule.id)}
-              onConfirm={onConfirmRecurring}
-              onSkip={onSkipRecurring}
-              onStop={onStopRecurring}
-              onOpen={onOpenRecurring}
-            />
-          ))}
-          {ledger.open_adjustments.map(renderAdjustmentCard)}
-          {(() => {
-            let openYearMonth = '';
-            return openTimeline.map((entry) => {
-              const ym = getEventYearMonth(entry.date);
-              const showMonthDivider = ym !== '' && ym !== openYearMonth;
-              if (ym) {
-                openYearMonth = ym;
-              }
-              return (
-                <Fragment key={`${entry.kind}:${entry.item.id}`}>
-                  {showMonthDivider && <MonthDivider yearMonth={ym} />}
-                  {entry.kind === 'expense'
-                    ? renderOpenExpenseCard(entry.item)
-                    : renderOpenRefundCard(entry.item)}
-                </Fragment>
-              );
-            });
-          })()}
-          {ledger.open_settlements.map((st) => {
-            const notInvolved = st.caller_involved === false;
-            const fromLabel =
-              st.from_user_id === currentUserId
-                ? 'You'
-                : st.from_name || memberNames[st.from_user_id] || 'Someone';
-            const toLabel =
-              st.to_user_id === currentUserId
-                ? 'you'
-                : st.to_name || memberNames[st.to_user_id] || 'Someone';
-            const fxBadge = formatForeignBadge(
-              st.original_amount_minor,
-              st.original_currency,
-              st.amount_minor,
-              st.currency || groupCurrency,
-            );
-            return (
-              <article
-                key={st.id}
-                className={`ledger-card ledger-card-settlement${notInvolved ? ' ledger-card-non-participant' : ''}`}
-              >
-                <div className="card-main">
-                  <DateBadge date={st.settled_date} />
-                  <div className="card-left">
-                    <div className="card-title-row">
-                      <span>
-                        <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
-                      </span>
-                      <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
-                      {fxBadge && (
-                        <span
-                          className="badge badge-fx tabular"
-                          title={
-                            st.fx_rate
-                              ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}`
-                              : undefined
-                          }
-                        >
-                          {fxBadge}
-                        </span>
-                      )}
+          {hasOpenItems ? (
+            <div className="feed-list">
+              {ledger.due_recurring.map((rule) => (
+                <RecurringSuggestionCard
+                  key={rule.id}
+                  rule={rule}
+                  currency={groupCurrency}
+                  paidByLabel={
+                    rule.paid_by_user_id === currentUserId
+                      ? 'Paid by you'
+                      : `Paid by ${rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'}`
+                  }
+                  busy={busyRecurringIds.has(rule.id)}
+                  onConfirm={onConfirmRecurring}
+                  onSkip={onSkipRecurring}
+                  onStop={onStopRecurring}
+                  onOpen={onOpenRecurring}
+                />
+              ))}
+              {ledger.open_adjustments.map(renderAdjustmentCard)}
+              {(() => {
+                let openYearMonth = '';
+                return openTimeline.map((entry) => {
+                  const ym = getEventYearMonth(entry.date);
+                  const showMonthDivider = ym !== '' && ym !== openYearMonth;
+                  if (ym) {
+                    openYearMonth = ym;
+                  }
+                  return (
+                    <Fragment key={`${entry.kind}:${entry.item.id}`}>
+                      {showMonthDivider && <MonthDivider yearMonth={ym} />}
+                      {entry.kind === 'expense'
+                        ? renderOpenExpenseCard(entry.item)
+                        : renderOpenRefundCard(entry.item)}
+                    </Fragment>
+                  );
+                });
+              })()}
+              {ledger.open_settlements.map((st) => {
+                const notInvolved = st.caller_involved === false;
+                const fromLabel =
+                  st.from_user_id === currentUserId
+                    ? 'You'
+                    : st.from_name || memberNames[st.from_user_id] || 'Someone';
+                const toLabel =
+                  st.to_user_id === currentUserId
+                    ? 'you'
+                    : st.to_name || memberNames[st.to_user_id] || 'Someone';
+                const fxBadge = formatForeignBadge(
+                  st.original_amount_minor,
+                  st.original_currency,
+                  st.amount_minor,
+                  st.currency || groupCurrency,
+                );
+                return (
+                  <article
+                    key={st.id}
+                    className={`ledger-card ledger-card-settlement${notInvolved ? ' ledger-card-non-participant' : ''}`}
+                  >
+                    <div className="card-main">
+                      <DateBadge date={st.settled_date} />
+                      <div className="card-left">
+                        <div className="card-title-row">
+                          <span>
+                            <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
+                          </span>
+                          <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
+                          {fxBadge && (
+                            <span
+                              className="badge badge-fx tabular"
+                              title={
+                                st.fx_rate
+                                  ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}`
+                                  : undefined
+                              }
+                            >
+                              {fxBadge}
+                            </span>
+                          )}
+                        </div>
+                        <div className="card-meta">
+                          {st.note ? `${st.note} · ` : ''}
+                          {notInvolved
+                            ? `Open between ${fromLabel} and ${toLabel}`
+                            : `Open until your cycle hits ${zeroStr}`}
+                        </div>
+                      </div>
+                      <div className="card-right">
+                        <div className={`card-amount tabular ${notInvolved ? 'muted' : 'tone-pos'}`}>
+                          {formatMinor(st.amount_minor, groupCurrency)}
+                        </div>
+                        {notInvolved && (
+                          <div className="card-net card-non-participant-label muted">Not involving you</div>
+                        )}
+                      </div>
                     </div>
-                    <div className="card-meta">
-                      {st.note ? `${st.note} · ` : ''}
-                      {notInvolved
-                        ? `Open between ${fromLabel} and ${toLabel}`
-                        : `Open until your cycle hits ${zeroStr}`}
-                    </div>
-                  </div>
-                  <div className="card-right">
-                    <div className={`card-amount tabular ${notInvolved ? 'muted' : 'tone-pos'}`}>
-                      {formatMinor(st.amount_minor, groupCurrency)}
-                    </div>
-                    {notInvolved && (
-                      <div className="card-net card-non-participant-label muted">Not involving you</div>
-                    )}
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="empty-cycle">
-          {hasFilter
-            ? 'No open items match your current filter.'
-            : latestCP
-              ? `Nothing open above your ${formatShortDate(latestCP.settled_date)} settlement line. Any future edits to settled items will appear as an Adjustment card right here.`
-              : hasSettledHistory
-                ? showSettled
-                  ? 'All items in this group are settled.'
-                  : 'All items in this group are settled. Click Show more below to view settled history.'
-                : 'No expenses yet — click + Add Expense to record your first shared expense.'}
-        </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty-cycle">
+              {hasFilter
+                ? 'No open items match your current filter.'
+                : hasSettledHistory
+                  ? 'All items in this group are settled. Click Show more below to view settled history.'
+                  : 'No expenses yet — click + Add Expense to record your first shared expense.'}
+            </div>
+          )}
+        </>
       )}
 
       {latestCP && renderSettlementLine(latestCP, true)}
