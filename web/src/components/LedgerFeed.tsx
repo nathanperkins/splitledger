@@ -12,7 +12,7 @@ import type {
   SettlementDTO,
   UserCheckpointDTO,
 } from '../api/client';
-import { formatExpenseTitle, splitExpenseDisplay } from '../lib/expenseLabel';
+import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import {
   minorToInputValue,
   formatMinor,
@@ -561,7 +561,7 @@ export function LedgerFeed({
             <div className="card-left">
               <div className="card-title-row">
                 <span>
-                  <span aria-hidden="true">↩</span> {ref.description}
+                  <span aria-hidden="true">↩</span> {formatRefundTitle(ref.description, ref.expense_description)}
                 </span>
                 <span className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}>
                   {isPending ? 'Pending credit' : 'Linked refund'}
@@ -700,7 +700,7 @@ export function LedgerFeed({
           <div className="card-left">
             <div className="card-title-row">
               <span>
-                <span aria-hidden="true">↩</span> {sr.description}
+                <span aria-hidden="true">↩</span> {formatRefundTitle(sr.description)}
               </span>
               <span className="badge badge-ok">Settled refund</span>
             </div>

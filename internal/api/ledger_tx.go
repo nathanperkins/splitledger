@@ -1660,7 +1660,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			continue
 		}
 		refunds = append(refunds, refundToDTO(
-			r, exp.Description, itemNames, members.Names, callerID, latestCallerCP, settledRefundIDs[r.ID],
+			r, expenseDisplayTitle(exp.Payee, exp.Description), itemNames, members.Names, callerID, latestCallerCP, settledRefundIDs[r.ID],
 		))
 	}
 
@@ -1783,7 +1783,19 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 					}
 				}
 			}
+		}
+		summary := a.Summary
+		switch a.Action {
 		case "refund_created", "refund_confirmed":
+			parentTitle := expenseDisplayTitle(exp.Payee, exp.Description)
+			if strings.HasSuffix(summary, " refund on ") {
+				summary = strings.TrimSpace(summary)
+				if parentTitle != "" {
+					summary += " " + parentTitle
+				} else {
+					summary = strings.TrimSuffix(summary, " on")
+				}
+			}
 			if afterStr != "" {
 				var rs refundAuditState
 				if json.Unmarshal([]byte(afterStr), &rs) == nil && rs.AmountMinor > 0 {
@@ -1793,15 +1805,28 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 					} else if a.Action == "refund_confirmed" {
 						label = "Confirmed refund"
 					}
-					detail = fmt.Sprintf("%s of %s on %s (%s)",
-						label, ledger.FormatMinor(rs.AmountMinor), rs.RefundDate, rs.Description)
+					refundDesc := strings.TrimSpace(rs.Description)
+					if refundDesc == "" || refundDesc == "Refund:" {
+						if parentTitle != "" {
+							refundDesc = "Refund: " + parentTitle
+						} else {
+							refundDesc = ""
+						}
+					}
+					if refundDesc != "" {
+						detail = fmt.Sprintf("%s of %s on %s (%s)",
+							label, ledger.FormatMinor(rs.AmountMinor), rs.RefundDate, refundDesc)
+					} else {
+						detail = fmt.Sprintf("%s of %s on %s",
+							label, ledger.FormatMinor(rs.AmountMinor), rs.RefundDate)
+					}
 				}
 			}
 		}
 		history = append(history, HistoryEntryDTO{
 			ID:          a.ID,
 			Event:       a.Action,
-			Summary:     a.Summary,
+			Summary:     summary,
 			Detail:      detail,
 			ActorUserID: a.ActorUserID,
 			ActorName:   members.Names[a.ActorUserID],

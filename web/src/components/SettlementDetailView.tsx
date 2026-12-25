@@ -9,7 +9,7 @@ import {
   type SettlementDTO,
 } from '../api/client';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
-import { splitExpenseDisplay } from '../lib/expenseLabel';
+import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatMinor, formatSignedMinor } from '../lib/money';
 import { DateBadge } from './DateBadge';
 
@@ -766,7 +766,7 @@ export function SettlementDetailView({
                       <div className="card-left">
                         <div className="card-title-row">
                           <span>
-                            <span aria-hidden="true">↩</span> {sr.description}
+                            <span aria-hidden="true">↩</span> {formatRefundTitle(sr.description, sr.parent_description)}
                           </span>
                           <span className="badge badge-ok">Settled refund</span>
                           {sr.category && (

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -1090,5 +1091,102 @@ func TestRefundLegacyItemsAmountCentsFallback(t *testing.T) {
 	}
 	if !strings.Contains(string(rawOut), `"amount_minor":1200`) || strings.Contains(string(rawOut), "amount_cents") {
 		t.Fatalf("re-serialized refund items = %s, want amount_minor only", string(rawOut))
+	}
+}
+
+func TestRefundUsesPayeeFallbackWhenDescriptionBlank(t *testing.T) {
+	ts, sessions, q, alex, sam, _, gA, _ := setupRefundAPITest(t)
+	ctx := context.Background()
+
+	// Create a payee-only expense (no description).
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"payee":           "Target",
+		"description":     "",
+		"expense_date":    "2026-12-23",
+		"amount_minor":    4500,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create payee-only expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var exp ExpenseDetailDTO
+	if err := json.Unmarshal(body, &exp); err != nil {
+		t.Fatalf("decode expense: %v", err)
+	}
+
+	// Create a proportional refund without a custom description.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"refund_date":  "2026-12-24",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_minor": 4000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var created RefundDTO
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("decode refund: %v", err)
+	}
+	if created.Description != "Refund: Target" {
+		t.Fatalf("created.Description = %q, want %q", created.Description, "Refund: Target")
+	}
+	if created.ExpenseDescription != "Target" {
+		t.Fatalf("created.ExpenseDescription = %q, want %q", created.ExpenseDescription, "Target")
+	}
+
+	// Also insert a legacy malformed refund_created activity entry to verify read-time sanitization.
+	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		ID:          db.NewID(),
+		GroupID:     gA,
+		EntityType:  "expense",
+		EntityID:    exp.ID,
+		Action:      "refund_created",
+		ActorUserID: alex.ID,
+		Summary:     "Alex logged a $1.00 refund on ",
+		AfterJson:   sql.NullString{String: `{"amount_minor":100,"refund_date":"2026-12-24","description":"Refund: ","status":"confirmed"}`, Valid: true},
+		CreatedAt:   db.NowRFC3339(),
+	}); err != nil {
+		t.Fatalf("insert legacy activity log: %v", err)
+	}
+
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+exp.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get expense detail status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var detail ExpenseDetailDTO
+	if err := json.Unmarshal(body, &detail); err != nil {
+		t.Fatalf("decode detail: %v", err)
+	}
+	if len(detail.Refunds) != 1 || detail.Refunds[0].ExpenseDescription != "Target" {
+		t.Fatalf("detail.Refunds = %+v, want 1 refund with ExpenseDescription=%q", detail.Refunds, "Target")
+	}
+
+	foundNew := false
+	foundLegacy := false
+	for _, h := range detail.History {
+		if h.Event == "refund_created" && strings.Contains(h.Summary, "$40.00") {
+			foundNew = true
+			if !strings.HasSuffix(h.Summary, "refund on Target") {
+				t.Errorf("new refund history summary = %q, want suffix %q", h.Summary, "refund on Target")
+			}
+			if !strings.Contains(h.Detail, "(Refund: Target)") {
+				t.Errorf("new refund history detail = %q, want to contain %q", h.Detail, "(Refund: Target)")
+			}
+		}
+		if h.Event == "refund_created" && strings.Contains(h.Summary, "$1.00") {
+			foundLegacy = true
+			if !strings.HasSuffix(h.Summary, "refund on Target") {
+				t.Errorf("legacy refund history summary = %q, want suffix %q", h.Summary, "refund on Target")
+			}
+			if !strings.Contains(h.Detail, "(Refund: Target)") {
+				t.Errorf("legacy refund history detail = %q, want to contain %q", h.Detail, "(Refund: Target)")
+			}
+		}
+	}
+	if !foundNew || !foundLegacy {
+		t.Fatalf("expected both new (%v) and legacy (%v) refund_created history entries, got %+v", foundNew, foundLegacy, detail.History)
 	}
 }
