@@ -257,6 +257,103 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert colors["panelBg"] not in ("rgb(255, 255, 255)", "rgb(243, 237, 227)"), f"Expected dark panel bg: {colors}"
             assert colors["panelFg"] != colors["panelBg"], f"Panel fg/bg match in dark mode: {colors}"
             assert_no_horizontal_overflow(page, "desktop dark activity expanded")
+
+            # 1f. Activity Log Filters (category pills, search, member, month, clear/reset, live region & focus)
+            page.emulate_media(color_scheme="light")
+            filter_bar = page.locator(".activity-filter-bar")
+            expect(filter_bar).to_be_visible()
+            live_region = filter_bar.locator('[role="status"][aria-live="polite"]')
+            expect(live_region).to_have_count(1)
+
+            search_input = page.locator("#activity-search")
+            member_select = page.locator("#activity-member-filter")
+            month_select = page.locator("#activity-month-filter")
+            all_rows = page.locator(".activity-row")
+            total_rows = all_rows.count()
+            assert total_rows >= 4, f"Expected seeded + created activity rows, got {total_rows}"
+            expect(live_region).to_have_text(f"Showing all {total_rows} activities")
+            expect(filter_bar.get_by_role("button", name="Clear filters")).to_have_count(0)
+
+            # Category pills
+            filter_bar.get_by_role("button", name="Refunds", exact=True).click()
+            expect(filter_bar.get_by_role("button", name="Refunds", exact=True)).to_have_attribute("aria-pressed", "true")
+            refund_count = all_rows.count()
+            assert 0 < refund_count < total_rows, f"Expected filtered refund subset, got {refund_count}/{total_rows}"
+            expect(live_region).to_have_text(f"Showing {refund_count} of {total_rows} activities")
+            for idx in range(refund_count):
+                badge_text = all_rows.nth(idx).locator(".badge").first.inner_text().strip().lower()
+                assert badge_text.startswith("refund "), f"Unexpected non-refund badge under Refunds pill: {badge_text!r}"
+
+            filter_bar.get_by_role("button", name="Settlements", exact=True).click()
+            settled_count = all_rows.count()
+            assert 0 < settled_count < total_rows
+            for idx in range(settled_count):
+                expect(all_rows.nth(idx).locator(".badge").first).to_have_text("settled")
+
+            filter_bar.get_by_role("button", name="Group & members", exact=True).click()
+            expect(all_rows.filter(has_text="changed default split")).to_be_visible()
+            expect(all_rows.filter(has_text="Trash Service")).to_have_count(0)
+
+            filter_bar.get_by_role("button", name="Recurring rules", exact=True).click()
+            expect(all_rows.filter(has_text="set Trash Service ($45.00) to repeat monthly")).to_be_visible()
+
+            # Clear filters restores full list and returns focus to #activity-search
+            clear_btn = filter_bar.get_by_role("button", name="Clear filters")
+            expect(clear_btn).to_be_visible()
+            clear_btn.click()
+            expect(all_rows).to_have_count(total_rows)
+            expect(search_input).to_be_focused()
+            expect(clear_btn).to_have_count(0)
+            expect(live_region).to_have_text(f"Showing all {total_rows} activities")
+
+            # Search: case-insensitive match on summary & no raw JSON key/syntax leakage
+            search_input.fill("trash service")
+            expect(all_rows.filter(has_text="Trash Service").first).to_be_visible()
+            assert 0 < all_rows.count() < total_rows
+
+            search_input.fill("amount_minor")
+            expect(all_rows).to_have_count(0)
+            expect(page.get_by_text("No activity matches your current filters.")).to_be_visible()
+            expect(live_region).to_have_text(f"Showing 0 of {total_rows} activities")
+
+            search_input.fill("{")
+            expect(all_rows).to_have_count(0)
+
+            # Empty-state Reset filters restores list and returns focus to #activity-search
+            page.get_by_role("button", name="Reset filters").click()
+            expect(all_rows).to_have_count(total_rows)
+            expect(search_input).to_be_focused()
+
+            # Member filter
+            member_select.select_option(label="Sam")
+            sam_count = all_rows.count()
+            assert sam_count < total_rows, f"Expected Sam filter to exclude Alex's rows, got {sam_count}/{total_rows}"
+            expect(all_rows.filter(has_text="Trash Service")).to_have_count(0)
+            for idx in range(sam_count):
+                expect(all_rows.nth(idx).locator(".activity-meta .avatar-inline-meta > span:last-child")).to_have_text("Sam")
+            filter_bar.get_by_role("button", name="Clear filters").click()
+            expect(all_rows).to_have_count(total_rows)
+
+            # Month filter
+            month_values = month_select.evaluate(
+                "el => Array.from(el.options).map(o => o.value).filter(v => v !== 'all')"
+            )
+            assert len(month_values) >= 1, "Expected at least one month option"
+            month_select.select_option(value=month_values[0])
+            month_count = all_rows.count()
+            assert month_count > 0
+            assert page.locator("#panel-activity .month-divider").count() == 1
+            if len(month_values) > 1:
+                assert month_count < total_rows
+
+            # Combined filter producing empty state
+            filter_bar.get_by_role("button", name="Settlements", exact=True).click()
+            search_input.fill("trash service")
+            expect(all_rows).to_have_count(0)
+            expect(page.get_by_text("No activity matches your current filters.")).to_be_visible()
+            page.get_by_role("button", name="Reset filters").click()
+            expect(all_rows).to_have_count(total_rows)
+            assert_no_horizontal_overflow(page, "desktop light activity filtered")
             ctx.close()
 
             # --- 2. Mobile flow (390x844) ---
@@ -287,6 +384,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             assert_no_horizontal_overflow(mob_page, "mobile activity expanded")
             maybe_shot(mob_page, shot_dir, "mobile-activity-expanded.png", full_page=True)
+
+            # Mobile filter controls & zero horizontal overflow check
+            mob_filter_bar = mob_page.locator(".activity-filter-bar")
+            mob_filter_bar.get_by_role("button", name="Expenses", exact=True).click()
+            mob_page.locator("#activity-search").fill("trash")
+            expect(mob_page.locator(".activity-row").filter(has_text="Trash Service")).to_be_visible()
+            assert_no_horizontal_overflow(mob_page, "mobile activity filtered")
+            mob_filter_bar.get_by_role("button", name="Clear filters").click()
+            expect(mob_page.locator("#activity-search")).to_be_focused()
             mob_ctx.close()
         finally:
             browser.close()

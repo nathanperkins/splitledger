@@ -1735,6 +1735,55 @@ dialog::backdrop {
 }
 
 /* Activity Feed */
+.activity-filter-bar {
+  min-inline-size: 0;
+}
+
+.activity-filter-controls {
+  min-inline-size: 0;
+}
+
+.activity-filter-select {
+  flex: 0 1 11rem;
+  min-inline-size: 8.5rem;
+  max-inline-size: 100%;
+}
+
+.activity-category-row {
+  align-items: center;
+}
+
+.activity-filter-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.activity-empty-filtered {
+  display: grid;
+  justify-items: center;
+  gap: 0.65rem;
+}
+
+@media (max-width: 520px) {
+  .activity-filter-controls .search-input {
+    flex: 1 1 100%;
+  }
+
+  .activity-filter-select {
+    flex: 1 1 calc(50% - 0.35rem);
+    min-inline-size: 0;
+  }
+
+  .activity-filter-status {
+    inline-size: 100%;
+    justify-content: space-between;
+    margin-inline-start: 0;
+  }
+}
+
 .activity-row {
   display: grid;
   gap: 0.65rem;
