@@ -32,13 +32,3 @@ output "iap_ssh_command" {
   description = "Command to SSH into the VM securely over IAP."
   value       = "gcloud compute ssh ${google_compute_instance.vm.name} --zone=${google_compute_instance.vm.zone} --project=${var.project_id} --tunnel-through-iap"
 }
-
-output "github_wif_provider" {
-  description = "Full Workload Identity Pool Provider resource name for GitHub Actions (null when github_repository is unset)."
-  value       = try(google_iam_workload_identity_pool_provider.github[0].name, null)
-}
-
-output "github_actions_service_account" {
-  description = "Least-privilege service account email for GitHub Actions image pushes (null when github_repository is unset)."
-  value       = try(google_service_account.github_actions[0].email, null)
-}

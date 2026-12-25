@@ -103,6 +103,7 @@ jobs:
           push: false
           tags: splitledger:trivy-scan
           cache-from: type=gha
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
 
       - name: Run Trivy container image scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

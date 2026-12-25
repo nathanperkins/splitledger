@@ -56,7 +56,7 @@ CURRENT_IMAGE="$(sudo awk -F= '$1 == "SPLITLEDGER_IMAGE" { print substr($0, inde
 
 if [[ "$ROLLBACK" == "true" && -z "$TARGET_IMAGE" ]]; then
   if ! sudo test -s "$PREV_FILE"; then
-    echo "ERROR: no previous image recorded at ${PREV_FILE}. Pass an explicit TAG (e.g. task deploy:rollback TAG=sha-abc1234)." >&2
+    echo "ERROR: no previous image recorded at ${PREV_FILE}. Pass an explicit TAG (e.g. task deploy:rollback TAG=v1.0.0)." >&2
     exit 1
   fi
   TARGET_IMAGE="$(sudo cat "$PREV_FILE")"

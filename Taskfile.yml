@@ -359,10 +359,11 @@ tasks:
       - terraform -chdir=deploy/terraform output
 
   deploy:
-    desc: "Deploy everything (Terraform, compose, local envs if present, image, cloudflared, verify)"
+    desc: "Deploy everything (Terraform, build/push image, compose, local envs if present, cloudflared, verify)"
     env:
       TAG: '{{.TAG | default "latest"}}'
       SKIP_TF: '{{.SKIP_TF | default "false"}}'
+      SKIP_BUILD: '{{.SKIP_BUILD | default "false"}}'
       SKIP_ENV: '{{.SKIP_ENV | default "false"}}'
       SKIP_VERIFY: '{{.SKIP_VERIFY | default "false"}}'
       AUTO_APPROVE: '{{.AUTO_APPROVE | default "false"}}'
@@ -370,12 +371,13 @@ tasks:
     cmds:
       - ./deploy/scripts/deploy-all.sh
 
-  deploy:setup-gh-vars:
-    desc: Set GitHub Actions WIF and Artifact Registry repo variables from Terraform outputs
+  deploy:push-image:
+    desc: "Build and push linux/amd64 SplitLedger image to Artifact Registry (default TAG=latest)"
     env:
-      GITHUB_REPO: '{{.GITHUB_REPO}}'
+      TAG: '{{.TAG | default "latest"}}'
+      IMAGE_REPO: '{{.IMAGE_REPO}}'
     cmds:
-      - ./deploy/scripts/setup-gh-vars.sh
+      - ./deploy/scripts/push-image.sh "$TAG"
 
   deploy:sync-compose:
     desc: Upload deploy/docker-compose.yml to the VM and apply it
@@ -395,7 +397,7 @@ tasks:
       - ./deploy/scripts/update.sh "$TAG"
 
   deploy:rollback:
-    desc: "Roll back SplitLedger to the previous image (or explicit TAG=sha-abc1234)"
+    desc: "Roll back SplitLedger to the previous image (or explicit TAG=v1.0.0)"
     env:
       TAG: '{{.TAG}}'
     cmds:

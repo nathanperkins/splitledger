@@ -55,10 +55,10 @@ validate_tail() {
   fi
 }
 
-validate_github_repo() {
-  local repo="$1"
-  if ! [[ "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || [[ "$repo" == *..* ]]; then
-    echo "ERROR: invalid GITHUB_REPO (expected OWNER/REPO): ${repo}" >&2
+validate_artifact_image() {
+  local img="$1"
+  if ! [[ "$img" =~ ^[a-z0-9][a-z0-9-]*-docker\.pkg\.dev/[a-z0-9-]+/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$ ]] || [[ "$img" == *..* ]]; then
+    echo "ERROR: invalid Artifact Registry image path (expected <region>-docker.pkg.dev/<project>/<repo>/<image> without tag): ${img}" >&2
     exit 1
   fi
 }
@@ -89,10 +89,7 @@ load_tf_outputs() {
     echo "ERROR: invalid backup_bucket from Terraform output: ${TF_BACKUP_BUCKET}" >&2
     exit 1
   fi
-  if ! [[ "$TF_ARTIFACT_IMAGE" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[A-Za-z0-9._/-]+$ ]] || [[ "$TF_ARTIFACT_IMAGE" == *..* ]]; then
-    echo "ERROR: invalid artifact_registry_image from Terraform output: ${TF_ARTIFACT_IMAGE}" >&2
-    exit 1
-  fi
+  validate_artifact_image "$TF_ARTIFACT_IMAGE"
 }
 
 vm_ssh() {
