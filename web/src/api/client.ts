@@ -239,6 +239,7 @@ export type CreateRecurringInput = components['schemas']['CreateRecurringInputBo
 export type ConfirmRecurringInput = components['schemas']['ConfirmRecurringInputBody'];
 export type PushConfigDTO = components['schemas']['PushConfigDTO'];
 export type PushSubscriptionDTO = components['schemas']['PushSubscriptionDTO'];
+export type PushTestResultDTO = components['schemas']['PushTestResultDTO'];
 export type SubscribePushInput = components['schemas']['SubscribePushInputBody'];
 export type GroupInviteCreatedDTO = components['schemas']['GroupInviteCreatedDTO'];
 export type InvitePreviewDTO = components['schemas']['InvitePreviewDTO'];
@@ -1469,6 +1470,11 @@ export const api = {
       body,
     });
   },
+
+  testPush: () =>
+    request<PushTestResultDTO>('/api/push/test', {
+      method: 'POST',
+    }),
 
   createGroupInvite: (groupId: string) =>
     request<GroupInviteCreatedDTO>(

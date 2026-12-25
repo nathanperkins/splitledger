@@ -108,6 +108,45 @@ func (q *Queries) ListPushSubscriptionsForGroupMembers(ctx context.Context, grou
 	return items, nil
 }
 
+const listPushSubscriptionsForUser = `-- name: ListPushSubscriptionsForUser :many
+SELECT id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at
+FROM push_subscriptions
+WHERE user_id = ?
+ORDER BY created_at ASC, id ASC
+`
+
+func (q *Queries) ListPushSubscriptionsForUser(ctx context.Context, userID string) ([]PushSubscription, error) {
+	rows, err := q.db.QueryContext(ctx, listPushSubscriptionsForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PushSubscription{}
+	for rows.Next() {
+		var i PushSubscription
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Endpoint,
+			&i.P256dh,
+			&i.Auth,
+			&i.UserAgent,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertPushSubscription = `-- name: UpsertPushSubscription :one
 INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)

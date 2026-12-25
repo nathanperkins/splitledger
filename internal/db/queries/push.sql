@@ -29,3 +29,9 @@ ORDER BY ps.created_at ASC, ps.id ASC;
 SELECT COUNT(*) AS count
 FROM push_subscriptions
 WHERE user_id = ?;
+
+-- name: ListPushSubscriptionsForUser :many
+SELECT *
+FROM push_subscriptions
+WHERE user_id = ?
+ORDER BY created_at ASC, id ASC;

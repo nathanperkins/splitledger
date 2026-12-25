@@ -53,6 +53,7 @@ type server struct {
 	importSem           chan struct{}
 	importLimiter       *receiptRateLimiter
 	pushSubLimiter      *receiptRateLimiter
+	pushTestLimiter     *receiptRateLimiter
 	inviteCreateLimiter *receiptRateLimiter
 	inviteAccessLimiter *receiptRateLimiter
 	dupCheckLimiter     *receiptRateLimiter
@@ -111,6 +112,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		importSem:           make(chan struct{}, maxConcurrentImportParses),
 		importLimiter:       newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
 		pushSubLimiter:      newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
+		pushTestLimiter:     newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
 		inviteCreateLimiter: newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
 		inviteAccessLimiter: newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
 		dupCheckLimiter:     newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
