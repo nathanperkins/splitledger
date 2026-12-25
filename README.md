@@ -1,6 +1,6 @@
 # SplitLedger
 
-A couple-first shared expense ledger with **per-user settlement lines**, **linked full-order and itemized refunds**, **AI itemized receipt scanning**, **ephemeral statement imports with private drafts**, **Venmo settle-up**, **recurring monthly bills**, **tag-based net spending**, and **Web Push PWA notifications**.
+A shared expense ledger for splitting bills and settling up cleanly — featuring **linked full-order and itemized refunds**, **AI itemized receipt scanning**, **ephemeral statement imports with private drafts**, **Venmo settle-up**, **recurring monthly bills**, **tag-based net spending**, and **Web Push PWA notifications**.
 
 Designed as a responsive desktop and mobile installable web app (PWA) powered by a Go + SQLite backend and a React + TypeScript frontend.
 
