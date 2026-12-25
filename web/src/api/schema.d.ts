@@ -2749,6 +2749,7 @@ export interface components {
             checkpoint_seq: number;
             /** Format: int64 */
             comment_count: number;
+            created_at: string;
             description: string;
             expense_date: string;
             expense_id: string;
@@ -2780,6 +2781,7 @@ export interface components {
             checkpoint_label: string;
             /** Format: int64 */
             checkpoint_seq: number;
+            created_at: string;
             credited_by_user: {
                 [key: string]: number;
             };

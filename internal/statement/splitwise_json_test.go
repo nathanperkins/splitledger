@@ -743,3 +743,257 @@ func TestMapSplitwiseCategoryFallbackHints(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSplitwiseJSONSourceTimestampsAndOrder(t *testing.T) {
+	payload := []byte(`{
+		"user": { "id": 100, "first_name": "Nathan", "last_name": "P" },
+		"groups": [
+			{
+				"id": 77,
+				"name": "Home",
+				"members": [
+					{ "id": 100, "first_name": "Nathan", "last_name": "P" },
+					{ "id": 200, "first_name": "Wanlin", "last_name": "L" }
+				]
+			}
+		],
+		"expenses": [
+			{
+				"id": 1,
+				"group_id": 77,
+				"description": "Pre-cutoff rent",
+				"payment": false,
+				"cost": "100.00",
+				"currency_code": "USD",
+				"date": "2026-11-20T00:00:00Z",
+				"created_at": "2026-11-20T12:00:00Z",
+				"users": [
+					{ "user_id": 200, "paid_share": "100.00", "owed_share": "50.00" },
+					{ "user_id": 100, "paid_share": "0.00", "owed_share": "50.00" }
+				]
+			},
+			{
+				"id": 2,
+				"group_id": 77,
+				"description": "Starbucks auto reload",
+				"payment": false,
+				"cost": "25.00",
+				"currency_code": "USD",
+				"date": "2026-12-23T00:00:00Z",
+				"created_at": "2026-12-23T12:00:00-08:00",
+				"updated_at": "2026-12-23T12:05:00-08:00",
+				"users": [
+					{ "user_id": 200, "paid_share": "25.00", "owed_share": "0.00" },
+					{ "user_id": 100, "paid_share": "0.00", "owed_share": "25.00" }
+				]
+			},
+			{
+				"id": 3,
+				"group_id": 77,
+				"description": "Payment",
+				"payment": true,
+				"cost": "50.00",
+				"currency_code": "USD",
+				"date": "2026-12-23T00:00:00Z",
+				"created_at": "2026-12-23T18:00:00Z",
+				"repayments": [
+					{ "from": 200, "to": 100, "amount": "50.00" }
+				]
+			}
+		]
+	}`)
+
+	res, err := ParseSplitwiseJSON(payload, SplitwiseParseOptions{
+		SplitwiseGroupID:      77,
+		DateFrom:              "2026-12-01",
+		IncludeSettlements:    true,
+		IncludeOpeningBalance: true,
+		MemberMap: map[int64]string{
+			100: "u_nathan",
+			200: "u_wanlin",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON: %v", err)
+	}
+	if len(res.Rows) != 3 {
+		t.Fatalf("expected 3 rows (opening balance, payment, Starbucks), got %d: %+v", len(res.Rows), res.Rows)
+	}
+
+	// Row 0: Opening balance carry-forward starts at dateFromT00:00:00.000000000Z.
+	ob := res.Rows[0]
+	if ob.Metadata["splitwise_opening_balance"] != "true" {
+		t.Fatalf("expected row 0 to be opening balance, got %+v", ob)
+	}
+	if ob.SourceCreatedAt != "2026-12-01T00:00:00.000000000Z" || ob.SourceUpdatedAt != "2026-12-01T00:00:00.000000000Z" {
+		t.Fatalf("unexpected opening balance timestamps: created=%q updated=%q", ob.SourceCreatedAt, ob.SourceUpdatedAt)
+	}
+
+	// Row 1: Payment (18:00Z) sorts BEFORE Starbucks (12:00-08:00 == 20:00Z), and missing updated_at falls back to created_at.
+	pmt := res.Rows[1]
+	if !pmt.IsSettlement || pmt.Date != "2026-12-23" {
+		t.Fatalf("expected row 1 to be settlement on 2026-12-23, got %+v", pmt)
+	}
+	if pmt.SourceCreatedAt != "2026-12-23T18:00:00.000000000Z" || pmt.SourceUpdatedAt != "2026-12-23T18:00:00.000000000Z" {
+		t.Fatalf("unexpected payment timestamps: created=%q updated=%q", pmt.SourceCreatedAt, pmt.SourceUpdatedAt)
+	}
+	if _, exists := pmt.Metadata["splitwise_created_at"]; exists {
+		t.Fatalf("metadata must not contain splitwise_created_at: %+v", pmt.Metadata)
+	}
+
+	// Row 2: Starbucks with -08:00 offset normalizes to UTC 20:00Z / 20:05Z and keeps metadata clean.
+	sb := res.Rows[2]
+	if sb.Description != "Starbucks auto reload" || sb.Date != "2026-12-23" {
+		t.Fatalf("expected row 2 to be Starbucks auto reload on 2026-12-23, got %+v", sb)
+	}
+	if sb.SourceCreatedAt != "2026-12-23T20:00:00.000000000Z" || sb.SourceUpdatedAt != "2026-12-23T20:05:00.000000000Z" {
+		t.Fatalf("unexpected Starbucks timestamps: created=%q updated=%q", sb.SourceCreatedAt, sb.SourceUpdatedAt)
+	}
+	if _, exists := sb.Metadata["splitwise_created_at"]; exists {
+		t.Fatalf("metadata must not contain splitwise_created_at: %+v", sb.Metadata)
+	}
+}
+
+func TestParseSplitwiseJSONSourceTimestampsEdgeCasesAndFXPartition(t *testing.T) {
+	payload := []byte(`{
+		"user": { "id": 100, "first_name": "Nathan", "last_name": "P" },
+		"groups": [
+			{
+				"id": 88,
+				"name": "Japan Trip",
+				"members": [
+					{ "id": 100, "first_name": "Nathan", "last_name": "P" },
+					{ "id": 200, "first_name": "Wanlin", "last_name": "L" }
+				]
+			}
+		],
+		"expenses": [
+			{
+				"id": 10,
+				"group_id": 88,
+				"description": "Pre-cutoff JPY dinner",
+				"payment": false,
+				"cost": "1000",
+				"currency_code": "JPY",
+				"date": "2026-11-28T00:00:00Z",
+				"created_at": "2026-11-28T19:00:00+09:00",
+				"updated_at": "not-a-timestamp",
+				"users": [
+					{ "user_id": 200, "paid_share": "1000", "owed_share": "0" },
+					{ "user_id": 100, "paid_share": "0", "owed_share": "1000" }
+				]
+			},
+			{
+				"id": 11,
+				"group_id": 88,
+				"description": "Pre-cutoff JPY settlement",
+				"payment": true,
+				"cost": "1000",
+				"currency_code": "JPY",
+				"date": "2026-11-29T00:00:00Z",
+				"created_at": "2026-11-29T12:00:00Z",
+				"repayments": [
+					{ "from": 200, "to": 100, "amount": "1000" }
+				]
+			},
+			{
+				"id": 12,
+				"group_id": 88,
+				"description": "Pre-cutoff USD coffee",
+				"payment": false,
+				"cost": "10.00",
+				"currency_code": "USD",
+				"date": "2026-11-30T00:00:00Z",
+				"created_at": "2026-11-30T10:00:00Z",
+				"users": [
+					{ "user_id": 200, "paid_share": "10.00", "owed_share": "0.00" },
+					{ "user_id": 100, "paid_share": "0.00", "owed_share": "10.00" }
+				]
+			},
+			{
+				"id": 13,
+				"group_id": 88,
+				"description": "Post-cutoff backdated-created FX ramen",
+				"payment": false,
+				"cost": "2000",
+				"currency_code": "JPY",
+				"date": "2026-12-02T00:00:00Z",
+				"created_at": "2026-11-28T05:00:00.123456Z",
+				"updated_at": "2026-11-28T15:00:00.987654+09:00",
+				"users": [
+					{ "user_id": 200, "paid_share": "2000", "owed_share": "0" },
+					{ "user_id": 100, "paid_share": "0", "owed_share": "2000" }
+				]
+			},
+			{
+				"id": 14,
+				"group_id": 88,
+				"description": "Malformed timestamp snack",
+				"payment": false,
+				"cost": "5.00",
+				"currency_code": "USD",
+				"date": "2026-12-03T00:00:00Z",
+				"created_at": "garbage",
+				"updated_at": "also-garbage",
+				"users": [
+					{ "user_id": 200, "paid_share": "5.00", "owed_share": "0.00" },
+					{ "user_id": 100, "paid_share": "0.00", "owed_share": "5.00" }
+				]
+			}
+		]
+	}`)
+
+	res, err := ParseSplitwiseJSON(payload, SplitwiseParseOptions{
+		SplitwiseGroupID:      88,
+		TargetCurrency:        "USD",
+		DateFrom:              "2026-12-01",
+		IncludeSettlements:    true,
+		IncludeOpeningBalance: true,
+		FXResolver: func(from, to, date string) (string, string, string, error) {
+			return "0.01", date, "manual", nil
+		},
+		MemberMap: map[int64]string{
+			100: "u_nathan",
+			200: "u_wanlin",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON: %v", err)
+	}
+	if len(res.Rows) != 3 {
+		t.Fatalf("expected 3 rows (opening balance, ramen, snack), got %d: %+v", len(res.Rows), res.Rows)
+	}
+
+	// Pre-cutoff FX dinner ($10) + pre-cutoff FX settlement (-$10) MUST net to $0.00 without
+	// bleeding post-cutoff ramen ($20, created_at 2026-11-28T05:00:00.123456Z < dateFrom) into preCutoffNet.
+	// Only pre-cutoff USD coffee ($10) remains in opening balance!
+	if res.PreCutoffBalances["u_wanlin"] != 1000 || res.PreCutoffBalances["u_nathan"] != -1000 {
+		t.Fatalf("post-cutoff FX row bled into preCutoffNet: %+v", res.PreCutoffBalances)
+	}
+
+	ob := res.Rows[0]
+	if ob.Metadata["splitwise_opening_balance"] != "true" {
+		t.Fatalf("expected opening balance row first, got %+v", ob)
+	}
+	// openingTS must be clamped 1ns before earliest post-cutoff SourceCreatedAt (2026-11-28T05:00:00.123456000Z).
+	wantOpeningTS := "2026-11-28T05:00:00.123455999Z"
+	if ob.SourceCreatedAt != wantOpeningTS || ob.SourceUpdatedAt != wantOpeningTS {
+		t.Fatalf("expected openingTS clamped to %q, got created=%q updated=%q", wantOpeningTS, ob.SourceCreatedAt, ob.SourceUpdatedAt)
+	}
+
+	ramen := res.Rows[1]
+	if ramen.Description != "Post-cutoff backdated-created FX ramen" {
+		t.Fatalf("expected ramen row second, got %+v", ramen)
+	}
+	if ramen.SourceCreatedAt != "2026-11-28T05:00:00.123456000Z" || ramen.SourceUpdatedAt != "2026-11-28T06:00:00.987654000Z" {
+		t.Fatalf("unexpected fractional/offset normalized ramen timestamps: created=%q updated=%q", ramen.SourceCreatedAt, ramen.SourceUpdatedAt)
+	}
+
+	snack := res.Rows[2]
+	if snack.Description != "Malformed timestamp snack" {
+		t.Fatalf("expected snack row third, got %+v", snack)
+	}
+	if snack.SourceCreatedAt != "" || snack.SourceUpdatedAt != "" {
+		t.Fatalf("expected malformed timestamps to normalize to empty strings, got created=%q updated=%q", snack.SourceCreatedAt, snack.SourceUpdatedAt)
+	}
+}

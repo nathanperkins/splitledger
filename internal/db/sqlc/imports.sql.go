@@ -96,10 +96,11 @@ INSERT INTO import_draft_rows (
     fingerprint, duplicate_of_expense_id, duplicate_reason,
     replace_existing, replace_expense_id,
     suggested_parent_expense_id, selected, committed_at,
-    committed_expense_id, committed_refund_id, committed_settlement_id
+    committed_expense_id, committed_refund_id, committed_settlement_id,
+    source_created_at, source_updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source, source_created_at, source_updated_at
 `
 
 type CreateImportDraftRowParams struct {
@@ -132,6 +133,8 @@ type CreateImportDraftRowParams struct {
 	CommittedExpenseID       sql.NullString `json:"committed_expense_id"`
 	CommittedRefundID        sql.NullString `json:"committed_refund_id"`
 	CommittedSettlementID    sql.NullString `json:"committed_settlement_id"`
+	SourceCreatedAt          sql.NullString `json:"source_created_at"`
+	SourceUpdatedAt          sql.NullString `json:"source_updated_at"`
 }
 
 func (q *Queries) CreateImportDraftRow(ctx context.Context, arg CreateImportDraftRowParams) (ImportDraftRow, error) {
@@ -165,6 +168,8 @@ func (q *Queries) CreateImportDraftRow(ctx context.Context, arg CreateImportDraf
 		arg.CommittedExpenseID,
 		arg.CommittedRefundID,
 		arg.CommittedSettlementID,
+		arg.SourceCreatedAt,
+		arg.SourceUpdatedAt,
 	)
 	var i ImportDraftRow
 	err := row.Scan(
@@ -203,6 +208,8 @@ func (q *Queries) CreateImportDraftRow(ctx context.Context, arg CreateImportDraf
 		&i.FxRate,
 		&i.FxRateDate,
 		&i.FxSource,
+		&i.SourceCreatedAt,
+		&i.SourceUpdatedAt,
 	)
 	return i, err
 }
@@ -258,7 +265,7 @@ func (q *Queries) GetImportDraftByID(ctx context.Context, id string) (ImportDraf
 }
 
 const getImportDraftRow = `-- name: GetImportDraftRow :one
-SELECT id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source FROM import_draft_rows
+SELECT id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source, source_created_at, source_updated_at FROM import_draft_rows
 WHERE id = ? AND draft_id = ?
 `
 
@@ -306,6 +313,8 @@ func (q *Queries) GetImportDraftRow(ctx context.Context, arg GetImportDraftRowPa
 		&i.FxRate,
 		&i.FxRateDate,
 		&i.FxSource,
+		&i.SourceCreatedAt,
+		&i.SourceUpdatedAt,
 	)
 	return i, err
 }
@@ -345,7 +354,7 @@ func (q *Queries) ListDraftReferencedStubUserIDs(ctx context.Context, draftID st
 }
 
 const listImportDraftRows = `-- name: ListImportDraftRows :many
-SELECT id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source FROM import_draft_rows
+SELECT id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source, source_created_at, source_updated_at FROM import_draft_rows
 WHERE draft_id = ?
 ORDER BY row_index ASC, rowid ASC
 `
@@ -395,6 +404,8 @@ func (q *Queries) ListImportDraftRows(ctx context.Context, draftID string) ([]Im
 			&i.FxRate,
 			&i.FxRateDate,
 			&i.FxSource,
+			&i.SourceCreatedAt,
+			&i.SourceUpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -502,7 +513,7 @@ SET committed_at = ?,
     committed_settlement_id = ?,
     selected = 0
 WHERE id = ? AND draft_id = ? AND committed_at IS NULL
-RETURNING id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
+RETURNING id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source, source_created_at, source_updated_at
 `
 
 type MarkImportDraftRowCommittedParams struct {
@@ -560,6 +571,8 @@ func (q *Queries) MarkImportDraftRowCommitted(ctx context.Context, arg MarkImpor
 		&i.FxRate,
 		&i.FxRateDate,
 		&i.FxSource,
+		&i.SourceCreatedAt,
+		&i.SourceUpdatedAt,
 	)
 	return i, err
 }
@@ -573,7 +586,7 @@ SET currency = ?,
     fx_rate_date = ?,
     fx_source = ?
 WHERE id = ? AND draft_id = ? AND committed_at IS NULL
-RETURNING id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
+RETURNING id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source, source_created_at, source_updated_at
 `
 
 type SetImportDraftRowFXParams struct {
@@ -635,6 +648,8 @@ func (q *Queries) SetImportDraftRowFX(ctx context.Context, arg SetImportDraftRow
 		&i.FxRate,
 		&i.FxRateDate,
 		&i.FxSource,
+		&i.SourceCreatedAt,
+		&i.SourceUpdatedAt,
 	)
 	return i, err
 }
@@ -680,7 +695,7 @@ SET row_date = ?,
     suggested_parent_expense_id = ?,
     selected = ?
 WHERE id = ? AND draft_id = ? AND committed_at IS NULL
-RETURNING id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
+RETURNING id, draft_id, row_index, row_date, payee, description, amount_minor, is_refund, is_settlement, settlement_to_user_id, settlement_method, note, category, tags_json, metadata_json, paid_by_user_id, split_mode, split_config_json, fingerprint, duplicate_of_expense_id, duplicate_reason, replace_existing, replace_expense_id, suggested_parent_expense_id, selected, committed_at, committed_expense_id, committed_refund_id, committed_settlement_id, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source, source_created_at, source_updated_at
 `
 
 type UpdateImportDraftRowParams struct {
@@ -774,6 +789,8 @@ func (q *Queries) UpdateImportDraftRow(ctx context.Context, arg UpdateImportDraf
 		&i.FxRate,
 		&i.FxRateDate,
 		&i.FxSource,
+		&i.SourceCreatedAt,
+		&i.SourceUpdatedAt,
 	)
 	return i, err
 }

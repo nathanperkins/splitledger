@@ -2903,3 +2903,121 @@ func TestMigration019ActivityLogsActionIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestMigration019To020ImportSourceTimestamps(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_020.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-020 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "020_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if !slices.Contains(preVersions, "019_activity_logs_action_idx.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-020 migrations to include 019_activity_logs_action_idx.sql, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	// Seed a pre-020 import draft + row before upgrading.
+	if _, err := preDB.ExecContext(ctx, `INSERT INTO users (id, email, name, created_at) VALUES ('u_mig20', 'mig20@example.com', 'Mig20', ?)`, now); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("seed user: %v", err)
+	}
+	if _, err := preDB.ExecContext(ctx, `INSERT INTO groups (id, name, created_at) VALUES ('g_mig20', 'Mig20 Group', ?)`, now); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("seed group: %v", err)
+	}
+	if _, err := preDB.ExecContext(ctx, `INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, filename_hint, warnings_json, created_at, updated_at) VALUES ('d_mig20', 'u_mig20', 'g_mig20', 'generic', 'local_csv', 'old.csv', '[]', ?, ?)`, now, now); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("seed import_draft: %v", err)
+	}
+	if _, err := preDB.ExecContext(ctx, `INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint) VALUES ('r_mig20', 'd_mig20', 0, '2026-12-01', 'Legacy Row', 1500, 'u_mig20', 'fp_mig20')`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("seed import_draft_row: %v", err)
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-020 db: %v", err)
+	}
+
+	// Upgrade to latest (includes 020_import_source_timestamps.sql).
+	sqlDB, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("reopen and migrate db: %v", err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	q := sqlc.New(sqlDB)
+	legacyRow, err := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{ID: "r_mig20", DraftID: "d_mig20"})
+	if err != nil {
+		t.Fatalf("get legacy draft row: %v", err)
+	}
+	if legacyRow.SourceCreatedAt.Valid || legacyRow.SourceUpdatedAt.Valid {
+		t.Fatalf("expected legacy row source timestamps to be NULL, got created=%+v updated=%+v", legacyRow.SourceCreatedAt, legacyRow.SourceUpdatedAt)
+	}
+
+	newRow, err := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
+		ID:              "r_mig20_new",
+		DraftID:         "d_mig20",
+		RowIndex:        1,
+		RowDate:         "2026-12-23",
+		Description:     "Splitwise Row",
+		AmountMinor:     2500,
+		TagsJson:        "[]",
+		MetadataJson:    "{}",
+		PaidByUserID:    "u_mig20",
+		SplitMode:       "default",
+		SplitConfigJson: "{}",
+		Fingerprint:     "fp_mig20_new",
+		Selected:        1,
+		SourceCreatedAt: sql.NullString{String: "2026-12-23T20:00:00.000000000Z", Valid: true},
+		SourceUpdatedAt: sql.NullString{String: "2026-12-23T20:05:00.000000000Z", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("create draft row with source timestamps: %v", err)
+	}
+	if !newRow.SourceCreatedAt.Valid || newRow.SourceCreatedAt.String != "2026-12-23T20:00:00.000000000Z" {
+		t.Fatalf("unexpected source_created_at: %+v", newRow.SourceCreatedAt)
+	}
+	if !newRow.SourceUpdatedAt.Valid || newRow.SourceUpdatedAt.String != "2026-12-23T20:05:00.000000000Z" {
+		t.Fatalf("unexpected source_updated_at: %+v", newRow.SourceUpdatedAt)
+	}
+}

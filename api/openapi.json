@@ -4926,6 +4926,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "created_at": {
+            "type": "string"
+          },
           "description": {
             "type": "string"
           },
@@ -5021,7 +5024,8 @@
           "removed_above_line",
           "comment_count",
           "reactions",
-          "splits"
+          "splits",
+          "created_at"
         ],
         "type": "object"
       },
@@ -5044,6 +5048,9 @@
           "checkpoint_seq": {
             "format": "int64",
             "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
           },
           "credited_by_user": {
             "additionalProperties": {
@@ -5101,7 +5108,8 @@
           "credited_minor",
           "caller_involved",
           "user_net_minor",
-          "credited_by_user"
+          "credited_by_user",
+          "created_at"
         ],
         "type": "object"
       },

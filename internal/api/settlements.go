@@ -96,6 +96,7 @@ type SettledItemDTO struct {
 	CommentCount       int64              `json:"comment_count"`
 	Reactions          []ReactionGroupDTO `json:"reactions"`
 	Splits             map[string]int64   `json:"splits"`
+	CreatedAt          string             `json:"created_at"`
 }
 
 // SettlementDTO describes a recorded payment between two group members.
@@ -740,6 +741,10 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	for _, exp := range expRows {
 		expByID[exp.ID] = exp
 	}
+	refundByID := make(map[string]sqlc.Refund, len(dd.refundRows))
+	for _, r := range dd.refundRows {
+		refundByID[r.ID] = r
+	}
 
 	type settledNonCallerExp struct {
 		exp sqlc.Expense
@@ -1177,6 +1182,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CommentCount:       commentCounts[sn.ExpenseID],
 				Reactions:          groupReactions(expReactions[sn.ExpenseID], members.Names, caller.ID),
 				Splits:             parseSplitsJSON(sn.SplitsJson),
+				CreatedAt:          firstNonEmpty(exp.CreatedAt, sn.CreatedAt),
 			})
 		}
 
@@ -1240,6 +1246,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CommentCount:       commentCounts[sn.ExpenseID],
 				Reactions:          groupReactions(expReactions[sn.ExpenseID], members.Names, caller.ID),
 				Splits:             parseSplitsJSON(sn.SplitsJson),
+				CreatedAt:          firstNonEmpty(exp.CreatedAt, sn.CreatedAt),
 			})
 		}
 
@@ -1259,6 +1266,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				}
 			}
 			cp := cpByID[rs.UserCheckpointID]
+			ref := refundByID[rs.RefundID]
 			settledRefunds = append(settledRefunds, SettledRefundDTO{
 				SnapshotID:       rs.ID,
 				RefundID:         rs.RefundID,
@@ -1276,6 +1284,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CallerInvolved:   true,
 				UserNetMinor:     rs.UserNetMinor,
 				CreditedByUser:   parseSplitsJSON(rs.SplitsJson),
+				CreatedAt:        firstNonEmpty(ref.CreatedAt, rs.CreatedAt),
 			})
 		}
 
@@ -1312,6 +1321,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CallerInvolved:   false,
 				UserNetMinor:     0,
 				CreditedByUser:   parseSplitsJSON(rs.SplitsJson),
+				CreatedAt:        firstNonEmpty(sc.r.CreatedAt, rs.CreatedAt),
 			})
 		}
 	}
@@ -1387,6 +1397,13 @@ type createSettlementTxResult struct {
 	PushBody            string
 }
 
+func firstNonEmpty(primary, fallback string) string {
+	if s := strings.TrimSpace(primary); s != "" {
+		return s
+	}
+	return fallback
+}
+
 func (s *server) createSettlementTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -1395,7 +1412,7 @@ func (s *server) createSettlementTx(
 	members groupMembersData,
 	fromID, toID string,
 	amountMinor int64,
-	method, note, settledDate, now string,
+	method, note, settledDate, createdAt, now string,
 	fxRes *resolvedFX,
 	skipActivityLog bool,
 ) (createSettlementTxResult, error) {
@@ -1409,7 +1426,7 @@ func (s *server) createSettlementTx(
 		Note:        note,
 		SettledDate: settledDate,
 		CreatedBy:   caller.ID,
-		CreatedAt:   now,
+		CreatedAt:   firstNonEmpty(createdAt, now),
 	})
 	if err != nil {
 		return createSettlementTxResult{}, err
@@ -1610,7 +1627,8 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			return huma.Error422UnprocessableEntity("to_user_id must be a group member")
 		}
 
-		res, err = s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, fxRes.canonicalAmountMinor, method, note, settledDate, db.NowRFC3339(), &fxRes, false)
+		now := db.NowRFC3339()
+		res, err = s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, fxRes.canonicalAmountMinor, method, note, settledDate, now, now, &fxRes, false)
 		return err
 	})
 	if err != nil {

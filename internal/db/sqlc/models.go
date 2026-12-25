@@ -224,6 +224,8 @@ type ImportDraftRow struct {
 	FxRate                   sql.NullString `json:"fx_rate"`
 	FxRateDate               sql.NullString `json:"fx_rate_date"`
 	FxSource                 string         `json:"fx_source"`
+	SourceCreatedAt          sql.NullString `json:"source_created_at"`
+	SourceUpdatedAt          sql.NullString `json:"source_updated_at"`
 }
 
 type PushSubscription struct {

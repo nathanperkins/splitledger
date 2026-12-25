@@ -54,9 +54,10 @@ INSERT INTO import_draft_rows (
     fingerprint, duplicate_of_expense_id, duplicate_reason,
     replace_existing, replace_expense_id,
     suggested_parent_expense_id, selected, committed_at,
-    committed_expense_id, committed_refund_id, committed_settlement_id
+    committed_expense_id, committed_refund_id, committed_settlement_id,
+    source_created_at, source_updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetImportDraftRow :one
