@@ -31,6 +31,7 @@ import { formatEventDate, formatShortDate } from '../lib/dates';
 import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
+import { EmojiField } from './EmojiPicker';
 import { EmojiReactions } from './EmojiReactions';
 import { FxRateFields, useFxRate } from './FxRateFields';
 import {
@@ -74,6 +75,7 @@ function buildEditPayload(
   expDate: string,
   paidBy: string,
   category: string,
+  icon: string,
   tagsText: string,
   metadataPairs: MetadataPairRow[],
   draft: SplitDraftState,
@@ -194,6 +196,7 @@ function buildEditPayload(
       expense_date: expDate,
       paid_by_user_id: paidBy,
       category: category || undefined,
+      icon: icon.trim(),
       tags,
       metadata: compiledMeta.metadata ?? {},
       split_mode: compiled.payload.split_mode,
@@ -316,6 +319,7 @@ export function ItemDetailView({
   const [editDollars, setEditDollars] = useState('');
   const [editPaidBy, setEditPaidBy] = useState('');
   const [editCategory, setEditCategory] = useState('');
+  const [editIcon, setEditIcon] = useState('');
   const [editTags, setEditTags] = useState('');
   const [editMetadataPairs, setEditMetadataPairs] = useState<MetadataPairRow[]>([]);
   const [editSplit, setEditSplit] = useState<SplitDraftState>(() =>
@@ -430,6 +434,7 @@ export function ItemDetailView({
     setEditDollars(initialAmountStr);
     setEditPaidBy(detail.paid_by_user_id);
     setEditCategory(detail.category || 'Other');
+    setEditIcon(detail.icon ?? '');
     setEditTags(detail.tags.join(', '));
     setEditMetadataPairs(createMetadataPairsFromRecord(detail.metadata));
     setEditSplit(
@@ -462,6 +467,7 @@ export function ItemDetailView({
       editDate,
       editPaidBy,
       editCategory,
+      editIcon,
       editTags,
       editMetadataPairs,
       editSplit,
@@ -524,6 +530,7 @@ export function ItemDetailView({
     editDollars,
     editPaidBy,
     editCategory,
+    editIcon,
     editTags,
     editMetadataPairs,
     editSplit,
@@ -540,6 +547,7 @@ export function ItemDetailView({
       editDate,
       editPaidBy,
       editCategory,
+      editIcon,
       editTags,
       editMetadataPairs,
       editSplit,
@@ -1352,17 +1360,28 @@ export function ItemDetailView({
                 </select>
               </div>
 
-              <div className="field">
-                <TagsAutocompleteInput
-                  id="edit-tags"
-                  label="Tags (comma-separated)"
-                  value={editTags}
-                  availableTags={suggestedTags}
-                  placeholder="groceries, dining"
-                  disabled={saving}
-                  onChange={setEditTags}
-                />
-              </div>
+              <EmojiField
+                id="edit-icon"
+                label="Icon (optional emoji)"
+                value={editIcon}
+                placeholder="🛒"
+                maxLength={32}
+                disabled={saving}
+                mode="expense"
+                onChange={setEditIcon}
+              />
+            </div>
+
+            <div className="field">
+              <TagsAutocompleteInput
+                id="edit-tags"
+                label="Tags (comma-separated)"
+                value={editTags}
+                availableTags={suggestedTags}
+                placeholder="groceries, dining"
+                disabled={saving}
+                onChange={setEditTags}
+              />
             </div>
 
             <MetadataPairsEditor

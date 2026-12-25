@@ -1,7 +1,6 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ReactionGroupDTO } from '../api/client';
-
-const QUICK_EMOJIS = ['👍', '❤️', '🎉', '🔥', '😂', '🛒', '🍣', '📦'];
+import { EmojiPickerPopover } from './EmojiPicker';
 
 interface EmojiReactionsProps {
   reactions: ReactionGroupDTO[];
@@ -17,17 +16,16 @@ export function EmojiReactions({
   allowAdd = false,
 }: EmojiReactionsProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [customEmoji, setCustomEmoji] = useState('');
+  const addBtnRef = useRef<HTMLButtonElement>(null);
+  const popoverId = useId();
 
-  const handleAddCustom = () => {
-    const trimmed = customEmoji.trim();
+  const handleSelectEmoji = (emoji: string) => {
+    const trimmed = emoji.trim();
     if (!trimmed) {
       return;
     }
     const existing = reactions.find((r) => r.emoji === trimmed);
     onToggle(trimmed, Boolean(existing?.reacted_by_me));
-    setCustomEmoji('');
-    setPickerOpen(false);
   };
 
   return (
@@ -56,65 +54,34 @@ export function EmojiReactions({
         </button>
       ))}
       {allowAdd && (
-        <button
-          type="button"
-          className="reaction-pill reaction-add-btn"
-          aria-expanded={pickerOpen}
-          aria-label="Add emoji reaction"
-          onClick={(e) => {
-            e.stopPropagation();
-            setPickerOpen((v) => !v);
-          }}
-        >
-          + 😀
-        </button>
-      )}
-      {allowAdd && pickerOpen && (
-        <div
-          className="emoji-popover-row"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {QUICK_EMOJIS.map((em) => {
-            const existing = reactions.find((r) => r.emoji === em);
-            return (
-              <button
-                key={em}
-                type="button"
-                className="reaction-pill"
-                aria-pressed={Boolean(existing?.reacted_by_me)}
-                onClick={() => {
-                  onToggle(em, Boolean(existing?.reacted_by_me));
-                  setPickerOpen(false);
-                }}
-              >
-                {em}
-              </button>
-            );
-          })}
-          <input
-            type="text"
-            className="input input-compact emoji-input"
-            aria-label="Custom emoji"
-            placeholder="Any…"
-            value={customEmoji}
-            maxLength={16}
-            onChange={(e) => setCustomEmoji(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleAddCustom();
-              }
-            }}
-          />
+        <>
           <button
+            ref={addBtnRef}
             type="button"
-            className="btn btn-sm"
-            onClick={handleAddCustom}
-            disabled={!customEmoji.trim()}
+            className="reaction-pill reaction-add-btn"
+            aria-expanded={pickerOpen}
+            aria-controls={pickerOpen ? popoverId : undefined}
+            aria-label="Add emoji reaction"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPickerOpen((v) => !v);
+            }}
           >
-            Add
+            + 😀
           </button>
-        </div>
+          <EmojiPickerPopover
+            open={pickerOpen}
+            mode="reaction"
+            popoverId={popoverId}
+            anchorRef={addBtnRef}
+            reactedEmojis={reactions
+              .filter((r) => r.reacted_by_me)
+              .map((r) => r.emoji)}
+            dialogLabel="Add emoji reaction"
+            onSelect={handleSelectEmoji}
+            onClose={() => setPickerOpen(false)}
+          />
+        </>
       )}
     </div>
   );

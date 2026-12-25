@@ -29,6 +29,7 @@ import {
   RECURRING_FREQUENCY_OPTIONS,
   type RecurringFrequency,
 } from '../lib/recurring';
+import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
@@ -636,17 +637,15 @@ export function RecurringDetailView({
             </div>
 
             <div className="form-row-2">
-              <div className="field">
-                <label htmlFor={iconId}>Icon (emoji)</label>
-                <input
-                  id={iconId}
-                  type="text"
-                  className="input"
-                  maxLength={32}
-                  value={editIcon}
-                  onChange={(e) => setEditIcon(e.target.value)}
-                />
-              </div>
+              <EmojiField
+                id={iconId}
+                label="Icon (emoji)"
+                value={editIcon}
+                placeholder="🔁"
+                maxLength={32}
+                mode="expense"
+                onChange={setEditIcon}
+              />
               <div className="field">
                 <label htmlFor={amountId}>Amount ({symbol})</label>
                 <input

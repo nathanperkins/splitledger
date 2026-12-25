@@ -36,6 +36,7 @@ import {
   useDuplicateCheck,
   type ReplacePreviewValues,
 } from './DuplicateWarningBanner';
+import { EmojiField } from './EmojiPicker';
 import { FxRateFields, useFxRate } from './FxRateFields';
 import {
   compileMetadataDraft,
@@ -912,22 +913,19 @@ function AddExpenseForm({
           </select>
         </div>
 
-        <div className="field">
-          <label htmlFor="add-exp-icon">Icon (optional emoji)</label>
-          <input
-            id="add-exp-icon"
-            type="text"
-            className="input"
-            placeholder="🛒"
-            maxLength={16}
-            aria-invalid="false"
-            value={icon}
-            onChange={(e) => {
-              setIconTouched(true);
-              setIcon(e.target.value);
-            }}
-          />
-        </div>
+        <EmojiField
+          id="add-exp-icon"
+          label="Icon (optional emoji)"
+          value={icon}
+          placeholder="🛒"
+          maxLength={32}
+          disabled={submitting}
+          mode="expense"
+          onChange={(next) => {
+            setIconTouched(true);
+            setIcon(next);
+          }}
+        />
       </div>
 
       <div className="field">
