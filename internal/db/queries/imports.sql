@@ -135,3 +135,57 @@ WHERE id = ? AND draft_id = ? AND committed_at IS NULL;
 SELECT CAST(COUNT(*) AS INTEGER) AS count
 FROM import_draft_rows
 WHERE draft_id = ? AND committed_at IS NULL;
+
+-- name: CountCommittedImportBatchItems :one
+SELECT CAST(COUNT(*) AS INTEGER) AS count
+FROM import_draft_rows
+WHERE draft_id = ? AND committed_at IS NOT NULL;
+
+-- name: ListCommittedImportBatchItems :many
+SELECT
+    r.id AS row_id,
+    r.row_index,
+    r.row_date,
+    r.payee,
+    r.description,
+    r.amount_minor,
+    r.currency,
+    r.is_refund,
+    r.is_settlement,
+    r.replace_existing,
+    r.settlement_method,
+    r.paid_by_user_id,
+    r.settlement_to_user_id,
+    r.committed_at,
+    r.committed_expense_id,
+    r.committed_refund_id,
+    r.committed_settlement_id,
+    e.id AS live_expense_id,
+    e.payee AS live_expense_payee,
+    e.description AS live_expense_description,
+    e.expense_date AS live_expense_date,
+    e.amount_minor AS live_expense_amount_minor,
+    e.currency AS live_expense_currency,
+    e.deleted_at AS live_expense_deleted_at,
+    rf.id AS live_refund_id,
+    rf.expense_id AS live_refund_expense_id,
+    rf.description AS live_refund_description,
+    rf.refund_date AS live_refund_date,
+    rf.amount_minor AS live_refund_amount_minor,
+    rf.currency AS live_refund_currency,
+    rf.deleted_at AS live_refund_deleted_at,
+    s.id AS live_settlement_id,
+    s.from_user_id AS live_settlement_from_user_id,
+    s.to_user_id AS live_settlement_to_user_id,
+    s.method AS live_settlement_method,
+    s.settled_date AS live_settlement_date,
+    s.amount_minor AS live_settlement_amount_minor,
+    s.currency AS live_settlement_currency
+FROM import_draft_rows r
+LEFT JOIN expenses e ON e.id = r.committed_expense_id AND e.group_id = sqlc.arg(group_id)
+LEFT JOIN refunds rf ON rf.id = r.committed_refund_id AND rf.group_id = sqlc.arg(group_id)
+LEFT JOIN settlements s ON s.id = r.committed_settlement_id AND s.group_id = sqlc.arg(group_id)
+WHERE r.draft_id = sqlc.arg(draft_id)
+  AND r.committed_at IS NOT NULL
+ORDER BY r.row_date ASC, r.row_index ASC
+LIMIT CAST(sqlc.arg(limit_rows) AS INTEGER) OFFSET CAST(sqlc.arg(offset_rows) AS INTEGER);

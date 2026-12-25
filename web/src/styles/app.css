@@ -975,10 +975,22 @@ body {
   overflow-wrap: anywhere;
 }
 
-.settled-toggle-wrap {
+.settled-toggle-wrap,
+.settled-load-more-wrap,
+.activity-load-more-wrap {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
   margin-top: 0.25rem;
+}
+
+@media (pointer: coarse) {
+  .settled-load-more-wrap .btn-sm,
+  .activity-load-more-wrap .btn-sm,
+  .activity-batch-load-more .btn-sm {
+    min-block-size: 2.75rem;
+  }
 }
 
 .settled-history-groups {
@@ -2410,6 +2422,12 @@ dialog::backdrop {
   margin: 0;
   font-size: 0.76rem;
   text-align: center;
+}
+
+.activity-batch-load-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.45rem;
 }
 
 /* Venmo Section */

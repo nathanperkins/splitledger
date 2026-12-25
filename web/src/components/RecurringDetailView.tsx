@@ -220,6 +220,8 @@ export function RecurringDetailView({
   const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [linkQuery, setLinkQuery] = useState('');
   const [linkCandidates, setLinkCandidates] = useState<LinkableExpenseDTO[]>([]);
+  const [linkHasMore, setLinkHasMore] = useState(false);
+  const [linkTotalCount, setLinkTotalCount] = useState(0);
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState('');
   const [selectedLinks, setSelectedLinks] = useState<Map<string, { reassigned: boolean }>>(
@@ -322,9 +324,11 @@ export function RecurringDetailView({
     const timer = window.setTimeout(() => {
       api
         .listLinkableExpenses(groupId, ruleId, linkQuery, controller.signal)
-        .then((items) => {
+        .then((res) => {
           if (!controller.signal.aborted && seq === linkSeqRef.current) {
-            setLinkCandidates(items);
+            setLinkCandidates(res.expenses);
+            setLinkHasMore(res.hasMore);
+            setLinkTotalCount(res.totalCount);
             setLinkLoading(false);
           }
         })
@@ -1458,6 +1462,15 @@ export function RecurringDetailView({
                   );
                 })}
               </ul>
+              {linkHasMore && (
+                <p className="hint" role="status" style={{ margin: 0 }}>
+                  Showing first {sortedLinkCandidates.length}
+                  {linkTotalCount > sortedLinkCandidates.length
+                    ? ` of ${linkTotalCount}`
+                    : ''}{' '}
+                  matches — refine your search to see more.
+                </p>
+              )}
             </>
           )}
 

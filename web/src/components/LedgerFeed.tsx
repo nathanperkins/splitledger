@@ -54,7 +54,10 @@ interface LedgerFeedProps {
   onBulkEdited?: (result: BulkUpdateExpensesResult) => void;
   showSettled: boolean;
   settledLoading: boolean;
+  settledLoadingMore?: boolean;
+  settledLoadMoreError?: string;
   onToggleSettled: () => void;
+  onLoadMoreSettled?: () => void;
   onOpenExpense: (expenseId: string) => void;
   onOpenSettlement: (checkpointId: string) => void;
   onToggleReaction: (expenseId: string, emoji: string, currentlyReacted: boolean) => void;
@@ -350,7 +353,10 @@ export function LedgerFeed({
   onBulkEdited,
   showSettled,
   settledLoading,
+  settledLoadingMore = false,
+  settledLoadMoreError = '',
   onToggleSettled,
+  onLoadMoreSettled,
   onOpenExpense,
   onOpenSettlement,
   onToggleReaction,
@@ -1317,6 +1323,7 @@ export function LedgerFeed({
       return b.id.localeCompare(a.id);
     });
 
+  const loadedCycleIds = new Set(ledger.settled_cycles.map((c) => c.checkpoint_id));
   const checkpointGroups = ledger.checkpoints
     .map((cp, index) => {
       const settlements = settlementsByCP.get(cp.id) ?? [];
@@ -1342,7 +1349,14 @@ export function LedgerFeed({
         entryCount,
       };
     })
-    .filter((group) => (hasFilter ? group.entryCount > 0 : group.index > 0 || group.entryCount > 0));
+    .filter((group) =>
+      hasFilter
+        ? group.entryCount > 0
+        : ledger.settled_has_more
+          ? group.entryCount > 0 || loadedCycleIds.has(group.cp.id)
+          : group.index > 0 || group.entryCount > 0,
+    );
+  const partialSettledCycle = ledger.settled_cycles.find((c) => c.has_more) ?? null;
 
   const orphanTimeline = sortSettledTimeline(
     orphanItems,
@@ -1718,6 +1732,27 @@ export function LedgerFeed({
                   {hasFilter
                     ? 'No settled items match your current filter.'
                     : 'No settled snapshots recorded yet.'}
+                </div>
+              )}
+              {ledger.settled_has_more && onLoadMoreSettled && (
+                <div className="settled-load-more-wrap">
+                  {settledLoadMoreError && (
+                    <div className="alert alert-danger" role="alert">
+                      {settledLoadMoreError}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={settledLoadingMore || settledLoading}
+                    onClick={onLoadMoreSettled}
+                  >
+                    {settledLoadingMore
+                      ? 'Loading older settled items…'
+                      : partialSettledCycle
+                        ? `Show more in ${partialSettledCycle.label} (${formatNum(partialSettledCycle.loaded_items)} of ${formatNum(partialSettledCycle.total_items)})`
+                        : 'Load older settled items'}
+                  </button>
                 </div>
               )}
             </div>
