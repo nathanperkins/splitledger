@@ -1,55 +1,114 @@
 /**
- * Exact integer-cent money helpers (zero IEEE-754 float drift).
+ * Exact integer minor-unit money helpers (zero IEEE-754 float drift).
  */
 
-export function formatMinor(cents: number): string {
-  const neg = cents < 0;
-  const abs = Math.abs(Math.trunc(cents));
-  const dollars = Math.floor(abs / 100);
-  const rem = abs % 100;
-  return `${neg ? '-' : ''}$${dollars.toLocaleString('en-US')}.${String(rem).padStart(2, '0')}`;
-}
-
-export function formatSignedMinor(cents: number): string {
-  if (cents > 0) {
-    return `+${formatMinor(cents)}`;
+export function currencyExponent(currency?: string): number {
+  switch ((currency ?? 'USD').trim().toUpperCase()) {
+    case 'JPY':
+    case 'KRW':
+      return 0;
+    case 'KWD':
+    case 'BHD':
+    case 'OMR':
+      return 3;
+    case 'USD':
+    case 'EUR':
+    case 'GBP':
+    case 'CAD':
+    case 'AUD':
+    default:
+      return 2;
   }
-  return formatMinor(cents);
 }
 
-export function minorToInputValue(cents: number): string {
-  const abs = Math.abs(Math.trunc(cents));
-  const dollars = Math.floor(abs / 100);
-  const rem = abs % 100;
-  return `${dollars}.${String(rem).padStart(2, '0')}`;
+export function currencySymbol(currency?: string): string {
+  switch ((currency ?? 'USD').trim().toUpperCase()) {
+    case 'JPY':
+      return '¥';
+    case 'USD':
+    default:
+      return '$';
+  }
+}
+
+export function formatMinor(minor: number, currency = 'USD'): string {
+  const trunc = Math.trunc(minor);
+  const neg = trunc < 0;
+  const abs = Math.abs(trunc);
+  const exp = currencyExponent(currency);
+  const symbol = currencySymbol(currency);
+  if (exp === 0) {
+    return `${neg ? '-' : ''}${symbol}${abs.toLocaleString('en-US')}`;
+  }
+  const scale = 10 ** exp;
+  const whole = Math.floor(abs / scale);
+  const rem = abs % scale;
+  return `${neg ? '-' : ''}${symbol}${whole.toLocaleString('en-US')}.${String(rem).padStart(exp, '0')}`;
+}
+
+export function formatSignedMinor(minor: number, currency = 'USD'): string {
+  if (Math.trunc(minor) > 0) {
+    return `+${formatMinor(minor, currency)}`;
+  }
+  return formatMinor(minor, currency);
+}
+
+export function minorToInputValue(minor: number, currency = 'USD'): string {
+  const abs = Math.abs(Math.trunc(minor));
+  const exp = currencyExponent(currency);
+  if (exp === 0) {
+    return String(abs);
+  }
+  const scale = 10 ** exp;
+  const whole = Math.floor(abs / scale);
+  const rem = abs % scale;
+  return `${whole}.${String(rem).padStart(exp, '0')}`;
 }
 
 /**
- * Parses a decimal dollar string (e.g. "12", "12.", ".50", "12.5", "1,234.56", "$12.34")
- * strictly into integer cents without floating-point rounding drift.
+ * Parses a decimal currency string strictly into integer minor units without
+ * floating-point rounding drift.
+ *
+ * For USD (default), accepts formats like "12", "12.", ".50", "12.5", "1,234.56", "$12.34".
+ * For JPY, strips optional leading "¥" / "￥" / "JPY" and commas, rejects fractional digits, and scales by 1.
+ * For other exponents (e.g. 3-decimal currencies), validates up to exp fractional digits and scales by 10^exp.
  * Returns null if invalid or negative.
  */
-export function parseDecimalToMinor(raw: string): number | null {
+export function parseDecimalToMinor(raw: string, currency = 'USD'): number | null {
   const trimmed = raw.trim();
   if (!trimmed) {
     return null;
   }
-  const match = /^\$?(?:(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{0,2}))?|\.(\d{1,2}))$/.exec(
-    trimmed,
+  const code = (currency ?? 'USD').trim().toUpperCase();
+  const exp = currencyExponent(code);
+  if (exp === 0) {
+    const prefixRe =
+      code === 'JPY'
+        ? /^(?:[¥￥]\s*|JPY\s*)?(\d{1,3}(?:,\d{3})+|\d+)$/i
+        : /^(\d{1,3}(?:,\d{3})+|\d+)$/;
+    const match = prefixRe.exec(trimmed);
+    if (!match) {
+      return null;
+    }
+    const total = Number.parseInt(match[1].replace(/,/g, ''), 10);
+    if (!Number.isSafeInteger(total) || total < 0) {
+      return null;
+    }
+    return total;
+  }
+  const fracPattern = new RegExp(
+    `^\\$?(?:(\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.(\\d{0,${exp}}))?|\\.(\\d{1,${exp}}))$`,
   );
+  const match = fracPattern.exec(trimmed);
   if (!match) {
     return null;
   }
-  const dollarStr = match[1] ? match[1].replace(/,/g, '') : '0';
+  const wholeStr = match[1] ? match[1].replace(/,/g, '') : '0';
   const fracRaw = match[2] ?? match[3] ?? '';
-  const dollars = Number.parseInt(dollarStr, 10);
-  const centsPart =
-    fracRaw.length === 0
-      ? 0
-      : fracRaw.length === 1
-        ? Number.parseInt(fracRaw, 10) * 10
-        : Number.parseInt(fracRaw, 10);
-  const total = dollars * 100 + centsPart;
+  const whole = Number.parseInt(wholeStr, 10);
+  const scale = 10 ** exp;
+  const fracPart = fracRaw.length === 0 ? 0 : Number.parseInt(fracRaw.padEnd(exp, '0'), 10);
+  const total = whole * scale + fracPart;
   if (!Number.isSafeInteger(total) || total < 0) {
     return null;
   }

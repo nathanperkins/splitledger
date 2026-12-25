@@ -29,6 +29,12 @@ SET name = ?,
 WHERE id = ?
 RETURNING *;
 
+-- name: UpdateGroupCurrency :one
+UPDATE groups
+SET currency = ?
+WHERE id = ?
+RETURNING *;
+
 -- name: AddGroupMember :exec
 INSERT INTO group_members (group_id, user_id, role, joined_at)
 VALUES (?, ?, ?, ?);

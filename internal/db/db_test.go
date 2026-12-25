@@ -2291,3 +2291,425 @@ func TestUserAndGroupSQLCCRUD(t *testing.T) {
 		t.Fatalf("unexpected groups: %+v", groups)
 	}
 }
+
+func TestMigrationPre017ToLatestUpgradeDefaults(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_017.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-017 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "017_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if !slices.Contains(preVersions, "016_expense_recurring_link.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-017 migrations to include 016_expense_recurring_link.sql, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_1', 'u1@example.com', 'Member One', '` + now + `')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_2', 'u2@example.com', 'Member Two', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Groceries', '2026-12-01', 10050, 'u_1', 'equal', 'u_1', '` + now + `', '` + now + `')`,
+		`INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, settled_date, created_by, created_at) VALUES ('s_1', 'g_1', 'u_2', 'u_1', 5025, 'venmo', '2026-12-10', 'u_2', '` + now + `')`,
+		`INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at) VALUES ('d_1', 'u_1', 'g_1', 'generic', 'local_csv', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint) VALUES ('dr_1', 'd_1', 0, '2026-12-05', 'Transit', 400, 'u_1', 'fp_pre_017')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-017 data (%s): %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-017 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade to latest: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+	assertMigrationApplied(t, ctx, upgraded, "017_multi_currency_fx.sql")
+
+	q := sqlc.New(upgraded)
+	g, err := q.GetGroupByID(ctx, "g_1")
+	if err != nil || g.Currency != "USD" {
+		t.Fatalf("upgraded group = (%+v, %v), want currency USD", g, err)
+	}
+	exp, err := q.GetExpenseByID(ctx, "e_1")
+	if err != nil || exp.Currency != "USD" || exp.OriginalAmountMinor.Valid || exp.OriginalCurrency.Valid || exp.FxRate.Valid || exp.FxRateDate.Valid || exp.FxSource != "" {
+		t.Fatalf("unexpected upgraded expense: (%+v, %v)", exp, err)
+	}
+	settlements, err := q.ListGroupSettlements(ctx, "g_1")
+	if err != nil || len(settlements) != 1 || settlements[0].Currency != "USD" || settlements[0].OriginalAmountMinor.Valid || settlements[0].FxSource != "" {
+		t.Fatalf("unexpected upgraded settlements: (%+v, %v)", settlements, err)
+	}
+	row, err := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{ID: "dr_1", DraftID: "d_1"})
+	if err != nil || row.Currency != "USD" || row.OriginalAmountMinor.Valid || row.FxSource != "" {
+		t.Fatalf("unexpected upgraded import draft row: (%+v, %v)", row, err)
+	}
+}
+
+func TestMultiCurrencyFXMigrationAndQueries(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, q := openTestDB(t)
+	assertMigrationApplied(t, ctx, sqlDB, "017_multi_currency_fx.sql")
+
+	now := db.NowRFC3339()
+	u1, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: db.NewID(), Email: "u1@example.com", Name: "Member One", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("create u1: %v", err)
+	}
+	u2, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: db.NewID(), Email: "u2@example.com", Name: "Member Two", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("create u2: %v", err)
+	}
+	g, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     db.NewID(),
+		Name:                   "FX Trip",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	if g.Currency != "USD" {
+		t.Fatalf("expected default group currency USD, got %q", g.Currency)
+	}
+
+	gJPY, err := q.UpdateGroupCurrency(ctx, sqlc.UpdateGroupCurrencyParams{Currency: "JPY", ID: g.ID})
+	if err != nil {
+		t.Fatalf("update group currency to JPY: %v", err)
+	}
+	if gJPY.Currency != "JPY" {
+		t.Fatalf("expected updated group currency JPY, got %q", gJPY.Currency)
+	}
+	if _, err := q.UpdateGroupCurrency(ctx, sqlc.UpdateGroupCurrencyParams{Currency: "EUR", ID: g.ID}); err == nil {
+		t.Fatal("expected CHECK constraint error for unsupported group currency EUR")
+	}
+
+	exp, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
+		ID:           db.NewID(),
+		GroupID:      g.ID,
+		Description:  "Rail Pass",
+		TagsJson:     "[]",
+		MetadataJson: "{}",
+		ExpenseDate:  "2026-12-20",
+		AmountMinor:  3250,
+		Currency:     "USD",
+		PaidByUserID: u1.ID,
+		SplitMode:    "equal",
+		CreatedBy:    u1.ID,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	})
+	if err != nil {
+		t.Fatalf("create expense: %v", err)
+	}
+	if exp.OriginalAmountMinor.Valid || exp.OriginalCurrency.Valid || exp.FxRate.Valid || exp.FxRateDate.Valid || exp.FxSource != "" {
+		t.Fatalf("expected empty default FX metadata on expense, got %+v", exp)
+	}
+
+	expFX, err := q.SetExpenseFX(ctx, sqlc.SetExpenseFXParams{
+		Currency:            "USD",
+		OriginalAmountMinor: sql.NullInt64{Int64: 5000, Valid: true},
+		OriginalCurrency:    sql.NullString{String: "JPY", Valid: true},
+		FxRate:              sql.NullString{String: "0.0065", Valid: true},
+		FxRateDate:          sql.NullString{String: "2026-12-18", Valid: true},
+		FxSource:            "frankfurter_v2",
+		UpdatedAt:           now,
+		ID:                  exp.ID,
+		GroupID:             g.ID,
+	})
+	if err != nil {
+		t.Fatalf("set expense FX: %v", err)
+	}
+	if expFX.OriginalAmountMinor.Int64 != 5000 || expFX.OriginalCurrency.String != "JPY" || expFX.FxSource != "frankfurter_v2" {
+		t.Fatalf("unexpected expense FX: %+v", expFX)
+	}
+	if _, err := q.SetExpenseFX(ctx, sqlc.SetExpenseFXParams{
+		Currency:  "USD",
+		FxSource:  "manual",
+		UpdatedAt: now,
+		ID:        exp.ID,
+		GroupID:   "g_wrong",
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for SetExpenseFX with wrong group_id, got %v", err)
+	}
+	if _, err := q.SetExpenseFX(ctx, sqlc.SetExpenseFXParams{
+		Currency:            "USD",
+		OriginalAmountMinor: sql.NullInt64{Int64: 0, Valid: true},
+		OriginalCurrency:    sql.NullString{String: "JPY", Valid: true},
+		FxSource:            "manual",
+		UpdatedAt:           now,
+		ID:                  exp.ID,
+		GroupID:             g.ID,
+	}); err == nil {
+		t.Fatal("expected CHECK constraint error for original_amount_minor = 0")
+	}
+	if _, err := q.SetExpenseFX(ctx, sqlc.SetExpenseFXParams{
+		Currency:  "USD",
+		FxSource:  "invalid_source",
+		UpdatedAt: now,
+		ID:        exp.ID,
+		GroupID:   g.ID,
+	}); err == nil {
+		t.Fatal("expected CHECK constraint error for invalid fx_source")
+	}
+	if _, err := q.SoftDeleteExpense(ctx, sqlc.SoftDeleteExpenseParams{DeletedAt: sql.NullString{String: now, Valid: true}, UpdatedAt: now, ID: exp.ID, GroupID: g.ID}); err != nil {
+		t.Fatalf("soft delete expense: %v", err)
+	}
+	if _, err := q.SetExpenseFX(ctx, sqlc.SetExpenseFXParams{
+		Currency:  "USD",
+		FxSource:  "manual",
+		UpdatedAt: now,
+		ID:        exp.ID,
+		GroupID:   g.ID,
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for SetExpenseFX on soft-deleted expense, got %v", err)
+	}
+
+	st, err := q.CreateSettlement(ctx, sqlc.CreateSettlementParams{
+		ID:          db.NewID(),
+		GroupID:     g.ID,
+		FromUserID:  u2.ID,
+		ToUserID:    u1.ID,
+		AmountMinor: 3250,
+		Method:      "bank",
+		SettledDate: "2026-12-21",
+		CreatedBy:   u2.ID,
+		CreatedAt:   now,
+	})
+	if err != nil {
+		t.Fatalf("create settlement: %v", err)
+	}
+	if st.Currency != "USD" || st.FxSource != "" {
+		t.Fatalf("unexpected default settlement FX: %+v", st)
+	}
+	stFX, err := q.SetSettlementFX(ctx, sqlc.SetSettlementFXParams{
+		Currency:            "USD",
+		OriginalAmountMinor: sql.NullInt64{Int64: 5000, Valid: true},
+		OriginalCurrency:    sql.NullString{String: "JPY", Valid: true},
+		FxRate:              sql.NullString{String: "0.0065", Valid: true},
+		FxRateDate:          sql.NullString{String: "2026-12-21", Valid: true},
+		FxSource:            "manual",
+		ID:                  st.ID,
+		GroupID:             g.ID,
+	})
+	if err != nil {
+		t.Fatalf("set settlement FX: %v", err)
+	}
+	if stFX.OriginalAmountMinor.Int64 != 5000 || stFX.FxSource != "manual" {
+		t.Fatalf("unexpected settlement FX: %+v", stFX)
+	}
+	if _, err := q.SetSettlementFX(ctx, sqlc.SetSettlementFXParams{
+		Currency: "USD",
+		FxSource: "manual",
+		ID:       st.ID,
+		GroupID:  "g_wrong",
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for SetSettlementFX with wrong group_id, got %v", err)
+	}
+
+	draft, err := q.CreateImportDraft(ctx, sqlc.CreateImportDraftParams{
+		ID:            db.NewID(),
+		OwnerUserID:   u1.ID,
+		TargetGroupID: g.ID,
+		Source:        "generic",
+		ParserMode:    "local_csv",
+		WarningsJson:  "[]",
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatalf("create import draft: %v", err)
+	}
+	row, err := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
+		ID:              db.NewID(),
+		DraftID:         draft.ID,
+		RowIndex:        0,
+		RowDate:         "2026-12-20",
+		Description:     "Cafe",
+		AmountMinor:     650,
+		Category:        "Dining",
+		TagsJson:        "[]",
+		MetadataJson:    "{}",
+		PaidByUserID:    u1.ID,
+		SplitMode:       "default",
+		SplitConfigJson: "{}",
+		Fingerprint:     "fp_fx_1",
+		Selected:        1,
+	})
+	if err != nil {
+		t.Fatalf("create import draft row: %v", err)
+	}
+	if row.Currency != "USD" || row.FxSource != "" {
+		t.Fatalf("unexpected default import row FX: %+v", row)
+	}
+	rowFX, err := q.SetImportDraftRowFX(ctx, sqlc.SetImportDraftRowFXParams{
+		Currency:            "USD",
+		OriginalAmountMinor: sql.NullInt64{Int64: 1000, Valid: true},
+		OriginalCurrency:    sql.NullString{String: "JPY", Valid: true},
+		FxRate:              sql.NullString{String: "0.0065", Valid: true},
+		FxRateDate:          sql.NullString{String: "2026-12-18", Valid: true},
+		FxSource:            "frankfurter_v2",
+		ID:                  row.ID,
+		DraftID:             draft.ID,
+	})
+	if err != nil {
+		t.Fatalf("set import draft row FX: %v", err)
+	}
+	if rowFX.OriginalAmountMinor.Int64 != 1000 || rowFX.OriginalCurrency.String != "JPY" {
+		t.Fatalf("unexpected import row FX: %+v", rowFX)
+	}
+	if _, err := q.SetImportDraftRowFX(ctx, sqlc.SetImportDraftRowFXParams{
+		Currency: "USD",
+		FxSource: "manual",
+		ID:       row.ID,
+		DraftID:  "d_wrong",
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for SetImportDraftRowFX with wrong draft_id, got %v", err)
+	}
+	if _, err := q.MarkImportDraftRowCommitted(ctx, sqlc.MarkImportDraftRowCommittedParams{
+		CommittedAt: sql.NullString{String: now, Valid: true},
+		ID:          row.ID,
+		DraftID:     draft.ID,
+	}); err != nil {
+		t.Fatalf("mark import row committed: %v", err)
+	}
+	if _, err := q.SetImportDraftRowFX(ctx, sqlc.SetImportDraftRowFXParams{
+		Currency: "USD",
+		FxSource: "manual",
+		ID:       row.ID,
+		DraftID:  draft.ID,
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for SetImportDraftRowFX after commit, got %v", err)
+	}
+
+	// fx_rates miss, provider overwrite, manual protection, and CHECK constraints.
+	if _, err := q.GetFXRate(ctx, sqlc.GetFXRateParams{
+		BaseCurrency:  "JPY",
+		QuoteCurrency: "USD",
+		RateDate:      "2026-12-20",
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for missing fx rate, got %v", err)
+	}
+	if err := q.UpsertFXRate(ctx, sqlc.UpsertFXRateParams{
+		BaseCurrency:  "JPY",
+		QuoteCurrency: "USD",
+		RateDate:      "2026-12-20",
+		EffectiveDate: "2026-12-18",
+		RateText:      "0.0065",
+		Source:        "frankfurter_v2",
+		FetchedAt:     now,
+	}); err != nil {
+		t.Fatalf("upsert fx rate: %v", err)
+	}
+	// Provider row can be overwritten by a newer provider row.
+	if err := q.UpsertFXRate(ctx, sqlc.UpsertFXRateParams{
+		BaseCurrency:  "JPY",
+		QuoteCurrency: "USD",
+		RateDate:      "2026-12-20",
+		EffectiveDate: "2026-12-18",
+		RateText:      "0.0066",
+		Source:        "frankfurter_v2",
+		FetchedAt:     now,
+	}); err != nil {
+		t.Fatalf("overwrite provider fx rate: %v", err)
+	}
+	cached, err := q.GetFXRate(ctx, sqlc.GetFXRateParams{
+		BaseCurrency:  "JPY",
+		QuoteCurrency: "USD",
+		RateDate:      "2026-12-20",
+	})
+	if err != nil || cached.RateText != "0.0066" || cached.Source != "frankfurter_v2" {
+		t.Fatalf("expected overwritten provider rate 0.0066, got (%+v, %v)", cached, err)
+	}
+	// Manual override takes precedence and cannot be overwritten by subsequent upsert.
+	if err := q.UpsertFXRate(ctx, sqlc.UpsertFXRateParams{
+		BaseCurrency:  "JPY",
+		QuoteCurrency: "USD",
+		RateDate:      "2026-12-20",
+		EffectiveDate: "2026-12-20",
+		RateText:      "0.0070",
+		Source:        "manual",
+		FetchedAt:     now,
+	}); err != nil {
+		t.Fatalf("upsert manual fx rate: %v", err)
+	}
+	if err := q.UpsertFXRate(ctx, sqlc.UpsertFXRateParams{
+		BaseCurrency:  "JPY",
+		QuoteCurrency: "USD",
+		RateDate:      "2026-12-20",
+		EffectiveDate: "2026-12-18",
+		RateText:      "0.0061",
+		Source:        "frankfurter_v2",
+		FetchedAt:     now,
+	}); err != nil {
+		t.Fatalf("provider upsert against manual row should no-op without error: %v", err)
+	}
+	cached, err = q.GetFXRate(ctx, sqlc.GetFXRateParams{
+		BaseCurrency:  "JPY",
+		QuoteCurrency: "USD",
+		RateDate:      "2026-12-20",
+	})
+	if err != nil || cached.RateText != "0.0070" || cached.Source != "manual" {
+		t.Fatalf("expected manual override 0.0070 to be preserved, got (%+v, %v)", cached, err)
+	}
+
+	constraintCases := []struct {
+		name string
+		arg  sqlc.UpsertFXRateParams
+	}{
+		{"unsupported base_currency", sqlc.UpsertFXRateParams{BaseCurrency: "EUR", QuoteCurrency: "USD", RateDate: "2026-12-20", EffectiveDate: "2026-12-18", RateText: "1.1", Source: "frankfurter_v2", FetchedAt: now}},
+		{"same base and quote currency", sqlc.UpsertFXRateParams{BaseCurrency: "USD", QuoteCurrency: "USD", RateDate: "2026-12-20", EffectiveDate: "2026-12-20", RateText: "1", Source: "frankfurter_v2", FetchedAt: now}},
+		{"invalid source", sqlc.UpsertFXRateParams{BaseCurrency: "JPY", QuoteCurrency: "USD", RateDate: "2026-12-21", EffectiveDate: "2026-12-21", RateText: "0.0065", Source: "identity", FetchedAt: now}},
+		{"empty rate_text", sqlc.UpsertFXRateParams{BaseCurrency: "JPY", QuoteCurrency: "USD", RateDate: "2026-12-22", EffectiveDate: "2026-12-22", RateText: "", Source: "frankfurter_v2", FetchedAt: now}},
+	}
+	for _, tc := range constraintCases {
+		if err := q.UpsertFXRate(ctx, tc.arg); err == nil {
+			t.Errorf("expected CHECK constraint error for %s", tc.name)
+		}
+	}
+}

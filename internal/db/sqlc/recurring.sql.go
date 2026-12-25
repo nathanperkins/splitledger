@@ -358,7 +358,7 @@ func (q *Queries) ListGroupRecurringRules(ctx context.Context, groupID string) (
 }
 
 const listRecurringRuleExpenses = `-- name: ListRecurringRuleExpenses :many
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id FROM expenses
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source FROM expenses
 WHERE group_id = ? AND recurring_rule_id = ? AND deleted_at IS NULL
 ORDER BY expense_date DESC, created_at DESC, rowid DESC
 `
@@ -400,6 +400,11 @@ func (q *Queries) ListRecurringRuleExpenses(ctx context.Context, arg ListRecurri
 			&i.Category,
 			&i.Payee,
 			&i.RecurringRuleID,
+			&i.OriginalAmountMinor,
+			&i.OriginalCurrency,
+			&i.FxRate,
+			&i.FxRateDate,
+			&i.FxSource,
 		); err != nil {
 			return nil, err
 		}
