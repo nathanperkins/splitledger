@@ -803,7 +803,8 @@ export function LedgerFeed({
       st.from_user_id === currentUserId ? 'You' : st.from_name || memberNames[st.from_user_id] || 'Someone';
     const toLabel =
       st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
-    const isEarlierPayment = cp !== null && cp.settlement_id !== st.id;
+    const isEarlierPayment =
+      cp !== null && Boolean(cp.settlement_id) && cp.settlement_id !== st.id;
     const sameDate = st.settled_date === st.checkpoint_settled_date;
     const dateSuffix = sameDate ? '' : ` (${formatShortDate(st.checkpoint_settled_date)})`;
     const cycleMeta = notInvolved
@@ -1066,9 +1067,11 @@ export function LedgerFeed({
   const sortSettledTimeline = (
     items: SettledItemDTO[],
     refunds: SettledRefundDTO[],
+    settlements: SettledSettlementDTO[],
   ): Array<
     | { kind: 'expense'; date: string; id: string; item: SettledItemDTO }
     | { kind: 'refund'; date: string; id: string; item: SettledRefundDTO }
+    | { kind: 'settlement'; date: string; id: string; item: SettledSettlementDTO }
   > =>
     [
       ...items.map((item) => ({
@@ -1083,6 +1086,12 @@ export function LedgerFeed({
         id: item.snapshot_id,
         item,
       })),
+      ...settlements.map((item) => ({
+        kind: 'settlement' as const,
+        date: item.settled_date,
+        id: item.id,
+        item,
+      })),
     ].sort((a, b) => {
       const byDate = b.date.localeCompare(a.date);
       if (byDate !== 0) {
@@ -1094,19 +1103,37 @@ export function LedgerFeed({
   const checkpointGroups = ledger.checkpoints
     .map((cp, index) => {
       const settlements = settlementsByCP.get(cp.id) ?? [];
+      const closingSettlement =
+        settlements.find((st) => st.id === cp.settlement_id) ?? null;
+      const earlierSettlements = settlements.filter(
+        (st) => st.id !== cp.settlement_id,
+      );
       const adjustments = adjustmentsByCP.get(cp.id) ?? [];
       const timeline = sortSettledTimeline(
         itemsByCP.get(cp.id) ?? [],
         refundsByCP.get(cp.id) ?? [],
+        earlierSettlements,
       );
-      const entryCount = settlements.length + adjustments.length + timeline.length;
-      return { cp, index, settlements, adjustments, timeline, entryCount };
+      const entryCount =
+        (closingSettlement ? 1 : 0) + adjustments.length + timeline.length;
+      return {
+        cp,
+        index,
+        closingSettlement,
+        adjustments,
+        timeline,
+        entryCount,
+      };
     })
     .filter((group) => (hasFilter ? group.entryCount > 0 : group.index > 0 || group.entryCount > 0));
 
-  const orphanTimeline = sortSettledTimeline(orphanItems, orphanRefunds);
+  const orphanTimeline = sortSettledTimeline(
+    orphanItems,
+    orphanRefunds,
+    orphanSettlements,
+  );
   const hasOrphanSettled =
-    orphanSettlements.length > 0 || orphanAdjustments.length > 0 || orphanTimeline.length > 0;
+    orphanAdjustments.length > 0 || orphanTimeline.length > 0;
 
   const hasSettledHistory = ledger.settled_count > 0 || ledger.checkpoints.length > 0;
   const showMoreLabel =
@@ -1325,18 +1352,18 @@ export function LedgerFeed({
             <div className="settled-history-groups">
               {checkpointGroups.length > 0 || hasOrphanSettled ? (
                 <>
-                  {checkpointGroups.map(({ cp, index, settlements, adjustments, timeline }) => (
-                    <div
-                      key={cp.id}
-                      className="settled-cycle-group"
-                      data-cycle-label={cp.label}
-                    >
-                      {index > 0 && renderSettlementLine(cp, false)}
-                      {settlements.map((st) => renderSettledSettlementCard(st, cp))}
-                      {adjustments.map(renderSettledAdjustmentCard)}
-                      {(() => {
-                        let prevYearMonth = '';
-                        return timeline.map((entry) => {
+                  {checkpointGroups.map(({ cp, index, closingSettlement, adjustments, timeline }) => {
+                    let prevYearMonth = '';
+                    return (
+                      <div
+                        key={cp.id}
+                        className="settled-cycle-group"
+                        data-cycle-label={cp.label}
+                      >
+                        {index > 0 && renderSettlementLine(cp, false)}
+                        {closingSettlement && renderSettledSettlementCard(closingSettlement, cp)}
+                        {adjustments.map(renderSettledAdjustmentCard)}
+                        {timeline.map((entry) => {
                           const ym = getEventYearMonth(entry.date);
                           const showMonthDivider = ym !== '' && ym !== prevYearMonth;
                           if (ym) {
@@ -1347,13 +1374,15 @@ export function LedgerFeed({
                               {showMonthDivider && <MonthDivider yearMonth={ym} />}
                               {entry.kind === 'expense'
                                 ? renderSettledItemCard(entry.item)
-                                : renderSettledRefundCard(entry.item)}
+                                : entry.kind === 'refund'
+                                  ? renderSettledRefundCard(entry.item)
+                                  : renderSettledSettlementCard(entry.item, cp)}
                             </Fragment>
                           );
-                        });
-                      })()}
-                    </div>
-                  ))}
+                        })}
+                      </div>
+                    );
+                  })}
                   {hasOrphanSettled && (
                     <div className="settled-cycle-group" data-cycle-label="other">
                       <h3 className="settled-fallback-heading">
@@ -1361,7 +1390,6 @@ export function LedgerFeed({
                           ? 'Other settled history'
                           : 'Settled by other members'}
                       </h3>
-                      {orphanSettlements.map((st) => renderSettledSettlementCard(st, null))}
                       {orphanAdjustments.map(renderSettledAdjustmentCard)}
                       {(() => {
                         let prevYearMonth = '';
@@ -1376,7 +1404,9 @@ export function LedgerFeed({
                               {showMonthDivider && <MonthDivider yearMonth={ym} />}
                               {entry.kind === 'expense'
                                 ? renderSettledItemCard(entry.item)
-                                : renderSettledRefundCard(entry.item)}
+                                : entry.kind === 'refund'
+                                  ? renderSettledRefundCard(entry.item)
+                                  : renderSettledSettlementCard(entry.item, null)}
                             </Fragment>
                           );
                         });
