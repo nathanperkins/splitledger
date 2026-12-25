@@ -94,7 +94,7 @@ def api_json(page: Page, method: str, path: str, body: dict | None = None) -> tu
 
 
 def ensure_seed_expenses(page: Page) -> str:
-    """Ensure Household has Costco Wholesale Run ($142.00, 2026-12-20) and Trader Joe's Groceries ($120.00, 2026-12-05)."""
+    """Ensure Household has Costco Wholesale Run ($142.00, 2026-12-20) and Trader Joe's — Groceries ($120.00, 2026-12-05)."""
     status, groups_resp = api_json(page, "GET", "/api/groups")
     assert status == 200, f"list groups failed: {status} {groups_resp}"
     groups = groups_resp.get("groups") or []
@@ -115,10 +115,11 @@ def ensure_seed_expenses(page: Page) -> str:
     open_exps = ledger.get("open_expenses") or []
     settled_items = ledger.get("settled_items") or []
 
-    def has_expense(desc: str, date: str, amount_minor: int) -> bool:
+    def has_expense(desc: str, date: str, amount_minor: int, payee: str = "") -> bool:
         for e in open_exps:
             if (
-                e.get("description") == desc
+                e.get("payee", "") == payee
+                and e.get("description") == desc
                 and e.get("expense_date") == date
                 and e.get("amount_minor") == amount_minor
             ):
@@ -126,6 +127,7 @@ def ensure_seed_expenses(page: Page) -> str:
         for s in settled_items:
             if (
                 not s.get("removed_above_line")
+                and s.get("payee", "") == payee
                 and s.get("description") == desc
                 and s.get("expense_date") == date
                 and s.get("total_minor") == amount_minor
@@ -150,13 +152,14 @@ def ensure_seed_expenses(page: Page) -> str:
         )
         assert st == 201, f"create Costco Wholesale Run failed: {st} {created}"
 
-    if not has_expense("Trader Joe's Groceries", "2026-12-05", 12000):
+    if not has_expense("Groceries", "2026-12-05", 12000, payee="Trader Joe's"):
         st, created = api_json(
             page,
             "POST",
             f"/api/groups/{group_id}/expenses",
             {
-                "description": "Trader Joe's Groceries",
+                "payee": "Trader Joe's",
+                "description": "Groceries",
                 "expense_date": "2026-12-05",
                 "amount_minor": 12000,
                 "paid_by_user_id": alex_id,
@@ -165,7 +168,7 @@ def ensure_seed_expenses(page: Page) -> str:
                 "tags": ["groceries"],
             },
         )
-        assert st == 201, f"create Trader Joe's Groceries failed: {st} {created}"
+        assert st == 201, f"create Trader Joe's — Groceries failed: {st} {created}"
 
     return group_id
 
@@ -282,14 +285,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         assert "Trader Joe's" in selected_parent_label, (
             f"Expected a Trader Joe's parent expense pre-selected, got {selected_parent_label!r}"
         )
-        if "Trader Joe's Groceries" not in selected_parent_label:
+        if "Trader Joe's — Groceries" not in selected_parent_label:
             tj_groceries_val = tj_parent_select.evaluate(
                 """(el) => {
-                    const opt = Array.from(el.options).find(o => o.textContent && o.textContent.includes("Trader Joe's Groceries"));
+                    const opt = Array.from(el.options).find(o => o.textContent && o.textContent.includes("Trader Joe's — Groceries"));
                     return opt ? opt.value : '';
                 }"""
             )
-            assert tj_groceries_val, "Expected Trader Joe's Groceries option in Link Parent Expense select"
+            assert tj_groceries_val, "Expected Trader Joe's — Groceries option in Link Parent Expense select"
             tj_parent_select.select_option(tj_groceries_val)
             tj_row.get_by_role("button", name="Save Row", exact=False).click()
             expect(tj_row.get_by_text("Saved", exact=True)).to_be_visible()
@@ -435,7 +438,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         refund_card = page.locator(".ledger-card-refund-confirmed").filter(has_text="TRADER JOE'S #122").filter(has_text="$18.00")
         expect(refund_card).to_be_visible()
         expect(refund_card).to_contain_text("Linked refund")
-        expect(refund_card).to_contain_text("Trader Joe's Groceries")
+        expect(refund_card).to_contain_text("Trader Joe's — Groceries")
 
         # Strictly require .settlement-line exists AND committed items appear above it.
         order_result = page.evaluate(

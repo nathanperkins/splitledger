@@ -140,13 +140,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             expect(c4_zelle).to_contain_text("Earlier payment closed in C4 (Dec 23)")
 
-            # C4 has settled Sushi Dinner adjustment, Target Household, and confirmed refund.
+            # C4 has settled Sushi Dinner adjustment, Target, and confirmed refund.
             expect(c4_section.locator(".ledger-card-adj-settled").filter(has_text="Sushi Dinner")).to_contain_text("Settled in C4")
-            expect(c4_section.locator(".ledger-card-settled").filter(has_text="Target Household")).to_be_visible()
+            expect(c4_section.locator(".ledger-card-settled").filter(has_text="Target")).to_be_visible()
             expect(c4_section.locator(".ledger-card-settled").filter(has_text="Returned spoiled avocados & olive oil")).to_be_visible()
 
             # Issue #136: Only the closing $100.00 payment is pinned above the month divider;
-            # the earlier $58.10 payment (Dec 22) is interleaved chronologically after Walgreens (Dec 23) and before Amazon Order (Dec 20).
+            # the earlier $58.10 payment (Dec 22) is interleaved chronologically after Walgreens (Dec 23) and before Order · Amazon (Dec 20).
             c4_order = c4_section.evaluate(
                 """(el) => Array.from(el.querySelectorAll('.month-divider, .ledger-card')).map((node) => {
                     if (node.classList.contains('month-divider')) return 'DIV:' + (node.textContent || '').trim();
@@ -155,7 +155,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     }
                     if ((node.textContent || '').includes('Sushi Dinner')) return 'ADJ:Sushi';
                     if ((node.textContent || '').includes('Walgreens')) return 'EXP:Walgreens';
-                    if ((node.textContent || '').includes('Amazon Order')) return 'EXP:Amazon';
+                    if ((node.textContent || '').includes('Order · Amazon')) return 'EXP:Amazon';
                     return 'OTHER';
                 })"""
             )
@@ -164,15 +164,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
 
             # Assert NO cross-cycle duplication.
-            expect(c4_section.get_by_text("Trader Joe's Groceries")).to_have_count(0)
+            expect(c4_section.locator(".ledger-card-settled").filter(has_text="Groceries · Trader Joe's")).to_have_count(0)
             expect(c4_section.get_by_text("Electric Bill")).to_have_count(0)
-            expect(c3_section.get_by_text("Target Household")).to_have_count(0)
+            expect(c3_section.get_by_text("Target")).to_have_count(0)
             expect(c3_section.get_by_text("Returned spoiled avocados & olive oil")).to_have_count(0)
 
             # C3 section has its own settlement line divider, closing $90.00 Venmo payment, and untouched C3 items.
             expect(c3_section.locator(".settlement-line")).to_contain_text("Settled up · Dec 15 (C3) · You paid Alex $90.00 via Venmo")
             expect(c3_section.locator(".ledger-card-settlement-closed").filter(has_text="$90.00")).to_contain_text("Settled in C3")
-            expect(c3_section.locator(".ledger-card-settled").filter(has_text="Trader Joe's Groceries")).to_be_visible()
+            expect(c3_section.locator(".ledger-card-settled").filter(has_text="Groceries · Trader Joe's")).to_be_visible()
             expect(c3_section.locator(".ledger-card-settled").filter(has_text="Electric Bill")).to_be_visible()
             c3_order = c3_section.evaluate(
                 """(el) => Array.from(el.querySelectorAll('.month-divider, .ledger-card')).map((node) => {

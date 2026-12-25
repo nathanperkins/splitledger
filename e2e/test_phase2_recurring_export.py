@@ -133,7 +133,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             expect(mpage.locator(".balance-amount")).to_have_text("+$158.10")
             m_rec = mpage.locator(".ledger-card-recurring").filter(
-                has_text="Sonic Fiber Internet"
+                has_text="Fiber Internet"
             )
             expect(m_rec).to_be_visible()
             expect(m_rec.get_by_text("Recurring due")).to_be_visible()
@@ -154,7 +154,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             maybe_shot(mpage, shot_dir, "mobile-recurring-suggestion.png", full_page=True)
 
             # Verify non-duplicate #internet tag is still shown in recurring detail view (and duplicate #utilities is omitted)
-            m_rec.get_by_role("button", name="Sonic Fiber Internet").click()
+            m_rec.get_by_role("button", name="Fiber Internet").click()
             rec_detail = mpage.locator(".recurring-detail-view")
             expect(rec_detail).to_be_visible()
             expect(rec_detail.locator(".badge-category", has_text="Utilities")).to_be_visible()
@@ -174,7 +174,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             mpage.get_by_role("tab", name="Settings").click()
             expect(mpage.locator("#recurring-bills-section")).to_be_visible()
-            expect(mpage.locator(".recurring-row").filter(has_text="Sonic Fiber Internet")).to_be_visible()
+            expect(mpage.locator(".recurring-row").filter(has_text="Fiber Internet")).to_be_visible()
             assert_no_horizontal_overflow(mpage, "mobile-settings-recurring")
             maybe_shot(mpage, shot_dir, "mobile-spending-export-recurring.png", full_page=True)
             mctx.close()
@@ -195,7 +195,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
 
             rec_card = page.locator(".ledger-card-recurring").filter(
-                has_text="Sonic Fiber Internet"
+                has_text="Fiber Internet"
             )
             expect(rec_card).to_be_visible()
             expect(rec_card.locator(".card-amount")).to_have_text("$50.00")
@@ -237,11 +237,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Balance updates +$158.10 + $27.50 = +$185.60; Sonic suggestion card disappears
             expect(page.locator(".balance-amount")).to_have_text("+$185.60")
             expect(page.get_by_text("Open sum: +$185.60 ✓ matches balance")).to_be_visible()
-            expect(page.locator(".ledger-card-recurring").filter(has_text="Sonic Fiber Internet")).to_have_count(0)
+            expect(page.locator(".ledger-card-recurring").filter(has_text="Fiber Internet")).to_have_count(0)
 
             # Confirmed expense appears above the settlement line
             confirmed_exp = page.locator(".ledger-card").filter(
-                has_text="Sonic Fiber Internet"
+                has_text="Fiber Internet"
             ).first
             expect(confirmed_exp).to_be_visible()
             expect(confirmed_exp.locator(".card-amount")).to_have_text("$55.00")
@@ -367,8 +367,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert {"expense", "refund", "settlement", "settlement_line"}.issubset(record_types), (
                 f"CSV missing record types: {record_types}"
             )
-            assert any("Sonic Fiber Internet" in r["description"] for r in csv_records), (
-                "CSV missing confirmed Sonic Fiber Internet expense"
+            assert any("Fiber Internet" in r["description"] for r in csv_records), (
+                "CSV missing confirmed Fiber Internet expense"
             )
 
             # Trigger real browser JSON download via Export JSON button + assert response headers
@@ -426,7 +426,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("tab", name="Settings").click()
             expect(page.locator("#panel-settings")).to_be_visible()
             expect(page.get_by_role("heading", name="Recurring Bills")).to_be_visible()
-            sonic_row = page.locator(".recurring-row").filter(has_text="Sonic Fiber Internet")
+            sonic_row = page.locator(".recurring-row").filter(has_text="Fiber Internet")
             water_row = page.locator(".recurring-row").filter(has_text="Water Bill")
             spotify_row = page.locator(".recurring-row").filter(has_text="Spotify Duo")
             expect(sonic_row).to_be_visible()

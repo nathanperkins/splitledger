@@ -141,7 +141,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Clicking a refund card in LedgerFeed opens the parent expense's unified Item Detail view
             confirmed_card.locator(".card-click").click()
-            expect(page.get_by_role("heading", name="🛒 Trader Joe's Groceries")).to_be_visible()
+            expect(page.get_by_role("heading", name="🛒 Groceries")).to_be_visible()
             expect(page.get_by_role("heading", name="Linked Refunds (1)")).to_be_visible()
             page.get_by_role("button", name="← Back to Ledger").click()
             expect(page.locator(".balance-amount")).to_have_text("+$158.10")
@@ -174,10 +174,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator(".ledger-card-refund-pending")).to_have_count(0)
 
             # --- 3. Open Amazon Order -> inspect Linked Refund + remaining qtys -> Add Refund (Soap Refill qty 1) ---
-            amazon_card = page.locator(".ledger-card").filter(has_text="📦 Amazon Order").first
+            amazon_card = page.locator(".ledger-card").filter(has_text="📦 Order").first
             amazon_card.locator(".card-click").click()
 
-            expect(page.get_by_role("heading", name="📦 Amazon Order")).to_be_visible()
+            expect(page.get_by_role("heading", name="📦 Order")).to_be_visible()
             expect(page.get_by_role("heading", name="Linked Refunds (1)")).to_be_visible()
             linked_yoga = page.locator(".refund-detail-card").filter(
                 has_text="Refund: Yoga Mat (Amazon Order)"
@@ -252,7 +252,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_text("Open sum: +$103.10 ✓ matches balance")).to_be_visible()
 
             # --- 4. Verify Activity Undo for a deleted refund ---
-            amazon_card = page.locator(".ledger-card").filter(has_text="📦 Amazon Order").first
+            amazon_card = page.locator(".ledger-card").filter(has_text="📦 Order").first
             amazon_card.locator(".card-click").click()
             soap_refund_card = page.locator(".refund-detail-card").filter(has_text="Soap Refill")
             expect(soap_refund_card).to_be_visible()

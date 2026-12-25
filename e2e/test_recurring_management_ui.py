@@ -84,7 +84,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             expect(page.locator(".balance-amount")).to_have_text("+$158.10")
 
             # Verify due recurring suggestion card has Details / Edit button
-            sonic_due = page.locator(".ledger-card-recurring").filter(has_text="Sonic Fiber Internet")
+            sonic_due = page.locator(".ledger-card-recurring").filter(has_text="Fiber Internet")
             expect(sonic_due).to_be_visible()
             expect(sonic_due.get_by_role("button", name="Details / Edit")).to_be_visible()
 
@@ -163,16 +163,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
 
             # Back to Settings, stop Amazon Prime, confirm it appears under Stopped Recurring Bills
             page.get_by_role("button", name="← Back to Settings").click()
-            prime_row = page.locator(".recurring-row").filter(has_text="Amazon Prime Membership")
+            prime_row = page.locator(".recurring-row").filter(has_text="Prime Membership")
             expect(prime_row).to_be_visible()
             prime_row.get_by_role("button", name="Stop repeating").click()
             stop_dialog = page.locator("dialog[open]")
             stop_dialog.get_by_role("button", name="Stop repeating").click()
-            expect(page.locator(".recurring-row").filter(has_text="Amazon Prime Membership")).to_have_count(0)
-            stopped_row = page.locator(".recurring-stopped-row").filter(has_text="Amazon Prime Membership")
+            expect(page.locator(".recurring-row").filter(has_text="Prime Membership")).to_have_count(0)
+            stopped_row = page.locator(".recurring-stopped-row").filter(has_text="Prime Membership")
             expect(stopped_row).to_be_visible()
             stopped_row.click()
-            expect(page.locator("#recurring-detail-title")).to_contain_text("Amazon Prime Membership")
+            expect(page.locator("#recurring-detail-title")).to_contain_text("Prime Membership")
             expect(page.get_by_role("button", name="Edit Rule")).to_have_count(0)
             expect(page.get_by_role("button", name="Stop repeating")).to_have_count(0)
 
