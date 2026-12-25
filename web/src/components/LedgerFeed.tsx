@@ -888,7 +888,6 @@ export function LedgerFeed({
                 </span>
               );
             })()}
-            <span className="badge">Settled snapshot</span>
             {item.category && (
               <span className="badge badge-category">{item.category}</span>
             )}
@@ -980,7 +979,7 @@ export function LedgerFeed({
                 <span>
                   <span aria-hidden="true">↩</span> {formatRefundTitle(sr.description)}
                 </span>
-                <span className="badge badge-ok">Settled refund</span>
+                <span className="badge badge-ok">Refund</span>
               </div>
               <div className="card-meta">
                 {receivedByLabel(sr.received_by_user_id, sr.received_by_name)}{' '}
