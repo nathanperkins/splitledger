@@ -145,6 +145,24 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(c4_section.locator(".ledger-card-settled").filter(has_text="Target Household")).to_be_visible()
             expect(c4_section.locator(".ledger-card-settled").filter(has_text="Returned spoiled avocados & olive oil")).to_be_visible()
 
+            # Issue #136: Only the closing $100.00 payment is pinned above the month divider;
+            # the earlier $58.10 payment (Dec 22) is interleaved chronologically after Walgreens (Dec 23) and before Amazon Order (Dec 20).
+            c4_order = c4_section.evaluate(
+                """(el) => Array.from(el.querySelectorAll('.month-divider, .ledger-card')).map((node) => {
+                    if (node.classList.contains('month-divider')) return 'DIV:' + (node.textContent || '').trim();
+                    if (node.classList.contains('ledger-card-settlement-closed')) {
+                        return (node.textContent || '').includes('$100.00') ? 'CLOSING:$100.00' : 'EARLIER:$58.10';
+                    }
+                    if ((node.textContent || '').includes('Sushi Dinner')) return 'ADJ:Sushi';
+                    if ((node.textContent || '').includes('Walgreens')) return 'EXP:Walgreens';
+                    if ((node.textContent || '').includes('Amazon Order')) return 'EXP:Amazon';
+                    return 'OTHER';
+                })"""
+            )
+            assert c4_order.index("CLOSING:$100.00") < c4_order.index("ADJ:Sushi") < c4_order.index("DIV:December 2026") < c4_order.index("EXP:Walgreens") < c4_order.index("EARLIER:$58.10") < c4_order.index("EXP:Amazon"), (
+                f"Expected closing payment pinned before month divider and earlier payment interleaved chronologically after Walgreens, got: {c4_order!r}"
+            )
+
             # Assert NO cross-cycle duplication.
             expect(c4_section.get_by_text("Trader Joe's Groceries")).to_have_count(0)
             expect(c4_section.get_by_text("Electric Bill")).to_have_count(0)
@@ -156,6 +174,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(c3_section.locator(".ledger-card-settlement-closed").filter(has_text="$90.00")).to_contain_text("Settled in C3")
             expect(c3_section.locator(".ledger-card-settled").filter(has_text="Trader Joe's Groceries")).to_be_visible()
             expect(c3_section.locator(".ledger-card-settled").filter(has_text="Electric Bill")).to_be_visible()
+            c3_order = c3_section.evaluate(
+                """(el) => Array.from(el.querySelectorAll('.month-divider, .ledger-card')).map((node) => {
+                    if (node.classList.contains('month-divider')) return 'DIV';
+                    if (node.classList.contains('ledger-card-settlement-closed')) return 'CLOSING';
+                    return 'ITEM';
+                })"""
+            )
+            assert c3_order.index("CLOSING") < c3_order.index("DIV") < c3_order.index("ITEM"), (
+                f"Expected single-payment C3 closing payment pinned before month divider, got: {c3_order!r}"
+            )
 
             assert_no_horizontal_overflow(page, "desktop-multi-settlement-light")
             maybe_shot(page, shot_dir, "desktop-multi-settlement-ledger.png", full_page=True)
