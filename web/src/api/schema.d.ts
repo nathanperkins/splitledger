@@ -660,6 +660,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/recurring/{ruleId}/unlinks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-detach expenses from a recurring rule
+         * @description Atomically unlinks multiple expenses from this recurring rule in one transaction without deleting the expenses or affecting balances. Expenses that are already unlinked or linked to a different rule are skipped as idempotent no-ops; deleted expenses return 409 Conflict.
+         */
+        post: operations["bulk-detach-expenses-from-recurring-rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/refunds/{refundId}": {
         parameters: {
             query?: never;
@@ -1176,6 +1196,28 @@ export interface components {
             /** Format: int64 */
             reassigned_count: number;
             rule: components["schemas"]["RecurringRuleDTO"];
+        };
+        BulkDetachExpensesFromRecurringInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BulkDetachExpensesFromRecurringInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Existing expense IDs to unlink atomically from this recurring rule */
+            expense_ids: string[] | null;
+        };
+        BulkDetachExpensesFromRecurringOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BulkDetachExpensesFromRecurringOutputBody.json
+             */
+            readonly $schema?: string;
+            rule: components["schemas"]["RecurringRuleDTO"];
+            /** Format: int64 */
+            unlinked_count: number;
+            unlinked_ids: string[] | null;
         };
         CategorySpendingDTO: {
             category: string;
@@ -4507,6 +4549,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecurringRuleWrappedOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "bulk-detach-expenses-from-recurring-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Recurring rule identifier */
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkDetachExpensesFromRecurringInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkDetachExpensesFromRecurringOutputBody"];
                 };
             };
             /** @description Error */

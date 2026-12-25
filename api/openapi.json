@@ -399,6 +399,73 @@
         ],
         "type": "object"
       },
+      "BulkDetachExpensesFromRecurringInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BulkDetachExpensesFromRecurringInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expense_ids": {
+            "description": "Existing expense IDs to unlink atomically from this recurring rule",
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expense_ids"
+        ],
+        "type": "object"
+      },
+      "BulkDetachExpensesFromRecurringOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BulkDetachExpensesFromRecurringOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/RecurringRuleDTO"
+          },
+          "unlinked_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unlinked_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rule",
+          "unlinked_count",
+          "unlinked_ids"
+        ],
+        "type": "object"
+      },
       "CategorySpendingDTO": {
         "additionalProperties": false,
         "properties": {
@@ -8426,6 +8493,70 @@
           }
         },
         "summary": "Skip suggested recurring bill",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}/unlinks": {
+      "post": {
+        "description": "Atomically unlinks multiple expenses from this recurring rule in one transaction without deleting the expenses or affecting balances. Expenses that are already unlinked or linked to a different rule are skipped as idempotent no-ops; deleted expenses return 409 Conflict.",
+        "operationId": "bulk-detach-expenses-from-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkDetachExpensesFromRecurringInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkDetachExpensesFromRecurringOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Bulk-detach expenses from a recurring rule",
         "tags": [
           "Recurring"
         ]
