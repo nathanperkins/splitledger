@@ -466,6 +466,7 @@ export function LedgerFeed({
   };
 
   const renderOpenExpenseCard = (exp: OpenExpenseSummaryDTO) => {
+    const notInvolved = exp.caller_involved === false;
     const shareSummary = exp.splits
       .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, groupCurrency)}`)
       .join(' · ');
@@ -476,7 +477,10 @@ export function LedgerFeed({
       exp.currency || groupCurrency,
     );
     return (
-      <article key={exp.id} className="ledger-card">
+      <article
+        key={exp.id}
+        className={`ledger-card${notInvolved ? ' ledger-card-non-participant' : ''}`}
+      >
         <button
           type="button"
           className="card-click"
@@ -528,25 +532,29 @@ export function LedgerFeed({
                   ? ` · ${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`
                   : ''}
               </div>
-              {exp.split_mode !== 'equal' && (
+              {(exp.split_mode !== 'equal' || notInvolved) && shareSummary && (
                 <div className="card-meta tabular">{shareSummary}</div>
               )}
             </div>
             <div className="card-right">
-              <div className="card-amount tabular">
+              <div className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
                 {formatMinor(exp.amount_minor, groupCurrency)}
               </div>
-              <div
-                className={`card-net tabular ${
-                  exp.user_net_minor > 0
-                    ? 'tone-pos'
-                    : exp.user_net_minor < 0
-                      ? 'tone-neg'
-                      : 'muted'
-                }`}
-              >
-                {formatSignedMinor(exp.user_net_minor, groupCurrency)}
-              </div>
+              {notInvolved ? (
+                <div className="card-net card-non-participant-label muted">Not involving you</div>
+              ) : (
+                <div
+                  className={`card-net tabular ${
+                    exp.user_net_minor > 0
+                      ? 'tone-pos'
+                      : exp.user_net_minor < 0
+                        ? 'tone-neg'
+                        : 'muted'
+                  }`}
+                >
+                  {formatSignedMinor(exp.user_net_minor, groupCurrency)}
+                </div>
+              )}
             </div>
           </div>
         </button>
@@ -566,6 +574,7 @@ export function LedgerFeed({
 
   const renderOpenRefundCard = (ref: RefundDTO) => {
     const isPending = ref.status === 'pending';
+    const notInvolved = ref.caller_involved === false;
     const creditEntries = Object.entries(ref.credited_by_user)
       .filter(([, c]) => c > 0)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -576,7 +585,7 @@ export function LedgerFeed({
         key={ref.id}
         className={`ledger-card ledger-card-refund ${
           isPending ? 'ledger-card-refund-pending' : 'ledger-card-refund-confirmed'
-        }`}
+        }${notInvolved ? ' ledger-card-non-participant' : ''}`}
       >
         <button
           type="button"
@@ -612,26 +621,30 @@ export function LedgerFeed({
             <div className="card-right">
               <div
                 className={`card-amount tabular ${
-                  isPending ? 'tone-warn' : 'tone-pos'
+                  notInvolved ? 'muted' : isPending ? 'tone-warn' : 'tone-pos'
                 }`}
               >
                 -{formatMinor(ref.amount_minor, groupCurrency)}
               </div>
-              <div
-                className={`card-net tabular ${
-                  isPending
-                    ? 'muted'
-                    : ref.user_net_minor > 0
-                      ? 'tone-pos'
-                      : ref.user_net_minor < 0
-                        ? 'tone-neg'
-                        : 'muted'
-                }`}
-              >
-                {isPending
-                  ? `${zeroStr} impact`
-                  : `You: ${formatSignedMinor(ref.user_net_minor, groupCurrency)}`}
-              </div>
+              {notInvolved ? (
+                <div className="card-net card-non-participant-label muted">Not involving you</div>
+              ) : (
+                <div
+                  className={`card-net tabular ${
+                    isPending
+                      ? 'muted'
+                      : ref.user_net_minor > 0
+                        ? 'tone-pos'
+                        : ref.user_net_minor < 0
+                          ? 'tone-neg'
+                          : 'muted'
+                  }`}
+                >
+                  {isPending
+                    ? `${zeroStr} impact`
+                    : `You: ${formatSignedMinor(ref.user_net_minor, groupCurrency)}`}
+                </div>
+              )}
             </div>
           </div>
         </button>
@@ -660,8 +673,12 @@ export function LedgerFeed({
 
   const renderSettledItemCard = (item: SettledItemDTO) => {
     const hasAdj = item.adjusted_delta_minor !== 0;
+    const notInvolved = item.caller_involved === false;
     return (
-      <article key={item.snapshot_id} className="ledger-card ledger-card-settled">
+      <article
+        key={item.snapshot_id}
+        className={`ledger-card ledger-card-settled${notInvolved ? ' ledger-card-non-participant' : ''}`}
+      >
         <button
           type="button"
           className="card-click"
@@ -698,16 +715,27 @@ export function LedgerFeed({
                   item.paid_by_user_id,
                   item.paid_by_name,
                   `${paidByLabel(item.paid_by_user_id, item.paid_by_name)} ${formatMinor(item.total_minor, groupCurrency)}`,
-                )}{' '} · Your settled share:{' '}
-                {formatMinor(item.owed_minor, groupCurrency)} ({item.checkpoint_label} ·{' '}
-                {formatShortDate(item.settled_date)})
+                )}{' '}
+                {notInvolved ? (
+                  <>
+                    · Settled by participants
+                    {item.settled_date ? ` (${formatShortDate(item.settled_date)})` : ''}
+                  </>
+                ) : (
+                  <>
+                    · Your settled share: {formatMinor(item.owed_minor, groupCurrency)} (
+                    {item.checkpoint_label} · {formatShortDate(item.settled_date)})
+                  </>
+                )}
               </div>
             </div>
             <div className="card-right">
-              <div className="card-amount tabular">
+              <div className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
                 {formatMinor(item.total_minor, groupCurrency)}
               </div>
-              <div className="card-meta">View history</div>
+              <div className={`card-meta${notInvolved ? ' card-non-participant-label' : ''}`}>
+                {notInvolved ? 'Not involving you' : 'View history'}
+              </div>
             </div>
           </div>
         </button>
@@ -715,44 +743,62 @@ export function LedgerFeed({
     );
   };
 
-  const renderSettledRefundCard = (sr: SettledRefundDTO) => (
-    <article key={sr.snapshot_id} className="ledger-card ledger-card-settled">
-      <button
-        type="button"
-        className="card-click"
-        onClick={() => onOpenExpense(sr.expense_id)}
+  const renderSettledRefundCard = (sr: SettledRefundDTO) => {
+    const notInvolved = sr.caller_involved === false;
+    return (
+      <article
+        key={sr.snapshot_id}
+        className={`ledger-card ledger-card-settled${notInvolved ? ' ledger-card-non-participant' : ''}`}
       >
-        <div className="card-main">
-          <DateBadge date={sr.refund_date} />
-          <div className="card-left">
-            <div className="card-title-row">
-              <span>
-                <span aria-hidden="true">↩</span> {formatRefundTitle(sr.description)}
-              </span>
-              <span className="badge badge-ok">Settled refund</span>
+        <button
+          type="button"
+          className="card-click"
+          onClick={() => onOpenExpense(sr.expense_id)}
+        >
+          <div className="card-main">
+            <DateBadge date={sr.refund_date} />
+            <div className="card-left">
+              <div className="card-title-row">
+                <span>
+                  <span aria-hidden="true">↩</span> {formatRefundTitle(sr.description)}
+                </span>
+                <span className="badge badge-ok">Settled refund</span>
+              </div>
+              <div className="card-meta">
+                {receivedByLabel(sr.received_by_user_id, sr.received_by_name)}{' '}
+                {formatMinor(sr.amount_minor, groupCurrency)}
+                {notInvolved ? (
+                  <>
+                    {' '}· Settled by participants
+                    {sr.settled_date ? ` (${formatShortDate(sr.settled_date)})` : ''}
+                  </>
+                ) : (
+                  <>
+                    {' '}· Your credit: {formatMinor(sr.credited_minor, groupCurrency)} (
+                    {sr.checkpoint_label} · {formatShortDate(sr.settled_date)})
+                  </>
+                )}
+              </div>
             </div>
-            <div className="card-meta">
-              {receivedByLabel(sr.received_by_user_id, sr.received_by_name)}{' '}
-              {formatMinor(sr.amount_minor, groupCurrency)} · Your credit:{' '}
-              {formatMinor(sr.credited_minor, groupCurrency)} ({sr.checkpoint_label} ·{' '}
-              {formatShortDate(sr.settled_date)})
+            <div className="card-right">
+              <div className={`card-amount tabular ${notInvolved ? 'muted' : 'tone-pos'}`}>
+                -{formatMinor(sr.amount_minor, groupCurrency)}
+              </div>
+              <div className={`card-meta${notInvolved ? ' card-non-participant-label' : ''}`}>
+                {notInvolved ? 'Not involving you' : 'View history'}
+              </div>
             </div>
           </div>
-          <div className="card-right">
-            <div className="card-amount tabular tone-pos">
-              -{formatMinor(sr.amount_minor, groupCurrency)}
-            </div>
-            <div className="card-meta">View history</div>
-          </div>
-        </div>
-      </button>
-    </article>
-  );
+        </button>
+      </article>
+    );
+  };
 
   const renderSettledSettlementCard = (
     st: SettledSettlementDTO,
     cp: UserCheckpointDTO | null,
   ) => {
+    const notInvolved = st.caller_involved === false;
     const fromLabel =
       st.from_user_id === currentUserId ? 'You' : st.from_name || memberNames[st.from_user_id] || 'Someone';
     const toLabel =
@@ -760,11 +806,13 @@ export function LedgerFeed({
     const isEarlierPayment = cp !== null && cp.settlement_id !== st.id;
     const sameDate = st.settled_date === st.checkpoint_settled_date;
     const dateSuffix = sameDate ? '' : ` (${formatShortDate(st.checkpoint_settled_date)})`;
-    const cycleMeta = st.checkpoint_label
-      ? isEarlierPayment
-        ? `Earlier payment closed in ${st.checkpoint_label}${dateSuffix}`
-        : `Closed cycle ${st.checkpoint_label}${dateSuffix}`
-      : '';
+    const cycleMeta = notInvolved
+      ? `Settled by participants${st.checkpoint_settled_date ? ` (${formatShortDate(st.checkpoint_settled_date)})` : ''}`
+      : st.checkpoint_label
+        ? isEarlierPayment
+          ? `Earlier payment closed in ${st.checkpoint_label}${dateSuffix}`
+          : `Closed cycle ${st.checkpoint_label}${dateSuffix}`
+        : '';
     const fxBadge = formatForeignBadge(
       st.original_amount_minor,
       st.original_currency,
@@ -774,7 +822,7 @@ export function LedgerFeed({
     return (
       <article
         key={`${st.id}:${st.checkpoint_id || 'other'}`}
-        className="ledger-card ledger-card-settled ledger-card-settlement-closed"
+        className={`ledger-card ledger-card-settled ledger-card-settlement-closed${notInvolved ? ' ledger-card-non-participant' : ''}`}
       >
         <div className="card-main">
           <DateBadge date={st.settled_date} />
@@ -805,10 +853,12 @@ export function LedgerFeed({
             </div>
           </div>
           <div className="card-right">
-            <div className="card-amount tabular tone-pos">
+            <div className={`card-amount tabular ${notInvolved ? 'muted' : 'tone-pos'}`}>
               {formatMinor(st.amount_minor, groupCurrency)}
             </div>
-            <div className="card-meta">Payment</div>
+            <div className={`card-meta${notInvolved ? ' card-non-participant-label' : ''}`}>
+              {notInvolved ? 'Not involving you' : 'Payment'}
+            </div>
           </div>
         </div>
       </article>
@@ -1177,6 +1227,7 @@ export function LedgerFeed({
             });
           })()}
           {ledger.open_settlements.map((st) => {
+            const notInvolved = st.caller_involved === false;
             const fromLabel =
               st.from_user_id === currentUserId
                 ? 'You'
@@ -1194,7 +1245,7 @@ export function LedgerFeed({
             return (
               <article
                 key={st.id}
-                className="ledger-card ledger-card-settlement"
+                className={`ledger-card ledger-card-settlement${notInvolved ? ' ledger-card-non-participant' : ''}`}
               >
                 <div className="card-main">
                   <DateBadge date={st.settled_date} />
@@ -1218,13 +1269,19 @@ export function LedgerFeed({
                       )}
                     </div>
                     <div className="card-meta">
-                      {st.note ? `${st.note} · ` : ''}Open until your cycle hits {zeroStr}
+                      {st.note ? `${st.note} · ` : ''}
+                      {notInvolved
+                        ? `Open between ${fromLabel} and ${toLabel}`
+                        : `Open until your cycle hits ${zeroStr}`}
                     </div>
                   </div>
                   <div className="card-right">
-                    <div className="card-amount tabular tone-pos">
+                    <div className={`card-amount tabular ${notInvolved ? 'muted' : 'tone-pos'}`}>
                       {formatMinor(st.amount_minor, groupCurrency)}
                     </div>
+                    {notInvolved && (
+                      <div className="card-net card-non-participant-label muted">Not involving you</div>
+                    )}
                   </div>
                 </div>
               </article>
@@ -1237,30 +1294,32 @@ export function LedgerFeed({
             ? 'No open items match your current filter.'
             : latestCP
               ? `Nothing open above your ${formatShortDate(latestCP.settled_date)} settlement line. Any future edits to settled items will appear as an Adjustment card right here.`
-              : 'No expenses yet — click + Add Expense to record your first shared expense.'}
+              : hasSettledHistory
+                ? showSettled
+                  ? 'All items in this group are settled.'
+                  : 'All items in this group are settled. Click Show more below to view settled history.'
+                : 'No expenses yet — click + Add Expense to record your first shared expense.'}
         </div>
       )}
 
-      {latestCP && (
-        <>
-          {renderSettlementLine(latestCP, true)}
+      {latestCP && renderSettlementLine(latestCP, true)}
 
-          {hasSettledHistory && (
-            <div className="settled-toggle-wrap">
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-expanded={showSettled}
-                onClick={onToggleSettled}
-              >
-                {settledLoading
-                  ? 'Loading settled items…'
-                  : showSettled
-                    ? hideSettledLabel
-                    : showMoreLabel}
-              </button>
-            </div>
-          )}
+      {hasSettledHistory && (
+        <>
+          <div className="settled-toggle-wrap">
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-expanded={showSettled}
+              onClick={onToggleSettled}
+            >
+              {settledLoading
+                ? 'Loading settled items…'
+                : showSettled
+                  ? hideSettledLabel
+                  : showMoreLabel}
+            </button>
+          </div>
 
           {showSettled && (
             <div className="settled-history-groups">
@@ -1297,7 +1356,11 @@ export function LedgerFeed({
                   ))}
                   {hasOrphanSettled && (
                     <div className="settled-cycle-group" data-cycle-label="other">
-                      <h3 className="settled-fallback-heading">Other settled history</h3>
+                      <h3 className="settled-fallback-heading">
+                        {ledger.checkpoints.length > 0
+                          ? 'Other settled history'
+                          : 'Settled by other members'}
+                      </h3>
                       {orphanSettlements.map((st) => renderSettledSettlementCard(st, null))}
                       {orphanAdjustments.map(renderSettledAdjustmentCard)}
                       {(() => {

@@ -2216,6 +2216,7 @@ export interface components {
         OpenExpenseSummaryDTO: {
             /** Format: int64 */
             amount_minor: number;
+            caller_involved: boolean;
             category: string;
             /** Format: int64 */
             comment_count: number;
@@ -2532,6 +2533,7 @@ export interface components {
             readonly $schema?: string;
             /** Format: int64 */
             amount_minor: number;
+            caller_involved: boolean;
             created_at: string;
             created_by: string;
             credited_by_user: {
@@ -2590,6 +2592,7 @@ export interface components {
             adjusted_delta_minor: number;
             /** Format: int64 */
             adjusted_total_minor: number;
+            caller_involved: boolean;
             category: string;
             checkpoint_id: string;
             checkpoint_label: string;
@@ -2623,6 +2626,7 @@ export interface components {
         SettledRefundDTO: {
             /** Format: int64 */
             amount_minor: number;
+            caller_involved: boolean;
             checkpoint_id: string;
             checkpoint_label: string;
             /** Format: int64 */
@@ -2646,6 +2650,7 @@ export interface components {
         SettledSettlementDTO: {
             /** Format: int64 */
             amount_minor: number;
+            caller_involved: boolean;
             checkpoint_id: string;
             checkpoint_label: string;
             /** Format: int64 */
@@ -2725,9 +2730,12 @@ export interface components {
         SettlementDTO: {
             /** Format: int64 */
             amount_minor: number;
+            caller_involved: boolean;
             created_at: string;
             created_by: string;
             currency: string;
+            /** Format: int64 */
+            delta_minor: number;
             from_name: string;
             from_user_id: string;
             fx_rate?: string;

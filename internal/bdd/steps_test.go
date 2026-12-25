@@ -2231,9 +2231,25 @@ func (sc *scenarioContext) thenUserViewCleanlySettled(userName string) error {
 	if err != nil {
 		return err
 	}
-	if len(l.OpenExpenses) != 0 || len(l.OpenAdjustments) != 0 || len(l.OpenSettlements) != 0 || l.YourBalanceMinor != 0 {
-		return fmt.Errorf("expected %s cleanly settled, got bal=%d exp=%d adj=%d st=%d",
-			userName, l.YourBalanceMinor, len(l.OpenExpenses), len(l.OpenAdjustments), len(l.OpenSettlements))
+	var involvedExps, involvedRefs, involvedSts int
+	for _, exp := range l.OpenExpenses {
+		if exp.CallerInvolved || exp.UserNetMinor != 0 {
+			involvedExps++
+		}
+	}
+	for _, ref := range l.OpenRefunds {
+		if ref.CallerInvolved || ref.UserNetMinor != 0 {
+			involvedRefs++
+		}
+	}
+	for _, st := range l.OpenSettlements {
+		if st.CallerInvolved || st.DeltaMinor != 0 {
+			involvedSts++
+		}
+	}
+	if involvedExps != 0 || involvedRefs != 0 || len(l.OpenAdjustments) != 0 || involvedSts != 0 || l.YourBalanceMinor != 0 || l.OpenCycleNetMinor != 0 {
+		return fmt.Errorf("expected %s cleanly settled, got bal=%d openNet=%d exp=%d ref=%d adj=%d st=%d",
+			userName, l.YourBalanceMinor, l.OpenCycleNetMinor, involvedExps, involvedRefs, len(l.OpenAdjustments), involvedSts)
 	}
 	return nil
 }

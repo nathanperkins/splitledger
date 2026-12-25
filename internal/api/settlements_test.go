@@ -1,13 +1,16 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 )
 
 func TestMultiCycleSettlementHistoryPartialPaymentsAndAdjustments(t *testing.T) {
@@ -341,7 +344,8 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 		t.Fatalf("missing C2 settled adjustments (foundA1=%v foundRev=%v): %+v", foundA1, foundRev, alexLedger.SettledAdjustments)
 	}
 
-	// Verify Jordan (3rd member uninvolved in Alex <-> Sam expenses/settlements) sees ZERO of their settled payments or adjustments.
+	// Verify Jordan (3rd member uninvolved in Alex <-> Sam expenses/settlements) has ZERO personal checkpoints or adjustments,
+	// while seeing Alex <-> Sam's 3 fully-settled payments marked caller_involved=false with empty checkpoint_id.
 	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true", g.ID), nil, jordanCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("jordan ledger = %d, want 200", rec.Code)
@@ -353,9 +357,17 @@ func TestMultiCycleAdjustmentChainingReversalAndMemberScoping(t *testing.T) {
 	if jordanLedger.OpenCycleNetMinor != jordanLedger.YourBalanceMinor || jordanLedger.YourBalanceMinor != 0 {
 		t.Fatalf("jordan OpenCycleNet=%d YourBalance=%d, want 0", jordanLedger.OpenCycleNetMinor, jordanLedger.YourBalanceMinor)
 	}
-	if len(jordanLedger.Checkpoints) != 0 || len(jordanLedger.SettledSettlements) != 0 || len(jordanLedger.SettledAdjustments) != 0 {
-		t.Fatalf("jordan must not see Alex<->Sam settled history, got cps=%d sts=%d adjs=%d",
-			len(jordanLedger.Checkpoints), len(jordanLedger.SettledSettlements), len(jordanLedger.SettledAdjustments))
+	if len(jordanLedger.Checkpoints) != 0 || len(jordanLedger.SettledAdjustments) != 0 {
+		t.Fatalf("jordan must not have personal checkpoints or adjustments, got cps=%d adjs=%d",
+			len(jordanLedger.Checkpoints), len(jordanLedger.SettledAdjustments))
+	}
+	if len(jordanLedger.SettledSettlements) != 3 {
+		t.Fatalf("jordan settled_settlements len = %d, want 3 (%+v)", len(jordanLedger.SettledSettlements), jordanLedger.SettledSettlements)
+	}
+	for _, st := range jordanLedger.SettledSettlements {
+		if st.CallerInvolved || st.CheckpointID != "" {
+			t.Fatalf("jordan non-caller settled settlement unexpected fields: %+v", st)
+		}
 	}
 }
 
@@ -690,5 +702,260 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/settlements/checkpoints/%s", g2.ID, alexC1ID), nil, alexCookie)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-group checkpoint = %d, want 404", rec.Code)
+	}
+}
+
+func TestLedgerShowsAllGroupItemsForNonParticipant(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	// 3-person group: Jordan is NOT involved in any expense, refund, or settlement between Alex and Sam.
+	g := mustCreateGroup(t, h, "Show All Ledger", []string{"sam@example.com", "jordan@example.com"}, true, h.alex.ID)
+
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	samCookie := h.sessionCookie(t, h.sam.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+
+	// 1. Open expense between Alex and Sam ($100 equal -> Alex +$50, Sam -$50, Jordan $0).
+	dinner := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
+		"description":     "Alex Sam Dinner",
+		"category":        "Dining",
+		"expense_date":    "2026-12-01",
+		"amount_minor":    10000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+		"tags":            []string{"trip"},
+	})
+
+	// 2. Confirmed refund on Dinner ($20 received by Alex -> Alex owes/credited net reduces Sam's debt by $10).
+	rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", g.ID, dinner.ID), map[string]any{
+		"description":         "Overcharge refund",
+		"refund_date":         "2026-12-02",
+		"amount_minor":        2000,
+		"received_by_user_id": h.alex.ID,
+		"mode":                "proportional",
+		"status":              "confirmed",
+	}, alexCookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create refund = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// 3. Partial open settlement between Sam and Alex ($15 -> neither hits $0).
+	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
+		"from_user_id": h.sam.ID,
+		"to_user_id":   h.alex.ID,
+		"amount_minor": 1500,
+		"method":       "venmo",
+		"note":         "Partial Venmo",
+		"settled_date": "2026-12-03",
+	}, samCookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create partial settlement = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Jordan checks ledger: sees all 3 open items, all marked caller_involved=false with $0 impact.
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger", g.ID), nil, jordanCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jordan ledger = %d, want 200", rec.Code)
+	}
+	var jOpen api.LedgerResponse
+	if err := json.NewDecoder(rec.Body).Decode(&jOpen); err != nil {
+		t.Fatalf("decode jordan open ledger: %v", err)
+	}
+	if jOpen.YourBalanceMinor != 0 || jOpen.OpenCycleNetMinor != 0 {
+		t.Fatalf("jordan balance=%d open_cycle_net=%d, want 0/0", jOpen.YourBalanceMinor, jOpen.OpenCycleNetMinor)
+	}
+	if len(jOpen.OpenExpenses) != 1 || jOpen.OpenExpenses[0].ID != dinner.ID {
+		t.Fatalf("jordan open_expenses = %+v, want [Dinner]", jOpen.OpenExpenses)
+	}
+	if jOpen.OpenExpenses[0].CallerInvolved || jOpen.OpenExpenses[0].UserNetMinor != 0 {
+		t.Fatalf("jordan dinner caller_involved=%v user_net=%d, want false/0", jOpen.OpenExpenses[0].CallerInvolved, jOpen.OpenExpenses[0].UserNetMinor)
+	}
+	if len(jOpen.OpenRefunds) != 1 || jOpen.OpenRefunds[0].CallerInvolved || jOpen.OpenRefunds[0].UserNetMinor != 0 {
+		t.Fatalf("jordan open_refunds = %+v, want 1 non-caller refund with 0 net", jOpen.OpenRefunds)
+	}
+	if len(jOpen.OpenSettlements) != 1 || jOpen.OpenSettlements[0].CallerInvolved || jOpen.OpenSettlements[0].DeltaMinor != 0 {
+		t.Fatalf("jordan open_settlements = %+v, want 1 non-caller settlement with 0 delta", jOpen.OpenSettlements)
+	}
+
+	// Filters apply uniformly to non-caller items without changing Jordan's balance.
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?category=Groceries", g.ID), nil, jordanCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jordan filtered ledger = %d, want 200", rec.Code)
+	}
+	var jFiltered api.LedgerResponse
+	if err := json.NewDecoder(rec.Body).Decode(&jFiltered); err != nil {
+		t.Fatalf("decode jordan filtered ledger: %v", err)
+	}
+	if len(jFiltered.OpenExpenses) != 0 || len(jFiltered.OpenRefunds) != 0 {
+		t.Fatalf("expected category=Groceries to filter out non-caller Dining items, got exp=%d ref=%d", len(jFiltered.OpenExpenses), len(jFiltered.OpenRefunds))
+	}
+	if jFiltered.YourBalanceMinor != 0 || jFiltered.OpenCycleNetMinor != 0 {
+		t.Fatalf("filtered balance=%d open_cycle_net=%d, want 0/0", jFiltered.YourBalanceMinor, jFiltered.OpenCycleNetMinor)
+	}
+
+	// 4. Sam pays remaining $25 ($50 - $10 - $15) -> BOTH Alex and Sam get C1 snapshots for Dinner & Refund & both settlements!
+	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
+		"from_user_id": h.sam.ID,
+		"to_user_id":   h.alex.ID,
+		"amount_minor": 2500,
+		"method":       "zelle",
+		"settled_date": "2026-12-04",
+	}, samCookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create closing settlement = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Jordan checks ledger with include_settled=false: nothing stuck in open_expenses/open_refunds/open_settlements, settled_count=2.
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger", g.ID), nil, jordanCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jordan post-settle ledger = %d, want 200", rec.Code)
+	}
+	var jSettledBase api.LedgerResponse
+	if err := json.NewDecoder(rec.Body).Decode(&jSettledBase); err != nil {
+		t.Fatalf("decode jordan post-settle ledger: %v", err)
+	}
+	if len(jSettledBase.OpenExpenses) != 0 || len(jSettledBase.OpenRefunds) != 0 || len(jSettledBase.OpenSettlements) != 0 {
+		t.Fatalf("fully-settled non-caller items must not stay open: exp=%d ref=%d st=%d",
+			len(jSettledBase.OpenExpenses), len(jSettledBase.OpenRefunds), len(jSettledBase.OpenSettlements))
+	}
+	if jSettledBase.SettledCount != 4 {
+		t.Fatalf("jordan settled_count = %d, want 4 (1 expense + 1 refund + 2 settlements)", jSettledBase.SettledCount)
+	}
+
+	// Jordan checks ledger with include_settled=true: Dinner, Refund, and both Settlements appear with caller_involved=false.
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true", g.ID), nil, jordanCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jordan full settled ledger = %d, want 200", rec.Code)
+	}
+	var jSettledFull api.LedgerResponse
+	if err := json.NewDecoder(rec.Body).Decode(&jSettledFull); err != nil {
+		t.Fatalf("decode jordan full settled ledger: %v", err)
+	}
+	if len(jSettledFull.SettledItems) != 1 || jSettledFull.SettledItems[0].ExpenseID != dinner.ID {
+		t.Fatalf("jordan settled_items = %+v, want [Dinner]", jSettledFull.SettledItems)
+	}
+	if jSettledFull.SettledItems[0].CallerInvolved || jSettledFull.SettledItems[0].UserNetMinor != 0 || jSettledFull.SettledItems[0].OwedMinor != 0 {
+		t.Fatalf("jordan settled item unexpected caller fields: %+v", jSettledFull.SettledItems[0])
+	}
+	if jSettledFull.SettledItems[0].CheckpointID != "" || jSettledFull.SettledItems[0].SettledDate != "2026-12-04" {
+		t.Fatalf("jordan settled item checkpoint metadata = id:%q date:%q, want empty/2026-12-04",
+			jSettledFull.SettledItems[0].CheckpointID, jSettledFull.SettledItems[0].SettledDate)
+	}
+	if len(jSettledFull.SettledRefunds) != 1 || jSettledFull.SettledRefunds[0].CallerInvolved || jSettledFull.SettledRefunds[0].UserNetMinor != 0 {
+		t.Fatalf("jordan settled_refunds = %+v, want 1 non-caller refund", jSettledFull.SettledRefunds)
+	}
+	if len(jSettledFull.SettledSettlements) != 2 {
+		t.Fatalf("jordan settled_settlements len = %d, want 2 (%+v)", len(jSettledFull.SettledSettlements), jSettledFull.SettledSettlements)
+	}
+	for _, st := range jSettledFull.SettledSettlements {
+		if st.CallerInvolved || st.CheckpointID != "" || st.CheckpointSettledDate != "2026-12-04" {
+			t.Fatalf("jordan non-caller settled settlement unexpected fields: %+v", st)
+		}
+	}
+	if jSettledFull.YourBalanceMinor != 0 || jSettledFull.OpenCycleNetMinor != 0 {
+		t.Fatalf("jordan final balance=%d open_cycle_net=%d, want 0/0", jSettledFull.YourBalanceMinor, jSettledFull.OpenCycleNetMinor)
+	}
+
+	// Verify export JSON backup is group-neutral (omits caller_involved and delta_minor).
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/export?format=json", g.ID), nil, jordanCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export?format=json = %d, want 200", rec.Code)
+	}
+	exportBody := rec.Body.String()
+	if strings.Contains(exportBody, `"caller_involved"`) || strings.Contains(exportBody, `"delta_minor"`) {
+		t.Fatalf("export?format=json must not contain caller-specific caller_involved/delta_minor fields")
+	}
+
+	// Verify Alex still sees caller_involved=true on his own settled items and settlements.
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true", g.ID), nil, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("alex full settled ledger = %d, want 200", rec.Code)
+	}
+	var aSettled api.LedgerResponse
+	if err := json.NewDecoder(rec.Body).Decode(&aSettled); err != nil {
+		t.Fatalf("decode alex settled ledger: %v", err)
+	}
+	if len(aSettled.SettledItems) != 1 || !aSettled.SettledItems[0].CallerInvolved {
+		t.Fatalf("alex settled item should have caller_involved=true: %+v", aSettled.SettledItems)
+	}
+	if len(aSettled.SettledRefunds) != 1 || !aSettled.SettledRefunds[0].CallerInvolved {
+		t.Fatalf("alex settled refund should have caller_involved=true: %+v", aSettled.SettledRefunds)
+	}
+	if len(aSettled.SettledSettlements) != 2 || !aSettled.SettledSettlements[0].CallerInvolved {
+		t.Fatalf("alex settled settlements should have caller_involved=true: %+v", aSettled.SettledSettlements)
+	}
+
+	// 5. Editing a settled non-caller expense creates open adjustments -> must move back into Jordan's open_expenses (not settled_items)!
+	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, dinner.ID), map[string]any{
+		"amount_minor": 12000,
+	}, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("edit settled dinner = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true", g.ID), nil, jordanCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jordan ledger after edit = %d, want 200", rec.Code)
+	}
+	var jEdited api.LedgerResponse
+	if err := json.NewDecoder(rec.Body).Decode(&jEdited); err != nil {
+		t.Fatalf("decode jordan ledger after edit: %v", err)
+	}
+	if len(jEdited.OpenExpenses) != 1 || jEdited.OpenExpenses[0].ID != dinner.ID || jEdited.OpenExpenses[0].CallerInvolved || jEdited.OpenExpenses[0].UserNetMinor != 0 {
+		t.Fatalf("edited settled non-caller expense must appear in open_expenses: %+v", jEdited.OpenExpenses)
+	}
+	if len(jEdited.SettledItems) != 0 {
+		t.Fatalf("edited settled non-caller expense must not stay in settled_items: %+v", jEdited.SettledItems)
+	}
+
+	// 6. Single-party settlement: add an expense involving Alex & Taylor (4th member), then settle only Sam's side with Alex
+	// so Sam hits $0 (gets checkpoint) while Alex stays non-zero -> settlement must stay in Jordan's open_settlements!
+	taylor, err := h.queries.CreateUser(context.Background(), sqlc.CreateUserParams{
+		ID: "u_taylor", Email: "taylor@example.com", Name: "Taylor", CreatedAt: "2026-12-01T00:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("create taylor: %v", err)
+	}
+	g2 := mustCreateGroup(t, h, "Single Party Settle", []string{"sam@example.com", "jordan@example.com", "taylor@example.com"}, true, h.alex.ID)
+	// Alex & Sam split $40 (Alex +$20, Sam -$20); Alex & Taylor split $40 (Alex +$20, Taylor -$20).
+	mustCreateExpense(t, h, g2.ID, h.alex.ID, map[string]any{
+		"description":     "Alex Sam Coffee",
+		"expense_date":    "2026-12-05",
+		"amount_minor":    4000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	mustCreateExpense(t, h, g2.ID, h.alex.ID, map[string]any{
+		"description":     "Alex Taylor Coffee",
+		"expense_date":    "2026-12-05",
+		"amount_minor":    4000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, taylor.ID},
+	})
+	// Sam pays Alex $20 -> Sam hits $0 (checkpoint stamped for Sam), Alex is still +$20 (no checkpoint for Alex).
+	rec = h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g2.ID), map[string]any{
+		"from_user_id": h.sam.ID,
+		"to_user_id":   h.alex.ID,
+		"amount_minor": 2000,
+		"method":       "cash",
+		"settled_date": "2026-12-06",
+	}, samCookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create single-party settlement = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+	}
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true", g2.ID), nil, jordanCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jordan g2 ledger = %d, want 200", rec.Code)
+	}
+	var jG2 api.LedgerResponse
+	if err := json.NewDecoder(rec.Body).Decode(&jG2); err != nil {
+		t.Fatalf("decode jordan g2 ledger: %v", err)
+	}
+	if len(jG2.OpenSettlements) != 1 || jG2.OpenSettlements[0].CallerInvolved || jG2.OpenSettlements[0].DeltaMinor != 0 {
+		t.Fatalf("single-party non-caller settlement must stay in open_settlements: %+v", jG2.OpenSettlements)
+	}
+	if len(jG2.SettledSettlements) != 0 {
+		t.Fatalf("single-party non-caller settlement must not be in settled_settlements: %+v", jG2.SettledSettlements)
 	}
 }

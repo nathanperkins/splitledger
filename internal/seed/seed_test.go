@@ -377,7 +377,7 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		wantOpenEx int
 	}{
 		"Alex":   {alex, 24300, false, 5}, // +12000 post-C1 + 5000 lift + 12000 ski - 4700 gas
-		"Sam":    {sam, 0, true, 0},
+		"Sam":    {sam, 0, true, 3},       // sees Alex/Jordan's 3 open expenses with caller_involved=false
 		"Jordan": {jordan, -24300, false, 5},
 	}
 	for name, tc := range wantTahoe {
@@ -397,8 +397,15 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		if len(l.OpenExpenses) != tc.wantOpenEx {
 			t.Errorf("Tahoe %s open_expenses count = %d, want %d", name, len(l.OpenExpenses), tc.wantOpenEx)
 		}
-		if name == "Sam" && len(l.OpenAdjustments) != 0 {
-			t.Errorf("Tahoe Sam open_adjustments = %+v, want empty", l.OpenAdjustments)
+		if name == "Sam" {
+			for _, exp := range l.OpenExpenses {
+				if exp.CallerInvolved || exp.UserNetMinor != 0 {
+					t.Errorf("Tahoe Sam non-caller expense %q: caller_involved=%v user_net_minor=%d, want false/0", exp.Description, exp.CallerInvolved, exp.UserNetMinor)
+				}
+			}
+			if len(l.OpenAdjustments) != 0 {
+				t.Errorf("Tahoe Sam open_adjustments = %+v, want empty", l.OpenAdjustments)
+			}
 		}
 	}
 
@@ -440,12 +447,16 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		if len(l.OpenRefunds) != 1 {
 			t.Errorf("Costa Rica %s open_refunds count = %d, want 1", name, len(l.OpenRefunds))
 		}
-		wantOpenSettlements := 0
-		if name == "Alex" || name == "Taylor" {
-			wantOpenSettlements = 1
-		}
-		if len(l.OpenSettlements) != wantOpenSettlements {
-			t.Errorf("Costa Rica %s open_settlements count = %d, want %d", name, len(l.OpenSettlements), wantOpenSettlements)
+		if len(l.OpenSettlements) != 1 {
+			t.Errorf("Costa Rica %s open_settlements count = %d, want 1", name, len(l.OpenSettlements))
+		} else {
+			wantInvolved := name == "Alex" || name == "Taylor"
+			if l.OpenSettlements[0].CallerInvolved != wantInvolved {
+				t.Errorf("Costa Rica %s open_settlements[0].caller_involved = %v, want %v", name, l.OpenSettlements[0].CallerInvolved, wantInvolved)
+			}
+			if !wantInvolved && l.OpenSettlements[0].DeltaMinor != 0 {
+				t.Errorf("Costa Rica %s open_settlements[0].delta_minor = %d, want 0", name, l.OpenSettlements[0].DeltaMinor)
+			}
 		}
 		// Simplified transfers must reconcile exactly with every member's balance.
 		if name == "Alex" {

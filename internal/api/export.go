@@ -126,6 +126,54 @@ type BackupSnapshotsDTO struct {
 	RefundUserSnapshots  []BackupRefundSnapshotDTO  `json:"refund_user_snapshots"`
 }
 
+// BackupRefundDTO is the group-neutral JSON backup representation of a refund record (omits caller_involved).
+type BackupRefundDTO struct {
+	ID                 string           `json:"id"`
+	GroupID            string           `json:"group_id"`
+	ExpenseID          string           `json:"expense_id"`
+	ExpenseDescription string           `json:"expense_description"`
+	Description        string           `json:"description"`
+	RefundDate         string           `json:"refund_date"`
+	AmountMinor        int64            `json:"amount_minor"`
+	Currency           string           `json:"currency"`
+	ReceivedByUserID   string           `json:"received_by_user_id"`
+	ReceivedByName     string           `json:"received_by_name"`
+	Mode               string           `json:"mode" enum:"full,items,proportional,custom"`
+	RefundedItems      []RefundItemDTO  `json:"refunded_items"`
+	CreditedByUser     map[string]int64 `json:"credited_by_user"`
+	Status             string           `json:"status" enum:"pending,confirmed"`
+	Note               string           `json:"note"`
+	UserNetMinor       int64            `json:"user_net_minor"`
+	IsBackdated        bool             `json:"is_backdated"`
+	IsSettled          bool             `json:"is_settled"`
+	DeletedAt          string           `json:"deleted_at,omitempty"`
+	CreatedBy          string           `json:"created_by"`
+	CreatedAt          string           `json:"created_at"`
+	UpdatedAt          string           `json:"updated_at"`
+}
+
+// BackupSettlementDTO is the group-neutral JSON backup representation of a settlement record (omits caller_involved and delta_minor).
+type BackupSettlementDTO struct {
+	ID                  string `json:"id"`
+	GroupID             string `json:"group_id"`
+	FromUserID          string `json:"from_user_id"`
+	FromName            string `json:"from_name"`
+	ToUserID            string `json:"to_user_id"`
+	ToName              string `json:"to_name"`
+	AmountMinor         int64  `json:"amount_minor"`
+	Currency            string `json:"currency"`
+	OriginalAmountMinor *int64 `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string `json:"original_currency,omitempty"`
+	FXRate              string `json:"fx_rate,omitempty"`
+	FXRateDate          string `json:"fx_rate_date,omitempty"`
+	FXSource            string `json:"fx_source,omitempty"`
+	Method              string `json:"method" enum:"venmo,zelle,cash,bank"`
+	Note                string `json:"note"`
+	SettledDate         string `json:"settled_date"`
+	CreatedBy           string `json:"created_by"`
+	CreatedAt           string `json:"created_at"`
+}
+
 // GroupBackupExport is the complete, lossless point-in-time JSON backup for a group.
 type GroupBackupExport struct {
 	SchemaVersion             int                           `json:"schema_version"`
@@ -134,8 +182,8 @@ type GroupBackupExport struct {
 	Members                   []GroupMemberDTO              `json:"members"`
 	Expenses                  []BackupExpenseDTO            `json:"expenses"`
 	ReactionRows              []BackupReactionRowDTO        `json:"reaction_rows"`
-	Refunds                   []RefundDTO                   `json:"refunds"`
-	Settlements               []SettlementDTO               `json:"settlements"`
+	Refunds                   []BackupRefundDTO             `json:"refunds"`
+	Settlements               []BackupSettlementDTO         `json:"settlements"`
 	Checkpoints               []UserCheckpointDTO           `json:"checkpoints"`
 	SettlementUserCheckpoints []SettlementUserCheckpointDTO `json:"settlement_user_checkpoints"`
 	Snapshots                 BackupSnapshotsDTO            `json:"snapshots"`
@@ -903,17 +951,61 @@ func (s *server) buildJSONBackupTx(
 	if err != nil {
 		return GroupBackupExport{}, err
 	}
-	backupRefunds := make([]RefundDTO, 0, len(refundRows))
+	backupRefunds := make([]BackupRefundDTO, 0, len(refundRows))
 	for _, r := range refundRows {
 		parent := expByID[r.ExpenseID]
-		backupRefunds = append(backupRefunds, refundToDTO(
+		dto := refundToDTO(
 			r, expenseDisplayTitle(parent.Payee, parent.Description), itemNamesByExp[r.ExpenseID], memberNames, caller.ID, latestCallerCP, settledRefundIDs[r.ID],
-		))
+		)
+		backupRefunds = append(backupRefunds, BackupRefundDTO{
+			ID:                 dto.ID,
+			GroupID:            dto.GroupID,
+			ExpenseID:          dto.ExpenseID,
+			ExpenseDescription: dto.ExpenseDescription,
+			Description:        dto.Description,
+			RefundDate:         dto.RefundDate,
+			AmountMinor:        dto.AmountMinor,
+			Currency:           dto.Currency,
+			ReceivedByUserID:   dto.ReceivedByUserID,
+			ReceivedByName:     dto.ReceivedByName,
+			Mode:               dto.Mode,
+			RefundedItems:      dto.RefundedItems,
+			CreditedByUser:     dto.CreditedByUser,
+			Status:             dto.Status,
+			Note:               dto.Note,
+			UserNetMinor:       dto.UserNetMinor,
+			IsBackdated:        dto.IsBackdated,
+			IsSettled:          dto.IsSettled,
+			DeletedAt:          dto.DeletedAt,
+			CreatedBy:          dto.CreatedBy,
+			CreatedAt:          dto.CreatedAt,
+			UpdatedAt:          dto.UpdatedAt,
+		})
 	}
 
-	backupSettlements := make([]SettlementDTO, 0, len(settlementRows))
+	backupSettlements := make([]BackupSettlementDTO, 0, len(settlementRows))
 	for _, st := range settlementRows {
-		backupSettlements = append(backupSettlements, settlementToDTO(st, memberNames))
+		dto := settlementToDTO(st, memberNames, caller.ID)
+		backupSettlements = append(backupSettlements, BackupSettlementDTO{
+			ID:                  dto.ID,
+			GroupID:             dto.GroupID,
+			FromUserID:          dto.FromUserID,
+			FromName:            dto.FromName,
+			ToUserID:            dto.ToUserID,
+			ToName:              dto.ToName,
+			AmountMinor:         dto.AmountMinor,
+			Currency:            dto.Currency,
+			OriginalAmountMinor: dto.OriginalAmountMinor,
+			OriginalCurrency:    dto.OriginalCurrency,
+			FXRate:              dto.FXRate,
+			FXRateDate:          dto.FXRateDate,
+			FXSource:            dto.FXSource,
+			Method:              dto.Method,
+			Note:                dto.Note,
+			SettledDate:         dto.SettledDate,
+			CreatedBy:           dto.CreatedBy,
+			CreatedAt:           dto.CreatedAt,
+		})
 	}
 
 	cpByID := make(map[string]sqlc.UserCheckpoint, len(cpRows))
