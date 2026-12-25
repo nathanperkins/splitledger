@@ -29,10 +29,15 @@ import { formatExpenseTitle } from '../lib/expenseLabel';
 import {
   allocateByWeights,
   allocateExactBigInt,
+  currencyExponent,
+  currencyInputMode,
+  currencySymbol,
+  formatForeignBadge,
   minorToInputValue,
   formatMinor,
   formatNum,
   formatScaledDecimalBigInt,
+  normalizeCurrency,
   parseDecimalToMinor,
   parseScaledDecimalBigInt,
 } from '../lib/money';
@@ -155,10 +160,11 @@ function normalizeTagsText(raw: string): string[] {
   return out;
 }
 
-function hasTooManyDecimals(raw: string): boolean {
-  const cleaned = raw.trim().replace(/^\$/, '');
+function hasTooManyDecimals(raw: string, currency = 'USD'): boolean {
+  const maxDecimals = currencyExponent(currency);
+  const cleaned = raw.trim().replace(/^[¥￥$]\s*/, '');
   const dot = cleaned.indexOf('.');
-  return dot >= 0 && cleaned.slice(dot + 1).length > 2;
+  return dot >= 0 && cleaned.slice(dot + 1).length > maxDecimals;
 }
 
 function buildParentExpenseOptions(res: LedgerResponse): ParentExpenseOption[] {
@@ -192,7 +198,10 @@ function buildParentExpenseOptions(res: LedgerResponse): ParentExpenseOption[] {
 function buildRowFormState(
   row: ImportDraftRowDTO,
   members: GroupMemberDTO[],
+  fallbackCurrency?: string,
 ): RowFormState {
+  const rowCur = normalizeCurrency(row.currency || fallbackCurrency);
+  const zeroInput = minorToInputValue(0, rowCur);
   const memberIds = members.map((m) => m.id);
   const cfg = row.split_config ?? {};
   const equalPct = memberIds.length > 0 ? 100 / memberIds.length : 0;
@@ -230,9 +239,9 @@ function buildRowFormState(
       : formatNum(equalPct);
     exacts[id] = hasConfiguredExacts
       ? id in cfg.exact_minor!
-        ? minorToInputValue(cfg.exact_minor![id])
-        : '0.00'
-      : minorToInputValue(eqAlloc[id] ?? 0);
+        ? minorToInputValue(cfg.exact_minor![id], rowCur)
+        : zeroInput
+      : minorToInputValue(eqAlloc[id] ?? 0, rowCur);
     shares[id] = hasConfiguredShares
       ? id in cfg.shares!
         ? formatNum(cfg.shares![id])
@@ -245,7 +254,7 @@ function buildRowFormState(
     payee: row.payee ?? '',
     description: row.description,
     rowDate: row.row_date,
-    amountDollars: minorToInputValue(row.amount_minor),
+    amountDollars: minorToInputValue(row.amount_minor, rowCur),
     category: row.category || 'Other',
     tagsText: row.tags.join(', '),
     metadataPairs: createMetadataPairsFromRecord(row.metadata),
@@ -298,6 +307,7 @@ function compileSplitPreview(
   state: RowFormState,
   members: GroupMemberDTO[],
   amountMinor: number | null,
+  currency = 'USD',
 ): {
   splitConfig?: ImportSplitConfig;
   breakdown?: Record<string, number>;
@@ -360,16 +370,16 @@ function compileSplitPreview(
     const exactMinor: Record<string, number> = {};
     let sum = 0;
     for (const id of memberIds) {
-      const parsed = parseDecimalToMinor(state.exacts[id] || '0');
+      const parsed = parseDecimalToMinor(state.exacts[id] || '0', currency);
       if (parsed === null) {
-        return { error: 'Exact splits must be valid non-negative dollar amounts.' };
+        return { error: `Exact splits must be valid non-negative ${currency} amounts.` };
       }
       exactMinor[id] = parsed;
       sum += parsed;
     }
     if (sum !== amountMinor) {
       return {
-        error: `Exact splits total ${formatMinor(sum)} — must equal ${formatMinor(amountMinor)}.`,
+        error: `Exact splits total ${formatMinor(sum, currency)} — must equal ${formatMinor(amountMinor, currency)}.`,
       };
     }
     return {
@@ -409,7 +419,10 @@ function compileRowPatch(
   state: RowFormState,
   serverRow: ImportDraftRowDTO,
   members: GroupMemberDTO[],
+  fallbackCurrency?: string,
 ): { payload?: UpdateImportDraftRowInput; error?: string } {
+  const rowCur = normalizeCurrency(serverRow.currency || fallbackCurrency);
+  const maxDec = currencyExponent(rowCur);
   const payee = state.payee.trim();
   const description = state.description.trim();
   if (!payee && !description) {
@@ -419,12 +432,17 @@ function compileRowPatch(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(rowDate)) {
     return { error: 'Enter a valid date (YYYY-MM-DD).' };
   }
-  if (hasTooManyDecimals(state.amountDollars)) {
-    return { error: 'Amount can have at most 2 decimal places.' };
+  if (hasTooManyDecimals(state.amountDollars, rowCur)) {
+    return {
+      error:
+        maxDec === 0
+          ? `Amount must be a whole ${rowCur} value (no decimals).`
+          : `Amount can have at most ${maxDec} decimal places.`,
+    };
   }
-  const amountMinor = parseDecimalToMinor(state.amountDollars);
+  const amountMinor = parseDecimalToMinor(state.amountDollars, rowCur);
   if (amountMinor === null || amountMinor <= 0) {
-    return { error: 'Enter a positive dollar amount.' };
+    return { error: `Enter a positive ${rowCur} amount.` };
   }
 
   const payload: UpdateImportDraftRowInput = {
@@ -472,7 +490,7 @@ function compileRowPatch(
       payload.suggested_parent_expense_id = '';
     }
   } else {
-    const splitCompiled = compileSplitPreview(state, members, amountMinor);
+    const splitCompiled = compileSplitPreview(state, members, amountMinor, rowCur);
     if (splitCompiled.error) {
       return { error: splitCompiled.error };
     }
@@ -502,11 +520,12 @@ function isRowDirty(
   server: ImportDraftRowDTO,
   local: RowFormState | undefined,
   members: GroupMemberDTO[],
+  fallbackCurrency?: string,
 ): boolean {
   if (!local || server.committed_at) {
     return false;
   }
-  const baseline = buildRowFormState(server, members);
+  const baseline = buildRowFormState(server, members, fallbackCurrency);
   if (
     local.payee !== baseline.payee ||
     local.description !== baseline.description ||
@@ -797,7 +816,7 @@ export function ImportView({
         if (!forceReset && options.preserveDirty && existing) {
           next[row.id] = existing;
         } else {
-          next[row.id] = buildRowFormState(row, membersForDraft);
+          next[row.id] = buildRowFormState(row, membersForDraft, group.currency);
         }
       }
       return next;
@@ -1370,7 +1389,7 @@ export function ImportView({
       return null;
     }
 
-    const compiled = compileRowPatch(local, row, draftMembers);
+    const compiled = compileRowPatch(local, row, draftMembers, group.currency);
     if (compiled.error || !compiled.payload) {
       setRowErrors((prev) => ({
         ...prev,
@@ -1408,7 +1427,11 @@ export function ImportView({
       if (refreshedRow) {
         setRowForms((prev) => ({
           ...prev,
-          [row.id]: buildRowFormState(refreshedRow, computeDraftMembers(updated)),
+          [row.id]: buildRowFormState(
+            refreshedRow,
+            computeDraftMembers(updated),
+            group.currency,
+          ),
         }));
       }
       setSavedRowIds((prev) => new Set(prev).add(row.id));
@@ -1582,7 +1605,7 @@ export function ImportView({
       const isRefund = local ? local.isRefund : row.is_refund;
       const isSettlement = local ? local.isSettlement : Boolean(row.is_settlement);
       const isReplace = !isRefund && !isSettlement && (local ? local.replaceExisting : Boolean(row.replace_existing));
-      const dirty = isRowDirty(row, local, draftMembers);
+      const dirty = isRowDirty(row, local, draftMembers, group.currency);
       if (isSelected) {
         selectedCount += 1;
         if (isSettlement) {
@@ -1612,7 +1635,7 @@ export function ImportView({
           const localTitle =
             formatExpenseTitle(local.payee, local.description) ||
             formatExpenseTitle(row.payee, row.description);
-          const compiled = compileRowPatch(local, row, draftMembers);
+          const compiled = compileRowPatch(local, row, draftMembers, group.currency);
           if (compiled.error) {
             setRowErrors((prev) => ({
               ...prev,
@@ -2080,7 +2103,7 @@ export function ImportView({
           selectedNewExpenses += 1;
         }
       }
-      if (isRowDirty(row, local, draftMembers)) {
+      if (isRowDirty(row, local, draftMembers, group.currency)) {
         dirtyCount += 1;
       }
     }
@@ -2178,8 +2201,12 @@ export function ImportView({
     local: RowFormState,
     disabled: boolean,
   ) => {
-    const amountMinor = parseDecimalToMinor(local.amountDollars);
-    const preview = compileSplitPreview(local, draftMembers, amountMinor);
+    const rowCur = normalizeCurrency(row.currency || group.currency);
+    const rowSym = currencySymbol(rowCur);
+    const rowStep = currencyExponent(rowCur) === 0 ? '1' : '0.01';
+    const rowInputMode = currencyInputMode(rowCur);
+    const amountMinor = parseDecimalToMinor(local.amountDollars, rowCur);
+    const preview = compileSplitPreview(local, draftMembers, amountMinor, rowCur);
     if (local.splitMode === 'default') {
       return null;
     }
@@ -2283,11 +2310,12 @@ export function ImportView({
                 const id = `import-row-${row.id}-exact-${m.id}`;
                 return (
                   <div key={m.id} className="import-split-member">
-                    <label htmlFor={id}>{draftMemberNames[m.id] ?? m.name} $</label>
+                    <label htmlFor={id}>{draftMemberNames[m.id] ?? m.name} {rowSym}</label>
                     <input
                       id={id}
                       type="number"
-                      step="0.01"
+                      inputMode={rowInputMode}
+                      step={rowStep}
                       min="0"
                       disabled={disabled}
                       className="input input-compact mono tabular"
@@ -2351,7 +2379,7 @@ export function ImportView({
                   (preview.breakdown?.[m.id] ?? 0) > 0 ||
                   local.splitMode !== 'equal',
               )
-              .map((m) => `${draftMemberNames[m.id] ?? m.name}: ${formatMinor(preview.breakdown?.[m.id] ?? 0)}`)
+              .map((m) => `${draftMemberNames[m.id] ?? m.name}: ${formatMinor(preview.breakdown?.[m.id] ?? 0, rowCur)}`)
               .join(' · ')}
           </div>
         ) : null}
@@ -2765,14 +2793,16 @@ export function ImportView({
               <div className="import-balance-grid tabular">
                 {Object.keys(balancePreview.pre_cutoff_balances).length === 0 &&
                   Object.keys(balancePreview.expected_post_import_balances).length === 0 && (
-                    <div className="card-meta">All settled up ({formatMinor(0)})</div>
+                    <div className="card-meta">
+                      All settled up ({formatMinor(0, balancePreview.currency || group.currency)})
+                    </div>
                   )}
                 {Object.keys(balancePreview.pre_cutoff_balances).length > 0 && (
                   <div>
                     <div className="hint" style={{ fontWeight: 650 }}>Pre-cutoff net balance</div>
                     <div className="card-meta">
                       {Object.entries(balancePreview.pre_cutoff_balances)
-                        .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor)}`)
+                        .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || group.currency)}`)
                         .join(' · ')}
                     </div>
                   </div>
@@ -2782,7 +2812,7 @@ export function ImportView({
                     <div className="hint" style={{ fontWeight: 650 }}>Parsed export net</div>
                     <div className="card-meta">
                       {Object.entries(balancePreview.expected_post_import_balances)
-                        .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor)}`)
+                        .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || group.currency)}`)
                         .join(' · ')}
                     </div>
                   </div>
@@ -2889,8 +2919,9 @@ export function ImportView({
             <div className="import-row-list">
               {pagedRows.map((row) => {
                 const isCommitted = Boolean(row.committed_at);
-                const local = rowForms[row.id] ?? buildRowFormState(row, draftMembers);
-                const dirty = isRowDirty(row, local, draftMembers);
+                const local =
+                  rowForms[row.id] ?? buildRowFormState(row, draftMembers, group.currency);
+                const dirty = isRowDirty(row, local, draftMembers, group.currency);
                 const isSaving = savingRowIds.has(row.id);
                 const isDeleting = deletingRowIds.has(row.id);
                 const isSaved = savedRowIds.has(row.id) && !dirty;
@@ -2926,6 +2957,16 @@ export function ImportView({
                   : formatExpenseTitle(local.payee, local.description) ||
                     formatExpenseTitle(row.payee, row.description);
                 const isExpanded = !compactView || expandedRowIds.has(row.id);
+                const rowCur = normalizeCurrency(row.currency || group.currency);
+                const rowSym = currencySymbol(rowCur);
+                const rowStep = currencyExponent(rowCur) === 0 ? '1' : '0.01';
+                const rowInputMode = currencyInputMode(rowCur);
+                const rowFxBadge = formatForeignBadge(
+                  row.original_amount_minor,
+                  row.original_currency,
+                  row.amount_minor,
+                  rowCur,
+                );
                 const splitLabel = isSettlement
                   ? SETTLEMENT_METHOD_LABELS[local.settlementMethod] || 'Bank'
                   : local.isRefund
@@ -2994,6 +3035,9 @@ export function ImportView({
                         </span>
                       </div>
                       <div className="import-compact-flags">
+                        {rowFxBadge && (
+                          <span className="badge badge-fx tabular">{rowFxBadge}</span>
+                        )}
                         {isDup && !isReplace && (
                           <span className="badge badge-warn">
                             {row.duplicate_reason === 'existing_settlement' ? 'Already settled' : 'Duplicate'}
@@ -3013,7 +3057,8 @@ export function ImportView({
                           {formatMinor(
                             isCommitted
                               ? row.amount_minor
-                              : parseDecimalToMinor(local.amountDollars) ?? row.amount_minor,
+                              : parseDecimalToMinor(local.amountDollars, rowCur) ?? row.amount_minor,
+                            rowCur,
                           )}
                         </span>
                         {!isCommitted && (
@@ -3077,6 +3122,9 @@ export function ImportView({
                             Settlement · {SETTLEMENT_METHOD_LABELS[local.settlementMethod] || 'Bank'}
                           </span>
                         )}
+                        {rowFxBadge && (
+                          <span className="badge badge-fx tabular">{rowFxBadge}</span>
+                        )}
                         {isDup && (
                           <span className="badge badge-warn">
                             {row.duplicate_reason === 'existing_settlement' ? 'Duplicate Settlement' : 'Possible Duplicate'}
@@ -3099,7 +3147,8 @@ export function ImportView({
                           {formatMinor(
                             isCommitted
                               ? row.amount_minor
-                              : parseDecimalToMinor(local.amountDollars) ?? row.amount_minor,
+                              : parseDecimalToMinor(local.amountDollars, rowCur) ?? row.amount_minor,
+                            rowCur,
                           )}
                         </span>
                       </div>
@@ -3274,13 +3323,13 @@ export function ImportView({
                           </div>
 
                           <div className="field">
-                            <label htmlFor={amtId}>Amount ($)</label>
+                            <label htmlFor={amtId}>Amount ({rowSym})</label>
                             <input
                               id={amtId}
                               type="number"
-                              inputMode="decimal"
-                              step="0.01"
-                              min="0.01"
+                              inputMode={rowInputMode}
+                              step={rowStep}
+                              min={rowStep}
                               className="input input-compact mono tabular"
                               disabled={controlsDisabled}
                               value={local.amountDollars}
@@ -3291,6 +3340,11 @@ export function ImportView({
                                 }))
                               }
                             />
+                            {rowFxBadge && !isCommitted && (
+                              <span className="hint">
+                                Changing the amount clears imported original-currency FX metadata.
+                              </span>
+                            )}
                           </div>
 
                           <div className="field">
@@ -3404,13 +3458,13 @@ export function ImportView({
                           </div>
 
                           <div className="field">
-                            <label htmlFor={amtId}>Amount ($)</label>
+                            <label htmlFor={amtId}>Amount ({rowSym})</label>
                             <input
                               id={amtId}
                               type="number"
-                              inputMode="decimal"
-                              step="0.01"
-                              min="0.01"
+                              inputMode={rowInputMode}
+                              step={rowStep}
+                              min={rowStep}
                               className="input input-compact mono tabular"
                               disabled={controlsDisabled}
                               value={local.amountDollars}
@@ -3421,6 +3475,11 @@ export function ImportView({
                                 }))
                               }
                             />
+                            {rowFxBadge && !isCommitted && (
+                              <span className="hint">
+                                Changing the amount clears imported original-currency FX metadata.
+                              </span>
+                            )}
                           </div>
 
                           <div className="field">
@@ -3610,7 +3669,7 @@ export function ImportView({
                                 )}
                                 {parentOptions.map((opt) => (
                                   <option key={opt.id} value={opt.id}>
-                                    {opt.description} ({formatMinor(opt.amountMinor)} ·{' '}
+                                    {opt.description} ({formatMinor(opt.amountMinor, group.currency || 'USD')} ·{' '}
                                     {formatShortDate(opt.expenseDate)}
                                     {opt.settled ? ' · settled' : ''})
                                   </option>
@@ -3894,7 +3953,7 @@ export function ImportView({
               <div className="import-info-note tabular">
                 <strong>Initial Splitwise parse net</strong> (+ owed / − owes; excludes existing ledger balances, deselections, and edits):{' '}
                 {Object.entries(balancePreview.expected_post_import_balances)
-                  .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor)}`)
+                  .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || group.currency)}`)
                   .join(' · ')}
               </div>
             )}

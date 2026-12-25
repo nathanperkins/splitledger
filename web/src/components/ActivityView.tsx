@@ -24,6 +24,7 @@ import {
 type CheckpointItem = NonNullable<LedgerResponse['checkpoints']>[number];
 
 interface ActivityViewProps {
+  groupCurrency?: string;
   activities: ActivityLogDTO[];
   loading: boolean;
   error: string;
@@ -218,6 +219,7 @@ function formatWeightEntries(
   obj: JsonRecord,
   memberNames: Map<string, string>,
   kind: 'minor' | 'percent' | 'shares',
+  currency = 'USD',
 ): string {
   const parts = Object.entries(obj)
     .sort(([a], [b]) =>
@@ -231,7 +233,7 @@ function formatWeightEntries(
         return `${name}: ${String(val ?? '—')}`;
       }
       if (kind === 'minor') {
-        return `${name}: ${formatMinor(val)}`;
+        return `${name}: ${formatMinor(val, currency)}`;
       }
       if (kind === 'percent') {
         return `${name}: ${formatNum(val)}%`;
@@ -246,6 +248,7 @@ function formatSplitConfig(
   mode: string | null,
   memberNames: Map<string, string>,
   totalMemberCount: number,
+  currency = 'USD',
 ): string {
   const segments: string[] = [];
   if (Array.isArray(cfg.participants)) {
@@ -262,10 +265,10 @@ function formatSplitConfig(
     }
   }
   if (isPlainObject(cfg.percents) && Object.keys(cfg.percents).length > 0) {
-    segments.push(formatWeightEntries(cfg.percents, memberNames, 'percent'));
+    segments.push(formatWeightEntries(cfg.percents, memberNames, 'percent', currency));
   }
   if (isPlainObject(cfg.shares) && Object.keys(cfg.shares).length > 0) {
-    segments.push(formatWeightEntries(cfg.shares, memberNames, 'shares'));
+    segments.push(formatWeightEntries(cfg.shares, memberNames, 'shares', currency));
   }
   const exactMap =
     isPlainObject(cfg.exact_minor) && Object.keys(cfg.exact_minor).length > 0
@@ -274,7 +277,7 @@ function formatSplitConfig(
         ? cfg.exact_cents
         : null;
   if (exactMap && Object.keys(exactMap).length > 0) {
-    segments.push(formatWeightEntries(exactMap, memberNames, 'minor'));
+    segments.push(formatWeightEntries(exactMap, memberNames, 'minor', currency));
   }
   if (segments.length > 0) {
     return segments.join(' · ');
@@ -294,7 +297,9 @@ function formatFieldValue(
   record: JsonRecord,
   memberNames: Map<string, string>,
   totalMemberCount: number,
+  groupCurrency = 'USD',
 ): string {
+  const recCurrency = nonEmptyString(record.currency) ?? groupCurrency;
   if (value === null || value === undefined) {
     return '—';
   }
@@ -308,11 +313,15 @@ function formatFieldValue(
     if (!Number.isFinite(value)) {
       return '—';
     }
+    if (key === 'original_amount_minor') {
+      const origCur = nonEmptyString(record.original_currency) ?? recCurrency;
+      return formatMinor(value, origCur);
+    }
     if (key === 'adjustment_delta_minor' || key === 'adjustment_delta_cents') {
-      return formatSignedMinor(value);
+      return formatSignedMinor(value, recCurrency);
     }
     if (key.endsWith('_minor') || key.endsWith('_cents')) {
-      return formatMinor(value);
+      return formatMinor(value, recCurrency);
     }
     if (key === 'day_of_month') {
       const freq = nonEmptyString(record.frequency) ?? 'monthly';
@@ -367,7 +376,7 @@ function formatFieldValue(
     return value
       .map((item) =>
         isPlainObject(item)
-          ? formatNestedRecord(item, memberNames, totalMemberCount)
+          ? formatNestedRecord(item, memberNames, totalMemberCount, recCurrency)
           : String(item),
       )
       .join(', ');
@@ -377,16 +386,16 @@ function formatFieldValue(
       const modeVal =
         nonEmptyString(record.default_split_mode) ??
         nonEmptyString(record.split_mode);
-      return formatSplitConfig(value, modeVal, memberNames, totalMemberCount);
+      return formatSplitConfig(value, modeVal, memberNames, totalMemberCount, recCurrency);
     }
     if (key === 'splits' || key === 'credited_by_user' || key === 'exact_minor' || key === 'exact_cents') {
-      return formatWeightEntries(value, memberNames, 'minor');
+      return formatWeightEntries(value, memberNames, 'minor', recCurrency);
     }
     if (key === 'percents') {
-      return formatWeightEntries(value, memberNames, 'percent');
+      return formatWeightEntries(value, memberNames, 'percent', recCurrency);
     }
     if (key === 'shares') {
-      return formatWeightEntries(value, memberNames, 'shares');
+      return formatWeightEntries(value, memberNames, 'shares', recCurrency);
     }
     if (key === 'metadata') {
       const entries = Object.entries(value);
@@ -398,7 +407,7 @@ function formatFieldValue(
         .map(([k, v]) => `${k}: ${String(v ?? '')}`)
         .join(' · ');
     }
-    return formatNestedRecord(value, memberNames, totalMemberCount);
+    return formatNestedRecord(value, memberNames, totalMemberCount, recCurrency);
   }
   return String(value);
 }
@@ -407,6 +416,7 @@ function formatNestedRecord(
   obj: JsonRecord,
   memberNames: Map<string, string>,
   totalMemberCount: number,
+  groupCurrency = 'USD',
 ): string {
   const entries = Object.entries(obj);
   if (entries.length === 0) {
@@ -415,7 +425,7 @@ function formatNestedRecord(
   return entries
     .map(
       ([k, v]) =>
-        `${formatHumanLabel(k)}: ${formatFieldValue(k, v, obj, memberNames, totalMemberCount)}`,
+        `${formatHumanLabel(k)}: ${formatFieldValue(k, v, obj, memberNames, totalMemberCount, groupCurrency)}`,
     )
     .join(' · ');
 }
@@ -510,6 +520,7 @@ function buildGenericDetailRows(
   record: JsonRecord,
   memberNames: Map<string, string>,
   totalMemberCount: number,
+  groupCurrency = 'USD',
 ): DetailRow[] {
   const rows: DetailRow[] = [];
   for (const [key, value] of Object.entries(record)) {
@@ -537,7 +548,7 @@ function buildGenericDetailRows(
     rows.push({
       key,
       label: formatHumanLabel(key),
-      value: formatFieldValue(key, value, record, memberNames, totalMemberCount),
+      value: formatFieldValue(key, value, record, memberNames, totalMemberCount, groupCurrency),
       mono: key.endsWith('_minor') || key.endsWith('_cents'),
     });
   }
@@ -549,6 +560,7 @@ function buildDiffRows(
   after: JsonRecord,
   memberNames: Map<string, string>,
   totalMemberCount: number,
+  groupCurrency = 'USD',
 ): DiffRow[] {
   const keys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)]));
   const diffs: DiffRow[] = [];
@@ -582,8 +594,8 @@ function buildDiffRows(
     }
     const rawBefore = key === 'deleted' ? Boolean(before[key]) : before[key];
     const rawAfter = key === 'deleted' ? Boolean(after[key]) : after[key];
-    const bVal = formatFieldValue(key, rawBefore, before, memberNames, totalMemberCount);
-    const aVal = formatFieldValue(key, rawAfter, after, memberNames, totalMemberCount);
+    const bVal = formatFieldValue(key, rawBefore, before, memberNames, totalMemberCount, groupCurrency);
+    const aVal = formatFieldValue(key, rawAfter, after, memberNames, totalMemberCount, groupCurrency);
     if (bVal === aVal) {
       continue;
     }
@@ -600,6 +612,7 @@ function buildDiffRows(
 function ActivityDetailPanel({
   activity,
   panelId,
+  groupCurrency = 'USD',
   memberNames,
   totalMemberCount,
   settlementsById,
@@ -612,6 +625,7 @@ function ActivityDetailPanel({
 }: {
   activity: ActivityLogDTO;
   panelId: string;
+  groupCurrency?: string;
   memberNames: Map<string, string>;
   totalMemberCount: number;
   settlementsById: Map<string, SettlementDTO>;
@@ -723,15 +737,15 @@ function ActivityDetailPanel({
       {
         key: 'default_split_config',
         label: 'Split rule',
-        before: formatSplitConfig(beforeCfg, beforeMode, memberNames, totalMemberCount),
-        after: formatSplitConfig(afterCfg, afterMode, memberNames, totalMemberCount),
+        before: formatSplitConfig(beforeCfg, beforeMode, memberNames, totalMemberCount, groupCurrency),
+        after: formatSplitConfig(afterCfg, afterMode, memberNames, totalMemberCount, groupCurrency),
       },
     ];
   } else if (isRecurring) {
     heading = 'Recurring Bill Details';
     const target = after ?? before;
     if (before && after) {
-      diffs = buildDiffRows(before, after, memberNames, totalMemberCount);
+      diffs = buildDiffRows(before, after, memberNames, totalMemberCount, groupCurrency);
     }
     if (target) {
       const payee = nonEmptyString(target.payee);
@@ -748,7 +762,7 @@ function ActivityDetailPanel({
         rows.push({
           key: 'amount_minor',
           label: 'Amount',
-          value: formatMinor(targetAmount),
+          value: formatMinor(targetAmount, nonEmptyString(target.currency) ?? groupCurrency),
           mono: true,
         });
       }
@@ -791,7 +805,7 @@ function ActivityDetailPanel({
         const splitValue =
           mode === 'default' && Object.keys(cfg).length === 0
             ? 'Follows group default'
-            : `${formatModeLabel(mode)} · ${formatSplitConfig(cfg, mode, memberNames, totalMemberCount)}`;
+            : `${formatModeLabel(mode)} · ${formatSplitConfig(cfg, mode, memberNames, totalMemberCount, nonEmptyString(target.currency) ?? groupCurrency)}`;
         rows.push({
           key: 'split_mode',
           label: 'Split',
@@ -837,9 +851,19 @@ function ActivityDetailPanel({
           ? after.amount_cents
           : null;
     if (afterAmount !== null) {
-      rows.push({ key: 'amount_minor', label: 'Amount', value: formatMinor(afterAmount), mono: true });
+      rows.push({
+        key: 'amount_minor',
+        label: 'Amount',
+        value: formatMinor(afterAmount, nonEmptyString(after?.currency) ?? groupCurrency),
+        mono: true,
+      });
     } else if (live) {
-      rows.push({ key: 'amount_minor', label: 'Amount', value: formatMinor(live.amount_minor), mono: true });
+      rows.push({
+        key: 'amount_minor',
+        label: 'Amount',
+        value: formatMinor(live.amount_minor, live.currency || groupCurrency),
+        mono: true,
+      });
     } else if (fallback.amount) {
       rows.push({ key: 'amount_minor', label: 'Amount', value: fallback.amount, mono: true });
     }
@@ -869,7 +893,7 @@ function ActivityDetailPanel({
   } else if (isRefund) {
     heading = 'Refund Details';
     if (before && after) {
-      diffs = buildDiffRows(before, after, memberNames, totalMemberCount);
+      diffs = buildDiffRows(before, after, memberNames, totalMemberCount, groupCurrency);
     }
     const target = after ?? before;
     if (target) {
@@ -882,7 +906,12 @@ function ActivityDetailPanel({
             ? target.amount_cents
             : null;
       if (refundAmount !== null) {
-        rows.push({ key: 'amount_minor', label: 'Amount', value: formatMinor(refundAmount), mono: true });
+        rows.push({
+          key: 'amount_minor',
+          label: 'Amount',
+          value: formatMinor(refundAmount, nonEmptyString(target.currency) ?? groupCurrency),
+          mono: true,
+        });
       }
       const mode = nonEmptyString(target.mode);
       if (mode) rows.push({ key: 'mode', label: 'Mode', value: formatModeLabel(mode) });
@@ -912,7 +941,7 @@ function ActivityDetailPanel({
         rows.push({
           key: 'credited_by_user',
           label: 'Credited splits',
-          value: formatWeightEntries(target.credited_by_user, memberNames, 'minor'),
+          value: formatWeightEntries(target.credited_by_user, memberNames, 'minor', nonEmptyString(target.currency) ?? groupCurrency),
         });
       }
       if (target.deleted === true) {
@@ -956,12 +985,12 @@ function ActivityDetailPanel({
     }
   } else if (before && after) {
     heading = 'Changes';
-    diffs = buildDiffRows(before, after, memberNames, totalMemberCount);
+    diffs = buildDiffRows(before, after, memberNames, totalMemberCount, groupCurrency);
     if (diffs.length === 0) {
-      rows = buildGenericDetailRows(after, memberNames, totalMemberCount);
+      rows = buildGenericDetailRows(after, memberNames, totalMemberCount, groupCurrency);
     }
   } else if (after ?? before) {
-    rows = buildGenericDetailRows((after ?? before) as JsonRecord, memberNames, totalMemberCount);
+    rows = buildGenericDetailRows((after ?? before) as JsonRecord, memberNames, totalMemberCount, groupCurrency);
   }
 
   // Ensure every entry renders meaningful structured info even when before/after JSON is empty.
@@ -1080,6 +1109,7 @@ function ActivityDetailPanel({
 }
 
 export function ActivityView({
+  groupCurrency = 'USD',
   activities,
   loading,
   error,
@@ -1334,6 +1364,7 @@ export function ActivityView({
               <ActivityDetailPanel
                 activity={a}
                 panelId={panelId}
+                groupCurrency={groupCurrency}
                 memberNames={memberNames}
                 totalMemberCount={members.length}
                 settlementsById={settlementsById}

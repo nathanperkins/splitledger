@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   api,
+  ApiError,
   type GroupDetailDTO,
   type GroupMemberDTO,
   type RecurringRuleDTO,
@@ -8,7 +9,14 @@ import {
 import type { components } from '../api/schema';
 import { formatDateWithYear } from '../lib/dates';
 import { splitExpenseDisplay } from '../lib/expenseLabel';
-import { formatMinor, formatNum } from '../lib/money';
+import {
+  currencyLabel,
+  formatMinor,
+  formatNum,
+  normalizeCurrency,
+  SUPPORTED_CURRENCIES,
+  type SupportedCurrency,
+} from '../lib/money';
 import {
   formatFrequencyBadge,
   formatFrequencyWeekdayLabel,
@@ -30,6 +38,7 @@ const ICON_PRESETS = ['🏡', '🏠', '🏔️', '✈️', '🍽️', '🛒', '�
 interface GroupSettingsViewProps {
   group: GroupDetailDTO;
   currentUserId: string;
+  hasFinancialHistory?: boolean;
   onGroupUpdated: (group: GroupDetailDTO) => void;
   onOpenInvite: () => void;
   onOpenAddMember: () => void;
@@ -65,12 +74,14 @@ function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
     participants: group.default_split_config.participants,
     percents: group.default_split_config.percents,
     shares: group.default_split_config.shares,
+    currency: normalizeCurrency(group.currency),
   });
 }
 
 export function GroupSettingsView({
   group,
   currentUserId,
+  hasFinancialHistory = false,
   onGroupUpdated,
   onOpenInvite,
   onOpenAddMember,
@@ -81,6 +92,7 @@ export function GroupSettingsView({
   onStopRecurring,
   busyRecurringIds,
 }: GroupSettingsViewProps) {
+  const groupCurrency = normalizeCurrency(group.currency);
   const activeRecurring = recurringRules.filter((r) => r.active);
   const stoppedRecurring = recurringRules.filter((r) => !r.active);
   const isOwner = group.members.some((m) => m.id === currentUserId && m.role === 'owner');
@@ -92,6 +104,7 @@ export function GroupSettingsView({
       <GeneralSettingsCard
         key={group.id}
         group={group}
+        hasFinancialHistory={hasFinancialHistory || recurringRules.length > 0}
         onGroupUpdated={onGroupUpdated}
       />
 
@@ -268,7 +281,7 @@ export function GroupSettingsView({
                       ))}
                     </div>
                     <div className="card-meta">
-                      {formatMinor(rule.amount_minor)} · Paid by {rule.paid_by_name}
+                      {formatMinor(rule.amount_minor, groupCurrency)} · Paid by {rule.paid_by_name}
                       {showAnchorDay
                         ? ` · Day ${rule.day_of_month}`
                         : weekdayLabel
@@ -335,7 +348,7 @@ export function GroupSettingsView({
                       )}
                     </div>
                     <div className="card-meta">
-                      {formatMinor(rule.amount_minor)} · Paid by {rule.paid_by_name}
+                      {formatMinor(rule.amount_minor, groupCurrency)} · Paid by {rule.paid_by_name}
                     </div>
                   </button>
                 );
@@ -350,14 +363,18 @@ export function GroupSettingsView({
 
 function GeneralSettingsCard({
   group,
+  hasFinancialHistory,
   onGroupUpdated,
 }: {
   group: GroupDetailDTO;
+  hasFinancialHistory: boolean;
   onGroupUpdated: (group: GroupDetailDTO) => void;
 }) {
   const nameId = useId();
   const iconId = useId();
   const iconHintId = useId();
+  const currencyId = useId();
+  const currencyHintId = useId();
   const simplifyId = useId();
   const simplifyHintId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -371,29 +388,43 @@ function GeneralSettingsCard({
     };
   }, []);
 
+  const initialCurrency = normalizeCurrency(group.currency);
   const [baseline, setBaseline] = useState(() => ({
     name: group.name,
     icon: group.icon,
+    currency: initialCurrency,
     simplifyDebts: group.simplify_debts,
   }));
   const [name, setName] = useState(group.name);
   const [icon, setIcon] = useState(group.icon);
+  const [currency, setCurrency] = useState<SupportedCurrency>(initialCurrency);
+  const [currencyLocked, setCurrencyLocked] = useState(hasFinancialHistory);
   const [simplifyDebts, setSimplifyDebts] = useState(group.simplify_debts);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
   const [nameInvalid, setNameInvalid] = useState(false);
 
+  useEffect(() => {
+    if (hasFinancialHistory) {
+      setCurrencyLocked(true);
+      setCurrency(baseline.currency);
+    }
+  }, [hasFinancialHistory, baseline.currency]);
+
   const isDirty =
     name !== baseline.name ||
     icon !== baseline.icon ||
+    currency !== baseline.currency ||
     simplifyDebts !== baseline.simplifyDebts;
 
   // Sync external updates only when the user does not have unsaved local edits.
   useEffect(() => {
+    const serverCurrency = normalizeCurrency(group.currency);
     const serverChanged =
       group.name !== baseline.name ||
       group.icon !== baseline.icon ||
+      serverCurrency !== baseline.currency ||
       group.simplify_debts !== baseline.simplifyDebts;
     if (!serverChanged) {
       return;
@@ -401,15 +432,17 @@ function GeneralSettingsCard({
     const next = {
       name: group.name,
       icon: group.icon,
+      currency: serverCurrency,
       simplifyDebts: group.simplify_debts,
     };
     if (!isDirty) {
       setBaseline(next);
       setName(next.name);
       setIcon(next.icon);
+      setCurrency(next.currency);
       setSimplifyDebts(next.simplifyDebts);
     }
-  }, [group.name, group.icon, group.simplify_debts, baseline, isDirty]);
+  }, [group.name, group.icon, group.currency, group.simplify_debts, baseline, isDirty]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -432,6 +465,7 @@ function GeneralSettingsCard({
       const updated = await api.updateGroup(group.id, {
         name: trimmedName,
         icon: icon.trim(),
+        currency: currency !== baseline.currency ? currency : undefined,
         simplify_debts: simplifyDebts,
       });
       if (!mountedRef.current) {
@@ -440,11 +474,13 @@ function GeneralSettingsCard({
       const next = {
         name: updated.name,
         icon: updated.icon,
+        currency: normalizeCurrency(updated.currency),
         simplifyDebts: updated.simplify_debts,
       };
       setBaseline(next);
       setName(next.name);
       setIcon(next.icon);
+      setCurrency(next.currency);
       setSimplifyDebts(next.simplifyDebts);
       setSavedMsg('Changes saved.');
       onGroupUpdated(updated);
@@ -452,7 +488,16 @@ function GeneralSettingsCard({
       if (!mountedRef.current) {
         return;
       }
-      setError(err instanceof Error ? err.message : 'Failed to save group settings.');
+      if (err instanceof ApiError && err.status === 409) {
+        setCurrencyLocked(true);
+        setCurrency(baseline.currency);
+        setError(
+          err.message ||
+            'Primary currency cannot be changed after expenses, settlements, or imports exist.',
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to save group settings.');
+      }
     } finally {
       savingRef.current = false;
       if (mountedRef.current) {
@@ -556,6 +601,34 @@ function GeneralSettingsCard({
               Clear
             </button>
           )}
+        </div>
+
+        <div className="field">
+          <label htmlFor={currencyId}>Primary currency</label>
+          <select
+            id={currencyId}
+            name="currency"
+            className="input"
+            value={currency}
+            disabled={currencyLocked}
+            aria-describedby={currencyHintId}
+            onChange={(e) => {
+              setCurrency(e.target.value as SupportedCurrency);
+              setError('');
+              setSavedMsg('');
+            }}
+          >
+            {SUPPORTED_CURRENCIES.map((code) => (
+              <option key={code} value={code}>
+                {currencyLabel(code)}
+              </option>
+            ))}
+          </select>
+          <span id={currencyHintId} className="hint">
+            {currencyLocked
+              ? 'Primary currency is locked because this group has expenses, settlements, recurring bills, or import history.'
+              : 'All balances and totals use this currency. Can only be changed before any financial history is added.'}
+          </span>
         </div>
 
         <label className="settings-toggle-row" htmlFor={simplifyId}>
@@ -750,6 +823,7 @@ function DefaultSplitSettingsCard({
           draft={draft}
           onChange={handleDraftChange}
           amountMinor={10000}
+          currency={normalizeCurrency(group.currency)}
           allowedModes={['equal', 'percent', 'shares']}
           idPrefix="settings-default-split"
         />

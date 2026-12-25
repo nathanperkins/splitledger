@@ -12,7 +12,7 @@ import {
   type UserDTO,
 } from './api/client';
 import { currentYearMonth, formatDateWithYear } from './lib/dates';
-import { formatMinor } from './lib/money';
+import { formatMinor, normalizeCurrency } from './lib/money';
 import {
   buildRoutePath,
   clearPendingRoute,
@@ -1792,6 +1792,18 @@ export function App() {
     importDraftsState.userId === currentUserId
       ? importDraftsState.drafts
       : [];
+  const activeGroupCurrency = normalizeCurrency(
+    syncedLedger?.currency ?? syncedGroup?.currency,
+  );
+  const hasFinancialHistory = Boolean(
+    syncedLedger &&
+      (syncedLedger.open_expenses.length > 0 ||
+        syncedLedger.open_settlements.length > 0 ||
+        syncedLedger.checkpoints.length > 0 ||
+        syncedLedger.settled_count > 0 ||
+        syncedRecurringRules.length > 0 ||
+        syncedImportDrafts.length > 0),
+  );
 
   useEffect(() => {
     if (auth.kind !== 'signed_in') {
@@ -2096,6 +2108,7 @@ export function App() {
           <ItemDetailView
             groupId={syncedGroup.id}
             expenseId={selectedExpenseId}
+            groupCurrency={activeGroupCurrency}
             members={syncedGroup.members}
             groupCategories={syncedGroup.categories}
             suggestedTags={
@@ -2124,6 +2137,7 @@ export function App() {
             key={`${syncedGroup.id}:${selectedCheckpointId}`}
             groupId={syncedGroup.id}
             checkpointId={selectedCheckpointId}
+            groupCurrency={activeGroupCurrency}
             currentUserId={user.id}
             backLabel={settlementBackLabel}
             onBack={handleBackFromSettlement}
@@ -2139,6 +2153,7 @@ export function App() {
             key={`${syncedGroup.id}:${selectedRecurringRuleId}`}
             groupId={syncedGroup.id}
             ruleId={selectedRecurringRuleId}
+            groupCurrency={activeGroupCurrency}
             members={syncedGroup.members}
             groupCategories={syncedGroup.categories}
             suggestedTags={
@@ -2312,6 +2327,7 @@ export function App() {
               <div id="panel-spending" role="tabpanel" aria-labelledby="tab-spending">
                 <SpendingView
                   groupId={syncedGroup?.id ?? null}
+                  groupCurrency={activeGroupCurrency}
                   month={spendingMonth}
                   onChangeMonth={handleChangeSpendingMonth}
                   activeCategory={spendingCategory}
@@ -2337,6 +2353,7 @@ export function App() {
               <div id="panel-activity" role="tabpanel" aria-labelledby="tab-activity">
                 <ActivityView
                   key={`${activeGroupId ?? ''}:${user.id}`}
+                  groupCurrency={activeGroupCurrency}
                   activities={activities}
                   loading={activityLoading}
                   error={activityError}
@@ -2390,6 +2407,7 @@ export function App() {
                 {syncedGroup ? (
                   <GroupSettingsView
                     group={syncedGroup}
+                    hasFinancialHistory={hasFinancialHistory}
                     currentUserId={user.id}
                     onGroupUpdated={(updated) => {
                       setGroups((prev) =>
@@ -2520,7 +2538,7 @@ export function App() {
           <div className="form-stack">
             <p style={{ margin: 0, fontSize: '0.9rem' }}>
               <strong>{formatExpenseTitle(stopConfirmTarget.rule.payee, stopConfirmTarget.rule.description)}</strong> (
-              {formatMinor(stopConfirmTarget.rule.amount_minor)}/{formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no
+              {formatMinor(stopConfirmTarget.rule.amount_minor, activeGroupCurrency)}/{formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no
               longer appear as a suggested recurring bill. Existing expenses in
               your ledger will not be affected.
             </p>

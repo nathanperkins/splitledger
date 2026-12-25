@@ -14,10 +14,15 @@ import type {
 } from '../api/client';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import {
+  currencyExponent,
+  currencyInputMode,
+  currencySymbol,
+  formatForeignBadge,
   minorToInputValue,
   formatMinor,
   formatNum,
   formatSignedMinor,
+  normalizeCurrency,
   parseDecimalToMinor,
 } from '../lib/money';
 import { formatDateWithYear, formatShortDate, getEventYearMonth } from '../lib/dates';
@@ -54,14 +59,16 @@ interface LedgerFeedProps {
   busyRecurringIds: ReadonlySet<string>;
 }
 
-function hasTooManyDecimals(raw: string): boolean {
-  const cleaned = raw.trim().replace(/^\$/, '');
+function hasTooManyDecimals(raw: string, currency = 'USD'): boolean {
+  const maxDecimals = currencyExponent(currency);
+  const cleaned = raw.trim().replace(/^[¥￥$]\s*/, '');
   const dot = cleaned.indexOf('.');
-  return dot >= 0 && cleaned.slice(dot + 1).length > 2;
+  return dot >= 0 && cleaned.slice(dot + 1).length > maxDecimals;
 }
 
 function RecurringSuggestionCard({
   rule,
+  currency,
   paidByLabel,
   busy,
   onConfirm,
@@ -70,6 +77,7 @@ function RecurringSuggestionCard({
   onOpen,
 }: {
   rule: RecurringRuleDTO;
+  currency: string;
   paidByLabel: string;
   busy: boolean;
   onConfirm: (rule: RecurringRuleDTO, amountMinor: number) => void;
@@ -77,46 +85,54 @@ function RecurringSuggestionCard({
   onStop: (rule: RecurringRuleDTO) => void;
   onOpen: (ruleId: string, options?: { edit?: boolean }) => void;
 }) {
+  const maxDecimals = currencyExponent(currency);
+  const symbol = currencySymbol(currency);
+  const step = maxDecimals === 0 ? '1' : '0.01';
+  const zeroStr = formatMinor(0, currency);
   const [amountInput, setAmountInput] = useState(() =>
-    minorToInputValue(rule.amount_minor),
+    minorToInputValue(rule.amount_minor, currency),
   );
   const [submitError, setSubmitError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setAmountInput(minorToInputValue(rule.amount_minor));
+    setAmountInput(minorToInputValue(rule.amount_minor, currency));
     setSubmitError('');
     resetFieldAriaInvalid(inputRef.current);
-  }, [rule.id, rule.next_run_date, rule.amount_minor]);
+  }, [rule.id, rule.next_run_date, rule.amount_minor, currency]);
 
   const inputId = `recurring-amount-${rule.id}`;
   const errId = `recurring-amount-err-${rule.id}`;
   const headingId = `recurring-title-${rule.id}`;
-  const tooManyDecimals = hasTooManyDecimals(amountInput);
+  const tooManyDecimals = hasTooManyDecimals(amountInput, currency);
+  const decimalErrMsg =
+    maxDecimals === 0
+      ? `Enter a whole ${currency} amount (no decimals).`
+      : `Enter at most ${maxDecimals} decimal places.`;
   const errorMessage =
     submitError ||
     (tooManyDecimals
-      ? 'Enter at most 2 decimal places.'
-      : 'Enter an amount greater than $0.00.');
+      ? decimalErrMsg
+      : `Enter an amount greater than ${zeroStr}.`);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (hasTooManyDecimals(amountInput)) {
-      setSubmitError('Enter at most 2 decimal places.');
+    if (hasTooManyDecimals(amountInput, currency)) {
+      setSubmitError(decimalErrMsg);
       inputRef.current?.setAttribute('aria-invalid', 'true');
       inputRef.current?.focus();
       return;
     }
-    const cents = parseDecimalToMinor(amountInput);
-    if (cents === null || cents <= 0) {
-      setSubmitError('Enter an amount greater than $0.00.');
+    const minor = parseDecimalToMinor(amountInput, currency);
+    if (minor === null || minor <= 0) {
+      setSubmitError(`Enter an amount greater than ${zeroStr}.`);
       inputRef.current?.setAttribute('aria-invalid', 'true');
       inputRef.current?.focus();
       return;
     }
     setSubmitError('');
     resetFieldAriaInvalid(inputRef.current);
-    onConfirm(rule, cents);
+    onConfirm(rule, minor);
   };
 
   return (
@@ -164,9 +180,9 @@ function RecurringSuggestionCard({
         </div>
         <div className="card-right recurring-card-right">
           <div className="card-amount tabular">
-            {formatMinor(rule.amount_minor)}
+            {formatMinor(rule.amount_minor, currency)}
           </div>
-          <div className="card-meta">$0.00 impact until confirmed</div>
+          <div className="card-meta">{zeroStr} impact until confirmed</div>
         </div>
       </div>
 
@@ -178,7 +194,7 @@ function RecurringSuggestionCard({
       >
         <div className="recurring-amount-field">
           <label htmlFor={inputId} className="recurring-amount-label">
-            Adjust ($)
+            Adjust ({symbol})
           </label>
           <div className="recurring-amount-control">
             <input
@@ -186,9 +202,9 @@ function RecurringSuggestionCard({
               id={inputId}
               name="amount_dollars"
               type="number"
-              inputMode="decimal"
-              step="0.01"
-              min="0.01"
+              inputMode={currencyInputMode(currency)}
+              step={step}
+              min={step}
               required
               disabled={busy}
               data-error={errId}
@@ -304,12 +320,13 @@ function formatSettlementSummary(
   st: Pick<SettlementDTO, 'from_user_id' | 'from_name' | 'to_user_id' | 'to_name' | 'amount_minor' | 'method'>,
   currentUserId: string,
   memberNames: Record<string, string>,
+  currency = 'USD',
 ): string {
   const fromLabel =
     st.from_user_id === currentUserId ? 'You' : st.from_name || memberNames[st.from_user_id] || 'Someone';
   const toLabel =
     st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
-  return `${fromLabel} paid ${toLabel} ${formatMinor(st.amount_minor)} via ${formatPaymentMethod(st.method)}`;
+  return `${fromLabel} paid ${toLabel} ${formatMinor(st.amount_minor, currency)} via ${formatPaymentMethod(st.method)}`;
 }
 
 export function LedgerFeed({
@@ -338,6 +355,8 @@ export function LedgerFeed({
   onOpenRecurring,
   busyRecurringIds,
 }: LedgerFeedProps) {
+  const groupCurrency = normalizeCurrency(ledger.currency);
+  const zeroStr = formatMinor(0, groupCurrency);
   const memberNames = Object.fromEntries(members.map((m) => [m.id, m.name]));
   const membersById = Object.fromEntries(members.map((m) => [m.id, m]));
   const sumMatches = ledger.open_cycle_net_minor === ledger.your_balance_minor;
@@ -410,7 +429,7 @@ export function LedgerFeed({
                   adj.delta_minor > 0 ? 'tone-pos' : adj.delta_minor < 0 ? 'tone-neg' : ''
                 }`}
               >
-                {formatSignedMinor(adj.delta_minor)}
+                {formatSignedMinor(adj.delta_minor, groupCurrency)}
               </div>
               <div className="card-meta">Will settle next</div>
             </div>
@@ -420,18 +439,18 @@ export function LedgerFeed({
             <div>
               <div className="adj-col-label">Already settled</div>
               <div className="adj-col-val tabular">
-                {formatMinor(adj.baseline_total_minor)}{' '}
+                {formatMinor(adj.baseline_total_minor, groupCurrency)}{' '}
                 <span className="muted" style={{ fontWeight: 400 }}>
-                  (your share: {formatMinor(baselineShare)})
+                  (your share: {formatMinor(baselineShare, groupCurrency)})
                 </span>
               </div>
             </div>
             <div>
               <div className="adj-col-label">Updated to</div>
               <div className="adj-col-val tabular">
-                {formatMinor(adj.updated_total_minor)}{' '}
+                {formatMinor(adj.updated_total_minor, groupCurrency)}{' '}
                 <span className="muted" style={{ fontWeight: 400 }}>
-                  (your share: {formatMinor(updatedShare)})
+                  (your share: {formatMinor(updatedShare, groupCurrency)})
                 </span>
               </div>
             </div>
@@ -442,7 +461,7 @@ export function LedgerFeed({
                   adj.delta_minor > 0 ? 'tone-pos' : adj.delta_minor < 0 ? 'tone-neg' : ''
                 }`}
               >
-                {formatSignedMinor(adj.delta_minor)}
+                {formatSignedMinor(adj.delta_minor, groupCurrency)}
               </div>
             </div>
           </div>
@@ -453,8 +472,14 @@ export function LedgerFeed({
 
   const renderOpenExpenseCard = (exp: OpenExpenseSummaryDTO) => {
     const shareSummary = exp.splits
-      .map((s) => `${s.user_name} ${formatMinor(s.owed_minor)}`)
+      .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, groupCurrency)}`)
       .join(' · ');
+    const fxBadge = formatForeignBadge(
+      exp.original_amount_minor,
+      exp.original_currency,
+      exp.amount_minor,
+      exp.currency || groupCurrency,
+    );
     return (
       <article key={exp.id} className="ledger-card">
         <button
@@ -476,6 +501,18 @@ export function LedgerFeed({
                     </span>
                   );
                 })()}
+                {fxBadge && (
+                  <span
+                    className="badge badge-fx tabular"
+                    title={
+                      exp.fx_rate
+                        ? `Rate: 1 ${exp.original_currency} = ${exp.fx_rate} ${exp.currency || groupCurrency}`
+                        : undefined
+                    }
+                  >
+                    {fxBadge}
+                  </span>
+                )}
                 {exp.is_backdated && (
                   <span className="badge badge-warn">Backdated</span>
                 )}
@@ -495,7 +532,7 @@ export function LedgerFeed({
                 {renderInlinePayer(
                   exp.paid_by_user_id,
                   exp.paid_by_name,
-                  `${paidByLabel(exp.paid_by_user_id, exp.paid_by_name)} ${formatMinor(exp.amount_minor)}`,
+                  `${paidByLabel(exp.paid_by_user_id, exp.paid_by_name)} ${formatMinor(exp.amount_minor, groupCurrency)}`,
                 )}{' '} · {splitModeCaption(exp)}
                 {exp.comment_count > 0
                   ? ` · ${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`
@@ -507,7 +544,7 @@ export function LedgerFeed({
             </div>
             <div className="card-right">
               <div className="card-amount tabular">
-                {formatMinor(exp.amount_minor)}
+                {formatMinor(exp.amount_minor, groupCurrency)}
               </div>
               <div
                 className={`card-net tabular ${
@@ -518,7 +555,7 @@ export function LedgerFeed({
                       : 'muted'
                 }`}
               >
-                {formatSignedMinor(exp.user_net_minor)}
+                {formatSignedMinor(exp.user_net_minor, groupCurrency)}
               </div>
             </div>
           </div>
@@ -542,7 +579,7 @@ export function LedgerFeed({
     const creditEntries = Object.entries(ref.credited_by_user)
       .filter(([, c]) => c > 0)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([uid, c]) => `${memberNames[uid] ?? uid} ${formatMinor(c)}`);
+      .map(([uid, c]) => `${memberNames[uid] ?? uid} ${formatMinor(c, groupCurrency)}`);
 
     return (
       <article
@@ -588,7 +625,7 @@ export function LedgerFeed({
                   isPending ? 'tone-warn' : 'tone-pos'
                 }`}
               >
-                -{formatMinor(ref.amount_minor)}
+                -{formatMinor(ref.amount_minor, groupCurrency)}
               </div>
               <div
                 className={`card-net tabular ${
@@ -602,8 +639,8 @@ export function LedgerFeed({
                 }`}
               >
                 {isPending
-                  ? '$0.00 impact'
-                  : `You: ${formatSignedMinor(ref.user_net_minor)}`}
+                  ? `${zeroStr} impact`
+                  : `You: ${formatSignedMinor(ref.user_net_minor, groupCurrency)}`}
               </div>
             </div>
           </div>
@@ -612,7 +649,7 @@ export function LedgerFeed({
         {isPending && (
           <div className="card-footer refund-card-footer">
             <span className="card-meta">
-              $0.00 balance impact until confirmed · stays open across settlement lines
+              {zeroStr} balance impact until confirmed · stays open across settlement lines
             </span>
             <button
               type="button"
@@ -662,7 +699,7 @@ export function LedgerFeed({
                   <span className="badge badge-danger">Removed above line</span>
                 ) : hasAdj ? (
                   <span className="badge badge-warn">
-                    Adjusted {formatSignedMinor(item.adjusted_delta_minor)} above line
+                    Adjusted {formatSignedMinor(item.adjusted_delta_minor, groupCurrency)} above line
                   </span>
                 ) : null}
               </div>
@@ -670,15 +707,15 @@ export function LedgerFeed({
                 {renderInlinePayer(
                   item.paid_by_user_id,
                   item.paid_by_name,
-                  `${paidByLabel(item.paid_by_user_id, item.paid_by_name)} ${formatMinor(item.total_minor)}`,
+                  `${paidByLabel(item.paid_by_user_id, item.paid_by_name)} ${formatMinor(item.total_minor, groupCurrency)}`,
                 )}{' '} · Your settled share:{' '}
-                {formatMinor(item.owed_minor)} ({item.checkpoint_label} ·{' '}
+                {formatMinor(item.owed_minor, groupCurrency)} ({item.checkpoint_label} ·{' '}
                 {formatShortDate(item.settled_date)})
               </div>
             </div>
             <div className="card-right">
               <div className="card-amount tabular">
-                {formatMinor(item.total_minor)}
+                {formatMinor(item.total_minor, groupCurrency)}
               </div>
               <div className="card-meta">View history</div>
             </div>
@@ -706,14 +743,14 @@ export function LedgerFeed({
             </div>
             <div className="card-meta">
               {receivedByLabel(sr.received_by_user_id, sr.received_by_name)}{' '}
-              {formatMinor(sr.amount_minor)} · Your credit:{' '}
-              {formatMinor(sr.credited_minor)} ({sr.checkpoint_label} ·{' '}
+              {formatMinor(sr.amount_minor, groupCurrency)} · Your credit:{' '}
+              {formatMinor(sr.credited_minor, groupCurrency)} ({sr.checkpoint_label} ·{' '}
               {formatShortDate(sr.settled_date)})
             </div>
           </div>
           <div className="card-right">
             <div className="card-amount tabular tone-pos">
-              -{formatMinor(sr.amount_minor)}
+              -{formatMinor(sr.amount_minor, groupCurrency)}
             </div>
             <div className="card-meta">View history</div>
           </div>
@@ -738,6 +775,12 @@ export function LedgerFeed({
         ? `Earlier payment closed in ${st.checkpoint_label}${dateSuffix}`
         : `Closed cycle ${st.checkpoint_label}${dateSuffix}`
       : '';
+    const fxBadge = formatForeignBadge(
+      st.original_amount_minor,
+      st.original_currency,
+      st.amount_minor,
+      st.currency || groupCurrency,
+    );
     return (
       <article
         key={`${st.id}:${st.checkpoint_id || 'other'}`}
@@ -751,6 +794,18 @@ export function LedgerFeed({
                 <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
               </span>
               <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
+              {fxBadge && (
+                <span
+                  className="badge badge-fx tabular"
+                  title={
+                    st.fx_rate
+                      ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}`
+                      : undefined
+                  }
+                >
+                  {fxBadge}
+                </span>
+              )}
               {st.checkpoint_label && (
                 <span className="badge">Settled in {st.checkpoint_label}</span>
               )}
@@ -761,7 +816,7 @@ export function LedgerFeed({
           </div>
           <div className="card-right">
             <div className="card-amount tabular tone-pos">
-              {formatMinor(st.amount_minor)}
+              {formatMinor(st.amount_minor, groupCurrency)}
             </div>
             <div className="card-meta">Payment</div>
           </div>
@@ -816,7 +871,7 @@ export function LedgerFeed({
                   adj.delta_minor > 0 ? 'tone-pos' : adj.delta_minor < 0 ? 'tone-neg' : ''
                 }`}
               >
-                {formatSignedMinor(adj.delta_minor)}
+                {formatSignedMinor(adj.delta_minor, groupCurrency)}
               </div>
               <div className="card-meta">View history</div>
             </div>
@@ -826,18 +881,18 @@ export function LedgerFeed({
             <div>
               <div className="adj-col-label">Baseline ({adj.baseline_checkpoint_label})</div>
               <div className="adj-col-val tabular">
-                {formatMinor(adj.baseline_total_minor)}{' '}
+                {formatMinor(adj.baseline_total_minor, groupCurrency)}{' '}
                 <span className="muted" style={{ fontWeight: 400 }}>
-                  (your share: {formatMinor(baselineShare)})
+                  (your share: {formatMinor(baselineShare, groupCurrency)})
                 </span>
               </div>
             </div>
             <div>
               <div className="adj-col-label">Updated to</div>
               <div className="adj-col-val tabular">
-                {formatMinor(adj.updated_total_minor)}{' '}
+                {formatMinor(adj.updated_total_minor, groupCurrency)}{' '}
                 <span className="muted" style={{ fontWeight: 400 }}>
-                  (your share: {formatMinor(updatedShare)})
+                  (your share: {formatMinor(updatedShare, groupCurrency)})
                 </span>
               </div>
             </div>
@@ -848,7 +903,7 @@ export function LedgerFeed({
                   adj.delta_minor > 0 ? 'tone-pos' : adj.delta_minor < 0 ? 'tone-neg' : ''
                 }`}
               >
-                {formatSignedMinor(adj.delta_minor)}
+                {formatSignedMinor(adj.delta_minor, groupCurrency)}
               </div>
             </div>
           </div>
@@ -859,7 +914,7 @@ export function LedgerFeed({
 
   const renderSettlementLine = (cp: UserCheckpointDTO, isLatest: boolean) => {
     const paymentSummary = cp.settlement
-      ? formatSettlementSummary(cp.settlement, currentUserId, memberNames)
+      ? formatSettlementSummary(cp.settlement, currentUserId, memberNames, groupCurrency)
       : '';
     return (
       <div className={`settlement-line${isLatest ? '' : ' settlement-line-history'}`}>
@@ -1081,7 +1136,7 @@ export function LedgerFeed({
             ))}
           </div>
           <span className="open-sum-badge tabular">
-            Open sum: {formatSignedMinor(ledger.open_cycle_net_minor)}{' '}
+            Open sum: {formatSignedMinor(ledger.open_cycle_net_minor, groupCurrency)}{' '}
             {sumMatches ? '✓ matches balance' : '≠ check balance'}
           </span>
         </div>
@@ -1099,6 +1154,7 @@ export function LedgerFeed({
             <RecurringSuggestionCard
               key={rule.id}
               rule={rule}
+              currency={groupCurrency}
               paidByLabel={
                 rule.paid_by_user_id === currentUserId
                   ? 'Paid by you'
@@ -1139,6 +1195,12 @@ export function LedgerFeed({
               st.to_user_id === currentUserId
                 ? 'you'
                 : st.to_name || memberNames[st.to_user_id] || 'Someone';
+            const fxBadge = formatForeignBadge(
+              st.original_amount_minor,
+              st.original_currency,
+              st.amount_minor,
+              st.currency || groupCurrency,
+            );
             return (
               <article
                 key={st.id}
@@ -1152,14 +1214,26 @@ export function LedgerFeed({
                         <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
                       </span>
                       <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
+                      {fxBadge && (
+                        <span
+                          className="badge badge-fx tabular"
+                          title={
+                            st.fx_rate
+                              ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}`
+                              : undefined
+                          }
+                        >
+                          {fxBadge}
+                        </span>
+                      )}
                     </div>
                     <div className="card-meta">
-                      {st.note ? `${st.note} · ` : ''}Open until your cycle hits $0.00
+                      {st.note ? `${st.note} · ` : ''}Open until your cycle hits {zeroStr}
                     </div>
                   </div>
                   <div className="card-right">
                     <div className="card-amount tabular tone-pos">
-                      {formatMinor(st.amount_minor)}
+                      {formatMinor(st.amount_minor, groupCurrency)}
                     </div>
                   </div>
                 </div>

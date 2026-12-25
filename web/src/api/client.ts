@@ -101,6 +101,7 @@ export interface SplitwiseGroupSummary {
   settlement_count: number;
   skipped_deleted_count: number;
   skipped_non_usd_count: number;
+  currency_counts?: Record<string, number>;
   min_date?: string;
   max_date?: string;
   latest_settlement_date?: string;
@@ -112,6 +113,7 @@ export interface SplitwiseInspectResponse {
   current_user?: SplitwiseMemberInfo;
   groups: SplitwiseGroupSummary[];
   suggested_member_map: Record<string, string>;
+  target_group_currency?: string;
   target_group_has_history: boolean;
   active_expense_count: number;
   settlement_count: number;
@@ -136,6 +138,7 @@ export interface SplitwiseSkipStats {
 }
 
 export interface SplitwiseBalancePreview {
+  currency?: string;
   pre_cutoff_balances: Record<string, number>;
   expected_post_import_balances: Record<string, number>;
   opening_balance_row_count: number;
@@ -148,6 +151,8 @@ export interface SplitwiseParseResponse {
   draft: ImportDraftDTO;
   balance_preview: SplitwiseBalancePreview;
 }
+
+export type FXRateResponse = components['schemas']['FXRateResponse'];
 
 export type DuplicateMatchDTO = components['schemas']['DuplicateMatchDTO'];
 export type CheckDuplicatesInput = components['schemas']['CheckDuplicatesInputBody'];
@@ -1394,6 +1399,22 @@ export const api = {
       `/api/import-drafts/${encodeURIComponent(draftId)}`,
       { method: 'DELETE', signal },
     ),
+
+  getFxRate: (
+    base: string,
+    quote: string,
+    date?: string,
+    signal?: AbortSignal,
+  ): Promise<FXRateResponse> => {
+    const qs = new URLSearchParams({
+      base: base.trim().toUpperCase(),
+      quote: quote.trim().toUpperCase(),
+    });
+    if (date && date.trim()) {
+      qs.set('date', date.trim());
+    }
+    return request<FXRateResponse>(`/api/fx/rate?${qs.toString()}`, { signal });
+  },
 };
 
 export type ReceiptConfigDTO = components['schemas']['ReceiptConfigOutputBody'];

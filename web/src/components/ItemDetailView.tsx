@@ -9,16 +9,29 @@ import {
   type RecurringRuleDTO,
 } from '../api/client';
 import {
+  convertMinorWithRate,
+  currencyInputMode,
+  currencyInputPlaceholder,
+  currencyLabel,
+  currencySymbol,
+  formatForeignBadge,
+  formatFxRateSummary,
+  isSupportedCurrency,
+  isValidPositiveDecimalRate,
   minorToInputValue,
   formatMinor,
   formatSignedMinor,
+  normalizeCurrency,
   parseDecimalToMinor,
   receiptPreviewUrl,
+  SUPPORTED_CURRENCIES,
+  type SupportedCurrency,
 } from '../lib/money';
 import { formatEventDate, formatShortDate } from '../lib/dates';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
 import { EmojiReactions } from './EmojiReactions';
+import { FxRateFields, useFxRate } from './FxRateFields';
 import {
   compileMetadataDraft,
   createMetadataPairsFromRecord,
@@ -39,6 +52,7 @@ import { parseTagsText, TagsAutocompleteInput } from './TagsAutocompleteInput';
 
 interface ItemDetailViewProps {
   groupId: string;
+  groupCurrency?: string;
   expenseId: string;
   members: GroupMemberDTO[];
   groupCategories: string[];
@@ -64,6 +78,21 @@ function buildEditPayload(
   draft: SplitDraftState,
   members: GroupMemberDTO[],
   amountDollars: string,
+  inputCurrency: SupportedCurrency,
+  groupCurrency: SupportedCurrency,
+  manualRate: string,
+  fetchedRateText: string | null,
+  fetchError: string | null,
+  originalDetail?: Pick<
+    ExpenseDetailDTO,
+    | 'amount_minor'
+    | 'expense_date'
+    | 'original_amount_minor'
+    | 'original_currency'
+    | 'fx_rate'
+    | 'fx_rate_date'
+    | 'fx_source'
+  > | null,
 ): { body?: ExpenseEditFields; error?: string } {
   const trimmedPayee = payee.trim();
   const trimmedDesc = desc.trim();
@@ -74,9 +103,83 @@ function buildEditPayload(
   if (compiledMeta.error) {
     return { error: compiledMeta.error };
   }
-  const amountMinor =
-    draft.mode === 'itemized' ? null : parseDecimalToMinor(amountDollars);
-  const compiled = compileSplitDraft(draft, members, amountMinor);
+
+  const isForeign = inputCurrency !== groupCurrency;
+  if (isForeign && draft.mode === 'itemized') {
+    return {
+      error: `Itemized mode is only available in the group's primary currency (${groupCurrency}).`,
+    };
+  }
+
+  const rawAmountMinor =
+    draft.mode === 'itemized' ? null : parseDecimalToMinor(amountDollars, inputCurrency);
+
+  const trimmedManualRate = manualRate.trim();
+  const hasManualRate = trimmedManualRate !== '';
+
+  const origCurrency =
+    originalDetail?.original_currency && originalDetail.original_amount_minor != null
+      ? normalizeCurrency(originalDetail.original_currency)
+      : null;
+  const isUnchangedForeignTuple = Boolean(
+    isForeign &&
+      originalDetail &&
+      origCurrency === inputCurrency &&
+      rawAmountMinor !== null &&
+      rawAmountMinor === originalDetail.original_amount_minor &&
+      expDate === originalDetail.expense_date &&
+      ((originalDetail.fx_source === 'manual' &&
+        trimmedManualRate === (originalDetail.fx_rate ?? '').trim()) ||
+        (originalDetail.fx_source !== 'manual' && !hasManualRate)),
+  );
+  const preserveManualDate = Boolean(
+    isForeign &&
+      hasManualRate &&
+      originalDetail?.fx_source === 'manual' &&
+      origCurrency === inputCurrency &&
+      trimmedManualRate === (originalDetail.fx_rate ?? '').trim() &&
+      expDate === originalDetail.expense_date &&
+      originalDetail.fx_rate_date,
+  );
+  const metadataOnlyForeignEdit = Boolean(
+    isUnchangedForeignTuple && !hasManualRate && !fetchedRateText && fetchError,
+  );
+
+  let canonicalAmountMinor = rawAmountMinor;
+  if (isForeign) {
+    if (rawAmountMinor === null || rawAmountMinor <= 0) {
+      return { error: `Enter an amount greater than ${formatMinor(0, inputCurrency)}.` };
+    }
+    if (hasManualRate && !isValidPositiveDecimalRate(manualRate)) {
+      return { error: 'Enter a valid positive decimal exchange rate.' };
+    }
+    if (metadataOnlyForeignEdit && originalDetail) {
+      canonicalAmountMinor = originalDetail.amount_minor;
+    } else {
+      const activeRate = hasManualRate ? trimmedManualRate : fetchedRateText;
+      if (!activeRate) {
+        return {
+          error: fetchError
+            ? 'Exchange rate lookup failed — enter a manual rate override to continue.'
+            : 'Waiting for exchange rate lookup. Please wait or enter a manual rate override.',
+        };
+      }
+      const converted = convertMinorWithRate(
+        rawAmountMinor,
+        inputCurrency,
+        groupCurrency,
+        activeRate,
+      );
+      if (converted === null || converted <= 0) {
+        return {
+          error: `Converted amount rounds to ${formatMinor(0, groupCurrency)} and cannot be saved.`,
+        };
+      }
+      canonicalAmountMinor = converted;
+    }
+  }
+
+  const compiled = compileSplitDraft(draft, members, canonicalAmountMinor, groupCurrency);
   if (compiled.error || !compiled.payload) {
     return { error: compiled.error ?? 'Invalid split configuration.' };
   }
@@ -93,7 +196,22 @@ function buildEditPayload(
       tags,
       metadata: compiledMeta.metadata ?? {},
       split_mode: compiled.payload.split_mode,
-      amount_minor: compiled.payload.amount_minor,
+      // Always send currency explicitly when saving financial fields; only omit currency/amount_minor/fx_rate
+      // for metadata-only edits on an existing foreign expense while provider FX lookup is unavailable.
+      ...(metadataOnlyForeignEdit
+        ? {}
+        : {
+            currency: inputCurrency,
+            amount_minor: isForeign ? rawAmountMinor! : compiled.payload.amount_minor,
+            ...(isForeign && hasManualRate
+              ? {
+                  fx_rate: trimmedManualRate,
+                  fx_rate_date: preserveManualDate
+                    ? originalDetail!.fx_rate_date!
+                    : expDate,
+                }
+              : {}),
+          }),
       participants: compiled.payload.participants,
       percents: compiled.payload.percents,
       exact_minor: compiled.payload.exact_minor,
@@ -125,6 +243,7 @@ function displayHistoryDate(event: string, summary: string, detail: string, crea
 
 export function ItemDetailView({
   groupId,
+  groupCurrency: groupCurrencyProp,
   expenseId,
   members,
   groupCategories,
@@ -143,6 +262,8 @@ export function ItemDetailView({
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
 
+  const groupCurrency = normalizeCurrency(detail?.currency ?? groupCurrencyProp);
+
   // Read-only by default — intentional Edit mode toggled via Edit button.
   const [isEditing, setIsEditing] = useState(false);
   const [editPayee, setEditPayee] = useState('');
@@ -150,17 +271,22 @@ export function ItemDetailView({
   const [editMissingName, setEditMissingName] = useState(false);
   const editPayeeRef = useRef<HTMLInputElement>(null);
   const [editDate, setEditDate] = useState('');
+  const [editCurrency, setEditCurrency] = useState<SupportedCurrency>(groupCurrency);
+  const [editManualRate, setEditManualRate] = useState('');
   const [editDollars, setEditDollars] = useState('');
   const [editPaidBy, setEditPaidBy] = useState('');
   const [editCategory, setEditCategory] = useState('');
   const [editTags, setEditTags] = useState('');
   const [editMetadataPairs, setEditMetadataPairs] = useState<MetadataPairRow[]>([]);
   const [editSplit, setEditSplit] = useState<SplitDraftState>(() =>
-    createInitialSplitDraft(members),
+    createInitialSplitDraft(members, 'equal', { currency: groupCurrency }),
   );
   const [preview, setPreview] = useState<EditPreviewResponse | null>(null);
   const [previewNote, setPreviewNote] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const editIsForeign = isEditing && editCurrency !== groupCurrency;
+  const editFx = useFxRate(editCurrency, groupCurrency, editDate, editIsForeign);
 
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
@@ -224,6 +350,23 @@ export function ItemDetailView({
     if (!detail) {
       return;
     }
+    const primaryCur = normalizeCurrency(detail.currency ?? groupCurrencyProp);
+    const hasForeignOrig =
+      isSupportedCurrency(detail.original_currency) &&
+      detail.original_currency.trim().toUpperCase() !== primaryCur &&
+      detail.original_amount_minor != null &&
+      detail.original_amount_minor > 0;
+    const initialEditCurrency: SupportedCurrency = hasForeignOrig
+      ? normalizeCurrency(detail.original_currency)
+      : primaryCur;
+    const initialAmountStr = hasForeignOrig
+      ? minorToInputValue(detail.original_amount_minor!, initialEditCurrency)
+      : minorToInputValue(detail.amount_minor, primaryCur);
+    const initialManualRate =
+      hasForeignOrig && detail.fx_source === 'manual' && detail.fx_rate
+        ? detail.fx_rate
+        : '';
+
     const mode = detail.split_mode as SplitMode;
     const percents: Record<string, number> = {};
     const shares: Record<string, number> = {};
@@ -242,7 +385,9 @@ export function ItemDetailView({
     setEditPayee(detail.payee ?? '');
     setEditDesc(detail.description);
     setEditDate(detail.expense_date);
-    setEditDollars(minorToInputValue(detail.amount_minor));
+    setEditCurrency(initialEditCurrency);
+    setEditManualRate(initialManualRate);
+    setEditDollars(initialAmountStr);
     setEditPaidBy(detail.paid_by_user_id);
     setEditCategory(detail.category || 'Other');
     setEditTags(detail.tags.join(', '));
@@ -257,6 +402,7 @@ export function ItemDetailView({
         taxMinor: detail.tax_minor,
         tipMinor: detail.tip_minor,
         amountMinor: detail.amount_minor,
+        currency: primaryCur,
       }),
     );
     setPreview(null);
@@ -281,6 +427,12 @@ export function ItemDetailView({
       editSplit,
       members,
       editDollars,
+      editCurrency,
+      groupCurrency,
+      editManualRate,
+      editFx.fetchedRate?.rate ?? null,
+      editFx.error,
+      detail,
     );
     if (compiled.error || !compiled.body) {
       setPreview(null);
@@ -324,6 +476,11 @@ export function ItemDetailView({
     editPayee,
     editDesc,
     editDate,
+    editCurrency,
+    groupCurrency,
+    editManualRate,
+    editFx.fetchedRate?.rate,
+    editFx.error,
     editDollars,
     editPaidBy,
     editCategory,
@@ -348,6 +505,12 @@ export function ItemDetailView({
       editSplit,
       members,
       editDollars,
+      editCurrency,
+      groupCurrency,
+      editManualRate,
+      editFx.fetchedRate?.rate ?? null,
+      editFx.error,
+      detail,
     );
     if (compiled.error || !compiled.body) {
       if (compiled.error === 'Enter a payee, a description, or both.') {
@@ -591,9 +754,49 @@ export function ItemDetailView({
   const isFullyRefunded =
     hasFullRefund || (detail.amount_minor > 0 && totalRefundedMinor >= detail.amount_minor);
   const metadataEntries = Object.entries(detail.metadata);
-  const isItemized = editSplit.mode === 'itemized';
-  const itemizedTotal = isItemized ? computeItemizedGrandTotalMinor(editSplit) : null;
-  const editAmountMinor = isItemized ? null : parseDecimalToMinor(editDollars);
+  const isItemized = !editIsForeign && editSplit.mode === 'itemized';
+  const itemizedTotal = isItemized
+    ? computeItemizedGrandTotalMinor(editSplit, groupCurrency)
+    : null;
+  const editInputAmountMinor = isItemized
+    ? null
+    : parseDecimalToMinor(editDollars, editCurrency);
+  const editHasManualRate = editManualRate.trim() !== '';
+  const editActiveRate = editHasManualRate
+    ? isValidPositiveDecimalRate(editManualRate)
+      ? editManualRate.trim()
+      : null
+    : editFx.fetchedRate?.rate ?? null;
+  const editCanonicalAmountMinor = editIsForeign
+    ? editInputAmountMinor !== null && editInputAmountMinor > 0 && editActiveRate
+      ? convertMinorWithRate(editInputAmountMinor, editCurrency, groupCurrency, editActiveRate)
+      : null
+    : editInputAmountMinor;
+  const editAmountMinor = isItemized ? itemizedTotal : editCanonicalAmountMinor;
+  const fxBadge = formatForeignBadge(
+    detail.original_amount_minor,
+    detail.original_currency,
+    detail.amount_minor,
+    groupCurrency,
+  );
+  const fxSummary = formatFxRateSummary(
+    detail.original_currency,
+    groupCurrency,
+    detail.fx_rate,
+    detail.fx_rate_date,
+    detail.fx_source,
+  );
+  const handleEditCurrencyChange = (nextCurrency: SupportedCurrency) => {
+    if (nextCurrency !== editCurrency) {
+      setEditDollars('');
+    }
+    setEditCurrency(nextCurrency);
+    setEditManualRate('');
+    setActionError('');
+    if (nextCurrency !== groupCurrency && editSplit.mode === 'itemized') {
+      setEditSplit((prev) => ({ ...prev, mode: 'equal' }));
+    }
+  };
   const memberNameById = Object.fromEntries(members.map((m) => [m.id, m.name]));
   const refundableById = Object.fromEntries(
     detail.refundable_items.map((ri) => [ri.expense_item_id, ri]),
@@ -813,7 +1016,7 @@ export function ItemDetailView({
                       >
                         {recurringRules.map((r) => (
                           <option key={r.id} value={r.id}>
-                            {formatExpenseTitle(r.payee, r.description)} ({formatMinor(r.amount_minor)})
+                            {formatExpenseTitle(r.payee, r.description)} ({formatMinor(r.amount_minor, groupCurrency)})
                             {!r.active ? ' [Stopped]' : ''}
                           </option>
                         ))}
@@ -843,16 +1046,22 @@ export function ItemDetailView({
 
           <div className="detail-amount-block">
             <div className="detail-total tabular">
-              {formatMinor(detail.amount_minor)}
+              {formatMinor(detail.amount_minor, groupCurrency)}
             </div>
+            {fxBadge && (
+              <div className="detail-fx-meta">
+                <span className="badge badge-fx tabular">{fxBadge}</span>
+                {fxSummary && <span className="card-meta mono">{fxSummary}</span>}
+              </div>
+            )}
             <div className="card-meta tabular">
               {detail.splits
-                .map((s) => `${s.user_name} ${formatMinor(s.owed_minor)}`)
+                .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, groupCurrency)}`)
                 .join(' · ')}
             </div>
             {detail.latest_snapshot && (
               <div className="card-meta tabular">
-                Settled baseline: {formatMinor(detail.latest_snapshot.total_minor)}
+                Settled baseline: {formatMinor(detail.latest_snapshot.total_minor, groupCurrency)}
               </div>
             )}
 
@@ -913,17 +1122,20 @@ export function ItemDetailView({
                     onClick={() => {
                       const snap = detail.latest_snapshot!;
                       const snapSplits = snap.splits ?? {};
-                      setEditDollars(minorToInputValue(snap.total_minor));
+                      setEditCurrency(groupCurrency);
+                      setEditManualRate('');
+                      setEditDollars(minorToInputValue(snap.total_minor, groupCurrency));
                       setEditPaidBy(snap.paid_by_user_id);
                       setEditSplit(
                         createInitialSplitDraft(members, 'exact', {
                           exacts: snapSplits,
                           amountMinor: snap.total_minor,
+                          currency: groupCurrency,
                         }),
                       );
                     }}
                   >
-                    Revert {formatMinor(detail.latest_snapshot.total_minor)}
+                    Revert {formatMinor(detail.latest_snapshot.total_minor, groupCurrency)}
                   </button>
                 </div>
               )}
@@ -996,16 +1208,35 @@ export function ItemDetailView({
               </div>
             </div>
 
-            <div className="form-row-2">
+            <div className="form-row-currency">
+              <div className="field">
+                <label htmlFor="edit-currency">Currency</label>
+                <select
+                  id="edit-currency"
+                  className="input"
+                  value={editCurrency}
+                  onChange={(e) =>
+                    handleEditCurrencyChange(e.target.value as SupportedCurrency)
+                  }
+                >
+                  {SUPPORTED_CURRENCIES.map((code) => (
+                    <option key={code} value={code}>
+                      {currencyLabel(code)}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="field">
                 <label htmlFor="edit-amount">
-                  {isItemized ? 'Computed Total ($)' : 'Total ($)'}
+                  {isItemized
+                    ? `Computed Total (${currencySymbol(editCurrency)})`
+                    : `Total (${currencySymbol(editCurrency)})`}
                 </label>
                 <input
                   id="edit-amount"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
+                  type="text"
+                  inputMode={currencyInputMode(editCurrency)}
+                  placeholder={currencyInputPlaceholder(editCurrency)}
                   className="input mono tabular"
                   required={!isItemized}
                   disabled={isItemized}
@@ -1014,33 +1245,51 @@ export function ItemDetailView({
                   value={
                     isItemized
                       ? itemizedTotal !== null
-                        ? minorToInputValue(itemizedTotal)
+                        ? minorToInputValue(itemizedTotal, groupCurrency)
                         : ''
                       : editDollars
                   }
                   onChange={(e) => setEditDollars(e.target.value)}
                 />
                 <div id="edit-amount-err" className="error-msg">
-                  Enter a dollar amount greater than $0.00.
+                  Enter an amount greater than {formatMinor(0, editCurrency)}.
                 </div>
               </div>
-              <div className="field">
-                <label htmlFor="edit-paid-by">Paid by</label>
-                <select
-                  id="edit-paid-by"
-                  className="input"
-                  aria-invalid="false"
-                  value={editPaidBy}
-                  onChange={(e) => setEditPaidBy(e.target.value)}
-                >
-                  {members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                      {m.id === currentUserId ? ' (You)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            </div>
+
+            {editIsForeign && (
+              <FxRateFields
+                idPrefix="edit-exp"
+                sourceCurrency={editCurrency}
+                targetCurrency={groupCurrency}
+                sourceAmountMinor={editInputAmountMinor}
+                fetchedRate={editFx.fetchedRate}
+                loading={editFx.loading}
+                fetchError={editFx.error}
+                manualRate={editManualRate}
+                onManualRateChange={setEditManualRate}
+                onRetryFetch={editFx.retry}
+                disabled={saving}
+                previewLabel={`Converted total (${groupCurrency})`}
+              />
+            )}
+
+            <div className="field">
+              <label htmlFor="edit-paid-by">Paid by</label>
+              <select
+                id="edit-paid-by"
+                className="input"
+                aria-invalid="false"
+                value={editPaidBy}
+                onChange={(e) => setEditPaidBy(e.target.value)}
+              >
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                    {m.id === currentUserId ? ' (You)' : ''}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="form-row-2">
@@ -1093,7 +1342,10 @@ export function ItemDetailView({
               draft={editSplit}
               onChange={setEditSplit}
               amountMinor={editAmountMinor}
+              currency={groupCurrency}
               idPrefix="edit-split"
+              disableItemized={editIsForeign}
+              disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
             />
 
             {previewNote && (
@@ -1120,10 +1372,10 @@ export function ItemDetailView({
                     <span className="tabular">
                       Already settled{' '}
                       <strong>
-                        {formatMinor(preview.caller_preview.already_settled_total_minor)}
+                        {formatMinor(preview.caller_preview.already_settled_total_minor, groupCurrency)}
                       </strong>{' '}
                       → Updated to{' '}
-                      <strong>{formatMinor(preview.caller_preview.updated_total_minor)}</strong>{' '}
+                      <strong>{formatMinor(preview.caller_preview.updated_total_minor, groupCurrency)}</strong>{' '}
                       → Will settle next{' '}
                       <strong
                         className={
@@ -1134,6 +1386,7 @@ export function ItemDetailView({
                       >
                         {formatSignedMinor(
                           preview.caller_preview.will_settle_next_delta_minor,
+                          groupCurrency,
                         )}
                       </strong>
                     </span>
@@ -1150,7 +1403,7 @@ export function ItemDetailView({
                 <span className="muted tabular">
                   New shares:{' '}
                   {preview.updated_splits
-                    .map((s) => `${s.user_name} ${formatMinor(s.owed_minor)}`)
+                    .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, groupCurrency)}`)
                     .join(' · ')}
                 </span>
               </div>
@@ -1272,7 +1525,7 @@ export function ItemDetailView({
                       </td>
                       <td className="muted">{splitLabel}</td>
                       <td className="num">{it.quantity}</td>
-                      <td className="num">{formatMinor(it.amount_minor)}</td>
+                      <td className="num">{formatMinor(it.amount_minor, groupCurrency)}</td>
                     </tr>
                   );
                 })}
@@ -1283,7 +1536,7 @@ export function ItemDetailView({
                         ? 'Tax (allocated proportionally)'
                         : 'Tax (on receipt)'}
                     </td>
-                    <td className="num">{formatMinor(detail.tax_minor)}</td>
+                    <td className="num">{formatMinor(detail.tax_minor, groupCurrency)}</td>
                   </tr>
                 )}
                 {detail.tip_minor > 0 && (
@@ -1293,7 +1546,7 @@ export function ItemDetailView({
                         ? 'Tip (allocated proportionally)'
                         : 'Tip (on receipt)'}
                     </td>
-                    <td className="num">{formatMinor(detail.tip_minor)}</td>
+                    <td className="num">{formatMinor(detail.tip_minor, groupCurrency)}</td>
                   </tr>
                 )}
               </tbody>
@@ -1312,7 +1565,7 @@ export function ItemDetailView({
                 const creditList = Object.entries(ref.credited_by_user)
                   .filter(([, c]) => c > 0)
                   .sort(([a], [b]) => a.localeCompare(b))
-                  .map(([uid, c]) => `${memberNameById[uid] ?? uid} ${formatMinor(c)}`);
+                  .map(([uid, c]) => `${memberNameById[uid] ?? uid} ${formatMinor(c, groupCurrency)}`);
 
                 return (
                   <div
@@ -1350,7 +1603,7 @@ export function ItemDetailView({
                             {ref.refunded_items
                               .map(
                                 (ri) =>
-                                  `${ri.quantity}× ${ri.name || 'Item'} (${formatMinor(ri.amount_minor)})`,
+                                  `${ri.quantity}× ${ri.name || 'Item'} (${formatMinor(ri.amount_minor, groupCurrency)})`,
                               )
                               .join(', ')}
                           </div>
@@ -1368,7 +1621,7 @@ export function ItemDetailView({
                             isPending ? 'tone-warn' : 'tone-pos'
                           }`}
                         >
-                          -{formatMinor(ref.amount_minor)}
+                          -{formatMinor(ref.amount_minor, groupCurrency)}
                         </div>
                         <div
                           className={`card-net tabular ${
@@ -1382,8 +1635,8 @@ export function ItemDetailView({
                           }`}
                         >
                           {isPending
-                            ? '$0.00 impact'
-                            : `You: ${formatSignedMinor(ref.user_net_minor)}`}
+                            ? `${formatMinor(0, groupCurrency)} impact`
+                            : `You: ${formatSignedMinor(ref.user_net_minor, groupCurrency)}`}
                         </div>
                       </div>
                     </div>

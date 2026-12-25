@@ -232,6 +232,7 @@ interface DuplicateWarningBannerProps {
   onReplace?: (match: DuplicateMatchDTO) => void;
   replacingId?: string | null;
   disabled?: boolean;
+  currency?: string;
 }
 
 export function DuplicateWarningBanner({
@@ -241,6 +242,7 @@ export function DuplicateWarningBanner({
   onReplace,
   replacingId = null,
   disabled = false,
+  currency = 'USD',
 }: DuplicateWarningBannerProps) {
   if (matches.length === 0) {
     return null;
@@ -272,7 +274,7 @@ export function DuplicateWarningBanner({
               </div>
               <div className="dup-warning-side">
                 <div className="dup-warning-main">
-                  <strong className="mono tabular">{formatMinor(m.amount_minor)}</strong>
+                  <strong className="mono tabular">{formatMinor(m.amount_minor, currency)}</strong>
                   <span className="dup-warning-meta">{m.reason_label}</span>
                 </div>
                 {onReplace && (
@@ -427,9 +429,9 @@ export function ReplaceExpenseConfirmPanel({
         <div className="replace-diff-row">
           <span className="replace-diff-label">Amount</span>
           <span className="replace-diff-values tabular mono">
-            <span className="muted">{formatMinor(existing.amount_minor)}</span>
+            <span className="muted">{formatMinor(existing.amount_minor, existing.currency)}</span>
             <span aria-hidden="true"> → </span>
-            <strong>{formatMinor(incoming.amountMinor)}</strong>
+            <strong>{formatMinor(incoming.amountMinor, existing.currency)}</strong>
           </span>
         </div>
         <div className="replace-diff-row">
@@ -476,14 +478,14 @@ export function ReplaceExpenseConfirmPanel({
               </strong>
               <span className="tabular">
                 Already settled{' '}
-                <strong>{formatMinor(activeAdj.already_settled_total_minor)}</strong> → Updated to{' '}
-                <strong>{formatMinor(activeAdj.updated_total_minor)}</strong> → Will settle next{' '}
+                <strong>{formatMinor(activeAdj.already_settled_total_minor, existing.currency)}</strong> → Updated to{' '}
+                <strong>{formatMinor(activeAdj.updated_total_minor, existing.currency)}</strong> → Will settle next{' '}
                 <strong
                   className={
                     activeAdj.will_settle_next_delta_minor >= 0 ? 'tone-pos' : 'tone-neg'
                   }
                 >
-                  {formatSignedMinor(activeAdj.will_settle_next_delta_minor)}
+                  {formatSignedMinor(activeAdj.will_settle_next_delta_minor, existing.currency)}
                 </strong>
               </span>
             </>
@@ -499,7 +501,7 @@ export function ReplaceExpenseConfirmPanel({
           <span className="muted tabular">
             New shares:{' '}
             {preview.updated_splits
-              .map((s) => `${s.user_name} ${formatMinor(s.owed_minor)}`)
+              .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, existing.currency)}`)
               .join(' · ')}
           </span>
         </div>
