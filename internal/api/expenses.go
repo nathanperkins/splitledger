@@ -259,6 +259,8 @@ func (s *server) registerExpenseRoutes(humaAPI huma.API) {
 		Description: "Removes the authenticated user's emoji reaction from an expense or comment in the group.",
 		Tags:        []string{"Expenses"},
 	}, s.handleDeleteReaction)
+
+	registerBulkExpenseRoutes(humaAPI, s)
 }
 
 func resolvePatchedCategory(requested *string, existingRaw string, groupCats []string) (string, error) {

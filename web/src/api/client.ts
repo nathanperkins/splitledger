@@ -37,6 +37,7 @@ type RawListLinkableExpensesResponse = components['schemas']['ListLinkableExpens
 type RawRecurringExpenseLinkResponse = components['schemas']['RecurringExpenseLinkOutputBody'];
 type RawBulkAttachExpensesResponse = components['schemas']['BulkAttachExpensesToRecurringOutputBody'];
 type RawBulkDetachExpensesResponse = components['schemas']['BulkDetachExpensesFromRecurringOutputBody'];
+type RawBulkUpdateExpensesResponse = components['schemas']['BulkUpdateExpensesOutputBody'];
 type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurringOutputBody'];
 type RawRecurringRuleWrappedResponse = components['schemas']['RecurringRuleWrappedOutputBody'];
 type RawCheckDuplicatesResponse = components['schemas']['CheckDuplicatesResponse'];
@@ -185,6 +186,15 @@ export type ActivityLogDTO = components['schemas']['ActivityLogDTO'];
 export type VenmoLinkResponse = components['schemas']['VenmoLinkOutputBody'];
 export type CreateExpenseInput = components['schemas']['CreateExpenseInputBody'];
 export type ExpenseEditFields = components['schemas']['ExpenseEditFieldsBody'];
+export type BulkUpdateExpensesInput = Omit<
+  components['schemas']['BulkUpdateExpensesInputBody'],
+  '$schema'
+>;
+export type BulkUpdateExpensesResult = {
+  updated_count: number;
+  skipped_count: number;
+  updated_ids: string[];
+};
 export type CreateSettlementInput = components['schemas']['CreateSettlementInputBody'];
 export type CreateGroupInput = components['schemas']['CreateGroupInputBody'];
 export type UpdateGroupInput = components['schemas']['UpdateGroupInputBody'];
@@ -838,6 +848,21 @@ export const api = {
         { method: 'PATCH', body },
       ),
     ),
+
+  bulkUpdateExpenses: async (
+    groupId: string,
+    body: BulkUpdateExpensesInput,
+  ): Promise<BulkUpdateExpensesResult> => {
+    const raw = await request<RawBulkUpdateExpensesResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses/bulk`,
+      { method: 'PATCH', body },
+    );
+    return {
+      updated_count: raw.updated_count ?? 0,
+      skipped_count: raw.skipped_count ?? 0,
+      updated_ids: raw.updated_ids ?? [],
+    };
+  },
 
   deleteExpense: async (groupId: string, expenseId: string) =>
     normExpenseDetail(

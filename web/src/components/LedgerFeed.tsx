@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type {
   AdjustmentDTO,
+  BulkUpdateExpensesResult,
   GroupMemberDTO,
   LedgerResponse,
   OpenExpenseSummaryDTO,
@@ -28,11 +29,15 @@ import {
 import { formatDateWithYear, formatShortDate, getEventYearMonth } from '../lib/dates';
 import { resetFieldAriaInvalid } from '../lib/formValidation';
 import { formatFrequencyRepeatDetail } from '../lib/recurring';
+import { BulkEditDialog } from './BulkEditDialog';
 import { DateBadge, MonthDivider } from './DateBadge';
 import { EmojiReactions } from './EmojiReactions';
 import { UserAvatar } from './UserAvatar';
 
+const MAX_BULK_SELECT = 200;
+
 interface LedgerFeedProps {
+  groupId?: string;
   ledger: LedgerResponse;
   members: GroupMemberDTO[];
   currentUserId: string;
@@ -44,6 +49,9 @@ interface LedgerFeedProps {
   activeTag: string;
   onTagChange: (tag: string) => void;
   availableTags: string[];
+  availableMetadataKeys?: string[];
+  recurringRules?: RecurringRuleDTO[];
+  onBulkEdited?: (result: BulkUpdateExpensesResult) => void;
   showSettled: boolean;
   settledLoading: boolean;
   onToggleSettled: () => void;
@@ -325,6 +333,7 @@ function formatSettlementSummary(
 }
 
 export function LedgerFeed({
+  groupId,
   ledger,
   members,
   currentUserId,
@@ -336,6 +345,9 @@ export function LedgerFeed({
   activeTag,
   onTagChange,
   availableTags,
+  availableMetadataKeys = [],
+  recurringRules = [],
+  onBulkEdited,
   showSettled,
   settledLoading,
   onToggleSettled,
@@ -350,6 +362,160 @@ export function LedgerFeed({
   onOpenRecurring,
   busyRecurringIds,
 }: LedgerFeedProps) {
+  const effectiveGroupId = groupId ?? ledger.group_id;
+  const bulkEditEnabled = Boolean(effectiveGroupId && onBulkEdited);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [capWarning, setCapWarning] = useState('');
+  const [bulkFeedback, setBulkFeedback] = useState('');
+
+  // Reset selection state when switching groups.
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setBulkEditOpen(false);
+    setCapWarning('');
+    setBulkFeedback('');
+  }, [effectiveGroupId]);
+
+  const { visibleSelectableIds, visibleSettledIdSet } = useMemo(() => {
+    const openIds = ledger.open_expenses.map((e) => e.id);
+    const settledIds = showSettled
+      ? ledger.settled_items.map((item) => item.expense_id)
+      : [];
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    const settledSet = new Set<string>();
+    for (const id of openIds) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    }
+    for (const id of settledIds) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+        settledSet.add(id);
+      }
+    }
+    return {
+      visibleSelectableIds: ordered,
+      visibleSettledIdSet: settledSet,
+    };
+  }, [ledger.open_expenses, ledger.settled_items, showSettled]);
+
+  const visibleSelectableSet = useMemo(
+    () => new Set(visibleSelectableIds),
+    [visibleSelectableIds],
+  );
+
+  // Prune selections that are no longer visible when filters/settled toggle change.
+  useEffect(() => {
+    if (!selectionMode) {
+      return;
+    }
+    let pruned = false;
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (visibleSelectableSet.has(id)) {
+        next.add(id);
+      } else {
+        pruned = true;
+      }
+    }
+    if (pruned) {
+      setSelectedIds(next);
+      setCapWarning('');
+    } else if (visibleSelectableIds.length <= MAX_BULK_SELECT) {
+      setCapWarning('');
+    }
+  }, [selectionMode, selectedIds, visibleSelectableSet, visibleSelectableIds.length]);
+
+  const selectedExpenseIds = useMemo(
+    () => Array.from(selectedIds),
+    [selectedIds],
+  );
+  const selectedSettledCount = useMemo(() => {
+    let n = 0;
+    for (const id of selectedIds) {
+      if (visibleSettledIdSet.has(id)) {
+        n += 1;
+      }
+    }
+    return n;
+  }, [selectedIds, visibleSettledIdSet]);
+
+  const toggleSelectionMode = () => {
+    if (selectionMode) {
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      setBulkEditOpen(false);
+      setCapWarning('');
+    } else {
+      setSelectionMode(true);
+      setSelectedIds(new Set());
+      setCapWarning('');
+      setBulkFeedback('');
+    }
+  };
+
+  const toggleSelectExpense = (expenseId: string) => {
+    setCapWarning('');
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(expenseId)) {
+        next.delete(expenseId);
+        return next;
+      }
+      if (next.size >= MAX_BULK_SELECT) {
+        setCapWarning(`You can select at most ${MAX_BULK_SELECT} expenses per bulk edit.`);
+        return prev;
+      }
+      next.add(expenseId);
+      return next;
+    });
+  };
+
+  const handleSelectAllVisible = () => {
+    if (visibleSelectableIds.length > MAX_BULK_SELECT) {
+      setSelectedIds(new Set(visibleSelectableIds.slice(0, MAX_BULK_SELECT)));
+      setCapWarning(
+        `Selected the first ${MAX_BULK_SELECT} of ${visibleSelectableIds.length} visible expenses (limit per bulk edit).`,
+      );
+      return;
+    }
+    setCapWarning('');
+    setSelectedIds(new Set(visibleSelectableIds));
+  };
+
+  const handleClearSelection = () => {
+    setSelectedIds(new Set());
+    setCapWarning('');
+  };
+
+  const handleBulkApplied = (result: BulkUpdateExpensesResult) => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setCapWarning('');
+    if (result.updated_count === 0) {
+      setBulkFeedback(
+        result.skipped_count > 0
+          ? `No changes applied — all ${result.skipped_count} selected ${result.skipped_count === 1 ? 'expense was' : 'expenses were'} already up to date.`
+          : 'No changes applied.',
+      );
+    } else {
+      const updatedLabel = `${result.updated_count} ${result.updated_count === 1 ? 'expense' : 'expenses'}`;
+      const skippedSuffix =
+        result.skipped_count > 0
+          ? ` (${result.skipped_count} unchanged skipped)`
+          : '';
+      setBulkFeedback(`Updated ${updatedLabel}${skippedSuffix}. Balances unaffected.`);
+    }
+    onBulkEdited?.(result);
+  };
+
   const groupCurrency = normalizeCurrency(ledger.currency);
   const zeroStr = formatMinor(0, groupCurrency);
   const memberNames = Object.fromEntries(members.map((m) => [m.id, m.name]));
@@ -467,6 +633,8 @@ export function LedgerFeed({
 
   const renderOpenExpenseCard = (exp: OpenExpenseSummaryDTO) => {
     const notInvolved = exp.caller_involved === false;
+    const isSelected = selectionMode && selectedIds.has(exp.id);
+    const amountLabel = formatMinor(exp.amount_minor, groupCurrency);
     const shareSummary = exp.splits
       .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, groupCurrency)}`)
       .join(' · ');
@@ -476,90 +644,110 @@ export function LedgerFeed({
       exp.amount_minor,
       exp.currency || groupCurrency,
     );
+    const checkboxId = `select-open-exp-${exp.id}`;
+    const cardMain = (
+      <div className="card-main">
+        <DateBadge date={exp.expense_date} />
+        <div className="card-left">
+          <div className="card-title-row">
+            {(() => {
+              const { primary, secondary } = splitExpenseDisplay(exp.payee, exp.description);
+              return (
+                <span>
+                  {exp.icon ? `${exp.icon} ` : ''}
+                  {primary}
+                  {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                </span>
+              );
+            })()}
+            {fxBadge && (
+              <span
+                className="badge badge-fx tabular"
+                title={
+                  exp.fx_rate
+                    ? `Rate: 1 ${exp.original_currency} = ${exp.fx_rate} ${exp.currency || groupCurrency}`
+                    : undefined
+                }
+              >
+                {fxBadge}
+              </span>
+            )}
+            {exp.is_backdated && (
+              <span className="badge badge-warn">Backdated</span>
+            )}
+            {exp.split_mode === 'itemized' && (
+              <span className="badge badge-accent">Itemized</span>
+            )}
+            {exp.category && (
+              <span className="badge badge-category">{exp.category}</span>
+            )}
+          </div>
+          <div className="card-meta">
+            {renderInlinePayer(
+              exp.paid_by_user_id,
+              exp.paid_by_name,
+              `${paidByLabel(exp.paid_by_user_id, exp.paid_by_name)} ${amountLabel}`,
+            )}{' '} · {splitModeCaption(exp)}
+            {exp.comment_count > 0
+              ? ` · ${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`
+              : ''}
+          </div>
+          {(exp.split_mode !== 'equal' || notInvolved) && shareSummary && (
+            <div className="card-meta tabular">{shareSummary}</div>
+          )}
+        </div>
+        <div className="card-right">
+          <div className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
+            {amountLabel}
+          </div>
+          {notInvolved ? (
+            <div className="card-net card-non-participant-label muted">Not involving you</div>
+          ) : (
+            <div
+              className={`card-net tabular ${
+                exp.user_net_minor > 0
+                  ? 'tone-pos'
+                  : exp.user_net_minor < 0
+                    ? 'tone-neg'
+                    : 'muted'
+              }`}
+            >
+              {formatSignedMinor(exp.user_net_minor, groupCurrency)}
+            </div>
+          )}
+        </div>
+      </div>
+    );
     return (
       <article
         key={exp.id}
-        className={`ledger-card${notInvolved ? ' ledger-card-non-participant' : ''}`}
+        className={`ledger-card${notInvolved ? ' ledger-card-non-participant' : ''}${selectionMode ? ' ledger-card-selectable' : ''}${isSelected ? ' ledger-card-selected' : ''}`}
       >
-        <button
-          type="button"
-          className="card-click"
-          onClick={() => onOpenExpense(exp.id)}
-        >
-          <div className="card-main">
-            <DateBadge date={exp.expense_date} />
-            <div className="card-left">
-              <div className="card-title-row">
-                {(() => {
-                  const { primary, secondary } = splitExpenseDisplay(exp.payee, exp.description);
-                  return (
-                    <span>
-                      {exp.icon ? `${exp.icon} ` : ''}
-                      {primary}
-                      {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
-                    </span>
-                  );
-                })()}
-                {fxBadge && (
-                  <span
-                    className="badge badge-fx tabular"
-                    title={
-                      exp.fx_rate
-                        ? `Rate: 1 ${exp.original_currency} = ${exp.fx_rate} ${exp.currency || groupCurrency}`
-                        : undefined
-                    }
-                  >
-                    {fxBadge}
-                  </span>
-                )}
-                {exp.is_backdated && (
-                  <span className="badge badge-warn">Backdated</span>
-                )}
-                {exp.split_mode === 'itemized' && (
-                  <span className="badge badge-accent">Itemized</span>
-                )}
-                {exp.category && (
-                  <span className="badge badge-category">{exp.category}</span>
-                )}
-              </div>
-              <div className="card-meta">
-                {renderInlinePayer(
-                  exp.paid_by_user_id,
-                  exp.paid_by_name,
-                  `${paidByLabel(exp.paid_by_user_id, exp.paid_by_name)} ${formatMinor(exp.amount_minor, groupCurrency)}`,
-                )}{' '} · {splitModeCaption(exp)}
-                {exp.comment_count > 0
-                  ? ` · ${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`
-                  : ''}
-              </div>
-              {(exp.split_mode !== 'equal' || notInvolved) && shareSummary && (
-                <div className="card-meta tabular">{shareSummary}</div>
-              )}
-            </div>
-            <div className="card-right">
-              <div className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
-                {formatMinor(exp.amount_minor, groupCurrency)}
-              </div>
-              {notInvolved ? (
-                <div className="card-net card-non-participant-label muted">Not involving you</div>
-              ) : (
-                <div
-                  className={`card-net tabular ${
-                    exp.user_net_minor > 0
-                      ? 'tone-pos'
-                      : exp.user_net_minor < 0
-                        ? 'tone-neg'
-                        : 'muted'
-                  }`}
-                >
-                  {formatSignedMinor(exp.user_net_minor, groupCurrency)}
-                </div>
-              )}
-            </div>
-          </div>
-        </button>
+        {selectionMode ? (
+          <label htmlFor={checkboxId} className="ledger-card-select-row">
+            <span className="ledger-card-checkbox-wrap">
+              <input
+                id={checkboxId}
+                type="checkbox"
+                className="ledger-card-checkbox"
+                checked={isSelected}
+                onChange={() => toggleSelectExpense(exp.id)}
+              />
+              <span className="visually-hidden">Select </span>
+            </span>
+            <div className="card-click card-click-static">{cardMain}</div>
+          </label>
+        ) : (
+          <button
+            type="button"
+            className="card-click"
+            onClick={() => onOpenExpense(exp.id)}
+          >
+            {cardMain}
+          </button>
+        )}
 
-        {exp.reactions.length > 0 && (
+        {!selectionMode && exp.reactions.length > 0 && (
           <div className="card-footer">
             <EmojiReactions
               reactions={exp.reactions}
@@ -674,71 +862,93 @@ export function LedgerFeed({
   const renderSettledItemCard = (item: SettledItemDTO) => {
     const hasAdj = item.adjusted_delta_minor !== 0;
     const notInvolved = item.caller_involved === false;
+    const isSelected = selectionMode && selectedIds.has(item.expense_id);
+    const amountLabel = formatMinor(item.total_minor, groupCurrency);
+    const checkboxId = `select-settled-exp-${item.snapshot_id}`;
+    const cardMain = (
+      <div className="card-main">
+        <DateBadge date={item.expense_date} />
+        <div className="card-left">
+          <div className="card-title-row">
+            {(() => {
+              const { primary, secondary } = splitExpenseDisplay(item.payee, item.description);
+              return (
+                <span>
+                  {item.icon ? `${item.icon} ` : ''}
+                  {primary}
+                  {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                </span>
+              );
+            })()}
+            <span className="badge">Settled snapshot</span>
+            {item.category && (
+              <span className="badge badge-category">{item.category}</span>
+            )}
+            {item.removed_above_line ? (
+              <span className="badge badge-danger">Removed above line</span>
+            ) : hasAdj ? (
+              <span className="badge badge-warn">
+                Adjusted {formatSignedMinor(item.adjusted_delta_minor, groupCurrency)} above line
+              </span>
+            ) : null}
+          </div>
+          <div className="card-meta">
+            {renderInlinePayer(
+              item.paid_by_user_id,
+              item.paid_by_name,
+              `${paidByLabel(item.paid_by_user_id, item.paid_by_name)} ${amountLabel}`,
+            )}{' '}
+            {notInvolved ? (
+              <>
+                · Settled by participants
+                {item.settled_date ? ` (${formatShortDate(item.settled_date)})` : ''}
+              </>
+            ) : (
+              <>
+                · Your settled share: {formatMinor(item.owed_minor, groupCurrency)} (
+                {item.checkpoint_label} · {formatShortDate(item.settled_date)})
+              </>
+            )}
+          </div>
+        </div>
+        <div className="card-right">
+          <div className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
+            {amountLabel}
+          </div>
+          <div className={`card-meta${notInvolved ? ' card-non-participant-label' : ''}`}>
+            {notInvolved ? 'Not involving you' : selectionMode ? 'Settled' : 'View history'}
+          </div>
+        </div>
+      </div>
+    );
     return (
       <article
         key={item.snapshot_id}
-        className={`ledger-card ledger-card-settled${notInvolved ? ' ledger-card-non-participant' : ''}`}
+        className={`ledger-card ledger-card-settled${notInvolved ? ' ledger-card-non-participant' : ''}${selectionMode ? ' ledger-card-selectable' : ''}${isSelected ? ' ledger-card-selected' : ''}`}
       >
-        <button
-          type="button"
-          className="card-click"
-          onClick={() => onOpenExpense(item.expense_id)}
-        >
-          <div className="card-main">
-            <DateBadge date={item.expense_date} />
-            <div className="card-left">
-              <div className="card-title-row">
-                {(() => {
-                  const { primary, secondary } = splitExpenseDisplay(item.payee, item.description);
-                  return (
-                    <span>
-                      {item.icon ? `${item.icon} ` : ''}
-                      {primary}
-                      {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
-                    </span>
-                  );
-                })()}
-                <span className="badge">Settled snapshot</span>
-                {item.category && (
-                  <span className="badge badge-category">{item.category}</span>
-                )}
-                {item.removed_above_line ? (
-                  <span className="badge badge-danger">Removed above line</span>
-                ) : hasAdj ? (
-                  <span className="badge badge-warn">
-                    Adjusted {formatSignedMinor(item.adjusted_delta_minor, groupCurrency)} above line
-                  </span>
-                ) : null}
-              </div>
-              <div className="card-meta">
-                {renderInlinePayer(
-                  item.paid_by_user_id,
-                  item.paid_by_name,
-                  `${paidByLabel(item.paid_by_user_id, item.paid_by_name)} ${formatMinor(item.total_minor, groupCurrency)}`,
-                )}{' '}
-                {notInvolved ? (
-                  <>
-                    · Settled by participants
-                    {item.settled_date ? ` (${formatShortDate(item.settled_date)})` : ''}
-                  </>
-                ) : (
-                  <>
-                    · Your settled share: {formatMinor(item.owed_minor, groupCurrency)} (
-                    {item.checkpoint_label} · {formatShortDate(item.settled_date)})
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="card-right">
-              <div className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
-                {formatMinor(item.total_minor, groupCurrency)}
-              </div>
-              <div className={`card-meta${notInvolved ? ' card-non-participant-label' : ''}`}>
-                {notInvolved ? 'Not involving you' : 'View history'}
-              </div>
-            </div>
-          </div>
-        </button>
+        {selectionMode ? (
+          <label htmlFor={checkboxId} className="ledger-card-select-row">
+            <span className="ledger-card-checkbox-wrap">
+              <input
+                id={checkboxId}
+                type="checkbox"
+                className="ledger-card-checkbox"
+                checked={isSelected}
+                onChange={() => toggleSelectExpense(item.expense_id)}
+              />
+              <span className="visually-hidden">Select settled </span>
+            </span>
+            <div className="card-click card-click-static">{cardMain}</div>
+          </label>
+        ) : (
+          <button
+            type="button"
+            className="card-click"
+            onClick={() => onOpenExpense(item.expense_id)}
+          >
+            {cardMain}
+          </button>
+        )}
       </article>
     );
   };
@@ -1209,12 +1419,94 @@ export function LedgerFeed({
               </button>
             ))}
           </div>
-          <span className="open-sum-badge tabular">
-            Open sum: {formatSignedMinor(ledger.open_cycle_net_minor, groupCurrency)}{' '}
-            {sumMatches ? '✓ matches balance' : '≠ check balance'}
-          </span>
+          <div className="tag-row-right">
+            <span className="open-sum-badge tabular">
+              Open sum: {formatSignedMinor(ledger.open_cycle_net_minor, groupCurrency)}{' '}
+              {sumMatches ? '✓ matches balance' : '≠ check balance'}
+            </span>
+            {bulkEditEnabled && visibleSelectableIds.length > 0 && (
+              <button
+                type="button"
+                className={`btn btn-sm bulk-select-toggle${selectionMode ? ' is-active' : ''}`}
+                aria-pressed={selectionMode}
+                onClick={toggleSelectionMode}
+              >
+                {selectionMode ? 'Done' : 'Select'}
+              </button>
+            )}
+          </div>
         </div>
       </div>
+
+      {bulkFeedback && !selectionMode && (
+        <div className="bulk-feedback-banner" role="status">
+          <span>{bulkFeedback}</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-label="Dismiss bulk edit status"
+            onClick={() => setBulkFeedback('')}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {selectionMode && bulkEditEnabled && (
+        <div className="bulk-action-bar" role="region" aria-label="Bulk edit selection">
+          <div className="bulk-action-bar-info">
+            <span className="bulk-action-count tabular">
+              <strong>{selectedIds.size}</strong> selected
+              {selectedSettledCount > 0 && (
+                <span className="muted">
+                  {' '}
+                  (incl. {selectedSettledCount} settled)
+                </span>
+              )}
+            </span>
+            {capWarning && (
+              <span className="bulk-cap-warning" role="alert">
+                {capWarning}
+              </span>
+            )}
+          </div>
+          <div className="bulk-action-bar-buttons">
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={visibleSelectableIds.length === 0}
+              onClick={handleSelectAllVisible}
+            >
+              {visibleSelectableIds.length > MAX_BULK_SELECT
+                ? `Select first ${MAX_BULK_SELECT}`
+                : `Select all (${visibleSelectableIds.length})`}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={selectedIds.size === 0}
+              onClick={handleClearSelection}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={selectedIds.size === 0}
+              onClick={() => setBulkEditOpen(true)}
+            >
+              Bulk edit
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={toggleSelectionMode}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="section-label">
         <span>
@@ -1431,6 +1723,21 @@ export function LedgerFeed({
             </div>
           )}
         </>
+      )}
+
+      {bulkEditEnabled && effectiveGroupId && (
+        <BulkEditDialog
+          open={bulkEditOpen}
+          onClose={() => setBulkEditOpen(false)}
+          groupId={effectiveGroupId}
+          selectedExpenseIds={selectedExpenseIds}
+          settledCount={selectedSettledCount}
+          availableCategories={availableCategories}
+          availableTags={availableTags}
+          existingMetadataKeys={availableMetadataKeys}
+          recurringRules={recurringRules}
+          onApplied={handleBulkApplied}
+        />
       )}
     </div>
   );

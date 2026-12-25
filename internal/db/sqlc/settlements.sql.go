@@ -622,6 +622,51 @@ func (q *Queries) ListGroupAdjustments(ctx context.Context, groupID string) ([]A
 	return items, nil
 }
 
+const listGroupBulkEditActivityLogs = `-- name: ListGroupBulkEditActivityLogs :many
+SELECT id, actor_user_id, action, after_json, created_at FROM activity_logs
+WHERE group_id = ?
+  AND entity_type = 'expense'
+  AND action = 'bulk_edited'
+ORDER BY created_at ASC, rowid ASC
+`
+
+type ListGroupBulkEditActivityLogsRow struct {
+	ID          string         `json:"id"`
+	ActorUserID string         `json:"actor_user_id"`
+	Action      string         `json:"action"`
+	AfterJson   sql.NullString `json:"after_json"`
+	CreatedAt   string         `json:"created_at"`
+}
+
+func (q *Queries) ListGroupBulkEditActivityLogs(ctx context.Context, groupID string) ([]ListGroupBulkEditActivityLogsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupBulkEditActivityLogs, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGroupBulkEditActivityLogsRow{}
+	for rows.Next() {
+		var i ListGroupBulkEditActivityLogsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ActorUserID,
+			&i.Action,
+			&i.AfterJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGroupCheckpoints = `-- name: ListGroupCheckpoints :many
 SELECT id, group_id, user_id, settlement_id, seq, settled_date, created_at FROM user_checkpoints
 WHERE group_id = ?
