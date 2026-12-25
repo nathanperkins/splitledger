@@ -800,11 +800,16 @@ function ActivityDetailPanel({
     activity.entity_type === 'recurring' &&
     activity.action === 'recurring_linked' &&
     Array.isArray(after?.expenses);
-  const bulkLinkItems = isRecurringBulkLink
+  const isRecurringBulkUnlink =
+    activity.entity_type === 'recurring' &&
+    activity.action === 'recurring_unlinked' &&
+    Array.isArray(after?.expenses);
+  const isRecurringBulkOp = isRecurringBulkLink || isRecurringBulkUnlink;
+  const bulkLinkItems = isRecurringBulkOp
     ? parseRecurringBulkLinkItems(after?.expenses, groupCurrency ?? 'USD')
     : [];
   const bulkLinkCount =
-    isRecurringBulkLink && typeof after?.count === 'number' && Number.isFinite(after.count)
+    isRecurringBulkOp && typeof after?.count === 'number' && Number.isFinite(after.count)
       ? after.count
       : bulkLinkItems.length;
   const expenseDiffLines: ExpenseDiffLine[] = isExpenseEdited
@@ -918,27 +923,29 @@ function ActivityDetailPanel({
         after: formatSplitConfig(afterCfg, afterMode, memberNames, totalMemberCount, groupCurrency),
       },
     ];
-  } else if (isRecurringBulkLink && after) {
-    heading = 'Bulk Recurring Link';
+  } else if (isRecurringBulkOp && after) {
+    heading = isRecurringBulkUnlink ? 'Bulk Recurring Unlink' : 'Bulk Recurring Link';
     const ruleTitle = nonEmptyString(after.recurring_rule_title);
     if (ruleTitle) {
       rows.push({ key: 'recurring_rule', label: 'Recurring bill', value: ruleTitle });
     }
     rows.push({
-      key: 'linked_count',
-      label: 'Linked',
+      key: isRecurringBulkUnlink ? 'unlinked_count' : 'linked_count',
+      label: isRecurringBulkUnlink ? 'Unlinked' : 'Linked',
       value: `${formatNum(bulkLinkCount)} ${bulkLinkCount === 1 ? 'expense' : 'expenses'}`,
     });
-    const reassignedCount =
-      typeof after.reassigned_count === 'number' && after.reassigned_count > 0
-        ? after.reassigned_count
-        : 0;
-    if (reassignedCount > 0) {
-      rows.push({
-        key: 'reassigned_count',
-        label: 'Reassigned',
-        value: `${formatNum(reassignedCount)} from other ${reassignedCount === 1 ? 'rule' : 'rules'}`,
-      });
+    if (!isRecurringBulkUnlink) {
+      const reassignedCount =
+        typeof after.reassigned_count === 'number' && after.reassigned_count > 0
+          ? after.reassigned_count
+          : 0;
+      if (reassignedCount > 0) {
+        rows.push({
+          key: 'reassigned_count',
+          label: 'Reassigned',
+          value: `${formatNum(reassignedCount)} from other ${reassignedCount === 1 ? 'rule' : 'rules'}`,
+        });
+      }
     }
   } else if (isRecurring) {
     heading = 'Recurring Bill Details';
@@ -1438,10 +1445,10 @@ function ActivityDetailPanel({
         </div>
       )}
 
-      {isRecurringBulkLink && bulkLinkItems.length > 0 && (
+      {isRecurringBulkOp && bulkLinkItems.length > 0 && (
         <div className="activity-batch-items-wrap">
           <div className="activity-detail-heading">
-            Linked Expenses ({formatNum(bulkLinkCount)})
+            {isRecurringBulkUnlink ? 'Unlinked Expenses' : 'Linked Expenses'} ({formatNum(bulkLinkCount)})
           </div>
           <ul className="activity-batch-items">
             {bulkLinkItems.map((item, idx) => {

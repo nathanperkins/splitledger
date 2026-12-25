@@ -36,6 +36,7 @@ type RawListRecurringResponse = components['schemas']['ListRecurringOutputBody']
 type RawListLinkableExpensesResponse = components['schemas']['ListLinkableExpensesOutputBody'];
 type RawRecurringExpenseLinkResponse = components['schemas']['RecurringExpenseLinkOutputBody'];
 type RawBulkAttachExpensesResponse = components['schemas']['BulkAttachExpensesToRecurringOutputBody'];
+type RawBulkDetachExpensesResponse = components['schemas']['BulkDetachExpensesFromRecurringOutputBody'];
 type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurringOutputBody'];
 type RawRecurringRuleWrappedResponse = components['schemas']['RecurringRuleWrappedOutputBody'];
 type RawCheckDuplicatesResponse = components['schemas']['CheckDuplicatesResponse'];
@@ -1088,6 +1089,26 @@ export const api = {
     return {
       expense: normExpenseDetail(raw.expense),
       rule: normRecurringRule(raw.rule),
+    };
+  },
+
+  bulkDetachExpensesFromRecurring: async (
+    groupId: string,
+    ruleId: string,
+    expenseIds: string[],
+  ): Promise<{
+    rule: RecurringRuleDTO;
+    unlinked_count: number;
+    unlinked_ids: string[];
+  }> => {
+    const raw = await request<RawBulkDetachExpensesResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}/unlinks`,
+      { method: 'POST', body: { expense_ids: expenseIds } },
+    );
+    return {
+      rule: normRecurringRule(raw.rule),
+      unlinked_count: raw.unlinked_count ?? 0,
+      unlinked_ids: raw.unlinked_ids ?? [],
     };
   },
 

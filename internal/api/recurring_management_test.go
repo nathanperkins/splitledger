@@ -911,3 +911,308 @@ func TestRecurringBulkLinkExpenses(t *testing.T) {
 		t.Fatalf("expected normal single-expense recurring_linked log for 1-item batch, got %+v", act.Activities)
 	}
 }
+
+func TestRecurringBulkUnlinkExpenses(t *testing.T) {
+	ts, sessions, _, alex, _, eve, gA, gB := setupRefundAPITest(t)
+
+	createRule := func(payee, desc string, amount int64) RecurringRuleDTO {
+		t.Helper()
+		resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
+			"payee":           payee,
+			"description":     desc,
+			"amount_minor":    amount,
+			"paid_by_user_id": alex.ID,
+			"frequency":       "monthly",
+			"next_run_date":   "2026-12-01",
+		})
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create rule %s: %d %s", desc, resp.StatusCode, string(body))
+		}
+		var r RecurringRuleDTO
+		if err := json.Unmarshal(body, &r); err != nil {
+			t.Fatalf("decode rule: %v", err)
+		}
+		return r
+	}
+	createExpense := func(groupID, userID, payee, desc, date string, amount int64) ExpenseDetailDTO {
+		t.Helper()
+		resp, body := doRefundReq(t, ts, sessions, userID, http.MethodPost, "/api/groups/"+groupID+"/expenses", map[string]any{
+			"payee":           payee,
+			"description":     desc,
+			"expense_date":    date,
+			"amount_minor":    amount,
+			"paid_by_user_id": userID,
+		})
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create expense %s: %d %s", desc, resp.StatusCode, string(body))
+		}
+		var e ExpenseDetailDTO
+		if err := json.Unmarshal(body, &e); err != nil {
+			t.Fatalf("decode expense: %v", err)
+		}
+		return e
+	}
+
+	rentRule := createRule("Acme Apartments", "Rent", 200000)
+	otherRule := createRule("City Utilities", "Electric", 12000)
+
+	expRent1 := createExpense(gA, alex.ID, "Acme Apartments", "May Rent", "2026-05-01", 200000)
+	expRent2 := createExpense(gA, alex.ID, "Acme Apartments", "June Rent", "2026-06-01", 200000)
+	expSingle := createExpense(gA, alex.ID, "Acme Apartments", "July Rent", "2026-07-01", 200000)
+	expOtherRule := createExpense(gA, alex.ID, "City Utilities", "June Electric", "2026-06-05", 12000)
+	expUnlinked := createExpense(gA, alex.ID, "Trader Joe's", "Groceries", "2026-11-20", 8500)
+	expDeleted := createExpense(gA, alex.ID, "Old Bill", "Cancelled", "2026-03-01", 5000)
+	expWrongGroup := createExpense(gB, eve.ID, "Group B Rent", "Wrong Group", "2026-05-01", 150000)
+
+	// Bulk-link 3 expenses to rentRule and 1 expense to otherRule.
+	linksPath := "/api/groups/" + gA + "/recurring/" + rentRule.ID + "/links"
+	if r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, linksPath, map[string]any{
+		"expense_ids": []string{expRent1.ID, expRent2.ID, expSingle.ID},
+	}); r.StatusCode != http.StatusOK {
+		t.Fatalf("seed bulk link: %d %s", r.StatusCode, string(b))
+	}
+	if r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/"+otherRule.ID+"/expenses", map[string]any{
+		"expense_id": expOtherRule.ID,
+	}); r.StatusCode != http.StatusOK {
+		t.Fatalf("attach expOtherRule: %d %s", r.StatusCode, string(b))
+	}
+	if r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/expenses/"+expDeleted.ID, nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("delete expDeleted: %d %s", r.StatusCode, string(b))
+	}
+
+	unlinksPath := "/api/groups/" + gA + "/recurring/" + rentRule.ID + "/unlinks"
+
+	// Auth & validation checks.
+	if r, _ := doRefundReq(t, ts, sessions, "", http.MethodPost, unlinksPath, map[string]any{"expense_ids": []string{expRent1.ID}}); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth bulk unlink = %d, want 401", r.StatusCode)
+	}
+	if r, _ := doRefundReq(t, ts, sessions, eve.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": []string{expRent1.ID}}); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-member bulk unlink = %d, want 403", r.StatusCode)
+	}
+	if r, _ := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/nonexistent-rule/unlinks", map[string]any{"expense_ids": []string{expRent1.ID}}); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("nonexistent rule bulk unlink = %d, want 404", r.StatusCode)
+	}
+	if r, _ := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": []string{}}); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("empty expense_ids = %d, want 422", r.StatusCode)
+	}
+	if r, _ := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": nil}); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("null expense_ids = %d, want 422", r.StatusCode)
+	}
+	if r, _ := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": []string{expRent1.ID, "   "}}); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("whitespace expense_id = %d, want 422", r.StatusCode)
+	}
+	tooMany := make([]string, 201)
+	for i := range tooMany {
+		tooMany[i] = "exp-id"
+	}
+	if r, _ := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": tooMany}); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("over-limit expense_ids = %d, want 422", r.StatusCode)
+	}
+	if r, _ := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": []string{strings.Repeat("a", 129)}}); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("over-length expense_id = %d, want 422", r.StatusCode)
+	}
+
+	// Atomicity / rollback checks: invalid, wrong-group, or deleted ID rejects entire batch.
+	if r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": []string{expRent1.ID, "missing-exp"}}); r.StatusCode != http.StatusNotFound || strings.Contains(string(b), "missing-exp") {
+		t.Fatalf("missing exp in bulk unlink = %d (%s), want 404 without reflecting ID", r.StatusCode, string(b))
+	}
+	if r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": []string{expRent1.ID, expWrongGroup.ID}}); r.StatusCode != http.StatusNotFound || strings.Contains(string(b), expWrongGroup.ID) {
+		t.Fatalf("wrong-group exp in bulk unlink = %d (%s), want 404 without reflecting ID", r.StatusCode, string(b))
+	}
+	if r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{"expense_ids": []string{expRent1.ID, expDeleted.ID}}); r.StatusCode != http.StatusConflict {
+		t.Fatalf("deleted exp in bulk unlink = %d (%s), want 409", r.StatusCode, string(b))
+	}
+
+	// Confirm rollback left expRent1 linked to rentRule.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+expRent1.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get expRent1 after rollback: %d %s", resp.StatusCode, string(body))
+	}
+	var rolledBackExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &rolledBackExp)
+	if rolledBackExp.RecurringRuleID != rentRule.ID {
+		t.Fatalf("expected rollback to leave expRent1 linked to %s, got %q", rentRule.ID, rolledBackExp.RecurringRuleID)
+	}
+
+	// Atomic batch unlink: 2 linked expenses (with duplicate), plus 1 already-unlinked and 1 linked to otherRule (ignored safely).
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{
+		"expense_ids": []string{expRent1.ID, expRent2.ID, expRent1.ID, expUnlinked.ID, expOtherRule.ID},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bulk unlink: %d %s", resp.StatusCode, string(body))
+	}
+	var bulkRes struct {
+		Rule          RecurringRuleDTO `json:"rule"`
+		UnlinkedCount int              `json:"unlinked_count"`
+		UnlinkedIDs   []string         `json:"unlinked_ids"`
+	}
+	if err := json.Unmarshal(body, &bulkRes); err != nil {
+		t.Fatalf("decode bulkRes: %v", err)
+	}
+	if bulkRes.UnlinkedCount != 2 || bulkRes.Rule.InstanceCount != 1 {
+		t.Fatalf("unexpected bulkRes: %+v", bulkRes)
+	}
+	wantIDs := []string{expRent1.ID, expRent2.ID}
+	if len(bulkRes.UnlinkedIDs) != len(wantIDs) {
+		t.Fatalf("unlinked_ids len=%d, want %d (%v)", len(bulkRes.UnlinkedIDs), len(wantIDs), bulkRes.UnlinkedIDs)
+	}
+	for i := range wantIDs {
+		if bulkRes.UnlinkedIDs[i] != wantIDs[i] {
+			t.Fatalf("unlinked_ids[%d]=%q, want %q", i, bulkRes.UnlinkedIDs[i], wantIDs[i])
+		}
+	}
+
+	// Confirm expOtherRule is still linked to otherRule.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+expOtherRule.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get expOtherRule: %d %s", resp.StatusCode, string(body))
+	}
+	var otherExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &otherExp)
+	if otherExp.RecurringRuleID != otherRule.ID {
+		t.Fatalf("expected expOtherRule to remain linked to %s, got %q", otherRule.ID, otherExp.RecurringRuleID)
+	}
+
+	// Activity log must contain ONE single summary row for the 2-expense bulk unlink, NOT 2 expense rows,
+	// and after_json must NOT contain redundant expense_ids array.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET activity: %d %s", resp.StatusCode, string(body))
+	}
+	var act struct {
+		Activities []ActivityLogDTO `json:"activities"`
+	}
+	_ = json.Unmarshal(body, &act)
+	bulkSummaryCount := 0
+	perExpLogCount := 0
+	for _, a := range act.Activities {
+		if a.Action == "recurring_unlinked" && a.EntityType == "recurring" && a.EntityID == rentRule.ID {
+			bulkSummaryCount++
+			if !strings.Contains(a.Summary, "unlinked 2 expenses from") {
+				t.Fatalf("unexpected bulk unlink summary: %q", a.Summary)
+			}
+			var rawMap map[string]any
+			if err := json.Unmarshal([]byte(a.AfterJSON), &rawMap); err != nil {
+				t.Fatalf("decode bulk after_json raw map: %v", err)
+			}
+			if _, hasRedundant := rawMap["expense_ids"]; hasRedundant {
+				t.Fatalf("after_json must not contain redundant expense_ids array: %s", a.AfterJSON)
+			}
+			var meta recurringBulkLinkAuditState
+			if err := json.Unmarshal([]byte(a.AfterJSON), &meta); err != nil {
+				t.Fatalf("decode bulk after_json: %v", err)
+			}
+			if meta.RecurringRuleID != rentRule.ID || meta.Count != 2 || len(meta.Expenses) != 2 {
+				t.Fatalf("unexpected bulk unlink metadata: %+v", meta)
+			}
+		}
+		if a.Action == "recurring_unlinked" && a.EntityType == "expense" && (a.EntityID == expRent1.ID || a.EntityID == expRent2.ID) {
+			perExpLogCount++
+		}
+	}
+	if bulkSummaryCount != 1 {
+		t.Fatalf("expected 1 bulk recurring_unlinked summary log, got %d", bulkSummaryCount)
+	}
+	if perExpLogCount != 0 {
+		t.Fatalf("expected 0 flooded per-expense activity logs for bulk unlink, got %d", perExpLogCount)
+	}
+
+	// Each unlinked expense must show a synthesized recurring_unlinked entry in its own detail history.
+	for _, expID := range wantIDs {
+		resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+expID, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("get expense %s: %d %s", expID, resp.StatusCode, string(body))
+		}
+		var detail ExpenseDetailDTO
+		_ = json.Unmarshal(body, &detail)
+		if detail.RecurringRuleID != "" {
+			t.Fatalf("expense %s recurring_rule_id=%q, want empty", expID, detail.RecurringRuleID)
+		}
+		foundHist := false
+		for _, h := range detail.History {
+			if h.Event == "recurring_unlinked" && strings.HasPrefix(h.ID, "bulk-unlink-") {
+				if !strings.Contains(h.Detail, "bulk unlink of 2 expenses") {
+					t.Fatalf("unexpected bulk unlink history detail on %s: %q", expID, h.Detail)
+				}
+				foundHist = true
+			}
+		}
+		if !foundHist {
+			t.Fatalf("expected synthesized bulk-unlink history entry on expense %s, got %+v", expID, detail.History)
+		}
+	}
+
+	// Skipped expenses (already unlinked or linked to another rule) must NOT receive a synthesized recurring_unlinked history entry.
+	for _, skippedID := range []string{expUnlinked.ID, expOtherRule.ID} {
+		resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+skippedID, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("get skipped expense %s: %d %s", skippedID, resp.StatusCode, string(body))
+		}
+		var detail ExpenseDetailDTO
+		_ = json.Unmarshal(body, &detail)
+		for _, h := range detail.History {
+			if h.Event == "recurring_unlinked" {
+				t.Fatalf("skipped expense %s unexpectedly received recurring_unlinked history entry: %+v", skippedID, h)
+			}
+		}
+	}
+
+	// Idempotent re-submit emits 0 extra activity logs and unlinked_count == 0.
+	actCountBefore := len(act.Activities)
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{
+		"expense_ids": []string{expRent1.ID, expRent2.ID, expOtherRule.ID},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("idempotent bulk unlink: %d %s", resp.StatusCode, string(body))
+	}
+	_ = json.Unmarshal(body, &bulkRes)
+	if bulkRes.UnlinkedCount != 0 || len(bulkRes.UnlinkedIDs) != 0 || bulkRes.Rule.InstanceCount != 1 {
+		t.Fatalf("expected no-op idempotent re-submit (0 unlinked/ids, instance_count=1), got %+v", bulkRes)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
+	_ = json.Unmarshal(body, &act)
+	if len(act.Activities) != actCountBefore {
+		t.Fatalf("expected activity count unchanged (%d) after idempotent re-submit, got %d", actCountBefore, len(act.Activities))
+	}
+
+	// Single-item batch emits the normal single-expense recurring_unlinked entry without a duplicate bulk-unlink- entry.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, unlinksPath, map[string]any{
+		"expense_ids": []string{expSingle.ID},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("single-item bulk unlink: %d %s", resp.StatusCode, string(body))
+	}
+	_ = json.Unmarshal(body, &bulkRes)
+	if bulkRes.UnlinkedCount != 1 || bulkRes.Rule.InstanceCount != 0 {
+		t.Fatalf("unexpected single-item bulkRes: %+v", bulkRes)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
+	_ = json.Unmarshal(body, &act)
+	foundSingleExpLog := false
+	for _, a := range act.Activities {
+		if a.Action == "recurring_unlinked" && a.EntityType == "expense" && a.EntityID == expSingle.ID {
+			foundSingleExpLog = true
+		}
+	}
+	if !foundSingleExpLog {
+		t.Fatalf("expected normal single-expense recurring_unlinked log for 1-item batch, got %+v", act.Activities)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+expSingle.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get expSingle: %d %s", resp.StatusCode, string(body))
+	}
+	var singleDetail ExpenseDetailDTO
+	_ = json.Unmarshal(body, &singleDetail)
+	singleUnlinkCount := 0
+	for _, h := range singleDetail.History {
+		if strings.HasPrefix(h.ID, "bulk-unlink-") {
+			t.Fatalf("expSingle must not receive a synthesized bulk-unlink- entry, got %+v", h)
+		}
+		if h.Event == "recurring_unlinked" {
+			singleUnlinkCount++
+		}
+	}
+	if singleUnlinkCount != 1 {
+		t.Fatalf("expected exactly 1 recurring_unlinked history entry on expSingle, got %d (%+v)", singleUnlinkCount, singleDetail.History)
+	}
+}

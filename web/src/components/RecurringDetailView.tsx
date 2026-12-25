@@ -227,8 +227,13 @@ export function RecurringDetailView({
   );
   const [linking, setLinking] = useState(false);
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
+  const [selectedInstanceIds, setSelectedInstanceIds] = useState<Set<string>>(() => new Set());
+  const [bulkUnlinkConfirmOpen, setBulkUnlinkConfirmOpen] = useState(false);
+  const [bulkUnlinking, setBulkUnlinking] = useState(false);
+  const [bulkUnlinkError, setBulkUnlinkError] = useState('');
   const linkSeqRef = useRef(0);
   const selectAllRef = useRef<HTMLInputElement>(null);
+  const instanceSelectAllRef = useRef<HTMLInputElement>(null);
 
   const payeeId = useId();
   const descId = useId();
@@ -243,6 +248,7 @@ export function RecurringDetailView({
   const defaultSplitId = useId();
   const linkSearchId = useId();
   const linkSelectAllId = useId();
+  const instanceSelectAllId = useId();
 
   const memberNames = useMemo(
     () => new Map(members.map((m) => [m.id, m.name])),
@@ -581,7 +587,7 @@ export function RecurringDetailView({
   };
 
   const handleDetach = async (expenseId: string) => {
-    if (unlinkingId) {
+    if (unlinkingId || bulkUnlinking) {
       return;
     }
     setActionError('');
@@ -589,6 +595,12 @@ export function RecurringDetailView({
     setUnlinkingId(expenseId);
     try {
       await api.detachExpenseFromRecurring(groupId, ruleId, expenseId);
+      setSelectedInstanceIds((prev) => {
+        if (!prev.has(expenseId)) return prev;
+        const next = new Set(prev);
+        next.delete(expenseId);
+        return next;
+      });
       setStatusMsg('Expense unlinked from this recurring bill.');
       onMutated();
       setReloadTick((t) => t + 1);
@@ -598,6 +610,121 @@ export function RecurringDetailView({
       );
     } finally {
       setUnlinkingId(null);
+    }
+  };
+
+  useEffect(() => {
+    setSelectedInstanceIds(new Set());
+    setBulkUnlinkConfirmOpen(false);
+    setBulkUnlinkError('');
+  }, [groupId, ruleId]);
+
+  useEffect(() => {
+    const currentInstances = detail?.instances ?? [];
+    if (currentInstances.length === 0) {
+      setSelectedInstanceIds((prev) => (prev.size === 0 ? prev : new Set()));
+      return;
+    }
+    const validIds = new Set(currentInstances.map((inst) => inst.id));
+    setSelectedInstanceIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [detail?.instances]);
+
+  const instanceList = detail?.instances ?? [];
+  const selectedInstances = useMemo(
+    () => instanceList.filter((inst) => selectedInstanceIds.has(inst.id)),
+    [instanceList, selectedInstanceIds],
+  );
+  const selectedInstanceCount = selectedInstances.length;
+  const allInstancesSelected =
+    instanceList.length > 0 && selectedInstanceCount === instanceList.length;
+  const someInstancesSelected = selectedInstanceCount > 0 && !allInstancesSelected;
+
+  useEffect(() => {
+    if (instanceSelectAllRef.current) {
+      instanceSelectAllRef.current.indeterminate = someInstancesSelected;
+    }
+  }, [someInstancesSelected, instanceList.length]);
+
+  useEffect(() => {
+    if (bulkUnlinkConfirmOpen && selectedInstanceCount === 0 && !bulkUnlinking) {
+      setBulkUnlinkConfirmOpen(false);
+      setBulkUnlinkError('');
+    }
+  }, [bulkUnlinkConfirmOpen, selectedInstanceCount, bulkUnlinking]);
+
+  const handleToggleInstance = (expenseId: string) => {
+    setSelectedInstanceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(expenseId)) {
+        next.delete(expenseId);
+      } else {
+        next.add(expenseId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllInstances = () => {
+    if (instanceList.length === 0) {
+      return;
+    }
+    setSelectedInstanceIds((prev) => {
+      if (prev.size === instanceList.length) {
+        return new Set();
+      }
+      return new Set(instanceList.map((inst) => inst.id));
+    });
+  };
+
+  const closeBulkUnlinkModal = (force = false) => {
+    if (bulkUnlinking && !force) {
+      return;
+    }
+    setBulkUnlinkConfirmOpen(false);
+    setBulkUnlinkError('');
+  };
+
+  const handleBulkDetach = async () => {
+    if (bulkUnlinking || selectedInstanceCount === 0) {
+      return;
+    }
+    setBulkUnlinkError('');
+    setActionError('');
+    setStatusMsg('');
+    setBulkUnlinking(true);
+    const ids = selectedInstances.map((inst) => inst.id);
+    try {
+      const res = await api.bulkDetachExpensesFromRecurring(groupId, ruleId, ids);
+      closeBulkUnlinkModal(true);
+      setSelectedInstanceIds(new Set());
+      const count = res.unlinked_count;
+      if (count === 0) {
+        setStatusMsg('Selected expenses were already unlinked from this recurring bill.');
+      } else if (count === 1) {
+        setStatusMsg('1 expense unlinked from this recurring bill.');
+      } else {
+        setStatusMsg(`${count} expenses unlinked from this recurring bill.`);
+      }
+      onMutated();
+      setReloadTick((t) => t + 1);
+    } catch (err) {
+      setBulkUnlinkError(
+        err instanceof Error ? err.message : 'Failed to unlink selected expenses.',
+      );
+    } finally {
+      setBulkUnlinking(false);
     }
   };
 
@@ -1090,72 +1217,137 @@ export function RecurringDetailView({
             No linked expenses yet. Confirm a due occurrence or link past expenses to track price history and trends.
           </p>
         ) : (
-          <ul className="recurring-instances-list">
-            {instances.map((inst) => {
-              const titleParts = splitExpenseDisplay(inst.payee, inst.description);
-              const instLabel = formatExpenseTitle(inst.payee, inst.description);
-              const unlinking = unlinkingId === inst.id;
-              return (
-                <li key={inst.id} className="recurring-instance-row">
+          <>
+            <div className="recurring-instances-toolbar">
+              <label className="recurring-link-select-all" htmlFor={instanceSelectAllId}>
+                <input
+                  ref={instanceSelectAllRef}
+                  id={instanceSelectAllId}
+                  type="checkbox"
+                  className="recurring-link-checkbox"
+                  checked={allInstancesSelected}
+                  disabled={bulkUnlinking || unlinkingId !== null}
+                  onChange={handleToggleSelectAllInstances}
+                />
+                <span>Select all ({instances.length})</span>
+              </label>
+
+              {selectedInstanceCount > 0 && (
+                <div className="recurring-instances-batch-bar" role="region" aria-label="Selected expenses actions">
+                  <span className="card-meta tabular">
+                    {selectedInstanceCount} selected{' · '}
+                    <button
+                      type="button"
+                      className="recurring-link-clear"
+                      disabled={bulkUnlinking}
+                      onClick={() => setSelectedInstanceIds(new Set())}
+                    >
+                      Clear
+                    </button>
+                  </span>
                   <button
                     type="button"
-                    className="recurring-instance-click"
-                    onClick={() => onOpenExpense(inst.id)}
-                  >
-                    <span className="recurring-instance-icon" aria-hidden="true">
-                      {inst.icon || '🧾'}
-                    </span>
-                    <div className="recurring-instance-main">
-                      <div className="recurring-instance-title">
-                        <span>{titleParts.primary}</span>
-                        {titleParts.secondary && (
-                          <span className="card-meta" style={{ fontWeight: 500 }}>
-                            {' '}· {titleParts.secondary}
-                          </span>
-                        )}
-                      </div>
-                      <div className="card-meta">
-                        {formatDateWithYear(inst.expense_date)} · Paid by {inst.paid_by_name} ·{' '}
-                        <span className={`badge ${inst.is_settled ? 'badge-ok' : 'badge-warn'}`}>
-                          {inst.is_settled ? 'Settled' : 'Open'}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="recurring-instance-amounts">
-                      <span className="tabular" style={{ fontWeight: 600 }}>
-                        {formatMinor(inst.amount_minor, currency)}
-                      </span>
-                      <span
-                        className={`card-net tabular ${
-                          inst.user_net_minor > 0
-                            ? 'tone-pos'
-                            : inst.user_net_minor < 0
-                              ? 'tone-neg'
-                              : 'muted'
-                        }`}
-                      >
-                        {inst.user_net_minor === 0
-                          ? `Your net ${formatMinor(0, currency)}`
-                          : `You ${formatSignedMinor(inst.user_net_minor, currency)}`}
-                      </span>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm recurring-instance-unlink"
-                    disabled={unlinking}
-                    aria-label={`Unlink ${instLabel} from ${fullTitle}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleDetach(inst.id);
+                    className="btn btn-danger btn-sm"
+                    disabled={bulkUnlinking || unlinkingId !== null}
+                    onClick={() => {
+                      setBulkUnlinkError('');
+                      setBulkUnlinkConfirmOpen(true);
                     }}
                   >
-                    {unlinking ? 'Unlinking…' : 'Unlink'}
+                    {selectedInstanceCount === 1
+                      ? 'Unlink 1 expense'
+                      : `Unlink ${selectedInstanceCount} expenses`}
                   </button>
-                </li>
-              );
-            })}
-          </ul>
+                </div>
+              )}
+            </div>
+
+            <ul className="recurring-instances-list" aria-label={`Linked expenses for ${fullTitle}`}>
+              {instances.map((inst) => {
+                const titleParts = splitExpenseDisplay(inst.payee, inst.description);
+                const instLabel = formatExpenseTitle(inst.payee, inst.description);
+                const unlinking = unlinkingId === inst.id;
+                const checked = selectedInstanceIds.has(inst.id);
+                const selectId = `recurring-instance-opt-${inst.id}`;
+                return (
+                  <li
+                    key={inst.id}
+                    className={`recurring-instance-row ${checked ? 'is-selected' : ''}`}
+                  >
+                    <label className="recurring-instance-select" htmlFor={selectId}>
+                      <input
+                        id={selectId}
+                        type="checkbox"
+                        className="recurring-link-checkbox"
+                        checked={checked}
+                        disabled={bulkUnlinking || unlinking}
+                        onChange={() => handleToggleInstance(inst.id)}
+                      />
+                      <span className="visually-hidden">
+                        Select {instLabel} ({formatDateWithYear(inst.expense_date)},{' '}
+                        {formatMinor(inst.amount_minor, currency)})
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      className="recurring-instance-click"
+                      onClick={() => onOpenExpense(inst.id)}
+                    >
+                      <span className="recurring-instance-icon" aria-hidden="true">
+                        {inst.icon || '🧾'}
+                      </span>
+                      <div className="recurring-instance-main">
+                        <div className="recurring-instance-title">
+                          <span>{titleParts.primary}</span>
+                          {titleParts.secondary && (
+                            <span className="card-meta" style={{ fontWeight: 500 }}>
+                              {' '}· {titleParts.secondary}
+                            </span>
+                          )}
+                        </div>
+                        <div className="card-meta">
+                          {formatDateWithYear(inst.expense_date)} · Paid by {inst.paid_by_name} ·{' '}
+                          <span className={`badge ${inst.is_settled ? 'badge-ok' : 'badge-warn'}`}>
+                            {inst.is_settled ? 'Settled' : 'Open'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="recurring-instance-amounts">
+                        <span className="tabular" style={{ fontWeight: 600 }}>
+                          {formatMinor(inst.amount_minor, currency)}
+                        </span>
+                        <span
+                          className={`card-net tabular ${
+                            inst.user_net_minor > 0
+                              ? 'tone-pos'
+                              : inst.user_net_minor < 0
+                                ? 'tone-neg'
+                                : 'muted'
+                          }`}
+                        >
+                          {inst.user_net_minor === 0
+                            ? `Your net ${formatMinor(0, currency)}`
+                            : `You ${formatSignedMinor(inst.user_net_minor, currency)}`}
+                        </span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm recurring-instance-unlink"
+                      disabled={unlinking || bulkUnlinking}
+                      aria-label={`Unlink ${instLabel} from ${fullTitle}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDetach(inst.id);
+                      }}
+                    >
+                      {unlinking ? 'Unlinking…' : 'Unlink'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
         )}
       </section>
 
@@ -1311,6 +1503,89 @@ export function RecurringDetailView({
                   : selectedLinks.size === 1
                     ? 'Link 1 expense'
                     : `Link ${selectedLinks.size} expenses`}
+              </button>
+            </div>
+          </div>
+        </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={bulkUnlinkConfirmOpen}
+        onClose={() => closeBulkUnlinkModal()}
+        dirty={bulkUnlinking}
+        onCloseRequest={() => {}}
+        title={
+          selectedInstanceCount === 1
+            ? 'Unlink 1 expense?'
+            : `Unlink ${selectedInstanceCount} expenses?`
+        }
+        subtitle={`Detach selected expenses from ${fullTitle}.`}
+      >
+        <div className="stack-md">
+          <p className="hint" style={{ margin: 0 }}>
+            Unlinking never deletes expenses or changes balances and checkpoints. You can re-link them at any time.
+          </p>
+
+          {bulkUnlinkError && (
+            <div className="alert alert-danger" role="alert">
+              {bulkUnlinkError}
+            </div>
+          )}
+
+          {selectedInstances.length > 0 && (
+            <ul
+              className="recurring-unlink-preview-list"
+              aria-label="Expenses to unlink"
+            >
+              {selectedInstances.map((inst) => {
+                const titleParts = splitExpenseDisplay(inst.payee, inst.description);
+                return (
+                  <li key={inst.id} className="recurring-unlink-preview-item">
+                    <span className="recurring-unlink-preview-main">
+                      <span className="recurring-unlink-preview-date mono tabular">
+                        {formatDateWithYear(inst.expense_date)}
+                      </span>
+                      <span className="recurring-unlink-preview-title">
+                        {titleParts.primary}
+                        {titleParts.secondary ? ` · ${titleParts.secondary}` : ''}
+                      </span>
+                    </span>
+                    <span className="tabular" style={{ fontWeight: 600 }}>
+                      {formatMinor(inst.amount_minor, currency)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div className="recurring-link-footer">
+            <div className="recurring-link-footer-meta">
+              <span className="card-meta tabular">
+                {selectedInstanceCount} {selectedInstanceCount === 1 ? 'expense' : 'expenses'} selected
+              </span>
+            </div>
+            <div className="recurring-link-footer-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-initial-focus
+                disabled={bulkUnlinking}
+                onClick={() => closeBulkUnlinkModal()}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={bulkUnlinking || selectedInstanceCount === 0}
+                onClick={() => void handleBulkDetach()}
+              >
+                {bulkUnlinking
+                  ? 'Unlinking…'
+                  : selectedInstanceCount === 1
+                    ? 'Unlink 1 expense'
+                    : `Unlink ${selectedInstanceCount} expenses`}
               </button>
             </div>
           </div>

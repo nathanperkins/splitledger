@@ -2094,11 +2094,11 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		})
 	}
 
-	bulkLinkRows, err := q.ListGroupRecurringBulkLinkActivityLogs(ctx, groupID)
+	bulkRecurringRows, err := q.ListGroupRecurringBulkActivityLogs(ctx, groupID)
 	if err != nil {
 		return ExpenseDetailDTO{}, err
 	}
-	for _, a := range bulkLinkRows {
+	for _, a := range bulkRecurringRows {
 		if !a.AfterJson.Valid || !strings.Contains(a.AfterJson.String, expenseID) {
 			continue
 		}
@@ -2130,6 +2130,31 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		}
 		if expTitle == "" {
 			expTitle = "expense"
+		}
+		if a.Action == "recurring_unlinked" {
+			summary := fmt.Sprintf("%s unlinked %s from recurring %s", actorName, expTitle, ruleTitle)
+			detail := fmt.Sprintf("Unlinked from %s (bulk unlink of %d expenses)", ruleTitle, bs.Count)
+			beforeAudit := recurringLinkAuditState{
+				ExpenseID:          expenseID,
+				RecurringRuleID:    bs.RecurringRuleID,
+				RecurringRuleTitle: bs.RecurringRuleTitle,
+			}
+			afterAudit := recurringLinkAuditState{
+				ExpenseID:             expenseID,
+				PreviousRecurringRule: bs.RecurringRuleID,
+			}
+			history = append(history, HistoryEntryDTO{
+				ID:          "bulk-unlink-" + a.ID + "-" + expenseID,
+				Event:       "recurring_unlinked",
+				Summary:     summary,
+				Detail:      detail,
+				ActorUserID: a.ActorUserID,
+				ActorName:   actorName,
+				BeforeJSON:  marshalJSONString(beforeAudit, "{}"),
+				AfterJSON:   marshalJSONString(afterAudit, "{}"),
+				CreatedAt:   a.CreatedAt,
+			})
+			continue
 		}
 		summary := fmt.Sprintf("%s linked %s to recurring %s", actorName, expTitle, ruleTitle)
 		detail := fmt.Sprintf("Linked to %s (bulk link of %d expenses)", ruleTitle, bs.Count)
