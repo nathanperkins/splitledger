@@ -217,7 +217,7 @@ func filterTargets(subs []Subscription, excludeUserID string) []Subscription {
 
 // deliverSubscriptions fans out msg to validated targets with bounded concurrency,
 // prunes gone subscriptions, and returns delivery summary counts.
-func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscription, msg Message, perSubTimeout, deleteTimeout time.Duration) Result {
+func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscription, msg Message, urlForUser func(userID string) string, perSubTimeout, deleteTimeout time.Duration) Result {
 	res := Result{Targets: len(targets)}
 	if len(targets) == 0 {
 		return res
@@ -256,8 +256,13 @@ func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscripti
 				return
 			}
 
+			targetMsg := msg
+			if urlForUser != nil {
+				targetMsg.URL = ValidateRelativeURL(urlForUser(target.UserID))
+			}
+
 			perSubCtx, perSubCancel := context.WithTimeout(ctx, perSubTimeout)
-			sendErr := s.sender.Send(perSubCtx, target, msg)
+			sendErr := s.sender.Send(perSubCtx, target, targetMsg)
 			perSubCancel()
 			if sendErr == nil {
 				mu.Lock()
@@ -292,6 +297,13 @@ func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscripti
 // except actorUserID (never self-notifies). It uses bounded concurrency, never panics,
 // and never returns an error to callers.
 func (s *Service) NotifyGroup(ctx context.Context, groupID, actorUserID string, msg Message) {
+	s.NotifyGroupWithURL(ctx, groupID, actorUserID, msg, nil)
+}
+
+// NotifyGroupWithURL delivers msg to every push subscription owned by members of groupID
+// except actorUserID (never self-notifies). When urlForUser is non-nil, each recipient's
+// click target URL is resolved dynamically and validated as same-origin relative.
+func (s *Service) NotifyGroupWithURL(ctx context.Context, groupID, actorUserID string, msg Message, urlForUser func(userID string) string) {
 	if !s.Enabled() {
 		return
 	}
@@ -317,7 +329,7 @@ func (s *Service) NotifyGroup(ctx context.Context, groupID, actorUserID string, 
 	}
 
 	targets := filterTargets(subs, actorUserID)
-	res := s.deliverSubscriptions(notifyCtx, targets, msg, perSubTimeout, deleteTimeout)
+	res := s.deliverSubscriptions(notifyCtx, targets, msg, urlForUser, perSubTimeout, deleteTimeout)
 	log.Printf("push: group=%s targets=%d sent=%d gone=%d failed=%d", groupID, res.Targets, res.Sent, res.Gone, res.Failed)
 }
 
@@ -352,7 +364,7 @@ func (s *Service) NotifyUser(ctx context.Context, userID string, msg Message) (r
 	}
 
 	targets := filterTargets(subs, "")
-	res = s.deliverSubscriptions(notifyCtx, targets, msg, perSubTimeout, deleteTimeout)
+	res = s.deliverSubscriptions(notifyCtx, targets, msg, nil, perSubTimeout, deleteTimeout)
 	log.Printf("push: test user=%s targets=%d sent=%d gone=%d failed=%d", userID, res.Targets, res.Sent, res.Gone, res.Failed)
 	return res
 }

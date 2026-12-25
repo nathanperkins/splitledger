@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -451,7 +450,7 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  truncateRunes(pushBody, maxPushBodyRunes),
-			URL:   "/?group=" + url.QueryEscape(in.GroupID),
+			URL:   groupSettingsURL(in.GroupID),
 			Tag:   "group-" + in.GroupID,
 		})
 	}

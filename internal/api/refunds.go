@@ -9,7 +9,6 @@ import (
 	"log"
 	"math/big"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -675,7 +674,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
 		Body:  pushBody,
-		URL:   "/",
+		URL:   expenseURL(in.GroupID, dto.ExpenseID),
 		Tag:   "refund-" + dto.ID,
 	})
 
@@ -843,7 +842,7 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  pushBody,
-			URL:   "/",
+			URL:   expenseURL(in.GroupID, dto.ExpenseID),
 			Tag:   "refund-" + dto.ID,
 		})
 	}
@@ -969,7 +968,7 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  truncateRunes(pushBody, maxPushBodyRunes),
-			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(parentExpenseID),
+			URL:   expenseURL(in.GroupID, parentExpenseID),
 			Tag:   "refund-" + dto.ID,
 		})
 	}

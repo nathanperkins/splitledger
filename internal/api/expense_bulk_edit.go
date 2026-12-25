@@ -8,7 +8,6 @@ import (
 	"log"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -755,10 +754,10 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 	}
 
 	if pushBody != "" {
-		pushURL := "/?group=" + url.QueryEscape(in.GroupID)
+		pushURL := groupActivityURL(in.GroupID)
 		pushTag := "bulk-edit-" + in.GroupID
 		if len(updatedIDs) == 1 {
-			pushURL += "&expense=" + url.QueryEscape(updatedIDs[0])
+			pushURL = expenseURL(in.GroupID, updatedIDs[0])
 			pushTag = "expense-" + updatedIDs[0]
 		}
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{

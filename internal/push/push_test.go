@@ -556,3 +556,49 @@ func TestNotifyUserResultAndErrorTruncation(t *testing.T) {
 		t.Fatalf("logs leaked push endpoint URL: %q", logs)
 	}
 }
+
+func TestNotifyGroupWithURL(t *testing.T) {
+	store := &memStore{
+		subs: []Subscription{
+			{ID: "s_alex", UserID: "u_alex", Endpoint: "https://push.example.com/alex", P256dh: "k", Auth: "a"},
+			{ID: "s_sam", UserID: "u_sam", Endpoint: "https://push.example.com/sam", P256dh: "k", Auth: "a"},
+			{ID: "s_jordan", UserID: "u_jordan", Endpoint: "https://push.example.com/jordan", P256dh: "k", Auth: "a"},
+			{ID: "s_evil", UserID: "u_evil", Endpoint: "https://push.example.com/evil", P256dh: "k", Auth: "a"},
+		},
+	}
+	sender := &stubSender{}
+	svc := NewService(store, sender, "test-vapid-pub")
+	urls := map[string]string{
+		"u_sam":    "/groups/g_home/settlements/cp_sam",
+		"u_jordan": "/groups/g_home/ledger",
+		"u_evil":   "https://evil.example/phish",
+	}
+	svc.NotifyGroupWithURL(context.Background(), "g_home", "u_alex", Message{
+		Title: "Household",
+		Body:  "Alex settled up",
+		URL:   "/groups/g_home/ledger",
+		Tag:   "settlement-1",
+	}, func(userID string) string {
+		return urls[userID]
+	})
+
+	if len(sender.calls) != 3 {
+		t.Fatalf("expected 3 deliveries (excluding actor), got %d", len(sender.calls))
+	}
+	gotByUser := make(map[string]string, len(sender.calls))
+	for _, c := range sender.calls {
+		if c.sub.UserID == "u_alex" {
+			t.Fatal("actor must not be notified")
+		}
+		gotByUser[c.sub.UserID] = c.msg.URL
+	}
+	if gotByUser["u_sam"] != "/groups/g_home/settlements/cp_sam" {
+		t.Fatalf("sam url = %q, want /groups/g_home/settlements/cp_sam", gotByUser["u_sam"])
+	}
+	if gotByUser["u_jordan"] != "/groups/g_home/ledger" {
+		t.Fatalf("jordan url = %q, want /groups/g_home/ledger", gotByUser["u_jordan"])
+	}
+	if gotByUser["u_evil"] != "/" {
+		t.Fatalf("evil url = %q, want sanitized '/'", gotByUser["u_evil"])
+	}
+}

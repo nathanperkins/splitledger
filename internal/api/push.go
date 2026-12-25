@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -126,11 +127,38 @@ func (s *server) registerPushRoutes(humaAPI huma.API) {
 	}, s.handleTestPush)
 }
 
+func groupLedgerURL(groupID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/ledger"
+}
+
+func groupActivityURL(groupID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/activity"
+}
+
+func groupSettingsURL(groupID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/settings"
+}
+
+func expenseURL(groupID, expenseID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/expenses/" + url.PathEscape(expenseID)
+}
+
+func settlementURL(groupID, checkpointID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/settlements/" + url.PathEscape(checkpointID)
+}
+
 func (s *server) notifyGroup(ctx context.Context, groupID, actorUserID string, msg push.Message) {
 	if s.deps.Push == nil || !s.deps.Push.Enabled() {
 		return
 	}
 	s.deps.Push.NotifyGroup(ctx, groupID, actorUserID, msg)
+}
+
+func (s *server) notifyGroupWithURL(ctx context.Context, groupID, actorUserID string, msg push.Message, urlForUser func(userID string) string) {
+	if s.deps.Push == nil || !s.deps.Push.Enabled() {
+		return
+	}
+	s.deps.Push.NotifyGroupWithURL(ctx, groupID, actorUserID, msg, urlForUser)
 }
 
 func checkRateLimit(limiter *receiptRateLimiter, userID, msg string) error {

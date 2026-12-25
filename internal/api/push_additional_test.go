@@ -77,7 +77,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if got[0].msg.Body != "Alex bulk-edited 2 expenses (added #racing)" {
 		t.Fatalf("unexpected bulk edit push body: %q", got[0].msg.Body)
 	}
-	if got[0].msg.URL != "/?group="+env.group.ID {
+	if got[0].msg.URL != "/groups/"+env.group.ID+"/activity" {
 		t.Fatalf("unexpected url: %q", got[0].msg.URL)
 	}
 	if got[0].msg.Tag != "bulk-edit-"+env.group.ID {
@@ -113,7 +113,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if got[0].msg.Body != "Alex edited Coffee (added #trip)" {
 		t.Fatalf("unexpected single bulk edit push body: %q", got[0].msg.Body)
 	}
-	wantSingleURL := "/?group=" + env.group.ID + "&expense=" + e1.ID
+	wantSingleURL := "/groups/" + env.group.ID + "/expenses/" + e1.ID
 	if got[0].msg.URL != wantSingleURL {
 		t.Fatalf("unexpected single bulk edit url: got %q, want %q", got[0].msg.URL, wantSingleURL)
 	}
@@ -245,7 +245,7 @@ func TestRestoreExpensePushNotification(t *testing.T) {
 	if got[0].msg.Body != wantBody {
 		t.Fatalf("got body %q, want %q", got[0].msg.Body, wantBody)
 	}
-	wantURL := "/?group=" + env.group.ID + "&expense=" + exp.ID
+	wantURL := "/groups/" + env.group.ID + "/expenses/" + exp.ID
 	if got[0].msg.URL != wantURL {
 		t.Fatalf("got url %q, want %q", got[0].msg.URL, wantURL)
 	}
@@ -362,7 +362,7 @@ func TestDeleteRefundPushNotification(t *testing.T) {
 	if got[0].msg.Body != wantBody {
 		t.Fatalf("got body %q, want %q", got[0].msg.Body, wantBody)
 	}
-	wantURL := "/?group=" + env.group.ID + "&expense=" + exp.ID
+	wantURL := "/groups/" + env.group.ID + "/expenses/" + exp.ID
 	if got[0].msg.URL != wantURL {
 		t.Fatalf("got url %q, want %q", got[0].msg.URL, wantURL)
 	}
@@ -465,8 +465,8 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if got[0].msg.Body != wantBody {
 		t.Fatalf("got body %q, want %q", got[0].msg.Body, wantBody)
 	}
-	if got[0].msg.URL != "/?group="+env.group.ID {
-		t.Fatalf("got url %q, want %q", got[0].msg.URL, "/?group="+env.group.ID)
+	if got[0].msg.URL != "/groups/"+env.group.ID+"/settings" {
+		t.Fatalf("got url %q, want %q", got[0].msg.URL, "/groups/"+env.group.ID+"/settings")
 	}
 	if got[0].msg.Tag != "group-"+env.group.ID {
 		t.Fatalf("got tag %q, want %q", got[0].msg.Tag, "group-"+env.group.ID)
@@ -645,7 +645,7 @@ func TestInviteAcceptAndMergeStubPushNotifications(t *testing.T) {
 	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam")
 	subscribeUserForPush(t, env, env.jordan.ID, "https://push.example.com/jordan")
 
-	wantURL := "/?group=" + env.group.ID
+	wantURL := "/groups/" + env.group.ID + "/settings"
 
 	// 1. Invite accept notifies existing members (Alex and Sam), not Jordan.
 	resp, body := env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/invites", env.group.ID), nil, env.alex.ID)
@@ -833,5 +833,100 @@ func TestPushTestEndpoint(t *testing.T) {
 	resp, body = env.do(t, http.MethodPost, "/api/push/test", nil, env.sam.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected sam to succeed despite alex rate limit, got %d: %s", resp.StatusCode, string(body))
+	}
+}
+
+func TestSettlementPushDeepLinks(t *testing.T) {
+	env := newPushInviteEnv(t, true)
+	ctx := context.Background()
+	if err := env.q.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
+		GroupID: env.group.ID, UserID: env.jordan.ID, Role: "member", JoinedAt: db.NowRFC3339(),
+	}); err != nil {
+		t.Fatalf("add jordan: %v", err)
+	}
+	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex")
+	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam")
+	subscribeUserForPush(t, env, env.jordan.ID, "https://push.example.com/jordan")
+
+	// Sam pays $100 split equally between Alex and Sam (Alex owes Sam $50; Jordan unaffected at $0).
+	resp, body := env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", env.group.ID), map[string]any{
+		"description":     "Groceries",
+		"expense_date":    "2026-12-20",
+		"amount_minor":    10000,
+		"paid_by_user_id": env.sam.ID,
+		"split_mode":      "equal",
+		"participants":    []string{env.alex.ID, env.sam.ID},
+	}, env.sam.ID)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create expense failed (%d): %s", resp.StatusCode, string(body))
+	}
+
+	wantLedgerURL := "/groups/" + env.group.ID + "/ledger"
+
+	// 1. Partial payment ($20 of $50) closes no checkpoints -> both Sam and Jordan get /ledger.
+	env.sender.reset()
+	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", env.group.ID), map[string]any{
+		"from_user_id": env.alex.ID,
+		"to_user_id":   env.sam.ID,
+		"amount_minor": 2000,
+		"method":       "venmo",
+		"settled_date": "2026-12-21",
+	}, env.alex.ID)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("partial settlement failed (%d): %s", resp.StatusCode, string(body))
+	}
+	gotByUser := make(map[string]string)
+	for _, ev := range env.sender.events() {
+		gotByUser[ev.sub.UserID] = ev.msg.URL
+	}
+	if len(gotByUser) != 2 || gotByUser[env.sam.ID] != wantLedgerURL || gotByUser[env.jordan.ID] != wantLedgerURL {
+		t.Fatalf("partial settlement push urls = %+v, want sam & jordan -> %q", gotByUser, wantLedgerURL)
+	}
+
+	// 2. Final payment ($30 of $50) closes checkpoints for both Alex and Sam ->
+	//    Sam receives Sam's OWN checkpoint URL (200 OK), Jordan receives /ledger (no 403), Alex is excluded.
+	env.sender.reset()
+	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", env.group.ID), map[string]any{
+		"from_user_id": env.alex.ID,
+		"to_user_id":   env.sam.ID,
+		"amount_minor": 3000,
+		"method":       "venmo",
+		"settled_date": "2026-12-22",
+	}, env.alex.ID)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("final settlement failed (%d): %s", resp.StatusCode, string(body))
+	}
+	var stOut struct {
+		NewCheckpoints []api.UserCheckpointDTO `json:"new_checkpoints"`
+	}
+	if err := json.Unmarshal(body, &stOut); err != nil {
+		t.Fatalf("decode final settlement: %v", err)
+	}
+	var samCPID string
+	for _, cp := range stOut.NewCheckpoints {
+		if cp.UserID == env.sam.ID {
+			samCPID = cp.ID
+		}
+	}
+	if samCPID == "" {
+		t.Fatalf("expected checkpoint for Sam in %+v", stOut.NewCheckpoints)
+	}
+	wantSamURL := "/groups/" + env.group.ID + "/settlements/" + samCPID
+
+	gotByUser = make(map[string]string)
+	for _, ev := range env.sender.events() {
+		if ev.sub.UserID == env.alex.ID {
+			t.Fatal("actor Alex must not be notified")
+		}
+		gotByUser[ev.sub.UserID] = ev.msg.URL
+	}
+	if len(gotByUser) != 2 || gotByUser[env.sam.ID] != wantSamURL || gotByUser[env.jordan.ID] != wantLedgerURL {
+		t.Fatalf("final settlement push urls = %+v, want sam=%q jordan=%q", gotByUser, wantSamURL, wantLedgerURL)
+	}
+
+	// Verify Sam's deep-linked checkpoint API actually succeeds (200 OK).
+	resp, body = env.do(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/settlements/checkpoints/%s", env.group.ID, samCPID), nil, env.sam.ID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET sam checkpoint detail failed (%d): %s", resp.StatusCode, string(body))
 	}
 }
