@@ -8,8 +8,19 @@ import type {
 import {
   formatDateWithYear,
   formatEventDateWithYear,
+  formatYearMonth,
   getEventYearMonth,
 } from '../lib/dates';
+import {
+  buildActivityFilterIndex,
+  DEFAULT_ACTIVITY_FILTERS,
+  filterIndexedActivities,
+  getActivityCategoryOptions,
+  getActivityMemberOptions,
+  getActivityMonthOptions,
+  hasActiveActivityFilters,
+  type ActivityFilterState,
+} from '../lib/activityFilter';
 import {
   buildExpenseDiffLines,
   partitionExpenseDiffLines,
@@ -1443,6 +1454,8 @@ export function ActivityView({
   const [restoreError, setRestoreError] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [showAllChangesIds, setShowAllChangesIds] = useState<Set<string>>(() => new Set());
+  const [filters, setFilters] = useState<ActivityFilterState>(DEFAULT_ACTIVITY_FILTERS);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const memberNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -1478,6 +1491,49 @@ export function ActivityView({
     return map;
   }, [checkpoints]);
 
+  const filterIndex = useMemo(
+    () => buildActivityFilterIndex(activities),
+    [activities],
+  );
+
+  const categoryOptions = useMemo(
+    () => getActivityCategoryOptions(activities),
+    [activities],
+  );
+
+  const memberOptions = useMemo(() => {
+    const options = getActivityMemberOptions(activities, members);
+    if (
+      filters.actorId !== 'all' &&
+      !options.some((opt) => opt.id === filters.actorId)
+    ) {
+      return [
+        ...options,
+        {
+          id: filters.actorId,
+          name: memberNames.get(filters.actorId) ?? filters.actorId,
+          isHistorical: true,
+        },
+      ];
+    }
+    return options;
+  }, [activities, members, filters.actorId, memberNames]);
+
+  const monthOptions = useMemo(() => {
+    const months = getActivityMonthOptions(activities);
+    if (filters.month !== 'all' && !months.includes(filters.month)) {
+      return [filters.month, ...months].sort((a, b) => b.localeCompare(a));
+    }
+    return months;
+  }, [activities, filters.month]);
+
+  const filteredActivities = useMemo(
+    () => filterIndexedActivities(filterIndex, filters),
+    [filterIndex, filters],
+  );
+
+  const isFiltered = hasActiveActivityFilters(filters);
+
   if (loading) {
     return (
       <section className="card">
@@ -1503,6 +1559,11 @@ export function ActivityView({
       </div>
     );
   }
+
+  const resetFilters = () => {
+    setFilters(DEFAULT_ACTIVITY_FILTERS);
+    searchInputRef.current?.focus();
+  };
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => {
@@ -1547,8 +1608,104 @@ export function ActivityView({
     }
   };
 
+  const liveStatusMessage = isFiltered
+    ? `Showing ${filteredActivities.length} of ${activities.length} ${activities.length === 1 ? 'activity' : 'activities'}`
+    : `Showing all ${activities.length} ${activities.length === 1 ? 'activity' : 'activities'}`;
+
   return (
     <section className="stack-sm" aria-label="Group activity log">
+      <div className="filter-bar activity-filter-bar" role="search" aria-label="Filter activity log">
+        <div className="filter-top-row activity-filter-controls">
+          <label htmlFor="activity-search" className="visually-hidden">
+            Search activity
+          </label>
+          <input
+            ref={searchInputRef}
+            id="activity-search"
+            type="search"
+            className="input search-input"
+            placeholder="Search summaries, members, or details…"
+            value={filters.query}
+            onChange={(e) =>
+              setFilters((prev) => ({ ...prev, query: e.target.value }))
+            }
+          />
+          <label htmlFor="activity-member-filter" className="visually-hidden">
+            Filter by member
+          </label>
+          <select
+            id="activity-member-filter"
+            aria-label="Filter by member"
+            className="input activity-filter-select"
+            value={filters.actorId}
+            onChange={(e) =>
+              setFilters((prev) => ({ ...prev, actorId: e.target.value }))
+            }
+          >
+            <option value="all">All members</option>
+            {memberOptions.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.isHistorical ? `${opt.name} (former)` : opt.name}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="activity-month-filter" className="visually-hidden">
+            Filter by month
+          </label>
+          <select
+            id="activity-month-filter"
+            aria-label="Filter by month"
+            className="input activity-filter-select"
+            value={filters.month}
+            onChange={(e) =>
+              setFilters((prev) => ({ ...prev, month: e.target.value }))
+            }
+          >
+            <option value="all">All months</option>
+            {monthOptions.map((ym) => (
+              <option key={ym} value={ym}>
+                {formatYearMonth(ym)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="tag-row activity-category-row">
+          <div className="tag-chips" role="group" aria-label="Filter by event type">
+            {categoryOptions.map((cat) => (
+              <button
+                key={cat.value}
+                type="button"
+                className="chip"
+                aria-pressed={filters.category === cat.value}
+                onClick={() =>
+                  setFilters((prev) => ({ ...prev, category: cat.value }))
+                }
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+          <span className="visually-hidden" role="status" aria-live="polite">
+            {liveStatusMessage}
+          </span>
+          {isFiltered && (
+            <div className="activity-filter-status">
+              <span className="open-sum-badge tabular" aria-hidden="true">
+                {filteredActivities.length} of {activities.length}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={resetFilters}
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="section-label">
         <span>Recent Activity</span>
       </div>
@@ -1557,9 +1714,21 @@ export function ActivityView({
           {restoreError}
         </div>
       )}
-      {(() => {
-        let prevYearMonth = '';
-        return activities.map((a) => {
+      {filteredActivities.length === 0 ? (
+        <div className="empty-cycle activity-empty-filtered">
+          <p style={{ margin: 0 }}>No activity matches your current filters.</p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={resetFilters}
+          >
+            Reset filters
+          </button>
+        </div>
+      ) : (
+        (() => {
+          let prevYearMonth = '';
+          return filteredActivities.map((a) => {
           const ym = getEventYearMonth(a.created_at);
           const showMonthDivider = ym !== '' && ym !== prevYearMonth;
           if (ym) {
@@ -1770,7 +1939,8 @@ export function ActivityView({
             </Fragment>
           );
         });
-      })()}
+      })()
+      )}
     </section>
   );
 }
