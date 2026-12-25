@@ -2,6 +2,7 @@ package statement
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 
@@ -786,5 +787,839 @@ func TestSplitwiseJSONFractionalJPY(t *testing.T) {
 		if sum != r.AmountMinor {
 			t.Errorf("USD-converted %q exact splits %+v sum to %d, want %d", r.Description, r.ExactMinor, sum, r.AmountMinor)
 		}
+	}
+}
+
+func assertReconciledSettlement(t *testing.T, r ParsedRow, wantOrigMinor int64, wantOrigCurr, wantTargetCurr, wantDate, wantSpot string) {
+	t.Helper()
+	if !r.IsSettlement {
+		t.Fatalf("row %q expected IsSettlement=true", r.Description)
+	}
+	if r.OriginalAmountMinor == nil || *r.OriginalAmountMinor != wantOrigMinor {
+		t.Fatalf("row %q OriginalAmountMinor = %v, want %d", r.Description, r.OriginalAmountMinor, wantOrigMinor)
+	}
+	if r.OriginalCurrency != wantOrigCurr {
+		t.Fatalf("row %q OriginalCurrency = %q, want %q", r.Description, r.OriginalCurrency, wantOrigCurr)
+	}
+	if r.FXSource != "manual" {
+		t.Fatalf("row %q FXSource = %q, want %q", r.Description, r.FXSource, "manual")
+	}
+	if r.FXRateDate != wantDate {
+		t.Fatalf("row %q FXRateDate = %q, want %q", r.Description, r.FXRateDate, wantDate)
+	}
+	if _, err := ledger.ValidatePositiveDecimalRate(r.FXRate); err != nil {
+		t.Fatalf("row %q FXRate %q failed ValidatePositiveDecimalRate: %v", r.Description, r.FXRate, err)
+	}
+	gotConv, err := ledger.ConvertMinorWithRate(wantOrigMinor, wantOrigCurr, wantTargetCurr, r.FXRate)
+	if err != nil {
+		t.Fatalf("row %q ConvertMinorWithRate(%d, %s, %s, %q): %v", r.Description, wantOrigMinor, wantOrigCurr, wantTargetCurr, r.FXRate, err)
+	}
+	if gotConv != r.AmountMinor {
+		t.Fatalf("row %q ConvertMinorWithRate = %d, want AmountMinor=%d (rate=%q)", r.Description, gotConv, r.AmountMinor, r.FXRate)
+	}
+	wantPhrase := fmt.Sprintf("Matched open %s balance (effective rate ", wantOrigCurr)
+	if !strings.Contains(r.Note, wantPhrase) || !strings.Contains(r.Note, "vs spot "+wantSpot) {
+		t.Fatalf("row %q Note = %q, want phrase %q and spot %q", r.Description, r.Note, wantPhrase, wantSpot)
+	}
+}
+
+func assertZeroBalances(t *testing.T, balances map[string]int64) {
+	t.Helper()
+	var sum int64
+	for uid, val := range balances {
+		sum += val
+		if val != 0 {
+			t.Errorf("expected zero balance for %s, got %d (all: %+v)", uid, val, balances)
+		}
+	}
+	if sum != 0 {
+		t.Errorf("expected sum(balances)=0, got %d", sum)
+	}
+}
+
+func TestSplitwiseFXSettlementReconcileFullTrip(t *testing.T) {
+	raw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{
+			"id": 42,
+			"name": "Japan Aug",
+			"members": [
+				{ "id": 1, "first_name": "Alex" },
+				{ "id": 2, "first_name": "Sam" }
+			]
+		}],
+		"expenses": [
+			{
+				"id": 10,
+				"group_id": 42,
+				"description": "Izakaya",
+				"cost": "1540.0",
+				"currency_code": "JPY",
+				"date": "2026-08-03T12:00:00Z",
+				"payment": false,
+				"repayments": [{ "from": 2, "to": 1, "amount": "826.98" }]
+			},
+			{
+				"id": 11,
+				"group_id": 42,
+				"description": "Coffee",
+				"cost": "550.0",
+				"currency_code": "JPY",
+				"date": "2026-08-10T12:00:00Z",
+				"payment": false,
+				"repayments": [{ "from": 2, "to": 1, "amount": "295.35" }]
+			},
+			{
+				"id": 12,
+				"group_id": 42,
+				"description": "Hotel",
+				"cost": "42175.0",
+				"currency_code": "JPY",
+				"date": "2026-08-19T12:00:00Z",
+				"payment": false,
+				"repayments": [{ "from": 2, "to": 1, "amount": "22647.98" }]
+			},
+			{
+				"id": 13,
+				"group_id": 42,
+				"description": "Japan payoff",
+				"details": "Wire transfer",
+				"cost": "23770.00",
+				"currency_code": "JPY",
+				"date": "2026-08-24T12:00:00Z",
+				"payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "23770.00" }]
+			}
+		]
+	}`)
+	// Rounded JPY owed by Sam: 827 + 295 + 22648 = 23770 JPY.
+	rates := map[string]string{
+		"2026-08-03": "0.0064",
+		"2026-08-10": "0.0066",
+		"2026-08-19": "0.0068",
+		"2026-08-24": "0.0071",
+	}
+	res, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+		SplitwiseGroupID:   42,
+		IncludeSettlements: true,
+		MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:     "USD",
+		FXResolver: func(base, quote, date string) (string, string, string, error) {
+			if base == "JPY" && quote == "USD" {
+				if r, ok := rates[date]; ok {
+					return r, date, "frankfurter_v2", nil
+				}
+			}
+			return "", "", "", fmt.Errorf("unexpected FX lookup %s/%s on %s", base, quote, date)
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON: %v", err)
+	}
+
+	assertZeroBalances(t, res.ExpectedPostImportBalances)
+
+	pay := res.Rows[len(res.Rows)-1]
+	assertReconciledSettlement(t, pay, 23770, "JPY", "USD", "2026-08-24", "0.0071")
+	// Sam's exact converted shares: Izakaya 529¢ + Coffee 195¢ + Hotel 15401¢ = 16125¢.
+	if pay.AmountMinor != 16125 {
+		t.Fatalf("pay.AmountMinor = %d, want 16125", pay.AmountMinor)
+	}
+	if !strings.HasPrefix(pay.Note, "Wire transfer — ") {
+		t.Fatalf("expected original note preserved, got %q", pay.Note)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, "\n"), "Reconciled JPY settlement") {
+		t.Fatalf("expected reconciliation warning, got %v", res.Warnings)
+	}
+}
+
+func TestSplitwiseFXSettlementReconcileSequentialTrips(t *testing.T) {
+	raw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{
+			"id": 50,
+			"name": "Two Trips",
+			"members": [
+				{ "id": 1, "first_name": "Alex" },
+				{ "id": 2, "first_name": "Sam" }
+			]
+		}],
+		"expenses": [
+			{
+				"id": 1, "group_id": 50, "description": "Trip1 Dinner", "cost": "10000", "currency_code": "JPY",
+				"date": "2026-08-01T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "10000", "owed_share": "5000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "5000" }
+				]
+			},
+			{
+				"id": 2, "group_id": 50, "description": "Trip1 Train", "cost": "6000", "currency_code": "JPY",
+				"date": "2026-08-05T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "6000", "owed_share": "3000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "3000" }
+				]
+			},
+			{
+				"id": 3, "group_id": 50, "description": "Trip1 Settle", "cost": "8000", "currency_code": "JPY",
+				"date": "2026-08-20T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "8000" }]
+			},
+			{
+				"id": 4, "group_id": 50, "description": "Trip2 Hotel", "cost": "20000", "currency_code": "JPY",
+				"date": "2026-10-01T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "20000", "owed_share": "10000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "10000" }
+				]
+			},
+			{
+				"id": 5, "group_id": 50, "description": "Trip2 Ramen", "cost": "4000", "currency_code": "JPY",
+				"date": "2026-10-04T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "4000", "owed_share": "2000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "2000" }
+				]
+			},
+			{
+				"id": 6, "group_id": 50, "description": "Trip2 Settle", "cost": "12000", "currency_code": "JPY",
+				"date": "2026-10-20T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "12000" }]
+			}
+		]
+	}`)
+	rates := map[string]string{
+		"2026-08-01": "0.0064",
+		"2026-08-05": "0.0068",
+		"2026-08-20": "0.0071",
+		"2026-10-01": "0.0060",
+		"2026-10-04": "0.0062",
+		"2026-10-20": "0.0075",
+	}
+	res, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+		SplitwiseGroupID:   50,
+		IncludeSettlements: true,
+		MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:     "USD",
+		FXResolver: func(base, quote, date string) (string, string, string, error) {
+			return rates[date], date, "frankfurter_v2", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON: %v", err)
+	}
+	assertZeroBalances(t, res.ExpectedPostImportBalances)
+
+	// Trip 1: 5000*0.64 + 3000*0.68 = 3200 + 2040 = 5240 cents.
+	// Trip 2: 10000*0.60 + 2000*0.62 = 6000 + 1240 = 7240 cents.
+	assertReconciledSettlement(t, res.Rows[2], 8000, "JPY", "USD", "2026-08-20", "0.0071")
+	if res.Rows[2].AmountMinor != 5240 {
+		t.Fatalf("Trip1 Settle AmountMinor = %d, want 5240", res.Rows[2].AmountMinor)
+	}
+	assertReconciledSettlement(t, res.Rows[5], 12000, "JPY", "USD", "2026-10-20", "0.0075")
+	if res.Rows[5].AmountMinor != 7240 {
+		t.Fatalf("Trip2 Settle AmountMinor = %d, want 7240", res.Rows[5].AmountMinor)
+	}
+}
+
+func TestSplitwiseFXSettlementReconcileTolerance(t *testing.T) {
+	jpyCases := []struct {
+		name          string
+		settleJPY     int64
+		wantReconcile bool
+	}{
+		{"minus 5 yen reconciles", 9995, true},
+		{"plus 5 yen reconciles", 10005, true},
+		{"minus 6 yen keeps spot", 9994, false},
+		{"plus 6 yen keeps spot", 10006, false},
+	}
+	for _, tc := range jpyCases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(fmt.Sprintf(`{
+				"user": { "id": 1, "first_name": "Alex" },
+				"groups": [{ "id": 1, "name": "G", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+				"expenses": [
+					{
+						"id": 1, "group_id": 1, "description": "Hotel", "cost": "20000", "currency_code": "JPY",
+						"date": "2026-08-01T12:00:00Z", "payment": false,
+						"users": [
+							{ "user_id": 1, "paid_share": "20000", "owed_share": "10000" },
+							{ "user_id": 2, "paid_share": "0", "owed_share": "10000" }
+						]
+					},
+					{
+						"id": 2, "group_id": 1, "description": "Settle", "cost": "%d", "currency_code": "JPY",
+						"date": "2026-08-10T12:00:00Z", "payment": true,
+						"repayments": [{ "from": 1, "to": 2, "amount": "%d" }]
+					}
+				]
+			}`, tc.settleJPY, tc.settleJPY))
+			res, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+				SplitwiseGroupID:   1,
+				IncludeSettlements: true,
+				MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+				TargetCurrency:     "USD",
+				FXResolver: func(base, quote, date string) (string, string, string, error) {
+					if date == "2026-08-01" {
+						return "0.0064", date, "frankfurter_v2", nil
+					}
+					return "0.0072", date, "frankfurter_v2", nil
+				},
+			})
+			if err != nil {
+				t.Fatalf("ParseSplitwiseJSON: %v", err)
+			}
+			pay := res.Rows[1]
+			if tc.wantReconcile {
+				assertReconciledSettlement(t, pay, tc.settleJPY, "JPY", "USD", "2026-08-10", "0.0072")
+				if pay.AmountMinor != 6400 {
+					t.Fatalf("AmountMinor = %d, want 6400", pay.AmountMinor)
+				}
+				assertZeroBalances(t, res.ExpectedPostImportBalances)
+			} else {
+				if pay.FXSource != "frankfurter_v2" || pay.FXRate != "0.0072" {
+					t.Fatalf("expected spot rate kept, got FXSource=%q FXRate=%q", pay.FXSource, pay.FXRate)
+				}
+				if strings.Contains(pay.Note, "Matched open") {
+					t.Fatalf("did not expect reconcile note, got %q", pay.Note)
+				}
+			}
+		})
+	}
+
+	// Exponent-2 tolerance (USD inside JPY group): ±2 cents triggers, ±3 cents does not.
+	usdCases := []struct {
+		name          string
+		settleUSD     string
+		settleCents   int64
+		wantReconcile bool
+	}{
+		{"minus 2 cents reconciles", "9.98", 998, true},
+		{"plus 2 cents reconciles", "10.02", 1002, true},
+		{"minus 3 cents keeps spot", "9.97", 997, false},
+		{"plus 3 cents keeps spot", "10.03", 1003, false},
+	}
+	for _, tc := range usdCases {
+		t.Run("USD in JPY "+tc.name, func(t *testing.T) {
+			raw := []byte(fmt.Sprintf(`{
+				"user": { "id": 1, "first_name": "Alex" },
+				"groups": [{ "id": 1, "name": "G", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+				"expenses": [
+					{
+						"id": 1, "group_id": 1, "description": "Dinner USD", "cost": "20.00", "currency_code": "USD",
+						"date": "2026-08-01T12:00:00Z", "payment": false,
+						"users": [
+							{ "user_id": 1, "paid_share": "20.00", "owed_share": "10.00" },
+							{ "user_id": 2, "paid_share": "0.00", "owed_share": "10.00" }
+						]
+					},
+					{
+						"id": 2, "group_id": 1, "description": "Settle USD", "cost": "%s", "currency_code": "USD",
+						"date": "2026-08-10T12:00:00Z", "payment": true,
+						"repayments": [{ "from": 1, "to": 2, "amount": "%s" }]
+					}
+				]
+			}`, tc.settleUSD, tc.settleUSD))
+			res, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+				SplitwiseGroupID:   1,
+				IncludeSettlements: true,
+				MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+				TargetCurrency:     "JPY",
+				FXResolver: func(base, quote, date string) (string, string, string, error) {
+					if date == "2026-08-01" {
+						return "150", date, "frankfurter_v2", nil
+					}
+					return "160", date, "frankfurter_v2", nil
+				},
+			})
+			if err != nil {
+				t.Fatalf("ParseSplitwiseJSON: %v", err)
+			}
+			pay := res.Rows[1]
+			if tc.wantReconcile {
+				assertReconciledSettlement(t, pay, tc.settleCents, "USD", "JPY", "2026-08-10", "160")
+				if pay.AmountMinor != 1500 {
+					t.Fatalf("AmountMinor = %d, want 1500", pay.AmountMinor)
+				}
+				assertZeroBalances(t, res.ExpectedPostImportBalances)
+			} else if pay.FXSource != "frankfurter_v2" || pay.FXRate != "160" {
+				t.Fatalf("expected spot rate kept, got FXSource=%q FXRate=%q", pay.FXSource, pay.FXRate)
+			}
+		})
+	}
+}
+
+func TestSplitwiseFXSettlementPartialFlippedAndOverpayment(t *testing.T) {
+	// Partial mid-trip settlement keeps spot rate; final settlement clears remainder to exact $0.00.
+	partialRaw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{ "id": 1, "name": "Trip", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+		"expenses": [
+			{
+				"id": 1, "group_id": 1, "description": "Flight", "cost": "20000", "currency_code": "JPY",
+				"date": "2026-08-01T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "20000", "owed_share": "10000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "10000" }
+				]
+			},
+			{
+				"id": 2, "group_id": 1, "description": "Partial", "cost": "4000", "currency_code": "JPY",
+				"date": "2026-08-05T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "4000" }]
+			},
+			{
+				"id": 3, "group_id": 1, "description": "Train", "cost": "10000", "currency_code": "JPY",
+				"date": "2026-08-08T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "10000", "owed_share": "5000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "5000" }
+				]
+			},
+			{
+				"id": 4, "group_id": 1, "description": "Final", "cost": "11000", "currency_code": "JPY",
+				"date": "2026-08-15T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "11000" }]
+			}
+		]
+	}`)
+	rates := map[string]string{
+		"2026-08-01": "0.0064", // Sam owes 6400¢
+		"2026-08-05": "0.0067", // partial 2680¢ -> remaining 3720¢ (6000 JPY)
+		"2026-08-08": "0.0068", // +3400¢ -> remaining 7120¢ (11000 JPY)
+		"2026-08-15": "0.0075", // final reconciled to 7120¢
+	}
+	res, err := ParseSplitwiseJSON(partialRaw, SplitwiseParseOptions{
+		SplitwiseGroupID:   1,
+		IncludeSettlements: true,
+		MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:     "USD",
+		FXResolver: func(base, quote, date string) (string, string, string, error) {
+			return rates[date], date, "frankfurter_v2", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON(partial): %v", err)
+	}
+	if res.Rows[1].FXSource != "frankfurter_v2" || res.Rows[1].FXRate != "0.0067" || res.Rows[1].AmountMinor != 2680 {
+		t.Fatalf("partial settlement = %+v, want spot frankfurter_v2 0.0067 (2680¢)", res.Rows[1])
+	}
+	assertReconciledSettlement(t, res.Rows[3], 11000, "JPY", "USD", "2026-08-15", "0.0075")
+	if res.Rows[3].AmountMinor != 7120 {
+		t.Fatalf("final settlement AmountMinor = %d, want 7120", res.Rows[3].AmountMinor)
+	}
+	assertZeroBalances(t, res.ExpectedPostImportBalances)
+
+	// Flipped direction + overpayment crossing zero + same-day expense/settlement ordering.
+	flippedRaw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{ "id": 1, "name": "Flip", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+		"expenses": [
+			{
+				"id": 2, "group_id": 1, "description": "Alex overpays", "cost": "2000", "currency_code": "JPY",
+				"date": "2026-08-02T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 2, "to": 1, "amount": "2000" }]
+			},
+			{
+				"id": 10, "group_id": 1, "description": "Sam paid", "cost": "2000", "currency_code": "JPY",
+				"date": "2026-08-02T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 2, "paid_share": "2000", "owed_share": "1000" },
+					{ "user_id": 1, "paid_share": "0", "owed_share": "1000" }
+				]
+			},
+			{
+				"id": 20, "group_id": 1, "description": "Sam returns excess", "cost": "1000", "currency_code": "JPY",
+				"date": "2026-08-10T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "1000" }]
+			}
+		]
+	}`)
+	flipRes, err := ParseSplitwiseJSON(flippedRaw, SplitwiseParseOptions{
+		SplitwiseGroupID:   1,
+		IncludeSettlements: true,
+		MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:     "USD",
+		FXResolver: func(base, quote, date string) (string, string, string, error) {
+			if date == "2026-08-02" {
+				return "0.0064", date, "frankfurter_v2", nil
+			}
+			return "0.0072", date, "frankfurter_v2", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON(flipped): %v", err)
+	}
+	// Expense (id=10) sorted before settlement (id=2) on 2026-08-02.
+	if flipRes.Rows[0].Description != "Sam paid" || flipRes.Rows[1].Description != "Alex overpays" {
+		t.Fatalf("expected expense before settlement on same date, got %q then %q", flipRes.Rows[0].Description, flipRes.Rows[1].Description)
+	}
+	// Alex overpaid 2000 JPY (1280¢) against 1000 JPY (640¢) -> spot kept; Sam now owes 1000 JPY (640¢).
+	if flipRes.Rows[1].FXSource != "frankfurter_v2" {
+		t.Fatalf("overpayment should keep spot rate, got %+v", flipRes.Rows[1])
+	}
+	assertReconciledSettlement(t, flipRes.Rows[2], 1000, "JPY", "USD", "2026-08-10", "0.0072")
+	if flipRes.Rows[2].AmountMinor != 640 {
+		t.Fatalf("Sam returns excess AmountMinor = %d, want 640", flipRes.Rows[2].AmountMinor)
+	}
+	assertZeroBalances(t, flipRes.ExpectedPostImportBalances)
+}
+
+func TestSplitwiseFXSettlementSameCurrencyUntouched(t *testing.T) {
+	usdRaw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{ "id": 1, "name": "Home", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+		"expenses": [
+			{
+				"id": 1, "group_id": 1, "description": "Groceries", "cost": "50.00", "currency_code": "USD",
+				"date": "2026-08-01T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "50.00", "owed_share": "25.00" },
+					{ "user_id": 2, "paid_share": "0.00", "owed_share": "25.00" }
+				]
+			},
+			{
+				"id": 2, "group_id": 1, "description": "Payback", "cost": "25.00", "currency_code": "USD",
+				"date": "2026-08-05T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "25.00" }]
+			}
+		]
+	}`)
+	res, err := ParseSplitwiseJSON(usdRaw, SplitwiseParseOptions{
+		SplitwiseGroupID:   1,
+		IncludeSettlements: true,
+		MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:     "USD",
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON(USD): %v", err)
+	}
+	pay := res.Rows[1]
+	if pay.OriginalAmountMinor != nil || pay.OriginalCurrency != "" || pay.FXRate != "" || pay.FXSource != "" || pay.Note != "" {
+		t.Fatalf("USD settlement should be untouched, got %+v", pay)
+	}
+	assertZeroBalances(t, res.ExpectedPostImportBalances)
+
+	jpyRaw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{ "id": 1, "name": "Tokyo", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+		"expenses": [
+			{
+				"id": 1, "group_id": 1, "description": "Ramen", "cost": "2000", "currency_code": "JPY",
+				"date": "2026-08-01T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "2000", "owed_share": "1000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "1000" }
+				]
+			},
+			{
+				"id": 2, "group_id": 1, "description": "Payback JPY", "cost": "1000", "currency_code": "JPY",
+				"date": "2026-08-05T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "1000" }]
+			}
+		]
+	}`)
+	jpyRes, err := ParseSplitwiseJSON(jpyRaw, SplitwiseParseOptions{
+		SplitwiseGroupID:   1,
+		IncludeSettlements: true,
+		MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:     "JPY",
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON(JPY): %v", err)
+	}
+	jpyPay := jpyRes.Rows[1]
+	if jpyPay.OriginalAmountMinor != nil || jpyPay.OriginalCurrency != "" || jpyPay.FXRate != "" || jpyPay.FXSource != "" || jpyPay.Note != "" {
+		t.Fatalf("JPY settlement in JPY group should be untouched, got %+v", jpyPay)
+	}
+	assertZeroBalances(t, jpyRes.ExpectedPostImportBalances)
+}
+
+func TestSplitwiseFXSettlementPreCutoffSpanning(t *testing.T) {
+	raw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{ "id": 1, "name": "Trip", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+		"expenses": [
+			{
+				"id": 1, "group_id": 1, "description": "Before cutoff", "cost": "10000", "currency_code": "JPY",
+				"date": "2026-08-05T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "10000", "owed_share": "5000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "5000" }
+				]
+			},
+			{
+				"id": 2, "group_id": 1, "description": "After cutoff", "cost": "10000", "currency_code": "JPY",
+				"date": "2026-08-15T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "10000", "owed_share": "5000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "5000" }
+				]
+			},
+			{
+				"id": 3, "group_id": 1, "description": "Settle all", "cost": "10000", "currency_code": "JPY",
+				"date": "2026-08-24T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "10000" }]
+			}
+		]
+	}`)
+	resolver := func(base, quote, date string) (string, string, string, error) {
+		switch date {
+		case "2026-08-05":
+			return "0.0064", date, "frankfurter_v2", nil
+		case "2026-08-15":
+			return "0.0068", date, "frankfurter_v2", nil
+		default:
+			return "0.0072", date, "frankfurter_v2", nil
+		}
+	}
+
+	// With opening balance included, pre-cutoff + post-cutoff reconcile to exact $0.00.
+	withOB, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+		SplitwiseGroupID:      1,
+		DateFrom:              "2026-08-10",
+		IncludeSettlements:    true,
+		IncludeOpeningBalance: true,
+		MemberMap:             map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:        "USD",
+		FXResolver:            resolver,
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON(withOB): %v", err)
+	}
+	assertZeroBalances(t, withOB.ExpectedPostImportBalances)
+	payWithOB := withOB.Rows[len(withOB.Rows)-1]
+	assertReconciledSettlement(t, payWithOB, 10000, "JPY", "USD", "2026-08-24", "0.0072")
+	if payWithOB.AmountMinor != 6600 {
+		t.Fatalf("withOB settlement AmountMinor = %d, want 6600", payWithOB.AmountMinor)
+	}
+
+	// Without opening balance, pre-cutoff expense is excluded from tracker so 10000 JPY settlement
+	// does not match the 5000 JPY post-cutoff balance and keeps spot rate.
+	withoutOB, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+		SplitwiseGroupID:      1,
+		DateFrom:              "2026-08-10",
+		IncludeSettlements:    true,
+		IncludeOpeningBalance: false,
+		MemberMap:             map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:        "USD",
+		FXResolver:            resolver,
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON(withoutOB): %v", err)
+	}
+	payWithoutOB := withoutOB.Rows[len(withoutOB.Rows)-1]
+	if payWithoutOB.FXSource != "frankfurter_v2" || payWithoutOB.FXRate != "0.0072" {
+		t.Fatalf("withoutOB settlement should keep spot rate, got %+v", payWithoutOB)
+	}
+}
+
+func TestSplitwiseFXSettlementTinyBalanceGuard(t *testing.T) {
+	// owedForeign = 3 JPY, origMinor = 8 JPY: diff is 5 (within flat ±5 tolerance),
+	// but 5*10=50 > max(3, 8)=8 (62.5% distortion) -> MUST NOT reconcile.
+	tracker := newFXOpenBalanceTracker()
+	tracker.add("u_alex", "u_sam", "JPY", 3, 2)
+	if _, _, _, matched := tryReconcileFXSettlement(tracker, "u_sam", "u_alex", "JPY", "USD", 8); matched {
+		t.Fatal("expected tiny balance (3 JPY vs 8 JPY) NOT to reconcile")
+	}
+
+	// End-to-end check: 3 JPY owed vs 8 JPY paid keeps spot rate.
+	raw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{ "id": 1, "name": "Tiny", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+		"expenses": [
+			{
+				"id": 1, "group_id": 1, "description": "Tiny candy", "cost": "6", "currency_code": "JPY",
+				"date": "2026-08-01T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "6", "owed_share": "3" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "3" }
+				]
+			},
+			{
+				"id": 2, "group_id": 1, "description": "Overpay tiny", "cost": "8", "currency_code": "JPY",
+				"date": "2026-08-05T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "8" }]
+			}
+		]
+	}`)
+	res, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+		SplitwiseGroupID:   1,
+		IncludeSettlements: true,
+		MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:     "USD",
+		FXResolver: func(base, quote, date string) (string, string, string, error) {
+			if date == "2026-08-01" {
+				return "0.0064", date, "frankfurter_v2", nil
+			}
+			return "0.0072", date, "frankfurter_v2", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON: %v", err)
+	}
+	if res.Rows[1].FXSource != "frankfurter_v2" || res.Rows[1].FXRate != "0.0072" {
+		t.Fatalf("tiny balance settlement should keep spot rate, got %+v", res.Rows[1])
+	}
+	if strings.Contains(res.Rows[1].Note, "Matched open") {
+		t.Fatalf("did not expect reconcile note for tiny balance, got %q", res.Rows[1].Note)
+	}
+
+	// Sanity check: 50 JPY owed vs 55 JPY paid (diff=5, 5*10=50 <= 55) DOES reconcile.
+	tracker50 := newFXOpenBalanceTracker()
+	tracker50.add("u_alex", "u_sam", "JPY", 50, 32)
+	if canon, effRate, _, matched := tryReconcileFXSettlement(tracker50, "u_sam", "u_alex", "JPY", "USD", 55); !matched || canon != 32 || effRate == "" {
+		t.Fatalf("expected 50 JPY vs 55 JPY to reconcile to 32¢, got matched=%v canon=%d rate=%q", matched, canon, effRate)
+	}
+}
+
+func TestSplitwiseFXSettlementPreCutoffFullySettled(t *testing.T) {
+	raw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{ "id": 1, "name": "Trip", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+		"expenses": [
+			{
+				"id": 1, "group_id": 1, "description": "Old hotel", "cost": "20000", "currency_code": "JPY",
+				"date": "2026-08-01T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "20000", "owed_share": "10000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "10000" }
+				]
+			},
+			{
+				"id": 2, "group_id": 1, "description": "Old settle", "cost": "10000", "currency_code": "JPY",
+				"date": "2026-08-05T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "10000" }]
+			},
+			{
+				"id": 3, "group_id": 1, "description": "Current coffee", "cost": "5.00", "currency_code": "USD",
+				"date": "2026-08-20T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "5.00", "owed_share": "2.50" },
+					{ "user_id": 2, "paid_share": "0.00", "owed_share": "2.50" }
+				]
+			}
+		]
+	}`)
+	res, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+		SplitwiseGroupID:      1,
+		DateFrom:              "2026-08-10",
+		IncludeSettlements:    true,
+		IncludeOpeningBalance: true,
+		MemberMap:             map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:        "USD",
+		FXResolver: func(base, quote, date string) (string, string, string, error) {
+			if date == "2026-08-01" {
+				return "0.0064", date, "frankfurter_v2", nil
+			}
+			return "0.0073", date, "frankfurter_v2", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON: %v", err)
+	}
+	assertZeroBalances(t, res.PreCutoffBalances)
+	if res.OpeningBalanceRowCount != 0 {
+		t.Fatalf("OpeningBalanceRowCount = %d, want 0", res.OpeningBalanceRowCount)
+	}
+	joined := strings.Join(res.Warnings, "\n")
+	if !strings.Contains(joined, "(pre-cutoff; applied to opening balance)") {
+		t.Fatalf("expected pre-cutoff reconciliation warning, got:\n%s", joined)
+	}
+}
+
+func TestSplitwiseFXSettlementSoloExpenseDoesNotPolluteTracker(t *testing.T) {
+	raw := []byte(`{
+		"user": { "id": 1, "first_name": "Alex" },
+		"groups": [{ "id": 1, "name": "Trip", "members": [{ "id": 1, "first_name": "Alex" }, { "id": 2, "first_name": "Sam" }] }],
+		"expenses": [
+			{
+				"id": 1, "group_id": 1, "description": "Solo souvenir", "cost": "5000", "currency_code": "JPY",
+				"date": "2026-08-01T12:00:00Z", "payment": false,
+				"created_by": { "id": 1, "first_name": "Alex" },
+				"repayments": []
+			},
+			{
+				"id": 2, "group_id": 1, "description": "Shared dinner", "cost": "10000", "currency_code": "JPY",
+				"date": "2026-08-02T12:00:00Z", "payment": false,
+				"users": [
+					{ "user_id": 1, "paid_share": "10000", "owed_share": "5000" },
+					{ "user_id": 2, "paid_share": "0", "owed_share": "5000" }
+				]
+			},
+			{
+				"id": 3, "group_id": 1, "description": "Settle dinner", "cost": "5000", "currency_code": "JPY",
+				"date": "2026-08-10T12:00:00Z", "payment": true,
+				"repayments": [{ "from": 1, "to": 2, "amount": "5000" }]
+			}
+		]
+	}`)
+	res, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+		SplitwiseGroupID:   1,
+		IncludeSettlements: true,
+		MemberMap:          map[int64]string{1: "u_alex", 2: "u_sam"},
+		TargetCurrency:     "USD",
+		FXResolver: func(base, quote, date string) (string, string, string, error) {
+			if date == "2026-08-02" {
+				return "0.0064", date, "frankfurter_v2", nil
+			}
+			return "0.0072", date, "frankfurter_v2", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON: %v", err)
+	}
+	assertZeroBalances(t, res.ExpectedPostImportBalances)
+	pay := res.Rows[len(res.Rows)-1]
+	assertReconciledSettlement(t, pay, 5000, "JPY", "USD", "2026-08-10", "0.0072")
+	if pay.AmountMinor != 3200 {
+		t.Fatalf("pay.AmountMinor = %d, want 3200", pay.AmountMinor)
+	}
+}
+
+func TestDeriveEffectiveFXRateAndFormatForNote(t *testing.T) {
+	// Zero and negative inputs must fail cleanly.
+	invalid := []struct {
+		orig, target int64
+	}{
+		{0, 100},
+		{100, 0},
+		{-10, 100},
+		{100, -10},
+	}
+	for _, tc := range invalid {
+		if _, _, err := deriveEffectiveFXRate(tc.orig, tc.target, "JPY", "USD"); err == nil {
+			t.Errorf("deriveEffectiveFXRate(%d, %d) expected error, got nil", tc.orig, tc.target)
+		}
+	}
+
+	// Integer rate preserved cleanly (100 USD cents = $1.00 -> 150 JPY = rate 150).
+	rate, rat, err := deriveEffectiveFXRate(100, 150, "USD", "JPY")
+	if err != nil || rate != "150" {
+		t.Fatalf("USD->JPY integer rate = (%q, %v), want (\"150\", nil)", rate, err)
+	}
+	if got := formatFXRateForNote(rat, rate); got != "150" {
+		t.Fatalf("formatFXRateForNote(150) = %q, want \"150\"", got)
+	}
+
+	// Tiny rate that rounds to 0 at 6 decimals falls back to full effective rate.
+	tinyRate, tinyRat, err := deriveEffectiveFXRate(1000000, 1, "JPY", "USD")
+	if err != nil {
+		t.Fatalf("tiny rate deriveEffectiveFXRate: %v", err)
+	}
+	if conv, cErr := ledger.ConvertMinorWithRate(1000000, "JPY", "USD", tinyRate); cErr != nil || conv != 1 {
+		t.Fatalf("tiny rate round-trip = (%d, %v), want (1, nil) for rate %q", conv, cErr, tinyRate)
+	}
+	if got := formatFXRateForNote(tinyRat, tinyRate); got != tinyRate {
+		t.Fatalf("formatFXRateForNote(tiny) = %q, want fallback %q", got, tinyRate)
+	}
+
+	// Nil / non-positive rat falls back.
+	if got := formatFXRateForNote(nil, "0.0065"); got != "0.0065" {
+		t.Fatalf("formatFXRateForNote(nil) = %q, want \"0.0065\"", got)
+	}
+	if got := formatFXRateForNote(big.NewRat(0, 1), "0.0065"); got != "0.0065" {
+		t.Fatalf("formatFXRateForNote(0) = %q, want \"0.0065\"", got)
 	}
 }
