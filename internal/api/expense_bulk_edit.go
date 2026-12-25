@@ -8,6 +8,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 type bulkUpdateExpensesInput struct {
@@ -283,6 +285,11 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 		removeMetaSet[k] = struct{}{}
 	}
 
+	var (
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	updatedIDs := []string{}
 	skippedCount := 0
 
@@ -291,6 +298,8 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 
 		var resolvedCategory string
 		if hasCategory {
@@ -341,6 +350,9 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 			nextTags         []string
 			nextMeta         map[string]string
 			nextRecurring    sql.NullString
+			catChanged       bool
+			tagsChanged      bool
+			metaChanged      bool
 			metaFieldsChange bool
 			recurringChanged bool
 		}
@@ -453,6 +465,9 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 				nextTags:         nextTags,
 				nextMeta:         nextMeta,
 				nextRecurring:    nextRecurring,
+				catChanged:       catChanged,
+				tagsChanged:      tagsChanged,
+				metaChanged:      metaChanged,
 				metaFieldsChange: catChanged || tagsChanged || metaChanged,
 				recurringChanged: recurringChanged,
 			})
@@ -489,10 +504,11 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 
 		switch len(pending) {
 		case 0:
-			// All selected expenses were no-ops: emit zero activity log rows.
+			// All selected expenses were no-ops: emit zero activity log rows and zero pushes.
 		case 1:
 			p := pending[0]
 			expTitle := expenseDisplayTitle(p.exp.Payee, p.exp.Description)
+			var recurringSummary string
 			if p.metaFieldsChange {
 				existingSplits, err := q.ListExpenseSplits(ctx, p.exp.ID)
 				if err != nil {
@@ -562,6 +578,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 						RecurringRuleTitle:    targetRuleTitle,
 						PreviousRecurringRule: prevRuleID,
 					}
+					recurringSummary = fmt.Sprintf("%s linked %s to recurring %s", caller.Name, expTitle, targetRuleTitle)
 					if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 						ID:          db.NewID(),
 						GroupID:     group.ID,
@@ -569,7 +586,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 						EntityID:    p.exp.ID,
 						Action:      "recurring_linked",
 						ActorUserID: caller.ID,
-						Summary:     fmt.Sprintf("%s linked %s to recurring %s", caller.Name, expTitle, targetRuleTitle),
+						Summary:     recurringSummary,
 						BeforeJson:  sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
 						AfterJson:   sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
 						CreatedAt:   now,
@@ -590,6 +607,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 					if label == "" {
 						label = "recurring bill"
 					}
+					recurringSummary = fmt.Sprintf("%s unlinked %s from recurring %s", caller.Name, expTitle, label)
 					if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 						ID:          db.NewID(),
 						GroupID:     group.ID,
@@ -597,7 +615,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 						EntityID:    p.exp.ID,
 						Action:      "recurring_unlinked",
 						ActorUserID: caller.ID,
-						Summary:     fmt.Sprintf("%s unlinked %s from recurring %s", caller.Name, expTitle, label),
+						Summary:     recurringSummary,
 						BeforeJson:  sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
 						AfterJson:   sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
 						CreatedAt:   now,
@@ -605,6 +623,60 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 						return err
 					}
 				}
+			}
+			if p.metaFieldsChange {
+				var (
+					singleTagsReplace *[]string
+					singleTagsAdd     []string
+					singleTagsRemove  []string
+					singleMetaSet     map[string]string
+					singleMetaRemove  []string
+					singleRecAction   string
+				)
+				if p.tagsChanged {
+					if tagsReplace != nil {
+						rep := slices.Clone(p.nextTags)
+						singleTagsReplace = &rep
+					} else {
+						singleTagsAdd, singleTagsRemove = diffStringSlices(p.existingTags, p.nextTags)
+					}
+				}
+				if p.metaChanged {
+					for k, v := range p.nextMeta {
+						if prev, ok := p.existingMeta[k]; !ok || prev != v {
+							if singleMetaSet == nil {
+								singleMetaSet = make(map[string]string)
+							}
+							singleMetaSet[k] = v
+						}
+					}
+					for k := range p.existingMeta {
+						if _, ok := p.nextMeta[k]; !ok {
+							singleMetaRemove = append(singleMetaRemove, k)
+						}
+					}
+				}
+				if p.recurringChanged {
+					singleRecAction = recurringAction
+				}
+				singleChanges := buildBulkEditChangesSummary(
+					p.catChanged,
+					p.nextCategory,
+					singleTagsReplace,
+					singleTagsRemove,
+					singleTagsAdd,
+					singleMetaRemove,
+					singleMetaSet,
+					singleRecAction,
+					targetRuleTitle,
+				)
+				if singleChanges != "" {
+					pushBody = fmt.Sprintf("%s edited %s (%s)", caller.Name, expTitle, singleChanges)
+				} else {
+					pushBody = fmt.Sprintf("%s edited %s", caller.Name, expTitle)
+				}
+			} else if recurringSummary != "" {
+				pushBody = recurringSummary
 			}
 		default:
 			var auditTagsReplace *[]string
@@ -639,6 +711,8 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 			if changesSummary == "" {
 				changesSummary = "updated metadata"
 			}
+			summary := fmt.Sprintf("%s bulk-edited %d expenses (%s)", caller.Name, len(pending), changesSummary)
+			pushBody = summary
 			batchAudit := bulkEditAuditState{
 				Count:              len(pending),
 				ChangesSummary:     changesSummary,
@@ -660,7 +734,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 				EntityID:    group.ID,
 				Action:      "bulk_edited",
 				ActorUserID: caller.ID,
-				Summary:     fmt.Sprintf("%s bulk-edited %d expenses (%s)", caller.Name, len(pending), changesSummary),
+				Summary:     summary,
 				BeforeJson:  sql.NullString{},
 				AfterJson:   sql.NullString{String: marshalJSONString(batchAudit, "{}"), Valid: true},
 				CreatedAt:   now,
@@ -678,6 +752,21 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 		}
 		log.Printf("bulk update expenses failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to bulk update expenses")
+	}
+
+	if pushBody != "" {
+		pushURL := "/?group=" + url.QueryEscape(in.GroupID)
+		pushTag := "bulk-edit-" + in.GroupID
+		if len(updatedIDs) == 1 {
+			pushURL += "&expense=" + url.QueryEscape(updatedIDs[0])
+			pushTag = "expense-" + updatedIDs[0]
+		}
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   pushURL,
+			Tag:   pushTag,
+		})
 	}
 
 	out := &bulkUpdateExpensesOutput{}

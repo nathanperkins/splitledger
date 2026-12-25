@@ -9,6 +9,7 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -855,12 +856,20 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 		return nil, err
 	}
 
-	var dto RefundDTO
+	var (
+		dto             RefundDTO
+		actorID         string
+		groupName       string
+		parentExpenseID string
+		pushBody        string
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		existing, err := q.GetRefundInGroup(ctx, sqlc.GetRefundInGroupParams{
 			ID:      in.RefundID,
 			GroupID: group.ID,
@@ -903,6 +912,7 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 		if err != nil {
 			return err
 		}
+		parentExpenseID = parent.ID
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
 			return err
@@ -914,6 +924,12 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 		itemNames := make(map[string]string, len(itemRows))
 		for _, it := range itemRows {
 			itemNames[it.ID] = it.Name
+		}
+
+		parentTitle := expenseDisplayTitle(parent.Payee, parent.Description)
+		pushBody = fmt.Sprintf("%s deleted a %s refund", caller.Name, ledger.FormatMinorCurrency(deleted.AmountMinor, deleted.Currency))
+		if parentTitle != "" {
+			pushBody += " on " + parentTitle
 		}
 
 		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
@@ -937,7 +953,7 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 		if err != nil {
 			return err
 		}
-		dto = refundToDTO(deleted, expenseDisplayTitle(parent.Payee, parent.Description), itemNames, members.Names, caller.ID, latestCP, false)
+		dto = refundToDTO(deleted, parentTitle, itemNames, members.Names, caller.ID, latestCP, false)
 		return nil
 	})
 	if err != nil {
@@ -947,6 +963,15 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 		}
 		log.Printf("delete refund failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to delete refund")
+	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(parentExpenseID),
+			Tag:   "refund-" + dto.ID,
+		})
 	}
 
 	return &refundOutput{Body: dto}, nil
