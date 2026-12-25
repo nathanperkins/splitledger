@@ -247,8 +247,17 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(page.locator("dialog[open]")).to_be_hidden()
         expect(thumb_btn).to_be_focused()
 
-        # Verify Delete -> Receipt image unavailable -> Restore -> image reloads.
+        # Verify Delete (Cancel keeps intact) -> confirm Delete Expense -> Receipt image unavailable -> Restore (no confirm) -> image reloads.
         page.get_by_role("button", name="Delete", exact=True).click()
+        confirm = page.get_by_role("dialog", name="Delete expense?")
+        expect(confirm).to_be_visible()
+        confirm.get_by_role("button", name="Cancel").click()
+        expect(confirm).to_be_hidden()
+        expect(page.locator("img.detail-receipt-thumb")).to_be_visible()
+        page.get_by_role("button", name="Delete", exact=True).click()
+        confirm = page.get_by_role("dialog", name="Delete expense?")
+        confirm.get_by_role("button", name="Delete Expense").click()
+        expect(confirm).to_be_hidden()
         expect(page.get_by_text("Receipt image unavailable")).to_be_visible()
         page.get_by_role("button", name="Restore", exact=True).click()
         restored_src = wait_for_img_loaded(page, "img.detail-receipt-thumb")

@@ -15,6 +15,7 @@ import {
   sanitizeAvatarColor,
 } from '../lib/avatars';
 import { currencyLabel, SUPPORTED_CURRENCIES, type SupportedCurrency } from '../lib/money';
+import { ConfirmDialog } from './ConfirmDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import { UserAvatar } from './UserAvatar';
@@ -593,6 +594,8 @@ function ProfileSettingsForm({
   const [statusMsg, setStatusMsg] = useState('');
   const [saving, setSaving] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [confirmRemovePhotoOpen, setConfirmRemovePhotoOpen] = useState(false);
+  const [removePhotoError, setRemovePhotoError] = useState('');
   const busyRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -640,15 +643,17 @@ function ProfileSettingsForm({
       return;
     }
     setError('');
+    setRemovePhotoError('');
     setStatusMsg('');
     busyRef.current = true;
     setPhotoBusy(true);
     try {
       const updated = await api.updateMe({ clear_avatar_photo: true });
+      setConfirmRemovePhotoOpen(false);
       setStatusMsg('Profile photo removed.');
       onSynced?.(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove profile photo.');
+      setRemovePhotoError(err instanceof Error ? err.message : 'Failed to remove profile photo.');
     } finally {
       busyRef.current = false;
       setPhotoBusy(false);
@@ -686,6 +691,7 @@ function ProfileSettingsForm({
   const controlsDisabled = saving || photoBusy;
 
   return (
+    <>
     <form className="form-stack" onSubmit={handleSubmit}>
       {error && (
         <div className="alert alert-danger" role="alert">
@@ -734,7 +740,10 @@ function ProfileSettingsForm({
                   type="button"
                   className="btn btn-danger btn-sm"
                   disabled={controlsDisabled}
-                  onClick={() => void handleRemovePhoto()}
+                  onClick={() => {
+                    setRemovePhotoError('');
+                    setConfirmRemovePhotoOpen(true);
+                  }}
                 >
                   Remove Photo
                 </button>
@@ -914,5 +923,21 @@ function ProfileSettingsForm({
         </div>
       </div>
     </form>
+    <ConfirmDialog
+      open={confirmRemovePhotoOpen && hasPhoto}
+      title="Remove profile photo?"
+      description="Your custom photo will be deleted and replaced with your initials or emoji avatar. You will need to re-upload it to restore it."
+      confirmLabel="Remove Photo"
+      confirmVariant="danger"
+      busy={photoBusy}
+      busyLabel="Removing…"
+      error={removePhotoError}
+      onConfirm={handleRemovePhoto}
+      onCancel={() => {
+        setConfirmRemovePhotoOpen(false);
+        setRemovePhotoError('');
+      }}
+    />
+    </>
   );
 }

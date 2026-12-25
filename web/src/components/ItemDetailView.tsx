@@ -31,6 +31,7 @@ import { formatEventDate, formatShortDate } from '../lib/dates';
 import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
+import { ConfirmDialog } from './ConfirmDialog';
 import { CreateRecurringDialog } from './CreateRecurringDialog';
 import { EmojiField } from './EmojiPicker';
 import { EmojiReactions } from './EmojiReactions';
@@ -336,16 +337,26 @@ export function ItemDetailView({
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
   const [mutatingDelete, setMutatingDelete] = useState(false);
+  const mutatingDeleteRef = useRef(false);
+  const [confirmDeleteExpenseOpen, setConfirmDeleteExpenseOpen] = useState(false);
+  const [deleteExpenseError, setDeleteExpenseError] = useState('');
   const [addRefundOpen, setAddRefundOpen] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [receiptImgError, setReceiptImgError] = useState(false);
   const [mutatingRefundIds, setMutatingRefundIds] = useState<Set<string>>(() => new Set());
   const mutatingRefundIdsRef = useRef<Set<string>>(new Set());
+  const [pendingDeleteRefund, setPendingDeleteRefund] = useState<
+    ExpenseDetailDTO['refunds'][number] | null
+  >(null);
+  const [deleteRefundError, setDeleteRefundError] = useState('');
   const [recurringPickerOpen, setRecurringPickerOpen] = useState(false);
   const [createRecurringOpen, setCreateRecurringOpen] = useState(false);
   const [lastLinkedRule, setLastLinkedRule] = useState<RecurringRuleDTO | null>(null);
   const [selectedRuleId, setSelectedRuleId] = useState('');
   const [mutatingRecurringLink, setMutatingRecurringLink] = useState(false);
+  const mutatingRecurringLinkRef = useRef(false);
+  const [confirmUnlinkRuleOpen, setConfirmUnlinkRuleOpen] = useState(false);
+  const [unlinkRuleError, setUnlinkRuleError] = useState('');
   const refreshSeqRef = useRef(0);
 
   // Guard async handlers against stale groupId/expenseId switches or unmounts.
@@ -359,10 +370,20 @@ export function ItemDetailView({
     refreshSeqRef.current += 1;
     mutatingRefundIdsRef.current.clear();
     setMutatingRefundIds(new Set());
+    mutatingDeleteRef.current = false;
+    setMutatingDelete(false);
+    mutatingRecurringLinkRef.current = false;
+    setMutatingRecurringLink(false);
     const controller = new AbortController();
     setLoading(true);
     setLoadError('');
     setIsEditing(false);
+    setConfirmDeleteExpenseOpen(false);
+    setDeleteExpenseError('');
+    setPendingDeleteRefund(null);
+    setDeleteRefundError('');
+    setConfirmUnlinkRuleOpen(false);
+    setUnlinkRuleError('');
     setAddRefundOpen(false);
     setCreateRecurringOpen(false);
     setRecurringPickerOpen(false);
@@ -598,14 +619,19 @@ export function ItemDetailView({
   };
 
   const handleDeleteOrRestore = async () => {
-    if (!detail) {
+    if (!detail || mutatingDeleteRef.current) {
       return;
     }
+    const isRestoring = Boolean(detail.deleted_at);
     const keyAtStart = contextKey;
+    mutatingDeleteRef.current = true;
     setMutatingDelete(true);
     setActionError('');
+    if (!isRestoring) {
+      setDeleteExpenseError('');
+    }
     try {
-      const updated = detail.deleted_at
+      const updated = isRestoring
         ? await api.restoreExpense(groupId, expenseId)
         : await api.deleteExpense(groupId, expenseId);
       if (activeKeyRef.current !== keyAtStart) {
@@ -613,13 +639,20 @@ export function ItemDetailView({
       }
       setDetail(updated);
       setIsEditing(false);
+      setConfirmDeleteExpenseOpen(false);
       onMutated();
     } catch (err) {
       if (activeKeyRef.current === keyAtStart) {
-        setActionError(err instanceof Error ? err.message : 'Action failed.');
+        const msg = err instanceof Error ? err.message : 'Action failed.';
+        if (isRestoring) {
+          setActionError(msg);
+        } else {
+          setDeleteExpenseError(msg);
+        }
       }
     } finally {
       if (activeKeyRef.current === keyAtStart) {
+        mutatingDeleteRef.current = false;
         setMutatingDelete(false);
       }
     }
@@ -757,16 +790,18 @@ export function ItemDetailView({
     mutatingRefundIdsRef.current.add(refundId);
     setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
     setActionError('');
+    setDeleteRefundError('');
     try {
       await api.deleteRefund(groupId, refundId);
       if (activeKeyRef.current !== keyAtStart) {
         return;
       }
+      setPendingDeleteRefund(null);
       onMutated();
       await refreshDetail();
     } catch (err) {
       if (activeKeyRef.current === keyAtStart) {
-        setActionError(
+        setDeleteRefundError(
           err instanceof Error ? err.message : 'Failed to delete refund.',
         );
       }
@@ -861,6 +896,82 @@ export function ItemDetailView({
   const isArchivedCategory =
     Boolean(detail.category) &&
     !categoryList.some((c) => c.toLowerCase() === detail.category.toLowerCase());
+  const expenseTitle = formatExpenseTitle(detail.payee, detail.description);
+  const linkedRuleId = detail.recurring_rule_id ?? '';
+  const linkedRule = linkedRuleId
+    ? (recurringRules.find((r) => r.id === linkedRuleId) ??
+      (lastLinkedRule?.id === linkedRuleId ? lastLinkedRule : undefined))
+    : undefined;
+  const linkedRuleTitle = linkedRule
+    ? formatExpenseTitle(linkedRule.payee, linkedRule.description)
+    : 'Recurring rule';
+
+  const handleLinkRule = async () => {
+    const targetId = selectedRuleId || recurringRules[0]?.id;
+    if (!targetId || mutatingRecurringLinkRef.current) {
+      return;
+    }
+    const keyAtStart = contextKey;
+    mutatingRecurringLinkRef.current = true;
+    setActionError('');
+    setMutatingRecurringLink(true);
+    try {
+      const res = await api.attachExpenseToRecurring(groupId, targetId, detail.id);
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      setLastLinkedRule(res.rule);
+      setDetail(res.expense);
+      setRecurringPickerOpen(false);
+      onMutated();
+    } catch (err) {
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to link expense to recurring bill.',
+      );
+    } finally {
+      if (activeKeyRef.current === keyAtStart) {
+        mutatingRecurringLinkRef.current = false;
+        setMutatingRecurringLink(false);
+      }
+    }
+  };
+
+  const handleUnlinkRule = async () => {
+    if (!linkedRuleId || mutatingRecurringLinkRef.current) {
+      return;
+    }
+    const keyAtStart = contextKey;
+    mutatingRecurringLinkRef.current = true;
+    setActionError('');
+    setUnlinkRuleError('');
+    setMutatingRecurringLink(true);
+    try {
+      const res = await api.detachExpenseFromRecurring(groupId, linkedRuleId, detail.id);
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      setLastLinkedRule(null);
+      setDetail(res.expense);
+      setRecurringPickerOpen(false);
+      setConfirmUnlinkRuleOpen(false);
+      onMutated();
+    } catch (err) {
+      if (activeKeyRef.current !== keyAtStart) {
+        return;
+      }
+      setUnlinkRuleError(
+        err instanceof Error ? err.message : 'Failed to unlink expense from recurring bill.',
+      );
+    } finally {
+      if (activeKeyRef.current === keyAtStart) {
+        mutatingRecurringLinkRef.current = false;
+        setMutatingRecurringLink(false);
+      }
+    }
+  };
 
   return (
     <div className="stack-md">
@@ -932,120 +1043,51 @@ export function ItemDetailView({
                   ))}
               </dl>
             )}
-            {(() => {
-              const linkedRuleId = detail.recurring_rule_id ?? '';
-              const linkedRule = linkedRuleId
-                ? (recurringRules.find((r) => r.id === linkedRuleId) ??
-                  (lastLinkedRule?.id === linkedRuleId ? lastLinkedRule : undefined))
-                : undefined;
-              const linkedRuleTitle = linkedRule
-                ? formatExpenseTitle(linkedRule.payee, linkedRule.description)
-                : 'Recurring rule';
-              const showLinkBar = Boolean(linkedRuleId) || !isDeleted;
-              if (!showLinkBar) {
-                return null;
-              }
-              const handleLinkRule = async () => {
-                const targetId = selectedRuleId || recurringRules[0]?.id;
-                if (!targetId || mutatingRecurringLink) {
-                  return;
-                }
-                const keyAtStart = contextKey;
-                setActionError('');
-                setMutatingRecurringLink(true);
-                try {
-                  const res = await api.attachExpenseToRecurring(groupId, targetId, detail.id);
-                  if (activeKeyRef.current !== keyAtStart) {
-                    return;
-                  }
-                  setLastLinkedRule(res.rule);
-                  setDetail(res.expense);
-                  setRecurringPickerOpen(false);
-                  onMutated();
-                } catch (err) {
-                  if (activeKeyRef.current !== keyAtStart) {
-                    return;
-                  }
-                  setActionError(
-                    err instanceof Error ? err.message : 'Failed to link expense to recurring bill.',
-                  );
-                } finally {
-                  if (activeKeyRef.current === keyAtStart) {
-                    setMutatingRecurringLink(false);
-                  }
-                }
-              };
-              const handleUnlinkRule = async () => {
-                if (!linkedRuleId || mutatingRecurringLink) {
-                  return;
-                }
-                const keyAtStart = contextKey;
-                setActionError('');
-                setMutatingRecurringLink(true);
-                try {
-                  const res = await api.detachExpenseFromRecurring(groupId, linkedRuleId, detail.id);
-                  if (activeKeyRef.current !== keyAtStart) {
-                    return;
-                  }
-                  setLastLinkedRule(null);
-                  setDetail(res.expense);
-                  setRecurringPickerOpen(false);
-                  onMutated();
-                } catch (err) {
-                  if (activeKeyRef.current !== keyAtStart) {
-                    return;
-                  }
-                  setActionError(
-                    err instanceof Error ? err.message : 'Failed to unlink expense from recurring bill.',
-                  );
-                } finally {
-                  if (activeKeyRef.current === keyAtStart) {
-                    setMutatingRecurringLink(false);
-                  }
-                }
-              };
-              return (
-                <div className="item-recurring-bar">
-                  {linkedRuleId && !recurringPickerOpen ? (
-                    <>
-                      {onOpenRecurring ? (
-                        <button
-                          type="button"
-                          className="chip item-recurring-pill"
-                          onClick={() => onOpenRecurring(linkedRuleId)}
-                        >
-                          <span aria-hidden="true">🔁</span> Recurring: {linkedRuleTitle}
-                        </button>
-                      ) : (
-                        <span className="badge badge-accent">
-                          <span aria-hidden="true">🔁</span> Recurring: {linkedRuleTitle}
-                        </span>
-                      )}
-                      {!isDeleted && recurringRules.length > 0 && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          disabled={mutatingRecurringLink}
-                          onClick={() => {
-                            setSelectedRuleId(linkedRuleId);
-                            setRecurringPickerOpen(true);
-                          }}
-                        >
-                          Change
-                        </button>
-                      )}
-                      {!isDeleted && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          disabled={mutatingRecurringLink}
-                          onClick={() => void handleUnlinkRule()}
-                        >
-                          {mutatingRecurringLink ? 'Unlinking…' : 'Unlink'}
-                        </button>
-                      )}
-                    </>
-                  ) : !linkedRuleId && !recurringPickerOpen ? (
+            {(Boolean(linkedRuleId) || !isDeleted) && (
+              <div className="item-recurring-bar">
+                {linkedRuleId && !recurringPickerOpen ? (
+                  <>
+                    {onOpenRecurring ? (
+                      <button
+                        type="button"
+                        className="chip item-recurring-pill"
+                        onClick={() => onOpenRecurring(linkedRuleId)}
+                      >
+                        <span aria-hidden="true">🔁</span> Recurring: {linkedRuleTitle}
+                      </button>
+                    ) : (
+                      <span className="badge badge-accent">
+                        <span aria-hidden="true">🔁</span> Recurring: {linkedRuleTitle}
+                      </span>
+                    )}
+                    {!isDeleted && recurringRules.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={mutatingRecurringLink}
+                        onClick={() => {
+                          setSelectedRuleId(linkedRuleId);
+                          setRecurringPickerOpen(true);
+                        }}
+                      >
+                        Change
+                      </button>
+                    )}
+                    {!isDeleted && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={mutatingRecurringLink}
+                        onClick={() => {
+                          setUnlinkRuleError('');
+                          setConfirmUnlinkRuleOpen(true);
+                        }}
+                      >
+                        {mutatingRecurringLink ? 'Unlinking…' : 'Unlink'}
+                      </button>
+                    )}
+                  </>
+                ) : !linkedRuleId && !recurringPickerOpen ? (
                     <>
                       {recurringRules.length > 0 && (
                         <button
@@ -1104,8 +1146,7 @@ export function ItemDetailView({
                     </div>
                   )}
                 </div>
-              );
-            })()}
+            )}
           </div>
 
           <div className="detail-amount-block">
@@ -1153,7 +1194,14 @@ export function ItemDetailView({
                   type="button"
                   className={`btn btn-sm ${isDeleted ? 'btn-primary' : 'btn-danger'}`}
                   disabled={mutatingDelete}
-                  onClick={handleDeleteOrRestore}
+                  onClick={() => {
+                    if (isDeleted) {
+                      void handleDeleteOrRestore();
+                    } else {
+                      setDeleteExpenseError('');
+                      setConfirmDeleteExpenseOpen(true);
+                    }
+                  }}
                 >
                   {mutatingDelete
                     ? 'Working…'
@@ -1734,7 +1782,10 @@ export function ItemDetailView({
                           type="button"
                           className="btn btn-danger btn-sm"
                           disabled={mutatingRefundIds.has(ref.id)}
-                          onClick={() => handleDeleteRefund(ref.id)}
+                          onClick={() => {
+                            setDeleteRefundError('');
+                            setPendingDeleteRefund(ref);
+                          }}
                         >
                           Delete
                         </button>
@@ -1981,6 +2032,87 @@ export function ItemDetailView({
           </ModalDialog>
         );
       })()}
+
+      <ConfirmDialog
+        open={confirmDeleteExpenseOpen && !isDeleted}
+        title="Delete expense?"
+        description={
+          <>
+            Delete <strong>{expenseTitle}</strong> ({formatMinor(detail.amount_minor, groupCurrency)})?{' '}
+            {detail.latest_snapshot || detail.settlement_status === 'settled'
+              ? 'Because this expense is already settled, deleting it will create an adjustment/reversal in the open cycle.'
+              : detail.settlement_status === 'partially_settled'
+                ? 'Because this expense is partially settled, deleting it will create an adjustment/reversal in the open cycle.'
+                : 'This will remove the expense and update group balances.'}{' '}
+            You can restore it afterwards.
+          </>
+        }
+        confirmLabel="Delete Expense"
+        confirmVariant="danger"
+        busy={mutatingDelete}
+        busyLabel="Deleting…"
+        error={deleteExpenseError}
+        onConfirm={handleDeleteOrRestore}
+        onCancel={() => {
+          setConfirmDeleteExpenseOpen(false);
+          setDeleteExpenseError('');
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingDeleteRefund !== null}
+        title="Delete refund?"
+        description={
+          pendingDeleteRefund ? (
+            <>
+              Delete{' '}
+              <strong>
+                {formatRefundTitle(pendingDeleteRefund.description, expenseTitle)}
+              </strong>{' '}
+              ({formatMinor(pendingDeleteRefund.amount_minor, groupCurrency)})?{' '}
+              {pendingDeleteRefund.status === 'pending'
+                ? 'This will remove the pending refund from this expense.'
+                : 'This will remove the refund credit from the group balance.'}{' '}
+              You can restore it from the Activity Log undo if needed.
+            </>
+          ) : null
+        }
+        confirmLabel="Delete Refund"
+        confirmVariant="danger"
+        busy={pendingDeleteRefund ? mutatingRefundIds.has(pendingDeleteRefund.id) : false}
+        busyLabel="Deleting…"
+        error={deleteRefundError}
+        onConfirm={() => {
+          if (pendingDeleteRefund) {
+            void handleDeleteRefund(pendingDeleteRefund.id);
+          }
+        }}
+        onCancel={() => {
+          setPendingDeleteRefund(null);
+          setDeleteRefundError('');
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmUnlinkRuleOpen && Boolean(linkedRuleId) && !isDeleted}
+        title="Unlink recurring bill?"
+        description={
+          <>
+            Unlink <strong>{expenseTitle}</strong> from <strong>{linkedRuleTitle}</strong>? The
+            expense itself and group balances are untouched, and you can re-link it later.
+          </>
+        }
+        confirmLabel="Unlink"
+        confirmVariant="danger"
+        busy={mutatingRecurringLink}
+        busyLabel="Unlinking…"
+        error={unlinkRuleError}
+        onConfirm={handleUnlinkRule}
+        onCancel={() => {
+          setConfirmUnlinkRuleOpen(false);
+          setUnlinkRuleError('');
+        }}
+      />
     </div>
   );
 }

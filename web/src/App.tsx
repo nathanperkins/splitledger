@@ -41,6 +41,7 @@ import {
 import { ActivityView } from './components/ActivityView';
 import { AddExpenseDialog } from './components/AddExpenseDialog';
 import { BalanceCard } from './components/BalanceCard';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import {
   AddMemberDialog,
   CreateGroupDialog,
@@ -229,6 +230,8 @@ export function App() {
     rule: RecurringRuleDTO;
     source: 'ledger' | 'settings' | 'recurring';
   } | null>(null);
+  const [skipConfirmTarget, setSkipConfirmTarget] = useState<RecurringRuleDTO | null>(null);
+  const [skipConfirmError, setSkipConfirmError] = useState('');
 
   const [spendingMonth, setSpendingMonth] = useState(() =>
     initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.month
@@ -728,6 +731,8 @@ export function App() {
     setSettlementBackLabel('Back to Ledger');
     setRecurringBackLabel('Back to Settings');
     setStopConfirmTarget(null);
+    setSkipConfirmTarget(null);
+    setSkipConfirmError('');
     setScanReceiptOpen(false);
     setInvitePartnerOpen(false);
     setSearchQuery('');
@@ -835,6 +840,8 @@ export function App() {
         setProfileOpen(false);
         setMaintenanceDialogOpen(false);
         setStopConfirmTarget(null);
+        setSkipConfirmTarget(null);
+        setSkipConfirmError('');
         resetGroupViewState();
         setGroups([]);
         setGroupsError('');
@@ -898,6 +905,8 @@ export function App() {
       setProfileOpen(false);
       setMaintenanceDialogOpen(false);
       setStopConfirmTarget(null);
+      setSkipConfirmTarget(null);
+      setSkipConfirmError('');
     };
 
     const handlePopState = (event: PopStateEvent) => {
@@ -1849,9 +1858,10 @@ export function App() {
     source: 'ledger' | 'settings' | 'recurring',
     action: (groupId: string) => Promise<void>,
     fallbackMsg: string,
-  ) => {
+    options?: { onError?: (msg: string) => void },
+  ): Promise<boolean> => {
     if (!activeGroupId || busyRecurringIdsRef.current.has(ruleId)) {
-      return;
+      return false;
     }
     const targetGroupId = activeGroupId;
     const startSeq = switchSeqRef.current;
@@ -1870,31 +1880,47 @@ export function App() {
         activeGroupIdRef.current !== targetGroupId ||
         switchSeqRef.current !== startSeq
       ) {
-        return;
+        return false;
       }
       bumpRefresh();
+      return true;
     } catch (err) {
       if (
         activeGroupIdRef.current === targetGroupId &&
         switchSeqRef.current === startSeq
       ) {
         const msg = err instanceof Error ? err.message : fallbackMsg;
-        const routeToSettings =
-          source === 'settings' || source === 'recurring' || tabRef.current === 'settings';
-        if (routeToSettings) {
-          setRecurringError(msg);
+        if (options?.onError) {
+          options.onError(msg);
           if (err instanceof ApiError && err.status === 409) {
-            preserveRecurringErrorRef.current = true;
+            const routeToSettings =
+              source === 'settings' || source === 'recurring' || tabRef.current === 'settings';
+            if (routeToSettings) {
+              preserveRecurringErrorRef.current = true;
+            } else {
+              preserveLedgerErrorRef.current = true;
+            }
             bumpRefresh();
           }
         } else {
-          setLedgerError(msg);
-          if (err instanceof ApiError && err.status === 409) {
-            preserveLedgerErrorRef.current = true;
-            bumpRefresh();
+          const routeToSettings =
+            source === 'settings' || source === 'recurring' || tabRef.current === 'settings';
+          if (routeToSettings) {
+            setRecurringError(msg);
+            if (err instanceof ApiError && err.status === 409) {
+              preserveRecurringErrorRef.current = true;
+              bumpRefresh();
+            }
+          } else {
+            setLedgerError(msg);
+            if (err instanceof ApiError && err.status === 409) {
+              preserveLedgerErrorRef.current = true;
+              bumpRefresh();
+            }
           }
         }
       }
+      return false;
     } finally {
       busyRecurringIdsRef.current.delete(ruleId);
       if (
@@ -1921,14 +1947,29 @@ export function App() {
   };
 
   const handleSkipRecurring = (rule: RecurringRuleDTO) => {
-    void runRecurringAction(
+    setSkipConfirmError('');
+    setSkipConfirmTarget(rule);
+  };
+
+  const handleConfirmSkipRecurring = async () => {
+    if (!skipConfirmTarget || busyRecurringIdsRef.current.has(skipConfirmTarget.id)) {
+      return;
+    }
+    const rule = skipConfirmTarget;
+    setSkipConfirmError('');
+    const ok = await runRecurringAction(
       rule.id,
       'ledger',
       async (gid) => {
         await api.skipRecurring(gid, rule.id, rule.next_run_date);
       },
       'Failed to skip recurring bill.',
+      { onError: setSkipConfirmError },
     );
+    if (ok) {
+      setSkipConfirmTarget(null);
+      setSkipConfirmError('');
+    }
   };
 
   const handleConfirmStopRecurring = () => {
@@ -2892,6 +2933,40 @@ export function App() {
           </div>
         )}
       </ModalDialog>
+
+      <ConfirmDialog
+        open={skipConfirmTarget !== null}
+        title="Skip this occurrence?"
+        subtitle={
+          skipConfirmTarget
+            ? `${formatExpenseTitle(skipConfirmTarget.payee, skipConfirmTarget.description)} · Due ${formatDateWithYear(skipConfirmTarget.next_run_date)}`
+            : undefined
+        }
+        description={
+          skipConfirmTarget ? (
+            <>
+              Skip{' '}
+              <strong>
+                {formatExpenseTitle(skipConfirmTarget.payee, skipConfirmTarget.description)}
+              </strong>{' '}
+              ({formatMinor(skipConfirmTarget.amount_minor, activeGroupCurrency)}) due{' '}
+              <strong>{formatDateWithYear(skipConfirmTarget.next_run_date)}</strong>? This will
+              advance the next due date without recording an expense. You can adjust it in
+              recurring bill settings.
+            </>
+          ) : null
+        }
+        confirmLabel="Skip Occurrence"
+        confirmVariant="primary"
+        busy={skipConfirmTarget ? busyRecurringIds.has(skipConfirmTarget.id) : false}
+        busyLabel="Skipping…"
+        error={skipConfirmError}
+        onConfirm={handleConfirmSkipRecurring}
+        onCancel={() => {
+          setSkipConfirmTarget(null);
+          setSkipConfirmError('');
+        }}
+      />
 
       <CreateGroupDialog
         open={newGroupOpen}

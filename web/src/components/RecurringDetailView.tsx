@@ -29,6 +29,7 @@ import {
   RECURRING_FREQUENCY_OPTIONS,
   type RecurringFrequency,
 } from '../lib/recurring';
+import { ConfirmDialog } from './ConfirmDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import {
@@ -229,6 +230,13 @@ export function RecurringDetailView({
   );
   const [linking, setLinking] = useState(false);
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
+  const unlinkingRef = useRef(false);
+  const activeRuleKeyRef = useRef(`${groupId}:${ruleId}`);
+  activeRuleKeyRef.current = `${groupId}:${ruleId}`;
+  const [unlinkTarget, setUnlinkTarget] = useState<
+    RecurringRuleDetailDTO['instances'][number] | null
+  >(null);
+  const [unlinkError, setUnlinkError] = useState('');
   const [selectedInstanceIds, setSelectedInstanceIds] = useState<Set<string>>(() => new Set());
   const [bulkUnlinkConfirmOpen, setBulkUnlinkConfirmOpen] = useState(false);
   const [bulkUnlinking, setBulkUnlinking] = useState(false);
@@ -591,14 +599,21 @@ export function RecurringDetailView({
   };
 
   const handleDetach = async (expenseId: string) => {
-    if (unlinkingId || bulkUnlinking) {
+    if (unlinkingRef.current || unlinkingId || bulkUnlinking) {
       return;
     }
+    const keyAtStart = `${groupId}:${ruleId}`;
+    unlinkingRef.current = true;
     setActionError('');
+    setUnlinkError('');
     setStatusMsg('');
     setUnlinkingId(expenseId);
     try {
       await api.detachExpenseFromRecurring(groupId, ruleId, expenseId);
+      if (activeRuleKeyRef.current !== keyAtStart) {
+        return;
+      }
+      setUnlinkTarget(null);
       setSelectedInstanceIds((prev) => {
         if (!prev.has(expenseId)) return prev;
         const next = new Set(prev);
@@ -609,15 +624,24 @@ export function RecurringDetailView({
       onMutated();
       setReloadTick((t) => t + 1);
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Failed to unlink expense.',
-      );
+      if (activeRuleKeyRef.current === keyAtStart) {
+        setUnlinkError(
+          err instanceof Error ? err.message : 'Failed to unlink expense.',
+        );
+      }
     } finally {
-      setUnlinkingId(null);
+      if (activeRuleKeyRef.current === keyAtStart) {
+        unlinkingRef.current = false;
+        setUnlinkingId(null);
+      }
     }
   };
 
   useEffect(() => {
+    unlinkingRef.current = false;
+    setUnlinkingId(null);
+    setUnlinkTarget(null);
+    setUnlinkError('');
     setSelectedInstanceIds(new Set());
     setBulkUnlinkConfirmOpen(false);
     setBulkUnlinkError('');
@@ -1342,7 +1366,8 @@ export function RecurringDetailView({
                       aria-label={`Unlink ${instLabel} from ${fullTitle}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        void handleDetach(inst.id);
+                        setUnlinkError('');
+                        setUnlinkTarget(inst);
                       }}
                     >
                       {unlinking ? 'Unlinking…' : 'Unlink'}
@@ -1602,6 +1627,39 @@ export function RecurringDetailView({
           </div>
         </div>
       </ModalDialog>
+
+      <ConfirmDialog
+        open={unlinkTarget !== null}
+        title="Unlink expense?"
+        description={
+          unlinkTarget ? (
+            <>
+              Unlink{' '}
+              <strong>
+                {formatExpenseTitle(unlinkTarget.payee, unlinkTarget.description)}
+              </strong>{' '}
+              ({formatDateWithYear(unlinkTarget.expense_date)},{' '}
+              {formatMinor(unlinkTarget.amount_minor, currency)}) from{' '}
+              <strong>{fullTitle}</strong>? The expense itself and balances are unaffected,
+              and you can re-link it later.
+            </>
+          ) : null
+        }
+        confirmLabel="Unlink"
+        confirmVariant="danger"
+        busy={unlinkTarget ? unlinkingId === unlinkTarget.id : false}
+        busyLabel="Unlinking…"
+        error={unlinkError}
+        onConfirm={() => {
+          if (unlinkTarget) {
+            void handleDetach(unlinkTarget.id);
+          }
+        }}
+        onCancel={() => {
+          setUnlinkTarget(null);
+          setUnlinkError('');
+        }}
+      />
     </section>
   );
 }

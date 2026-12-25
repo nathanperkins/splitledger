@@ -1,0 +1,78 @@
+import type { ReactNode } from 'react';
+import { ModalDialog } from './ModalDialog';
+
+export interface ConfirmDialogProps {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  description: ReactNode;
+  confirmLabel?: string;
+  confirmVariant?: 'danger' | 'primary';
+  cancelLabel?: string;
+  busy?: boolean;
+  busyLabel?: string;
+  error?: string | null;
+  onConfirm: () => void | Promise<void>;
+  onCancel: () => void;
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  subtitle,
+  description,
+  confirmLabel = 'Confirm',
+  confirmVariant = 'danger',
+  cancelLabel = 'Cancel',
+  busy = false,
+  busyLabel,
+  error = null,
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps) {
+  const handleCancel = () => {
+    if (!busy) {
+      onCancel();
+    }
+  };
+
+  return (
+    <ModalDialog
+      open={open}
+      onClose={handleCancel}
+      disableClose={busy}
+      title={title}
+      subtitle={subtitle}
+    >
+      <div className="form-stack">
+        <div className="confirm-dialog-description" style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.5 }}>
+          {description}
+        </div>
+        {error && (
+          <div className="alert alert-danger" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="form-actions">
+          <button
+            type="button"
+            className="btn"
+            data-initial-focus="true"
+            disabled={busy}
+            onClick={handleCancel}
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            className={`btn ${confirmVariant === 'primary' ? 'btn-primary' : 'btn-danger'}`}
+            disabled={busy}
+            onClick={() => void onConfirm()}
+          >
+            {busy ? (busyLabel ?? 'Working…') : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </ModalDialog>
+  );
+}
