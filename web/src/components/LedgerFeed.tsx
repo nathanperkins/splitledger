@@ -1394,13 +1394,13 @@ export function LedgerFeed({
       <div className="filter-bar">
         <div className="filter-top-row">
           <label htmlFor="ledger-search" className="visually-hidden">
-            Search payees, descriptions, comments, or adjustments
+            Search payees, descriptions, amounts, comments, or adjustments
           </label>
           <input
             id="ledger-search"
             type="search"
             className="input search-input"
-            placeholder="Search payees, descriptions, or comments…"
+            placeholder="Search payees, descriptions, amounts, or comments…"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />
