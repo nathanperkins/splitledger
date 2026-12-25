@@ -78,6 +78,197 @@ func TestFormatSignedMinor(t *testing.T) {
 	}
 }
 
+func TestValidateSupportedCurrency(t *testing.T) {
+	valid := []struct {
+		in   string
+		want string
+	}{
+		{"USD", "USD"},
+		{"usd", "USD"},
+		{" jpy ", "JPY"},
+		{"JPY", "JPY"},
+	}
+	for _, tc := range valid {
+		got, err := ValidateSupportedCurrency(tc.in)
+		if err != nil {
+			t.Errorf("ValidateSupportedCurrency(%q) unexpected error: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Errorf("ValidateSupportedCurrency(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	invalid := []string{"", " ", "EUR", "GBP", "KRW", "US", "USDD", "123"}
+	for _, in := range invalid {
+		if got, err := ValidateSupportedCurrency(in); err == nil {
+			t.Errorf("ValidateSupportedCurrency(%q) = %q, want error", in, got)
+		}
+	}
+}
+
+func TestValidatePositiveDecimalRate(t *testing.T) {
+	valid := []struct {
+		in   string
+		want string
+	}{
+		{"1", "1"},
+		{" 154.25 ", "154.25"},
+		{"0.006483", "0.006483"},
+		{".0065", ".0065"},
+		{"100.0000000000001", "100.0000000000001"},
+	}
+	for _, tc := range valid {
+		got, err := ValidatePositiveDecimalRate(tc.in)
+		if err != nil {
+			t.Errorf("ValidatePositiveDecimalRate(%q) unexpected error: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Errorf("ValidatePositiveDecimalRate(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"   ",
+		"0",
+		"0.0",
+		"-1",
+		"-0.0065",
+		"+1.5",
+		"1/2",
+		"1e-2",
+		"1E3",
+		"1.",
+		"NaN",
+		"Inf",
+		"+Inf",
+		"1,000.5",
+		"1.2.3",
+		"abc",
+		"0." + "123456789012345678901234567890123456789012345678901234567890123",
+	}
+	for _, in := range invalid {
+		if got, err := ValidatePositiveDecimalRate(in); err == nil {
+			t.Errorf("ValidatePositiveDecimalRate(%q) = %q, want error", in, got)
+		}
+	}
+
+	rate64 := "0." + "12345678901234567890123456789012345678901234567890123456789012"
+	if len(rate64) != 64 {
+		t.Fatalf("expected rate64 length 64, got %d", len(rate64))
+	}
+	if got, err := ValidatePositiveDecimalRate(rate64); err != nil || got != rate64 {
+		t.Errorf("ValidatePositiveDecimalRate(len=64) = (%q, %v), want (%q, nil)", got, err, rate64)
+	}
+	rate65 := rate64 + "3"
+	if _, err := ValidatePositiveDecimalRate(rate65); err == nil {
+		t.Errorf("ValidatePositiveDecimalRate(len=65) = nil error, want error")
+	}
+}
+
+func TestFormatMinorCurrency(t *testing.T) {
+	tests := []struct {
+		minor      int64
+		currency   string
+		want       string
+		wantSigned string
+	}{
+		{0, "USD", "$0.00", "$0.00"},
+		{1000, "USD", "$10.00", "+$10.00"},
+		{-500, "USD", "-$5.00", "-$5.00"},
+		{123456, "usd", "$1234.56", "+$1234.56"},
+		{0, "JPY", "¥0", "¥0"},
+		{5, "JPY", "¥5", "+¥5"},
+		{999, "JPY", "¥999", "+¥999"},
+		{1000, "JPY", "¥1,000", "+¥1,000"},
+		{5000, " jpy ", "¥5,000", "+¥5,000"},
+		{-5000, "JPY", "-¥5,000", "-¥5,000"},
+		{123456789, "JPY", "¥123,456,789", "+¥123,456,789"},
+		{math.MaxInt64, "JPY", "¥9,223,372,036,854,775,807", "+¥9,223,372,036,854,775,807"},
+		{math.MinInt64, "JPY", "-¥9,223,372,036,854,775,808", "-¥9,223,372,036,854,775,808"},
+		{1000, "", "$10.00", "+$10.00"},
+	}
+
+	for _, tc := range tests {
+		if got := FormatMinorCurrency(tc.minor, tc.currency); got != tc.want {
+			t.Errorf("FormatMinorCurrency(%d, %q) = %q, want %q", tc.minor, tc.currency, got, tc.want)
+		}
+		if got := FormatSignedMinorCurrency(tc.minor, tc.currency); got != tc.wantSigned {
+			t.Errorf("FormatSignedMinorCurrency(%d, %q) = %q, want %q", tc.minor, tc.currency, got, tc.wantSigned)
+		}
+	}
+}
+
+func TestConvertMinorWithRate(t *testing.T) {
+	tests := []struct {
+		name     string
+		srcMinor int64
+		srcCur   string
+		dstCur   string
+		rate     string
+		want     int64
+	}{
+		{"JPY to USD exact", 5000, "JPY", "USD", "0.0065", 3250},
+		{"JPY to USD half-up exact tie", 1, "JPY", "USD", "0.005", 1},
+		{"JPY to USD just below half rounds down", 1, "JPY", "USD", "0.00499999999", 0},
+		{"JPY to USD high precision avoids float drift", 1000, "JPY", "USD", "0.00665", 665},
+		{"JPY to USD lowercase trimmed", 2000, " jpy ", " usd ", " 0.007 ", 1400},
+		{"USD to JPY exact", 1000, "USD", "JPY", "150", 1500},
+		{"USD to JPY half-up tie", 1000, "USD", "JPY", "154.25", 1543},
+		{"USD to JPY half-up below", 1000, "USD", "JPY", "154.24999", 1542},
+		{"USD to JPY tiny rounds to 0", 1, "USD", "JPY", "49.99", 0},
+		{"USD to JPY tiny rounds to 1", 1, "USD", "JPY", "50", 1},
+		{"same currency USD empty rate", 1234, "USD", "USD", "", 1234},
+		{"same currency USD unit rate", 1234, "USD", "USD", "1", 1234},
+		{"same currency JPY unit decimal", 5000, "JPY", "JPY", "1.000", 5000},
+		{"zero amount cross currency", 0, "JPY", "USD", "0.0065", 0},
+		{"large JPY to USD exact", 100000000, "JPY", "USD", "0.00654321", 65432100},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ConvertMinorWithRate(tc.srcMinor, tc.srcCur, tc.dstCur, tc.rate)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("ConvertMinorWithRate(%d, %q, %q, %q) = %d, want %d",
+					tc.srcMinor, tc.srcCur, tc.dstCur, tc.rate, got, tc.want)
+			}
+		})
+	}
+
+	errCases := []struct {
+		name     string
+		srcMinor int64
+		srcCur   string
+		dstCur   string
+		rate     string
+	}{
+		{"negative amount", -1, "JPY", "USD", "0.0065"},
+		{"negative same-currency amount", -1, "USD", "USD", "1"},
+		{"unsupported source currency", 100, "EUR", "USD", "1.1"},
+		{"unsupported dest currency", 100, "USD", "EUR", "0.9"},
+		{"empty cross-currency rate", 100, "JPY", "USD", ""},
+		{"zero rate", 100, "JPY", "USD", "0"},
+		{"negative rate", 100, "JPY", "USD", "-0.0065"},
+		{"fraction rate rejected", 100, "JPY", "USD", "1/150"},
+		{"scientific notation rejected", 100, "JPY", "USD", "6.5e-3"},
+		{"non-unit same currency rate", 100, "USD", "USD", "1.5"},
+		{"invalid same currency rate", 100, "USD", "USD", "abc"},
+		{"overflow int64", math.MaxInt64, "JPY", "USD", "1"},
+		{"half-up rounding overflow past MaxInt64", math.MaxInt64, "USD", "JPY", "100.000000000000000006"},
+	}
+
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := ConvertMinorWithRate(tc.srcMinor, tc.srcCur, tc.dstCur, tc.rate); err == nil {
+				t.Fatalf("expected error, got %d", got)
+			}
+		})
+	}
+}
+
 func TestAllocateExactWeights(t *testing.T) {
 	t.Run("equal 3-way tie-break by userID ascending", func(t *testing.T) {
 		got, err := AllocateExactWeights(1000, map[string]int64{

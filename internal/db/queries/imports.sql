@@ -105,6 +105,17 @@ SET row_date = ?,
 WHERE id = ? AND draft_id = ? AND committed_at IS NULL
 RETURNING *;
 
+-- name: SetImportDraftRowFX :one
+UPDATE import_draft_rows
+SET currency = ?,
+    original_amount_minor = ?,
+    original_currency = ?,
+    fx_rate = ?,
+    fx_rate_date = ?,
+    fx_source = ?
+WHERE id = ? AND draft_id = ? AND committed_at IS NULL
+RETURNING *;
+
 -- name: MarkImportDraftRowCommitted :one
 UPDATE import_draft_rows
 SET committed_at = ?,

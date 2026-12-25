@@ -5,6 +5,17 @@ INSERT INTO settlements (
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
+-- name: SetSettlementFX :one
+UPDATE settlements
+SET currency = ?,
+    original_amount_minor = ?,
+    original_currency = ?,
+    fx_rate = ?,
+    fx_rate_date = ?,
+    fx_source = ?
+WHERE id = ? AND group_id = ?
+RETURNING *;
+
 -- name: ListGroupSettlements :many
 SELECT * FROM settlements
 WHERE group_id = ?

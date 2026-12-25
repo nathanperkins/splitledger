@@ -53,28 +53,33 @@ type Attachment struct {
 }
 
 type Expense struct {
-	ID                string         `json:"id"`
-	GroupID           string         `json:"group_id"`
-	Description       string         `json:"description"`
-	Icon              string         `json:"icon"`
-	TagsJson          string         `json:"tags_json"`
-	MetadataJson      string         `json:"metadata_json"`
-	ExpenseDate       string         `json:"expense_date"`
-	AmountMinor       int64          `json:"amount_minor"`
-	Currency          string         `json:"currency"`
-	PaidByUserID      string         `json:"paid_by_user_id"`
-	SplitMode         string         `json:"split_mode"`
-	TaxMinor          int64          `json:"tax_minor"`
-	TipMinor          int64          `json:"tip_minor"`
-	ReceiptUri        sql.NullString `json:"receipt_uri"`
-	ImportFingerprint sql.NullString `json:"import_fingerprint"`
-	DeletedAt         sql.NullString `json:"deleted_at"`
-	CreatedBy         string         `json:"created_by"`
-	CreatedAt         string         `json:"created_at"`
-	UpdatedAt         string         `json:"updated_at"`
-	Category          string         `json:"category"`
-	Payee             string         `json:"payee"`
-	RecurringRuleID   sql.NullString `json:"recurring_rule_id"`
+	ID                  string         `json:"id"`
+	GroupID             string         `json:"group_id"`
+	Description         string         `json:"description"`
+	Icon                string         `json:"icon"`
+	TagsJson            string         `json:"tags_json"`
+	MetadataJson        string         `json:"metadata_json"`
+	ExpenseDate         string         `json:"expense_date"`
+	AmountMinor         int64          `json:"amount_minor"`
+	Currency            string         `json:"currency"`
+	PaidByUserID        string         `json:"paid_by_user_id"`
+	SplitMode           string         `json:"split_mode"`
+	TaxMinor            int64          `json:"tax_minor"`
+	TipMinor            int64          `json:"tip_minor"`
+	ReceiptUri          sql.NullString `json:"receipt_uri"`
+	ImportFingerprint   sql.NullString `json:"import_fingerprint"`
+	DeletedAt           sql.NullString `json:"deleted_at"`
+	CreatedBy           string         `json:"created_by"`
+	CreatedAt           string         `json:"created_at"`
+	UpdatedAt           string         `json:"updated_at"`
+	Category            string         `json:"category"`
+	Payee               string         `json:"payee"`
+	RecurringRuleID     sql.NullString `json:"recurring_rule_id"`
+	OriginalAmountMinor sql.NullInt64  `json:"original_amount_minor"`
+	OriginalCurrency    sql.NullString `json:"original_currency"`
+	FxRate              sql.NullString `json:"fx_rate"`
+	FxRateDate          sql.NullString `json:"fx_rate_date"`
+	FxSource            string         `json:"fx_source"`
 }
 
 type ExpenseComment struct {
@@ -120,6 +125,16 @@ type ExpenseUserSnapshot struct {
 	Payee            string `json:"payee"`
 }
 
+type FxRate struct {
+	BaseCurrency  string `json:"base_currency"`
+	QuoteCurrency string `json:"quote_currency"`
+	RateDate      string `json:"rate_date"`
+	EffectiveDate string `json:"effective_date"`
+	RateText      string `json:"rate_text"`
+	Source        string `json:"source"`
+	FetchedAt     string `json:"fetched_at"`
+}
+
 type Group struct {
 	ID                     string `json:"id"`
 	Name                   string `json:"name"`
@@ -129,6 +144,7 @@ type Group struct {
 	SimplifyDebts          int64  `json:"simplify_debts"`
 	CreatedAt              string `json:"created_at"`
 	CategoriesJson         string `json:"categories_json"`
+	Currency               string `json:"currency"`
 }
 
 type GroupInvite struct {
@@ -192,6 +208,12 @@ type ImportDraftRow struct {
 	CommittedExpenseID       sql.NullString `json:"committed_expense_id"`
 	CommittedRefundID        sql.NullString `json:"committed_refund_id"`
 	CommittedSettlementID    sql.NullString `json:"committed_settlement_id"`
+	Currency                 string         `json:"currency"`
+	OriginalAmountMinor      sql.NullInt64  `json:"original_amount_minor"`
+	OriginalCurrency         sql.NullString `json:"original_currency"`
+	FxRate                   sql.NullString `json:"fx_rate"`
+	FxRateDate               sql.NullString `json:"fx_rate_date"`
+	FxSource                 string         `json:"fx_source"`
 }
 
 type PushSubscription struct {
@@ -274,16 +296,22 @@ type RefundUserSnapshot struct {
 }
 
 type Settlement struct {
-	ID          string `json:"id"`
-	GroupID     string `json:"group_id"`
-	FromUserID  string `json:"from_user_id"`
-	ToUserID    string `json:"to_user_id"`
-	AmountMinor int64  `json:"amount_minor"`
-	Method      string `json:"method"`
-	Note        string `json:"note"`
-	SettledDate string `json:"settled_date"`
-	CreatedBy   string `json:"created_by"`
-	CreatedAt   string `json:"created_at"`
+	ID                  string         `json:"id"`
+	GroupID             string         `json:"group_id"`
+	FromUserID          string         `json:"from_user_id"`
+	ToUserID            string         `json:"to_user_id"`
+	AmountMinor         int64          `json:"amount_minor"`
+	Method              string         `json:"method"`
+	Note                string         `json:"note"`
+	SettledDate         string         `json:"settled_date"`
+	CreatedBy           string         `json:"created_by"`
+	CreatedAt           string         `json:"created_at"`
+	Currency            string         `json:"currency"`
+	OriginalAmountMinor sql.NullInt64  `json:"original_amount_minor"`
+	OriginalCurrency    sql.NullString `json:"original_currency"`
+	FxRate              sql.NullString `json:"fx_rate"`
+	FxRateDate          sql.NullString `json:"fx_rate_date"`
+	FxSource            string         `json:"fx_source"`
 }
 
 type SettlementUserCheckpoint struct {

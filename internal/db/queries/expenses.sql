@@ -42,6 +42,18 @@ SET recurring_rule_id = ?,
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
 RETURNING *;
 
+-- name: SetExpenseFX :one
+UPDATE expenses
+SET currency = ?,
+    original_amount_minor = ?,
+    original_currency = ?,
+    fx_rate = ?,
+    fx_rate_date = ?,
+    fx_source = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+RETURNING *;
+
 -- name: SoftDeleteExpense :one
 UPDATE expenses
 SET deleted_at = ?,

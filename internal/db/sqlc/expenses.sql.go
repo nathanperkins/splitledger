@@ -49,7 +49,7 @@ INSERT INTO expenses (
     created_by, created_at, updated_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
 `
 
 type CreateExpenseParams struct {
@@ -126,6 +126,11 @@ func (q *Queries) CreateExpense(ctx context.Context, arg CreateExpenseParams) (E
 		&i.Category,
 		&i.Payee,
 		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
 	)
 	return i, err
 }
@@ -206,7 +211,7 @@ func (q *Queries) DeleteReaction(ctx context.Context, arg DeleteReactionParams) 
 }
 
 const getExpenseByID = `-- name: GetExpenseByID :one
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id FROM expenses WHERE id = ?
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source FROM expenses WHERE id = ?
 `
 
 func (q *Queries) GetExpenseByID(ctx context.Context, id string) (Expense, error) {
@@ -235,6 +240,11 @@ func (q *Queries) GetExpenseByID(ctx context.Context, id string) (Expense, error
 		&i.Category,
 		&i.Payee,
 		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
 	)
 	return i, err
 }
@@ -265,7 +275,7 @@ func (q *Queries) GetExpenseCommentInGroup(ctx context.Context, arg GetExpenseCo
 }
 
 const getExpenseInGroup = `-- name: GetExpenseInGroup :one
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id FROM expenses WHERE id = ? AND group_id = ?
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source FROM expenses WHERE id = ? AND group_id = ?
 `
 
 type GetExpenseInGroupParams struct {
@@ -299,6 +309,11 @@ func (q *Queries) GetExpenseInGroup(ctx context.Context, arg GetExpenseInGroupPa
 		&i.Category,
 		&i.Payee,
 		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
 	)
 	return i, err
 }
@@ -526,7 +541,7 @@ func (q *Queries) ListExpenseSplits(ctx context.Context, expenseID string) ([]Ex
 }
 
 const listGroupActiveExpenses = `-- name: ListGroupActiveExpenses :many
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id FROM expenses
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source FROM expenses
 WHERE group_id = ? AND deleted_at IS NULL
 ORDER BY expense_date DESC, created_at DESC, rowid DESC
 `
@@ -563,6 +578,11 @@ func (q *Queries) ListGroupActiveExpenses(ctx context.Context, groupID string) (
 			&i.Category,
 			&i.Payee,
 			&i.RecurringRuleID,
+			&i.OriginalAmountMinor,
+			&i.OriginalCurrency,
+			&i.FxRate,
+			&i.FxRateDate,
+			&i.FxSource,
 		); err != nil {
 			return nil, err
 		}
@@ -726,7 +746,7 @@ func (q *Queries) ListGroupExpenseSplits(ctx context.Context, groupID string) ([
 }
 
 const listGroupExpenses = `-- name: ListGroupExpenses :many
-SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id FROM expenses
+SELECT id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source FROM expenses
 WHERE group_id = ?
 ORDER BY expense_date DESC, created_at DESC, rowid DESC
 `
@@ -763,6 +783,11 @@ func (q *Queries) ListGroupExpenses(ctx context.Context, groupID string) ([]Expe
 			&i.Category,
 			&i.Payee,
 			&i.RecurringRuleID,
+			&i.OriginalAmountMinor,
+			&i.OriginalCurrency,
+			&i.FxRate,
+			&i.FxRateDate,
+			&i.FxSource,
 		); err != nil {
 			return nil, err
 		}
@@ -862,7 +887,7 @@ UPDATE expenses
 SET deleted_at = NULL,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NOT NULL
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
 `
 
 type RestoreExpenseParams struct {
@@ -897,6 +922,81 @@ func (q *Queries) RestoreExpense(ctx context.Context, arg RestoreExpenseParams) 
 		&i.Category,
 		&i.Payee,
 		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
+	)
+	return i, err
+}
+
+const setExpenseFX = `-- name: SetExpenseFX :one
+UPDATE expenses
+SET currency = ?,
+    original_amount_minor = ?,
+    original_currency = ?,
+    fx_rate = ?,
+    fx_rate_date = ?,
+    fx_source = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
+`
+
+type SetExpenseFXParams struct {
+	Currency            string         `json:"currency"`
+	OriginalAmountMinor sql.NullInt64  `json:"original_amount_minor"`
+	OriginalCurrency    sql.NullString `json:"original_currency"`
+	FxRate              sql.NullString `json:"fx_rate"`
+	FxRateDate          sql.NullString `json:"fx_rate_date"`
+	FxSource            string         `json:"fx_source"`
+	UpdatedAt           string         `json:"updated_at"`
+	ID                  string         `json:"id"`
+	GroupID             string         `json:"group_id"`
+}
+
+func (q *Queries) SetExpenseFX(ctx context.Context, arg SetExpenseFXParams) (Expense, error) {
+	row := q.db.QueryRowContext(ctx, setExpenseFX,
+		arg.Currency,
+		arg.OriginalAmountMinor,
+		arg.OriginalCurrency,
+		arg.FxRate,
+		arg.FxRateDate,
+		arg.FxSource,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.GroupID,
+	)
+	var i Expense
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Description,
+		&i.Icon,
+		&i.TagsJson,
+		&i.MetadataJson,
+		&i.ExpenseDate,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.PaidByUserID,
+		&i.SplitMode,
+		&i.TaxMinor,
+		&i.TipMinor,
+		&i.ReceiptUri,
+		&i.ImportFingerprint,
+		&i.DeletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Category,
+		&i.Payee,
+		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
 	)
 	return i, err
 }
@@ -906,7 +1006,7 @@ UPDATE expenses
 SET recurring_rule_id = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
 `
 
 type SetExpenseRecurringRuleParams struct {
@@ -947,6 +1047,11 @@ func (q *Queries) SetExpenseRecurringRule(ctx context.Context, arg SetExpenseRec
 		&i.Category,
 		&i.Payee,
 		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
 	)
 	return i, err
 }
@@ -956,7 +1061,7 @@ UPDATE expenses
 SET deleted_at = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
 `
 
 type SoftDeleteExpenseParams struct {
@@ -997,6 +1102,11 @@ func (q *Queries) SoftDeleteExpense(ctx context.Context, arg SoftDeleteExpensePa
 		&i.Category,
 		&i.Payee,
 		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
 	)
 	return i, err
 }
@@ -1020,7 +1130,7 @@ SET payee = ?,
     import_fingerprint = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ?
-RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
 `
 
 type UpdateExpenseParams struct {
@@ -1089,6 +1199,11 @@ func (q *Queries) UpdateExpense(ctx context.Context, arg UpdateExpenseParams) (E
 		&i.Category,
 		&i.Payee,
 		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
 	)
 	return i, err
 }

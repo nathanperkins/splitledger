@@ -208,7 +208,7 @@ INSERT INTO settlements (
     id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at
+RETURNING id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
 `
 
 type CreateSettlementParams struct {
@@ -249,6 +249,12 @@ func (q *Queries) CreateSettlement(ctx context.Context, arg CreateSettlementPara
 		&i.SettledDate,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Currency,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
 	)
 	return i, err
 }
@@ -732,7 +738,7 @@ func (q *Queries) ListGroupSettlementUserCheckpoints(ctx context.Context, groupI
 }
 
 const listGroupSettlements = `-- name: ListGroupSettlements :many
-SELECT id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at FROM settlements
+SELECT id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source FROM settlements
 WHERE group_id = ?
 ORDER BY settled_date ASC, created_at ASC, rowid ASC
 `
@@ -757,6 +763,12 @@ func (q *Queries) ListGroupSettlements(ctx context.Context, groupID string) ([]S
 			&i.SettledDate,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.Currency,
+			&i.OriginalAmountMinor,
+			&i.OriginalCurrency,
+			&i.FxRate,
+			&i.FxRateDate,
+			&i.FxSource,
 		); err != nil {
 			return nil, err
 		}
@@ -1042,7 +1054,7 @@ func (q *Queries) ListOpenAdjustmentsForUser(ctx context.Context, arg ListOpenAd
 }
 
 const listOpenSettlementsForUser = `-- name: ListOpenSettlementsForUser :many
-SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at
+SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at, s.currency, s.original_amount_minor, s.original_currency, s.fx_rate, s.fx_rate_date, s.fx_source
 FROM settlements s
 WHERE s.group_id = ?1
   AND (s.from_user_id = ?2 OR s.to_user_id = ?2)
@@ -1078,6 +1090,12 @@ func (q *Queries) ListOpenSettlementsForUser(ctx context.Context, arg ListOpenSe
 			&i.SettledDate,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.Currency,
+			&i.OriginalAmountMinor,
+			&i.OriginalCurrency,
+			&i.FxRate,
+			&i.FxRateDate,
+			&i.FxSource,
 		); err != nil {
 			return nil, err
 		}
@@ -1207,7 +1225,7 @@ func (q *Queries) ListSettledAdjustmentsForUser(ctx context.Context, arg ListSet
 }
 
 const listSettledSettlementsForCheckpoint = `-- name: ListSettledSettlementsForCheckpoint :many
-SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at
+SELECT s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at, s.currency, s.original_amount_minor, s.original_currency, s.fx_rate, s.fx_rate_date, s.fx_source
 FROM settlement_user_checkpoints suc
 INNER JOIN settlements s ON s.id = suc.settlement_id
 WHERE suc.user_checkpoint_id = ? AND s.group_id = ?
@@ -1239,6 +1257,12 @@ func (q *Queries) ListSettledSettlementsForCheckpoint(ctx context.Context, arg L
 			&i.SettledDate,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.Currency,
+			&i.OriginalAmountMinor,
+			&i.OriginalCurrency,
+			&i.FxRate,
+			&i.FxRateDate,
+			&i.FxSource,
 		); err != nil {
 			return nil, err
 		}
@@ -1255,7 +1279,7 @@ func (q *Queries) ListSettledSettlementsForCheckpoint(ctx context.Context, arg L
 
 const listSettledSettlementsForUser = `-- name: ListSettledSettlementsForUser :many
 SELECT
-    s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at,
+    s.id, s.group_id, s.from_user_id, s.to_user_id, s.amount_minor, s.method, s.note, s.settled_date, s.created_by, s.created_at, s.currency, s.original_amount_minor, s.original_currency, s.fx_rate, s.fx_rate_date, s.fx_source,
     suc.user_checkpoint_id AS user_checkpoint_id,
     uc.seq AS checkpoint_seq,
     uc.settled_date AS checkpoint_settled_date
@@ -1275,19 +1299,25 @@ type ListSettledSettlementsForUserParams struct {
 }
 
 type ListSettledSettlementsForUserRow struct {
-	ID                    string `json:"id"`
-	GroupID               string `json:"group_id"`
-	FromUserID            string `json:"from_user_id"`
-	ToUserID              string `json:"to_user_id"`
-	AmountMinor           int64  `json:"amount_minor"`
-	Method                string `json:"method"`
-	Note                  string `json:"note"`
-	SettledDate           string `json:"settled_date"`
-	CreatedBy             string `json:"created_by"`
-	CreatedAt             string `json:"created_at"`
-	UserCheckpointID      string `json:"user_checkpoint_id"`
-	CheckpointSeq         int64  `json:"checkpoint_seq"`
-	CheckpointSettledDate string `json:"checkpoint_settled_date"`
+	ID                    string         `json:"id"`
+	GroupID               string         `json:"group_id"`
+	FromUserID            string         `json:"from_user_id"`
+	ToUserID              string         `json:"to_user_id"`
+	AmountMinor           int64          `json:"amount_minor"`
+	Method                string         `json:"method"`
+	Note                  string         `json:"note"`
+	SettledDate           string         `json:"settled_date"`
+	CreatedBy             string         `json:"created_by"`
+	CreatedAt             string         `json:"created_at"`
+	Currency              string         `json:"currency"`
+	OriginalAmountMinor   sql.NullInt64  `json:"original_amount_minor"`
+	OriginalCurrency      sql.NullString `json:"original_currency"`
+	FxRate                sql.NullString `json:"fx_rate"`
+	FxRateDate            sql.NullString `json:"fx_rate_date"`
+	FxSource              string         `json:"fx_source"`
+	UserCheckpointID      string         `json:"user_checkpoint_id"`
+	CheckpointSeq         int64          `json:"checkpoint_seq"`
+	CheckpointSettledDate string         `json:"checkpoint_settled_date"`
 }
 
 func (q *Queries) ListSettledSettlementsForUser(ctx context.Context, arg ListSettledSettlementsForUserParams) ([]ListSettledSettlementsForUserRow, error) {
@@ -1310,6 +1340,12 @@ func (q *Queries) ListSettledSettlementsForUser(ctx context.Context, arg ListSet
 			&i.SettledDate,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.Currency,
+			&i.OriginalAmountMinor,
+			&i.OriginalCurrency,
+			&i.FxRate,
+			&i.FxRateDate,
+			&i.FxSource,
 			&i.UserCheckpointID,
 			&i.CheckpointSeq,
 			&i.CheckpointSettledDate,
@@ -1514,6 +1550,62 @@ func (q *Queries) ListUserCheckpoints(ctx context.Context, arg ListUserCheckpoin
 		return nil, err
 	}
 	return items, nil
+}
+
+const setSettlementFX = `-- name: SetSettlementFX :one
+UPDATE settlements
+SET currency = ?,
+    original_amount_minor = ?,
+    original_currency = ?,
+    fx_rate = ?,
+    fx_rate_date = ?,
+    fx_source = ?
+WHERE id = ? AND group_id = ?
+RETURNING id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at, currency, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
+`
+
+type SetSettlementFXParams struct {
+	Currency            string         `json:"currency"`
+	OriginalAmountMinor sql.NullInt64  `json:"original_amount_minor"`
+	OriginalCurrency    sql.NullString `json:"original_currency"`
+	FxRate              sql.NullString `json:"fx_rate"`
+	FxRateDate          sql.NullString `json:"fx_rate_date"`
+	FxSource            string         `json:"fx_source"`
+	ID                  string         `json:"id"`
+	GroupID             string         `json:"group_id"`
+}
+
+func (q *Queries) SetSettlementFX(ctx context.Context, arg SetSettlementFXParams) (Settlement, error) {
+	row := q.db.QueryRowContext(ctx, setSettlementFX,
+		arg.Currency,
+		arg.OriginalAmountMinor,
+		arg.OriginalCurrency,
+		arg.FxRate,
+		arg.FxRateDate,
+		arg.FxSource,
+		arg.ID,
+		arg.GroupID,
+	)
+	var i Settlement
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.FromUserID,
+		&i.ToUserID,
+		&i.AmountMinor,
+		&i.Method,
+		&i.Note,
+		&i.SettledDate,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.Currency,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
+	)
+	return i, err
 }
 
 const settleOpenAdjustment = `-- name: SettleOpenAdjustment :exec
