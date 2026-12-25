@@ -182,7 +182,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # 6. Tag filter (#groceries) hides closed settlement payments; search filter "zelle" matches only C4.
             page.get_by_role("group", name="Filter by tag").get_by_role("button", name="#groceries").click()
             expect(page.locator(".ledger-card-settlement-closed")).to_have_count(0)
-            expect(page.locator(".ledger-card-settled").filter(has_text="Trader Joe's Groceries")).to_be_visible()
+            expect(page.locator(".ledger-card-settled").filter(has_text="Household & Pantry Stock-Up")).to_be_visible()
             page.get_by_role("group", name="Filter by tag").get_by_role("button", name="#all").click()
             expect(page.locator(".ledger-card-settlement-closed")).to_have_count(5)
 

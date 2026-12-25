@@ -320,6 +320,9 @@ func TestParseSplitwiseJSONFullAndSettlementInversion(t *testing.T) {
 	if r0.Note != "Weekly groceries" || r0.Metadata["splitwise_id"] != "1" || r0.CategoryHint != "Groceries" {
 		t.Fatalf("unexpected r0 metadata/note/category: %+v", r0)
 	}
+	if len(r0.SuggestedTags) != 0 {
+		t.Fatalf("expected no duplicate category tags in r0.SuggestedTags, got %v", r0.SuggestedTags)
+	}
 
 	// Row 1: Payment id=2 -> Splitwise repayments[{from: 100, to: 200}] inverted to u_sam -> u_alex!
 	r1 := res.Rows[1]

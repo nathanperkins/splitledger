@@ -711,13 +711,7 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 				}
 
 				histTags, _ := ledger.SuggestTags(row.Description, merchantHistory)
-				normTags = ledger.NormalizeTags(histTags)
-				if len(normTags) > statement.MaxSuggestedTagsPerRow {
-					normTags = normTags[:statement.MaxSuggestedTagsPerRow]
-				}
-				if normTags == nil {
-					normTags = []string{}
-				}
+				allTags := ledger.NormalizeTags(histTags)
 
 				rowCategory = ""
 				if hint := strings.TrimSpace(row.CategoryHint); hint != "" {
@@ -726,7 +720,14 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 					}
 				}
 				if rowCategory == "" {
-					rowCategory, _ = ledger.SuggestCategory(row.Description, normTags, categoryHistory, groupCats)
+					rowCategory, _ = ledger.SuggestCategory(row.Description, allTags, categoryHistory, groupCats)
+				}
+				normTags = ledger.FilterCategoryDuplicateTags(allTags, rowCategory)
+				if len(normTags) > statement.MaxSuggestedTagsPerRow {
+					normTags = normTags[:statement.MaxSuggestedTagsPerRow]
+				}
+				if normTags == nil {
+					normTags = []string{}
 				}
 
 				matches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{

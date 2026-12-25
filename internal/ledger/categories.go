@@ -561,3 +561,30 @@ func SuggestCategoryFromFields(payee, description string, tags []string, history
 	fallback := fallbackOtherCategory(cats)
 	return fallback, DefaultCategoryIcon(fallback)
 }
+
+// FilterCategoryDuplicateTags returns a new slice omitting any tag that matches
+// category after trimming whitespace, stripping leading "#", lowercasing, and
+// collapsing internal whitespace to "-". An empty category returns a copy of tags unchanged.
+func FilterCategoryDuplicateTags(tags []string, category string) []string {
+	if len(tags) == 0 {
+		return []string{}
+	}
+	normCats := NormalizeTags([]string{category})
+	if len(normCats) == 0 {
+		return slices.Clone(tags)
+	}
+	catSlug := normCats[0]
+	catTrimmed := strings.ToLower(strings.TrimLeft(strings.TrimSpace(category), "#"))
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		normT := NormalizeTags([]string{t})
+		if len(normT) > 0 && normT[0] == catSlug {
+			continue
+		}
+		if catTrimmed != "" && strings.ToLower(strings.TrimLeft(strings.TrimSpace(t), "#")) == catTrimmed {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}

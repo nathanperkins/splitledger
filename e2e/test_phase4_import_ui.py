@@ -257,7 +257,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(review_card.get_by_text("AUTOPAY PAYMENT")).to_have_count(0)
         expect(review_card.get_by_text("THANK YOU")).to_have_count(0)
 
-        # 4. Assert Costco duplicate flagged & unchecked + #groceries tag; Trader Joe's refund linked;
+        # 4. Assert Costco duplicate flagged & unchecked with duplicate #groceries tag omitted; Trader Joe's refund linked;
         # Blue Bottle checked; Unmatched Boutique unlinked refund unchecked with warning note.
         costco_row = review_card.locator(".import-row-card").filter(has_text="COSTCO WHSE #0421")
         tj_row = review_card.locator(".import-row-card").filter(has_text="TRADER JOE'S #122")
@@ -268,7 +268,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(costco_row.get_by_text("Possible Duplicate", exact=True)).to_be_visible()
         expect(costco_row.get_by_text("Costco Wholesale Run")).to_be_visible()
         expect(costco_row.locator('input[type="checkbox"]').first).not_to_be_checked()
-        expect(costco_row.get_by_label("Tags")).to_have_value("groceries")
+        expect(costco_row.get_by_label("Category")).to_have_value("Groceries")
+        expect(costco_row.get_by_label("Tags")).to_have_value("")
 
         expect(tj_row).to_be_visible()
         expect(tj_row.locator(".badge").filter(has_text="Refund")).to_be_visible()
@@ -424,8 +425,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
         bb_card = page.locator(".ledger-card").filter(has_text="Blue Bottle Morning Latte").filter(has_text="$14.75")
         expect(bb_card).to_be_visible()
-        expect(bb_card).to_contain_text("#coffee")
-        expect(bb_card).to_contain_text("#dining")
+        expect(bb_card.locator(".badge-category")).to_have_text("Dining")
+        expect(bb_card).not_to_contain_text("#coffee")
+        expect(bb_card).not_to_contain_text("#dining")
         expect(bb_card).to_contain_text("Shares (Alex 2)")
         expect(bb_card).to_contain_text("Alex $14.75")
         expect(bb_card).to_contain_text("$0.00")

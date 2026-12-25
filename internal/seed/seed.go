@@ -428,7 +428,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"housing", "rent"},
+		"tags":            []string{"rent"},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Oct rent: %w", err)
 	}
@@ -444,7 +444,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"groceries"},
+		"tags":            []string{},
 	}, http.StatusCreated, &octGroceries); err != nil {
 		return grp.ID, fmt.Errorf("seed Oct groceries: %w", err)
 	}
@@ -460,7 +460,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"utilities"},
+		"tags":            []string{},
 	}, http.StatusCreated, &octPGE); err != nil {
 		return grp.ID, fmt.Errorf("seed Oct utilities: %w", err)
 	}
@@ -475,7 +475,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"dining"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Oct dinner: %w", err)
 	}
@@ -516,7 +516,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"groceries"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Nov groceries: %w", err)
 	}
@@ -531,7 +531,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"health"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Nov pharmacy: %w", err)
 	}
@@ -546,7 +546,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"pets"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Nov vet visit: %w", err)
 	}
@@ -561,7 +561,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"entertainment"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Nov concert: %w", err)
 	}
@@ -577,7 +577,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"utilities"},
+		"tags":            []string{},
 	}, http.StatusCreated, &novPGE); err != nil {
 		return grp.ID, fmt.Errorf("seed Nov utilities: %w", err)
 	}
@@ -607,7 +607,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"groceries"},
+		"tags":            []string{},
 	}, http.StatusCreated, &tjGroceries); err != nil {
 		return grp.ID, fmt.Errorf("seed TJ's groceries: %w", err)
 	}
@@ -623,7 +623,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"utilities"},
+		"tags":            []string{},
 	}, http.StatusCreated, &decPGE); err != nil {
 		return grp.ID, fmt.Errorf("seed electric bill: %w", err)
 	}
@@ -639,7 +639,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"dining", "date-night"},
+		"tags":            []string{"date-night"},
 		"comment":         "Omakase anniversary dinner",
 	}, http.StatusCreated, &sushi); err != nil {
 		return grp.ID, fmt.Errorf("seed sushi dinner: %w", err)
@@ -704,7 +704,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"transport"},
+		"tags":            []string{},
 		"comment":         "Forgot to enter this before we settled!",
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed parking ticket: %w", err)
@@ -721,7 +721,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"dining"},
+		"tags":            []string{},
 	}, http.StatusCreated, &dupCoffee); err != nil {
 		return grp.ID, fmt.Errorf("seed duplicate coffee charge: %w", err)
 	}
@@ -740,7 +740,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"dining"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed coffee & pastries: %w", err)
 	}
@@ -757,7 +757,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			alex.ID: 60,
 			sam.ID:  40,
 		},
-		"tags": []string{"household"},
+		"tags": []string{},
 		"metadata": map[string]string{
 			"store": "Target",
 			"city":  "SF",
@@ -870,7 +870,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 				"assigned_user_ids": []string{alex.ID, sam.ID},
 			},
 		},
-		"tags": []string{"household", "groceries"},
+		"tags": []string{"groceries"},
 		"metadata": map[string]string{
 			"order_id": "COST-4410",
 			"card":     "Visa *4242",
@@ -895,7 +895,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			alex.ID: 2,
 			sam.ID:  1,
 		},
-		"tags": []string{"pets"},
+		"tags": []string{},
 		"metadata": map[string]string{
 			"order_id": "CHWY-8821",
 		},
@@ -920,7 +920,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
-		"tags":            []string{"groceries"},
+		"tags":            []string{},
 		"comment":         "Grabbed extra oat milk & eggs for the week.",
 	}, http.StatusCreated, &weeklyTJ); err != nil {
 		return grp.ID, fmt.Errorf("seed weekly TJ's run: %w", err)
@@ -948,7 +948,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			alex.ID: 2340,
 			sam.ID:  3500,
 		},
-		"tags":    []string{"health"},
+		"tags":    []string{},
 		"comment": "Grabbed allergy meds and bandages.",
 	}, http.StatusCreated, &walgreens); err != nil {
 		return grp.ID, fmt.Errorf("seed Walgreens pharmacy: %w", err)
@@ -996,7 +996,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"description":     "Sonic Fiber Internet",
 			"icon":            "🌐",
 			"category":        "Utilities",
-			"tags":            []string{"utilities", "internet"},
+			"tags":            []string{"internet"},
 			"amount_minor":    5000,
 			"paid_by_user_id": alex.ID,
 			"split_mode":      "default",
@@ -1008,7 +1008,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"description":     "Curbside Compost & Trash",
 			"icon":            "♻️",
 			"category":        "Utilities",
-			"tags":            []string{"utilities", "household"},
+			"tags":            []string{"household"},
 			"amount_minor":    1800,
 			"paid_by_user_id": sam.ID,
 			"split_mode":      "default",
@@ -1019,7 +1019,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"description":     "Lawn & Garden Service",
 			"icon":            "🌿",
 			"category":        "Household",
-			"tags":            []string{"household"},
+			"tags":            []string{},
 			"amount_minor":    6500,
 			"paid_by_user_id": alex.ID,
 			"split_mode":      "default",
@@ -1030,7 +1030,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"description":     "City Water & Sewer",
 			"icon":            "💧",
 			"category":        "Utilities",
-			"tags":            []string{"utilities"},
+			"tags":            []string{},
 			"amount_minor":    13500,
 			"paid_by_user_id": sam.ID,
 			"split_mode":      "default",
@@ -1042,7 +1042,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"description":     "Amazon Prime Membership",
 			"icon":            "📦",
 			"category":        "Shopping",
-			"tags":            []string{"shopping", "subscription"},
+			"tags":            []string{"subscription"},
 			"amount_minor":    13900,
 			"paid_by_user_id": alex.ID,
 			"split_mode":      "default",
@@ -1065,7 +1065,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"description":     "Electric & Gas",
 		"icon":            "⚡",
 		"category":        "Utilities",
-		"tags":            []string{"utilities"},
+		"tags":            []string{},
 		"amount_minor":    9600,
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "default",
@@ -1142,7 +1142,7 @@ func seedTahoeTrip(ctx context.Context, c *apiClient, alex, sam, jordan sqlc.Use
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID, jordan.ID},
-		"tags":            []string{"travel"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Truckee cabin: %w", err)
 	}
@@ -1156,7 +1156,7 @@ func seedTahoeTrip(ctx context.Context, c *apiClient, alex, sam, jordan sqlc.Use
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID, jordan.ID},
-		"tags":            []string{"groceries"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed cabin snacks: %w", err)
 	}
@@ -1183,7 +1183,7 @@ func seedTahoeTrip(ctx context.Context, c *apiClient, alex, sam, jordan sqlc.Use
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, jordan.ID},
-		"tags":            []string{"travel"},
+		"tags":            []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed lift tickets: %w", err)
 	}
@@ -1201,7 +1201,7 @@ func seedTahoeTrip(ctx context.Context, c *apiClient, alex, sam, jordan sqlc.Use
 			alex.ID:   1,
 			jordan.ID: 2,
 		},
-		"tags": []string{"travel", "rentals"},
+		"tags": []string{"rentals"},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed ski rentals: %w", err)
 	}
@@ -1217,7 +1217,7 @@ func seedTahoeTrip(ctx context.Context, c *apiClient, alex, sam, jordan sqlc.Use
 		"paid_by_user_id": jordan.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, jordan.ID},
-		"tags":            []string{"transport"},
+		"tags":            []string{},
 		"metadata": map[string]string{
 			"station": "Truckee",
 			"vehicle": "Subaru",
@@ -1270,7 +1270,7 @@ func seedCostaRicaTrip(ctx context.Context, c *apiClient, alex, sam, jordan, tay
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID, jordan.ID, taylor.ID},
-		"tags":            []string{"travel", "lodging"},
+		"tags":            []string{"lodging"},
 		"metadata": map[string]string{
 			"location": "Tamarindo",
 			"nights":   "3",
@@ -1305,7 +1305,7 @@ func seedCostaRicaTrip(ctx context.Context, c *apiClient, alex, sam, jordan, tay
 			jordan.ID: 3,
 			taylor.ID: 1,
 		},
-		"tags":    []string{"excursions"},
+		"tags":    []string{},
 		"comment": "Jordan added the GoPro rental bundle!",
 	}, http.StatusCreated, &zipline); err != nil {
 		return grp.ID, fmt.Errorf("seed zipline tour: %w", err)
@@ -1337,7 +1337,7 @@ func seedCostaRicaTrip(ctx context.Context, c *apiClient, alex, sam, jordan, tay
 			jordan.ID: 30,
 			taylor.ID: 20,
 		},
-		"tags": []string{"transport"},
+		"tags": []string{},
 		"metadata": map[string]string{
 			"agency":  "Vamos",
 			"vehicle": "Toyota Prado",
@@ -1385,7 +1385,7 @@ func seedCostaRicaTrip(ctx context.Context, c *apiClient, alex, sam, jordan, tay
 				"assigned_user_ids": []string{alex.ID, jordan.ID},
 			},
 		},
-		"tags":    []string{"dining"},
+		"tags":    []string{},
 		"comment": "Best snapper of the trip!",
 	}, http.StatusCreated, &dinner); err != nil {
 		return grp.ID, fmt.Errorf("seed farewell dinner: %w", err)
@@ -1422,7 +1422,7 @@ func seedCostaRicaTrip(ctx context.Context, c *apiClient, alex, sam, jordan, tay
 			jordan.ID: 2000,
 			taylor.ID: 3500,
 		},
-		"tags": []string{"groceries"},
+		"tags": []string{},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Auto Mercado snacks: %w", err)
 	}
@@ -1438,7 +1438,7 @@ func seedCostaRicaTrip(ctx context.Context, c *apiClient, alex, sam, jordan, tay
 		"paid_by_user_id": taylor.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID, jordan.ID, taylor.ID},
-		"tags":            []string{"excursions", "surf"},
+		"tags":            []string{"surf"},
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed surfboard rentals: %w", err)
 	}

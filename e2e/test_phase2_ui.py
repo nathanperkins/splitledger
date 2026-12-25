@@ -280,9 +280,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             groceries_bar = page.locator(".spending-tag-row").filter(has_text="#groceries")
             household_bar = page.locator(".spending-tag-row").filter(has_text="#household")
-            expect(groceries_bar).to_contain_text("$254.20")
-            expect(groceries_bar).to_contain_text("(after -$18.00 refund)")
-            expect(household_bar).to_contain_text("$217.00")
+            expect(groceries_bar).to_contain_text("$88.00")
+            expect(groceries_bar).not_to_contain_text("refund")
+            expect(household_bar).to_contain_text("$44.00")
             expect(household_bar).to_contain_text("(after -$66.00 refund)")
             assert_no_horizontal_overflow(page, "desktop-spending-light")
             maybe_shot(page, shot_dir, "desktop-spending-light.png", full_page=True)

@@ -184,6 +184,39 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 	if sug.Category != "Pets" {
 		t.Fatalf("tags/suggest category = %q, want Pets", sug.Category)
 	}
+	if !slices.Equal(sug.Tags, []string{"vet"}) {
+		t.Fatalf("tags/suggest tags = %v, want [vet]", sug.Tags)
+	}
+
+	// Verify auto-suggestion omits a tag matching the suggested category while keeping non-matching tags,
+	// and creating an expense with an explicit tag still preserves the user's explicit tag.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+		"description":     "Blue Bottle Coffee",
+		"expense_date":    "2026-12-21",
+		"amount_minor":    750,
+		"paid_by_user_id": alex.ID,
+		"tags":            []string{"dining", "coffee"},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("coffee create = %d body=%s", resp.StatusCode, string(body))
+	}
+	var coffeeExp ExpenseDetailDTO
+	_ = json.Unmarshal(body, &coffeeExp)
+	if !slices.Equal(coffeeExp.Tags, []string{"dining", "coffee"}) {
+		t.Fatalf("explicitly submitted tags should be preserved, got %v", coffeeExp.Tags)
+	}
+
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/tags/suggest?description=Blue+Bottle+Coffee", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET coffee tags/suggest = %d body=%s", resp.StatusCode, string(body))
+	}
+	_ = json.Unmarshal(body, &sug)
+	if sug.Category != "Dining" {
+		t.Fatalf("coffee suggest category = %q, want Dining", sug.Category)
+	}
+	if !slices.Equal(sug.Tags, []string{"coffee"}) {
+		t.Fatalf("coffee suggest tags = %v, want [coffee] (omitting duplicate dining)", sug.Tags)
+	}
 
 	// 5. Ledger ?category= filter (case-insensitive exact match) and combined with ?tag=.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/ledger?category=pets", nil)
@@ -287,7 +320,7 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+gA+"/settlements", map[string]any{
 		"from_user_id": sam.ID,
 		"to_user_id":   alex.ID,
-		"amount_minor": 4600,
+		"amount_minor": 4975, // 4600 + 375 (half of Blue Bottle Coffee 750)
 		"method":       "venmo",
 		"settled_date": "2026-12-05",
 	})

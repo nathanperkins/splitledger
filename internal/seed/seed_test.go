@@ -11,6 +11,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
 )
 
 func setupTestEnv(t *testing.T) Options {
@@ -287,6 +288,29 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 	for _, wantFreq := range []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"} {
 		if !freqs[wantFreq] {
 			t.Errorf("Household missing recurring frequency %q (got %v)", wantFreq, freqs)
+		}
+	}
+	for _, r := range recResp.Rules {
+		if filtered := ledger.FilterCategoryDuplicateTags(r.Tags, r.Category); !slices.Equal(filtered, r.Tags) {
+			t.Errorf("seeded recurring rule %q (category=%q) has duplicate category tag(s): tags=%v filtered=%v", r.Description, r.Category, r.Tags, filtered)
+		}
+	}
+
+	// Verify no seeded expense (open or settled) across any group has a tag duplicating its own category.
+	for grpName, grpID := range groupsByUser["Alex"] {
+		var l api.LedgerResponse
+		if err := ts.do(ctx, alex.ID, "GET", "/api/groups/"+grpID+"/ledger?include_settled=true", nil, 200, &l); err != nil {
+			t.Fatalf("ledger for %s: %v", grpName, err)
+		}
+		for _, exp := range l.OpenExpenses {
+			if filtered := ledger.FilterCategoryDuplicateTags(exp.Tags, exp.Category); !slices.Equal(filtered, exp.Tags) {
+				t.Errorf("seeded %s open expense %q (category=%q) has duplicate category tag(s): tags=%v filtered=%v", grpName, exp.Description, exp.Category, exp.Tags, filtered)
+			}
+		}
+		for _, item := range l.SettledItems {
+			if filtered := ledger.FilterCategoryDuplicateTags(item.Tags, item.Category); !slices.Equal(filtered, item.Tags) {
+				t.Errorf("seeded %s settled item %q (category=%q) has duplicate category tag(s): tags=%v filtered=%v", grpName, item.Description, item.Category, item.Tags, filtered)
+			}
 		}
 	}
 

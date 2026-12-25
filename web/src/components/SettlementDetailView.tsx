@@ -636,11 +636,6 @@ export function SettlementDetailView({
                         {adj.category && (
                           <span className="badge badge-category">{adj.category}</span>
                         )}
-                        {adj.tags.map((t) => (
-                          <span key={t} className="badge">
-                            #{t}
-                          </span>
-                        ))}
                       </div>
                       <div className="card-meta">
                         From {adj.baseline_checkpoint_label} (
@@ -728,11 +723,6 @@ export function SettlementDetailView({
                           {exp.has_been_edited && (
                             <span className="badge badge-warn">Edited after cycle</span>
                           )}
-                          {exp.tags.map((t) => (
-                            <span key={t} className="badge">
-                              #{t}
-                            </span>
-                          ))}
                         </div>
                         <div className="card-meta">
                           {paidBy}{' '}
@@ -785,11 +775,6 @@ export function SettlementDetailView({
                           {sr.category && (
                             <span className="badge badge-category">{sr.category}</span>
                           )}
-                          {sr.tags.map((t) => (
-                            <span key={t} className="badge">
-                              #{t}
-                            </span>
-                          ))}
                         </div>
                         <div className="card-meta">
                           Linked to{' '}

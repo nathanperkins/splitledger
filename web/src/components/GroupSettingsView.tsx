@@ -274,11 +274,6 @@ export function GroupSettingsView({
                       {rule.category && (
                         <span className="badge badge-category">{rule.category}</span>
                       )}
-                      {rule.tags.map((t) => (
-                        <span key={t} className="badge">
-                          #{t}
-                        </span>
-                      ))}
                     </div>
                     <div className="card-meta">
                       {formatMinor(rule.amount_minor, groupCurrency)} · Paid by {rule.paid_by_name}

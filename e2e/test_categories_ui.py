@@ -175,10 +175,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             hobby_card = page.locator(".ledger-card").filter(has_text="Watercolor Paint Kit").first
             expect(hobby_card).to_be_visible()
             expect(hobby_card.locator(".badge-category")).to_have_text("Hobbies")
-            expect(hobby_card.locator(".badge").filter(has_text="#paint")).to_be_visible()
+            expect(hobby_card.locator(".badge").filter(has_text="#paint")).to_have_count(0)
             assert_no_horizontal_overflow(page, "desktop-light-ledger-categories")
             page.mouse.move(0, 0)
             maybe_shot(page, shot_dir, "desktop-categories-ledger-light.png", full_page=True)
+
+            hobby_card.locator(".card-click").click()
+            expect(page.get_by_role("heading", name="Watercolor Paint Kit")).to_be_visible()
+            expect(page.locator(".detail-card .badge").filter(has_text="#paint")).to_be_visible()
+            page.get_by_role("button", name="← Back to Ledger").click()
+            expect(hobby_card).to_be_visible()
 
             # 1e. Filter Ledger by Category "Hobbies" and clear back to all.
             cat_filter = page.locator("#ledger-category-filter")

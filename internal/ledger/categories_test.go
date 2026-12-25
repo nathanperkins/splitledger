@@ -574,3 +574,67 @@ func TestSuggestCategoryExpandedCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterCategoryDuplicateTags(t *testing.T) {
+	cases := []struct {
+		name     string
+		tags     []string
+		category string
+		want     []string
+	}{
+		{
+			name:     "omits exact case-insensitive match",
+			tags:     []string{"dining", "coffee"},
+			category: "Dining",
+			want:     []string{"coffee"},
+		},
+		{
+			name:     "omits leading hash and whitespace match",
+			tags:     []string{" #Household ", "groceries"},
+			category: "  household  ",
+			want:     []string{"groceries"},
+		},
+		{
+			name:     "omits slugified multi-word match",
+			tags:     []string{"date-night", "date night", "anniversary"},
+			category: "Date Night",
+			want:     []string{"anniversary"},
+		},
+		{
+			name:     "omits utilities duplicate while keeping internet",
+			tags:     []string{"utilities", "internet"},
+			category: "Utilities",
+			want:     []string{"internet"},
+		},
+		{
+			name:     "empty category keeps all tags",
+			tags:     []string{"groceries", "weekly"},
+			category: "",
+			want:     []string{"groceries", "weekly"},
+		},
+		{
+			name:     "all duplicates returns empty non-nil slice",
+			tags:     []string{"groceries"},
+			category: "Groceries",
+			want:     []string{},
+		},
+		{
+			name:     "nil tags returns empty non-nil slice",
+			tags:     nil,
+			category: "Dining",
+			want:     []string{},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FilterCategoryDuplicateTags(tc.tags, tc.category)
+			if got == nil {
+				t.Fatalf("FilterCategoryDuplicateTags(%v, %q) returned nil, want non-nil %v", tc.tags, tc.category, tc.want)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("FilterCategoryDuplicateTags(%v, %q) = %v, want %v", tc.tags, tc.category, got, tc.want)
+			}
+		})
+	}
+}
