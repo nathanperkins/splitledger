@@ -53,11 +53,21 @@ export function BalanceCard({
     ? formatShortDate(ledger.latest_checkpoint.settled_date)
     : '';
 
-  let subtitle: string;
+  const hasAnyItems =
+    ledger.due_recurring.length > 0 ||
+    ledger.open_adjustments.length > 0 ||
+    ledger.open_expenses.length > 0 ||
+    ledger.open_refunds.length > 0 ||
+    ledger.open_settlements.length > 0 ||
+    ledger.settled_count > 0 ||
+    ledger.checkpoints.length > 0 ||
+    Boolean(cpDate);
+
+  let subtitle = '';
   if (bal === 0) {
-    subtitle = cpDate
-      ? `You settled up on ${cpDate} — nothing open above your personal settlement line.`
-      : `All cycles settled to ${zeroFormatted}.`;
+    if (!hasAnyItems) {
+      subtitle = 'No expenses yet.';
+    }
   } else if (bal > 0) {
     const owesYou = ledger.simplified_transfers.filter(
       (t) => t.to_user_id === currentUserId,
@@ -101,7 +111,7 @@ export function BalanceCard({
               ? `Settled up (${zeroFormatted})`
               : formatSignedMinor(bal, groupCurrency)}
           </div>
-          <p className="balance-note">{subtitle}</p>
+          {subtitle && <p className="balance-note">{subtitle}</p>}
         </div>
 
         <div>
