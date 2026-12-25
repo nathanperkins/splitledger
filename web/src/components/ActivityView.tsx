@@ -64,6 +64,7 @@ function actionBadgeClass(action: string): string {
     case 'group_updated':
       return 'badge-warn';
     case 'invite_created':
+    case 'member_merged':
       return 'badge-accent';
     default:
       return '';
@@ -916,6 +917,41 @@ function ActivityDetailPanel({
       }
       if (target.deleted === true) {
         rows.push({ key: 'deleted', label: 'Deleted', value: 'Yes' });
+      }
+    }
+  } else if (activity.action === 'member_merged') {
+    heading = 'Member Merge';
+    const stubName = nonEmptyString(before?.stub_name) || 'Placeholder member';
+    const targetName = nonEmptyString(after?.target_name) || 'Member';
+    rows.push({ key: 'merged', label: 'Merged', value: `${stubName} → ${targetName}` });
+    if (isPlainObject(after?.summary)) {
+      const s = after.summary;
+      const parts: string[] = [];
+      for (const [key, label] of [
+        ['expenses_updated', 'expenses'],
+        ['splits_updated', 'splits'],
+        ['splits_merged', 'combined splits'],
+        ['settlements_updated', 'settlements'],
+        ['settlements_removed', 'collapsed self-settlements'],
+        ['refunds_updated', 'refunds'],
+        ['recurring_updated', 'recurring rules'],
+        ['comments_updated', 'comments'],
+        ['reactions_updated', 'reactions'],
+        ['draft_rows_updated', 'draft rows'],
+        ['attachments_updated', 'attachments'],
+        ['checkpoints_updated', 'checkpoints'],
+        ['adjustments_updated', 'adjustments'],
+      ] as const) {
+        const val = s[key];
+        if (typeof val === 'number' && val > 0) {
+          parts.push(`${val} ${label}`);
+        }
+      }
+      if (parts.length > 0) {
+        rows.push({ key: 'reassigned', label: 'Reassigned', value: parts.join(', ') });
+      }
+      if (s.stub_user_deleted === true) {
+        rows.push({ key: 'cleanup', label: 'Placeholder account', value: 'Deleted (no remaining references)' });
       }
     }
   } else if (before && after) {
