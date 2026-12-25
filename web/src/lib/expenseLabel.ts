@@ -29,3 +29,15 @@ export function splitExpenseDisplay(
   }
   return { primary: d || p, secondary: '' };
 }
+
+export function formatRefundTitle(
+  description?: string | null,
+  parentTitle?: string | null,
+): string {
+  const d = (description ?? '').trim();
+  if (d && d !== 'Refund:') {
+    return d;
+  }
+  const p = (parentTitle ?? '').trim();
+  return p ? `Refund: ${p}` : 'Refund';
+}

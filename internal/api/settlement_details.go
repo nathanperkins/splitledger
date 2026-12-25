@@ -411,7 +411,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			if hasParent {
 				cat = canonicalCat(parent.Category)
 				tags = parseTagsJSON(parent.TagsJson)
-				parentDesc = parent.Description
+				parentDesc = expenseDisplayTitle(parent.Payee, parent.Description)
 			}
 			if tags == nil {
 				tags = []string{}

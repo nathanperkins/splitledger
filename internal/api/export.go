@@ -824,7 +824,7 @@ func (s *server) buildJSONBackupTx(
 	for _, r := range refundRows {
 		parent := expByID[r.ExpenseID]
 		backupRefunds = append(backupRefunds, refundToDTO(
-			r, parent.Description, itemNamesByExp[r.ExpenseID], memberNames, caller.ID, latestCallerCP, settledRefundIDs[r.ID],
+			r, expenseDisplayTitle(parent.Payee, parent.Description), itemNamesByExp[r.ExpenseID], memberNames, caller.ID, latestCallerCP, settledRefundIDs[r.ID],
 		))
 	}
 

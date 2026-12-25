@@ -574,12 +574,15 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			return huma.Error422UnprocessableEntity(err.Error())
 		}
 
+		parentTitle := expenseDisplayTitle(parent.Payee, parent.Description)
 		desc := strings.TrimSpace(in.Body.Description)
 		if desc == "" {
 			if mode == ledger.RefundItems && len(selectedNames) > 0 {
 				desc = "Refund: " + strings.Join(selectedNames, ", ")
+			} else if parentTitle != "" {
+				desc = "Refund: " + parentTitle
 			} else {
-				desc = "Refund: " + parent.Description
+				desc = "Refund"
 			}
 			desc = truncateRunes(desc, 200)
 		}
@@ -612,8 +615,11 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 		if status == ledger.RefundPending {
 			statusLabel = "pending "
 		}
-		summary := fmt.Sprintf("%s logged a %s%s refund on %s",
-			caller.Name, statusLabel, ledger.FormatMinor(created.AmountMinor), parent.Description)
+		summary := fmt.Sprintf("%s logged a %s%s refund",
+			caller.Name, statusLabel, ledger.FormatMinor(created.AmountMinor))
+		if parentTitle != "" {
+			summary += " on " + parentTitle
+		}
 		pushBody = summary
 		auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
@@ -635,7 +641,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 		if err != nil {
 			return err
 		}
-		dto = refundToDTO(created, parent.Description, itemNames, members.Names, caller.ID, latestCP, false)
+		dto = refundToDTO(created, parentTitle, itemNames, members.Names, caller.ID, latestCP, false)
 		return nil
 	})
 	if err != nil {
@@ -770,11 +776,15 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 			itemNames[it.ID] = it.Name
 		}
 
+		parentTitle := expenseDisplayTitle(parent.Payee, parent.Description)
 		action := "refund_updated"
 		summary := fmt.Sprintf("%s updated refund %s (%s)", caller.Name, updated.Description, ledger.FormatMinor(updated.AmountMinor))
 		if existing.Status == string(ledger.RefundPending) && updated.Status == string(ledger.RefundConfirmed) {
 			action = "refund_confirmed"
-			summary = fmt.Sprintf("%s confirmed %s refund on %s", caller.Name, ledger.FormatMinor(updated.AmountMinor), parent.Description)
+			summary = fmt.Sprintf("%s confirmed %s refund", caller.Name, ledger.FormatMinor(updated.AmountMinor))
+			if parentTitle != "" {
+				summary += " on " + parentTitle
+			}
 			pushBody = summary
 		}
 		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
@@ -798,7 +808,7 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 		if err != nil {
 			return err
 		}
-		dto = refundToDTO(updated, parent.Description, itemNames, members.Names, caller.ID, latestCP, snapCount > 0)
+		dto = refundToDTO(updated, parentTitle, itemNames, members.Names, caller.ID, latestCP, snapCount > 0)
 		return nil
 	})
 	if err != nil {
@@ -909,7 +919,7 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 		if err != nil {
 			return err
 		}
-		dto = refundToDTO(deleted, parent.Description, itemNames, members.Names, caller.ID, latestCP, false)
+		dto = refundToDTO(deleted, expenseDisplayTitle(parent.Payee, parent.Description), itemNames, members.Names, caller.ID, latestCP, false)
 		return nil
 	})
 	if err != nil {
@@ -1052,7 +1062,7 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 		if err != nil {
 			return err
 		}
-		dto = refundToDTO(restored, parent.Description, itemNames, members.Names, caller.ID, latestCP, false)
+		dto = refundToDTO(restored, expenseDisplayTitle(parent.Payee, parent.Description), itemNames, members.Names, caller.ID, latestCP, false)
 		return nil
 	})
 	if err != nil {

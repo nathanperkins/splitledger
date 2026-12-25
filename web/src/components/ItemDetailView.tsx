@@ -16,7 +16,7 @@ import {
   receiptPreviewUrl,
 } from '../lib/money';
 import { formatEventDate, formatShortDate } from '../lib/dates';
-import { formatExpenseTitle, splitExpenseDisplay } from '../lib/expenseLabel';
+import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
 import { EmojiReactions } from './EmojiReactions';
 import {
@@ -1324,7 +1324,9 @@ export function ItemDetailView({
                     <div className="card-main">
                       <div className="card-left">
                         <div className="card-title-row">
-                          <span>↩ {ref.description}</span>
+                          <span>
+                            ↩ {formatRefundTitle(ref.description, formatExpenseTitle(detail.payee, detail.description))}
+                          </span>
                           <span
                             className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}
                           >
