@@ -557,7 +557,7 @@ func mapSplitwiseCategory(cat *swCategory) string {
 	case "entertainment", "movies", "music", "sports", "games", "entertainment - other", "life - other":
 		return "Entertainment"
 	case "general", "other", "payment", "payments":
-		return ledger.DefaultFallbackCategory
+		return ""
 	}
 	// Try matching existing starter categories directly or via keyword rules.
 	if resolved, err := ledger.ResolveCategory(name, ledger.DefaultCategories()); err == nil {
