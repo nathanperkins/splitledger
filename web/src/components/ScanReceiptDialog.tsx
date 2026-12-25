@@ -12,9 +12,14 @@ import {
 import { todayPlainDate } from '../lib/dates';
 import { formatExpenseTitle } from '../lib/expenseLabel';
 import {
+  currencyExponent,
+  currencyInputMode,
+  currencyInputPlaceholder,
+  currencySymbol,
   minorToInputValue,
   computeItemizedAllocationBigInt,
   formatMinor,
+  normalizeCurrency,
   parseDecimalToMinor,
   receiptPreviewUrl,
 } from '../lib/money';
@@ -67,6 +72,7 @@ function buildGroupDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
     participants: group.default_split_config.participants,
     percents: group.default_split_config.percents,
     shares: group.default_split_config.shares,
+    currency: normalizeCurrency(group.currency),
   });
 }
 
@@ -187,6 +193,12 @@ function ScanReceiptFlow({
   const replaceOptInHintId = useId();
   const discardMsgId = useId();
   const memberIds = group.members.map((m) => m.id);
+  const groupCurrency = normalizeCurrency(group.currency);
+  const curSym = currencySymbol(groupCurrency);
+  const curStep = currencyExponent(groupCurrency) === 0 ? '1' : '0.01';
+  const curInputMode = currencyInputMode(groupCurrency);
+  const curPlaceholder = currencyInputPlaceholder(groupCurrency);
+  const curZeroInput = minorToInputValue(0, groupCurrency);
 
   // Explicit per-upload opt-in matching PDF statement import privacy posture.
   const [allowGemini, setAllowGemini] = useState(false);
@@ -211,8 +223,8 @@ function ScanReceiptFlow({
   const [splitDraft, setSplitDraft] = useState<SplitDraftState>(() =>
     buildGroupDefaultSplitDraft(group),
   );
-  const [taxDollars, setTaxDollars] = useState('0.00');
-  const [tipDollars, setTipDollars] = useState('0.00');
+  const [taxDollars, setTaxDollars] = useState(curZeroInput);
+  const [tipDollars, setTipDollars] = useState(curZeroInput);
   const [items, setItems] = useState<DraftReceiptItem[]>([]);
 
   const [saving, setSaving] = useState(false);
@@ -338,19 +350,19 @@ function ScanReceiptFlow({
       : '';
     setCategory(matchedCat);
     setTagsText(res.suggested_tags.join(', '));
-    setTaxDollars(minorToInputValue(res.tax_minor));
-    setTipDollars(minorToInputValue(res.tip_minor));
+    setTaxDollars(minorToInputValue(res.tax_minor, groupCurrency));
+    setTipDollars(minorToInputValue(res.tip_minor, groupCurrency));
 
     const itemSum = res.items.reduce((acc, it) => acc + it.amount_minor, 0);
     const initialTotal =
       res.total_minor > 0 ? res.total_minor : itemSum + res.tax_minor + res.tip_minor;
-    setAmountDollars(initialTotal > 0 ? minorToInputValue(initialTotal) : '');
+    setAmountDollars(initialTotal > 0 ? minorToInputValue(initialTotal, groupCurrency) : '');
 
     setItems(
       res.items.map((it) => ({
         key: makeItemKey(),
         name: it.name,
-        dollars: minorToInputValue(it.amount_minor),
+        dollars: minorToInputValue(it.amount_minor, groupCurrency),
         quantity: String(it.quantity || 1),
         assignedUserIds: memberIds.slice(),
       })),
@@ -449,13 +461,13 @@ function ScanReceiptFlow({
     }
     if (next.mode !== 'itemized' && splitDraft.mode === 'itemized' && !amountDollars.trim()) {
       const subtotal = items.reduce((sum, row) => {
-        const c = parseDecimalToMinor(row.dollars);
+        const c = parseDecimalToMinor(row.dollars, groupCurrency);
         return sum + (c ?? 0);
       }, 0);
-      const t1 = parseDecimalToMinor(taxDollars.trim() || '0') ?? 0;
-      const t2 = parseDecimalToMinor(tipDollars.trim() || '0') ?? 0;
+      const t1 = parseDecimalToMinor(taxDollars.trim() || '0', groupCurrency) ?? 0;
+      const t2 = parseDecimalToMinor(tipDollars.trim() || '0', groupCurrency) ?? 0;
       if (subtotal + t1 + t2 > 0) {
-        setAmountDollars(minorToInputValue(subtotal + t1 + t2));
+        setAmountDollars(minorToInputValue(subtotal + t1 + t2, groupCurrency));
       }
     }
     setSplitDraft(next);
@@ -508,9 +520,9 @@ function ScanReceiptFlow({
   };
 
   const isItemizedMode = splitDraft.mode === 'itemized';
-  const parsedTaxMinor = parseDecimalToMinor(taxDollars.trim() || '0');
-  const parsedTipMinor = parseDecimalToMinor(tipDollars.trim() || '0');
-  const parsedAmountMinor = parseDecimalToMinor(amountDollars.trim());
+  const parsedTaxMinor = parseDecimalToMinor(taxDollars.trim() || '0', groupCurrency);
+  const parsedTipMinor = parseDecimalToMinor(tipDollars.trim() || '0', groupCurrency);
+  const parsedAmountMinor = parseDecimalToMinor(amountDollars.trim(), groupCurrency);
 
   // Validate line items (assigners required only in itemized mode; optional empty list in non-itemized modes).
   let itemValidationError = '';
@@ -534,7 +546,7 @@ function ScanReceiptFlow({
         itemValidationError = 'Every line item needs a name.';
         break;
       }
-      const cents = parseDecimalToMinor(row.dollars);
+      const cents = parseDecimalToMinor(row.dollars, groupCurrency);
       if (cents === null || cents < 0) {
         itemValidationError = `Enter a valid non-negative price for "${name}".`;
         break;
@@ -559,7 +571,7 @@ function ScanReceiptFlow({
 
   let validationError = itemValidationError;
   if (scan && !validationError && (parsedTaxMinor === null || parsedTipMinor === null)) {
-    validationError = 'Tax and tip must be valid non-negative dollar amounts.';
+    validationError = 'Tax and tip must be valid non-negative amounts.';
   }
 
   let allocation = null as ReturnType<typeof computeItemizedAllocationBigInt> | null;
@@ -584,17 +596,17 @@ function ScanReceiptFlow({
   }
 
   if (scan && isItemizedMode && !validationError && allocation && allocation.grandTotalMinor <= 0) {
-    validationError = 'Receipt total must be greater than $0.00.';
+    validationError = `Receipt total must be greater than ${formatMinor(0, groupCurrency)}.`;
   }
 
   const compiledNonItemized =
     scan && !isItemizedMode
-      ? compileSplitDraft(splitDraft, group.members, parsedAmountMinor)
+      ? compileSplitDraft(splitDraft, group.members, parsedAmountMinor, groupCurrency)
       : null;
 
   if (scan && !isItemizedMode && !validationError) {
     if (parsedAmountMinor === null || parsedAmountMinor <= 0) {
-      validationError = 'Enter a total amount greater than $0.00.';
+      validationError = `Enter a total amount greater than ${formatMinor(0, groupCurrency)}.`;
     } else if (compiledNonItemized?.error) {
       validationError = compiledNonItemized.error;
     }
@@ -1192,12 +1204,13 @@ function ScanReceiptFlow({
               isItemizedMode && allocation
                 ? allocation.grandTotalMinor
                 : (itemsComputedTotal ?? 0),
+              groupCurrency,
             )}
           </span>
           ) differ from printed total (
-          <span className="mono tabular">{formatMinor(printedTotalMinor)}</span>) by{' '}
+          <span className="mono tabular">{formatMinor(printedTotalMinor, groupCurrency)}</span>) by{' '}
           <strong className="mono tabular">
-            {formatMinor(Math.abs(mismatchDiffMinor))}
+            {formatMinor(Math.abs(mismatchDiffMinor), groupCurrency)}
           </strong>
           . Please verify before saving.
         </div>
@@ -1270,7 +1283,7 @@ function ScanReceiptFlow({
           {printedTotalMinor > 0 && (
             <div className="receipt-printed-meta tabular">
               <span>Printed total</span>
-              <strong className="mono">{formatMinor(printedTotalMinor)}</strong>
+              <strong className="mono">{formatMinor(printedTotalMinor, groupCurrency)}</strong>
             </div>
           )}
           <div className="hint">
@@ -1342,17 +1355,18 @@ function ScanReceiptFlow({
 
             {!isItemizedMode && (
               <div className="field">
-                <label htmlFor={`${idPrefix}-amount`}>Total Amount ($)</label>
+                <label htmlFor={`${idPrefix}-amount`}>Total Amount ({curSym})</label>
                 <input
                   id={`${idPrefix}-amount`}
                   name="amount"
                   type="number"
-                  step="0.01"
-                  min="0.01"
+                  inputMode={curInputMode}
+                  step={curStep}
+                  min={curStep}
                   className="input mono tabular"
                   required
                   disabled={saving || scanning}
-                  placeholder="0.00"
+                  placeholder={curPlaceholder}
                   value={amountDollars}
                   onChange={(e) => setAmountDollars(e.target.value)}
                 />
@@ -1426,6 +1440,7 @@ function ScanReceiptFlow({
             draft={splitDraft}
             onChange={handleSplitDraftChange}
             amountMinor={parsedAmountMinor}
+            currency={groupCurrency}
             idPrefix={`${idPrefix}-split`}
             hideItemizedBody
           />
@@ -1477,11 +1492,12 @@ function ScanReceiptFlow({
                         <input
                           type="number"
                           name={`item_price_${idx}`}
-                          step="0.01"
+                          inputMode={curInputMode}
+                          step={curStep}
                           min="0"
                           className="input input-compact mono tabular"
-                          placeholder="Price $"
-                          aria-label={`${itemLabel} line total dollars`}
+                          placeholder={`Price ${curSym}`}
+                          aria-label={`${itemLabel} line total`}
                           disabled={saving || scanning}
                           value={row.dollars}
                           onChange={(e) =>
@@ -1561,12 +1577,13 @@ function ScanReceiptFlow({
 
               <div className="form-row-2">
                 <div className="field">
-                  <label htmlFor={`${idPrefix}-tax`}>Tax ($)</label>
+                  <label htmlFor={`${idPrefix}-tax`}>Tax ({curSym})</label>
                   <input
                     id={`${idPrefix}-tax`}
                     name="tax"
                     type="number"
-                    step="0.01"
+                    inputMode={curInputMode}
+                    step={curStep}
                     min="0"
                     className="input mono tabular"
                     disabled={saving || scanning}
@@ -1576,12 +1593,13 @@ function ScanReceiptFlow({
                 </div>
 
                 <div className="field">
-                  <label htmlFor={`${idPrefix}-tip`}>Tip ($)</label>
+                  <label htmlFor={`${idPrefix}-tip`}>Tip ({curSym})</label>
                   <input
                     id={`${idPrefix}-tip`}
                     name="tip"
                     type="number"
-                    step="0.01"
+                    inputMode={curInputMode}
+                    step={curStep}
                     min="0"
                     className="input mono tabular"
                     disabled={saving || scanning}
@@ -1600,7 +1618,7 @@ function ScanReceiptFlow({
                   <div className="flex-between">
                     <strong>Proportional Breakdown</strong>
                     <strong className="mono">
-                      Total: {formatMinor(allocation.grandTotalMinor)}
+                      Total: {formatMinor(allocation.grandTotalMinor, groupCurrency)}
                     </strong>
                   </div>
                   <div className="receipt-breakdown-grid">
@@ -1616,12 +1634,12 @@ function ScanReceiptFlow({
                           <span>
                             <strong>{m.name}</strong>{' '}
                             <span className="hint">
-                              ({formatMinor(share.subtotalMinor)}
-                              {share.taxMinor > 0 ? ` + ${formatMinor(share.taxMinor)} tax` : ''}
-                              {share.tipMinor > 0 ? ` + ${formatMinor(share.tipMinor)} tip` : ''})
+                              ({formatMinor(share.subtotalMinor, groupCurrency)}
+                              {share.taxMinor > 0 ? ` + ${formatMinor(share.taxMinor, groupCurrency)} tax` : ''}
+                              {share.tipMinor > 0 ? ` + ${formatMinor(share.tipMinor, groupCurrency)} tip` : ''})
                             </span>
                           </span>
-                          <strong className="mono">{formatMinor(share.totalMinor)}</strong>
+                          <strong className="mono">{formatMinor(share.totalMinor, groupCurrency)}</strong>
                         </div>
                       );
                     })}
@@ -1677,11 +1695,12 @@ function ScanReceiptFlow({
                           <input
                             type="number"
                             name={`item_price_${idx}`}
-                            step="0.01"
+                            inputMode={curInputMode}
+                            step={curStep}
                             min="0"
                             className="input input-compact mono tabular"
-                            placeholder="Price $"
-                            aria-label={`${itemLabel} line total dollars`}
+                            placeholder={`Price ${curSym}`}
+                            aria-label={`${itemLabel} line total`}
                             disabled={saving || scanning}
                             value={row.dollars}
                             onChange={(e) =>
@@ -1735,12 +1754,13 @@ function ScanReceiptFlow({
                 parsedTipMinor > 0) && (
                 <div className="form-row-2">
                   <div className="field">
-                    <label htmlFor={`${idPrefix}-tax`}>Tax ($)</label>
+                    <label htmlFor={`${idPrefix}-tax`}>Tax ({curSym})</label>
                     <input
                       id={`${idPrefix}-tax`}
                       name="tax"
                       type="number"
-                      step="0.01"
+                      inputMode={curInputMode}
+                      step={curStep}
                       min="0"
                       className="input mono tabular"
                       disabled={saving || scanning}
@@ -1750,12 +1770,13 @@ function ScanReceiptFlow({
                   </div>
 
                   <div className="field">
-                    <label htmlFor={`${idPrefix}-tip`}>Tip ($)</label>
+                    <label htmlFor={`${idPrefix}-tip`}>Tip ({curSym})</label>
                     <input
                       id={`${idPrefix}-tip`}
                       name="tip"
                       type="number"
-                      step="0.01"
+                      inputMode={curInputMode}
+                      step={curStep}
                       min="0"
                       className="input mono tabular"
                       disabled={saving || scanning}
@@ -1772,7 +1793,7 @@ function ScanReceiptFlow({
                 </div>
               ) : parsedTaxMinor === null || parsedTipMinor === null ? (
                 <div className="alert alert-danger" role="alert">
-                  Tax and tip must be valid non-negative dollar amounts.
+                  Tax and tip must be valid non-negative amounts.
                 </div>
               ) : null}
             </div>
@@ -1782,6 +1803,7 @@ function ScanReceiptFlow({
 
       <DuplicateWarningBanner
         matches={dupCheck.matches}
+        currency={groupCurrency}
         confirmLabel="Save Anyway"
         blockedOnSubmit={dupCheck.blockedOnSubmit}
         onReplace={(match) => void handleRequestReplace(match)}
@@ -1805,7 +1827,7 @@ function ScanReceiptFlow({
             : dupCheck.hasMatches
               ? 'Save Anyway'
               : effectiveTotalMinor
-                ? `Save Expense (${formatMinor(effectiveTotalMinor)})`
+                ? `Save Expense (${formatMinor(effectiveTotalMinor, groupCurrency)})`
                 : 'Save Expense'}
         </button>
       </div>

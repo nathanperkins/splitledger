@@ -156,6 +156,8 @@ export function computeItemsRefundPreview(
   const cappedByRemaining = rawDefaultTotal > remainingRefundableMinor;
   const defaultTotal = cappedByRemaining ? remainingRefundableMinor : rawDefaultTotal;
 
+  const cur = expense.currency || 'USD';
+  const zeroStr = formatMinor(0, cur);
   const targetAmount =
     overrideAmountMinor !== null ? overrideAmountMinor : defaultTotal;
   if (overrideAmountMinor !== null) {
@@ -168,7 +170,7 @@ export function computeItemsRefundPreview(
         remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
-        error: 'Refund amount must be greater than $0.00.',
+        error: `Refund amount must be greater than ${zeroStr}.`,
       };
     }
     if (targetAmount > remainingRefundableMinor) {
@@ -180,7 +182,7 @@ export function computeItemsRefundPreview(
         remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
-        error: `Refund amount (${formatMinor(targetAmount)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor)}).`,
+        error: `Refund amount (${formatMinor(targetAmount, cur)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor, cur)}).`,
       };
     }
   } else {
@@ -193,7 +195,7 @@ export function computeItemsRefundPreview(
         remainingRefundableMinor: 0,
         creditedByUser: {},
         itemAmounts: {},
-        error: `Refund amount (${formatMinor(rawDefaultTotal)}) exceeds remaining refundable balance ($0.00).`,
+        error: `Refund amount (${formatMinor(rawDefaultTotal, cur)}) exceeds remaining refundable balance (${zeroStr}).`,
       };
     }
     if (targetAmount <= 0) {
@@ -205,7 +207,7 @@ export function computeItemsRefundPreview(
         remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
-        error: 'Refund amount must be greater than $0.00.',
+        error: `Refund amount must be greater than ${zeroStr}.`,
       };
     }
   }
@@ -260,6 +262,7 @@ export function computeProportionalRefundPreview(
   expense: ExpenseDetailDTO,
   amountMinor: number | null,
 ): RefundPreviewResult {
+  const cur = expense.currency || 'USD';
   const remainingRefundableMinor = computeRemainingRefundableMinor(expense);
   if (amountMinor === null || amountMinor <= 0) {
     return {
@@ -268,7 +271,7 @@ export function computeProportionalRefundPreview(
       remainingRefundableMinor,
       creditedByUser: {},
       itemAmounts: {},
-      error: 'Enter a refund amount greater than $0.00.',
+      error: `Enter a refund amount greater than ${formatMinor(0, cur)}.`,
     };
   }
   if (amountMinor > remainingRefundableMinor) {
@@ -278,7 +281,7 @@ export function computeProportionalRefundPreview(
       remainingRefundableMinor,
       creditedByUser: {},
       itemAmounts: {},
-      error: `Refund amount (${formatMinor(amountMinor)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor)}).`,
+      error: `Refund amount (${formatMinor(amountMinor, cur)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor, cur)}).`,
     };
   }
   const weights: Record<string, number> = {};

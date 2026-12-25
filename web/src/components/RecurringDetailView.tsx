@@ -11,10 +11,14 @@ import {
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { formatExpenseTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import {
+  currencyExponent,
+  currencyInputMode,
+  currencySymbol,
   formatMinor,
   formatNum,
   formatSignedMinor,
   minorToInputValue,
+  normalizeCurrency,
   parseDecimalToMinor,
 } from '../lib/money';
 import {
@@ -38,6 +42,7 @@ import { UserAvatar } from './UserAvatar';
 
 interface RecurringDetailViewProps {
   groupId: string;
+  groupCurrency?: string;
   ruleId: string;
   members: GroupMemberDTO[];
   groupCategories: string[];
@@ -56,7 +61,11 @@ interface RecurringDetailViewProps {
   refreshTick?: number;
 }
 
-function summarizeRuleSplit(rule: RecurringRuleDTO, memberNames: Map<string, string>): string {
+function summarizeRuleSplit(
+  rule: RecurringRuleDTO,
+  memberNames: Map<string, string>,
+  currency: string,
+): string {
   switch (rule.split_mode) {
     case 'default':
       return 'Follows group default split';
@@ -69,7 +78,7 @@ function summarizeRuleSplit(rule: RecurringRuleDTO, memberNames: Map<string, str
       const entries = Object.entries(rule.split_config.exact_minor ?? {});
       if (entries.length === 0) return 'Exact split';
       return `Exact (${entries
-        .map(([id, amt]) => `${memberNames.get(id) ?? id} ${formatMinor(amt)}`)
+        .map(([id, amt]) => `${memberNames.get(id) ?? id} ${formatMinor(amt, currency)}`)
         .join(', ')})`;
     }
     case 'percent': {
@@ -91,7 +100,11 @@ function summarizeRuleSplit(rule: RecurringRuleDTO, memberNames: Map<string, str
   }
 }
 
-function createSplitDraftFromRule(rule: RecurringRuleDTO, members: GroupMemberDTO[]): SplitDraftState {
+function createSplitDraftFromRule(
+  rule: RecurringRuleDTO,
+  members: GroupMemberDTO[],
+  currency: string,
+): SplitDraftState {
   const mode: SplitMode =
     rule.split_mode === 'equal' ||
     rule.split_mode === 'exact' ||
@@ -105,11 +118,13 @@ function createSplitDraftFromRule(rule: RecurringRuleDTO, members: GroupMemberDT
     percents: rule.split_config.percents ?? undefined,
     shares: rule.split_config.shares ?? undefined,
     amountMinor: rule.amount_minor,
+    currency,
   });
 }
 
 export function RecurringDetailView({
   groupId,
+  groupCurrency = 'USD',
   ruleId,
   members,
   groupCategories,
@@ -127,6 +142,10 @@ export function RecurringDetailView({
   onLoadedTitle,
   refreshTick = 0,
 }: RecurringDetailViewProps) {
+  const currency = normalizeCurrency(groupCurrency);
+  const symbol = currencySymbol(currency);
+  const amountStep = currencyExponent(currency) === 0 ? '1' : '0.01';
+  const amountInputMode = currencyInputMode(currency);
   const [detail, setDetail] = useState<RecurringRuleDetailDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -188,7 +207,7 @@ export function RecurringDetailView({
     setEditPayee(rule.payee);
     setEditDesc(rule.description);
     setEditIcon(rule.icon);
-    setEditDollars(minorToInputValue(rule.amount_minor));
+    setEditDollars(minorToInputValue(rule.amount_minor, currency));
     setEditPaidBy(rule.paid_by_user_id);
     setEditCategory(rule.category);
     setEditTags(rule.tags.join(', '));
@@ -196,7 +215,7 @@ export function RecurringDetailView({
     setEditDayOfMonth(String(rule.day_of_month || 1));
     setEditNextRunDate(rule.next_run_date);
     setEditUseDefaultSplit(rule.split_mode === 'default');
-    setEditSplitDraft(createSplitDraftFromRule(rule, members));
+    setEditSplitDraft(createSplitDraftFromRule(rule, members, currency));
     setSaveError('');
   };
 
@@ -299,9 +318,9 @@ export function RecurringDetailView({
       return;
     }
 
-    const amountMinor = parseDecimalToMinor(editDollars);
+    const amountMinor = parseDecimalToMinor(editDollars, currency);
     if (amountMinor === null || amountMinor <= 0) {
-      setSaveError('Enter a valid amount greater than $0.00.');
+      setSaveError(`Enter a valid amount greater than ${formatMinor(0, currency)}.`);
       return;
     }
 
@@ -337,7 +356,7 @@ export function RecurringDetailView({
     if (editUseDefaultSplit) {
       body.split_mode = 'default';
     } else {
-      const compiled = compileSplitDraft(editSplitDraft, members, amountMinor);
+      const compiled = compileSplitDraft(editSplitDraft, members, amountMinor, currency);
       if (compiled.error || !compiled.payload) {
         setSaveError(compiled.error ?? 'Invalid split configuration.');
         return;
@@ -480,7 +499,7 @@ export function RecurringDetailView({
   const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
   const fullTitle = formatExpenseTitle(rule.payee, rule.description);
   const busy = busyRecurringIds.has(rule.id);
-  const editAmountMinor = parseDecimalToMinor(editDollars) ?? rule.amount_minor;
+  const editAmountMinor = parseDecimalToMinor(editDollars, currency) ?? rule.amount_minor;
   const anchoredEdit = isDayOfMonthAnchored(editFrequency);
 
   return (
@@ -545,12 +564,12 @@ export function RecurringDetailView({
               </span>
             </p>
             <p className="card-meta" style={{ margin: '0.2rem 0 0' }}>
-              {summarizeRuleSplit(rule, memberNames)}
+              {summarizeRuleSplit(rule, memberNames, currency)}
             </p>
           </div>
 
           <div className="detail-amount-block">
-            <div className="detail-total tabular">{formatMinor(rule.amount_minor)}</div>
+            <div className="detail-total tabular">{formatMinor(rule.amount_minor, currency)}</div>
             <div className="card-meta">Expected per cycle</div>
             {rule.active && !isEditing && (
               <div className="detail-actions">
@@ -629,13 +648,13 @@ export function RecurringDetailView({
                 />
               </div>
               <div className="field">
-                <label htmlFor={amountId}>Amount ($)</label>
+                <label htmlFor={amountId}>Amount ({symbol})</label>
                 <input
                   id={amountId}
                   type="number"
-                  inputMode="decimal"
-                  step="0.01"
-                  min="0.01"
+                  inputMode={amountInputMode}
+                  step={amountStep}
+                  min={amountStep}
                   className="input mono tabular"
                   value={editDollars}
                   onChange={(e) => setEditDollars(e.target.value)}
@@ -762,6 +781,7 @@ export function RecurringDetailView({
                   draft={editSplitDraft}
                   onChange={setEditSplitDraft}
                   amountMinor={editAmountMinor}
+                  currency={currency}
                   allowedModes={['equal', 'exact', 'percent', 'shares']}
                   idPrefix="recurring-edit-split"
                 />
@@ -810,16 +830,16 @@ export function RecurringDetailView({
             </div>
             <div className="recurring-kpi-card">
               <span className="recurring-kpi-label">Average</span>
-              <span className="recurring-kpi-value tabular">{formatMinor(stats.average_minor)}</span>
+              <span className="recurring-kpi-value tabular">{formatMinor(stats.average_minor, currency)}</span>
             </div>
             <div className="recurring-kpi-card">
               <span className="recurring-kpi-label">Total</span>
-              <span className="recurring-kpi-value tabular">{formatMinor(stats.total_minor)}</span>
+              <span className="recurring-kpi-value tabular">{formatMinor(stats.total_minor, currency)}</span>
             </div>
             <div className="recurring-kpi-card">
               <span className="recurring-kpi-label">Range</span>
               <span className="recurring-kpi-value tabular">
-                {formatMinor(stats.min_minor)}–{formatMinor(stats.max_minor)}
+                {formatMinor(stats.min_minor, currency)}–{formatMinor(stats.max_minor, currency)}
               </span>
             </div>
             <div className="recurring-kpi-card">
@@ -838,7 +858,7 @@ export function RecurringDetailView({
                 {stats.has_previous
                   ? stats.delta_from_prev_minor === 0
                     ? 'Unchanged'
-                    : formatSignedMinor(stats.delta_from_prev_minor)
+                    : formatSignedMinor(stats.delta_from_prev_minor, currency)
                   : '—'}
               </span>
             </div>
@@ -863,7 +883,7 @@ export function RecurringDetailView({
                       />
                     </div>
                     <span className="recurring-trend-amount tabular">
-                      {formatMinor(inst.amount_minor)}
+                      {formatMinor(inst.amount_minor, currency)}
                     </span>
                   </li>
                 );
@@ -933,7 +953,7 @@ export function RecurringDetailView({
                     </div>
                     <div className="recurring-instance-amounts">
                       <span className="tabular" style={{ fontWeight: 600 }}>
-                        {formatMinor(inst.amount_minor)}
+                        {formatMinor(inst.amount_minor, currency)}
                       </span>
                       <span
                         className={`card-net tabular ${
@@ -945,8 +965,8 @@ export function RecurringDetailView({
                         }`}
                       >
                         {inst.user_net_minor === 0
-                          ? 'Your net $0.00'
-                          : `You ${formatSignedMinor(inst.user_net_minor)}`}
+                          ? `Your net ${formatMinor(0, currency)}`
+                          : `You ${formatSignedMinor(inst.user_net_minor, currency)}`}
                       </span>
                     </div>
                   </button>
@@ -1033,7 +1053,7 @@ export function RecurringDetailView({
                         )}
                       </div>
                       <div className="card-meta tabular">
-                        {formatDateWithYear(cand.expense_date)} · {formatMinor(cand.amount_minor)} · Paid by {cand.paid_by_name}
+                        {formatDateWithYear(cand.expense_date)} · {formatMinor(cand.amount_minor, currency)} · Paid by {cand.paid_by_name}
                       </div>
                     </div>
                     <button

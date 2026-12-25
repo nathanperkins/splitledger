@@ -9,9 +9,14 @@ import { todayPlainDate } from '../lib/dates';
 import { formatExpenseTitle } from '../lib/expenseLabel';
 import { resetFieldAriaInvalid } from '../lib/formValidation';
 import {
+  currencyExponent,
+  currencyInputMode,
+  currencyInputPlaceholder,
+  currencySymbol,
   minorToInputValue,
   formatMinor,
   formatSignedMinor,
+  normalizeCurrency,
   parseDecimalToMinor,
 } from '../lib/money';
 import {
@@ -47,12 +52,13 @@ export function AddRefundDialog({
   currentUserId,
   onCreated,
 }: AddRefundDialogProps) {
+  const currency = normalizeCurrency(expense.currency);
   return (
     <ModalDialog
       open={open}
       onClose={onClose}
       title="Add Refund"
-      subtitle={`${expense.icon ? `${expense.icon} ` : ''}${formatExpenseTitle(expense.payee, expense.description)} · ${formatMinor(expense.amount_minor)}`}
+      subtitle={`${expense.icon ? `${expense.icon} ` : ''}${formatExpenseTitle(expense.payee, expense.description)} · ${formatMinor(expense.amount_minor, currency)}`}
       wide
     >
       <AddRefundForm
@@ -82,6 +88,12 @@ function AddRefundForm({
   onCancel: () => void;
   onCreated: () => void;
 }) {
+  const currency = normalizeCurrency(expense.currency);
+  const symbol = currencySymbol(currency);
+  const amountStep = currencyExponent(currency) === 0 ? '1' : '0.01';
+  const amountInputMode = currencyInputMode(currency);
+  const amountPlaceholder = currencyInputPlaceholder(currency);
+  const zeroStr = formatMinor(0, currency);
   const hasStoredItems = expense.refundable_items.length > 0;
   const isItemizedSplit = expense.split_mode === 'itemized';
   const hasRefundableItems =
@@ -172,7 +184,7 @@ function AddRefundForm({
     }
     const base = computeItemsRefundPreview(expense, nextSel, null);
     setItemsAmountDollars(
-      base.defaultAmountMinor > 0 ? minorToInputValue(base.defaultAmountMinor) : '',
+      base.defaultAmountMinor > 0 ? minorToInputValue(base.defaultAmountMinor, currency) : '',
     );
     setItemsAmountOverridden(false);
     resetFieldAriaInvalid(itemsAmountInputRef.current);
@@ -204,24 +216,24 @@ function AddRefundForm({
     }
     if (mode === 'items') {
       const parsedOverride = itemsAmountOverridden
-        ? parseDecimalToMinor(itemsAmountDollars)
+        ? parseDecimalToMinor(itemsAmountDollars, currency)
         : null;
       if (itemsAmountOverridden && (parsedOverride === null || parsedOverride <= 0)) {
         const base = computeItemsRefundPreview(expense, selectedItems, null);
         return {
           ...base,
           amountMinor: 0,
-          error: 'Enter a valid final refund amount greater than $0.00.',
+          error: `Enter a valid final refund amount greater than ${zeroStr}.`,
         };
       }
       return computeItemsRefundPreview(expense, selectedItems, parsedOverride);
     }
     if (mode === 'proportional') {
-      const parsed = parseDecimalToMinor(amountDollars);
+      const parsed = parseDecimalToMinor(amountDollars, currency);
       return computeProportionalRefundPreview(expense, parsed);
     }
     // Custom mode
-    const parsedTotal = parseDecimalToMinor(amountDollars);
+    const parsedTotal = parseDecimalToMinor(amountDollars, currency);
     if (parsedTotal === null || parsedTotal <= 0) {
       return {
         amountMinor: 0,
@@ -229,7 +241,7 @@ function AddRefundForm({
         remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
-        error: 'Enter a refund amount greater than $0.00.',
+        error: `Enter a refund amount greater than ${zeroStr}.`,
       };
     }
     if (parsedTotal > remainingRefundableMinor) {
@@ -239,14 +251,14 @@ function AddRefundForm({
         remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
-        error: `Refund amount (${formatMinor(parsedTotal)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor)}).`,
+        error: `Refund amount (${formatMinor(parsedTotal, currency)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor, currency)}).`,
       };
     }
     const credits: Record<string, number> = {};
     let sum = 0;
     for (const m of members) {
       const raw = (customCredits[m.id] ?? '').trim();
-      const c = raw === '' ? 0 : parseDecimalToMinor(raw);
+      const c = raw === '' ? 0 : parseDecimalToMinor(raw, currency);
       if (c === null) {
         return {
           amountMinor: parsedTotal,
@@ -254,7 +266,7 @@ function AddRefundForm({
           remainingRefundableMinor,
           creditedByUser: {},
           itemAmounts: {},
-          error: `Enter a valid dollar credit for ${m.name}.`,
+          error: `Enter a valid credit amount for ${m.name}.`,
         };
       }
       credits[m.id] = c;
@@ -267,7 +279,7 @@ function AddRefundForm({
         remainingRefundableMinor,
         creditedByUser: credits,
         itemAmounts: {},
-        error: `Custom credits total ${formatMinor(sum)} — must equal ${formatMinor(parsedTotal)}.`,
+        error: `Custom credits total ${formatMinor(sum, currency)} — must equal ${formatMinor(parsedTotal, currency)}.`,
       };
     }
     return {
@@ -287,6 +299,8 @@ function AddRefundForm({
     customCredits,
     members,
     remainingRefundableMinor,
+    currency,
+    zeroStr,
   ]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -297,7 +311,7 @@ function AddRefundForm({
     setError('');
 
     if (remainingRefundableMinor <= 0) {
-      setError('This expense has already been fully refunded ($0.00 remaining).');
+      setError(`This expense has already been fully refunded (${zeroStr} remaining).`);
       return;
     }
     if (mode === 'full' && hasActiveRefunds) {
@@ -381,25 +395,25 @@ function AddRefundForm({
             {formatExpenseTitle(expense.payee, expense.description)}
           </strong>
           <span className="mono tabular" style={{ fontWeight: 750 }}>
-            {formatMinor(expense.amount_minor)}
+            {formatMinor(expense.amount_minor, currency)}
           </span>
         </div>
         <div className="card-meta tabular">
           Paid by {expense.paid_by_name} · Original splits:{' '}
           {expense.splits
-            .map((s) => `${s.user_name} ${formatMinor(s.owed_minor)}`)
+            .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, currency)}`)
             .join(' · ')}
-          {expense.tax_minor > 0 ? ` (incl. ${formatMinor(expense.tax_minor)} tax)` : ''}
-          {expense.tip_minor > 0 ? ` (incl. ${formatMinor(expense.tip_minor)} tip)` : ''}
+          {expense.tax_minor > 0 ? ` (incl. ${formatMinor(expense.tax_minor, currency)} tax)` : ''}
+          {expense.tip_minor > 0 ? ` (incl. ${formatMinor(expense.tip_minor, currency)} tip)` : ''}
           {remainingRefundableMinor < expense.amount_minor
-            ? ` · Remaining refundable: ${formatMinor(remainingRefundableMinor)}`
+            ? ` · Remaining refundable: ${formatMinor(remainingRefundableMinor, currency)}`
             : ''}
         </div>
       </div>
 
       {remainingRefundableMinor === 0 && (
         <div className="alert alert-danger" role="status">
-          This expense has already been fully refunded ($0.00 remaining).
+          This expense has already been fully refunded ({zeroStr} remaining).
         </div>
       )}
 
@@ -473,8 +487,8 @@ function AddRefundForm({
                         <span className="refund-item-name">{it.name}</span>
                         <span className="card-meta">
                           {it.quantity > 1
-                            ? `${formatMinor(unitMinor)} each (${formatMinor(it.amount_minor)} line)`
-                            : formatMinor(it.amount_minor)}{' '}
+                            ? `${formatMinor(unitMinor, currency)} each (${formatMinor(it.amount_minor, currency)} line)`
+                            : formatMinor(it.amount_minor, currency)}{' '}
                           · {isItemizedSplit && it.assigned_user_ids.length > 0 ? (
                             <>
                               Assigned to{' '}
@@ -523,7 +537,7 @@ function AddRefundForm({
                       )}
                       {!exhausted && (
                         <span className="mono tabular refund-item-est">
-                          {formatMinor(estLineTotal)}
+                          {formatMinor(estLineTotal, currency)}
                         </span>
                       )}
                     </div>
@@ -535,18 +549,18 @@ function AddRefundForm({
 
           <div className="field">
             <div className="flex-between">
-              <label htmlFor="refund-items-amount">Final Refund Amount ($)</label>
+              <label htmlFor="refund-items-amount">Final Refund Amount ({symbol})</label>
               {itemsAmountOverridden && preview.defaultAmountMinor > 0 && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => {
-                    setItemsAmountDollars(minorToInputValue(preview.defaultAmountMinor));
+                    setItemsAmountDollars(minorToInputValue(preview.defaultAmountMinor, currency));
                     setItemsAmountOverridden(false);
                     resetFieldAriaInvalid(itemsAmountInputRef.current);
                   }}
                 >
-                  Reset to {formatMinor(preview.defaultAmountMinor)}
+                  Reset to {formatMinor(preview.defaultAmountMinor, currency)}
                 </button>
               )}
             </div>
@@ -554,9 +568,10 @@ function AddRefundForm({
               ref={itemsAmountInputRef}
               id="refund-items-amount"
               type="number"
-              step="0.01"
-              min="0.01"
-              placeholder="0.00"
+              inputMode={amountInputMode}
+              step={amountStep}
+              min={amountStep}
+              placeholder={amountPlaceholder}
               className="input mono tabular"
               required={selectedItems.length > 0 && remainingRefundableMinor > 0}
               aria-invalid="false"
@@ -568,11 +583,11 @@ function AddRefundForm({
               }}
             />
             <div id="refund-items-amount-err" className="error-msg">
-              Enter a dollar amount greater than $0.00.
+              Enter an amount greater than {zeroStr}.
             </div>
             {preview.cappedByRemaining && remainingRefundableMinor > 0 && (
               <span className="hint">
-                Capped at remaining refundable amount ({formatMinor(remainingRefundableMinor)}) because of discount/prior refunds.
+                Capped at remaining refundable amount ({formatMinor(remainingRefundableMinor, currency)}) because of discount/prior refunds.
               </span>
             )}
             <span className="hint">
@@ -584,19 +599,20 @@ function AddRefundForm({
 
       {mode === 'full' && (
         <div className="split-summary-box">
-          Reverses 100% of this expense ({formatMinor(expense.amount_minor)}) using its exact original splits.
+          Reverses 100% of this expense ({formatMinor(expense.amount_minor, currency)}) using its exact original splits.
         </div>
       )}
 
       {mode === 'proportional' && (
         <div className="field">
-          <label htmlFor="refund-prop-amount">Refund Amount ($)</label>
+          <label htmlFor="refund-prop-amount">Refund Amount ({symbol})</label>
           <input
             id="refund-prop-amount"
             type="number"
-            step="0.01"
-            min="0.01"
-            placeholder="0.00"
+            inputMode={amountInputMode}
+            step={amountStep}
+            min={amountStep}
+            placeholder={amountPlaceholder}
             className="input mono tabular"
             required={remainingRefundableMinor > 0}
             data-initial-focus="true"
@@ -606,12 +622,12 @@ function AddRefundForm({
             onChange={(e) => setAmountDollars(e.target.value)}
           />
           <div id="refund-prop-amount-err" className="error-msg">
-            Enter a refund amount greater than $0.00.
+            Enter a refund amount greater than {zeroStr}.
           </div>
           <span className="hint">
             Scales strictly in proportion to the original expense split ratio.
             {remainingRefundableMinor < expense.amount_minor
-              ? ` Remaining refundable: ${formatMinor(remainingRefundableMinor)}.`
+              ? ` Remaining refundable: ${formatMinor(remainingRefundableMinor, currency)}.`
               : ''}
           </span>
         </div>
@@ -620,13 +636,14 @@ function AddRefundForm({
       {mode === 'custom' && (
         <div className="stack-sm">
           <div className="field">
-            <label htmlFor="refund-custom-amount">Total Refund Amount ($)</label>
+            <label htmlFor="refund-custom-amount">Total Refund Amount ({symbol})</label>
             <input
               id="refund-custom-amount"
               type="number"
-              step="0.01"
-              min="0.01"
-              placeholder="0.00"
+              inputMode={amountInputMode}
+              step={amountStep}
+              min={amountStep}
+              placeholder={amountPlaceholder}
               className="input mono tabular"
               required={remainingRefundableMinor > 0}
               data-initial-focus="true"
@@ -636,11 +653,11 @@ function AddRefundForm({
               onChange={(e) => setAmountDollars(e.target.value)}
             />
             <div id="refund-custom-amount-err" className="error-msg">
-              Enter a refund amount greater than $0.00.
+              Enter a refund amount greater than {zeroStr}.
             </div>
             {remainingRefundableMinor < expense.amount_minor && (
               <span className="hint">
-                Remaining refundable: {formatMinor(remainingRefundableMinor)}.
+                Remaining refundable: {formatMinor(remainingRefundableMinor, currency)}.
               </span>
             )}
           </div>
@@ -648,17 +665,18 @@ function AddRefundForm({
             {members.map((m) => (
               <div key={m.id} className="split-member-row">
                 <label htmlFor={`refund-custom-${m.id}`}>
-                  {m.name} credit ($)
+                  {m.name} credit ({symbol})
                 </label>
                 <input
                   id={`refund-custom-${m.id}`}
                   type="number"
-                  step="0.01"
+                  inputMode={amountInputMode}
+                  step={amountStep}
                   min="0"
                   className="input input-compact mono tabular"
                   style={{ inlineSize: '6.5rem' }}
                   aria-invalid="false"
-                  value={customCredits[m.id] ?? '0.00'}
+                  value={customCredits[m.id] ?? amountPlaceholder}
                   onChange={(e) =>
                     setCustomCredits((prev) => ({
                       ...prev,
@@ -687,7 +705,7 @@ function AddRefundForm({
           </strong>
           {preview.amountMinor > 0 && (
             <strong className="mono tabular">
-              -{formatMinor(preview.amountMinor)}
+              -{formatMinor(preview.amountMinor, currency)}
             </strong>
           )}
         </div>
@@ -709,7 +727,7 @@ function AddRefundForm({
                   <span>
                     {m.name}
                     {m.id === currentUserId ? ' (You)' : ''} credited{' '}
-                    <strong className="mono">{formatMinor(credit)}</strong>
+                    <strong className="mono">{formatMinor(credit, currency)}</strong>
                   </span>
                   <span
                     className={`mono ${
@@ -717,8 +735,8 @@ function AddRefundForm({
                     }`}
                   >
                     {status === 'pending'
-                      ? '$0.00 (pending)'
-                      : `Net ${formatSignedMinor(delta)}`}
+                      ? `${zeroStr} (pending)`
+                      : `Net ${formatSignedMinor(delta, currency)}`}
                   </span>
                 </div>
               );
@@ -789,7 +807,7 @@ function AddRefundForm({
         <span className="hint">
           {status === 'confirmed'
             ? 'Applies immediately to open balances and subtracts from monthly Net Spend.'
-            : 'Contributes $0.00 and stays open across settlement lines until confirmed.'}
+            : `Contributes ${zeroStr} and stays open across settlement lines until confirmed.`}
         </span>
       </div>
 

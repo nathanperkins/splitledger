@@ -8,7 +8,20 @@ import {
   type GroupDetailDTO,
 } from '../api/client';
 import { todayPlainDate } from '../lib/dates';
-import { minorToInputValue, parseDecimalToMinor } from '../lib/money';
+import {
+  convertMinorWithRate,
+  currencyInputMode,
+  currencyInputPlaceholder,
+  currencyLabel,
+  currencySymbol,
+  formatMinor,
+  isValidPositiveDecimalRate,
+  minorToInputValue,
+  normalizeCurrency,
+  parseDecimalToMinor,
+  SUPPORTED_CURRENCIES,
+  type SupportedCurrency,
+} from '../lib/money';
 import {
   formatFrequencyNextHint,
   formatFrequencyWeekdayLabel,
@@ -23,6 +36,7 @@ import {
   useDuplicateCheck,
   type ReplacePreviewValues,
 } from './DuplicateWarningBanner';
+import { FxRateFields, useFxRate } from './FxRateFields';
 import {
   compileMetadataDraft,
   MetadataPairsEditor,
@@ -55,6 +69,7 @@ function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
     participants: group.default_split_config.participants,
     percents: group.default_split_config.percents,
     shares: group.default_split_config.shares,
+    currency: normalizeCurrency(group.currency),
   });
 }
 
@@ -126,6 +141,7 @@ function AddExpenseForm({
   onCancel: () => void;
   onCreated: () => void;
 }) {
+  const groupCurrency = normalizeCurrency(group.currency);
   const [payee, setPayee] = useState('');
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState('');
@@ -135,6 +151,8 @@ function AddExpenseForm({
   const [tagsText, setTagsText] = useState('');
   const [tagsTouched, setTagsTouched] = useState(false);
   const [expenseDate, setExpenseDate] = useState(() => todayPlainDate());
+  const [currency, setCurrency] = useState<SupportedCurrency>(groupCurrency);
+  const [manualRate, setManualRate] = useState('');
   const [amountDollars, setAmountDollars] = useState('');
   const [paidBy, setPaidBy] = useState(currentUserId);
   const [overrideSplit, setOverrideSplit] = useState(false);
@@ -157,6 +175,9 @@ function AddExpenseForm({
     previewError: string;
     submitError: string;
   } | null>(null);
+
+  const isForeign = currency !== groupCurrency;
+  const fx = useFxRate(currency, groupCurrency, expenseDate, isForeign);
 
   const submittingRef = useRef(false);
   const replacingRef = useRef(false);
@@ -181,17 +202,47 @@ function AddExpenseForm({
     };
   }, []);
 
-  const isItemized = overrideSplit && splitDraft.mode === 'itemized';
-  const itemizedTotal = isItemized ? computeItemizedGrandTotalMinor(splitDraft) : null;
-  const amountMinorForPreview = isItemized ? null : parseDecimalToMinor(amountDollars);
-  const effectiveAmountMinor = isItemized ? itemizedTotal : amountMinorForPreview;
+  const isItemized = !isForeign && overrideSplit && splitDraft.mode === 'itemized';
+  const itemizedTotal = isItemized
+    ? computeItemizedGrandTotalMinor(splitDraft, groupCurrency)
+    : null;
+  const inputAmountMinor = isItemized ? null : parseDecimalToMinor(amountDollars, currency);
+
+  const hasManualRate = manualRate.trim() !== '';
+  const manualRateValid = !hasManualRate || isValidPositiveDecimalRate(manualRate);
+  const activeRate = hasManualRate
+    ? manualRateValid
+      ? manualRate.trim()
+      : null
+    : fx.fetchedRate?.rate ?? null;
+  const convertedCanonicalMinor = isForeign
+    ? inputAmountMinor !== null && inputAmountMinor > 0 && activeRate
+      ? convertMinorWithRate(inputAmountMinor, currency, groupCurrency, activeRate)
+      : null
+    : inputAmountMinor;
+  const canonicalAmountMinor = isItemized ? itemizedTotal : convertedCanonicalMinor;
+
+  const handleCurrencyChange = (nextCurrency: SupportedCurrency) => {
+    if (nextCurrency !== currency) {
+      setAmountDollars('');
+    }
+    setCurrency(nextCurrency);
+    setManualRate('');
+    setError('');
+    if (nextCurrency !== groupCurrency) {
+      setRepeatMonthly(false);
+      if (splitDraft.mode === 'itemized') {
+        setSplitDraft((prev) => ({ ...prev, mode: 'equal' }));
+      }
+    }
+  };
 
   const dupCheck = useDuplicateCheck({
     groupId: group.id,
     payee,
     description,
     expenseDate,
-    amountMinor: effectiveAmountMinor,
+    amountMinor: canonicalAmountMinor,
   });
 
   // Auto-suggest category, tags & icon as payee or description is typed (description beats payee).
@@ -237,6 +288,24 @@ function AddExpenseForm({
     };
   }, [group.id, payee, description, tagsTouched, iconTouched, category]);
 
+  const validateForeignRate = (): string | null => {
+    if (!isForeign) {
+      return null;
+    }
+    if (hasManualRate && !manualRateValid) {
+      return 'Enter a valid positive decimal exchange rate.';
+    }
+    if (!activeRate) {
+      return fx.error
+        ? 'Exchange rate lookup failed — enter a manual rate override to continue.'
+        : 'Waiting for exchange rate lookup. Please wait or enter a manual rate override.';
+    }
+    if (inputAmountMinor !== null && inputAmountMinor > 0 && (convertedCanonicalMinor === null || convertedCanonicalMinor <= 0)) {
+      return `Converted amount rounds to ${formatMinor(0, groupCurrency)} and cannot be saved.`;
+    }
+    return null;
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submittingRef.current || replacingRef.current) {
@@ -252,11 +321,16 @@ function AddExpenseForm({
       payeeInputRef.current?.focus();
       return;
     }
-    const itemized = overrideSplit && splitDraft.mode === 'itemized';
-    const amountMinor = itemized ? null : parseDecimalToMinor(amountDollars);
+    const itemized = !isForeign && overrideSplit && splitDraft.mode === 'itemized';
+    const rawAmountMinor = itemized ? null : parseDecimalToMinor(amountDollars, currency);
 
-    if (!overrideSplit && (amountMinor === null || amountMinor <= 0)) {
-      setError('Please enter an amount greater than $0.00.');
+    if (!itemized && (rawAmountMinor === null || rawAmountMinor <= 0)) {
+      setError(`Please enter an amount greater than ${formatMinor(0, currency)}.`);
+      return;
+    }
+    const fxValidationError = validateForeignRate();
+    if (fxValidationError) {
+      setError(fxValidationError);
       return;
     }
 
@@ -272,6 +346,10 @@ function AddExpenseForm({
       : undefined;
 
     const targetGroupId = group.id;
+    const fxPayload =
+      isForeign && hasManualRate
+        ? { fx_rate: manualRate.trim(), fx_rate_date: expenseDate }
+        : {};
 
     if (!overrideSplit) {
       submittingRef.current = true;
@@ -289,11 +367,13 @@ function AddExpenseForm({
           category: category || undefined,
           tags,
           metadata,
-          amount_minor: amountMinor!,
+          amount_minor: rawAmountMinor!,
+          currency,
+          ...fxPayload,
           paid_by_user_id: paidBy,
           comment: comment.trim() || undefined,
-          repeat_monthly: repeatMonthly || undefined,
-          recurring_frequency: repeatMonthly ? repeatFrequency : undefined,
+          repeat_monthly: !isForeign && repeatMonthly ? true : undefined,
+          recurring_frequency: !isForeign && repeatMonthly ? repeatFrequency : undefined,
         });
         if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
           return;
@@ -312,7 +392,12 @@ function AddExpenseForm({
       return;
     }
 
-    const compiled = compileSplitDraft(splitDraft, group.members, amountMinor);
+    const compiled = compileSplitDraft(
+      splitDraft,
+      group.members,
+      itemized ? null : canonicalAmountMinor,
+      groupCurrency,
+    );
     if (compiled.error || !compiled.payload) {
       setError(compiled.error ?? 'Invalid split configuration.');
       return;
@@ -333,7 +418,9 @@ function AddExpenseForm({
         category: category || undefined,
         tags,
         metadata,
-        amount_minor: compiled.payload.amount_minor,
+        amount_minor: isForeign ? rawAmountMinor! : compiled.payload.amount_minor,
+        currency,
+        ...fxPayload,
         paid_by_user_id: paidBy,
         split_mode: compiled.payload.split_mode,
         participants: compiled.payload.participants,
@@ -344,8 +431,8 @@ function AddExpenseForm({
         tax_minor: compiled.payload.tax_minor,
         tip_minor: compiled.payload.tip_minor,
         comment: comment.trim() || undefined,
-        repeat_monthly: !itemized && repeatMonthly ? true : undefined,
-        recurring_frequency: !itemized && repeatMonthly ? repeatFrequency : undefined,
+        repeat_monthly: !itemized && !isForeign && repeatMonthly ? true : undefined,
+        recurring_frequency: !itemized && !isForeign && repeatMonthly ? repeatFrequency : undefined,
       });
       if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
         return;
@@ -377,16 +464,26 @@ function AddExpenseForm({
       payeeInputRef.current?.focus();
       return;
     }
-    const itemized = overrideSplit && splitDraft.mode === 'itemized';
-    const rawAmountMinor = itemized ? null : parseDecimalToMinor(amountDollars);
-    if (!overrideSplit && (rawAmountMinor === null || rawAmountMinor <= 0)) {
-      setError('Please enter an amount greater than $0.00.');
+    const itemized = !isForeign && overrideSplit && splitDraft.mode === 'itemized';
+    const rawAmountMinor = itemized ? null : parseDecimalToMinor(amountDollars, currency);
+    if (!itemized && (rawAmountMinor === null || rawAmountMinor <= 0)) {
+      setError(`Please enter an amount greater than ${formatMinor(0, currency)}.`);
+      return;
+    }
+    const fxValidationError = validateForeignRate();
+    if (fxValidationError) {
+      setError(fxValidationError);
       return;
     }
 
     let compiledPayload: ReturnType<typeof compileSplitDraft>['payload'] | null = null;
     if (overrideSplit) {
-      const compiled = compileSplitDraft(splitDraft, group.members, rawAmountMinor);
+      const compiled = compileSplitDraft(
+        splitDraft,
+        group.members,
+        itemized ? null : canonicalAmountMinor,
+        groupCurrency,
+      );
       if (compiled.error || !compiled.payload) {
         setError(compiled.error ?? 'Invalid split configuration.');
         return;
@@ -400,8 +497,11 @@ function AddExpenseForm({
       return;
     }
 
-    const finalAmountMinor =
-      compiledPayload?.amount_minor ?? (itemized ? (itemizedTotal ?? 0) : rawAmountMinor!);
+    const requestAmountMinor = isForeign
+      ? rawAmountMinor!
+      : compiledPayload?.amount_minor ?? (itemized ? (itemizedTotal ?? 0) : rawAmountMinor!);
+    const previewCanonicalAmountMinor =
+      compiledPayload?.amount_minor ?? (itemized ? (itemizedTotal ?? 0) : (canonicalAmountMinor ?? 0));
     const tags = parseTagsText(tagsText);
     const targetGroupId = group.id;
 
@@ -424,7 +524,11 @@ function AddExpenseForm({
 
       const patchBody: ExpenseEditFields = {
         expense_date: expenseDate,
-        amount_minor: finalAmountMinor,
+        amount_minor: requestAmountMinor,
+        currency,
+        ...(isForeign && hasManualRate
+          ? { fx_rate: manualRate.trim(), fx_rate_date: expenseDate }
+          : {}),
         paid_by_user_id: paidBy,
       };
       if (trimmedPayee) {
@@ -463,7 +567,7 @@ function AddExpenseForm({
         splitLabel = compiledPayload.split_mode;
       } else if (
         existing.split_mode === 'itemized' &&
-        existing.amount_minor !== finalAmountMinor
+        existing.amount_minor !== previewCanonicalAmountMinor
       ) {
         const defMode = (group.default_split_mode || 'equal') as ExpenseEditFields['split_mode'];
         patchBody.split_mode = defMode;
@@ -483,7 +587,7 @@ function AddExpenseForm({
         payee: patchBody.payee ?? existing.payee,
         description: patchBody.description ?? existing.description,
         expenseDate,
-        amountMinor: finalAmountMinor,
+        amountMinor: previewCanonicalAmountMinor,
         paidByName,
         categoryLabel: category || `${existing.category || 'Other'} (preserved)`,
         splitLabel,
@@ -693,17 +797,34 @@ function AddExpenseForm({
         </div>
       </div>
 
-      <div className="form-row-2">
+      <div className="form-row-currency">
+        <div className="field">
+          <label htmlFor="add-exp-currency">Currency</label>
+          <select
+            id="add-exp-currency"
+            className="input"
+            value={currency}
+            onChange={(e) => handleCurrencyChange(e.target.value as SupportedCurrency)}
+          >
+            {SUPPORTED_CURRENCIES.map((code) => (
+              <option key={code} value={code}>
+                {currencyLabel(code)}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className="field">
           <label htmlFor="add-exp-amount">
-            {isItemized ? 'Computed Total ($)' : 'Amount ($)'}
+            {isItemized
+              ? `Computed Total (${currencySymbol(currency)})`
+              : `Amount (${currencySymbol(currency)})`}
           </label>
           <input
             id="add-exp-amount"
-            type="number"
-            step="0.01"
-            min="0.01"
-            placeholder="0.00"
+            type="text"
+            inputMode={currencyInputMode(currency)}
+            placeholder={currencyInputPlaceholder(currency)}
             className="input mono tabular"
             required={!isItemized}
             disabled={isItemized}
@@ -712,34 +833,51 @@ function AddExpenseForm({
             value={
               isItemized
                 ? itemizedTotal !== null
-                  ? minorToInputValue(itemizedTotal)
+                  ? minorToInputValue(itemizedTotal, groupCurrency)
                   : ''
                 : amountDollars
             }
             onChange={(e) => setAmountDollars(e.target.value)}
           />
           <div id="add-exp-amount-err" className="error-msg">
-            Enter a dollar amount greater than $0.00.
+            Enter an amount greater than {formatMinor(0, currency)}.
           </div>
         </div>
+      </div>
 
-        <div className="field">
-          <label htmlFor="add-exp-paid-by">Paid by</label>
-          <select
-            id="add-exp-paid-by"
-            className="input"
-            aria-invalid="false"
-            value={paidBy}
-            onChange={(e) => setPaidBy(e.target.value)}
-          >
-            {group.members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-                {m.id === currentUserId ? ' (You)' : ''}
-              </option>
-            ))}
-          </select>
-        </div>
+      {isForeign && (
+        <FxRateFields
+          idPrefix="add-exp"
+          sourceCurrency={currency}
+          targetCurrency={groupCurrency}
+          sourceAmountMinor={inputAmountMinor}
+          fetchedRate={fx.fetchedRate}
+          loading={fx.loading}
+          fetchError={fx.error}
+          manualRate={manualRate}
+          onManualRateChange={setManualRate}
+          onRetryFetch={fx.retry}
+          disabled={submitting}
+          previewLabel={`Converted total (${groupCurrency})`}
+        />
+      )}
+
+      <div className="field">
+        <label htmlFor="add-exp-paid-by">Paid by</label>
+        <select
+          id="add-exp-paid-by"
+          className="input"
+          aria-invalid="false"
+          value={paidBy}
+          onChange={(e) => setPaidBy(e.target.value)}
+        >
+          {group.members.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+              {m.id === currentUserId ? ' (You)' : ''}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="form-row-2">
@@ -816,8 +954,11 @@ function AddExpenseForm({
           members={group.members}
           draft={splitDraft}
           onChange={setSplitDraft}
-          amountMinor={amountMinorForPreview}
+          amountMinor={canonicalAmountMinor}
+          currency={groupCurrency}
           idPrefix="add-exp-split"
+          disableItemized={isForeign}
+          disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
         />
       )}
 
@@ -856,14 +997,14 @@ function AddExpenseForm({
               id="add-exp-repeat-monthly"
               name="repeat_monthly"
               type="checkbox"
-              checked={!isItemized && repeatMonthly}
-              disabled={isItemized}
+              checked={!isItemized && !isForeign && repeatMonthly}
+              disabled={isItemized || isForeign}
               aria-describedby="add-exp-repeat-hint"
               onChange={(e) => setRepeatMonthly(e.target.checked)}
             />
             <span>Repeat</span>
           </label>
-          {!isItemized && repeatMonthly && (
+          {!isItemized && !isForeign && repeatMonthly && (
             <div
               style={{
                 display: 'inline-flex',
@@ -897,19 +1038,21 @@ function AddExpenseForm({
           )}
         </div>
         <span id="add-exp-repeat-hint" className="hint">
-          {isItemized
-            ? 'Itemized receipts cannot repeat automatically.'
-            : repeatMonthly
-              ? (() => {
-                  const weekday = formatWeekdayFromISO(expenseDate);
-                  const weekdayNote =
-                    weekday &&
-                    (repeatFrequency === 'weekly' || repeatFrequency === 'biweekly')
-                      ? ` · ${formatFrequencyWeekdayLabel(repeatFrequency, expenseDate)}`
-                      : '';
-                  return `Surfaces as a suggested bill ${formatFrequencyNextHint(repeatFrequency)}${weekdayNote} ($0.00 balance impact until confirmed).`;
-                })()
-              : 'Optional: schedule a recurring reminder card you can confirm or adjust when due.'}
+          {isForeign
+            ? `Recurring bills are only supported in the group's primary currency (${groupCurrency}).`
+            : isItemized
+              ? 'Itemized receipts cannot repeat automatically.'
+              : repeatMonthly
+                ? (() => {
+                    const weekday = formatWeekdayFromISO(expenseDate);
+                    const weekdayNote =
+                      weekday &&
+                      (repeatFrequency === 'weekly' || repeatFrequency === 'biweekly')
+                        ? ` · ${formatFrequencyWeekdayLabel(repeatFrequency, expenseDate)}`
+                        : '';
+                    return `Surfaces as a suggested bill ${formatFrequencyNextHint(repeatFrequency)}${weekdayNote} (${formatMinor(0, groupCurrency)} balance impact until confirmed).`;
+                  })()
+                : 'Optional: schedule a recurring reminder card you can confirm or adjust when due.'}
         </span>
       </div>
 
@@ -920,6 +1063,7 @@ function AddExpenseForm({
         onReplace={(match) => void handleRequestReplace(match)}
         replacingId={replacingId}
         disabled={submitting}
+        currency={groupCurrency}
       />
 
       <div className="form-actions">

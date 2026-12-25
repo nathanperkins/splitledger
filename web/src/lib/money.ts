@@ -2,6 +2,35 @@
  * Exact integer minor-unit money helpers (zero IEEE-754 float drift).
  */
 
+export const SUPPORTED_CURRENCIES = ['USD', 'JPY'] as const;
+export type SupportedCurrency = (typeof SUPPORTED_CURRENCIES)[number];
+
+export function isSupportedCurrency(currency?: string | null): currency is SupportedCurrency {
+  if (typeof currency !== 'string') {
+    return false;
+  }
+  const code = currency.trim().toUpperCase();
+  return code === 'USD' || code === 'JPY';
+}
+
+export function normalizeCurrency(currency?: string | null): SupportedCurrency {
+  const code = (currency ?? 'USD').trim().toUpperCase();
+  return code === 'JPY' ? 'JPY' : 'USD';
+}
+
+export function currencyLabel(currency?: string | null): string {
+  const code = normalizeCurrency(currency);
+  return code === 'JPY' ? 'JPY (¥)' : 'USD ($)';
+}
+
+export function currencyInputPlaceholder(currency?: string | null): string {
+  return currencyExponent(currency ?? 'USD') === 0 ? '0' : '0.00';
+}
+
+export function currencyInputMode(currency?: string | null): 'numeric' | 'decimal' {
+  return currencyExponent(currency ?? 'USD') === 0 ? 'numeric' : 'decimal';
+}
+
 export function currencyExponent(currency?: string): number {
   switch ((currency ?? 'USD').trim().toUpperCase()) {
     case 'JPY':
@@ -63,6 +92,165 @@ export function minorToInputValue(minor: number, currency = 'USD'): string {
   const whole = Math.floor(abs / scale);
   const rem = abs % scale;
   return `${whole}.${String(rem).padStart(exp, '0')}`;
+}
+
+const STRICT_POSITIVE_DECIMAL_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const MAX_DECIMAL_RATE_LEN = 64;
+
+function parsePositiveDecimalRational(
+  raw: string,
+): { num: bigint; denom: bigint } | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_DECIMAL_RATE_LEN) {
+    return null;
+  }
+  if (!STRICT_POSITIVE_DECIMAL_RE.test(trimmed)) {
+    return null;
+  }
+  const dotIdx = trimmed.indexOf('.');
+  let digits: string;
+  let fracLen: number;
+  if (dotIdx === -1) {
+    digits = trimmed;
+    fracLen = 0;
+  } else {
+    const intPart = trimmed.slice(0, dotIdx) || '0';
+    const fracPart = trimmed.slice(dotIdx + 1);
+    digits = `${intPart}${fracPart}`;
+    fracLen = fracPart.length;
+  }
+  const num = BigInt(digits);
+  if (num <= 0n) {
+    return null;
+  }
+  const denom = 10n ** BigInt(fracLen);
+  return { num, denom };
+}
+
+export function isValidPositiveDecimalRate(raw: string): boolean {
+  return parsePositiveDecimalRational(raw) !== null;
+}
+
+/**
+ * Exact BigInt conversion matching Go's ledger.ConvertMinorWithRate:
+ *   converted = srcMinor * rate * 10^(exp(dstCurrency) - exp(srcCurrency))
+ * Uses half-up rounding (2 * rem >= denom).
+ * Returns null for invalid currencies, invalid rates, overflow, or <= 0 results.
+ */
+export function convertMinorWithRate(
+  srcMinor: number,
+  srcCurrency: string,
+  dstCurrency: string,
+  rateText: string,
+): number | null {
+  if (!Number.isSafeInteger(srcMinor) || srcMinor < 0) {
+    return null;
+  }
+  const srcNorm = srcCurrency.trim().toUpperCase();
+  const dstNorm = dstCurrency.trim().toUpperCase();
+  if (!isSupportedCurrency(srcNorm) || !isSupportedCurrency(dstNorm)) {
+    return null;
+  }
+
+  if (srcNorm === dstNorm) {
+    const trimmed = rateText.trim();
+    if (trimmed !== '') {
+      const rat = parsePositiveDecimalRational(trimmed);
+      if (!rat || rat.num !== rat.denom) {
+        return null;
+      }
+    }
+    return srcMinor > 0 ? srcMinor : null;
+  }
+
+  const rat = parsePositiveDecimalRational(rateText);
+  if (!rat || srcMinor === 0) {
+    return null;
+  }
+
+  const expDiff = currencyExponent(dstNorm) - currencyExponent(srcNorm);
+  let num = BigInt(srcMinor) * rat.num;
+  let denom = rat.denom;
+  if (expDiff > 0) {
+    num *= 10n ** BigInt(expDiff);
+  } else if (expDiff < 0) {
+    denom *= 10n ** BigInt(-expDiff);
+  }
+
+  let quot = num / denom;
+  const rem = num % denom;
+  if (2n * rem >= denom) {
+    quot += 1n;
+  }
+  if (quot <= 0n || quot > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return null;
+  }
+  return Number(quot);
+}
+
+/**
+ * Formats a foreign-currency badge such as "¥5,000 ($32.45)" or "$10.00 (¥1,543)".
+ * Returns null when the record is not cross-currency.
+ */
+export function formatForeignBadge(
+  originalMinor?: number | null,
+  originalCurrency?: string | null,
+  canonicalMinor?: number | null,
+  canonicalCurrency?: string | null,
+): string | null {
+  if (
+    originalMinor == null ||
+    canonicalMinor == null ||
+    !originalCurrency ||
+    !canonicalCurrency ||
+    originalMinor <= 0
+  ) {
+    return null;
+  }
+  const origNorm = originalCurrency.trim().toUpperCase();
+  const canonNorm = canonicalCurrency.trim().toUpperCase();
+  if (!origNorm || !canonNorm || origNorm === canonNorm) {
+    return null;
+  }
+  return `${formatMinor(originalMinor, origNorm)} (${formatMinor(canonicalMinor, canonNorm)})`;
+}
+
+export function formatFxSourceLabel(source?: string | null): string {
+  switch ((source ?? '').trim().toLowerCase()) {
+    case 'manual':
+      return 'Manual';
+    case 'frankfurter_v2':
+      return 'Frankfurter';
+    case 'identity':
+      return 'Same currency';
+    default:
+      return source?.trim() || 'FX';
+  }
+}
+
+export function formatFxRateSummary(
+  originalCurrency?: string | null,
+  canonicalCurrency?: string | null,
+  rate?: string | null,
+  rateDate?: string | null,
+  source?: string | null,
+): string | null {
+  if (!originalCurrency || !canonicalCurrency || !rate) {
+    return null;
+  }
+  const origNorm = originalCurrency.trim().toUpperCase();
+  const canonNorm = canonicalCurrency.trim().toUpperCase();
+  if (!origNorm || !canonNorm || origNorm === canonNorm) {
+    return null;
+  }
+  const parts = [`1 ${origNorm} = ${rate} ${canonNorm}`];
+  if (rateDate) {
+    parts.push(rateDate);
+  }
+  if (source) {
+    parts.push(`(${formatFxSourceLabel(source)})`);
+  }
+  return parts.join(' · ');
 }
 
 /**

@@ -7,7 +7,21 @@ import {
   type VenmoLinkResponse,
 } from '../api/client';
 import { todayPlainDate } from '../lib/dates';
-import { minorToInputValue, formatMinor, parseDecimalToMinor } from '../lib/money';
+import {
+  convertMinorWithRate,
+  currencyInputMode,
+  currencyInputPlaceholder,
+  currencyLabel,
+  currencySymbol,
+  formatMinor,
+  isValidPositiveDecimalRate,
+  minorToInputValue,
+  normalizeCurrency,
+  parseDecimalToMinor,
+  SUPPORTED_CURRENCIES,
+  type SupportedCurrency,
+} from '../lib/money';
+import { FxRateFields, useFxRate } from './FxRateFields';
 import { ModalDialog } from './ModalDialog';
 
 interface SettleUpDialogProps {
@@ -27,12 +41,21 @@ export function SettleUpDialog({
   currentUserId,
   onSettled,
 }: SettleUpDialogProps) {
+  const groupCurrency = normalizeCurrency(ledger.currency ?? group.currency);
+  const zeroStr = formatMinor(0, groupCurrency);
+  const title =
+    ledger.your_balance_minor < 0
+      ? groupCurrency === 'USD'
+        ? 'Settle Up (Venmo)'
+        : 'Settle Up'
+      : 'Record Payment';
+
   return (
     <ModalDialog
       open={open}
       onClose={onClose}
-      title={ledger.your_balance_minor < 0 ? 'Settle Up (Venmo)' : 'Record Payment'}
-      subtitle="Pay externally, then mark as settled to stamp your personal settlement line when balance hits $0.00."
+      title={title}
+      subtitle={`Pay externally, then mark as settled to stamp your personal settlement line when balance hits ${zeroStr}.`}
     >
       <SettleUpForm
         group={group}
@@ -58,6 +81,8 @@ function SettleUpForm({
   onCancel: () => void;
   onSettled: () => void;
 }) {
+  const groupCurrency = normalizeCurrency(ledger.currency ?? group.currency);
+
   // Pick the most relevant simplified transfer involving currentUser.
   const defaultTransfer =
     ledger.simplified_transfers.find((t) => t.from_user_id === currentUserId) ??
@@ -73,12 +98,23 @@ function SettleUpForm({
   const [toUserId, setToUserId] = useState(
     defaultTransfer?.to_user_id ?? fallbackOther,
   );
-  const [amountDollars, setAmountDollars] = useState(() =>
-    defaultTransfer
-      ? minorToInputValue(defaultTransfer.amount_minor)
-      : minorToInputValue(Math.abs(ledger.your_balance_minor) || 0),
+  const [currency, setCurrency] = useState<SupportedCurrency>(groupCurrency);
+  const [manualRate, setManualRate] = useState('');
+  const [targetCanonicalMinor, setTargetCanonicalMinor] = useState<number>(
+    () => defaultTransfer?.amount_minor ?? (Math.abs(ledger.your_balance_minor) || 0),
   );
-  const [method, setMethod] = useState<'venmo' | 'zelle' | 'cash' | 'bank'>('venmo');
+  const [amountInput, setAmountInput] = useState(() =>
+    minorToInputValue(
+      defaultTransfer?.amount_minor ?? (Math.abs(ledger.your_balance_minor) || 0),
+      groupCurrency,
+    ),
+  );
+  const [amountTouched, setAmountTouched] = useState(false);
+
+  const venmoAllowed = groupCurrency === 'USD' && currency === 'USD';
+  const [method, setMethod] = useState<'venmo' | 'zelle' | 'cash' | 'bank'>(() =>
+    groupCurrency === 'USD' ? 'venmo' : 'zelle',
+  );
   const [settledDate, setSettledDate] = useState(() => todayPlainDate());
   const [note, setNote] = useState(() => `${group.name} settle up`);
   const [venmoLink, setVenmoLink] = useState<VenmoLinkResponse | null>(null);
@@ -86,12 +122,71 @@ function SettleUpForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const amountMinor = parseDecimalToMinor(amountDollars) ?? 0;
+  const isForeign = currency !== groupCurrency;
+
+  // Fetch rate for selected currency -> group currency (used for preview & submission).
+  const fx = useFxRate(currency, groupCurrency, settledDate, isForeign);
+  // Fetch inverse rate (group currency -> selected currency) only for prefilling the suggested balance.
+  const inverseFx = useFxRate(
+    groupCurrency,
+    currency,
+    settledDate,
+    isForeign && !amountTouched && targetCanonicalMinor > 0,
+  );
+
+  // If Venmo becomes disallowed (e.g., switching settlement currency to JPY), fall back to Zelle.
+  useEffect(() => {
+    if (!venmoAllowed && method === 'venmo') {
+      setMethod('zelle');
+      setVenmoLink(null);
+      setVenmoErr('');
+    }
+  }, [venmoAllowed, method]);
+
+  // Prefill foreign settlement amount from the inverse rate when user hasn't typed a custom amount.
+  useEffect(() => {
+    if (!isForeign || amountTouched || targetCanonicalMinor <= 0) {
+      return;
+    }
+    if (inverseFx.fetchedRate?.rate) {
+      const converted = convertMinorWithRate(
+        targetCanonicalMinor,
+        groupCurrency,
+        currency,
+        inverseFx.fetchedRate.rate,
+      );
+      if (converted != null && converted > 0) {
+        setAmountInput(minorToInputValue(converted, currency));
+      }
+    }
+  }, [isForeign, amountTouched, targetCanonicalMinor, inverseFx.fetchedRate, groupCurrency, currency]);
+
+  const parsedAmountMinor = parseDecimalToMinor(amountInput, currency);
+  const amountMinor = parsedAmountMinor ?? 0;
+
+  const hasManualRate = manualRate.trim() !== '';
+  const manualRateValid = !hasManualRate || isValidPositiveDecimalRate(manualRate);
+  const activeRate = hasManualRate
+    ? manualRateValid
+      ? manualRate.trim()
+      : null
+    : fx.fetchedRate?.rate ?? null;
+  const convertedCanonicalMinor = isForeign
+    ? parsedAmountMinor != null && parsedAmountMinor > 0 && activeRate
+      ? convertMinorWithRate(parsedAmountMinor, currency, groupCurrency, activeRate)
+      : null
+    : parsedAmountMinor;
 
   useEffect(() => {
     setVenmoLink(null);
     setVenmoErr('');
-    if (method !== 'venmo' || !toUserId || amountMinor <= 0 || fromUserId !== currentUserId) {
+    if (
+      !venmoAllowed ||
+      method !== 'venmo' ||
+      !toUserId ||
+      amountMinor <= 0 ||
+      fromUserId !== currentUserId
+    ) {
       return;
     }
     const controller = new AbortController();
@@ -138,7 +233,19 @@ function SettleUpForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [group.id, method, fromUserId, toUserId, amountMinor, note, currentUserId]);
+  }, [venmoAllowed, group.id, method, fromUserId, toUserId, amountMinor, note, currentUserId]);
+
+  const handleCurrencyChange = (nextCurrency: SupportedCurrency) => {
+    setCurrency(nextCurrency);
+    setManualRate('');
+    setAmountTouched(false);
+    setError('');
+    if (nextCurrency === groupCurrency) {
+      setAmountInput(minorToInputValue(targetCanonicalMinor, nextCurrency));
+    } else {
+      setAmountInput('');
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -147,8 +254,32 @@ function SettleUpForm({
       setError('Sender and recipient must be different members.');
       return;
     }
-    if (amountMinor <= 0) {
-      setError('Enter a payment amount greater than $0.00.');
+    if (parsedAmountMinor === null || parsedAmountMinor <= 0) {
+      setError(`Enter a valid payment amount greater than ${formatMinor(0, currency)}.`);
+      return;
+    }
+    if (isForeign) {
+      if (hasManualRate && !manualRateValid) {
+        setError('Enter a valid positive decimal exchange rate.');
+        return;
+      }
+      if (!activeRate) {
+        setError(
+          fx.error
+            ? 'Exchange rate lookup failed — enter a manual rate override to continue.'
+            : 'Waiting for exchange rate lookup. Please wait or enter a manual rate override.',
+        );
+        return;
+      }
+      if (convertedCanonicalMinor === null || convertedCanonicalMinor <= 0) {
+        setError(
+          `Converted amount rounds to ${formatMinor(0, groupCurrency)} and cannot be saved.`,
+        );
+        return;
+      }
+    }
+    if (!venmoAllowed && method === 'venmo') {
+      setError('Venmo settlements are only supported in USD.');
       return;
     }
     setSubmitting(true);
@@ -156,7 +287,11 @@ function SettleUpForm({
       await api.createSettlement(group.id, {
         from_user_id: fromUserId,
         to_user_id: toUserId,
-        amount_minor: amountMinor,
+        amount_minor: parsedAmountMinor,
+        currency,
+        ...(isForeign && hasManualRate
+          ? { fx_rate: manualRate.trim(), fx_rate_date: settledDate }
+          : {}),
         method,
         note: note.trim() || undefined,
         settled_date: settledDate,
@@ -194,10 +329,14 @@ function SettleUpForm({
                 onClick={() => {
                   setFromUserId(tr.from_user_id);
                   setToUserId(tr.to_user_id);
-                  setAmountDollars(minorToInputValue(tr.amount_minor));
+                  setTargetCanonicalMinor(tr.amount_minor);
+                  setAmountTouched(false);
+                  if (!isForeign) {
+                    setAmountInput(minorToInputValue(tr.amount_minor, groupCurrency));
+                  }
                 }}
               >
-                {tr.from_name} → {tr.to_name} ({formatMinor(tr.amount_minor)})
+                {tr.from_name} → {tr.to_name} ({formatMinor(tr.amount_minor, groupCurrency)})
               </button>
             ))}
           </div>
@@ -242,26 +381,64 @@ function SettleUpForm({
         </div>
       </div>
 
-      <div className="form-row-2">
+      <div className="form-row-currency">
         <div className="field">
-          <label htmlFor="settle-amount">Amount ($)</label>
+          <label htmlFor="settle-currency">Currency</label>
+          <select
+            id="settle-currency"
+            className="input"
+            value={currency}
+            onChange={(e) => handleCurrencyChange(e.target.value as SupportedCurrency)}
+          >
+            {SUPPORTED_CURRENCIES.map((code) => (
+              <option key={code} value={code}>
+                {currencyLabel(code)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="field">
+          <label htmlFor="settle-amount">Amount ({currencySymbol(currency)})</label>
           <input
             id="settle-amount"
-            type="number"
-            step="0.01"
-            min="0.01"
+            type="text"
+            inputMode={currencyInputMode(currency)}
+            placeholder={currencyInputPlaceholder(currency)}
             className="input mono tabular"
             required
             aria-invalid="false"
             data-error="settle-amount-err"
-            value={amountDollars}
-            onChange={(e) => setAmountDollars(e.target.value)}
+            value={amountInput}
+            onChange={(e) => {
+              setAmountTouched(true);
+              setAmountInput(e.target.value);
+            }}
           />
           <div id="settle-amount-err" className="error-msg">
             Enter a positive payment amount.
           </div>
         </div>
+      </div>
 
+      {isForeign && (
+        <FxRateFields
+          idPrefix="settle"
+          sourceCurrency={currency}
+          targetCurrency={groupCurrency}
+          sourceAmountMinor={parsedAmountMinor}
+          fetchedRate={fx.fetchedRate}
+          loading={fx.loading}
+          fetchError={fx.error}
+          manualRate={manualRate}
+          onManualRateChange={setManualRate}
+          onRetryFetch={fx.retry}
+          disabled={submitting}
+          previewLabel={`Settles in ${groupCurrency}`}
+        />
+      )}
+
+      <div className="form-row-2">
         <div className="field">
           <label htmlFor="settle-method">Method</label>
           <select
@@ -273,15 +450,16 @@ function SettleUpForm({
               setMethod(e.target.value as 'venmo' | 'zelle' | 'cash' | 'bank')
             }
           >
-            <option value="venmo">Venmo</option>
+            {venmoAllowed && <option value="venmo">Venmo</option>}
             <option value="zelle">Zelle</option>
             <option value="cash">Cash</option>
             <option value="bank">Bank Transfer</option>
           </select>
+          {!venmoAllowed && (
+            <span className="hint">Venmo is only available for USD settlements.</span>
+          )}
         </div>
-      </div>
 
-      <div className="form-row-2">
         <div className="field">
           <label htmlFor="settle-date">Settlement Date</label>
           <input
@@ -298,22 +476,22 @@ function SettleUpForm({
             Choose a settlement date.
           </div>
         </div>
-
-        <div className="field">
-          <label htmlFor="settle-note">Note (optional)</label>
-          <input
-            id="settle-note"
-            type="text"
-            className="input"
-            maxLength={200}
-            aria-invalid="false"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
-        </div>
       </div>
 
-      {method === 'venmo' && fromUserId === currentUserId && (
+      <div className="field">
+        <label htmlFor="settle-note">Note (optional)</label>
+        <input
+          id="settle-note"
+          type="text"
+          className="input"
+          maxLength={200}
+          aria-invalid="false"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </div>
+
+      {venmoAllowed && method === 'venmo' && fromUserId === currentUserId && (
         <div className="venmo-box">
           {venmoLink ? (
             <>

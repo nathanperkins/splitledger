@@ -14,6 +14,7 @@ import {
   MAX_AVATAR_UPLOAD_BYTES,
   sanitizeAvatarColor,
 } from '../lib/avatars';
+import { currencyLabel, SUPPORTED_CURRENCIES, type SupportedCurrency } from '../lib/money';
 import { ModalDialog } from './ModalDialog';
 import { UserAvatar } from './UserAvatar';
 
@@ -60,6 +61,7 @@ function CreateGroupForm({
 }) {
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('🏡');
+  const [currency, setCurrency] = useState<SupportedCurrency>('USD');
   const [simplifyDebts, setSimplifyDebts] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [extraEmails, setExtraEmails] = useState('');
@@ -84,6 +86,7 @@ function CreateGroupForm({
       const created = await api.createGroup({
         name: name.trim(),
         icon: icon.trim() || undefined,
+        currency,
         simplify_debts: simplifyDebts,
         member_ids: selectedIds.length > 0 ? selectedIds : undefined,
         member_emails: memberEmails.length > 0 ? memberEmails : undefined,
@@ -134,6 +137,25 @@ function CreateGroupForm({
             onChange={(e) => setIcon(e.target.value)}
           />
         </div>
+      </div>
+
+      <div className="field">
+        <label htmlFor="new-group-currency">Primary currency</label>
+        <select
+          id="new-group-currency"
+          className="input"
+          value={currency}
+          onChange={(e) => setCurrency(e.target.value as SupportedCurrency)}
+        >
+          {SUPPORTED_CURRENCIES.map((code) => (
+            <option key={code} value={code}>
+              {currencyLabel(code)}
+            </option>
+          ))}
+        </select>
+        <span className="hint">
+          All balances and totals use this currency. Cannot be changed after adding expenses, settlements, recurring bills, or imports.
+        </span>
       </div>
 
       {otherUsers.length > 0 && (

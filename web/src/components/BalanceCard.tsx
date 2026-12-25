@@ -1,5 +1,5 @@
 import type { GroupDetailDTO, LedgerResponse } from '../api/client';
-import { formatMinor, formatNum, formatSignedMinor } from '../lib/money';
+import { formatMinor, formatNum, formatSignedMinor, normalizeCurrency } from '../lib/money';
 import { formatShortDate } from '../lib/dates';
 
 interface BalanceCardProps {
@@ -45,6 +45,8 @@ export function BalanceCard({
   onScanReceipt,
   onSettleUp,
 }: BalanceCardProps) {
+  const groupCurrency = normalizeCurrency(ledger.currency ?? group.currency);
+  const zeroFormatted = formatMinor(0, groupCurrency);
   const bal = ledger.your_balance_minor;
   const otherMembers = group.members.filter((m) => m.id !== currentUserId);
   const cpDate = ledger.latest_checkpoint
@@ -55,7 +57,7 @@ export function BalanceCard({
   if (bal === 0) {
     subtitle = cpDate
       ? `You settled up on ${cpDate} — nothing open above your personal settlement line.`
-      : 'All cycles settled to $0.00.';
+      : `All cycles settled to ${zeroFormatted}.`;
   } else if (bal > 0) {
     const owesYou = ledger.simplified_transfers.filter(
       (t) => t.to_user_id === currentUserId,
@@ -95,7 +97,9 @@ export function BalanceCard({
               bal > 0 ? 'tone-pos' : bal < 0 ? 'tone-neg' : ''
             }`}
           >
-            {bal === 0 ? 'Settled up ($0.00)' : formatSignedMinor(bal)}
+            {bal === 0
+              ? `Settled up (${zeroFormatted})`
+              : formatSignedMinor(bal, groupCurrency)}
           </div>
           <p className="balance-note">{subtitle}</p>
         </div>
@@ -107,7 +111,7 @@ export function BalanceCard({
               className="btn btn-primary"
               onClick={onSettleUp}
             >
-              Settle Up (Venmo)
+              {groupCurrency === 'USD' ? 'Settle Up (Venmo)' : 'Settle Up'}
             </button>
           ) : bal > 0 ? (
             <button
@@ -131,7 +135,7 @@ export function BalanceCard({
               pays{' '}
               <strong>{tr.to_user_id === currentUserId ? 'you' : tr.to_name}</strong>{' '}
               <span className="mono tabular" style={{ fontWeight: 700 }}>
-                {formatMinor(tr.amount_minor)}
+                {formatMinor(tr.amount_minor, groupCurrency)}
               </span>
             </span>
           ))}
@@ -139,7 +143,7 @@ export function BalanceCard({
             .filter((b) => b.balance_minor === 0)
             .map((b) => (
               <span key={b.user_id} className="badge badge-ok">
-                ✓ {b.user_id === currentUserId ? 'You' : b.name} settled up ($0.00)
+                ✓ {b.user_id === currentUserId ? 'You' : b.name} settled up ({zeroFormatted})
               </span>
             ))}
         </div>

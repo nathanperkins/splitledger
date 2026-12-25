@@ -5,6 +5,7 @@ import { formatMinor } from '../lib/money';
 
 interface SpendingViewProps {
   groupId: string | null;
+  groupCurrency?: string;
   month: string;
   onChangeMonth: (nextMonth: string) => void;
   activeCategory: string;
@@ -19,6 +20,7 @@ interface SpendingViewProps {
 
 export function SpendingView({
   groupId,
+  groupCurrency = 'USD',
   month,
   onChangeMonth,
   activeCategory,
@@ -254,7 +256,7 @@ export function SpendingView({
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Gross Spend</div>
               <div className="spending-stat-value mono tabular">
-                {formatMinor(summary.gross_spend_minor)}
+                {formatMinor(summary.gross_spend_minor, groupCurrency)}
               </div>
               <div className="spending-stat-sub">Non-deleted expenses</div>
             </article>
@@ -263,8 +265,8 @@ export function SpendingView({
               <div className="spending-stat-label">Confirmed Refunds</div>
               <div className="spending-stat-value mono tabular tone-pos">
                 {summary.confirmed_refunds_minor > 0
-                  ? `-${formatMinor(summary.confirmed_refunds_minor)}`
-                  : formatMinor(0)}
+                  ? `-${formatMinor(summary.confirmed_refunds_minor, groupCurrency)}`
+                  : formatMinor(0, groupCurrency)}
               </div>
               <div className="spending-stat-sub">Subtracted from Net Spend</div>
             </article>
@@ -272,7 +274,7 @@ export function SpendingView({
             <article className="card spending-stat-card spending-stat-card-net">
               <div className="spending-stat-label">Net Spend</div>
               <div className="spending-stat-value mono tabular">
-                {formatMinor(summary.net_spend_minor)}
+                {formatMinor(summary.net_spend_minor, groupCurrency)}
               </div>
               <div className="spending-stat-sub">Gross minus Confirmed</div>
             </article>
@@ -280,7 +282,7 @@ export function SpendingView({
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Pending Returns</div>
               <div className="spending-stat-value mono tabular tone-warn">
-                {formatMinor(summary.pending_refunds_minor)}
+                {formatMinor(summary.pending_refunds_minor, groupCurrency)}
               </div>
               <div className="spending-stat-sub">Excluded from Net Spend</div>
             </article>
@@ -336,15 +338,15 @@ export function SpendingView({
                               {item.category}
                             </span>
                             <span className="spending-tag-amounts mono tabular">
-                              <strong>{formatMinor(item.net_spend_minor)}</strong>
+                              <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>
                               {item.confirmed_refunds_minor > 0 && (
                                 <span className="tone-pos spending-tag-callout">
-                                  (after -{formatMinor(item.confirmed_refunds_minor)} refund)
+                                  (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} refund)
                                 </span>
                               )}
                               {item.pending_refunds_minor > 0 && (
                                 <span className="tone-warn spending-tag-callout">
-                                  ({formatMinor(item.pending_refunds_minor)} pending)
+                                  ({formatMinor(item.pending_refunds_minor, groupCurrency)} pending)
                                 </span>
                               )}
                             </span>
@@ -400,15 +402,15 @@ export function SpendingView({
                           <div className="spending-tag-head">
                             <span className="spending-tag-name">#{item.tag}</span>
                             <span className="spending-tag-amounts mono tabular">
-                              <strong>{formatMinor(item.net_spend_minor)}</strong>
+                              <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>
                               {item.confirmed_refunds_minor > 0 && (
                                 <span className="tone-pos spending-tag-callout">
-                                  (after -{formatMinor(item.confirmed_refunds_minor)} refund)
+                                  (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} refund)
                                 </span>
                               )}
                               {item.pending_refunds_minor > 0 && (
                                 <span className="tone-warn spending-tag-callout">
-                                  ({formatMinor(item.pending_refunds_minor)} pending)
+                                  ({formatMinor(item.pending_refunds_minor, groupCurrency)} pending)
                                 </span>
                               )}
                             </span>

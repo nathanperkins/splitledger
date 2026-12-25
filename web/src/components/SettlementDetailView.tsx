@@ -10,11 +10,12 @@ import {
 } from '../api/client';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
-import { formatMinor, formatSignedMinor } from '../lib/money';
+import { formatForeignBadge, formatMinor, formatSignedMinor } from '../lib/money';
 import { DateBadge } from './DateBadge';
 
 interface SettlementDetailViewProps {
   groupId: string;
+  groupCurrency?: string;
   checkpointId: string;
   currentUserId: string;
   backLabel?: string;
@@ -75,6 +76,7 @@ function matchesItemFilter(
 
 export function SettlementDetailView({
   groupId,
+  groupCurrency = 'USD',
   checkpointId,
   currentUserId,
   backLabel = 'Back to Ledger',
@@ -330,7 +332,7 @@ export function SettlementDetailView({
                     : ''
               }`}
             >
-              {formatSignedMinor(detail.net_settled_minor)}
+              {formatSignedMinor(detail.net_settled_minor, groupCurrency)}
             </div>
           </div>
         </div>
@@ -343,6 +345,12 @@ export function SettlementDetailView({
             {detail.payments.map((st) => {
               const fromLabel = st.from_user_id === currentUserId ? 'You' : st.from_name || 'Someone';
               const toLabel = st.to_user_id === currentUserId ? 'you' : st.to_name || 'Someone';
+              const fxBadge = formatForeignBadge(
+                st.original_amount_minor,
+                st.original_currency,
+                st.amount_minor,
+                st.currency || groupCurrency,
+              );
               return (
                 <div key={st.id} className="settlement-payment-row">
                   <div className="settlement-payment-info">
@@ -351,6 +359,11 @@ export function SettlementDetailView({
                         {fromLabel} paid {toLabel}
                       </strong>
                       <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
+                      {fxBadge && (
+                        <span className="badge badge-fx tabular" title={st.fx_rate ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}` : undefined}>
+                          {fxBadge}
+                        </span>
+                      )}
                     </div>
                     <div className="card-meta">
                       {formatDateWithYear(st.settled_date)}
@@ -358,7 +371,7 @@ export function SettlementDetailView({
                     </div>
                   </div>
                   <div className="mono tabular tone-pos settlement-payment-amount">
-                    {formatMinor(st.amount_minor)}
+                    {formatMinor(st.amount_minor, groupCurrency)}
                   </div>
                 </div>
               );
@@ -436,7 +449,7 @@ export function SettlementDetailView({
         <article className="card spending-stat-card">
           <div className="spending-stat-label">Gross Spend</div>
           <div className="spending-stat-value mono tabular">
-            {formatMinor(spending.gross_spend_minor)}
+            {formatMinor(spending.gross_spend_minor, groupCurrency)}
           </div>
           <div className="spending-stat-sub">Settled expenses</div>
         </article>
@@ -445,8 +458,8 @@ export function SettlementDetailView({
           <div className="spending-stat-label">Confirmed Refunds</div>
           <div className="spending-stat-value mono tabular tone-pos">
             {spending.confirmed_refunds_minor > 0
-              ? `-${formatMinor(spending.confirmed_refunds_minor)}`
-              : formatMinor(0)}
+              ? `-${formatMinor(spending.confirmed_refunds_minor, groupCurrency)}`
+              : formatMinor(0, groupCurrency)}
           </div>
           <div className="spending-stat-sub">Credited to parent</div>
         </article>
@@ -454,7 +467,7 @@ export function SettlementDetailView({
         <article className="card spending-stat-card spending-stat-card-net">
           <div className="spending-stat-label">Net Spend</div>
           <div className="spending-stat-value mono tabular">
-            {formatMinor(spending.net_spend_minor)}
+            {formatMinor(spending.net_spend_minor, groupCurrency)}
           </div>
           <div className="spending-stat-sub">Gross minus Refunds</div>
         </article>
@@ -462,7 +475,7 @@ export function SettlementDetailView({
         <article className="card spending-stat-card">
           <div className="spending-stat-label">Total Payments</div>
           <div className="spending-stat-value mono tabular tone-pos">
-            {formatMinor(detail.total_payment_minor)}
+            {formatMinor(detail.total_payment_minor, groupCurrency)}
           </div>
           <div className="spending-stat-sub">
             {detail.payments.length}{' '}
@@ -507,10 +520,10 @@ export function SettlementDetailView({
                   <div className="spending-tag-head">
                     <span className="spending-tag-name">{item.category}</span>
                     <span className="spending-tag-amounts mono tabular">
-                      <strong>{formatMinor(item.net_spend_minor)}</strong>
+                      <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>
                       {item.confirmed_refunds_minor > 0 && (
                         <span className="tone-pos spending-tag-callout">
-                          (after -{formatMinor(item.confirmed_refunds_minor)} refund)
+                          (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} refund)
                         </span>
                       )}
                     </span>
@@ -564,10 +577,10 @@ export function SettlementDetailView({
                   <div className="spending-tag-head">
                     <span className="spending-tag-name">#{item.tag}</span>
                     <span className="spending-tag-amounts mono tabular">
-                      <strong>{formatMinor(item.net_spend_minor)}</strong>
+                      <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>
                       {item.confirmed_refunds_minor > 0 && (
                         <span className="tone-pos spending-tag-callout">
-                          (after -{formatMinor(item.confirmed_refunds_minor)} refund)
+                          (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} refund)
                         </span>
                       )}
                     </span>
@@ -644,7 +657,7 @@ export function SettlementDetailView({
                               : ''
                         }`}
                       >
-                        {formatSignedMinor(adj.delta_minor)}
+                        {formatSignedMinor(adj.delta_minor, groupCurrency)}
                       </div>
                       <div className="card-meta">Delta settled</div>
                     </div>
@@ -655,13 +668,13 @@ export function SettlementDetailView({
                         Baseline ({adj.baseline_checkpoint_label})
                       </div>
                       <div className="adj-col-val tabular">
-                        {formatMinor(adj.baseline_total_minor)}
+                        {formatMinor(adj.baseline_total_minor, groupCurrency)}
                       </div>
                     </div>
                     <div>
                       <div className="adj-col-label">Updated to</div>
                       <div className="adj-col-val tabular">
-                        {formatMinor(adj.updated_total_minor)}
+                        {formatMinor(adj.updated_total_minor, groupCurrency)}
                       </div>
                     </div>
                     <div>
@@ -675,7 +688,7 @@ export function SettlementDetailView({
                               : ''
                         }`}
                       >
-                        {formatSignedMinor(adj.delta_minor)}
+                        {formatSignedMinor(adj.delta_minor, groupCurrency)}
                       </div>
                     </div>
                   </div>
@@ -723,13 +736,13 @@ export function SettlementDetailView({
                         </div>
                         <div className="card-meta">
                           {paidBy}{' '}
-                          {formatMinor(exp.total_minor)} · Your settled share:{' '}
-                          {formatMinor(exp.owed_minor)}
+                          {formatMinor(exp.total_minor, groupCurrency)} · Your settled share:{' '}
+                          {formatMinor(exp.owed_minor, groupCurrency)}
                         </div>
                       </div>
                       <div className="card-right">
                         <div className="card-amount tabular">
-                          {formatMinor(exp.total_minor)}
+                          {formatMinor(exp.total_minor, groupCurrency)}
                         </div>
                         <div
                           className={`card-net tabular ${
@@ -740,7 +753,7 @@ export function SettlementDetailView({
                                 : 'muted'
                           }`}
                         >
-                          {formatSignedMinor(exp.user_net_minor)}
+                          {formatSignedMinor(exp.user_net_minor, groupCurrency)}
                         </div>
                       </div>
                     </div>
@@ -781,13 +794,13 @@ export function SettlementDetailView({
                         <div className="card-meta">
                           Linked to{' '}
                           {sr.parent_description || 'expense'} · {receivedBy}{' '}
-                          {formatMinor(sr.amount_minor)} · Your credit:{' '}
-                          {formatMinor(sr.credited_minor)}
+                          {formatMinor(sr.amount_minor, groupCurrency)} · Your credit:{' '}
+                          {formatMinor(sr.credited_minor, groupCurrency)}
                         </div>
                       </div>
                       <div className="card-right">
                         <div className="card-amount tabular tone-pos">
-                          -{formatMinor(sr.amount_minor)}
+                          -{formatMinor(sr.amount_minor, groupCurrency)}
                         </div>
                         <div
                           className={`card-net tabular ${
@@ -798,7 +811,7 @@ export function SettlementDetailView({
                                 : 'muted'
                           }`}
                         >
-                          {formatSignedMinor(sr.user_net_minor)}
+                          {formatSignedMinor(sr.user_net_minor, groupCurrency)}
                         </div>
                       </div>
                     </div>

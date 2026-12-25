@@ -252,11 +252,25 @@ export function SplitwiseSetupPanel({
                 Dates: {formatDateWithYear(selectedGroup.min_date)} – {formatDateWithYear(selectedGroup.max_date)}
               </span>
             )}
+            {selectedGroup.currency_counts &&
+              Object.keys(selectedGroup.currency_counts).length > 0 && (
+                <span>
+                  {' '}
+                  · Currencies:{' '}
+                  {Object.entries(selectedGroup.currency_counts)
+                    .sort(([a], [b]) => a.localeCompare(b))
+                    .map(([code, count]) => `${count.toLocaleString('en-US')} ${code}`)
+                    .join(', ')}
+                </span>
+              )}
+            {inspected.target_group_currency && (
+              <span> · Target group: {inspected.target_group_currency}</span>
+            )}
             {selectedGroup.skipped_deleted_count > 0 && (
               <span> · {selectedGroup.skipped_deleted_count} deleted skipped</span>
             )}
             {selectedGroup.skipped_non_usd_count > 0 && (
-              <span> · {selectedGroup.skipped_non_usd_count} non-USD skipped</span>
+              <span> · {selectedGroup.skipped_non_usd_count} unsupported currency skipped</span>
             )}
           </div>
         )}

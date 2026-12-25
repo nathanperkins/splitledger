@@ -4243,12 +4243,181 @@ dialog::backdrop {
   outline-offset: 2px;
 }
 
+/* Multi-currency & FX rate UI */
+.badge-fx {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.detail-fx-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+
+@media (max-width: 640px) {
+  .detail-fx-meta {
+    justify-content: flex-start;
+  }
+}
+
+.form-row-currency {
+  display: grid;
+  grid-template-columns: minmax(7rem, 8.25rem) minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: end;
+}
+
+@media (max-width: 400px) {
+  .form-row-currency {
+    grid-template-columns: 1fr;
+  }
+}
+
+.fx-panel {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  font-size: 0.8125rem;
+  min-inline-size: 0;
+}
+
+.fx-live-region {
+  display: grid;
+  gap: 0.625rem;
+  min-inline-size: 0;
+}
+
+.fx-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.fx-rate-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.fx-rate-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.35rem;
+}
+
+.fx-converted-preview {
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: var(--color-text);
+}
+
+@media (max-width: 480px) {
+  .fx-converted-preview {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.fx-prior-day-note {
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-warn-border);
+  background-color: var(--color-warn-bg);
+  color: var(--color-warn-fg);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.fx-error-inline {
+  margin: 0;
+  color: var(--color-danger-fg);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.fx-inline-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--color-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.fx-inline-btn:hover:not(:disabled) {
+  color: var(--color-accent-hover);
+}
+
+.fx-inline-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.fx-inline-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.fx-manual-row {
+  display: grid;
+  gap: 0.25rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.fx-manual-row label {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--color-text);
+}
+
+.fx-manual-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fx-manual-controls input {
+  flex: 1 1 9rem;
+  min-inline-size: 0;
+}
+
+.fx-clear-btn {
+  white-space: nowrap;
+}
+
 @media (forced-colors: active) {
   .card,
   .ledger-card,
   .top-header,
   .switcher-bar,
   .badge-category,
+  .badge-fx,
+  .fx-panel,
+  .fx-prior-day-note,
   .settings-category-chip,
   .settlement-pill-btn,
   .settlement-payment-row,
