@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/admin/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update maintenance mode
+         * @description Enables, updates live (preserving started_at), or disables maintenance mode. Global admins only.
+         */
+        put: operations["update-maintenance-status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/dev-switch": {
         parameters: {
             query?: never;
@@ -986,6 +1006,26 @@ export interface paths {
          * @description Atomically consumes a valid single-use invite link and adds the caller to the group.
          */
         post: operations["accept-invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get maintenance mode status
+         * @description Returns public maintenance mode state, notice message, start time, expected duration, and computed ETA.
+         */
+        get: operations["get-maintenance-status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2221,6 +2261,29 @@ export interface components {
             readonly $schema?: string;
             ok: boolean;
         };
+        MaintenanceStatusDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/MaintenanceStatusDTO.json
+             */
+            readonly $schema?: string;
+            /** @description Whether maintenance mode is currently active */
+            enabled: boolean;
+            /** @description Computed UTC RFC3339 estimated completion time (started_at + expected_duration_minutes), or null */
+            eta: string | null;
+            /**
+             * Format: int64
+             * @description Expected maintenance duration in minutes, or null when inactive
+             */
+            expected_duration_minutes: number | null;
+            /** @description Optional maintenance notice displayed to users */
+            message: string;
+            /** @description UTC RFC3339 timestamp when maintenance started, or null when inactive */
+            started_at: string | null;
+            /** @description UTC RFC3339 timestamp when maintenance state was last updated */
+            updated_at: string;
+        };
         MemberBalanceDTO: {
             /** Format: int64 */
             balance_minor: number;
@@ -3020,6 +3083,23 @@ export interface components {
             /** @description Whether Simplify Debts is enabled */
             simplify_debts?: boolean;
         };
+        UpdateMaintenanceInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UpdateMaintenanceInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Turn maintenance mode on (true) or off (false). Omit while active to update message or duration without resetting started_at. */
+            enabled?: boolean;
+            /**
+             * Format: int64
+             * @description Expected duration in minutes (1–10080). Required when turning maintenance mode on.
+             */
+            expected_duration_minutes?: number;
+            /** @description Optional note displayed to users during maintenance (max 500 characters) */
+            message?: string;
+        };
         UpdateMeInputBody: {
             /**
              * Format: uri
@@ -3128,6 +3208,8 @@ export interface components {
             email: string;
             /** @description Unique user identifier */
             id: string;
+            /** @description Whether this user is a global administrator */
+            is_admin: boolean;
             /** @description Whether this user is a non-loginable placeholder member */
             is_stub: boolean;
             /** @description Display name */
@@ -3160,6 +3242,39 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "update-maintenance-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMaintenanceInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceStatusDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "dev-switch-user": {
         parameters: {
             query?: never;
@@ -5210,6 +5325,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AcceptInviteOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-maintenance-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceStatusDTO"];
                 };
             };
             /** @description Error */

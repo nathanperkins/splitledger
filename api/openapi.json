@@ -3516,6 +3516,63 @@
         ],
         "type": "object"
       },
+      "MaintenanceStatusDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/MaintenanceStatusDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether maintenance mode is currently active",
+            "type": "boolean"
+          },
+          "eta": {
+            "description": "Computed UTC RFC3339 estimated completion time (started_at + expected_duration_minutes), or null",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_duration_minutes": {
+            "description": "Expected maintenance duration in minutes, or null when inactive",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "Optional maintenance notice displayed to users",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "UTC RFC3339 timestamp when maintenance started, or null when inactive",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "description": "UTC RFC3339 timestamp when maintenance state was last updated",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "message",
+          "started_at",
+          "expected_duration_minutes",
+          "eta",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "MemberBalanceDTO": {
         "additionalProperties": false,
         "properties": {
@@ -6005,6 +6062,37 @@
         },
         "type": "object"
       },
+      "UpdateMaintenanceInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateMaintenanceInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Turn maintenance mode on (true) or off (false). Omit while active to update message or duration without resetting started_at.",
+            "type": "boolean"
+          },
+          "expected_duration_minutes": {
+            "description": "Expected duration in minutes (1–10080). Required when turning maintenance mode on.",
+            "format": "int64",
+            "maximum": 10080,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "message": {
+            "description": "Optional note displayed to users during maintenance (max 500 characters)",
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "UpdateMeInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -6255,6 +6343,10 @@
             "description": "Unique user identifier",
             "type": "string"
           },
+          "is_admin": {
+            "description": "Whether this user is a global administrator",
+            "type": "boolean"
+          },
           "is_stub": {
             "description": "Whether this user is a non-loginable placeholder member",
             "type": "boolean"
@@ -6278,6 +6370,7 @@
           "avatar_photo_url",
           "venmo_handle",
           "is_stub",
+          "is_admin",
           "created_at"
         ],
         "type": "object"
@@ -6336,6 +6429,48 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/admin/maintenance": {
+      "put": {
+        "description": "Enables, updates live (preserving started_at), or disables maintenance mode. Global admins only.",
+        "operationId": "update-maintenance-status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMaintenanceInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceStatusDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update maintenance mode",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/api/auth/dev-switch": {
       "post": {
         "description": "Signs in as an existing user when DEV_AUTH=true and ENV is not production.",
@@ -9545,6 +9680,38 @@
         "summary": "Accept group invite",
         "tags": [
           "Groups"
+        ]
+      }
+    },
+    "/api/maintenance": {
+      "get": {
+        "description": "Returns public maintenance mode state, notice message, start time, expected duration, and computed ETA.",
+        "operationId": "get-maintenance-status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceStatusDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get maintenance mode status",
+        "tags": [
+          "System"
         ]
       }
     },

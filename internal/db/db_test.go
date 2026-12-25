@@ -2713,3 +2713,168 @@ func TestMultiCurrencyFXMigrationAndQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestMigration017To018MaintenanceMode(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_018.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-018 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "018_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if !slices.Contains(preVersions, "017_multi_currency_fx.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-018 migrations to include 017_multi_currency_fx.sql, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+	if _, err := preDB.ExecContext(ctx, `
+		INSERT INTO users (id, email, name, created_at) VALUES ('u_admin', 'admin@example.com', 'Admin', ?)
+	`, now); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("insert pre-upgrade user: %v", err)
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-018 db: %v", err)
+	}
+
+	// Open with db.Open to apply 018_maintenance_mode.sql.
+	sqlDB, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 018: %v", err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	q := sqlc.New(sqlDB)
+	if _, err := q.GetMaintenanceMode(ctx); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows before first upsert, got %v", err)
+	}
+
+	// Constraints: singleton id = 1, enabled IN (0, 1), expected_duration_minutes > 0.
+	checkCases := []struct {
+		name  string
+		query string
+	}{
+		{"id = 0", `INSERT INTO app_maintenance (id, enabled, message, updated_at) VALUES (0, 0, '', ?)`},
+		{"id = 2", `INSERT INTO app_maintenance (id, enabled, message, updated_at) VALUES (2, 0, '', ?)`},
+		{"enabled = -1", `INSERT INTO app_maintenance (id, enabled, message, updated_at) VALUES (1, -1, '', ?)`},
+		{"enabled = 2", `INSERT INTO app_maintenance (id, enabled, message, updated_at) VALUES (1, 2, '', ?)`},
+		{"expected_duration_minutes = 0", `INSERT INTO app_maintenance (id, enabled, message, expected_duration_minutes, updated_at) VALUES (1, 1, '', 0, ?)`},
+		{"expected_duration_minutes = -5", `INSERT INTO app_maintenance (id, enabled, message, expected_duration_minutes, updated_at) VALUES (1, 1, '', -5, ?)`},
+	}
+	for _, tc := range checkCases {
+		if _, err := sqlDB.ExecContext(ctx, tc.query, now); err == nil || !strings.Contains(err.Error(), "CHECK constraint failed") {
+			t.Errorf("%s: expected CHECK constraint failed error, got %v", tc.name, err)
+		}
+	}
+
+	// Foreign key constraint rejects unknown updated_by_user_id.
+	if _, err := q.UpsertMaintenanceMode(ctx, sqlc.UpsertMaintenanceModeParams{
+		Enabled:         0,
+		Message:         "",
+		UpdatedAt:       now,
+		UpdatedByUserID: sql.NullString{String: "u_nonexistent", Valid: true},
+	}); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Fatalf("expected FOREIGN KEY constraint failed for unknown updated_by_user_id, got %v", err)
+	}
+
+	// NULL duration with enabled = 0 is allowed.
+	offRow, err := q.UpsertMaintenanceMode(ctx, sqlc.UpsertMaintenanceModeParams{
+		Enabled:                 0,
+		Message:                 "",
+		StartedAt:               sql.NullString{},
+		ExpectedDurationMinutes: sql.NullInt64{},
+		UpdatedAt:               now,
+		UpdatedByUserID:         sql.NullString{String: "u_admin", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("upsert disabled maintenance row with NULL duration: %v", err)
+	}
+	if offRow.Enabled != 0 || offRow.ExpectedDurationMinutes.Valid {
+		t.Fatalf("unexpected disabled row: %+v", offRow)
+	}
+
+	// Enable via conflict path.
+	origStart := "2026-12-25T08:00:00.000000000Z"
+	upserted, err := q.UpsertMaintenanceMode(ctx, sqlc.UpsertMaintenanceModeParams{
+		Enabled:                 1,
+		Message:                 "Schema upgrade",
+		StartedAt:               sql.NullString{String: origStart, Valid: true},
+		ExpectedDurationMinutes: sql.NullInt64{Int64: 30, Valid: true},
+		UpdatedAt:               now,
+		UpdatedByUserID:         sql.NullString{String: "u_admin", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("upsert maintenance mode: %v", err)
+	}
+	if upserted.ID != 1 || upserted.Enabled != 1 || upserted.Message != "Schema upgrade" || upserted.ExpectedDurationMinutes.Int64 != 30 || upserted.StartedAt.String != origStart {
+		t.Fatalf("unexpected upserted row: %+v", upserted)
+	}
+
+	// Conflict update while enabled preserves existing started_at even if caller passes a newer one.
+	later := "2026-12-25T08:20:00.000000000Z"
+	updated, err := q.UpsertMaintenanceMode(ctx, sqlc.UpsertMaintenanceModeParams{
+		Enabled:                 1,
+		Message:                 "Extended upgrade",
+		StartedAt:               sql.NullString{String: later, Valid: true},
+		ExpectedDurationMinutes: sql.NullInt64{Int64: 60, Valid: true},
+		UpdatedAt:               later,
+		UpdatedByUserID:         sql.NullString{String: "u_admin", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("upsert live update: %v", err)
+	}
+	if updated.StartedAt.String != origStart || updated.Message != "Extended upgrade" || updated.ExpectedDurationMinutes.Int64 != 60 {
+		t.Fatalf("expected started_at preserved (%q) on live upsert, got %+v", origStart, updated)
+	}
+
+	// Deleting the referenced user should set updated_by_user_id to NULL rather than failing.
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = 'u_admin'`); err != nil {
+		t.Fatalf("delete referenced user: %v", err)
+	}
+	afterDel, err := q.GetMaintenanceMode(ctx)
+	if err != nil {
+		t.Fatalf("get maintenance mode after user delete: %v", err)
+	}
+	if afterDel.UpdatedByUserID.Valid {
+		t.Fatalf("expected updated_by_user_id NULL after user delete, got %+v", afterDel.UpdatedByUserID)
+	}
+}

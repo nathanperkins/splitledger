@@ -42,6 +42,16 @@ type Adjustment struct {
 	UpdatedAt            string         `json:"updated_at"`
 }
 
+type AppMaintenance struct {
+	ID                      int64          `json:"id"`
+	Enabled                 int64          `json:"enabled"`
+	Message                 string         `json:"message"`
+	StartedAt               sql.NullString `json:"started_at"`
+	ExpectedDurationMinutes sql.NullInt64  `json:"expected_duration_minutes"`
+	UpdatedAt               string         `json:"updated_at"`
+	UpdatedByUserID         sql.NullString `json:"updated_by_user_id"`
+}
+
 type Attachment struct {
 	ID          string `json:"id"`
 	GroupID     string `json:"group_id"`

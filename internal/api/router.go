@@ -32,6 +32,7 @@ type Deps struct {
 	Sessions      *auth.SessionManager
 	OAuth         auth.OAuthConfig
 	AllowedEmails []string
+	AdminEmails   []string
 	Storage       storage.Adapter
 	Receipts      receipt.Extractor
 	StatementPDF  statement.PDFExtractor
@@ -46,6 +47,7 @@ type server struct {
 	devAuthEnabled      bool
 	isProd              bool
 	allowedEmails       map[string]struct{}
+	adminEmails         map[string]struct{}
 	receiptSem          chan struct{}
 	receiptLimiter      *receiptRateLimiter
 	importSem           chan struct{}
@@ -79,26 +81,31 @@ func IsDevEnv(normEnv string) bool {
 	}
 }
 
-// NewRouter constructs the Chi router and Huma v2 API with all routes registered.
-func NewRouter(deps Deps) (*chi.Mux, huma.API) {
-	normEnv := strings.ToLower(strings.TrimSpace(deps.Env))
-	isProd := normEnv == "production"
-	var allowedEmails map[string]struct{}
-	for _, raw := range deps.AllowedEmails {
+func normalizeEmailSet(list []string) map[string]struct{} {
+	var out map[string]struct{}
+	for _, raw := range list {
 		email := strings.ToLower(strings.TrimSpace(raw))
 		if email == "" {
 			continue
 		}
-		if allowedEmails == nil {
-			allowedEmails = make(map[string]struct{}, len(deps.AllowedEmails))
+		if out == nil {
+			out = make(map[string]struct{}, len(list))
 		}
-		allowedEmails[email] = struct{}{}
+		out[email] = struct{}{}
 	}
+	return out
+}
+
+// NewRouter constructs the Chi router and Huma v2 API with all routes registered.
+func NewRouter(deps Deps) (*chi.Mux, huma.API) {
+	normEnv := strings.ToLower(strings.TrimSpace(deps.Env))
+	isProd := normEnv == "production"
 	s := &server{
 		deps:                deps,
 		devAuthEnabled:      deps.DevAuth && IsDevEnv(normEnv),
 		isProd:              isProd,
-		allowedEmails:       allowedEmails,
+		allowedEmails:       normalizeEmailSet(deps.AllowedEmails),
+		adminEmails:         normalizeEmailSet(deps.AdminEmails),
 		receiptSem:          make(chan struct{}, maxConcurrentReceiptScans),
 		receiptLimiter:      newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
 		importSem:           make(chan struct{}, maxConcurrentImportParses),
@@ -118,11 +125,13 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	if deps.Sessions != nil && deps.Queries != nil {
 		r.Use(auth.AuthMiddleware(deps.Sessions, deps.Queries))
 	}
+	r.Use(s.maintenanceModeMiddleware)
 
 	cfg := huma.DefaultConfig("SplitLedger API", "0.1.0")
 	humaAPI := humachi.New(r, cfg)
 
 	s.registerHealthRoutes(humaAPI)
+	s.registerMaintenanceRoutes(humaAPI)
 	s.registerAuthRoutes(r, humaAPI)
 	s.registerAvatarRoutes(r)
 	s.registerGroupRoutes(humaAPI)

@@ -97,6 +97,10 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("ALLOWED_EMAILS configuration: %w", err)
 	}
+	adminEmails, err := parseAdminEmails(os.Getenv("ADMIN_EMAILS"))
+	if err != nil {
+		return fmt.Errorf("ADMIN_EMAILS configuration: %w", err)
+	}
 	allowAnyEmail, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("ALLOW_ANY_EMAIL")))
 	if isProd && oauthCfg.Configured() && len(allowedEmails) == 0 && !allowAnyEmail {
 		return fmt.Errorf("ALLOWED_EMAILS must be set in production when Google OAuth is configured (or set ALLOW_ANY_EMAIL=true)")
@@ -127,6 +131,7 @@ func run() error {
 		Sessions:      sessions,
 		OAuth:         oauthCfg,
 		AllowedEmails: allowedEmails,
+		AdminEmails:   adminEmails,
 		Storage:       localStore,
 		Receipts:      receiptScanner,
 		StatementPDF:  statementPDF,
@@ -177,8 +182,8 @@ func run() error {
 	if strings.HasPrefix(listenAddr, ":") {
 		displayAddr = "localhost" + listenAddr
 	}
-	if len(allowedEmails) > 0 {
-		log.Printf("SplitLedger server listening on http://%s (env=%s, dev_auth=%t, allowed_emails=%d)", displayAddr, env, devAuth, len(allowedEmails))
+	if len(allowedEmails) > 0 || len(adminEmails) > 0 {
+		log.Printf("SplitLedger server listening on http://%s (env=%s, dev_auth=%t, allowed_emails=%d, admin_emails=%d)", displayAddr, env, devAuth, len(allowedEmails), len(adminEmails))
 	} else {
 		log.Printf("SplitLedger server listening on http://%s (env=%s, dev_auth=%t)", displayAddr, env, devAuth)
 	}
@@ -193,6 +198,14 @@ func run() error {
 }
 
 func parseAllowedEmails(raw string) ([]string, error) {
+	return parseEmailAllowlist("ALLOWED_EMAILS", raw)
+}
+
+func parseAdminEmails(raw string) ([]string, error) {
+	return parseEmailAllowlist("ADMIN_EMAILS", raw)
+}
+
+func parseEmailAllowlist(envName, raw string) ([]string, error) {
 	if raw == "" {
 		return nil, nil
 	}
@@ -205,7 +218,7 @@ func parseAllowedEmails(raw string) ([]string, error) {
 		}
 		local, domain, ok := strings.Cut(email, "@")
 		if !ok || local == "" || domain == "" || strings.ContainsAny(email, " \t\r\n") {
-			return nil, fmt.Errorf("invalid email entry in ALLOWED_EMAILS")
+			return nil, fmt.Errorf("invalid email entry in %s", envName)
 		}
 		if _, exists := seen[email]; exists {
 			continue
@@ -214,7 +227,7 @@ func parseAllowedEmails(raw string) ([]string, error) {
 		out = append(out, email)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("ALLOWED_EMAILS is set but contains no valid email addresses")
+		return nil, fmt.Errorf("%s is set but contains no valid email addresses", envName)
 	}
 	return out, nil
 }

@@ -163,6 +163,38 @@ func TestParseAllowedEmails(t *testing.T) {
 	}
 }
 
+func TestParseAdminEmails(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		want    []string
+		wantErr bool
+	}{
+		{"empty", "", nil, false},
+		{"whitespace only fails closed", "  , , ", nil, true},
+		{"invalid entry missing @", "admin@example.com, bad", nil, true},
+		{"invalid entry internal space", "bad admin@example.com", nil, true},
+		{"normalizes and deduplicates", " Admin@Example.com, ops@example.com , admin@example.com ", []string{"admin@example.com", "ops@example.com"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseAdminEmails(tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseAdminEmails(%q) error = nil, want error", tc.raw)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseAdminEmails(%q) unexpected error: %v", tc.raw, err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("parseAdminEmails(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveListenAddr(t *testing.T) {
 	cases := []struct {
 		bindAddr string

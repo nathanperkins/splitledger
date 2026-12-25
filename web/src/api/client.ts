@@ -512,17 +512,45 @@ const normImportDraft = (raw: RawImportDraftDTO): ImportDraftDTO => ({
   rows: (raw.rows ?? []).map(normImportDraftRow),
 });
 
+export type MaintenanceStatusDTO = components['schemas']['MaintenanceStatusDTO'];
+
+export interface MaintenanceState {
+  enabled: boolean;
+  message: string;
+  started_at?: string | null;
+  expected_duration_minutes?: number | null;
+  eta?: string | null;
+  updated_at?: string;
+}
+
+type MaintenanceListener = (state: MaintenanceState) => void;
+const maintenanceListeners = new Set<MaintenanceListener>();
+
+export function onMaintenanceBlocked(listener: MaintenanceListener): () => void {
+  maintenanceListeners.add(listener);
+  return () => {
+    maintenanceListeners.delete(listener);
+  };
+}
+
+function notifyMaintenanceBlocked(state: MaintenanceState): void {
+  for (const listener of maintenanceListeners) {
+    listener(state);
+  }
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly details: string[];
   readonly code?: string;
   readonly allowGeminiRetry?: boolean;
+  readonly maintenance?: MaintenanceState;
 
   constructor(
     status: number,
     message: string,
     details: string[] = [],
-    meta: { code?: string; allowGeminiRetry?: boolean } = {},
+    meta: { code?: string; allowGeminiRetry?: boolean; maintenance?: MaintenanceState } = {},
   ) {
     super(message);
     this.name = 'ApiError';
@@ -530,6 +558,7 @@ export class ApiError extends Error {
     this.details = details;
     this.code = meta.code;
     this.allowGeminiRetry = meta.allowGeminiRetry;
+    this.maintenance = meta.maintenance;
   }
 }
 
@@ -615,6 +644,19 @@ export const api = {
     }),
 
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  getMaintenanceStatus: (signal?: AbortSignal) =>
+    request<MaintenanceStatusDTO>('/api/maintenance', { signal }),
+
+  updateMaintenanceStatus: (body: {
+    enabled?: boolean;
+    message?: string;
+    expected_duration_minutes?: number;
+  }) =>
+    request<MaintenanceStatusDTO>('/api/admin/maintenance', {
+      method: 'PUT',
+      body,
+    }),
 
   listGroups: async (signal?: AbortSignal) => {
     const res = await request<{ groups: RawGroupSummaryDTO[] | null }>('/api/groups', {
@@ -1501,6 +1543,7 @@ async function readApiError(res: Response, fallback: string): Promise<ApiError> 
   const details: string[] = [];
   let code: string | undefined;
   let allowGeminiRetry: boolean | undefined;
+  let maintenance: MaintenanceState | undefined;
   const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
   if (contentType.includes('json')) {
     try {
@@ -1509,12 +1552,33 @@ async function readApiError(res: Response, fallback: string): Promise<ApiError> 
         message?: unknown;
         code?: unknown;
         allow_gemini_retry?: unknown;
+        maintenance?: unknown;
       };
       if (typeof parsed.code === 'string' && parsed.code.trim()) {
         code = parsed.code.trim();
       }
       if (parsed.allow_gemini_retry === true) {
         allowGeminiRetry = true;
+      }
+      if (
+        res.status === 503 &&
+        parsed.maintenance &&
+        typeof parsed.maintenance === 'object'
+      ) {
+        const m = parsed.maintenance as Record<string, unknown>;
+        if (m.enabled === true) {
+          maintenance = {
+            enabled: true,
+            message: typeof m.message === 'string' ? m.message : '',
+            started_at: typeof m.started_at === 'string' ? m.started_at : null,
+            expected_duration_minutes:
+              typeof m.expected_duration_minutes === 'number'
+                ? m.expected_duration_minutes
+                : null,
+            eta: typeof m.eta === 'string' ? m.eta : null,
+            updated_at: typeof m.updated_at === 'string' ? m.updated_at : undefined,
+          };
+        }
       }
       if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
         message = parsed.detail.trim();
@@ -1549,7 +1613,10 @@ async function readApiError(res: Response, fallback: string): Promise<ApiError> 
       // Keep HTTP fallback message
     }
   }
-  return new ApiError(res.status, message, details, { code, allowGeminiRetry });
+  if (maintenance) {
+    notifyMaintenanceBlocked(maintenance);
+  }
+  return new ApiError(res.status, message, details, { code, allowGeminiRetry, maintenance });
 }
 
 function parseContentDispositionFilename(

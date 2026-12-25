@@ -317,6 +317,8 @@ export function ProfileSettingsDialog({
   onUpdated,
   onSynced,
   onLogout,
+  maintenanceEnabled,
+  onOpenMaintenance,
 }: {
   open: boolean;
   onClose: () => void;
@@ -324,6 +326,8 @@ export function ProfileSettingsDialog({
   onUpdated: (user: UserDTO) => void;
   onSynced?: (user: UserDTO) => void;
   onLogout: () => void;
+  maintenanceEnabled?: boolean;
+  onOpenMaintenance?: () => void;
 }) {
   return (
     <ModalDialog
@@ -338,6 +342,8 @@ export function ProfileSettingsDialog({
         onUpdated={onUpdated}
         onSynced={onSynced}
         onLogout={onLogout}
+        maintenanceEnabled={maintenanceEnabled}
+        onOpenMaintenance={onOpenMaintenance}
       />
     </ModalDialog>
   );
@@ -566,12 +572,16 @@ function ProfileSettingsForm({
   onUpdated,
   onSynced,
   onLogout,
+  maintenanceEnabled,
+  onOpenMaintenance,
 }: {
   user: UserDTO;
   onCancel: () => void;
   onUpdated: (user: UserDTO) => void;
   onSynced?: (user: UserDTO) => void;
   onLogout: () => void;
+  maintenanceEnabled?: boolean;
+  onOpenMaintenance?: () => void;
 }) {
   const [name, setName] = useState(user.name);
   const [venmoHandle, setVenmoHandle] = useState(user.venmo_handle);
@@ -864,6 +874,32 @@ function ProfileSettingsForm({
       </div>
 
       <PushNotificationsSection userId={user.id} />
+
+      {user.is_admin && onOpenMaintenance && (
+        <section className="notifications-section" aria-labelledby="profile-admin-heading">
+          <div className="notifications-row">
+            <div>
+              <h2 id="profile-admin-heading" className="notifications-title">
+                Maintenance Mode
+              </h2>
+              <p className="notifications-status" role="status">
+                {maintenanceEnabled ? 'Active (non-admins blocked)' : 'Off'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={maintenanceEnabled ? 'btn btn-danger btn-sm' : 'btn btn-sm'}
+              disabled={controlsDisabled}
+              onClick={onOpenMaintenance}
+            >
+              {maintenanceEnabled ? 'Manage Maintenance' : 'Turn On Maintenance'}
+            </button>
+          </div>
+          <p className="hint" style={{ margin: 0 }}>
+            Global admin control: temporarily block non-admin users during upgrades.
+          </p>
+        </section>
+      )}
 
       <div className="flex-between" style={{ paddingTop: '0.5rem', borderTop: '1px solid var(--color-border)' }}>
         <button type="button" className="btn btn-danger btn-sm" onClick={onLogout} disabled={controlsDisabled}>
