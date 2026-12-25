@@ -15,6 +15,8 @@ import urllib.request
 
 from playwright.sync_api import Page, Response, expect, sync_playwright
 
+from nav_helpers import close_app_menu, open_app_menu, open_profile, select_group, switch_demo_user
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -214,8 +216,24 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.go_forward(wait_until="networkidle")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
+            # Verify single-row top header & AppMenu keyboard/outside-click behavior.
+            expect(page.locator("nav.switcher-bar")).to_have_count(0)
+            menu_trigger = page.get_by_role("button", name="Open menu")
+            expect(menu_trigger).to_have_attribute("aria-expanded", "false")
+            menu_panel = open_app_menu(page)
+            expect(menu_trigger).to_have_attribute("aria-expanded", "true")
+            expect(
+                menu_panel.get_by_role("group", name="Groups").get_by_role("button", name="Household")
+            ).to_have_attribute("aria-current", "true")
+            page.keyboard.press("Escape")
+            expect(menu_panel).to_be_hidden()
+            expect(menu_trigger).to_be_focused()
+            open_app_menu(page)
+            page.locator("#your-balance-heading").click()
+            expect(menu_panel).to_be_hidden()
+
             # Switch group Household -> Tahoe Trip -> Activity -> Back to Household -> open expense detail.
-            page.get_by_role("group", name="Groups").get_by_role("button", name="Tahoe Trip").click()
+            select_group(page, "Tahoe Trip")
             expect(page.locator("#your-balance-heading")).to_contain_text("Tahoe Trip")
             expect(page).to_have_url(f"{base_url}/groups/{tahoe_id}/ledger")
             expect(page).to_have_title("Ledger · Tahoe Trip · SplitLedger")
@@ -224,7 +242,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page).to_have_url(f"{base_url}/groups/{tahoe_id}/activity")
 
             # Navigate back to Household to open an open expense (Sam is settled up in Tahoe Trip).
-            page.get_by_role("group", name="Groups").get_by_role("button", name="Household").click()
+            select_group(page, "Household")
             expect(page.locator("#your-balance-heading")).to_contain_text("Household")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
@@ -351,8 +369,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
             # Switch to Alex and create a private group Sam does not belong to, then test cross-user devSwitch fallback.
-            page.get_by_role("group", name="Switch demo user").get_by_role("button", name="Alex").click()
-            expect(page.get_by_role("button", name="Alex (@alex-demo)")).to_be_visible()
+            switch_demo_user(page, "Alex")
+            menu_panel = open_app_menu(page)
+            expect(menu_panel.get_by_role("button", name="Alex (@alex-demo)")).to_be_visible()
+            close_app_menu(page)
             alex_only_id = page.evaluate(
                 """async () => {
                     const res = await fetch('/api/groups', {
@@ -373,9 +393,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("#your-balance-heading")).to_contain_text("Alex Solo")
             expect(page).to_have_url(f"{base_url}/groups/{alex_only_id}/ledger")
 
-            # Logout clears URL to '/' so no private IDs stay in the address bar.
-            page.get_by_role("button", name="Alex (@alex-demo)").click()
-            page.locator("dialog[open]").get_by_role("button", name="Sign Out").click()
+            # Logout directly from AppMenu clears URL to '/' so no private IDs stay in the address bar.
+            menu_panel = open_app_menu(page)
+            menu_panel.get_by_role("button", name="Sign Out").click()
             expect(page.get_by_text("Local Dev Sign-In")).to_be_visible()
             expect(page).to_have_url(f"{base_url}/")
 
@@ -385,8 +405,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("#your-balance-heading")).to_contain_text("Household")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
-            # Sign out and verify open-redirect payload in splitledger.pending_route is ignored and cleared.
-            page.get_by_role("button", name="Sam (@sam-demo)").click()
+            # Sign out via Profile dialog and verify open-redirect payload in splitledger.pending_route is ignored and cleared.
+            open_profile(page, "Sam (@sam-demo)")
             page.locator("dialog[open]").get_by_role("button", name="Sign Out").click()
             expect(page.get_by_text("Local Dev Sign-In")).to_be_visible()
             page.evaluate(

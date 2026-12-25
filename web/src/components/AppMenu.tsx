@@ -1,0 +1,234 @@
+import { useEffect, useRef } from 'react';
+import type { GroupSummaryDTO, UserDTO } from '../api/client';
+import { UserAvatar } from './UserAvatar';
+
+interface AppMenuProps {
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  groups: GroupSummaryDTO[];
+  activeGroupId: string | null;
+  onSelectGroup: (groupId: string) => void;
+  onNewGroup: () => void;
+  devUsers: UserDTO[];
+  user: UserDTO;
+  onDevSwitch: (userId: string) => void;
+  onOpenProfile: () => void;
+  onLogout: () => void;
+}
+
+export function AppMenu({
+  open,
+  onToggle,
+  onClose,
+  groups,
+  activeGroupId,
+  onSelectGroup,
+  onNewGroup,
+  devUsers,
+  user,
+  onDevSwitch,
+  onOpenProfile,
+  onLogout,
+}: AppMenuProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && !containerRef.current?.contains(target)) {
+        onClose();
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        const shouldRestoreFocus = containerRef.current?.contains(document.activeElement);
+        onClose();
+        if (shouldRestoreFocus) {
+          triggerRef.current?.focus();
+        }
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, onClose]);
+
+  return (
+    <div className="app-menu" ref={containerRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="app-menu-trigger"
+        aria-label="Open menu"
+        aria-expanded={open}
+        aria-controls="app-menu-panel"
+        onClick={onToggle}
+      >
+        {open ? (
+          <svg
+            width={20}
+            height={20}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <line x1="6" y1="6" x2="18" y2="18" />
+            <line x1="18" y1="6" x2="6" y2="18" />
+          </svg>
+        ) : (
+          <svg
+            width={20}
+            height={20}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <line x1="4" y1="6" x2="20" y2="6" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="18" x2="20" y2="18" />
+          </svg>
+        )}
+      </button>
+
+      {open && (
+        <nav id="app-menu-panel" className="app-menu-panel" aria-label="App menu">
+          {groups.length > 0 && (
+            <div className="app-menu-section">
+              <div className="app-menu-section-label">Groups</div>
+              <div className="app-menu-list" role="group" aria-label="Groups">
+                {groups.map((g) => {
+                  const isActive = g.id === activeGroupId;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      className="app-menu-item"
+                      aria-current={isActive ? 'true' : undefined}
+                      onClick={() => {
+                        onClose();
+                        onSelectGroup(g.id);
+                      }}
+                    >
+                      {g.icon ? (
+                        <>
+                          <span className="app-menu-item-icon">{g.icon}</span>{' '}
+                        </>
+                      ) : null}
+                      <span className="app-menu-item-label">{g.name}</span>
+                      {isActive && (
+                        <span className="app-menu-item-check" aria-hidden="true">
+                          ✓
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="app-menu-item app-menu-item-action"
+            onClick={() => {
+              onClose();
+              onNewGroup();
+            }}
+          >
+            <span className="app-menu-item-label">+ New Group</span>
+          </button>
+
+          {devUsers.length > 0 && (
+            <>
+              <hr className="app-menu-divider" aria-hidden="true" />
+              <div className="app-menu-section">
+                <div className="app-menu-section-label">Switch demo user</div>
+                <div className="app-menu-list" role="group" aria-label="Switch demo user">
+                  {devUsers.map((u) => {
+                    const isCurrent = u.id === user.id;
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        className="app-menu-item"
+                        aria-pressed={isCurrent}
+                        onClick={() => {
+                          onClose();
+                          onDevSwitch(u.id);
+                        }}
+                      >
+                        <UserAvatar user={u} size="sm" />
+                        <span className="app-menu-item-label">
+                          {u.name}
+                          {isCurrent ? ' (You)' : ''}
+                        </span>
+                        {isCurrent && (
+                          <span className="app-menu-item-check" aria-hidden="true">
+                            ✓
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
+          <hr className="app-menu-divider" aria-hidden="true" />
+
+          <div className="app-menu-section">
+            <button
+              type="button"
+              className="app-menu-item app-menu-profile-btn"
+              onClick={() => {
+                onClose();
+                onOpenProfile();
+              }}
+            >
+              <UserAvatar user={user} size="sm" />
+              <span className="app-menu-profile-text">
+                <span className="app-menu-item-label">
+                  {user.name}
+                  {user.venmo_handle ? ` (@${user.venmo_handle})` : ''}
+                </span>
+                <span className="app-menu-item-sub" aria-hidden="true">
+                  Profile &amp; avatar
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="app-menu-item app-menu-item-danger"
+              onClick={() => {
+                onClose();
+                onLogout();
+              }}
+            >
+              <span className="app-menu-item-label">Sign Out</span>
+            </button>
+          </div>
+        </nav>
+      )}
+    </div>
+  );
+}

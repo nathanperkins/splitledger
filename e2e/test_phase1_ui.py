@@ -13,6 +13,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import close_app_menu, open_app_menu, select_group, switch_demo_user
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -74,8 +76,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             attach_error_listeners(mpage, console_errors, page_errors)
             mpage.goto(base_url, wait_until="networkidle")
             mpage.get_by_role("button", name="Sam").click()
-            mgroups_nav = mpage.get_by_role("group", name="Groups")
-            expect(mgroups_nav.get_by_role("button", name="Household")).to_be_visible()
+            mmenu = open_app_menu(mpage)
+            expect(mmenu.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            close_app_menu(mpage)
             expect(mpage.get_by_text("Your Balance ·")).to_be_visible()
             expect(mpage.locator(".balance-amount")).to_have_text("-$158.10")
             expect(mpage.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
@@ -105,8 +108,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Sign in as Alex via local dev auth switcher
             page.get_by_role("button", name="Alex").click()
-            groups_nav = page.get_by_role("group", name="Groups")
-            expect(groups_nav.get_by_role("button", name="Household")).to_be_visible()
+            dmenu = open_app_menu(page)
+            expect(dmenu.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            close_app_menu(page)
             expect(page.get_by_text("Your Balance ·")).to_be_visible()
             expect(page.locator(".balance-amount")).to_have_text("+$158.10")
             expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
@@ -365,15 +369,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator(".balance-amount")).to_have_text("+$150.10")
 
             # Scenario 2: Switch to Tahoe Trip -> Sam -> All settled up & personal settlement line
-            groups_nav.get_by_role("button", name="Tahoe Trip").click()
-            page.get_by_role("button", name="Sam", exact=True).click()
+            select_group(page, "Tahoe Trip")
+            switch_demo_user(page, "Sam", exact=True)
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
             expect(page.get_by_text("✓ All settled up")).to_be_visible()
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_have_count(0)
             maybe_shot(page, shot_dir, "desktop-tahoe-sam-settled.png", full_page=True)
 
             # Switch back to Household as Sam for Settle Up Venmo check
-            groups_nav.get_by_role("button", name="Household").click()
+            select_group(page, "Household")
             expect(page.locator(".balance-amount")).to_have_text("-$150.10")
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
 
