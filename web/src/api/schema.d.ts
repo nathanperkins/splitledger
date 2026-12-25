@@ -1116,6 +1116,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/push/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send test Web Push notification
+         * @description Sends a test Web Push notification to all subscriptions owned by the authenticated user.
+         */
+        post: operations["test-push"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/receipts/config": {
         parameters: {
             query?: never;
@@ -2635,6 +2655,36 @@ export interface components {
             endpoint: string;
             id: string;
             updated_at: string;
+        };
+        PushTestResultDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PushTestResultDTO.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Number of subscriptions where delivery failed
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Number of expired subscriptions pruned
+             */
+            gone: number;
+            /** @description Truncated error message from the first failed delivery, if any */
+            last_error?: string;
+            /**
+             * Format: int64
+             * @description Number of subscriptions that accepted the notification
+             */
+            sent: number;
+            /**
+             * Format: int64
+             * @description Number of active push subscriptions targeted
+             */
+            targets: number;
         };
         ReactionBody: {
             /**
@@ -5698,6 +5748,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "test-push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushTestResultDTO"];
                 };
             };
             /** @description Error */

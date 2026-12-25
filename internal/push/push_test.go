@@ -1,15 +1,18 @@
 package push
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +33,18 @@ func (m *memStore) ListGroupSubscriptions(_ context.Context, _ string) ([]Subscr
 	defer m.mu.Unlock()
 	out := make([]Subscription, len(m.subs))
 	copy(out, m.subs)
+	return out, nil
+}
+
+func (m *memStore) ListUserSubscriptions(_ context.Context, userID string) ([]Subscription, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Subscription
+	for _, s := range m.subs {
+		if s.UserID == userID {
+			out = append(out, s)
+		}
+	}
 	return out, nil
 }
 
@@ -416,5 +431,128 @@ func TestValidateRelativeURL(t *testing.T) {
 		if got := ValidateRelativeURL(in); got != want {
 			t.Errorf("ValidateRelativeURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestNotifyGroupSummaryLogging(t *testing.T) {
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	}()
+
+	// Zero targets still emits a summary line.
+	emptySvc := NewService(&memStore{}, &stubSender{}, "test-vapid-pub")
+	emptySvc.NotifyGroup(context.Background(), "g_empty", "u_alex", Message{Title: "Empty", Body: "Test"})
+	if !strings.Contains(logBuf.String(), "push: group=g_empty targets=0 sent=0 gone=0 failed=0") {
+		t.Fatalf("expected zero-target summary log, got %q", logBuf.String())
+	}
+
+	logBuf.Reset()
+	store := &memStore{
+		subs: []Subscription{
+			{ID: "s_ok", UserID: "u_sam", Endpoint: "https://push.example.com/secret-ok", P256dh: "k", Auth: "a"},
+			{ID: "s_gone", UserID: "u_sam", Endpoint: "https://push.example.com/secret-gone", P256dh: "k", Auth: "a"},
+			{ID: "s_err", UserID: "u_jordan", Endpoint: "https://push.example.com/secret-err", P256dh: "k", Auth: "a"},
+			{ID: "s_actor", UserID: "u_alex", Endpoint: "https://push.example.com/secret-actor", P256dh: "k", Auth: "a"},
+		},
+	}
+	sender := &stubSender{
+		errFor: map[string]error{
+			"s_gone": ErrSubscriptionGone,
+			"s_err":  errors.New("temporary 503"),
+		},
+	}
+	svc := NewService(store, sender, "test-vapid-pub")
+	svc.NotifyGroup(context.Background(), "g_home", "u_alex", Message{Title: "Household", Body: "Test"})
+
+	logs := logBuf.String()
+	if !strings.Contains(logs, "push: pruned gone subscription s_gone") {
+		t.Fatalf("expected prune log for s_gone, got %q", logs)
+	}
+	if !strings.Contains(logs, "push: group=g_home targets=3 sent=1 gone=1 failed=1") {
+		t.Fatalf("expected group summary log, got %q", logs)
+	}
+	if strings.Contains(logs, "secret-") || strings.Contains(logs, "push.example.com") {
+		t.Fatalf("logs must not leak push endpoints, got %q", logs)
+	}
+}
+
+func TestNotifyUserResultAndErrorTruncation(t *testing.T) {
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	}()
+
+	// Disabled service returns zero Result.
+	if got := (*Service)(nil).NotifyUser(context.Background(), "u_alex", Message{Title: "Test"}); got != (Result{}) {
+		t.Fatalf("expected zero Result for disabled service, got %+v", got)
+	}
+
+	store := &memStore{
+		subs: []Subscription{
+			{ID: "s_alex_ok", UserID: "u_alex", Endpoint: "https://push.example.com/alex-ok", P256dh: "k", Auth: "a"},
+			{ID: "s_alex_gone", UserID: "u_alex", Endpoint: "https://push.example.com/alex-gone", P256dh: "k", Auth: "a"},
+			{ID: "s_alex_fail", UserID: "u_alex", Endpoint: "https://push.example.com/alex-fail-secret", P256dh: "k", Auth: "a"},
+			{ID: "s_sam_other", UserID: "u_sam", Endpoint: "https://push.example.com/sam-other", P256dh: "k", Auth: "a"},
+		},
+	}
+	longReason := strings.Repeat("x", maxLogErrRunes+50)
+	sender := &stubSender{
+		errFor: map[string]error{
+			"s_alex_gone": ErrSubscriptionGone,
+			"s_alex_fail": &url.Error{
+				Op:  "Post",
+				URL: "https://push.example.com/alex-fail-secret",
+				Err: errors.New(longReason),
+			},
+		},
+	}
+	svc := NewService(store, sender, "test-vapid-pub")
+	res := svc.NotifyUser(context.Background(), "u_alex", Message{
+		Title: "SplitLedger",
+		Body:  "Test notification",
+		URL:   "https://evil.example/phish",
+		Tag:   "push-test",
+	})
+
+	if res.Targets != 3 || res.Sent != 1 || res.Gone != 1 || res.Failed != 1 {
+		t.Fatalf("unexpected NotifyUser result: %+v", res)
+	}
+	if len([]rune(res.LastError)) != maxLogErrRunes {
+		t.Fatalf("expected LastError truncated to %d runes, got %d (%q)", maxLogErrRunes, len([]rune(res.LastError)), res.LastError)
+	}
+	if strings.Contains(res.LastError, "alex-fail-secret") {
+		t.Fatalf("LastError leaked raw endpoint URL: %q", res.LastError)
+	}
+	if len(store.deleted) != 1 || store.deleted[0] != "s_alex_gone" {
+		t.Fatalf("expected s_alex_gone pruned, got %v", store.deleted)
+	}
+	for _, c := range sender.calls {
+		if c.sub.UserID != "u_alex" {
+			t.Fatalf("NotifyUser must only send to target user, sent to %s", c.sub.UserID)
+		}
+		if c.msg.URL != "/" {
+			t.Fatalf("expected sanitized URL '/', got %q", c.msg.URL)
+		}
+	}
+	logs := logBuf.String()
+	if !strings.Contains(logs, "push: test user=u_alex targets=3 sent=1 gone=1 failed=1") {
+		t.Fatalf("expected test summary log, got %q", logs)
+	}
+	if !strings.Contains(logs, "push: pruned gone subscription s_alex_gone") {
+		t.Fatalf("expected prune log for s_alex_gone, got %q", logs)
+	}
+	if strings.Contains(logs, "alex-fail-secret") || strings.Contains(logs, "push.example.com") {
+		t.Fatalf("logs leaked push endpoint URL: %q", logs)
 	}
 }

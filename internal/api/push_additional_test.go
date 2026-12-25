@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 func subscribeUserForPush(t *testing.T, env *pushInviteEnv, userID, endpoint string) {
@@ -740,5 +742,96 @@ func TestInviteAcceptAndMergeStubPushNotifications(t *testing.T) {
 		if ev.msg.Tag != "group-"+env.group.ID {
 			t.Fatalf("unexpected merge stub tag: %q", ev.msg.Tag)
 		}
+	}
+}
+
+func TestPushTestEndpoint(t *testing.T) {
+	// 1. Disabled push returns 503 with clear message.
+	disabledEnv := newPushInviteEnv(t, false)
+	resp, body := disabledEnv.do(t, http.MethodPost, "/api/push/test", nil, disabledEnv.alex.ID)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when push disabled, got %d: %s", resp.StatusCode, string(body))
+	}
+	if !strings.Contains(string(body), "Web Push is not configured on this server.") {
+		t.Fatalf("unexpected disabled message: %s", string(body))
+	}
+
+	// 2. Unauthenticated returns 401.
+	env := newPushInviteEnv(t, true)
+	resp, body = env.do(t, http.MethodPost, "/api/push/test", nil, "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when unauthenticated, got %d: %s", resp.StatusCode, string(body))
+	}
+
+	// 3. No subscriptions returns zero counts.
+	resp, body = env.do(t, http.MethodPost, "/api/push/test", nil, env.jordan.ID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with zero targets, got %d: %s", resp.StatusCode, string(body))
+	}
+	var res api.PushTestResultDTO
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatalf("decode result: %v", err)
+	}
+	if res.Targets != 0 || res.Sent != 0 || res.Gone != 0 || res.Failed != 0 || res.LastError != "" {
+		t.Fatalf("expected zero PushTestResultDTO, got %+v", res)
+	}
+
+	// 4. Sends ONLY to caller's own subscriptions, prunes gone, and reports exact counts + last_error.
+	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex-ok")
+	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex-gone")
+	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex-fail")
+	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam-other")
+
+	env.sender.mu.Lock()
+	env.sender.errFor["https://push.example.com/alex-gone"] = push.ErrSubscriptionGone
+	env.sender.errFor["https://push.example.com/alex-fail"] = errors.New("push service returned HTTP 502")
+	env.sender.mu.Unlock()
+	env.sender.reset()
+
+	resp, body = env.do(t, http.MethodPost, "/api/push/test", nil, env.alex.ID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on test push, got %d: %s", resp.StatusCode, string(body))
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatalf("decode result: %v", err)
+	}
+	if res.Targets != 3 || res.Sent != 1 || res.Gone != 1 || res.Failed != 1 {
+		t.Fatalf("unexpected test push result: %+v", res)
+	}
+	if res.LastError != "push service returned HTTP 502" {
+		t.Fatalf("unexpected last_error: %q", res.LastError)
+	}
+	for _, ev := range env.sender.events() {
+		if ev.sub.UserID != env.alex.ID {
+			t.Fatalf("test push leaked to other user %s", ev.sub.UserID)
+		}
+		if ev.msg.Title != "SplitLedger" || ev.msg.URL != "/" || ev.msg.Tag != "push-test" {
+			t.Fatalf("unexpected test push message: %+v", ev.msg)
+		}
+	}
+	count, err := env.q.CountPushSubscriptionsForUser(context.Background(), env.alex.ID)
+	if err != nil {
+		t.Fatalf("count alex subs: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("expected gone subscription pruned leaving 2 subs, got %d", count)
+	}
+
+	// 5. Rate-limits per user after 5 requests per minute (alex already sent 1 above).
+	for i := 2; i <= 5; i++ {
+		resp, body = env.do(t, http.MethodPost, "/api/push/test", nil, env.alex.ID)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 on attempt %d, got %d: %s", i, resp.StatusCode, string(body))
+		}
+	}
+	resp, body = env.do(t, http.MethodPost, "/api/push/test", nil, env.alex.ID)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 6th test push in 1m, got %d: %s", resp.StatusCode, string(body))
+	}
+
+	// Another user (sam) is not blocked by alex's rate limit.
+	resp, body = env.do(t, http.MethodPost, "/api/push/test", nil, env.sam.ID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected sam to succeed despite alex rate limit, got %d: %s", resp.StatusCode, string(body))
 	}
 }

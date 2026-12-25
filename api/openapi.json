@@ -4471,6 +4471,51 @@
         ],
         "type": "object"
       },
+      "PushTestResultDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PushTestResultDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "failed": {
+            "description": "Number of subscriptions where delivery failed",
+            "format": "int64",
+            "type": "integer"
+          },
+          "gone": {
+            "description": "Number of expired subscriptions pruned",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_error": {
+            "description": "Truncated error message from the first failed delivery, if any",
+            "type": "string"
+          },
+          "sent": {
+            "description": "Number of subscriptions that accepted the notification",
+            "format": "int64",
+            "type": "integer"
+          },
+          "targets": {
+            "description": "Number of active push subscriptions targeted",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "targets",
+          "sent",
+          "gone",
+          "failed"
+        ],
+        "type": "object"
+      },
       "ReactionBody": {
         "additionalProperties": false,
         "properties": {
@@ -10454,6 +10499,38 @@
           }
         },
         "summary": "Subscribe device to Web Push",
+        "tags": [
+          "Push"
+        ]
+      }
+    },
+    "/api/push/test": {
+      "post": {
+        "description": "Sends a test Web Push notification to all subscriptions owned by the authenticated user.",
+        "operationId": "test-push",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushTestResultDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Send test Web Push notification",
         "tags": [
           "Push"
         ]

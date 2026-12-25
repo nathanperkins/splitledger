@@ -78,9 +78,19 @@ type Sender interface {
 	Send(ctx context.Context, sub Subscription, msg Message) error
 }
 
-// Store abstracts lookup and pruning of group push subscriptions.
+// Result summarizes a Web Push delivery fan-out.
+type Result struct {
+	Targets   int    `json:"targets"`
+	Sent      int    `json:"sent"`
+	Gone      int    `json:"gone"`
+	Failed    int    `json:"failed"`
+	LastError string `json:"last_error,omitempty"`
+}
+
+// Store abstracts lookup and pruning of push subscriptions.
 type Store interface {
 	ListGroupSubscriptions(ctx context.Context, groupID string) ([]Subscription, error)
+	ListUserSubscriptions(ctx context.Context, userID string) ([]Subscription, error)
 	DeleteSubscription(ctx context.Context, id string) error
 }
 
@@ -96,11 +106,7 @@ func NewSQLCStore(q *sqlc.Queries) Store {
 	return &sqlcStore{q: q}
 }
 
-func (s *sqlcStore) ListGroupSubscriptions(ctx context.Context, groupID string) ([]Subscription, error) {
-	rows, err := s.q.ListPushSubscriptionsForGroupMembers(ctx, groupID)
-	if err != nil {
-		return nil, err
-	}
+func toSubscriptions(rows []sqlc.PushSubscription) []Subscription {
 	subs := make([]Subscription, 0, len(rows))
 	for _, r := range rows {
 		subs = append(subs, Subscription{
@@ -111,7 +117,23 @@ func (s *sqlcStore) ListGroupSubscriptions(ctx context.Context, groupID string) 
 			Auth:     r.Auth,
 		})
 	}
-	return subs, nil
+	return subs
+}
+
+func (s *sqlcStore) ListGroupSubscriptions(ctx context.Context, groupID string) ([]Subscription, error) {
+	rows, err := s.q.ListPushSubscriptionsForGroupMembers(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	return toSubscriptions(rows), nil
+}
+
+func (s *sqlcStore) ListUserSubscriptions(ctx context.Context, userID string) ([]Subscription, error) {
+	rows, err := s.q.ListPushSubscriptionsForUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return toSubscriptions(rows), nil
 }
 
 func (s *sqlcStore) DeleteSubscription(ctx context.Context, id string) error {
@@ -154,6 +176,118 @@ func (s *Service) VAPIDPublicKey() string {
 	return s.vapidPublicKey
 }
 
+func (s *Service) timeouts() (overall, perSub, del time.Duration) {
+	overall = s.sendTimeout
+	if overall <= 0 {
+		overall = defaultSendTimeout
+	}
+	perSub = s.perSubTimeout
+	if perSub <= 0 {
+		perSub = defaultPerSubTimeout
+	}
+	del = s.deleteTimeout
+	if del <= 0 {
+		del = defaultDeleteTimeout
+	}
+	return overall, perSub, del
+}
+
+func sanitizePushError(err error) string {
+	var uerr *url.Error
+	if errors.As(err, &uerr) && uerr.Err != nil {
+		return uerr.Err.Error()
+	}
+	return err.Error()
+}
+
+func filterTargets(subs []Subscription, excludeUserID string) []Subscription {
+	targets := make([]Subscription, 0, len(subs))
+	for _, sub := range subs {
+		if excludeUserID != "" && sub.UserID == excludeUserID {
+			continue
+		}
+		if err := ValidateEndpoint(sub.Endpoint); err != nil {
+			log.Printf("push: skipping invalid endpoint for subscription %s: %s", sub.ID, truncateRunes(err.Error(), maxLogErrRunes))
+			continue
+		}
+		targets = append(targets, sub)
+	}
+	return targets
+}
+
+// deliverSubscriptions fans out msg to validated targets with bounded concurrency,
+// prunes gone subscriptions, and returns delivery summary counts.
+func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscription, msg Message, perSubTimeout, deleteTimeout time.Duration) Result {
+	res := Result{Targets: len(targets)}
+	if len(targets) == 0 {
+		return res
+	}
+
+	var mu sync.Mutex
+	recordFailure := func(errMsg string) {
+		mu.Lock()
+		res.Failed++
+		if res.LastError == "" && errMsg != "" {
+			res.LastError = truncateRunes(errMsg, maxLogErrRunes)
+		}
+		mu.Unlock()
+	}
+
+	sem := make(chan struct{}, maxConcurrentFanOut)
+	var wg sync.WaitGroup
+	for _, sub := range targets {
+		wg.Add(1)
+		go func(target Subscription) {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					errMsg := truncateRunes(fmt.Sprint(r), maxLogErrRunes)
+					log.Printf("push: recovered panic for subscription %s: %s", target.ID, errMsg)
+					recordFailure(errMsg)
+				}
+			}()
+
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				log.Printf("push: budget exhausted before sending to subscription %s", target.ID)
+				recordFailure("delivery timed out")
+				return
+			}
+
+			perSubCtx, perSubCancel := context.WithTimeout(ctx, perSubTimeout)
+			sendErr := s.sender.Send(perSubCtx, target, msg)
+			perSubCancel()
+			if sendErr == nil {
+				mu.Lock()
+				res.Sent++
+				mu.Unlock()
+				return
+			}
+			if errors.Is(sendErr, ErrSubscriptionGone) {
+				mu.Lock()
+				res.Gone++
+				mu.Unlock()
+				delCtx, delCancel := context.WithTimeout(context.Background(), deleteTimeout)
+				delErr := s.store.DeleteSubscription(delCtx, target.ID)
+				delCancel()
+				if delErr != nil {
+					log.Printf("push: prune dead subscription %s failed: %s", target.ID, truncateRunes(delErr.Error(), maxLogErrRunes))
+				} else {
+					log.Printf("push: pruned gone subscription %s", target.ID)
+				}
+				return
+			}
+			errMsg := truncateRunes(sanitizePushError(sendErr), maxLogErrRunes)
+			log.Printf("push: send failed for subscription %s: %s", target.ID, errMsg)
+			recordFailure(errMsg)
+		}(sub)
+	}
+	wg.Wait()
+	return res
+}
+
 // NotifyGroup delivers msg to every push subscription owned by members of groupID
 // except actorUserID (never self-notifies). It uses bounded concurrency, never panics,
 // and never returns an error to callers.
@@ -164,18 +298,7 @@ func (s *Service) NotifyGroup(ctx context.Context, groupID, actorUserID string, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	overallTimeout := s.sendTimeout
-	if overallTimeout <= 0 {
-		overallTimeout = defaultSendTimeout
-	}
-	perSubTimeout := s.perSubTimeout
-	if perSubTimeout <= 0 {
-		perSubTimeout = defaultPerSubTimeout
-	}
-	deleteTimeout := s.deleteTimeout
-	if deleteTimeout <= 0 {
-		deleteTimeout = defaultDeleteTimeout
-	}
+	overallTimeout, perSubTimeout, deleteTimeout := s.timeouts()
 
 	// Detach from caller cancellation so post-commit pushes still finish reliably while staying bounded.
 	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), overallTimeout)
@@ -193,60 +316,45 @@ func (s *Service) NotifyGroup(ctx context.Context, groupID, actorUserID string, 
 		return
 	}
 
-	targets := make([]Subscription, 0, len(subs))
-	for _, sub := range subs {
-		if sub.UserID == actorUserID {
-			continue
+	targets := filterTargets(subs, actorUserID)
+	res := s.deliverSubscriptions(notifyCtx, targets, msg, perSubTimeout, deleteTimeout)
+	log.Printf("push: group=%s targets=%d sent=%d gone=%d failed=%d", groupID, res.Targets, res.Sent, res.Gone, res.Failed)
+}
+
+// NotifyUser delivers msg to every push subscription owned by userID using the same
+// bounded-concurrency fan-out as NotifyGroup, returning delivery summary counts.
+func (s *Service) NotifyUser(ctx context.Context, userID string, msg Message) (res Result) {
+	if !s.Enabled() {
+		return Result{}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	overallTimeout, perSubTimeout, deleteTimeout := s.timeouts()
+
+	notifyCtx, cancel := context.WithTimeout(ctx, overallTimeout)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			errMsg := truncateRunes(fmt.Sprint(r), maxLogErrRunes)
+			log.Printf("push: recovered panic while notifying user %s: %s", userID, errMsg)
+			if res.LastError == "" {
+				res.LastError = errMsg
+			}
 		}
-		if err := ValidateEndpoint(sub.Endpoint); err != nil {
-			log.Printf("push: skipping invalid endpoint for subscription %s: %s", sub.ID, truncateRunes(err.Error(), maxLogErrRunes))
-			continue
-		}
-		targets = append(targets, sub)
-	}
-	if len(targets) == 0 {
-		return
+	}()
+
+	msg.URL = ValidateRelativeURL(msg.URL)
+	subs, err := s.store.ListUserSubscriptions(notifyCtx, userID)
+	if err != nil {
+		log.Printf("push: list user subscriptions failed for %s: %s", userID, truncateRunes(err.Error(), maxLogErrRunes))
+		return Result{LastError: "failed to list push subscriptions"}
 	}
 
-	sem := make(chan struct{}, maxConcurrentFanOut)
-	var wg sync.WaitGroup
-	for _, sub := range targets {
-		wg.Add(1)
-		go func(target Subscription) {
-			defer wg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					log.Printf("push: recovered panic for subscription %s: %s", target.ID, truncateRunes(fmt.Sprint(r), maxLogErrRunes))
-				}
-			}()
-
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-notifyCtx.Done():
-				log.Printf("push: budget exhausted before sending to subscription %s", target.ID)
-				return
-			}
-
-			perSubCtx, perSubCancel := context.WithTimeout(notifyCtx, perSubTimeout)
-			sendErr := s.sender.Send(perSubCtx, target, msg)
-			perSubCancel()
-			if sendErr == nil {
-				return
-			}
-			if errors.Is(sendErr, ErrSubscriptionGone) {
-				delCtx, delCancel := context.WithTimeout(context.Background(), deleteTimeout)
-				delErr := s.store.DeleteSubscription(delCtx, target.ID)
-				delCancel()
-				if delErr != nil {
-					log.Printf("push: prune dead subscription %s failed: %s", target.ID, truncateRunes(delErr.Error(), maxLogErrRunes))
-				}
-				return
-			}
-			log.Printf("push: send failed for subscription %s: %s", target.ID, truncateRunes(sendErr.Error(), maxLogErrRunes))
-		}(sub)
-	}
-	wg.Wait()
+	targets := filterTargets(subs, "")
+	res = s.deliverSubscriptions(notifyCtx, targets, msg, perSubTimeout, deleteTimeout)
+	log.Printf("push: test user=%s targets=%d sent=%d gone=%d failed=%d", userID, res.Targets, res.Sent, res.Gone, res.Failed)
+	return res
 }
 
 // ValidateEndpoint checks that a Web Push subscription endpoint uses HTTPS on port 443
