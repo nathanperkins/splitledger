@@ -114,9 +114,17 @@ export function ModalDialog({
     };
 
     const handlePointerDown = (e: PointerEvent) => {
+      if (e.target !== dialog) {
+        pressedOutside = false;
+        return;
+      }
       pressedOutside = isOutside(e);
     };
     const handlePointerUp = (e: PointerEvent) => {
+      if (e.target !== dialog) {
+        pressedOutside = false;
+        return;
+      }
       if (pressedOutside && isOutside(e) && dialog.open) {
         if (disableCloseRef.current) {
           pressedOutside = false;

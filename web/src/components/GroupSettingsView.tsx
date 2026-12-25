@@ -23,6 +23,7 @@ import {
   isDayOfMonthAnchored,
 } from '../lib/recurring';
 import { defaultSplitRatioLabel } from './BalanceCard';
+import { ConfirmDialog } from './ConfirmDialog';
 import { CreateRecurringDialog } from './CreateRecurringDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
@@ -906,12 +907,15 @@ function CategoriesSettingsCard({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
+  const [pendingRemoveCategory, setPendingRemoveCategory] = useState<string | null>(null);
+  const [removeCategoryError, setRemoveCategoryError] = useState('');
 
   const categories = group.categories.length > 0 ? group.categories : ['Other'];
 
   const persistCategories = async (
     nextList: string[],
     successMessage: string,
+    reportError: (msg: string) => void = setError,
   ): Promise<boolean> => {
     if (savingRef.current) {
       return false;
@@ -934,7 +938,7 @@ function CategoriesSettingsCard({
       if (!mountedRef.current) {
         return false;
       }
-      setError(
+      reportError(
         err instanceof Error ? err.message : 'Failed to update categories.',
       );
       return false;
@@ -1002,8 +1006,17 @@ function CategoriesSettingsCard({
     if (target.toLowerCase() === 'other') {
       return;
     }
+    setRemoveCategoryError('');
     const nextList = categories.filter((c) => c !== target);
-    await persistCategories(nextList, `Removed category "${target}".`);
+    const ok = await persistCategories(
+      nextList,
+      `Removed category "${target}".`,
+      setRemoveCategoryError,
+    );
+    if (ok && mountedRef.current) {
+      setPendingRemoveCategory(null);
+      setRemoveCategoryError('');
+    }
   };
 
   return (
@@ -1042,7 +1055,10 @@ function CategoriesSettingsCard({
                   className="settings-category-remove"
                   aria-label={`Remove ${cat} category`}
                   disabled={saving}
-                  onClick={() => void handleRemove(cat)}
+                  onClick={() => {
+                    setRemoveCategoryError('');
+                    setPendingRemoveCategory(cat);
+                  }}
                 >
                   <span aria-hidden="true">×</span>
                 </button>
@@ -1097,6 +1113,33 @@ function CategoriesSettingsCard({
           {savedMsg}
         </div>
       </form>
+
+      <ConfirmDialog
+        open={pendingRemoveCategory !== null}
+        title="Remove category?"
+        description={
+          pendingRemoveCategory ? (
+            <>
+              Remove <strong>{pendingRemoveCategory}</strong> from this group&apos;s category list?
+              Existing expenses keep their label as archived, and you can re-add the category later.
+            </>
+          ) : null
+        }
+        confirmLabel="Remove Category"
+        confirmVariant="danger"
+        busy={saving}
+        busyLabel="Removing…"
+        error={removeCategoryError}
+        onConfirm={() => {
+          if (pendingRemoveCategory) {
+            void handleRemove(pendingRemoveCategory);
+          }
+        }}
+        onCancel={() => {
+          setPendingRemoveCategory(null);
+          setRemoveCategoryError('');
+        }}
+      />
     </section>
   );
 }

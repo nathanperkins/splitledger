@@ -135,10 +135,20 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             expect(page.locator("dialog[open]")).to_have_count(0)
             expect(page.locator(".recurring-instance-row")).to_have_count(4)
 
-            # Unlink Blue Bottle directly from Recurring Detail View -> count 4 -> 3
+            # Unlink Blue Bottle directly from Recurring Detail View -> Cancel keeps 4 -> confirm Unlink -> 3
             bb_row = page.locator(".recurring-instance-row").filter(has_text="Blue Bottle")
             expect(bb_row).to_be_visible()
             bb_row.get_by_role("button", name="Unlink").click()
+            confirm_unlink = page.get_by_role("dialog", name="Unlink expense?")
+            expect(confirm_unlink).to_be_visible()
+            expect(confirm_unlink.get_by_role("button", name="Cancel")).to_be_focused()
+            confirm_unlink.get_by_role("button", name="Cancel").click()
+            expect(confirm_unlink).to_be_hidden()
+            expect(page.locator(".recurring-instance-row")).to_have_count(4)
+            bb_row.get_by_role("button", name="Unlink").click()
+            confirm_unlink = page.get_by_role("dialog", name="Unlink expense?")
+            confirm_unlink.get_by_role("button", name="Unlink", exact=True).click()
+            expect(confirm_unlink).to_be_hidden()
             expect(page.locator(".recurring-instance-row")).to_have_count(3)
 
             # Click a linked PG&E instance -> opens ItemDetailView with recurring pill
@@ -146,6 +156,24 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             pill = page.locator(".item-recurring-pill")
             expect(pill).to_be_visible()
             expect(pill).to_contain_text("PG&E")
+            page.get_by_role("button", name="Unlink", exact=True).click()
+            confirm_pill_unlink = page.get_by_role("dialog", name="Unlink recurring bill?")
+            expect(confirm_pill_unlink).to_be_visible()
+            expect(confirm_pill_unlink.get_by_role("button", name="Cancel")).to_be_focused()
+            confirm_pill_unlink.get_by_role("button", name="Cancel").click()
+            expect(confirm_pill_unlink).to_be_hidden()
+            expect(pill).to_be_visible()
+            page.get_by_role("button", name="Unlink", exact=True).click()
+            confirm_pill_unlink = page.get_by_role("dialog", name="Unlink recurring bill?")
+            confirm_pill_unlink.get_by_role("button", name="Unlink", exact=True).click()
+            expect(confirm_pill_unlink).to_be_hidden()
+            expect(pill).to_have_count(0)
+            page.get_by_role("button", name="Link to recurring bill").click()
+            pge_value = page.locator("#item-recurring-select option").filter(has_text="PG&E").first.get_attribute("value")
+            assert pge_value, "Expected PG&E option in recurring link select"
+            page.locator("#item-recurring-select").select_option(pge_value)
+            page.get_by_role("button", name="Link", exact=True).click()
+            expect(pill).to_be_visible()
             assert_no_horizontal_overflow(page, "desktop-item-recurring-bar-light")
             save_shot(page, shot_dir, "desktop-item-recurring-bar-light.png", full_page=True)
 
