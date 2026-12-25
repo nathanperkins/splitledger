@@ -2763,6 +2763,10 @@ export function ImportView({
                 Snapshot of the parsed Splitwise export (excludes existing ledger balances, deselections, and edits). Sign key: <strong>+ owed / − owes</strong>.
               </p>
               <div className="import-balance-grid tabular">
+                {Object.keys(balancePreview.pre_cutoff_balances).length === 0 &&
+                  Object.keys(balancePreview.expected_post_import_balances).length === 0 && (
+                    <div className="card-meta">All settled up ({formatMinor(0)})</div>
+                  )}
                 {Object.keys(balancePreview.pre_cutoff_balances).length > 0 && (
                   <div>
                     <div className="hint" style={{ fontWeight: 650 }}>Pre-cutoff net balance</div>

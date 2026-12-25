@@ -134,6 +134,7 @@ type swExpense struct {
 	CurrencyCode      string           `json:"currency_code"`
 	Date              string           `json:"date"`
 	CreatedAt         string           `json:"created_at"`
+	CreatedBy         *swUser          `json:"created_by"`
 	DeletedAt         *string          `json:"deleted_at"`
 	Repeats           bool             `json:"repeats"`
 	TransactionID     string           `json:"transaction_id"`
@@ -232,6 +233,9 @@ func buildSWUserDirectory(doc swExport) map[int64]SplitwiseMemberInfo {
 		registerSWUser(users, f)
 	}
 	for _, exp := range doc.Expenses {
+		if exp.CreatedBy != nil {
+			registerSWUser(users, *exp.CreatedBy)
+		}
 		for _, sh := range exp.Users {
 			if sh.User != nil {
 				u := *sh.User
@@ -506,6 +510,9 @@ func collectExpenseUserIDs(exp swExpense) []int64 {
 	for _, rep := range exp.Repayments {
 		add(rep.From)
 		add(rep.To)
+	}
+	if !exp.Payment && len(exp.Users) == 0 && len(exp.Repayments) == 0 && exp.CreatedBy != nil {
+		add(exp.CreatedBy.ID)
 	}
 	return out
 }
@@ -861,54 +868,64 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		)
 		if len(exp.Users) == 0 {
 			if len(exp.Repayments) == 0 {
-				skipped.NonPositive++
-				warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): missing share and repayment details.", dateISO, desc, ledger.FormatMinor(costMinor)))
-				continue
-			}
-			var (
-				repayBad    bool
-				repayExceed bool
-				repaySum    = new(big.Int)
-				costBig     = big.NewInt(costMinor)
-				toSet       = make(map[int64]bool)
-			)
-			for _, rep := range exp.Repayments {
-				amt, _, hasAmt, rErr := parseSWExactMinor(string(rep.Amount))
-				if rErr != nil || !hasAmt || amt <= 0 || rep.From == 0 || rep.To == 0 || rep.From == rep.To {
-					repayBad = true
-					break
+				if exp.CreatedBy != nil && exp.CreatedBy.ID != 0 && strings.TrimSpace(opts.MemberMap[exp.CreatedBy.ID]) != "" {
+					payerSW = exp.CreatedBy.ID
+					payerCount = 1
+					payerPaid = costMinor
+					owedBySW[payerSW] = costMinor
+					owedSum.SetInt64(costMinor)
+					warnings = append(warnings, fmt.Sprintf("Imported %s %q (%s) as a solo expense (no repayments in Splitwise; $0.00 balance impact).", dateISO, desc, ledger.FormatMinor(costMinor)))
+				} else {
+					skipped.NonPositive++
+					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): missing share and repayment details.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					continue
 				}
-				toSet[rep.To] = true
-				payerSW = rep.To
-				repaySum.Add(repaySum, big.NewInt(amt))
-				if repaySum.Cmp(costBig) > 0 {
-					repayExceed = true
-					break
+			} else {
+				var (
+					repayBad    bool
+					repayExceed bool
+					repaySum    = new(big.Int)
+					costBig     = big.NewInt(costMinor)
+					toSet       = make(map[int64]bool)
+				)
+				for _, rep := range exp.Repayments {
+					amt, _, hasAmt, rErr := parseSWExactMinor(string(rep.Amount))
+					if rErr != nil || !hasAmt || amt <= 0 || rep.From == 0 || rep.To == 0 || rep.From == rep.To {
+						repayBad = true
+						break
+					}
+					toSet[rep.To] = true
+					payerSW = rep.To
+					repaySum.Add(repaySum, big.NewInt(amt))
+					if repaySum.Cmp(costBig) > 0 {
+						repayExceed = true
+						break
+					}
+					owedBySW[rep.From] += amt
 				}
-				owedBySW[rep.From] += amt
+				if repayBad {
+					skipped.NonPositive++
+					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid repayment amounts.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					continue
+				}
+				if repayExceed {
+					skipped.MultiPayer++
+					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): repayments exceed total cost.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					continue
+				}
+				if len(toSet) > 1 {
+					skipped.MultiPayer++
+					warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					continue
+				}
+				payerOwed := new(big.Int).Sub(costBig, repaySum).Int64()
+				if payerOwed > 0 {
+					owedBySW[payerSW] += payerOwed
+				}
+				owedSum.Set(costBig)
+				payerCount = 1
+				payerPaid = costMinor
 			}
-			if repayBad {
-				skipped.NonPositive++
-				warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid repayment amounts.", dateISO, desc, ledger.FormatMinor(costMinor)))
-				continue
-			}
-			if repayExceed {
-				skipped.MultiPayer++
-				warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): repayments exceed total cost.", dateISO, desc, ledger.FormatMinor(costMinor)))
-				continue
-			}
-			if len(toSet) > 1 {
-				skipped.MultiPayer++
-				warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, ledger.FormatMinor(costMinor)))
-				continue
-			}
-			payerOwed := new(big.Int).Sub(costBig, repaySum).Int64()
-			if payerOwed > 0 {
-				owedBySW[payerSW] += payerOwed
-			}
-			owedSum.Set(costBig)
-			payerCount = 1
-			payerPaid = costMinor
 		} else {
 			for _, sh := range exp.Users {
 				paid, _, _, pErr := parseSWExactMinor(string(sh.PaidShare))
