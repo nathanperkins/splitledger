@@ -1611,6 +1611,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "caller_is_participant": {
+            "type": "boolean"
+          },
           "category": {
             "type": "string"
           },
@@ -1689,6 +1692,15 @@
           "open_adjustment": {
             "$ref": "#/components/schemas/AdjustmentDTO"
           },
+          "open_participant_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "original_amount_minor": {
             "format": "int64",
             "type": "integer"
@@ -1737,6 +1749,23 @@
               "array",
               "null"
             ]
+          },
+          "settled_participant_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settlement_status": {
+            "enum": [
+              "settled",
+              "partially_settled",
+              "open"
+            ],
+            "type": "string"
           },
           "split_mode": {
             "enum": [
@@ -1807,6 +1836,8 @@
           "items",
           "comments",
           "reactions",
+          "caller_is_participant",
+          "settlement_status",
           "adjustments",
           "refunds",
           "refundable_items",

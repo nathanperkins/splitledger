@@ -333,6 +333,8 @@ export type ExpenseDetailDTO = Omit<
   | 'history'
   | 'refunds'
   | 'refundable_items'
+  | 'settled_participant_names'
+  | 'open_participant_names'
 > & {
   tags: string[];
   splits: ExpenseSplitDTO[];
@@ -343,6 +345,8 @@ export type ExpenseDetailDTO = Omit<
   history: NonNullable<RawExpenseDetailDTO['history']>;
   refunds: RefundDTO[];
   refundable_items: RefundableItemDTO[];
+  settled_participant_names?: string[];
+  open_participant_names?: string[];
 };
 export type EditPreviewResponse = Omit<
   RawEditPreviewResponse,
@@ -474,6 +478,8 @@ const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({
   history: raw.history ?? [],
   refunds: (raw.refunds ?? []).map(normRefund),
   refundable_items: (raw.refundable_items ?? []).map(normRefundableItem),
+  settled_participant_names: raw.settled_participant_names ?? undefined,
+  open_participant_names: raw.open_participant_names ?? undefined,
 });
 
 const normPreview = (raw: RawEditPreviewResponse): EditPreviewResponse => ({

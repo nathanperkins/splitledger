@@ -241,6 +241,45 @@ function displayHistoryDate(event: string, summary: string, detail: string, crea
   return formatEventDate(createdAt);
 }
 
+function formatNameList(names: string[], max = 3): string {
+  if (names.length <= max) {
+    return names.join(', ');
+  }
+  return `${names.slice(0, max).join(', ')} +${names.length - max} more`;
+}
+
+function formatExpenseSettlementStatus(detail: ExpenseDetailDTO): string {
+  if (detail.latest_snapshot) {
+    return ` · Settled in ${detail.latest_snapshot.checkpoint_label} (${formatShortDate(
+      detail.latest_snapshot.checkpoint_settled_date,
+    )})`;
+  }
+  const settledNames = detail.settled_participant_names ?? [];
+  const openNames = detail.open_participant_names ?? [];
+  if (detail.caller_is_participant !== false) {
+    if (detail.settlement_status === 'partially_settled' && settledNames.length > 0) {
+      return ` · Open for you (settled for ${formatNameList(settledNames, 3)})`;
+    }
+    return ' · Open (unsettled)';
+  }
+  if (detail.settlement_status === 'settled') {
+    return ' · Settled for all participants';
+  }
+  if (detail.settlement_status === 'partially_settled') {
+    const parts: string[] = [];
+    if (settledNames.length > 0) {
+      parts.push(`settled: ${formatNameList(settledNames, 3)}`);
+    }
+    if (openNames.length > 0) {
+      parts.push(`open: ${formatNameList(openNames, 3)}`);
+    }
+    return parts.length > 0
+      ? ` · Partially settled (${parts.join('; ')})`
+      : ' · Partially settled';
+  }
+  return ' · Open (unsettled)';
+}
+
 export function ItemDetailView({
   groupId,
   groupCurrency: groupCurrencyProp,
@@ -863,11 +902,7 @@ export function ItemDetailView({
                 </span>
               </span>{' '}
               · {detail.split_mode}
-              {detail.latest_snapshot
-                ? ` · Settled in ${detail.latest_snapshot.checkpoint_label} (${formatShortDate(
-                    detail.latest_snapshot.checkpoint_settled_date,
-                  )})`
-                : ' · Open (unsettled)'}
+              {formatExpenseSettlementStatus(detail)}
             </p>
             {metadataEntries.length > 0 && (
               <dl className="metadata-list" aria-label="Expense metadata">
