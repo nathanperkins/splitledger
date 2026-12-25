@@ -29,6 +29,7 @@ type UserDTO struct {
 	AvatarPhotoURL string `json:"avatar_photo_url" doc:"Authenticated URL for custom uploaded profile photo, if set"`
 	VenmoHandle    string `json:"venmo_handle" doc:"Venmo handle without leading @"`
 	IsStub         bool   `json:"is_stub" doc:"Whether this user is a non-loginable placeholder member"`
+	IsAdmin        bool   `json:"is_admin" doc:"Whether this user is a global administrator"`
 	CreatedAt      string `json:"created_at" doc:"Creation timestamp (RFC3339)"`
 }
 
@@ -45,6 +46,12 @@ func userToDTO(u sqlc.User) UserDTO {
 		IsStub:         u.IsStub == 1,
 		CreatedAt:      u.CreatedAt,
 	}
+}
+
+func (s *server) userDTO(u sqlc.User) UserDTO {
+	dto := userToDTO(u)
+	dto.IsAdmin = s.isAdminUser(&u)
+	return dto
 }
 
 type authUserOutput struct {
@@ -349,7 +356,7 @@ func (s *server) handleDevSwitch(ctx context.Context, in *devSwitchInput) (*auth
 
 	return &authUserOutput{
 		SetCookie: s.deps.Sessions.BuildCookie(token).String(),
-		Body:      userToDTO(user),
+		Body:      s.userDTO(user),
 	}, nil
 }
 
@@ -370,7 +377,7 @@ func (s *server) handleListDevUsers(ctx context.Context, _ *struct{}) (*devUsers
 	out := &devUsersOutput{}
 	out.Body.Users = make([]UserDTO, 0, len(users))
 	for _, u := range users {
-		out.Body.Users = append(out.Body.Users, userToDTO(u))
+		out.Body.Users = append(out.Body.Users, s.userDTO(u))
 	}
 	return out, nil
 }
@@ -380,7 +387,7 @@ func (s *server) handleGetSession(ctx context.Context, _ *struct{}) (*authSessio
 	out.Body.DevAuthEnabled = s.devAuthEnabled
 	out.Body.OAuthEnabled = s.deps.OAuth.Configured()
 	if user, ok := auth.UserFromContext(ctx); ok {
-		dto := userToDTO(*user)
+		dto := s.userDTO(*user)
 		out.Body.Authenticated = true
 		out.Body.User = &dto
 	}
@@ -392,7 +399,7 @@ func (s *server) handleGetMe(ctx context.Context, _ *struct{}) (*userOutput, err
 	if !ok {
 		return nil, huma.Error401Unauthorized("authentication required")
 	}
-	return &userOutput{Body: userToDTO(*user)}, nil
+	return &userOutput{Body: s.userDTO(*user)}, nil
 }
 
 func (s *server) handleUpdateMe(ctx context.Context, in *updateMeInput) (*userOutput, error) {
@@ -507,7 +514,7 @@ func (s *server) handleUpdateMe(ctx context.Context, in *updateMeInput) (*userOu
 			log.Printf("cleanup cleared avatar %q failed: %s", deleteOldURI, truncateForLog(delErr.Error()))
 		}
 	}
-	return &userOutput{Body: userToDTO(updated)}, nil
+	return &userOutput{Body: s.userDTO(updated)}, nil
 }
 
 func (s *server) handleLogout(_ context.Context, _ *struct{}) (*logoutOutput, error) {

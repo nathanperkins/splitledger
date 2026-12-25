@@ -343,7 +343,7 @@ func (s *server) handleUploadMyAvatar(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if err := json.NewEncoder(w).Encode(userToDTO(updated)); err != nil {
+	if err := json.NewEncoder(w).Encode(s.userDTO(updated)); err != nil {
 		log.Printf("encode upload avatar response failed: %s", truncateForLog(err.Error()))
 	}
 }

@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import {
   api,
   ApiError,
+  onMaintenanceBlocked,
   type ActivityLogDTO,
   type GroupDetailDTO,
   type GroupSummaryDTO,
   type ImportDraftSummaryDTO,
   type LedgerResponse,
+  type MaintenanceState,
   type RecurringRuleDTO,
   type SpendingSummaryDTO,
   type UserDTO,
@@ -50,6 +52,11 @@ import { InviteAcceptView } from './components/InviteAcceptView';
 import { InvitePartnerDialog } from './components/InvitePartnerDialog';
 import { ItemDetailView } from './components/ItemDetailView';
 import { LedgerFeed } from './components/LedgerFeed';
+import {
+  MaintenanceAdminBanner,
+  MaintenanceControlDialog,
+  MaintenanceSplash,
+} from './components/MaintenanceMode';
 import { ModalDialog } from './components/ModalDialog';
 import { RecurringDetailView } from './components/RecurringDetailView';
 import { SettlementDetailView } from './components/SettlementDetailView';
@@ -256,6 +263,12 @@ export function App() {
   const [invitePartnerOpen, setInvitePartnerOpen] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [maintenance, setMaintenance] = useState<MaintenanceState | null>(null);
+  const [maintenanceDialogOpen, setMaintenanceDialogOpen] = useState(false);
+  const [maintenanceChecking, setMaintenanceChecking] = useState(false);
+  const [maintenanceFeedback, setMaintenanceFeedback] = useState('');
+  const [maintenanceActionBusy, setMaintenanceActionBusy] = useState(false);
+  const [maintenanceActionError, setMaintenanceActionError] = useState('');
 
   const [importRefreshTick, setImportRefreshTick] = useState(0);
   const bumpImportDrafts = useCallback(() => {
@@ -739,14 +752,20 @@ export function App() {
     setActivityError('');
   }, []);
 
-  // Initial auth bootstrap: single 200 OK session probe avoids 401/403 console errors.
+  // Initial auth + maintenance bootstrap: single 200 OK session probe avoids 401/403 console errors.
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
 
     async function bootstrap() {
+      const maintenancePromise = api
+        .getMaintenanceStatus(controller.signal)
+        .catch(() => null);
       try {
-        const session = await api.getSession(controller.signal);
+        const [session, maintStatus] = await Promise.all([
+          api.getSession(controller.signal),
+          maintenancePromise,
+        ]);
         let devUsers: UserDTO[] = [];
         if (session.dev_auth_enabled) {
           const res = await api.listDevUsers(controller.signal);
@@ -754,6 +773,9 @@ export function App() {
         }
         if (cancelled) {
           return;
+        }
+        if (maintStatus) {
+          setMaintenance(maintStatus);
         }
         if (session.authenticated && session.user) {
           setAuth({
@@ -773,6 +795,10 @@ export function App() {
         if (cancelled) {
           return;
         }
+        const maintStatus = await maintenancePromise;
+        if (!cancelled && maintStatus) {
+          setMaintenance(maintStatus);
+        }
         setAuthError(
           err instanceof Error ? err.message : 'Unable to reach backend server.',
         );
@@ -786,6 +812,71 @@ export function App() {
       controller.abort();
     };
   }, []);
+
+  const isCurrentUserAdmin = auth.kind === 'signed_in' && Boolean(auth.user.is_admin);
+  const isCurrentUserAdminRef = useRef(isCurrentUserAdmin);
+  isCurrentUserAdminRef.current = isCurrentUserAdmin;
+  const maintenanceBlocksCurrentUser = Boolean(maintenance?.enabled && !isCurrentUserAdmin);
+
+  // Immediately flip into splash screen if any API call returns 503 with maintenance state.
+  useEffect(() => {
+    return onMaintenanceBlocked((next) => {
+      setMaintenance(next);
+      setMaintenanceFeedback('');
+      if (!isCurrentUserAdminRef.current) {
+        switchSeqRef.current += 1;
+        setAddExpenseOpen(false);
+        setScanReceiptOpen(false);
+        setSettleUpOpen(false);
+        setNewGroupOpen(false);
+        setInvitePartnerOpen(false);
+        setAddMemberOpen(false);
+        setProfileOpen(false);
+        setMaintenanceDialogOpen(false);
+        setStopConfirmTarget(null);
+        resetGroupViewState();
+        setGroups([]);
+        setGroupsError('');
+        setActiveGroupId(null);
+        setGroupsReadyForUser(null);
+      }
+    });
+  }, [resetGroupViewState]);
+
+  // Gentle periodic check while a non-admin or signed-out user is on the maintenance splash page.
+  useEffect(() => {
+    if (!maintenanceBlocksCurrentUser || auth.kind === 'loading') {
+      return;
+    }
+    let activeController: AbortController | null = null;
+    const id = window.setInterval(() => {
+      if (document.hidden) {
+        return;
+      }
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      void api
+        .getMaintenanceStatus(controller.signal)
+        .then((next) => {
+          if (controller.signal.aborted) {
+            return;
+          }
+          setMaintenance(next);
+          if (!next.enabled) {
+            setMaintenanceFeedback('');
+            bumpRefresh();
+          }
+        })
+        .catch(() => {
+          // Keep showing current splash state until next check succeeds.
+        });
+    }, 60_000);
+    return () => {
+      window.clearInterval(id);
+      activeController?.abort();
+    };
+  }, [maintenanceBlocksCurrentUser, auth.kind, bumpRefresh]);
 
   const currentUserId = auth.kind === 'signed_in' ? auth.user.id : null;
   const [groupsReadyForUser, setGroupsReadyForUser] = useState<string | null>(null);
@@ -804,6 +895,7 @@ export function App() {
       setInvitePartnerOpen(false);
       setAddMemberOpen(false);
       setProfileOpen(false);
+      setMaintenanceDialogOpen(false);
       setStopConfirmTarget(null);
     };
 
@@ -1002,17 +1094,19 @@ export function App() {
   // sequencing before groupDetail/ledger/activity fetches so switching users
   // never fires 403/404 against a group the new user does not belong to.
   useEffect(() => {
-    if (!currentUserId) {
-      setGroups([]);
-      setGroupsError('');
-      setActiveGroupId(null);
-      setGroupDetail(null);
-      setLedger(null);
-      setActivities([]);
-      setImportDraftsState(null);
-      setImportDraftsLoading(false);
-      setImportDraftsError('');
-      setGroupsReadyForUser(null);
+    if (!currentUserId || maintenanceBlocksCurrentUser) {
+      if (!currentUserId) {
+        setGroups([]);
+        setGroupsError('');
+        setActiveGroupId(null);
+        setGroupDetail(null);
+        setLedger(null);
+        setActivities([]);
+        setImportDraftsState(null);
+        setImportDraftsLoading(false);
+        setImportDraftsError('');
+        setGroupsReadyForUser(null);
+      }
       return;
     }
     const controller = new AbortController();
@@ -1158,7 +1252,7 @@ export function App() {
         }
       });
     return () => controller.abort();
-  }, [currentUserId, refreshTick, navigate, resetGroupViewState]);
+  }, [currentUserId, maintenanceBlocksCurrentUser, refreshTick, navigate, resetGroupViewState]);
 
   const activeGroupAuthorized =
     Boolean(currentUserId) &&
@@ -1504,6 +1598,49 @@ export function App() {
     }
   };
 
+  const handleCheckMaintenance = async () => {
+    if (maintenanceChecking) {
+      return;
+    }
+    setMaintenanceChecking(true);
+    setMaintenanceFeedback('');
+    try {
+      const next = await api.getMaintenanceStatus();
+      setMaintenance(next);
+      if (next.enabled) {
+        setMaintenanceFeedback('Still in maintenance mode. Please check again shortly.');
+      } else {
+        setMaintenanceFeedback('');
+        bumpRefresh();
+      }
+    } catch (err) {
+      setMaintenanceFeedback(
+        err instanceof Error ? err.message : 'Unable to check status right now.',
+      );
+    } finally {
+      setMaintenanceChecking(false);
+    }
+  };
+
+  const handleTurnOffMaintenance = async () => {
+    if (maintenanceActionBusy) {
+      return;
+    }
+    setMaintenanceActionBusy(true);
+    setMaintenanceActionError('');
+    try {
+      const next = await api.updateMaintenanceStatus({ enabled: false });
+      setMaintenance(next);
+      bumpRefresh();
+    } catch (err) {
+      setMaintenanceActionError(
+        err instanceof Error ? err.message : 'Failed to turn off maintenance mode.',
+      );
+    } finally {
+      setMaintenanceActionBusy(false);
+    }
+  };
+
   const handleLogout = async () => {
     setAuthError('');
     try {
@@ -1514,6 +1651,7 @@ export function App() {
     }
     switchSeqRef.current += 1;
     setProfileOpen(false);
+    setMaintenanceDialogOpen(false);
     setAddExpenseOpen(false);
     setScanReceiptOpen(false);
     setSettleUpOpen(false);
@@ -1873,6 +2011,73 @@ export function App() {
   }
 
   if (auth.kind === 'signed_out') {
+    const signInControls = (
+      <>
+        {authError && (
+          <div className="alert alert-danger" role="alert">
+            {authError}
+          </div>
+        )}
+
+        {auth.devAuthEnabled && auth.devUsers.length > 0 ? (
+          <div className="stack-sm">
+            <div className="section-label">
+              <span>Local Dev Sign-In</span>
+            </div>
+            <div className="dev-user-list">
+              {auth.devUsers.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  className="btn dev-user-btn"
+                  onClick={() => handleDevSwitch(u.id)}
+                >
+                  <span className="avatar-inline">
+                    <UserAvatar user={u} size="sm" />
+                    <span>
+                      <strong>{u.name}</strong>{' '}
+                      <span className="muted" style={{ fontWeight: 400 }}>
+                        {u.email}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="muted mono">
+                    {u.venmo_handle ? `@${u.venmo_handle}` : 'Sign in →'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <a
+            className="btn btn-primary"
+            href="/api/auth/google/login"
+            onClick={() => {
+              const candidate = inviteToken
+                ? buildRoutePath({ kind: 'invite', token: inviteToken })
+                : window.location.pathname + window.location.search;
+              savePendingRoute(candidate);
+            }}
+          >
+            Sign in with Google
+          </a>
+        )}
+      </>
+    );
+
+    if (maintenance?.enabled) {
+      return (
+        <MaintenanceSplash
+          maintenance={maintenance}
+          isSignedIn={false}
+          checking={maintenanceChecking}
+          checkFeedback={maintenanceFeedback}
+          onCheckAgain={() => void handleCheckMaintenance()}
+          signInControls={signInControls}
+        />
+      );
+    }
+
     return (
       <main className="auth-shell">
         <article className="card auth-card">
@@ -1885,56 +2090,7 @@ export function App() {
               </p>
             </div>
           </div>
-
-          {authError && (
-            <div className="alert alert-danger" role="alert">
-              {authError}
-            </div>
-          )}
-
-          {auth.devAuthEnabled && auth.devUsers.length > 0 ? (
-            <div className="stack-sm">
-              <div className="section-label">
-                <span>Local Dev Sign-In</span>
-              </div>
-              <div className="dev-user-list">
-                {auth.devUsers.map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    className="btn dev-user-btn"
-                    onClick={() => handleDevSwitch(u.id)}
-                  >
-                    <span className="avatar-inline">
-                      <UserAvatar user={u} size="sm" />
-                      <span>
-                        <strong>{u.name}</strong>{' '}
-                        <span className="muted" style={{ fontWeight: 400 }}>
-                          {u.email}
-                        </span>
-                      </span>
-                    </span>
-                    <span className="muted mono">
-                      {u.venmo_handle ? `@${u.venmo_handle}` : 'Sign in →'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <a
-              className="btn btn-primary"
-              href="/api/auth/google/login"
-              onClick={() => {
-                const candidate = inviteToken
-                  ? buildRoutePath({ kind: 'invite', token: inviteToken })
-                  : window.location.pathname + window.location.search;
-                savePendingRoute(candidate);
-              }}
-            >
-              Sign in with Google
-            </a>
-          )}
+          {signInControls}
         </article>
       </main>
     );
@@ -1942,58 +2098,114 @@ export function App() {
 
   const user = auth.user;
 
-  if (inviteToken) {
+  if (maintenance?.enabled && !user.is_admin) {
     return (
-      <InviteAcceptView
-        token={inviteToken}
+      <MaintenanceSplash
+        maintenance={maintenance}
+        isSignedIn
         userName={user.name}
-        onJoined={(joinedGroup) => {
-          clearPendingRoute();
-          switchSeqRef.current += 1;
-          resetGroupViewState();
-          setGroupDetail(joinedGroup);
-          setGroups((prev) =>
-            prev.some((g) => g.id === joinedGroup.id) ? prev : [...prev, joinedGroup],
-          );
-          setActiveGroupId(joinedGroup.id);
-          setGroupsReadyForUser(user.id);
-          setInviteToken(null);
-          applyTabState('ledger');
-          navigate({ kind: 'tab', groupId: joinedGroup.id, tab: 'ledger' }, { replace: true });
-          bumpRefresh();
-        }}
-        onGoHome={() => {
-          clearPendingRoute();
-          setInviteToken(null);
-          setSelectedExpenseId(null);
-          const targetId =
-            groupsReadyForUser === user.id && groups.length > 0
-              ? activeGroupId && groups.some((g) => g.id === activeGroupId)
-                ? activeGroupId
-                : groups[0].id
-              : null;
-          if (targetId) {
-            if (activeGroupId !== targetId) {
-              switchSeqRef.current += 1;
-              resetGroupViewState();
-            }
-            setActiveGroupId(targetId);
-            applyTabState('ledger');
-            navigate({ kind: 'tab', groupId: targetId, tab: 'ledger' }, { replace: true });
-          } else {
-            applyTabState('ledger');
-            navigate({ kind: 'root' }, { replace: true });
-          }
-        }}
-        onLogout={() => {
-          void handleLogout();
-        }}
+        checking={maintenanceChecking}
+        checkFeedback={maintenanceFeedback}
+        authError={authError}
+        onCheckAgain={() => void handleCheckMaintenance()}
+        onLogout={() => void handleLogout()}
       />
+    );
+  }
+
+  const renderAdminMaintenanceBanner = (isStatic = false) =>
+    maintenance?.enabled && user.is_admin ? (
+      <MaintenanceAdminBanner
+        maintenance={maintenance}
+        busy={maintenanceActionBusy}
+        error={maintenanceActionError}
+        isStatic={isStatic}
+        onEdit={() => {
+          setMaintenanceActionError('');
+          setMaintenanceDialogOpen(true);
+        }}
+        onTurnOff={() => void handleTurnOffMaintenance()}
+      />
+    ) : null;
+
+  const adminMaintenanceDialog = user.is_admin ? (
+    <MaintenanceControlDialog
+      open={maintenanceDialogOpen}
+      maintenance={maintenance}
+      onClose={() => setMaintenanceDialogOpen(false)}
+      onUpdated={(next) => {
+        setMaintenance(next);
+        setMaintenanceActionError('');
+        setMaintenanceDialogOpen(false);
+        if (!next.enabled) {
+          bumpRefresh();
+        }
+      }}
+    />
+  ) : null;
+
+  if (inviteToken) {
+    const inviteBanner = renderAdminMaintenanceBanner(true);
+    return (
+      <>
+        {inviteBanner && (
+          <div className="app-container" style={{ paddingBottom: 0 }}>
+            {inviteBanner}
+          </div>
+        )}
+        <InviteAcceptView
+          token={inviteToken}
+          userName={user.name}
+          onJoined={(joinedGroup) => {
+            clearPendingRoute();
+            switchSeqRef.current += 1;
+            resetGroupViewState();
+            setGroupDetail(joinedGroup);
+            setGroups((prev) =>
+              prev.some((g) => g.id === joinedGroup.id) ? prev : [...prev, joinedGroup],
+            );
+            setActiveGroupId(joinedGroup.id);
+            setGroupsReadyForUser(user.id);
+            setInviteToken(null);
+            applyTabState('ledger');
+            navigate({ kind: 'tab', groupId: joinedGroup.id, tab: 'ledger' }, { replace: true });
+            bumpRefresh();
+          }}
+          onGoHome={() => {
+            clearPendingRoute();
+            setInviteToken(null);
+            setSelectedExpenseId(null);
+            const targetId =
+              groupsReadyForUser === user.id && groups.length > 0
+                ? activeGroupId && groups.some((g) => g.id === activeGroupId)
+                  ? activeGroupId
+                  : groups[0].id
+                : null;
+            if (targetId) {
+              if (activeGroupId !== targetId) {
+                switchSeqRef.current += 1;
+                resetGroupViewState();
+              }
+              setActiveGroupId(targetId);
+              applyTabState('ledger');
+              navigate({ kind: 'tab', groupId: targetId, tab: 'ledger' }, { replace: true });
+            } else {
+              applyTabState('ledger');
+              navigate({ kind: 'root' }, { replace: true });
+            }
+          }}
+          onLogout={() => {
+            void handleLogout();
+          }}
+        />
+        {adminMaintenanceDialog}
+      </>
     );
   }
 
   return (
     <div className="app-container">
+      {renderAdminMaintenanceBanner(false)}
       <header className="top-header">
         <div className="brand-link">
           <img className="brand-mark" src="/icon.svg" alt="" width={32} height={32} />
@@ -2657,7 +2869,14 @@ export function App() {
           bumpRefresh();
         }}
         onLogout={handleLogout}
+        maintenanceEnabled={Boolean(maintenance?.enabled)}
+        onOpenMaintenance={() => {
+          setProfileOpen(false);
+          setMaintenanceActionError('');
+          setMaintenanceDialogOpen(true);
+        }}
       />
+      {adminMaintenanceDialog}
     </div>
   );
 }
