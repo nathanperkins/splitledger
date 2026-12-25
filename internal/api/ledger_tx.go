@@ -141,44 +141,48 @@ type HistoryEntryDTO struct {
 
 // ExpenseDetailDTO is the full unified view of an expense returned by CRUD and detail endpoints.
 type ExpenseDetailDTO struct {
-	ID                  string              `json:"id"`
-	GroupID             string              `json:"group_id"`
-	Payee               string              `json:"payee"`
-	Description         string              `json:"description"`
-	Icon                string              `json:"icon"`
-	Category            string              `json:"category"`
-	Tags                []string            `json:"tags"`
-	Metadata            map[string]string   `json:"metadata"`
-	ExpenseDate         string              `json:"expense_date"`
-	AmountMinor         int64               `json:"amount_minor"`
-	Currency            string              `json:"currency"`
-	OriginalAmountMinor *int64              `json:"original_amount_minor,omitempty"`
-	OriginalCurrency    string              `json:"original_currency,omitempty"`
-	FXRate              string              `json:"fx_rate,omitempty"`
-	FXRateDate          string              `json:"fx_rate_date,omitempty"`
-	FXSource            string              `json:"fx_source,omitempty"`
-	PaidByUserID        string              `json:"paid_by_user_id"`
-	PaidByName          string              `json:"paid_by_name"`
-	SplitMode           string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized"`
-	TaxMinor            int64               `json:"tax_minor"`
-	TipMinor            int64               `json:"tip_minor"`
-	ReceiptURI          string              `json:"receipt_uri,omitempty"`
-	DeletedAt           string              `json:"deleted_at,omitempty"`
-	CreatedBy           string              `json:"created_by"`
-	CreatedAt           string              `json:"created_at"`
-	UpdatedAt           string              `json:"updated_at"`
-	UserNetMinor        int64               `json:"user_net_minor"`
-	Splits              []ExpenseSplitDTO   `json:"splits"`
-	Items               []ExpenseItemDTO    `json:"items"`
-	Comments            []ExpenseCommentDTO `json:"comments"`
-	Reactions           []ReactionGroupDTO  `json:"reactions"`
-	LatestSnapshot      *ExpenseSnapshotDTO `json:"latest_snapshot,omitempty"`
-	OpenAdjustment      *AdjustmentDTO      `json:"open_adjustment,omitempty"`
-	Adjustments         []AdjustmentDTO     `json:"adjustments"`
-	Refunds             []RefundDTO         `json:"refunds"`
-	RefundableItems     []RefundableItemDTO `json:"refundable_items"`
-	History             []HistoryEntryDTO   `json:"history"`
-	RecurringRuleID     string              `json:"recurring_rule_id,omitempty"`
+	ID                      string              `json:"id"`
+	GroupID                 string              `json:"group_id"`
+	Payee                   string              `json:"payee"`
+	Description             string              `json:"description"`
+	Icon                    string              `json:"icon"`
+	Category                string              `json:"category"`
+	Tags                    []string            `json:"tags"`
+	Metadata                map[string]string   `json:"metadata"`
+	ExpenseDate             string              `json:"expense_date"`
+	AmountMinor             int64               `json:"amount_minor"`
+	Currency                string              `json:"currency"`
+	OriginalAmountMinor     *int64              `json:"original_amount_minor,omitempty"`
+	OriginalCurrency        string              `json:"original_currency,omitempty"`
+	FXRate                  string              `json:"fx_rate,omitempty"`
+	FXRateDate              string              `json:"fx_rate_date,omitempty"`
+	FXSource                string              `json:"fx_source,omitempty"`
+	PaidByUserID            string              `json:"paid_by_user_id"`
+	PaidByName              string              `json:"paid_by_name"`
+	SplitMode               string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized"`
+	TaxMinor                int64               `json:"tax_minor"`
+	TipMinor                int64               `json:"tip_minor"`
+	ReceiptURI              string              `json:"receipt_uri,omitempty"`
+	DeletedAt               string              `json:"deleted_at,omitempty"`
+	CreatedBy               string              `json:"created_by"`
+	CreatedAt               string              `json:"created_at"`
+	UpdatedAt               string              `json:"updated_at"`
+	UserNetMinor            int64               `json:"user_net_minor"`
+	Splits                  []ExpenseSplitDTO   `json:"splits"`
+	Items                   []ExpenseItemDTO    `json:"items"`
+	Comments                []ExpenseCommentDTO `json:"comments"`
+	Reactions               []ReactionGroupDTO  `json:"reactions"`
+	LatestSnapshot          *ExpenseSnapshotDTO `json:"latest_snapshot,omitempty"`
+	CallerIsParticipant     bool                `json:"caller_is_participant"`
+	SettlementStatus        string              `json:"settlement_status" enum:"settled,partially_settled,open"`
+	SettledParticipantNames []string            `json:"settled_participant_names,omitempty"`
+	OpenParticipantNames    []string            `json:"open_participant_names,omitempty"`
+	OpenAdjustment          *AdjustmentDTO      `json:"open_adjustment,omitempty"`
+	Adjustments             []AdjustmentDTO     `json:"adjustments"`
+	Refunds                 []RefundDTO         `json:"refunds"`
+	RefundableItems         []RefundableItemDTO `json:"refundable_items"`
+	History                 []HistoryEntryDTO   `json:"history"`
+	RecurringRuleID         string              `json:"recurring_rule_id,omitempty"`
 }
 
 // EditPreviewDTO describes the post-settlement impact of an edit for one affected member.
@@ -1730,10 +1734,52 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		})
 	}
 
+	owedByUser := make(map[string]int64, len(splitRows))
+	for _, sp := range splitRows {
+		owedByUser[sp.UserID] = sp.OwedMinor
+	}
+	participantIDs := make(map[string]struct{}, len(splitRows)+1)
+	if exp.PaidByUserID != "" {
+		participantIDs[exp.PaidByUserID] = struct{}{}
+	}
+	for uid, owed := range owedByUser {
+		if owed > 0 {
+			participantIDs[uid] = struct{}{}
+		}
+	}
+	_, callerIsParticipant := participantIDs[callerID]
+
 	var latestCallerSnap *ExpenseSnapshotDTO
+	settledUsers := make(map[string]struct{}, len(participantIDs))
 	history := make([]HistoryEntryDTO, 0, len(actRows)+len(allSnaps))
 	for _, sn := range allSnaps {
+		if _, isParticipant := participantIDs[sn.UserID]; isParticipant {
+			settledUsers[sn.UserID] = struct{}{}
+		} else if !callerIsParticipant {
+			continue
+		}
 		if sn.UserID != callerID {
+			if !callerIsParticipant {
+				if _, isParticipant := participantIDs[sn.UserID]; isParticipant {
+					actorName := strings.TrimSpace(members.Names[sn.UserID])
+					if actorName == "" {
+						actorName = "Member"
+					}
+					cpLbl := checkpointLabel(int(sn.CheckpointSeq))
+					settledText := fmt.Sprintf("%s settled in checkpoint %s on %s at %s",
+						actorName, cpLbl, sn.CheckpointSettledDate, ledger.FormatMinorCurrency(sn.TotalMinor, exp.Currency))
+					history = append(history, HistoryEntryDTO{
+						ID:              sn.ID,
+						Event:           "settled",
+						Summary:         settledText,
+						Detail:          settledText,
+						ActorUserID:     sn.UserID,
+						ActorName:       actorName,
+						CheckpointLabel: cpLbl,
+						CreatedAt:       sn.CreatedAt,
+					})
+				}
+			}
 			continue
 		}
 		snapCat := strings.TrimSpace(sn.Category)
@@ -1786,10 +1832,48 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	for _, adj := range allAdjs {
 		dto := adjustmentToDTO(adj, exp, cpByID, members.Names)
 		adjs = append(adjs, dto)
-		if adj.AffectedUserID == callerID && !adj.SettledCheckpointID.Valid {
-			adjCopy := dto
-			openCallerAdj = &adjCopy
+		if !adj.SettledCheckpointID.Valid {
+			delete(settledUsers, adj.AffectedUserID)
+			if adj.AffectedUserID == callerID {
+				adjCopy := dto
+				openCallerAdj = &adjCopy
+			}
 		}
+	}
+
+	settledNames := make([]string, 0, len(settledUsers))
+	openNames := make([]string, 0, len(participantIDs)-len(settledUsers))
+	for uid := range participantIDs {
+		name := strings.TrimSpace(members.Names[uid])
+		if name == "" {
+			name = "Member"
+		}
+		if _, settled := settledUsers[uid]; settled {
+			settledNames = append(settledNames, name)
+		} else {
+			openNames = append(openNames, name)
+		}
+	}
+	compareNames := func(a, b string) int {
+		if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	}
+	slices.SortFunc(settledNames, compareNames)
+	slices.SortFunc(openNames, compareNames)
+
+	settlementStatus := "open"
+	if len(participantIDs) > 0 && len(settledNames) == len(participantIDs) {
+		settlementStatus = "settled"
+	} else if len(settledNames) > 0 {
+		settlementStatus = "partially_settled"
+	}
+	if len(settledNames) == 0 {
+		settledNames = nil
+	}
+	if len(openNames) == 0 {
+		openNames = nil
 	}
 
 	hasCreatedLog := false
@@ -1916,10 +2000,6 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		if actorName == "" {
 			actorName = "Member"
 		}
-		owedByUser := make(map[string]int64, len(splitRows))
-		for _, sp := range splitRows {
-			owedByUser[sp.UserID] = sp.OwedMinor
-		}
 		auditState := expenseAuditState{
 			Payee:               exp.Payee,
 			Description:         exp.Description,
@@ -2037,43 +2117,47 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	}
 
 	return ExpenseDetailDTO{
-		ID:                  exp.ID,
-		GroupID:             exp.GroupID,
-		Payee:               exp.Payee,
-		Description:         exp.Description,
-		Icon:                exp.Icon,
-		Category:            expCategory,
-		Tags:                parseTagsJSON(exp.TagsJson),
-		Metadata:            parseMetadataJSON(exp.MetadataJson),
-		ExpenseDate:         exp.ExpenseDate,
-		AmountMinor:         exp.AmountMinor,
-		Currency:            exp.Currency,
-		OriginalAmountMinor: origAmt,
-		OriginalCurrency:    origCurr,
-		FXRate:              fxRate,
-		FXRateDate:          fxRateDate,
-		FXSource:            fxSource,
-		PaidByUserID:        exp.PaidByUserID,
-		PaidByName:          members.Names[exp.PaidByUserID],
-		SplitMode:           exp.SplitMode,
-		TaxMinor:            exp.TaxMinor,
-		TipMinor:            exp.TipMinor,
-		ReceiptURI:          receiptURI,
-		DeletedAt:           deletedAt,
-		CreatedBy:           exp.CreatedBy,
-		CreatedAt:           exp.CreatedAt,
-		UpdatedAt:           exp.UpdatedAt,
-		UserNetMinor:        ledger.ExpenseUserNet(domExp, callerID),
-		Splits:              splits,
-		Items:               items,
-		Comments:            comments,
-		Reactions:           groupReactions(expReactionsRaw, members.Names, callerID),
-		LatestSnapshot:      latestCallerSnap,
-		OpenAdjustment:      openCallerAdj,
-		Adjustments:         adjs,
-		Refunds:             refunds,
-		RefundableItems:     refundableItems,
-		History:             history,
-		RecurringRuleID:     recurringRuleID,
+		ID:                      exp.ID,
+		GroupID:                 exp.GroupID,
+		Payee:                   exp.Payee,
+		Description:             exp.Description,
+		Icon:                    exp.Icon,
+		Category:                expCategory,
+		Tags:                    parseTagsJSON(exp.TagsJson),
+		Metadata:                parseMetadataJSON(exp.MetadataJson),
+		ExpenseDate:             exp.ExpenseDate,
+		AmountMinor:             exp.AmountMinor,
+		Currency:                exp.Currency,
+		OriginalAmountMinor:     origAmt,
+		OriginalCurrency:        origCurr,
+		FXRate:                  fxRate,
+		FXRateDate:              fxRateDate,
+		FXSource:                fxSource,
+		PaidByUserID:            exp.PaidByUserID,
+		PaidByName:              members.Names[exp.PaidByUserID],
+		SplitMode:               exp.SplitMode,
+		TaxMinor:                exp.TaxMinor,
+		TipMinor:                exp.TipMinor,
+		ReceiptURI:              receiptURI,
+		DeletedAt:               deletedAt,
+		CreatedBy:               exp.CreatedBy,
+		CreatedAt:               exp.CreatedAt,
+		UpdatedAt:               exp.UpdatedAt,
+		UserNetMinor:            ledger.ExpenseUserNet(domExp, callerID),
+		Splits:                  splits,
+		Items:                   items,
+		Comments:                comments,
+		Reactions:               groupReactions(expReactionsRaw, members.Names, callerID),
+		LatestSnapshot:          latestCallerSnap,
+		CallerIsParticipant:     callerIsParticipant,
+		SettlementStatus:        settlementStatus,
+		SettledParticipantNames: settledNames,
+		OpenParticipantNames:    openNames,
+		OpenAdjustment:          openCallerAdj,
+		Adjustments:             adjs,
+		Refunds:                 refunds,
+		RefundableItems:         refundableItems,
+		History:                 history,
+		RecurringRuleID:         recurringRuleID,
 	}, nil
 }

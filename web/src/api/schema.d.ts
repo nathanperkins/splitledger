@@ -1634,6 +1634,7 @@ export interface components {
             adjustments: components["schemas"]["AdjustmentDTO"][] | null;
             /** Format: int64 */
             amount_minor: number;
+            caller_is_participant: boolean;
             category: string;
             comments: components["schemas"]["ExpenseCommentDTO"][] | null;
             created_at: string;
@@ -1655,6 +1656,7 @@ export interface components {
                 [key: string]: string;
             };
             open_adjustment?: components["schemas"]["AdjustmentDTO"];
+            open_participant_names?: string[] | null;
             /** Format: int64 */
             original_amount_minor?: number;
             original_currency?: string;
@@ -1666,6 +1668,9 @@ export interface components {
             recurring_rule_id?: string;
             refundable_items: components["schemas"]["RefundableItemDTO"][] | null;
             refunds: components["schemas"]["RefundDTO"][] | null;
+            settled_participant_names?: string[] | null;
+            /** @enum {string} */
+            settlement_status: "settled" | "partially_settled" | "open";
             /** @enum {string} */
             split_mode: "equal" | "exact" | "percent" | "shares" | "itemized";
             splits: components["schemas"]["ExpenseSplitDTO"][] | null;
