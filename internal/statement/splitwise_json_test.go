@@ -631,6 +631,18 @@ func TestParseSplitwiseJSONInfersFromRepaymentsWhenUsersMissing(t *testing.T) {
 					{ "user_id": 200, "paid_share": "0.00", "owed_share": "10.00" }
 				],
 				"repayments": []
+			},
+			{
+				"id": 9,
+				"group_id": 10,
+				"description": "Lacma",
+				"payment": false,
+				"cost": "50.0",
+				"currency_code": "USD",
+				"date": "2025-11-08T20:20:21Z",
+				"created_by": { "id": 100, "first_name": "Nathan", "last_name": "Perkins" },
+				"deleted_at": null,
+				"repayments": []
 			}
 		]
 	}`)
@@ -647,8 +659,8 @@ func TestParseSplitwiseJSONInfersFromRepaymentsWhenUsersMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseSplitwiseJSON: %v", err)
 	}
-	if len(res.Rows) != 3 {
-		t.Fatalf("expected 3 valid rows, got %d: %+v (warnings: %v)", len(res.Rows), res.Rows, res.Warnings)
+	if len(res.Rows) != 4 {
+		t.Fatalf("expected 4 valid rows, got %d: %+v (warnings: %v)", len(res.Rows), res.Rows, res.Warnings)
 	}
 
 	// id=1: $7.63, Partner owes $3.81, Nathan owes remainder $3.82
@@ -666,8 +678,13 @@ func TestParseSplitwiseJSONInfersFromRepaymentsWhenUsersMissing(t *testing.T) {
 	if r2.AmountMinor != 9000 || r2.PaidByUserID != "u_nathan" || r2.ExactMinor["u_nathan"] != 3000 || r2.ExactMinor["u_partner"] != 3000 || r2.ExactMinor["u_roommate"] != 3000 {
 		t.Fatalf("unexpected row 2: %+v", r2)
 	}
+	// id=9: $50.00 solo expense attributed to created_by (zero net balance impact)
+	r3 := res.Rows[3]
+	if r3.Description != "Lacma" || r3.AmountMinor != 5000 || r3.PaidByUserID != "u_nathan" || r3.ExactMinor["u_nathan"] != 5000 {
+		t.Fatalf("unexpected row 3 (solo): %+v", r3)
+	}
 
-	// Verify exact net balances:
+	// Verify exact net balances (id=9 contributes $0.00 net):
 	// Nathan: +381 + 5000 + 6000 = +11381
 	// Partner: -381 - 5000 - 3000 = -8381
 	// Roommate: -3000
@@ -684,6 +701,7 @@ func TestParseSplitwiseJSONInfersFromRepaymentsWhenUsersMissing(t *testing.T) {
 		`Skipped expense 2023-06-16 "Repayments exceed cost" ($10.00): repayments exceed total cost.`,
 		`Skipped expense 2023-06-17 "Self repayment" ($10.00): invalid repayment amounts.`,
 		`Skipped expense 2023-06-18 "Users present zero payers" ($20.00): no payer found in share details.`,
+		`Imported 2025-11-08 "Lacma" ($50.00) as a solo expense (no repayments in Splitwise; $0.00 balance impact).`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing expected warning %q in:\n%s", want, joined)
