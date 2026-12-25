@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"math/big"
 	"net/http"
 	"regexp"
@@ -549,6 +550,60 @@ func matchesQueryFilter(qLower string, fields ...string) bool {
 	return false
 }
 
+// appendAmountSearchCandidates appends formatted magnitude strings for amountMinor
+// in currency so Ledger search matches natural queries with or without currency symbols,
+// commas, or decimals (e.g. "$4,250.00", "4250.00", "4,250.00", "$4250.00", "¥5,000", "5000", "¥5000").
+func appendAmountSearchCandidates(dst []string, amountMinor int64, currency string) []string {
+	if amountMinor < 0 {
+		if amountMinor == math.MinInt64 {
+			return dst
+		}
+		amountMinor = -amountMinor
+	}
+	grouped := ledger.FormatMinorCurrencyGrouped(amountMinor, currency)
+	plain := formatDecimalMinor(amountMinor, currency)
+	dst = append(dst, grouped, plain)
+	if groupedNoSym := strings.TrimLeft(grouped, "$¥"); groupedNoSym != plain {
+		dst = append(dst, groupedNoSym)
+	}
+	if strings.Contains(grouped, ",") {
+		dst = append(dst, strings.ReplaceAll(grouped, ",", ""))
+	}
+	return dst
+}
+
+func appendOptionalFXAmountCandidates(dst []string, origAmt sql.NullInt64, origCurr sql.NullString) []string {
+	if !origAmt.Valid || origAmt.Int64 == 0 {
+		return dst
+	}
+	curr := strings.TrimSpace(origCurr.String)
+	if !origCurr.Valid || curr == "" {
+		curr = ledger.DefaultCurrency
+	}
+	return appendAmountSearchCandidates(dst, origAmt.Int64, curr)
+}
+
+func matchesSettlementQuery(
+	qLower, fromName, toName, method, note string,
+	amountMinor int64,
+	currency string,
+	origAmt sql.NullInt64,
+	origCurr sql.NullString,
+) bool {
+	if qLower == "" {
+		return true
+	}
+	stCurrency := strings.TrimSpace(currency)
+	if stCurrency == "" {
+		stCurrency = ledger.DefaultCurrency
+	}
+	fields := make([]string, 0, 12)
+	fields = append(fields, fromName, toName, method, note)
+	fields = appendAmountSearchCandidates(fields, amountMinor, stCurrency)
+	fields = appendOptionalFXAmountCandidates(fields, origAmt, origCurr)
+	return matchesQueryFilter(qLower, fields...)
+}
+
 func (s *server) handleGetLedger(ctx context.Context, in *getLedgerInput) (*getLedgerOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
@@ -860,6 +915,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 		if qLower != "" {
 			fields := append([]string{exp.Payee, exp.Description, expCategory}, commentsByExp[exp.ID]...)
+			fields = appendAmountSearchCandidates(fields, exp.AmountMinor, exp.Currency)
+			fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 			if !matchesQueryFilter(qLower, fields...) {
 				continue
 			}
@@ -950,7 +1007,12 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			continue
 		}
 		if qLower != "" {
+			refCurr := strings.TrimSpace(r.Currency)
+			if refCurr == "" {
+				refCurr = parent.Currency
+			}
 			fields := []string{r.Description, parent.Payee, parent.Description, r.Note}
+			fields = appendAmountSearchCandidates(fields, r.AmountMinor, refCurr)
 			if !matchesQueryFilter(qLower, fields...) {
 				continue
 			}
@@ -991,6 +1053,10 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 		if qLower != "" {
 			fields := append([]string{exp.Payee, exp.Description, adj.Summary}, commentsByExp[exp.ID]...)
+			fields = appendAmountSearchCandidates(fields, adj.UpdatedTotalMinor, exp.Currency)
+			fields = appendAmountSearchCandidates(fields, adj.BaselineTotalMinor, exp.Currency)
+			fields = appendAmountSearchCandidates(fields, adj.DeltaMinor, exp.Currency)
+			fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 			if !matchesQueryFilter(qLower, fields...) {
 				continue
 			}
@@ -1029,6 +1095,13 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		} else if st.ToUserID == caller.ID {
 			cycleNet.Sub(cycleNet, big.NewInt(st.AmountMinor))
 		}
+		if qLower != "" {
+			fromName := members.Names[st.FromUserID]
+			toName := members.Names[st.ToUserID]
+			if !matchesSettlementQuery(qLower, fromName, toName, st.Method, st.Note, st.AmountMinor, st.Currency, st.OriginalAmountMinor, st.OriginalCurrency) {
+				continue
+			}
+		}
 		openSettlements = append(openSettlements, settlementToDTO(st, members.Names, caller.ID))
 	}
 
@@ -1037,7 +1110,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		for _, sc := range settledNonCallerSts {
 			fromName := members.Names[sc.st.FromUserID]
 			toName := members.Names[sc.st.ToUserID]
-			if qLower != "" && !matchesQueryFilter(qLower, fromName, toName, sc.st.Method, sc.st.Note) {
+			if !matchesSettlementQuery(qLower, fromName, toName, sc.st.Method, sc.st.Note, sc.st.AmountMinor, sc.st.Currency, sc.st.OriginalAmountMinor, sc.st.OriginalCurrency) {
 				continue
 			}
 			settledNonCallerStCount++
@@ -1069,10 +1142,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			for _, st := range settledStRows {
 				fromName := members.Names[st.FromUserID]
 				toName := members.Names[st.ToUserID]
-				if qLower != "" {
-					if !matchesQueryFilter(qLower, fromName, toName, st.Method, st.Note) {
-						continue
-					}
+				if !matchesSettlementQuery(qLower, fromName, toName, st.Method, st.Note, st.AmountMinor, st.Currency, st.OriginalAmountMinor, st.OriginalCurrency) {
+					continue
 				}
 				origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
 					st.OriginalAmountMinor, st.OriginalCurrency, st.FxRate, st.FxRateDate, st.FxSource,
@@ -1112,7 +1183,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				st := sc.st
 				fromName := members.Names[st.FromUserID]
 				toName := members.Names[st.ToUserID]
-				if qLower != "" && !matchesQueryFilter(qLower, fromName, toName, st.Method, st.Note) {
+				if !matchesSettlementQuery(qLower, fromName, toName, st.Method, st.Note, st.AmountMinor, st.Currency, st.OriginalAmountMinor, st.OriginalCurrency) {
 					continue
 				}
 				origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
@@ -1169,6 +1240,10 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			}
 			if qLower != "" {
 				fields := append([]string{exp.Payee, exp.Description, adj.Summary}, commentsByExp[exp.ID]...)
+				fields = appendAmountSearchCandidates(fields, adj.UpdatedTotalMinor, exp.Currency)
+				fields = appendAmountSearchCandidates(fields, adj.BaselineTotalMinor, exp.Currency)
+				fields = appendAmountSearchCandidates(fields, adj.DeltaMinor, exp.Currency)
+				fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
@@ -1194,6 +1269,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			}
 			if qLower != "" {
 				fields := append([]string{sn.Payee, exp.Payee, sn.Description, exp.Description, snapCat}, commentsByExp[sn.ExpenseID]...)
+				fields = appendAmountSearchCandidates(fields, sn.TotalMinor, exp.Currency)
+				fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
@@ -1260,6 +1337,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			}
 			if qLower != "" {
 				fields := append([]string{sn.Payee, exp.Payee, sn.Description, exp.Description, snapCat}, commentsByExp[sn.ExpenseID]...)
+				fields = appendAmountSearchCandidates(fields, sn.TotalMinor, exp.Currency)
+				fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
@@ -1314,14 +1393,19 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			if !matchesTagFilter(tags, normTag) {
 				continue
 			}
+			ref := refundByID[rs.RefundID]
 			if qLower != "" {
+				refCurr := strings.TrimSpace(ref.Currency)
+				if refCurr == "" {
+					refCurr = parent.Currency
+				}
 				fields := []string{rs.Description, parent.Payee, parent.Description}
+				fields = appendAmountSearchCandidates(fields, rs.AmountMinor, refCurr)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
 			}
 			cp := cpByID[rs.UserCheckpointID]
-			ref := refundByID[rs.RefundID]
 			settledRefunds = append(settledRefunds, SettledRefundDTO{
 				SnapshotID:       rs.ID,
 				RefundID:         rs.RefundID,
@@ -1354,7 +1438,12 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				continue
 			}
 			if qLower != "" {
+				refCurr := strings.TrimSpace(sc.r.Currency)
+				if refCurr == "" {
+					refCurr = parent.Currency
+				}
 				fields := []string{rs.Description, parent.Payee, parent.Description}
+				fields = appendAmountSearchCandidates(fields, rs.AmountMinor, refCurr)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
 				}
