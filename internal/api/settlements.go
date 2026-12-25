@@ -995,6 +995,7 @@ func (s *server) createSettlementTx(
 	amountMinor int64,
 	method, note, settledDate, now string,
 	fxRes *resolvedFX,
+	skipActivityLog bool,
 ) (createSettlementTxResult, error) {
 	st, err := q.CreateSettlement(ctx, sqlc.CreateSettlementParams{
 		ID:          db.NewID(),
@@ -1111,19 +1112,21 @@ func (s *server) createSettlementTx(
 		Note:         st.Note,
 		Checkpoints:  cpLabels,
 	}
-	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
-		ID:          db.NewID(),
-		GroupID:     group.ID,
-		EntityType:  "settlement",
-		EntityID:    st.ID,
-		Action:      "settled",
-		ActorUserID: caller.ID,
-		Summary:     summary,
-		BeforeJson:  sql.NullString{},
-		AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
-		CreatedAt:   now,
-	}); err != nil {
-		return createSettlementTxResult{}, err
+	if !skipActivityLog {
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "settlement",
+			EntityID:    st.ID,
+			Action:      "settled",
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{},
+			AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return createSettlementTxResult{}, err
+		}
 	}
 	return createSettlementTxResult{
 		Settlement:          createdSt,
@@ -1205,7 +1208,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			return huma.Error422UnprocessableEntity("to_user_id must be a group member")
 		}
 
-		res, err = s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, fxRes.canonicalAmountMinor, method, note, settledDate, db.NowRFC3339(), &fxRes)
+		res, err = s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, fxRes.canonicalAmountMinor, method, note, settledDate, db.NowRFC3339(), &fxRes, false)
 		return err
 	})
 	if err != nil {

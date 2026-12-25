@@ -199,6 +199,32 @@ func TestFormatMinorCurrency(t *testing.T) {
 	}
 }
 
+func TestFormatMinorCurrencyGrouped(t *testing.T) {
+	tests := []struct {
+		minor    int64
+		currency string
+		want     string
+	}{
+		{0, "USD", "$0.00"},
+		{2500, "USD", "$25.00"},
+		{123456, "USD", "$1,234.56"},
+		{-123456, "USD", "-$1,234.56"},
+		{123456789, "usd", "$1,234,567.89"},
+		{math.MaxInt64, "USD", "$92,233,720,368,547,758.07"},
+		{math.MinInt64, "USD", "-$92,233,720,368,547,758.08"},
+		{0, "JPY", "¥0"},
+		{5000, "JPY", "¥5,000"},
+		{-5000, "JPY", "-¥5,000"},
+		{100000, "", "$1,000.00"},
+	}
+
+	for _, tc := range tests {
+		if got := FormatMinorCurrencyGrouped(tc.minor, tc.currency); got != tc.want {
+			t.Errorf("FormatMinorCurrencyGrouped(%d, %q) = %q, want %q", tc.minor, tc.currency, got, tc.want)
+		}
+	}
+}
+
 func TestConvertMinorWithRate(t *testing.T) {
 	tests := []struct {
 		name     string

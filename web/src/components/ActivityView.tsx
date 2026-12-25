@@ -66,6 +66,7 @@ function actionBadgeClass(action: string): string {
       return 'badge-warn';
     case 'invite_created':
     case 'member_merged':
+    case 'imported':
       return 'badge-accent';
     default:
       return '';
@@ -471,6 +472,77 @@ function isSettlementActivity(a: ActivityLogDTO): boolean {
   return a.entity_type === 'settlement' || a.action === 'settled';
 }
 
+function isImportBatchActivity(a: ActivityLogDTO): boolean {
+  return a.entity_type === 'import_batch' || a.action === 'imported';
+}
+
+function formatImportSourceLabel(source: string): string {
+  switch (source.trim().toLowerCase()) {
+    case 'splitwise':
+      return 'Splitwise JSON';
+    case 'usaa':
+      return 'USAA';
+    case 'citi':
+      return 'Citi';
+    case 'usbank':
+      return 'U.S. Bank';
+    case 'bilt':
+      return 'Bilt';
+    case 'pdf':
+      return 'PDF statement';
+    case 'generic':
+    case '':
+      return 'Statement';
+    default:
+      return source.trim();
+  }
+}
+
+interface ImportBatchPreviewItem {
+  entityType: string;
+  id: string;
+  expenseId?: string;
+  action?: string;
+  title: string;
+  date: string;
+  amountMinor: number | null;
+  currency: string;
+}
+
+function parseImportBatchItems(raw: unknown, fallbackCurrency: string): ImportBatchPreviewItem[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const items: ImportBatchPreviewItem[] = [];
+  for (const entry of raw) {
+    if (!isPlainObject(entry)) {
+      continue;
+    }
+    const entityType = nonEmptyString(entry.entity_type) ?? 'expense';
+    const id = nonEmptyString(entry.id) ?? '';
+    const title = nonEmptyString(entry.title) ?? entityType;
+    const date = nonEmptyString(entry.date) ?? '';
+    const amountMinor =
+      typeof entry.amount_minor === 'number' && Number.isFinite(entry.amount_minor)
+        ? entry.amount_minor
+        : null;
+    const currency = nonEmptyString(entry.currency) ?? fallbackCurrency;
+    const expenseId = nonEmptyString(entry.expense_id) ?? undefined;
+    const action = nonEmptyString(entry.action) ?? undefined;
+    items.push({
+      entityType,
+      id,
+      expenseId,
+      action,
+      title,
+      date,
+      amountMinor,
+      currency,
+    });
+  }
+  return items;
+}
+
 function parseSettlementSummaryFallback(
   summary: string,
 ): { from?: string; to?: string; amount?: string; method?: string } {
@@ -641,10 +713,19 @@ function ActivityDetailPanel({
   const isRefund = isRefundActivity(activity);
   const isRecurring = isRecurringActivity(activity);
   const isSettlement = isSettlementActivity(activity);
+  const isImportBatch = isImportBatchActivity(activity);
   const isDefaultSplit = activity.action === 'default_split_updated';
   const isGroupUpdated = activity.action === 'group_updated';
   const isRecurringLinkEvent =
     activity.action === 'recurring_linked' || activity.action === 'recurring_unlinked';
+  const batchCurrency = nonEmptyString(after?.currency) ?? groupCurrency;
+  const batchItems = isImportBatch ? parseImportBatchItems(after?.items, batchCurrency) : [];
+  const batchTotalItems =
+    isImportBatch && typeof after?.total_items === 'number' && Number.isFinite(after.total_items)
+      ? after.total_items
+      : batchItems.length;
+  const batchItemsTruncated =
+    isImportBatch && Boolean(after?.items_truncated) && batchTotalItems > batchItems.length;
   const sourceExpenseId = isRecurring
     ? isRecurringLinkEvent
       ? nonEmptyString(after?.expense_id) ??
@@ -983,6 +1064,69 @@ function ActivityDetailPanel({
         rows.push({ key: 'cleanup', label: 'Placeholder account', value: 'Deleted (no remaining references)' });
       }
     }
+  } else if (isImportBatch && after) {
+    heading = 'Import Batch Details';
+    const source = nonEmptyString(after.source);
+    if (source) {
+      rows.push({ key: 'source', label: 'Source', value: formatImportSourceLabel(source) });
+    }
+    const filenameHint = nonEmptyString(after.filename_hint);
+    if (filenameHint) {
+      rows.push({ key: 'filename_hint', label: 'File', value: filenameHint });
+    }
+    const expenseCount =
+      typeof after.expense_count === 'number' && after.expense_count > 0 ? after.expense_count : 0;
+    const replacedCount =
+      typeof after.replaced_count === 'number' && after.replaced_count > 0 ? after.replaced_count : 0;
+    const settlementCount =
+      typeof after.settlement_count === 'number' && after.settlement_count > 0 ? after.settlement_count : 0;
+    const refundCount =
+      typeof after.refund_count === 'number' && after.refund_count > 0 ? after.refund_count : 0;
+    const countParts: string[] = [];
+    if (expenseCount > 0) {
+      countParts.push(`${formatNum(expenseCount)} ${expenseCount === 1 ? 'expense' : 'expenses'}`);
+    }
+    if (replacedCount > 0) {
+      countParts.push(`${formatNum(replacedCount)} updated ${replacedCount === 1 ? 'expense' : 'expenses'}`);
+    }
+    if (settlementCount > 0) {
+      countParts.push(`${formatNum(settlementCount)} ${settlementCount === 1 ? 'settlement' : 'settlements'}`);
+    }
+    if (refundCount > 0) {
+      countParts.push(`${formatNum(refundCount)} ${refundCount === 1 ? 'refund' : 'refunds'}`);
+    }
+    if (countParts.length > 0) {
+      rows.push({ key: 'items', label: 'Imported', value: countParts.join(' · ') });
+    }
+    const dateMin = nonEmptyString(after.date_min);
+    const dateMax = nonEmptyString(after.date_max);
+    if (dateMin && dateMax) {
+      const rangeVal =
+        dateMin === dateMax
+          ? formatDateWithYear(dateMin)
+          : `${formatDateWithYear(dateMin)} – ${formatDateWithYear(dateMax)}`;
+      rows.push({ key: 'date_range', label: 'Date range', value: rangeVal });
+    } else if (dateMin || dateMax) {
+      rows.push({ key: 'date_range', label: 'Date range', value: formatDateWithYear((dateMin ?? dateMax)!) });
+    }
+    const totalMinor =
+      typeof after.total_amount_minor === 'number' && Number.isFinite(after.total_amount_minor)
+        ? after.total_amount_minor
+        : null;
+    if (totalMinor !== null && totalMinor > 0) {
+      const totalLabel =
+        expenseCount + replacedCount > 0
+          ? 'Expense total'
+          : refundCount > 0
+            ? 'Refund total'
+            : 'Settlement total';
+      rows.push({
+        key: 'total_amount_minor',
+        label: totalLabel,
+        value: formatMinor(totalMinor, batchCurrency),
+        mono: true,
+      });
+    }
   } else if (before && after) {
     heading = 'Changes';
     diffs = buildDiffRows(before, after, memberNames, totalMemberCount, groupCurrency);
@@ -1035,6 +1179,119 @@ function ActivityDetailPanel({
             </div>
           ))}
         </dl>
+      )}
+
+      {isImportBatch && (batchItems.length > 0 || batchItemsTruncated) && (
+        <div className="activity-batch-items-wrap">
+          <div className="activity-detail-heading">
+            Imported Items ({formatNum(batchTotalItems)})
+          </div>
+          {batchItems.length > 0 && (
+            <ul className="activity-batch-items">
+              {batchItems.map((item, idx) => {
+                const typeLabel =
+                  item.action === 'replaced' ? 'updated' : item.entityType;
+                const checkpointId =
+                  item.entityType === 'settlement' && item.id
+                    ? checkpointsBySettlementId.get(item.id)?.[0]?.id ?? null
+                    : null;
+                const isOpenSettlement =
+                  item.entityType === 'settlement' &&
+                  !checkpointId &&
+                  Boolean(item.id && settlementsById.has(item.id));
+                const amountLabel =
+                  item.amountMinor !== null
+                    ? formatMinor(item.amountMinor, item.currency)
+                    : '—';
+                const renderContent = (clickable: boolean) => (
+                  <>
+                    <span className="activity-batch-item-main">
+                      <span className="activity-batch-item-date">
+                        {item.date ? formatDateWithYear(item.date) : '—'}
+                      </span>
+                      <span className="badge">{typeLabel}</span>
+                      <span className="activity-batch-item-title">{item.title}</span>
+                    </span>
+                    <span className="activity-batch-item-trail">
+                      <span className="activity-batch-item-amount mono tabular">
+                        {amountLabel}
+                      </span>
+                      {clickable && (
+                        <span className="activity-batch-item-chevron" aria-hidden="true">
+                          ›
+                        </span>
+                      )}
+                    </span>
+                  </>
+                );
+                const itemKey = `${item.entityType}-${item.id || 'idx'}-${idx}`;
+                if (item.entityType === 'expense' && item.id) {
+                  return (
+                    <li key={itemKey}>
+                      <button
+                        type="button"
+                        className="activity-batch-item activity-batch-item-btn"
+                        onClick={() => onOpenExpense(item.id)}
+                      >
+                        {renderContent(true)}
+                      </button>
+                    </li>
+                  );
+                }
+                if (item.entityType === 'refund' && item.expenseId) {
+                  return (
+                    <li key={itemKey}>
+                      <button
+                        type="button"
+                        className="activity-batch-item activity-batch-item-btn"
+                        onClick={() => onOpenExpense(item.expenseId!)}
+                      >
+                        {renderContent(true)}
+                      </button>
+                    </li>
+                  );
+                }
+                if (checkpointId) {
+                  return (
+                    <li key={itemKey}>
+                      <button
+                        type="button"
+                        className="activity-batch-item activity-batch-item-btn"
+                        onClick={() => onOpenSettlement(checkpointId)}
+                      >
+                        {renderContent(true)}
+                      </button>
+                    </li>
+                  );
+                }
+                if (isOpenSettlement) {
+                  return (
+                    <li key={itemKey}>
+                      <button
+                        type="button"
+                        className="activity-batch-item activity-batch-item-btn"
+                        onClick={onViewLedger}
+                      >
+                        {renderContent(true)}
+                      </button>
+                    </li>
+                  );
+                }
+                return (
+                  <li key={itemKey}>
+                    <div className="activity-batch-item">{renderContent(false)}</div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {batchItemsTruncated && (
+            <p className="activity-batch-more muted">
+              …and {formatNum(batchTotalItems - batchItems.length)} more{' '}
+              {batchTotalItems - batchItems.length === 1 ? 'item' : 'items'}
+            </p>
+          )}
+        </div>
       )}
 
       {isDefaultSplit && (
@@ -1243,6 +1500,7 @@ export function ActivityView({
           const panelId = `activity-details-${a.id}`;
           const isRefund = isRefundActivity(a);
           const isExpense = a.entity_type === 'expense' && !isRefund;
+          const isImportBatch = isImportBatchActivity(a);
           const hasAuditJson = Boolean(
             (a.before_json && a.before_json.trim()) ||
               (a.after_json && a.after_json.trim()),
@@ -1254,112 +1512,131 @@ export function ActivityView({
                 parseJsonRecord(a.after_json),
               )
             : null;
+          const rowLeadContent = (
+            <span className="activity-lead">
+              <DateBadge date={a.created_at} />
+              <span className="activity-main">
+                <span className="flex-wrap">
+                  <span className={`badge ${badgeClass}`}>
+                    {a.action.replaceAll('_', ' ')}
+                  </span>
+                  <span className="activity-summary">{a.summary}</span>
+                </span>
+                <span className="activity-meta">
+                  by{' '}
+                  <span className="avatar-inline-meta">
+                    <UserAvatar
+                      size="sm"
+                      user={
+                        membersById.get(a.actor_user_id) ?? {
+                          id: a.actor_user_id,
+                          name: a.actor_name || 'Member',
+                        }
+                      }
+                    />
+                    <span>{a.actor_name || 'Member'}</span>
+                  </span>
+                </span>
+              </span>
+            </span>
+          );
 
           return (
             <Fragment key={a.id}>
               {showMonthDivider && <MonthDivider yearMonth={ym} />}
               <article className="activity-row">
-                <div className="activity-top">
-                  <div className="activity-lead">
-                    <DateBadge date={a.created_at} />
-                    <div className="activity-main">
-                      <div className="flex-wrap">
-                        <span className={`badge ${badgeClass}`}>
-                          {a.action.replaceAll('_', ' ')}
-                        </span>
-                        <span className="activity-summary">{a.summary}</span>
-                      </div>
-                      <div className="activity-meta">
-                        by{' '}
-                        <span className="avatar-inline-meta">
-                          <UserAvatar
-                            size="sm"
-                            user={
-                              membersById.get(a.actor_user_id) ?? {
-                                id: a.actor_user_id,
-                                name: a.actor_name || 'Member',
-                              }
-                            }
-                          />
-                          <span>{a.actor_name || 'Member'}</span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-              <div className="activity-actions">
-                {a.can_restore && (
+                {isImportBatch ? (
                   <button
                     type="button"
-                    className="btn btn-primary btn-sm"
-                    aria-label={`Undo ${a.summary}`}
-                    disabled={isRestoring}
-                    onClick={() => void handleRestoreClick(a)}
-                  >
-                    {isRestoring ? 'Restoring…' : 'Undo'}
-                  </button>
-                )}
-                {isExpense && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-label={`View expense for ${a.summary}`}
-                      onClick={() => onOpenExpense(a.entity_id)}
-                    >
-                      View
-                    </button>
-                    {hasAuditJson && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        aria-expanded={isExpanded}
-                        aria-controls={panelId}
-                        aria-label={`Details for ${a.summary}`}
-                        onClick={() => toggleExpanded(a.id)}
-                      >
-                        {isExpanded ? 'Hide' : 'Details'}
-                      </button>
-                    )}
-                  </>
-                )}
-                {isRefund && (
-                  <>
-                    {refundParentId && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        aria-label={`View Expense for ${a.summary}`}
-                        onClick={() => onOpenExpense(refundParentId)}
-                      >
-                        View Expense
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      aria-expanded={isExpanded}
-                      aria-controls={panelId}
-                      aria-label={`Details for ${a.summary}`}
-                      onClick={() => toggleExpanded(a.id)}
-                    >
-                      {isExpanded ? 'Hide' : 'Details'}
-                    </button>
-                  </>
-                )}
-                {!isExpense && !isRefund && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
+                    className="activity-top activity-batch-toggle"
                     aria-expanded={isExpanded}
                     aria-controls={panelId}
-                    aria-label={`View details for ${a.summary}`}
+                    aria-label={`${isExpanded ? 'Hide' : 'View'} details for ${a.summary}`}
                     onClick={() => toggleExpanded(a.id)}
                   >
-                    {isExpanded ? 'Hide' : 'View'}
+                    {rowLeadContent}
+                    <span className="btn btn-sm" aria-hidden="true">
+                      {isExpanded ? 'Hide' : 'Details'}
+                    </span>
                   </button>
+                ) : (
+                  <div className="activity-top">
+                    {rowLeadContent}
+                    <div className="activity-actions">
+                      {a.can_restore && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          aria-label={`Undo ${a.summary}`}
+                          disabled={isRestoring}
+                          onClick={() => void handleRestoreClick(a)}
+                        >
+                          {isRestoring ? 'Restoring…' : 'Undo'}
+                        </button>
+                      )}
+                      {isExpense && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            aria-label={`View expense for ${a.summary}`}
+                            onClick={() => onOpenExpense(a.entity_id)}
+                          >
+                            View
+                          </button>
+                          {hasAuditJson && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              aria-expanded={isExpanded}
+                              aria-controls={panelId}
+                              aria-label={`Details for ${a.summary}`}
+                              onClick={() => toggleExpanded(a.id)}
+                            >
+                              {isExpanded ? 'Hide' : 'Details'}
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {isRefund && (
+                        <>
+                          {refundParentId && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              aria-label={`View Expense for ${a.summary}`}
+                              onClick={() => onOpenExpense(refundParentId)}
+                            >
+                              View Expense
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            aria-expanded={isExpanded}
+                            aria-controls={panelId}
+                            aria-label={`Details for ${a.summary}`}
+                            onClick={() => toggleExpanded(a.id)}
+                          >
+                            {isExpanded ? 'Hide' : 'Details'}
+                          </button>
+                        </>
+                      )}
+                      {!isExpense && !isRefund && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-expanded={isExpanded}
+                          aria-controls={panelId}
+                          aria-label={`View details for ${a.summary}`}
+                          onClick={() => toggleExpanded(a.id)}
+                        >
+                          {isExpanded ? 'Hide' : 'View'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 )}
-              </div>
-            </div>
             {isExpanded && (
               <ActivityDetailPanel
                 activity={a}

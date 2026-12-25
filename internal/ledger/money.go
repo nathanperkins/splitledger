@@ -147,6 +147,24 @@ func FormatSignedMinorCurrency(minor int64, currency string) string {
 	return FormatMinorCurrency(minor, currency)
 }
 
+// FormatMinorCurrencyGrouped formats an integer minor-unit amount with thousands comma
+// grouping for all currencies (e.g., "$1,234.56", "-$1,234.56", "¥5,000").
+func FormatMinorCurrencyGrouped(minor int64, currency string) string {
+	switch strings.ToUpper(strings.TrimSpace(currency)) {
+	case "JPY":
+		return FormatMinorCurrency(minor, currency)
+	default:
+		neg, mag := minorMagnitude(minor)
+		dollars := mag / 100
+		rem := mag % 100
+		formatted := fmt.Sprintf("$%s.%02d", formatUint64WithCommas(dollars), rem)
+		if neg {
+			return "-" + formatted
+		}
+		return formatted
+	}
+}
+
 // ConvertMinorWithRate converts a non-negative minor-unit amount from srcCurrency to
 // dstCurrency using exact big.Rat arithmetic and half-up rounding to the nearest integer
 // minor unit of dstCurrency.
