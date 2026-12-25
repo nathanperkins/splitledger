@@ -359,9 +359,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 has_text="Returned spoiled avocados & olive oil"
             )
             expect(settled_yoga).to_be_visible()
-            expect(settled_yoga.get_by_text("Settled refund")).to_be_visible()
+            expect(settled_yoga.get_by_text("Refund", exact=True)).to_be_visible()
+            expect(settled_yoga.get_by_text("Settled refund")).to_have_count(0)
             expect(settled_tj).to_be_visible()
-            expect(settled_tj.get_by_text("Settled refund")).to_be_visible()
+            expect(settled_tj.get_by_text("Refund", exact=True)).to_be_visible()
+            expect(settled_tj.get_by_text("Settled refund")).to_have_count(0)
             ctx.close()
         finally:
             browser.close()

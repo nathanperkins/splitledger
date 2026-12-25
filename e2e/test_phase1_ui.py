@@ -118,12 +118,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Settled items hidden behind "Show more (N settled items)" by default
             show_more_btn = page.get_by_role("button", name="Show more (13 settled items)")
             expect(show_more_btn).to_be_visible()
-            expect(page.get_by_text("Settled snapshot")).to_have_count(0)
+            expect(page.locator(".ledger-card-settled")).to_have_count(0)
             maybe_shot(page, shot_dir, "desktop-ledger-light.png", full_page=True)
 
-            # Expand settled items and verify locked snapshot cards render
+            # Expand settled items and verify locked snapshot cards render without redundant pill
             show_more_btn.click()
-            expect(page.get_by_text("Settled snapshot").first).to_be_visible()
+            expect(page.locator(".ledger-card-settled").first).to_be_visible()
+            expect(page.get_by_text("Settled snapshot")).to_have_count(0)
             expect(page.get_by_text("Adjusted +$16.00 above line")).to_be_visible()
 
             # Dark mode screenshot with settled items expanded (wait for computed dark bg)
