@@ -53,6 +53,7 @@ type RefundDTO struct {
 	CreditedByUser     map[string]int64 `json:"credited_by_user"`
 	Status             string           `json:"status" enum:"pending,confirmed"`
 	Note               string           `json:"note"`
+	CallerInvolved     bool             `json:"caller_involved"`
 	UserNetMinor       int64            `json:"user_net_minor"`
 	IsBackdated        bool             `json:"is_backdated"`
 	IsSettled          bool             `json:"is_settled"`
@@ -88,6 +89,7 @@ type SettledRefundDTO struct {
 	ReceivedByUserID string           `json:"received_by_user_id"`
 	ReceivedByName   string           `json:"received_by_name"`
 	CreditedMinor    int64            `json:"credited_minor"`
+	CallerInvolved   bool             `json:"caller_involved"`
 	UserNetMinor     int64            `json:"user_net_minor"`
 	CreditedByUser   map[string]int64 `json:"credited_by_user"`
 }
@@ -311,7 +313,13 @@ func refundToDTO(
 	if r.DeletedAt.Valid {
 		deletedAt = r.DeletedAt.String
 	}
-	isBackdated := latestCP != nil &&
+	callerInvolved := dom.ReceivedByUserID == callerID || dom.CreditedByUser[callerID] != 0
+	var userNet int64
+	if callerInvolved {
+		userNet = ledger.RefundUserNet(dom, callerID)
+	}
+	isBackdated := callerInvolved &&
+		latestCP != nil &&
 		r.RefundDate != "" &&
 		latestCP.SettledDate != "" &&
 		r.RefundDate < latestCP.SettledDate
@@ -331,7 +339,8 @@ func refundToDTO(
 		CreditedByUser:     dom.CreditedByUser,
 		Status:             r.Status,
 		Note:               r.Note,
-		UserNetMinor:       ledger.RefundUserNet(dom, callerID),
+		CallerInvolved:     callerInvolved,
+		UserNetMinor:       userNet,
 		IsBackdated:        isBackdated,
 		IsSettled:          isSettled,
 		DeletedAt:          deletedAt,
