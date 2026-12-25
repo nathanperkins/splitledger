@@ -706,6 +706,49 @@ func (q *Queries) ListGroupExpenseSnapshots(ctx context.Context, groupID string)
 	return items, nil
 }
 
+const listGroupRecurringBulkLinkActivityLogs = `-- name: ListGroupRecurringBulkLinkActivityLogs :many
+SELECT id, actor_user_id, after_json, created_at FROM activity_logs
+WHERE group_id = ?
+  AND entity_type = 'recurring'
+  AND action = 'recurring_linked'
+ORDER BY created_at ASC, rowid ASC
+`
+
+type ListGroupRecurringBulkLinkActivityLogsRow struct {
+	ID          string         `json:"id"`
+	ActorUserID string         `json:"actor_user_id"`
+	AfterJson   sql.NullString `json:"after_json"`
+	CreatedAt   string         `json:"created_at"`
+}
+
+func (q *Queries) ListGroupRecurringBulkLinkActivityLogs(ctx context.Context, groupID string) ([]ListGroupRecurringBulkLinkActivityLogsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupRecurringBulkLinkActivityLogs, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGroupRecurringBulkLinkActivityLogsRow{}
+	for rows.Next() {
+		var i ListGroupRecurringBulkLinkActivityLogsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ActorUserID,
+			&i.AfterJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGroupSettlementUserCheckpoints = `-- name: ListGroupSettlementUserCheckpoints :many
 SELECT suc.settlement_id, suc.user_id, suc.user_checkpoint_id
 FROM settlement_user_checkpoints suc

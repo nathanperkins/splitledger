@@ -123,6 +123,46 @@ function createSplitDraftFromRule(
   });
 }
 
+function tokenizeMatchText(s: string): Set<string> {
+  const tokens = new Set<string>();
+  for (const part of s.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (part.length >= 3) {
+      tokens.add(part);
+    }
+  }
+  return tokens;
+}
+
+function scoreLinkCandidateMatch(
+  rule: Pick<RecurringRuleDTO, 'payee' | 'description'>,
+  cand: Pick<LinkableExpenseDTO, 'payee' | 'description'>,
+): number {
+  const rPayee = rule.payee.trim().toLowerCase();
+  const rTitle = formatExpenseTitle(rule.payee, rule.description).trim().toLowerCase();
+  const ePayee = cand.payee.trim().toLowerCase();
+  const eTitle = formatExpenseTitle(cand.payee, cand.description).trim().toLowerCase();
+
+  if ((rPayee && rPayee === ePayee) || (rTitle && rTitle === eTitle)) {
+    return 3;
+  }
+  if (
+    (rPayee && ePayee && (ePayee.includes(rPayee) || rPayee.includes(ePayee))) ||
+    (rTitle && eTitle && (eTitle.includes(rTitle) || rTitle.includes(eTitle))) ||
+    (rPayee && eTitle && eTitle.includes(rPayee)) ||
+    (ePayee && rTitle && rTitle.includes(ePayee))
+  ) {
+    return 2;
+  }
+  const rTokens = tokenizeMatchText(`${rule.payee} ${rule.description}`);
+  const eTokens = tokenizeMatchText(`${cand.payee} ${cand.description}`);
+  for (const tok of rTokens) {
+    if (eTokens.has(tok)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 export function RecurringDetailView({
   groupId,
   groupCurrency = 'USD',
@@ -182,9 +222,13 @@ export function RecurringDetailView({
   const [linkCandidates, setLinkCandidates] = useState<LinkableExpenseDTO[]>([]);
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState('');
-  const [linkingId, setLinkingId] = useState<string | null>(null);
+  const [selectedLinks, setSelectedLinks] = useState<Map<string, { reassigned: boolean }>>(
+    () => new Map(),
+  );
+  const [linking, setLinking] = useState(false);
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
   const linkSeqRef = useRef(0);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   const payeeId = useId();
   const descId = useId();
@@ -198,6 +242,7 @@ export function RecurringDetailView({
   const nextRunId = useId();
   const defaultSplitId = useId();
   const linkSearchId = useId();
+  const linkSelectAllId = useId();
 
   const memberNames = useMemo(
     () => new Map(members.map((m) => [m.id, m.name])),
@@ -387,27 +432,151 @@ export function RecurringDetailView({
     }
   };
 
-  const handleAttach = async (expenseId: string) => {
-    if (linkingId) {
+  const closeLinkModal = (force = false) => {
+    if (linking && !force) {
+      return;
+    }
+    setLinkModalOpen(false);
+    setLinkQuery('');
+    setLinkError('');
+    setSelectedLinks(new Map());
+  };
+
+  const sortedLinkCandidates = useMemo(() => {
+    const rule = detail?.rule;
+    if (!rule || linkCandidates.length <= 1) {
+      return linkCandidates;
+    }
+    return linkCandidates
+      .map((cand, index) => ({
+        cand,
+        score: scoreLinkCandidateMatch(rule, cand),
+        alreadyLinked: Boolean(cand.current_recurring_rule_id),
+        index,
+      }))
+      .sort((a, b) => {
+        if (a.score !== b.score) {
+          return b.score - a.score;
+        }
+        if (a.alreadyLinked !== b.alreadyLinked) {
+          return a.alreadyLinked ? 1 : -1;
+        }
+        return a.index - b.index;
+      })
+      .map((entry) => entry.cand);
+  }, [detail?.rule, linkCandidates]);
+
+  const selectableLinkIds = useMemo(
+    () => sortedLinkCandidates.filter((c) => !c.current_recurring_rule_id).map((c) => c.id),
+    [sortedLinkCandidates],
+  );
+
+  const selectedSelectableCount = useMemo(
+    () => selectableLinkIds.reduce((count, id) => count + (selectedLinks.has(id) ? 1 : 0), 0),
+    [selectableLinkIds, selectedLinks],
+  );
+
+  const allSelectableChecked =
+    selectableLinkIds.length > 0 && selectedSelectableCount === selectableLinkIds.length;
+  const someSelectableChecked = selectedSelectableCount > 0 && !allSelectableChecked;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelectableChecked;
+    }
+  }, [someSelectableChecked, linkModalOpen, linkLoading, selectableLinkIds.length]);
+
+  const selectedReassignCount = useMemo(() => {
+    let count = 0;
+    for (const meta of selectedLinks.values()) {
+      if (meta.reassigned) {
+        count++;
+      }
+    }
+    return count;
+  }, [selectedLinks]);
+
+  const hiddenSelectedCount = useMemo(() => {
+    if (selectedLinks.size === 0) {
+      return 0;
+    }
+    const visibleIds = new Set(sortedLinkCandidates.map((c) => c.id));
+    let hidden = 0;
+    for (const id of selectedLinks.keys()) {
+      if (!visibleIds.has(id)) {
+        hidden++;
+      }
+    }
+    return hidden;
+  }, [selectedLinks, sortedLinkCandidates]);
+
+  const handleToggleLinkCandidate = (cand: LinkableExpenseDTO) => {
+    setSelectedLinks((prev) => {
+      const next = new Map(prev);
+      if (next.has(cand.id)) {
+        next.delete(cand.id);
+      } else {
+        next.set(cand.id, { reassigned: Boolean(cand.current_recurring_rule_id) });
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectableLinkIds.length === 0) {
+      return;
+    }
+    setSelectedLinks((prev) => {
+      const next = new Map(prev);
+      if (allSelectableChecked) {
+        for (const id of selectableLinkIds) {
+          next.delete(id);
+        }
+      } else {
+        for (const id of selectableLinkIds) {
+          next.set(id, { reassigned: false });
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleBulkAttach = async () => {
+    if (linking || selectedLinks.size === 0) {
       return;
     }
     setLinkError('');
     setActionError('');
     setStatusMsg('');
-    setLinkingId(expenseId);
+    setLinking(true);
+    const ids = Array.from(selectedLinks.keys());
     try {
-      await api.attachExpenseToRecurring(groupId, ruleId, expenseId);
-      setLinkModalOpen(false);
-      setLinkQuery('');
-      setStatusMsg('Expense linked to this recurring bill.');
+      const res = await api.bulkAttachExpensesToRecurring(groupId, ruleId, ids);
+      closeLinkModal(true);
+      const count = res.linked_count;
+      if (count === 0) {
+        setStatusMsg('Selected expenses are already linked to this recurring bill.');
+      } else if (count === 1) {
+        setStatusMsg(
+          res.reassigned_count > 0
+            ? '1 expense reassigned to this recurring bill.'
+            : '1 expense linked to this recurring bill.',
+        );
+      } else if (res.reassigned_count > 0) {
+        setStatusMsg(
+          `${count} expenses linked to this recurring bill (${res.reassigned_count} reassigned).`,
+        );
+      } else {
+        setStatusMsg(`${count} expenses linked to this recurring bill.`);
+      }
       onMutated();
       setReloadTick((t) => t + 1);
     } catch (err) {
       setLinkError(
-        err instanceof Error ? err.message : 'Failed to link expense.',
+        err instanceof Error ? err.message : 'Failed to link selected expenses.',
       );
     } finally {
-      setLinkingId(null);
+      setLinking(false);
     }
   };
 
@@ -907,6 +1076,8 @@ export function RecurringDetailView({
             className="btn btn-sm"
             onClick={() => {
               setLinkError('');
+              setLinkQuery('');
+              setSelectedLinks(new Map());
               setLinkModalOpen(true);
             }}
           >
@@ -990,16 +1161,14 @@ export function RecurringDetailView({
 
       <ModalDialog
         open={linkModalOpen}
-        onClose={() => {
-          setLinkModalOpen(false);
-          setLinkQuery('');
-          setLinkError('');
-        }}
-        title="Link Existing Expense"
-        subtitle={`Attach a past or open expense to ${fullTitle}.`}
+        onClose={() => closeLinkModal()}
+        dirty={linking}
+        onCloseRequest={() => {}}
+        title="Link Existing Expenses"
+        subtitle={`Select past or open expenses to attach to ${fullTitle}.`}
         wide
       >
-        <div className="stack-md">
+        <div className="recurring-link-modal stack-md">
           <div className="field">
             <label htmlFor={linkSearchId}>Search expenses</label>
             <input
@@ -1022,57 +1191,129 @@ export function RecurringDetailView({
             <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
               Searching expenses…
             </p>
-          ) : linkCandidates.length === 0 ? (
+          ) : sortedLinkCandidates.length === 0 ? (
             <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
               No matching expenses found to link.
             </p>
           ) : (
-            <ul className="recurring-link-list">
-              {linkCandidates.map((cand) => {
-                const candTitle = splitExpenseDisplay(cand.payee, cand.description);
-                const candFull = formatExpenseTitle(cand.payee, cand.description);
-                const isLinkingThis = linkingId === cand.id;
-                return (
-                  <li key={cand.id} className="recurring-link-row">
-                    <div className="recurring-link-main">
-                      <div className="card-title-row">
-                        <span>
-                          <span aria-hidden="true">{cand.icon || '🧾'}</span>{' '}
-                          {candTitle.primary}
-                          {candTitle.secondary && (
-                            <span className="card-meta" style={{ fontWeight: 500 }}>
-                              {' '}· {candTitle.secondary}
-                            </span>
-                          )}
-                        </span>
-                        {cand.current_recurring_rule_id && (
-                          <span className="badge badge-warn">
-                            Linked to {cand.current_recurring_rule_title || 'another rule'}
-                          </span>
-                        )}
-                      </div>
-                      <div className="card-meta tabular">
-                        {formatDateWithYear(cand.expense_date)} · {formatMinor(cand.amount_minor, currency)} · Paid by {cand.paid_by_name}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={Boolean(linkingId)}
-                      aria-label={`Link ${candFull}`}
-                      onClick={() => void handleAttach(cand.id)}
+            <>
+              <div className="recurring-link-toolbar">
+                <label className="recurring-link-select-all" htmlFor={linkSelectAllId}>
+                  <input
+                    ref={selectAllRef}
+                    id={linkSelectAllId}
+                    type="checkbox"
+                    className="recurring-link-checkbox"
+                    checked={allSelectableChecked}
+                    disabled={selectableLinkIds.length === 0 || linking}
+                    onChange={handleToggleSelectAll}
+                  />
+                  <span>
+                    {selectableLinkIds.length === 0
+                      ? 'Select all (none unlinked)'
+                      : `Select all (${selectableLinkIds.length})`}
+                  </span>
+                </label>
+                {sortedLinkCandidates.length > selectableLinkIds.length && (
+                  <span className="card-meta">
+                    Already-linked items excluded from Select all
+                  </span>
+                )}
+              </div>
+
+              <ul className="recurring-link-list" aria-label="Linkable expenses">
+                {sortedLinkCandidates.map((cand) => {
+                  const candTitle = splitExpenseDisplay(cand.payee, cand.description);
+                  const checked = selectedLinks.has(cand.id);
+                  const checkboxId = `recurring-link-opt-${cand.id}`;
+                  const alreadyLinked = Boolean(cand.current_recurring_rule_id);
+                  return (
+                    <li
+                      key={cand.id}
+                      className={`recurring-link-row ${checked ? 'is-selected' : ''}`}
                     >
-                      {isLinkingThis
-                        ? 'Linking…'
-                        : cand.current_recurring_rule_id
-                          ? 'Reassign'
-                          : 'Link'}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                      <label className="recurring-link-row-label" htmlFor={checkboxId}>
+                        <input
+                          id={checkboxId}
+                          type="checkbox"
+                          className="recurring-link-checkbox"
+                          checked={checked}
+                          disabled={linking}
+                          onChange={() => handleToggleLinkCandidate(cand)}
+                        />
+                        <div className="recurring-link-main">
+                          <div className="card-title-row">
+                            <span>
+                              <span aria-hidden="true">{cand.icon || '🧾'}</span>{' '}
+                              {candTitle.primary}
+                              {candTitle.secondary && (
+                                <span className="card-meta" style={{ fontWeight: 500 }}>
+                                  {' '}· {candTitle.secondary}
+                                </span>
+                              )}
+                            </span>
+                            {alreadyLinked && (
+                              <span className="badge badge-warn">
+                                Linked to {cand.current_recurring_rule_title || 'another rule'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="card-meta tabular">
+                            {formatDateWithYear(cand.expense_date)} · {formatMinor(cand.amount_minor, currency)} · Paid by {cand.paid_by_name}
+                          </div>
+                        </div>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
+
+          <div className="recurring-link-footer">
+            <div className="recurring-link-footer-meta">
+              {selectedLinks.size > 0 ? (
+                <span className="card-meta tabular">
+                  {selectedLinks.size} selected
+                  {selectedReassignCount > 0 ? ` · ${selectedReassignCount} to reassign` : ''}
+                  {hiddenSelectedCount > 0 ? ` · ${hiddenSelectedCount} hidden by filter` : ''}
+                  {' · '}
+                  <button
+                    type="button"
+                    className="recurring-link-clear"
+                    disabled={linking}
+                    onClick={() => setSelectedLinks(new Map())}
+                  >
+                    Clear
+                  </button>
+                </span>
+              ) : (
+                <span className="card-meta">Select expenses to link</span>
+              )}
+            </div>
+            <div className="recurring-link-footer-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={linking}
+                onClick={() => closeLinkModal()}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={selectedLinks.size === 0 || linking}
+                onClick={() => void handleBulkAttach()}
+              >
+                {linking
+                  ? 'Linking…'
+                  : selectedLinks.size === 1
+                    ? 'Link 1 expense'
+                    : `Link ${selectedLinks.size} expenses`}
+              </button>
+            </div>
+          </div>
         </div>
       </ModalDialog>
     </section>

@@ -130,7 +130,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             target_row = dialog.locator(".recurring-link-row").filter(has_text="Blue Bottle")
             expect(target_row).to_be_visible()
             save_shot(page, shot_dir, "desktop-recurring-link-modal-light.png", full_page=False)
-            target_row.get_by_role("button", name="Link").click()
+            target_row.locator("input[type='checkbox']").check()
+            dialog.get_by_role("button", name="Link 1 expense").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
             expect(page.locator(".recurring-instance-row")).to_have_count(4)
 

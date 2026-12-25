@@ -245,3 +245,11 @@ ORDER BY created_at DESC, rowid DESC;
 SELECT * FROM activity_logs
 WHERE group_id = ? AND entity_type = ? AND entity_id = ?
 ORDER BY created_at ASC, rowid ASC;
+
+-- name: ListGroupRecurringBulkLinkActivityLogs :many
+SELECT id, actor_user_id, after_json, created_at FROM activity_logs
+WHERE group_id = ?
+  AND entity_type = 'recurring'
+  AND action = 'recurring_linked'
+ORDER BY created_at ASC, rowid ASC;
+

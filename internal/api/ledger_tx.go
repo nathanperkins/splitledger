@@ -2094,6 +2094,76 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		})
 	}
 
+	bulkLinkRows, err := q.ListGroupRecurringBulkLinkActivityLogs(ctx, groupID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	for _, a := range bulkLinkRows {
+		if !a.AfterJson.Valid || !strings.Contains(a.AfterJson.String, expenseID) {
+			continue
+		}
+		var bs recurringBulkLinkAuditState
+		if json.Unmarshal([]byte(a.AfterJson.String), &bs) != nil {
+			continue
+		}
+		var matched *recurringBulkLinkItem
+		for i := range bs.Expenses {
+			if bs.Expenses[i].ExpenseID == expenseID {
+				matched = &bs.Expenses[i]
+				break
+			}
+		}
+		if matched == nil {
+			continue
+		}
+		actorName := strings.TrimSpace(members.Names[a.ActorUserID])
+		if actorName == "" {
+			actorName = "Member"
+		}
+		ruleTitle := strings.TrimSpace(bs.RecurringRuleTitle)
+		if ruleTitle == "" {
+			ruleTitle = "recurring bill"
+		}
+		expTitle := strings.TrimSpace(matched.Title)
+		if expTitle == "" {
+			expTitle = parentTitle
+		}
+		if expTitle == "" {
+			expTitle = "expense"
+		}
+		summary := fmt.Sprintf("%s linked %s to recurring %s", actorName, expTitle, ruleTitle)
+		detail := fmt.Sprintf("Linked to %s (bulk link of %d expenses)", ruleTitle, bs.Count)
+		if matched.PreviousRecurringRuleID != "" {
+			prevLabel := strings.TrimSpace(matched.PreviousRecurringRuleTitle)
+			if prevLabel == "" {
+				prevLabel = "another rule"
+			}
+			detail = fmt.Sprintf("Reassigned from %s to %s (bulk link of %d expenses)", prevLabel, ruleTitle, bs.Count)
+		}
+		beforeAudit := recurringLinkAuditState{
+			ExpenseID:          expenseID,
+			RecurringRuleID:    matched.PreviousRecurringRuleID,
+			RecurringRuleTitle: matched.PreviousRecurringRuleTitle,
+		}
+		afterAudit := recurringLinkAuditState{
+			ExpenseID:             expenseID,
+			RecurringRuleID:       bs.RecurringRuleID,
+			RecurringRuleTitle:    bs.RecurringRuleTitle,
+			PreviousRecurringRule: matched.PreviousRecurringRuleID,
+		}
+		history = append(history, HistoryEntryDTO{
+			ID:          "bulk-link-" + a.ID + "-" + expenseID,
+			Event:       "recurring_linked",
+			Summary:     summary,
+			Detail:      detail,
+			ActorUserID: a.ActorUserID,
+			ActorName:   actorName,
+			BeforeJSON:  marshalJSONString(beforeAudit, "{}"),
+			AfterJSON:   marshalJSONString(afterAudit, "{}"),
+			CreatedAt:   a.CreatedAt,
+		})
+	}
+
 	slices.SortFunc(history, func(a, b HistoryEntryDTO) int {
 		if c := strings.Compare(a.CreatedAt, b.CreatedAt); c != 0 {
 			return c

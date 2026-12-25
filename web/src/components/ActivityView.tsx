@@ -559,6 +559,48 @@ function parseImportBatchItems(raw: unknown, fallbackCurrency: string): ImportBa
   return items;
 }
 
+interface RecurringBulkLinkPreviewItem {
+  expenseId: string;
+  title: string;
+  expenseDate: string;
+  amountMinor: number | null;
+  currency: string;
+  previousRecurringRuleId?: string;
+  previousRecurringRuleTitle?: string;
+}
+
+function parseRecurringBulkLinkItems(
+  raw: unknown,
+  fallbackCurrency: string,
+): RecurringBulkLinkPreviewItem[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const items: RecurringBulkLinkPreviewItem[] = [];
+  for (const entry of raw) {
+    if (!isPlainObject(entry)) {
+      continue;
+    }
+    const expenseId = nonEmptyString(entry.expense_id) ?? '';
+    if (!expenseId) {
+      continue;
+    }
+    items.push({
+      expenseId,
+      title: nonEmptyString(entry.title) ?? 'Expense',
+      expenseDate: nonEmptyString(entry.expense_date) ?? '',
+      amountMinor:
+        typeof entry.amount_minor === 'number' && Number.isFinite(entry.amount_minor)
+          ? entry.amount_minor
+          : null,
+      currency: nonEmptyString(entry.currency) ?? fallbackCurrency,
+      previousRecurringRuleId: nonEmptyString(entry.previous_recurring_rule_id) ?? undefined,
+      previousRecurringRuleTitle: nonEmptyString(entry.previous_recurring_rule_title) ?? undefined,
+    });
+  }
+  return items;
+}
+
 function parseSettlementSummaryFallback(
   summary: string,
 ): { from?: string; to?: string; amount?: string; method?: string } {
@@ -754,6 +796,17 @@ function ActivityDetailPanel({
   const isExpenseEdited = activity.entity_type === 'expense' && activity.action === 'edited';
   const isRecurringLinkEvent =
     activity.action === 'recurring_linked' || activity.action === 'recurring_unlinked';
+  const isRecurringBulkLink =
+    activity.entity_type === 'recurring' &&
+    activity.action === 'recurring_linked' &&
+    Array.isArray(after?.expenses);
+  const bulkLinkItems = isRecurringBulkLink
+    ? parseRecurringBulkLinkItems(after?.expenses, groupCurrency ?? 'USD')
+    : [];
+  const bulkLinkCount =
+    isRecurringBulkLink && typeof after?.count === 'number' && Number.isFinite(after.count)
+      ? after.count
+      : bulkLinkItems.length;
   const expenseDiffLines: ExpenseDiffLine[] = isExpenseEdited
     ? buildExpenseDiffLines(activity.before_json, activity.after_json, {
         members: memberNames,
@@ -865,6 +918,28 @@ function ActivityDetailPanel({
         after: formatSplitConfig(afterCfg, afterMode, memberNames, totalMemberCount, groupCurrency),
       },
     ];
+  } else if (isRecurringBulkLink && after) {
+    heading = 'Bulk Recurring Link';
+    const ruleTitle = nonEmptyString(after.recurring_rule_title);
+    if (ruleTitle) {
+      rows.push({ key: 'recurring_rule', label: 'Recurring bill', value: ruleTitle });
+    }
+    rows.push({
+      key: 'linked_count',
+      label: 'Linked',
+      value: `${formatNum(bulkLinkCount)} ${bulkLinkCount === 1 ? 'expense' : 'expenses'}`,
+    });
+    const reassignedCount =
+      typeof after.reassigned_count === 'number' && after.reassigned_count > 0
+        ? after.reassigned_count
+        : 0;
+    if (reassignedCount > 0) {
+      rows.push({
+        key: 'reassigned_count',
+        label: 'Reassigned',
+        value: `${formatNum(reassignedCount)} from other ${reassignedCount === 1 ? 'rule' : 'rules'}`,
+      });
+    }
   } else if (isRecurring) {
     heading = 'Recurring Bill Details';
     const target = after ?? before;
@@ -1360,6 +1435,51 @@ function ActivityDetailPanel({
               {batchTotalItems - batchItems.length === 1 ? 'item' : 'items'}
             </p>
           )}
+        </div>
+      )}
+
+      {isRecurringBulkLink && bulkLinkItems.length > 0 && (
+        <div className="activity-batch-items-wrap">
+          <div className="activity-detail-heading">
+            Linked Expenses ({formatNum(bulkLinkCount)})
+          </div>
+          <ul className="activity-batch-items">
+            {bulkLinkItems.map((item, idx) => {
+              const amountLabel =
+                item.amountMinor !== null
+                  ? formatMinor(item.amountMinor, item.currency)
+                  : '—';
+              return (
+                <li key={`${item.expenseId}-${idx}`}>
+                  <button
+                    type="button"
+                    className="activity-batch-item activity-batch-item-btn"
+                    onClick={() => onOpenExpense(item.expenseId)}
+                  >
+                    <span className="activity-batch-item-main">
+                      <span className="activity-batch-item-date">
+                        {item.expenseDate ? formatDateWithYear(item.expenseDate) : '—'}
+                      </span>
+                      <span className="activity-batch-item-title">{item.title}</span>
+                      {item.previousRecurringRuleId && (
+                        <span className="badge badge-warn">
+                          from {item.previousRecurringRuleTitle || 'another rule'}
+                        </span>
+                      )}
+                    </span>
+                    <span className="activity-batch-item-trail">
+                      <span className="activity-batch-item-amount mono tabular">
+                        {amountLabel}
+                      </span>
+                      <span className="activity-batch-item-chevron" aria-hidden="true">
+                        ›
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 

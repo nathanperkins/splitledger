@@ -327,6 +327,78 @@
         ],
         "type": "object"
       },
+      "BulkAttachExpensesToRecurringInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BulkAttachExpensesToRecurringInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expense_ids": {
+            "description": "Existing expense IDs to attach atomically to this recurring rule",
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expense_ids"
+        ],
+        "type": "object"
+      },
+      "BulkAttachExpensesToRecurringOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BulkAttachExpensesToRecurringOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "linked_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "linked_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "reassigned_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/RecurringRuleDTO"
+          }
+        },
+        "required": [
+          "rule",
+          "linked_count",
+          "reassigned_count",
+          "linked_ids"
+        ],
+        "type": "object"
+      },
       "CategorySpendingDTO": {
         "additionalProperties": false,
         "properties": {
@@ -8226,6 +8298,70 @@
           }
         },
         "summary": "List linkable expenses for a recurring rule",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}/links": {
+      "post": {
+        "description": "Atomically associates multiple existing non-deleted group expenses with this recurring rule in one transaction without affecting balances or checkpoints.",
+        "operationId": "bulk-attach-expenses-to-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkAttachExpensesToRecurringInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkAttachExpensesToRecurringOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Bulk-attach existing expenses to a recurring rule",
         "tags": [
           "Recurring"
         ]

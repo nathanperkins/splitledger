@@ -620,6 +620,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/recurring/{ruleId}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-attach existing expenses to a recurring rule
+         * @description Atomically associates multiple existing non-deleted group expenses with this recurring rule in one transaction without affecting balances or checkpoints.
+         */
+        post: operations["bulk-attach-expenses-to-recurring-rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/recurring/{ruleId}/skip": {
         parameters: {
             query?: never;
@@ -1132,6 +1152,30 @@ export interface components {
             oauth_enabled: boolean;
             /** @description Authenticated user profile when signed in */
             user?: components["schemas"]["UserDTO"];
+        };
+        BulkAttachExpensesToRecurringInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BulkAttachExpensesToRecurringInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Existing expense IDs to attach atomically to this recurring rule */
+            expense_ids: string[] | null;
+        };
+        BulkAttachExpensesToRecurringOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BulkAttachExpensesToRecurringOutputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            linked_count: number;
+            linked_ids: string[] | null;
+            /** Format: int64 */
+            reassigned_count: number;
+            rule: components["schemas"]["RecurringRuleDTO"];
         };
         CategorySpendingDTO: {
             category: string;
@@ -4387,6 +4431,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListLinkableExpensesOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "bulk-attach-expenses-to-recurring-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Recurring rule identifier */
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAttachExpensesToRecurringInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAttachExpensesToRecurringOutputBody"];
                 };
             };
             /** @description Error */
