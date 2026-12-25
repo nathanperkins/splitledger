@@ -947,6 +947,10 @@ body {
   margin-block: 0.85rem 0.25rem;
 }
 
+.month-divider + .settlement-line-history {
+  margin-top: 0.25rem;
+}
+
 .settlement-divider {
   flex: 1 1 1.25rem;
   min-inline-size: 0.75rem;

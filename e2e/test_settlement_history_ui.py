@@ -158,14 +158,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     return 'OTHER';
                 })"""
             )
-            assert open_order == ["REC", "REC", "DIV:December 2026", "PENDING_REFUND"], (
-                f"Expected due_recurring without month divider and openTimeline pending refund with December 2026, got: {open_order!r}"
+            assert open_order == ["REC", "REC", "PENDING_REFUND"], (
+                f"Expected no leading month divider in open cycle, got: {open_order!r}"
             )
             month_dividers = page.locator(".settled-history-groups .month-divider").evaluate_all(
                 "els => els.map(e => (e.textContent || '').trim())"
             )
-            assert month_dividers == ["December 2026", "November 2026", "October 2026"], (
-                f"Expected deduplicated month dividers across settled history, got: {month_dividers!r}"
+            assert month_dividers == ["November 2026", "October 2026"], (
+                f"Expected month dividers only at month transitions (no top December 2026), got: {month_dividers!r}"
             )
 
             c4_order = c4_section.evaluate(
@@ -180,11 +180,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     return 'OTHER';
                 })"""
             )
-            assert c4_order.count("DIV:December 2026") == 1, (
-                f"Expected single December 2026 divider in C4, got: {c4_order!r}"
+            assert all(not entry.startswith("DIV:") for entry in c4_order), (
+                f"Expected no December 2026 divider in C4, got: {c4_order!r}"
             )
-            assert c4_order.index("DIV:December 2026") < c4_order.index("CLOSING:$100.00") < c4_order.index("ADJ:Sushi") < c4_order.index("EXP:Walgreens") < c4_order.index("EARLIER:$58.10") < c4_order.index("EXP:Amazon"), (
-                f"Expected December 2026 divider right above closing payment and earlier payment interleaved chronologically after Walgreens, got: {c4_order!r}"
+            assert c4_order.index("CLOSING:$100.00") < c4_order.index("ADJ:Sushi") < c4_order.index("EXP:Walgreens") < c4_order.index("EARLIER:$58.10") < c4_order.index("EXP:Amazon"), (
+                f"Expected closing payment before adjustment and earlier payment interleaved chronologically after Walgreens, got: {c4_order!r}"
             )
 
             # Assert NO cross-cycle duplication.
@@ -214,14 +214,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             c2_section = cycle_sections.nth(2)
             c2_order = c2_section.evaluate(
-                """(el) => Array.from(el.querySelectorAll('.month-divider, .ledger-card')).map((node) => {
+                """(el) => Array.from(el.querySelectorAll('.month-divider, .settlement-line, .ledger-card')).map((node) => {
                     if (node.classList.contains('month-divider')) return 'DIV:' + (node.textContent || '').trim();
+                    if (node.classList.contains('settlement-line')) return 'LINE';
                     if (node.classList.contains('ledger-card-settlement-closed')) return 'CLOSING';
                     return 'ITEM';
                 })"""
             )
-            assert c2_order.index("DIV:November 2026") < c2_order.index("CLOSING") < c2_order.index("ITEM"), (
-                f"Expected November 2026 divider above C2 closing payment at December -> November boundary, got: {c2_order!r}"
+            assert c2_order.index("DIV:November 2026") < c2_order.index("LINE") < c2_order.index("CLOSING") < c2_order.index("ITEM"), (
+                f"Expected November 2026 divider above C2 settlement line at December -> November transition, got: {c2_order!r}"
             )
 
             assert_no_horizontal_overflow(page, "desktop-multi-settlement-light")
