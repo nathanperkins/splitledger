@@ -306,6 +306,7 @@ func (s *server) handleSuggestTags(ctx context.Context, in *tagSuggestInput) (*t
 	}
 	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
 	category, catIcon := ledger.SuggestCategoryFromFields(payee, desc, tags, buildCategoryHistory(exps), groupCats)
+	tags = ledger.FilterCategoryDuplicateTags(tags, category)
 	if catIcon != "" && catIcon != "🧾" {
 		icon = catIcon
 	} else if icon == "" || icon == "🧾" {

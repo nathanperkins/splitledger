@@ -270,9 +270,17 @@ function AddExpenseForm({
           if (controller.signal.aborted) {
             return;
           }
-          setSuggestedCategory(res.category ?? '');
+          const nextSuggestedCategory = res.category ?? '';
+          setSuggestedCategory(nextSuggestedCategory);
           if (!tagsTouched) {
-            setTagsText(res.tags.join(', '));
+            const effectiveCat = (category || nextSuggestedCategory).trim().replace(/^#+/, '').toLowerCase();
+            const effectiveSlug = effectiveCat.split(/\s+/).filter(Boolean).join('-');
+            const filteredTags = res.tags.filter((t) => {
+              const norm = t.trim().replace(/^#+/, '').toLowerCase();
+              const slug = norm.split(/\s+/).filter(Boolean).join('-');
+              return !effectiveCat || (norm !== effectiveCat && slug !== effectiveSlug);
+            });
+            setTagsText(filteredTags.join(', '));
           }
           if (!iconTouched) {
             setIcon(res.icon || '');

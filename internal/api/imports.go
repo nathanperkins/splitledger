@@ -545,13 +545,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 			mergedTags := make([]string, 0, len(histTags)+len(row.SuggestedTags))
 			mergedTags = append(mergedTags, histTags...)
 			mergedTags = append(mergedTags, row.SuggestedTags...)
-			normTags := ledger.NormalizeTags(mergedTags)
-			if len(normTags) > statement.MaxSuggestedTagsPerRow {
-				normTags = normTags[:statement.MaxSuggestedTagsPerRow]
-			}
-			if normTags == nil {
-				normTags = []string{}
-			}
+			allTags := ledger.NormalizeTags(mergedTags)
 
 			rowCategory := ""
 			if hint := strings.TrimSpace(row.CategoryHint); hint != "" {
@@ -562,7 +556,14 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				}
 			}
 			if rowCategory == "" {
-				rowCategory, _ = ledger.SuggestCategory(row.Description, normTags, categoryHistory, groupCats)
+				rowCategory, _ = ledger.SuggestCategory(row.Description, allTags, categoryHistory, groupCats)
+			}
+			normTags := ledger.FilterCategoryDuplicateTags(allTags, rowCategory)
+			if len(normTags) > statement.MaxSuggestedTagsPerRow {
+				normTags = normTags[:statement.MaxSuggestedTagsPerRow]
+			}
+			if normTags == nil {
+				normTags = []string{}
 			}
 
 			var (

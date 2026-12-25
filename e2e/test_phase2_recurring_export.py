@@ -140,16 +140,28 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(m_rec.get_by_text("$0.00 impact until confirmed")).to_be_visible()
             expect(m_rec).to_contain_text("Dec 1, 2026")
 
-            # Verify tag pills sit horizontally on the same row on 390px mobile
-            util_tag = m_rec.locator(".badge", has_text="#utilities").bounding_box()
-            inet_tag = m_rec.locator(".badge", has_text="#internet").bounding_box()
-            assert util_tag is not None and inet_tag is not None, "Recurring tags missing on mobile"
-            assert abs(util_tag["y"] - inet_tag["y"]) < 6, (
-                f"Expected #utilities and #internet on same line on 390px mobile, got {util_tag} vs {inet_tag}"
+            # Verify Category badge sits on the same row as Recurring due on 390px mobile, and tag pills are hidden on list cards
+            rec_badge = m_rec.locator(".badge", has_text="Recurring due").bounding_box()
+            cat_badge = m_rec.locator(".badge-category", has_text="Utilities").bounding_box()
+            assert rec_badge is not None and cat_badge is not None, "Recurring badges missing on mobile"
+            assert abs(rec_badge["y"] - cat_badge["y"]) < 6, (
+                f"Expected Recurring due and Utilities badges on same line on 390px mobile, got {rec_badge} vs {cat_badge}"
             )
+            expect(m_rec.locator(".badge", has_text="#utilities")).to_have_count(0)
+            expect(m_rec.locator(".badge", has_text="#internet")).to_have_count(0)
 
             assert_no_horizontal_overflow(mpage, "mobile-recurring-suggestion")
             maybe_shot(mpage, shot_dir, "mobile-recurring-suggestion.png", full_page=True)
+
+            # Verify non-duplicate #internet tag is still shown in recurring detail view (and duplicate #utilities is omitted)
+            m_rec.get_by_role("button", name="Sonic Fiber Internet").click()
+            rec_detail = mpage.locator(".recurring-detail-view")
+            expect(rec_detail).to_be_visible()
+            expect(rec_detail.locator(".badge-category", has_text="Utilities")).to_be_visible()
+            expect(rec_detail.locator(".badge", has_text="#internet")).to_be_visible()
+            expect(rec_detail.locator(".badge", has_text="#utilities")).to_have_count(0)
+            mpage.get_by_role("button", name="← Back").click()
+            expect(m_rec).to_be_visible()
 
             # Mobile Spending view check (Export buttons only; Recurring Bills moved to Settings)
             mpage.get_by_role("tab", name="Spending").click()

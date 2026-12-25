@@ -357,12 +357,16 @@ func TestImports_ParseAllCSVFormatsAndZeroRetention(t *testing.T) {
 			if len(draft.Rows) != 2 {
 				t.Fatalf("expected 2 rows (autopay skipped), got %d", len(draft.Rows))
 			}
-			// Row 0: Costco duplicate flagged, unchecked, tagged groceries.
+			// Row 0: Costco duplicate flagged, unchecked. Category-duplicate "groceries" tag is omitted when category is Groceries.
 			if draft.Rows[0].DuplicateOfDescription != "Costco Wholesale Run" || draft.Rows[0].Selected {
 				t.Fatalf("costco row unexpected: %+v", draft.Rows[0])
 			}
-			if !slices.Contains(draft.Rows[0].Tags, "groceries") {
-				t.Fatalf("expected groceries tag on costco row, got %v", draft.Rows[0].Tags)
+			if tc.source == "usaa" {
+				if draft.Rows[0].Category != "Shopping" || !slices.Contains(draft.Rows[0].Tags, "groceries") {
+					t.Fatalf("expected usaa costco row to keep cross-cutting groceries tag under Shopping, got cat=%q tags=%v", draft.Rows[0].Category, draft.Rows[0].Tags)
+				}
+			} else if slices.Contains(draft.Rows[0].Tags, "groceries") {
+				t.Fatalf("expected %s costco row (category=%q) to omit duplicate groceries tag, got %v", tc.source, draft.Rows[0].Category, draft.Rows[0].Tags)
 			}
 			// Row 1: Trader Joe's refund suggesting parent.
 			if !draft.Rows[1].IsRefund || draft.Rows[1].SuggestedParentDesc != "Trader Joe's Groceries" {

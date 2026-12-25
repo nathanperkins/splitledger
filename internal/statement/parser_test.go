@@ -126,8 +126,8 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 				"2026-12-23,Sam paid Alex,Payment,50.00,USD\n",
 			wantSource:   SourceSplitwise,
 			wantSkipped:  2,
-			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "Costco Run", AmountMinor: 14200, IsRefund: false, SuggestedTags: []string{"groceries"}},
-			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "Costco Return", AmountMinor: 1850, IsRefund: true, SuggestedTags: []string{"groceries"}},
+			wantPurchase: ParsedRow{Date: "2026-12-20", Description: "Costco Run", AmountMinor: 14200, IsRefund: false, CategoryHint: "Groceries"},
+			wantRefund:   ParsedRow{Date: "2026-12-21", Description: "Costco Return", AmountMinor: 1850, IsRefund: true, CategoryHint: "Groceries"},
 		},
 		{
 			name: "generic_commas_parens",
@@ -165,11 +165,21 @@ func TestParseCSV_AllBanksAndAutopayAndRefunds(t *testing.T) {
 			if gotPurchase.Date != tc.wantPurchase.Date || gotPurchase.Description != tc.wantPurchase.Description || gotPurchase.AmountMinor != tc.wantPurchase.AmountMinor || gotPurchase.IsRefund != tc.wantPurchase.IsRefund {
 				t.Fatalf("purchase mismatch: got %+v, want %+v", gotPurchase, tc.wantPurchase)
 			}
-			if len(tc.wantPurchase.SuggestedTags) > 0 && strings.Join(gotPurchase.SuggestedTags, ",") != strings.Join(tc.wantPurchase.SuggestedTags, ",") {
-				t.Fatalf("purchase tags = %v, want %v", gotPurchase.SuggestedTags, tc.wantPurchase.SuggestedTags)
+			if tc.wantPurchase.CategoryHint != "" && gotPurchase.CategoryHint != tc.wantPurchase.CategoryHint {
+				t.Fatalf("purchase category_hint = %q, want %q", gotPurchase.CategoryHint, tc.wantPurchase.CategoryHint)
+			}
+			if len(tc.wantPurchase.SuggestedTags) > 0 {
+				if strings.Join(gotPurchase.SuggestedTags, ",") != strings.Join(tc.wantPurchase.SuggestedTags, ",") {
+					t.Fatalf("purchase tags = %v, want %v", gotPurchase.SuggestedTags, tc.wantPurchase.SuggestedTags)
+				}
+			} else if tc.wantSource == SourceSplitwise && len(gotPurchase.SuggestedTags) != 0 {
+				t.Fatalf("expected no duplicate category tags on splitwise purchase row, got %v", gotPurchase.SuggestedTags)
 			}
 			if gotRefund.Date != tc.wantRefund.Date || gotRefund.Description != tc.wantRefund.Description || gotRefund.AmountMinor != tc.wantRefund.AmountMinor || gotRefund.IsRefund != tc.wantRefund.IsRefund {
 				t.Fatalf("refund mismatch: got %+v, want %+v", gotRefund, tc.wantRefund)
+			}
+			if tc.wantSource == SourceSplitwise && len(gotRefund.SuggestedTags) != 0 {
+				t.Fatalf("expected no duplicate category tags on splitwise refund row, got %v", gotRefund.SuggestedTags)
 			}
 		})
 	}

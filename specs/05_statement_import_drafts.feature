@@ -48,7 +48,7 @@ Feature: Ephemeral Statement Import and Private Drafts
     Then "COSTCO WHSE #0421" is flagged as a possible duplicate of "Costco Wholesale Run" and defaulted unchecked
     And "TRADER JOE'S #122" is flagged as a refund suggesting parent expense "Trader Joe's Groceries"
     And "BLUE BOTTLE COFFEE" is defaulted checked as a new expense using the "Household" default split
-    And "COSTCO WHSE #0421" receives auto-suggested tag "groceries" from merchant history
+    And "COSTCO WHSE #0421" omits duplicate auto-suggested tag "groceries" under category "Groceries"
 
   Scenario: Import draft is strictly private to the uploader and persists indefinitely
     Given "Alex" parses "citi-december.csv" creating private draft "D1"

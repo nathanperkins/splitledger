@@ -62,7 +62,7 @@ Feature: Expenses, Default Splits, Split Modes, Tags, Reactions, and Filtering
   Scenario: Auto-tagging reuses merchant history and supports arbitrary tags and metadata
     Given "Alex" adds "Trader Joe's" for "$80.00" tagged "groceries,weekly" with metadata '{"store":"SOMA"}'
     When "Alex" starts a new expense for "Trader Joe's"
-    Then SplitLedger auto-suggests tags "groceries,weekly" from group merchant history
+    Then SplitLedger auto-suggests tags "weekly" from group merchant history
     And "Alex" can edit tags or add arbitrary metadata keys before saving
 
   Scenario: Members can attach and toggle an arbitrary list of emoji reactions on expenses and comments

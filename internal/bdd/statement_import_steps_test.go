@@ -71,7 +71,7 @@ func registerStatementImportSteps(ctx *godog.ScenarioContext, sc *scenarioContex
 	ctx.Step(`^"([^"]*)" is flagged as a possible duplicate of "([^"]*)" and defaulted unchecked$`, sc.thenRowFlaggedDuplicateUnchecked)
 	ctx.Step(`^"([^"]*)" is flagged as a refund suggesting parent expense "([^"]*)"$`, sc.thenRowFlaggedRefundParent)
 	ctx.Step(`^"([^"]*)" is defaulted checked as a new expense using the "([^"]*)" default split$`, sc.thenRowDefaultedCheckedDefaultSplit)
-	ctx.Step(`^"([^"]*)" receives auto-suggested tag "([^"]*)" from merchant history$`, sc.thenRowHasSuggestedTag)
+	ctx.Step(`^"([^"]*)" omits duplicate auto-suggested tag "([^"]*)" under category "([^"]*)"$`, sc.thenRowOmitsDuplicateTagUnderCategory)
 
 	ctx.Step(`^"([^"]*)" parses "([^"]*)" creating private draft "([^"]*)"$`, sc.givenUserParsesCreatingDraft)
 	ctx.Step(`^"([^"]*)" attempts to list or open draft "([^"]*)"$`, sc.whenUserAttemptsListOrOpenDraft)
@@ -537,13 +537,16 @@ func (sc *scenarioContext) thenRowDefaultedCheckedDefaultSplit(rowDesc, groupNam
 	return nil
 }
 
-func (sc *scenarioContext) thenRowHasSuggestedTag(rowDesc, tag string) error {
+func (sc *scenarioContext) thenRowOmitsDuplicateTagUnderCategory(rowDesc, tag, category string) error {
 	row, err := sc.findDraftRowByDesc(rowDesc)
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(row.Tags, tag) {
-		return fmt.Errorf("row %q tags %v missing %q", rowDesc, row.Tags, tag)
+	if row.Category != category {
+		return fmt.Errorf("row %q category = %q, want %q", rowDesc, row.Category, category)
+	}
+	if slices.Contains(row.Tags, tag) {
+		return fmt.Errorf("row %q tags %v should omit duplicate category tag %q", rowDesc, row.Tags, tag)
 	}
 	return nil
 }

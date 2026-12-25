@@ -163,11 +163,6 @@ function RecurringSuggestionCard({
             {rule.category && (
               <span className="badge badge-category">{rule.category}</span>
             )}
-            {rule.tags.map((t) => (
-              <span key={t} className="badge">
-                #{t}
-              </span>
-            ))}
           </div>
           <div className="card-meta">
             Due {formatDateWithYear(rule.next_run_date)} · {paidByLabel} ·{' '}
@@ -522,11 +517,6 @@ export function LedgerFeed({
                 {exp.category && (
                   <span className="badge badge-category">{exp.category}</span>
                 )}
-                {exp.tags.map((t) => (
-                  <span key={t} className="badge">
-                    #{t}
-                  </span>
-                ))}
               </div>
               <div className="card-meta">
                 {renderInlinePayer(
