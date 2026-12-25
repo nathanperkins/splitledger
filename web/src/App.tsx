@@ -2026,43 +2026,47 @@ export function App() {
         </div>
       </header>
 
-      <nav className="switcher-bar" aria-label="Groups and active user">
-        <div className="group-pills" role="group" aria-label="Groups">
-          {groups.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              className="chip"
-              aria-pressed={g.id === activeGroupId}
-              onClick={() => handleSelectGroup(g.id)}
-            >
-              {g.icon ? `${g.icon} ` : ''}
-              {g.name}
-            </button>
-          ))}
-        </div>
+      {(groups.length > 0 || visibleDevUsers.length > 0) && (
+        <nav className="switcher-bar" aria-label="Groups and active user">
+          {groups.length > 0 && (
+            <div className="group-pills" role="group" aria-label="Groups">
+              {groups.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  className="chip"
+                  aria-pressed={g.id === activeGroupId}
+                  onClick={() => handleSelectGroup(g.id)}
+                >
+                  {g.icon ? `${g.icon} ` : ''}
+                  {g.name}
+                </button>
+              ))}
+            </div>
+          )}
 
-        {visibleDevUsers.length > 0 && (
-          <div className="viewer-pills" role="group" aria-label="Switch demo user">
-            <span className="viewer-label">Signed in as:</span>
-            {visibleDevUsers.map((u) => (
-              <button
-                key={u.id}
-                type="button"
-                className="viewer-pill avatar-inline-btn"
-                aria-pressed={u.id === user.id}
-                onClick={() => handleDevSwitch(u.id)}
-              >
-                <UserAvatar user={u} size="sm" />
-                <span>
-                  {u.name}
-                  {u.id === user.id ? ' (You)' : ''}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-      </nav>
+          {visibleDevUsers.length > 0 && (
+            <div className="viewer-pills" role="group" aria-label="Switch demo user">
+              <span className="viewer-label">Signed in as:</span>
+              {visibleDevUsers.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  className="viewer-pill avatar-inline-btn"
+                  aria-pressed={u.id === user.id}
+                  onClick={() => handleDevSwitch(u.id)}
+                >
+                  <UserAvatar user={u} size="sm" />
+                  <span>
+                    {u.name}
+                    {u.id === user.id ? ' (You)' : ''}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </nav>
+      )}
 
       {authError && (
         <div className="alert alert-danger" role="alert">
