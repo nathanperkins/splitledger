@@ -1389,6 +1389,20 @@ export function LedgerFeed({
   const hideSettledLabel =
     ledger.settled_count > 0 ? 'Hide settled items ▴' : 'Hide settled history ▴';
 
+  // Emit a MonthDivider only when the month actually changes between chronological
+  // entries across the feed (skipping the initial month at the top and avoiding
+  // duplicates across the open/settled and settlement-cycle boundaries).
+  let lastYearMonth = '';
+  const maybeMonthDivider = (dateStr: string) => {
+    const ym = getEventYearMonth(dateStr);
+    if (!ym) {
+      return null;
+    }
+    const show = lastYearMonth !== '' && ym !== lastYearMonth;
+    lastYearMonth = ym;
+    return show ? <MonthDivider yearMonth={ym} /> : null;
+  };
+
   return (
     <div className="stack-md">
       <div className="filter-bar">
@@ -1565,24 +1579,14 @@ export function LedgerFeed({
                 />
               ))}
               {ledger.open_adjustments.map(renderAdjustmentCard)}
-              {(() => {
-                let openYearMonth = '';
-                return openTimeline.map((entry) => {
-                  const ym = getEventYearMonth(entry.date);
-                  const showMonthDivider = ym !== '' && ym !== openYearMonth;
-                  if (ym) {
-                    openYearMonth = ym;
-                  }
-                  return (
-                    <Fragment key={`${entry.kind}:${entry.item.id}`}>
-                      {showMonthDivider && <MonthDivider yearMonth={ym} />}
-                      {entry.kind === 'expense'
-                        ? renderOpenExpenseCard(entry.item)
-                        : renderOpenRefundCard(entry.item)}
-                    </Fragment>
-                  );
-                });
-              })()}
+              {openTimeline.map((entry) => (
+                <Fragment key={`${entry.kind}:${entry.item.id}`}>
+                  {maybeMonthDivider(entry.date)}
+                  {entry.kind === 'expense'
+                    ? renderOpenExpenseCard(entry.item)
+                    : renderOpenRefundCard(entry.item)}
+                </Fragment>
+              ))}
               {ledger.open_settlements.map((st) => {
                 const notInvolved = st.caller_involved === false;
                 const fromLabel =
@@ -1680,38 +1684,39 @@ export function LedgerFeed({
             <div className="settled-history-groups">
               {checkpointGroups.length > 0 || hasOrphanSettled ? (
                 <>
-                  {(() => {
-                    let settledYearMonth = '';
-                    const maybeSettledDivider = (dateStr: string) => {
-                      const ym = getEventYearMonth(dateStr);
-                      if (!ym || ym === settledYearMonth) {
-                        return null;
-                      }
-                      settledYearMonth = ym;
-                      return <MonthDivider yearMonth={ym} />;
-                    };
-                    return checkpointGroups.map(({ cp, index, closingSettlement, adjustments, timeline }) => (
+                  {checkpointGroups.map(({ cp, index, closingSettlement, adjustments, timeline }) => {
+                    const firstCycleDate =
+                      closingSettlement?.settled_date ||
+                      adjustments[0]?.settled_date ||
+                      adjustments[0]?.created_at ||
+                      timeline[0]?.date ||
+                      '';
+                    const cycleBoundaryDivider = firstCycleDate
+                      ? maybeMonthDivider(firstCycleDate)
+                      : null;
+                    return (
                       <div
                         key={cp.id}
                         className="settled-cycle-group"
                         data-cycle-label={cp.label}
                       >
+                        {cycleBoundaryDivider}
                         {index > 0 && renderSettlementLine(cp, false)}
                         {closingSettlement && (
                           <>
-                            {maybeSettledDivider(closingSettlement.settled_date)}
+                            {maybeMonthDivider(closingSettlement.settled_date)}
                             {renderSettledSettlementCard(closingSettlement, cp)}
                           </>
                         )}
                         {adjustments.map((adj) => (
                           <Fragment key={adj.id}>
-                            {maybeSettledDivider(adj.settled_date || adj.created_at)}
+                            {maybeMonthDivider(adj.settled_date || adj.created_at)}
                             {renderSettledAdjustmentCard(adj)}
                           </Fragment>
                         ))}
                         {timeline.map((entry) => (
                           <Fragment key={`${entry.kind}:${entry.id}`}>
-                            {maybeSettledDivider(entry.date)}
+                            {maybeMonthDivider(entry.date)}
                             {entry.kind === 'expense'
                               ? renderSettledItemCard(entry.item)
                               : entry.kind === 'refund'
@@ -1720,8 +1725,8 @@ export function LedgerFeed({
                           </Fragment>
                         ))}
                       </div>
-                    ));
-                  })()}
+                    );
+                  })}
                   {hasOrphanSettled && (
                     <div className="settled-cycle-group" data-cycle-label="other">
                       <h3 className="settled-fallback-heading">
@@ -1730,26 +1735,16 @@ export function LedgerFeed({
                           : 'Settled by other members'}
                       </h3>
                       {orphanAdjustments.map(renderSettledAdjustmentCard)}
-                      {(() => {
-                        let orphanYearMonth = '';
-                        return orphanTimeline.map((entry) => {
-                          const ym = getEventYearMonth(entry.date);
-                          const showMonthDivider = ym !== '' && ym !== orphanYearMonth;
-                          if (ym) {
-                            orphanYearMonth = ym;
-                          }
-                          return (
-                            <Fragment key={`${entry.kind}:${entry.id}`}>
-                              {showMonthDivider && <MonthDivider yearMonth={ym} />}
-                              {entry.kind === 'expense'
-                                ? renderSettledItemCard(entry.item)
-                                : entry.kind === 'refund'
-                                  ? renderSettledRefundCard(entry.item)
-                                  : renderSettledSettlementCard(entry.item, null)}
-                            </Fragment>
-                          );
-                        });
-                      })()}
+                      {orphanTimeline.map((entry) => (
+                        <Fragment key={`${entry.kind}:${entry.id}`}>
+                          {maybeMonthDivider(entry.date)}
+                          {entry.kind === 'expense'
+                            ? renderSettledItemCard(entry.item)
+                            : entry.kind === 'refund'
+                              ? renderSettledRefundCard(entry.item)
+                              : renderSettledSettlementCard(entry.item, null)}
+                        </Fragment>
+                      ))}
                     </div>
                   )}
                 </>
