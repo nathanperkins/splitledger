@@ -581,8 +581,10 @@ export function LedgerFeed({
                 <span className="badge badge-warn">Above settlement line</span>
               </div>
               <div className="card-meta">
-                Settled in {adj.baseline_checkpoint_label} (
-                {formatShortDate(adj.baseline_settled_date)}) ·{' '}
+                {adj.baseline_settled_date
+                  ? `Settled (${formatShortDate(adj.baseline_settled_date)})`
+                  : 'Settled'}{' '}
+                ·{' '}
                 {renderInlinePayer(
                   adj.paid_by_user_id,
                   adj.paid_by_name,
@@ -911,8 +913,8 @@ export function LedgerFeed({
               </>
             ) : (
               <>
-                · Your settled share: {formatMinor(item.owed_minor, groupCurrency)} (
-                {item.checkpoint_label} · {formatShortDate(item.settled_date)})
+                · Your settled share: {formatMinor(item.owed_minor, groupCurrency)}
+                {item.settled_date ? ` (Settled ${formatShortDate(item.settled_date)})` : ''}
               </>
             )}
           </div>
@@ -990,8 +992,8 @@ export function LedgerFeed({
                   </>
                 ) : (
                   <>
-                    {' '}· Your credit: {formatMinor(sr.credited_minor, groupCurrency)} (
-                    {sr.checkpoint_label} · {formatShortDate(sr.settled_date)})
+                    {' '}· Your credit: {formatMinor(sr.credited_minor, groupCurrency)}
+                    {sr.settled_date ? ` (Settled ${formatShortDate(sr.settled_date)})` : ''}
                   </>
                 )}
               </div>
@@ -1021,14 +1023,10 @@ export function LedgerFeed({
       st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
     const isEarlierPayment =
       cp !== null && Boolean(cp.settlement_id) && cp.settlement_id !== st.id;
-    const sameDate = st.settled_date === st.checkpoint_settled_date;
-    const dateSuffix = sameDate ? '' : ` (${formatShortDate(st.checkpoint_settled_date)})`;
     const cycleMeta = notInvolved
       ? `Settled by participants${st.checkpoint_settled_date ? ` (${formatShortDate(st.checkpoint_settled_date)})` : ''}`
-      : st.checkpoint_label
-        ? isEarlierPayment
-          ? `Earlier payment closed in ${st.checkpoint_label}${dateSuffix}`
-          : `Closed cycle ${st.checkpoint_label}${dateSuffix}`
+      : isEarlierPayment
+        ? 'Earlier payment'
         : '';
     const fxBadge = formatForeignBadge(
       st.original_amount_minor,
@@ -1060,9 +1058,6 @@ export function LedgerFeed({
                 >
                   {fxBadge}
                 </span>
-              )}
-              {st.checkpoint_label && (
-                <span className="badge">Settled in {st.checkpoint_label}</span>
               )}
             </div>
             <div className="card-meta">
@@ -1105,15 +1100,10 @@ export function LedgerFeed({
                   {adj.icon ? `${adj.icon} ` : ''}
                   {adj.description}
                 </span>
-                {adj.settled_checkpoint_label && (
-                  <span className="badge">Settled in {adj.settled_checkpoint_label}</span>
-                )}
               </div>
               <div className="card-meta">
-                From {adj.baseline_checkpoint_label} ({formatShortDate(adj.baseline_settled_date)})
-                {adj.settled_checkpoint_label && adj.settled_date
-                  ? ` → closed in ${adj.settled_checkpoint_label} (${formatShortDate(adj.settled_date)})`
-                  : ''}
+                From {formatShortDate(adj.baseline_settled_date)}
+                {adj.settled_date ? ` → settled ${formatShortDate(adj.settled_date)}` : ''}
                 {' · '}
                 {renderInlinePayer(
                   adj.paid_by_user_id,
@@ -1136,7 +1126,7 @@ export function LedgerFeed({
 
           <div className="adj-grid">
             <div>
-              <div className="adj-col-label">Baseline ({adj.baseline_checkpoint_label})</div>
+              <div className="adj-col-label">Baseline</div>
               <div className="adj-col-val tabular">
                 {formatMinor(adj.baseline_total_minor, groupCurrency)}{' '}
                 <span className="muted" style={{ fontWeight: 400 }}>
@@ -1179,10 +1169,10 @@ export function LedgerFeed({
         <button
           type="button"
           className="settlement-pill settlement-pill-btn"
-          aria-label={`View details for settlement ${cp.label} on ${formatShortDate(cp.settled_date)}${paymentSummary ? `, ${paymentSummary}` : ''}`}
+          aria-label={`View details for settlement on ${formatShortDate(cp.settled_date)}${paymentSummary ? `, ${paymentSummary}` : ''}`}
           onClick={() => onOpenSettlement(cp.id)}
         >
-          <span aria-hidden="true">✓</span> Settled up · {formatShortDate(cp.settled_date)} ({cp.label})
+          <span aria-hidden="true">✓</span> Settled up · {formatShortDate(cp.settled_date)}
           {paymentSummary ? ` · ${paymentSummary}` : ''}
           <span className="settlement-pill-chevron" aria-hidden="true"> ›</span>
         </button>
@@ -1383,8 +1373,8 @@ export function LedgerFeed({
       ? `Show more (${ledger.settled_count} settled ${
           ledger.settled_count === 1 ? 'item' : 'items'
         }) ▾`
-      : `Show more (${ledger.checkpoints.length} settled ${
-          ledger.checkpoints.length === 1 ? 'cycle' : 'cycles'
+      : `Show more (${ledger.checkpoints.length} ${
+          ledger.checkpoints.length === 1 ? 'settlement' : 'settlements'
         }) ▾`;
   const hideSettledLabel =
     ledger.settled_count > 0 ? 'Hide settled items ▴' : 'Hide settled history ▴';
@@ -1555,7 +1545,7 @@ export function LedgerFeed({
         <>
           <div className="section-label">
             <span>
-              Open Cycle · Above {latestCP ? 'Your Settlement Line' : 'First Settlement'}
+              Open · Above {latestCP ? 'Your Settlement Line' : 'First Settlement'}
             </span>
           </div>
 
@@ -1633,7 +1623,7 @@ export function LedgerFeed({
                           {st.note ? `${st.note} · ` : ''}
                           {notInvolved
                             ? `Open between ${fromLabel} and ${toLabel}`
-                            : `Open until your cycle hits ${zeroStr}`}
+                            : `Open until balance hits ${zeroStr}`}
                         </div>
                       </div>
                       <div className="card-right">
@@ -1771,7 +1761,7 @@ export function LedgerFeed({
                     {settledLoadingMore
                       ? 'Loading older settled items…'
                       : partialSettledCycle
-                        ? `Show more in ${partialSettledCycle.label} (${formatNum(partialSettledCycle.loaded_items)} of ${formatNum(partialSettledCycle.total_items)})`
+                        ? `Show more settled items (${formatNum(partialSettledCycle.loaded_items)} of ${formatNum(partialSettledCycle.total_items)})`
                         : 'Load older settled items'}
                   </button>
                 </div>

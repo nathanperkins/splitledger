@@ -347,7 +347,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("dialog[open]")).to_have_count(0)
 
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
-            expect(page.get_by_text("✓ Settled up · Dec 23 (C4)")).to_be_visible()
+            expect(page.get_by_text("✓ Settled up · Dec 23")).to_be_visible()
             show_more_btn = page.get_by_role("button", name=re.compile(r"Show more \(\d+ settled items\)"))
             expect(show_more_btn).to_be_visible()
             show_more_btn.click()
