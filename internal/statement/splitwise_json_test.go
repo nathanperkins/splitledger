@@ -510,3 +510,183 @@ func TestParseSplitwiseJSONMaxRowsBoundary(t *testing.T) {
 			MaxSplitwiseRows, wantNet, res.ExpectedPostImportBalances)
 	}
 }
+
+func TestParseSplitwiseJSONInfersFromRepaymentsWhenUsersMissing(t *testing.T) {
+	raw := []byte(`{
+		"user": { "id": 100, "first_name": "Nathan", "last_name": "Perkins" },
+		"groups": [
+			{
+				"id": 10,
+				"name": "Home",
+				"members": [
+					{ "id": 100, "first_name": "Nathan" },
+					{ "id": 200, "first_name": "Partner" },
+					{ "id": 300, "first_name": "Roommate" }
+				]
+			}
+		],
+		"expenses": [
+			{
+				"id": 1,
+				"group_id": 10,
+				"description": "Chip clips for steak",
+				"payment": false,
+				"cost": "7.63",
+				"currency_code": "USD",
+				"date": "2023-06-11T22:29:22Z",
+				"deleted_at": null,
+				"repayments": [
+					{ "from": 200, "to": 100, "amount": "3.81" }
+				]
+			},
+			{
+				"id": 2,
+				"group_id": 10,
+				"description": "Paid entirely for partner",
+				"payment": false,
+				"cost": "50.00",
+				"currency_code": "USD",
+				"date": "2023-06-12T10:00:00Z",
+				"deleted_at": null,
+				"repayments": [
+					{ "from": 200, "to": 100, "amount": "50.00" }
+				]
+			},
+			{
+				"id": 3,
+				"group_id": 10,
+				"description": "Three-way dinner",
+				"payment": false,
+				"cost": "90.00",
+				"currency_code": "USD",
+				"date": "2023-06-13T19:00:00Z",
+				"deleted_at": null,
+				"repayments": [
+					{ "from": 200, "to": 100, "amount": "30.00" },
+					{ "from": 300, "to": 100, "amount": "30.00" }
+				]
+			},
+			{
+				"id": 4,
+				"group_id": 10,
+				"description": "Multi-to ambiguous",
+				"payment": false,
+				"cost": "40.00",
+				"currency_code": "USD",
+				"date": "2023-06-14T19:00:00Z",
+				"deleted_at": null,
+				"repayments": [
+					{ "from": 300, "to": 100, "amount": "20.00" },
+					{ "from": 300, "to": 200, "amount": "20.00" }
+				]
+			},
+			{
+				"id": 5,
+				"group_id": 10,
+				"description": "No repayments",
+				"payment": false,
+				"cost": "15.00",
+				"currency_code": "USD",
+				"date": "2023-06-15T19:00:00Z",
+				"deleted_at": null,
+				"repayments": []
+			},
+			{
+				"id": 6,
+				"group_id": 10,
+				"description": "Repayments exceed cost",
+				"payment": false,
+				"cost": "10.00",
+				"currency_code": "USD",
+				"date": "2023-06-16T19:00:00Z",
+				"deleted_at": null,
+				"repayments": [
+					{ "from": 200, "to": 100, "amount": "12.00" }
+				]
+			},
+			{
+				"id": 7,
+				"group_id": 10,
+				"description": "Self repayment",
+				"payment": false,
+				"cost": "10.00",
+				"currency_code": "USD",
+				"date": "2023-06-17T19:00:00Z",
+				"deleted_at": null,
+				"repayments": [
+					{ "from": 100, "to": 100, "amount": "5.00" }
+				]
+			},
+			{
+				"id": 8,
+				"group_id": 10,
+				"description": "Users present zero payers",
+				"payment": false,
+				"cost": "20.00",
+				"currency_code": "USD",
+				"date": "2023-06-18T19:00:00Z",
+				"deleted_at": null,
+				"users": [
+					{ "user_id": 100, "paid_share": "0.00", "owed_share": "10.00" },
+					{ "user_id": 200, "paid_share": "0.00", "owed_share": "10.00" }
+				],
+				"repayments": []
+			}
+		]
+	}`)
+
+	res, err := ParseSplitwiseJSON(raw, SplitwiseParseOptions{
+		SplitwiseGroupID:   10,
+		IncludeSettlements: true,
+		MemberMap: map[int64]string{
+			100: "u_nathan",
+			200: "u_partner",
+			300: "u_roommate",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseSplitwiseJSON: %v", err)
+	}
+	if len(res.Rows) != 3 {
+		t.Fatalf("expected 3 valid rows, got %d: %+v (warnings: %v)", len(res.Rows), res.Rows, res.Warnings)
+	}
+
+	// id=1: $7.63, Partner owes $3.81, Nathan owes remainder $3.82
+	r0 := res.Rows[0]
+	if r0.AmountMinor != 763 || r0.PaidByUserID != "u_nathan" || r0.ExactMinor["u_nathan"] != 382 || r0.ExactMinor["u_partner"] != 381 {
+		t.Fatalf("unexpected row 0: %+v", r0)
+	}
+	// id=2: $50.00, Partner owes all $50.00 (payerOwed == 0 omitted)
+	r1 := res.Rows[1]
+	if r1.AmountMinor != 5000 || r1.PaidByUserID != "u_nathan" || r1.ExactMinor["u_partner"] != 5000 || r1.ExactMinor["u_nathan"] != 0 {
+		t.Fatalf("unexpected row 1: %+v", r1)
+	}
+	// id=3: $90.00, 3-way split inferred
+	r2 := res.Rows[2]
+	if r2.AmountMinor != 9000 || r2.PaidByUserID != "u_nathan" || r2.ExactMinor["u_nathan"] != 3000 || r2.ExactMinor["u_partner"] != 3000 || r2.ExactMinor["u_roommate"] != 3000 {
+		t.Fatalf("unexpected row 2: %+v", r2)
+	}
+
+	// Verify exact net balances:
+	// Nathan: +381 + 5000 + 6000 = +11381
+	// Partner: -381 - 5000 - 3000 = -8381
+	// Roommate: -3000
+	if res.ExpectedPostImportBalances["u_nathan"] != 11381 ||
+		res.ExpectedPostImportBalances["u_partner"] != -8381 ||
+		res.ExpectedPostImportBalances["u_roommate"] != -3000 {
+		t.Fatalf("unexpected ExpectedPostImportBalances: %+v", res.ExpectedPostImportBalances)
+	}
+
+	joined := strings.Join(res.Warnings, "\n")
+	for _, want := range []string{
+		`Skipped multi-payer expense 2023-06-14 "Multi-to ambiguous"`,
+		`Skipped expense 2023-06-15 "No repayments" ($15.00): missing share and repayment details.`,
+		`Skipped expense 2023-06-16 "Repayments exceed cost" ($10.00): repayments exceed total cost.`,
+		`Skipped expense 2023-06-17 "Self repayment" ($10.00): invalid repayment amounts.`,
+		`Skipped expense 2023-06-18 "Users present zero payers" ($20.00): no payer found in share details.`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing expected warning %q in:\n%s", want, joined)
+		}
+	}
+}
