@@ -13,6 +13,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import close_app_menu, open_app_menu, select_group, switch_demo_user
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -74,7 +76,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             page.goto(base_url, wait_until="networkidle")
             page.get_by_role("button", name="Sam").click()
-            expect(page.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            menu_panel = open_app_menu(page)
+            expect(menu_panel.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            close_app_menu(page)
             expect(page.locator(".balance-amount")).to_have_text("-$158.10")
 
             # Verify C3 top settlement line already shows its triggering payment summary and is not masked by role="separator".
@@ -282,7 +286,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator(".settled-cycle-group")).to_have_count(0)
 
             # 8. Switch to Alex to verify "Sam paid you" phrasing on both settlement lines and closed cards.
-            page.get_by_role("group", name="Switch demo user").get_by_role("button", name="Alex", exact=True).click()
+            switch_demo_user(page, "Alex", exact=True)
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
             expect(page.locator(".settlement-line").first).to_contain_text("Sam paid you $100.00 via Bank")
             page.get_by_role("button", name="Show more (22 settled items) ▾").click()
@@ -318,7 +322,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             attach_error_listeners(cpage, console_errors, page_errors)
             cpage.goto(base_url, wait_until="networkidle")
             cpage.get_by_role("button", name="Alex").first.click()
-            expect(cpage.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            cmenu = open_app_menu(cpage)
+            expect(cmenu.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            close_app_menu(cpage)
             cpage.evaluate(
                 """async () => {
                     const postJson = async (url, body) => {
@@ -360,7 +366,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 }"""
             )
             cpage.reload(wait_until="networkidle")
-            cpage.get_by_role("group", name="Groups").get_by_role("button", name="Clean Settled").click()
+            select_group(cpage, "Clean Settled")
             expect(cpage.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
             expect(cpage.get_by_text("✓ All settled up")).to_be_visible()
             expect(cpage.locator(".settlement-line")).to_have_count(1)

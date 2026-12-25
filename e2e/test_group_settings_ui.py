@@ -14,6 +14,8 @@ import urllib.request
 
 from playwright.sync_api import Page, Response, expect, sync_playwright
 
+from nav_helpers import close_app_menu, open_app_menu
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -198,7 +200,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             settings_panel.get_by_role("button", name="Save Changes").click()
             expect(settings_panel.get_by_role("status").filter(has_text="Changes saved.")).to_be_visible()
             expect(page.locator("#your-balance-heading")).to_contain_text("Home Sweet Home")
-            expect(page.get_by_role("group", name="Groups").get_by_role("button", name="✈️ Home Sweet Home")).to_be_visible()
+            menu_panel = open_app_menu(page)
+            expect(menu_panel.get_by_role("group", name="Groups").get_by_role("button", name="✈️ Home Sweet Home")).to_be_visible()
+            close_app_menu(page)
 
             page.reload(wait_until="networkidle")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/settings")

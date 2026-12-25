@@ -14,6 +14,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import close_app_menu, open_app_menu
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -89,11 +91,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             page.goto(base_url, wait_until="networkidle")
             page.get_by_role("button", name="Sam").click()
+            menu_panel = open_app_menu(page)
             expect(
-                page.get_by_role("group", name="Groups").get_by_role(
+                menu_panel.get_by_role("group", name="Groups").get_by_role(
                     "button", name="Household"
                 )
             ).to_be_visible()
+            close_app_menu(page)
             expect(page.locator(".balance-amount")).to_have_text("-$158.10")
 
             # Click the C3 settlement line on Ledger -> opens Settlement Details page.
@@ -212,11 +216,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             attach_error_listeners(err_page, err_console, err_page_errors, ignore_status_404=True)
             err_page.goto(base_url, wait_until="networkidle")
             err_page.get_by_role("button", name="Sam").click()
+            err_menu = open_app_menu(err_page)
             expect(
-                err_page.get_by_role("group", name="Groups").get_by_role(
+                err_menu.get_by_role("group", name="Groups").get_by_role(
                     "button", name="Household"
                 )
             ).to_be_visible()
+            close_app_menu(err_page)
             err_page.goto(
                 f"{base_url}/groups/{group_id}/settlements/does-not-exist",
                 wait_until="networkidle",

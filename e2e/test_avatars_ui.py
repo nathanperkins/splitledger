@@ -14,6 +14,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import close_app_menu, open_app_menu, open_profile
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -90,10 +92,12 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         page.get_by_role("button", name="Alex", exact=False).first.click()
         expect(page.get_by_role("button", name="Add Expense")).to_be_visible()
 
-        # Seeded emoji avatars appear on top bar, demo switcher pills, and ledger cards.
-        header_profile_btn = page.locator(".header-actions button", has_text="Alex")
+        # Seeded emoji avatars appear inside AppMenu (profile & demo switcher) and ledger cards.
+        menu_panel = open_app_menu(page)
+        header_profile_btn = menu_panel.locator(".app-menu-profile-btn", has_text="Alex")
         expect(header_profile_btn.locator(".user-avatar-emoji")).to_have_text("🦊")
-        expect(page.locator(".viewer-pills .viewer-pill .user-avatar-emoji").first).to_be_visible()
+        expect(menu_panel.get_by_role("group", name="Switch demo user").locator(".user-avatar-emoji").first).to_be_visible()
+        close_app_menu(page)
         expect(page.locator(".ledger-card .user-avatar-emoji").first).to_be_visible()
         assert_no_horizontal_overflow(page, "desktop-light-ledger")
 
@@ -114,8 +118,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
         # Back to Ledger and open Profile & Avatar dialog.
         page.get_by_role("tab", name="Ledger").click()
-        header_profile_btn.click()
-        dialog = page.locator("dialog[open]")
+        dialog = open_profile(page, "Alex")
         expect(dialog.get_by_role("heading", name="Profile & Avatar")).to_be_visible()
 
         # Change emoji + color preset, verify live preview, capture desktop-avatar-profile-light.png.
@@ -133,13 +136,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
         # Reload and verify emoji + color persisted across UI.
         page.reload(wait_until="networkidle")
-        expect(header_profile_btn.locator(".user-avatar-emoji")).to_have_text("🦉")
-        expect(header_profile_btn.locator(".user-avatar")).to_have_class(
+        menu_panel = open_app_menu(page)
+        profile_btn = menu_panel.locator(".app-menu-profile-btn", has_text="Alex")
+        expect(profile_btn.locator(".user-avatar-emoji")).to_have_text("🦉")
+        expect(profile_btn.locator(".user-avatar")).to_have_class(
             __import__("re").compile(r"user-avatar-bg-4338ca")
         )
 
         # Open Profile dialog and attempt invalid file upload -> role="alert" error shown.
-        header_profile_btn.click()
+        profile_btn.click()
         expect(dialog).to_be_visible()
         dialog.locator("#profile-avatar-file").set_input_files(str(bad_path))
         expect(dialog.locator('[role="alert"]')).to_contain_text("JPEG, PNG, or WebP")
@@ -152,15 +157,17 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(dialog).to_be_hidden()
 
         page.reload(wait_until="networkidle")
-        photo_img = header_profile_btn.locator(".user-avatar-img")
+        menu_panel = open_app_menu(page)
+        profile_btn = menu_panel.locator(".app-menu-profile-btn", has_text="Alex")
+        photo_img = profile_btn.locator(".user-avatar-img")
         expect(photo_img).to_be_visible()
         photo_loaded = page.evaluate(
-            "() => { const img = document.querySelector('.header-actions .user-avatar-img'); return Boolean(img && img.complete && img.naturalWidth > 0); }"
+            "() => { const img = document.querySelector('#app-menu-panel .app-menu-profile-btn .user-avatar-img'); return Boolean(img && img.complete && img.naturalWidth > 0); }"
         )
         assert photo_loaded, "Expected uploaded avatar photo to load cleanly after reload"
 
         # Remove Photo opens nested confirmation dialog; Escape and Cancel close only the confirm dialog.
-        header_profile_btn.click()
+        profile_btn.click()
         profile_dialog = page.get_by_role("dialog", name="Profile & Avatar")
         expect(profile_dialog).to_be_visible()
         profile_dialog.get_by_role("button", name="Remove Photo").click()
@@ -185,7 +192,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         profile_dialog.get_by_role("button", name="Cancel").click()
         expect(profile_dialog).to_be_hidden()
 
-        expect(header_profile_btn.locator(".user-avatar-emoji")).to_have_text("🦉")
+        menu_panel = open_app_menu(page)
+        expect(menu_panel.locator(".app-menu-profile-btn .user-avatar-emoji")).to_have_text("🦉")
+        close_app_menu(page)
         desktop_ctx.close()
 
         # 2. Desktop dark context: capture ledger showing crisp avatars in dark mode.
