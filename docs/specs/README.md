@@ -36,6 +36,7 @@ These documents are **living specifications** describing the target design of th
 | AI Itemized Receipt Scanning | [receipt-scanning.md](./receipt-scanning.md) | [04_receipt_scanning.feature](../../specs/04_receipt_scanning.feature) |
 | Ephemeral Statement Import & Private Drafts | [statement-import.md](./statement-import.md) | [05_statement_import_drafts.feature](../../specs/05_statement_import_drafts.feature) |
 | Net Spending, Recurring Bills, Export & Web Push | [analytics-recurring-notifications.md](./analytics-recurring-notifications.md) | [06_venmo_recurring_spending_push.feature](../../specs/06_venmo_recurring_spending_push.feature) |
+| Multi-Currency & Historical FX Conversion | [multi-currency-fx.md](./multi-currency-fx.md) | [08_multi_currency_fx.feature](../../specs/08_multi_currency_fx.feature) |
 
 ---
 
@@ -47,3 +48,4 @@ These documents are **living specifications** describing the target design of th
 | **Phase 2 — Linked Refunds & Analytics** | Linked full/proportional/custom refunds, non-payer recipients, pending vs. confirmed refunds, monthly tag-based net spending, recurring monthly bills, Splitwise import, CSV/JSON export. | `03`, `06` (Recurring/Spending/Export) |
 | **Phase 3 — AI Receipt Scanning & Push** | Camera/upload receipt photos via `receipt_uri`, Gemini Flash itemized OCR + offline mock mode, tap-to-assign with proportional tax/tip, AI-suggested tags, PWA Web Push notifications. | `04`, `06` (Web Push) |
 | **Phase 4 — Ephemeral Statement Import & Drafts** | In-memory CSV (USAA, Citi, US Bank, Bilt, Splitwise, generic) and privacy-first PDF parsing, opt-in transient Gemini PDF fallback, duplicate & refund matching, private persistent drafts. | `05` |
+| **Phase 5 — Multi-Currency & Historical FX** | Group primary currency (`USD`/`JPY`), cached Frankfurter v2 historical FX conversion, manual rate overrides, Venmo USD-only guard, Splitwise JSON `JPY` import, and currency-aware UI/exports. | `08` |
