@@ -6,6 +6,7 @@ import {
   type RecurringRuleDTO,
 } from '../api/client';
 import { formatExpenseTitle } from '../lib/expenseLabel';
+import { DiscardChangesDialog } from './ConfirmDialog';
 import {
   compileMetadataDraft,
   MAX_METADATA_ENTRIES,
@@ -90,6 +91,7 @@ export function BulkEditDialog({
   const [recurringRuleId, setRecurringRuleId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -103,8 +105,26 @@ export function BulkEditDialog({
       setRecurringRuleId('');
       setSubmitting(false);
       setError('');
+      setConfirmDiscardOpen(false);
     }
   }, [open]);
+
+  const isDirty =
+    category !== '' ||
+    tagMode !== 'unchanged' ||
+    editMetadata ||
+    recurringMode !== 'unchanged';
+
+  const requestClose = () => {
+    if (submitting) {
+      return;
+    }
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
 
   const sortedRules = useMemo(() => {
     return [...recurringRules].sort((a, b) => {
@@ -362,14 +382,17 @@ export function BulkEditDialog({
   const recRuleId = `${idPrefix}-rec-rule`;
 
   return (
-    <ModalDialog
-      open={open}
-      onClose={onClose}
-      disableClose={submitting}
-      title="Bulk edit expenses"
-      subtitle={`${count} selected ${count === 1 ? 'expense' : 'expenses'} · Non-financial fields only`}
-      wide
-    >
+    <>
+      <ModalDialog
+        open={open}
+        dirty={isDirty}
+        onCloseRequest={requestClose}
+        onClose={onClose}
+        disableClose={submitting}
+        title="Bulk edit expenses"
+        subtitle={`${count} selected ${count === 1 ? 'expense' : 'expenses'} · Non-financial fields only`}
+        wide
+      >
       <form className="stack-md bulk-edit-form" noValidate onSubmit={(e) => void handleSubmit(e)}>
         {settledCount > 0 && (
           <div className="bulk-settled-note" role="status">
@@ -607,7 +630,7 @@ export function BulkEditDialog({
             type="button"
             className="btn"
             disabled={submitting}
-            onClick={onClose}
+            onClick={requestClose}
           >
             Cancel
           </button>
@@ -622,6 +645,15 @@ export function BulkEditDialog({
           </button>
         </div>
       </form>
-    </ModalDialog>
+      </ModalDialog>
+      <DiscardChangesDialog
+        open={open && confirmDiscardOpen}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onDiscard={() => {
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+      />
+    </>
   );
 }

@@ -21,6 +21,7 @@ import {
   SUPPORTED_CURRENCIES,
   type SupportedCurrency,
 } from '../lib/money';
+import { DiscardChangesDialog } from './ConfirmDialog';
 import { FxRateFields, useFxRate } from './FxRateFields';
 import { ModalDialog } from './ModalDialog';
 
@@ -43,6 +44,9 @@ export function SettleUpDialog({
 }: SettleUpDialogProps) {
   const groupCurrency = normalizeCurrency(ledger.currency ?? group.currency);
   const zeroStr = formatMinor(0, groupCurrency);
+  const [isDirty, setIsDirty] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const title =
     ledger.your_balance_minor < 0
       ? groupCurrency === 'USD'
@@ -50,21 +54,58 @@ export function SettleUpDialog({
         : 'Settle Up'
       : 'Record Payment';
 
+  const requestClose = () => {
+    if (submitting) {
+      return;
+    }
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <ModalDialog
-      open={open}
-      onClose={onClose}
-      title={title}
-      subtitle={`Pay externally, then mark as settled to stamp your personal settlement line when balance hits ${zeroStr}.`}
-    >
-      <SettleUpForm
-        group={group}
-        ledger={ledger}
-        currentUserId={currentUserId}
-        onCancel={onClose}
-        onSettled={onSettled}
+    <>
+      <ModalDialog
+        open={open}
+        dirty={isDirty}
+        disableClose={submitting}
+        onCloseRequest={requestClose}
+        onClose={() => {
+          setIsDirty(false);
+          setSubmitting(false);
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+        title={title}
+        subtitle={`Pay externally, then mark as settled to stamp your personal settlement line when balance hits ${zeroStr}.`}
+      >
+        <SettleUpForm
+          group={group}
+          ledger={ledger}
+          currentUserId={currentUserId}
+          onDirtyChange={setIsDirty}
+          onSubmittingChange={setSubmitting}
+          onCancel={requestClose}
+          onSettled={() => {
+            setIsDirty(false);
+            setSubmitting(false);
+            setConfirmDiscardOpen(false);
+            onSettled();
+          }}
+        />
+      </ModalDialog>
+      <DiscardChangesDialog
+        open={open && confirmDiscardOpen}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onDiscard={() => {
+          setConfirmDiscardOpen(false);
+          setIsDirty(false);
+          onClose();
+        }}
       />
-    </ModalDialog>
+    </>
   );
 }
 
@@ -72,12 +113,16 @@ function SettleUpForm({
   group,
   ledger,
   currentUserId,
+  onDirtyChange,
+  onSubmittingChange,
   onCancel,
   onSettled,
 }: {
   group: GroupDetailDTO;
   ledger: LedgerResponse;
   currentUserId: string;
+  onDirtyChange: (dirty: boolean) => void;
+  onSubmittingChange: (submitting: boolean) => void;
   onCancel: () => void;
   onSettled: () => void;
 }) {
@@ -121,6 +166,49 @@ function SettleUpForm({
   const [venmoErr, setVenmoErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  const serializeSettleForm = (vals: {
+    fromUserId: string;
+    toUserId: string;
+    currency: SupportedCurrency;
+    manualRate: string;
+    amountInput: string;
+    method: 'venmo' | 'zelle' | 'cash' | 'bank';
+    settledDate: string;
+    note: string;
+  }) => JSON.stringify(vals);
+
+  const [initialSnapshot] = useState(() =>
+    serializeSettleForm({
+      fromUserId,
+      toUserId,
+      currency,
+      manualRate,
+      amountInput,
+      method,
+      settledDate,
+      note,
+    }),
+  );
+
+  const currentSnapshot = serializeSettleForm({
+    fromUserId,
+    toUserId,
+    currency,
+    manualRate,
+    amountInput,
+    method,
+    settledDate,
+    note,
+  });
+
+  useEffect(() => {
+    onDirtyChange(currentSnapshot !== initialSnapshot);
+  }, [currentSnapshot, initialSnapshot, onDirtyChange]);
+
+  useEffect(() => {
+    onSubmittingChange(submitting);
+  }, [submitting, onSubmittingChange]);
 
   const isForeign = currency !== groupCurrency;
 
@@ -528,7 +616,7 @@ function SettleUpForm({
       )}
 
       <div className="form-actions">
-        <button type="button" className="btn" onClick={onCancel}>
+        <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
           Cancel
         </button>
         <button type="submit" className="btn btn-primary" disabled={submitting}>

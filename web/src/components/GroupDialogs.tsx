@@ -15,7 +15,7 @@ import {
   sanitizeAvatarColor,
 } from '../lib/avatars';
 import { currencyLabel, SUPPORTED_CURRENCIES, type SupportedCurrency } from '../lib/money';
-import { ConfirmDialog } from './ConfirmDialog';
+import { ConfirmDialog, DiscardChangesDialog } from './ConfirmDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import { UserAvatar } from './UserAvatar';
@@ -33,31 +33,84 @@ export function CreateGroupDialog({
   currentUserId: string;
   onCreated: (group: GroupDetailDTO) => void;
 }) {
+  const [isDirty, setIsDirty] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setIsDirty(false);
+      setSubmitting(false);
+      setConfirmDiscardOpen(false);
+    }
+  }, [open]);
+
+  const requestClose = () => {
+    if (submitting) {
+      return;
+    }
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <ModalDialog
-      open={open}
-      onClose={onClose}
-      title="New Group"
-      subtitle="Create a shared ledger for a household, couple, or trip."
-    >
-      <CreateGroupForm
-        devUsers={devUsers}
-        currentUserId={currentUserId}
-        onCancel={onClose}
-        onCreated={onCreated}
+    <>
+      <ModalDialog
+        open={open}
+        dirty={isDirty}
+        disableClose={submitting}
+        onCloseRequest={requestClose}
+        onClose={() => {
+          setIsDirty(false);
+          setSubmitting(false);
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+        title="New Group"
+        subtitle="Create a shared ledger for a household, couple, or trip."
+      >
+        <CreateGroupForm
+          devUsers={devUsers}
+          currentUserId={currentUserId}
+          onDirtyChange={setIsDirty}
+          onSubmittingChange={setSubmitting}
+          onCancel={requestClose}
+          onCreated={(created) => {
+            setIsDirty(false);
+            setSubmitting(false);
+            setConfirmDiscardOpen(false);
+            onCreated(created);
+          }}
+        />
+      </ModalDialog>
+      <DiscardChangesDialog
+        open={open && confirmDiscardOpen}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onDiscard={() => {
+          setConfirmDiscardOpen(false);
+          setIsDirty(false);
+          onClose();
+        }}
       />
-    </ModalDialog>
+    </>
   );
 }
 
 function CreateGroupForm({
   devUsers,
   currentUserId,
+  onDirtyChange,
+  onSubmittingChange,
   onCancel,
   onCreated,
 }: {
   devUsers: UserDTO[];
   currentUserId: string;
+  onDirtyChange: (dirty: boolean) => void;
+  onSubmittingChange: (submitting: boolean) => void;
   onCancel: () => void;
   onCreated: (group: GroupDetailDTO) => void;
 }) {
@@ -69,6 +122,22 @@ function CreateGroupForm({
   const [extraEmails, setExtraEmails] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const isDirty =
+    name !== '' ||
+    icon !== '🏡' ||
+    currency !== 'USD' ||
+    !simplifyDebts ||
+    selectedIds.length > 0 ||
+    extraEmails !== '';
+
+  useEffect(() => {
+    onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    onSubmittingChange(submitting);
+  }, [submitting, onSubmittingChange]);
 
   const otherUsers = devUsers.filter((u) => u.id !== currentUserId);
 
@@ -209,7 +278,7 @@ function CreateGroupForm({
       </label>
 
       <div className="form-actions">
-        <button type="button" className="btn" onClick={onCancel}>
+        <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
           Cancel
         </button>
         <button type="submit" className="btn btn-primary" disabled={submitting}>
@@ -329,23 +398,72 @@ export function ProfileSettingsDialog({
   maintenanceEnabled?: boolean;
   onOpenMaintenance?: () => void;
 }) {
+  const [isDirty, setIsDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setIsDirty(false);
+      setBusy(false);
+      setConfirmDiscardOpen(false);
+    }
+  }, [open]);
+
+  const requestClose = () => {
+    if (busy) {
+      return;
+    }
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <ModalDialog
-      open={open}
-      onClose={onClose}
-      title="Profile & Avatar"
-      subtitle={user.email}
-    >
-      <ProfileSettingsForm
-        user={user}
-        onCancel={onClose}
-        onUpdated={onUpdated}
-        onSynced={onSynced}
-        onLogout={onLogout}
-        maintenanceEnabled={maintenanceEnabled}
-        onOpenMaintenance={onOpenMaintenance}
+    <>
+      <ModalDialog
+        open={open}
+        dirty={isDirty}
+        disableClose={busy}
+        onCloseRequest={requestClose}
+        onClose={() => {
+          setIsDirty(false);
+          setBusy(false);
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+        title="Profile & Avatar"
+        subtitle={user.email}
+      >
+        <ProfileSettingsForm
+          user={user}
+          onDirtyChange={setIsDirty}
+          onBusyChange={setBusy}
+          onCancel={requestClose}
+          onUpdated={(updated) => {
+            setIsDirty(false);
+            setBusy(false);
+            setConfirmDiscardOpen(false);
+            onUpdated(updated);
+          }}
+          onSynced={onSynced}
+          onLogout={onLogout}
+          maintenanceEnabled={maintenanceEnabled}
+          onOpenMaintenance={onOpenMaintenance}
+        />
+      </ModalDialog>
+      <DiscardChangesDialog
+        open={open && confirmDiscardOpen}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onDiscard={() => {
+          setConfirmDiscardOpen(false);
+          setIsDirty(false);
+          onClose();
+        }}
       />
-    </ModalDialog>
+    </>
   );
 }
 
@@ -568,6 +686,8 @@ function PushNotificationsSection({ userId }: { userId: string }) {
 
 function ProfileSettingsForm({
   user,
+  onDirtyChange,
+  onBusyChange,
   onCancel,
   onUpdated,
   onSynced,
@@ -576,6 +696,8 @@ function ProfileSettingsForm({
   onOpenMaintenance,
 }: {
   user: UserDTO;
+  onDirtyChange: (dirty: boolean) => void;
+  onBusyChange: (busy: boolean) => void;
   onCancel: () => void;
   onUpdated: (user: UserDTO) => void;
   onSynced?: (user: UserDTO) => void;
@@ -601,6 +723,21 @@ function ProfileSettingsForm({
 
   const hasPhoto = Boolean(user.avatar_photo_url);
   const previewClearsPhoto = emojiTouched && avatarEmoji.trim() !== '';
+
+  const isDirty =
+    name !== user.name ||
+    venmoHandle !== user.venmo_handle ||
+    avatarEmoji !== (user.avatar_emoji ?? '') ||
+    avatarColor !== (sanitizeAvatarColor(user.avatar_color) ?? '') ||
+    (hasPhoto && previewClearsPhoto);
+
+  useEffect(() => {
+    onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    onBusyChange(saving || photoBusy);
+  }, [saving, photoBusy, onBusyChange]);
 
   const handlePhotoChange = async (file: File | undefined) => {
     if (fileInputRef.current) {

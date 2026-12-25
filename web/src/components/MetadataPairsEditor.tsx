@@ -46,6 +46,15 @@ export function hasFilledMetadataPairs(pairs: MetadataPairRow[]): boolean {
   return pairs.some((row) => row.key.trim() !== '' || row.value.trim() !== '');
 }
 
+/** Stable serialization of metadata rows ignoring ephemeral rowIds and empty blank rows. */
+export function serializeMetadataPairs(pairs: MetadataPairRow[]): string {
+  return JSON.stringify(
+    pairs
+      .filter((row) => row.key.trim() !== '' || row.value.trim() !== '')
+      .map((row) => [row.key, row.value]),
+  );
+}
+
 const utf8Encoder = new TextEncoder();
 
 function byteLength(s: string): number {

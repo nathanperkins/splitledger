@@ -103,7 +103,7 @@ export function ModalDialog({
       !('closedBy' in HTMLDialogElement.prototype);
     let pressedOutside = false;
 
-    const isOutside = (e: PointerEvent) => {
+    const isOutside = (e: MouseEvent) => {
       const r = dialog.getBoundingClientRect();
       return (
         e.clientX < r.left ||
@@ -114,43 +114,56 @@ export function ModalDialog({
     };
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (e.target !== dialog) {
+      if (e.button !== 0 || e.target !== dialog) {
         pressedOutside = false;
         return;
       }
       pressedOutside = isOutside(e);
     };
     const handlePointerUp = (e: PointerEvent) => {
+      if (e.target !== dialog || !isOutside(e)) {
+        pressedOutside = false;
+      }
+    };
+    const handlePointerCancel = () => {
+      pressedOutside = false;
+    };
+    const handleClick = (e: MouseEvent) => {
       if (e.target !== dialog) {
         pressedOutside = false;
         return;
       }
       if (pressedOutside && isOutside(e) && dialog.open) {
+        pressedOutside = false;
         if (disableCloseRef.current) {
-          pressedOutside = false;
           return;
         }
         if (dirtyRef.current && onCloseRequestRef.current) {
           onCloseRequestRef.current();
-        } else if (!dirtyRef.current) {
+        } else if (needsFallback && !dirtyRef.current) {
           dialog.close();
         }
+        return;
       }
       pressedOutside = false;
     };
 
-    if (needsFallback) {
-      dialog.addEventListener('pointerdown', handlePointerDown);
-      dialog.addEventListener('pointerup', handlePointerUp);
-    }
+    // Always listen for outside clicks so dirty closedby="closerequest" dialogs
+    // can route backdrop clicks to onCloseRequest (browsers suppress close/cancel).
+    // Deferring onCloseRequest to `click` prevents a newly opened ConfirmDialog
+    // from being immediately light-dismissed by the trailing mouseup/click.
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+    dialog.addEventListener('pointercancel', handlePointerCancel);
+    dialog.addEventListener('click', handleClick);
 
     return () => {
       dialog.removeEventListener('close', handleClose);
       dialog.removeEventListener('cancel', handleCancel);
-      if (needsFallback) {
-        dialog.removeEventListener('pointerdown', handlePointerDown);
-        dialog.removeEventListener('pointerup', handlePointerUp);
-      }
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+      dialog.removeEventListener('pointercancel', handlePointerCancel);
+      dialog.removeEventListener('click', handleClick);
     };
   }, []);
 

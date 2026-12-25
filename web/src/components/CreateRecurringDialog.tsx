@@ -29,11 +29,13 @@ import {
   RECURRING_FREQUENCY_OPTIONS,
   type RecurringFrequency,
 } from '../lib/recurring';
+import { DiscardChangesDialog } from './ConfirmDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
   createInitialSplitDraft,
+  serializeSplitDraft,
   SplitEditor,
   type SplitDraftState,
   type SplitMode,
@@ -154,7 +156,16 @@ export function CreateRecurringDialog({
   onCreated,
 }: CreateRecurringDialogProps) {
   const [submitting, setSubmitting] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const partialRuleRef = useRef<RecurringRuleDTO | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setIsDirty(false);
+      setConfirmDiscardOpen(false);
+    }
+  }, [open, groupId, sourceExpense?.id]);
 
   const isConvertMode = Boolean(sourceExpense);
   const title = isConvertMode ? 'Make Recurring' : 'New Recurring Bill';
@@ -162,12 +173,11 @@ export function CreateRecurringDialog({
     ? `Schedule future reminders from “${formatExpenseTitle(sourceExpense!.payee, sourceExpense!.description)}”`
     : 'Creates a repeating bill schedule without adding an expense now.';
 
-  const handleClose = () => {
-    if (submitting) {
-      return;
-    }
+  const finishClose = () => {
     const createdPartial = partialRuleRef.current;
     partialRuleRef.current = null;
+    setIsDirty(false);
+    setConfirmDiscardOpen(false);
     if (createdPartial) {
       onCreated({ rule: createdPartial });
       return;
@@ -175,38 +185,72 @@ export function CreateRecurringDialog({
     onClose();
   };
 
+  const requestClose = () => {
+    if (submitting) {
+      return;
+    }
+    // Skip discard warning after partial create (rule already persisted on server).
+    if (partialRuleRef.current) {
+      finishClose();
+      return;
+    }
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <ModalDialog
-      open={open}
-      disableClose={submitting}
-      onClose={handleClose}
-      title={title}
-      subtitle={subtitle}
-      wide
-    >
-      {open && (
-        <CreateRecurringForm
-          key={`${groupId}:${sourceExpense?.id ?? 'new'}`}
-          groupId={groupId}
-          groupCurrency={normalizeCurrency(groupCurrency || sourceExpense?.currency)}
-          defaultSplitLabel={defaultSplitLabel}
-          members={members}
-          groupCategories={groupCategories}
-          suggestedTags={suggestedTags}
-          currentUserId={currentUserId}
-          sourceExpense={sourceExpense}
-          onSubmittingChange={setSubmitting}
-          onPartialRuleCreated={(rule) => {
-            partialRuleRef.current = rule;
-          }}
-          onCancel={handleClose}
-          onCreated={(result) => {
-            partialRuleRef.current = null;
-            onCreated(result);
-          }}
-        />
-      )}
-    </ModalDialog>
+    <>
+      <ModalDialog
+        open={open}
+        dirty={isDirty && partialRuleRef.current === null}
+        disableClose={submitting}
+        onCloseRequest={requestClose}
+        onClose={() => {
+          if (!submitting) {
+            finishClose();
+          }
+        }}
+        title={title}
+        subtitle={subtitle}
+        wide
+      >
+        {open && (
+          <CreateRecurringForm
+            key={`${groupId}:${sourceExpense?.id ?? 'new'}`}
+            groupId={groupId}
+            groupCurrency={normalizeCurrency(groupCurrency || sourceExpense?.currency)}
+            defaultSplitLabel={defaultSplitLabel}
+            members={members}
+            groupCategories={groupCategories}
+            suggestedTags={suggestedTags}
+            currentUserId={currentUserId}
+            sourceExpense={sourceExpense}
+            onSubmittingChange={setSubmitting}
+            onDirtyChange={setIsDirty}
+            onPartialRuleCreated={(rule) => {
+              partialRuleRef.current = rule;
+              setIsDirty(false);
+              setConfirmDiscardOpen(false);
+            }}
+            onCancel={requestClose}
+            onCreated={(result) => {
+              partialRuleRef.current = null;
+              setIsDirty(false);
+              setConfirmDiscardOpen(false);
+              onCreated(result);
+            }}
+          />
+        )}
+      </ModalDialog>
+      <DiscardChangesDialog
+        open={open && confirmDiscardOpen}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onDiscard={finishClose}
+      />
+    </>
   );
 }
 
@@ -220,6 +264,7 @@ function CreateRecurringForm({
   currentUserId,
   sourceExpense,
   onSubmittingChange,
+  onDirtyChange,
   onPartialRuleCreated,
   onCancel,
   onCreated,
@@ -233,6 +278,7 @@ function CreateRecurringForm({
   currentUserId: string;
   sourceExpense: ExpenseDetailDTO | null;
   onSubmittingChange: (submitting: boolean) => void;
+  onDirtyChange: (dirty: boolean) => void;
   onPartialRuleCreated: (rule: RecurringRuleDTO) => void;
   onCancel: () => void;
   onCreated: (result: CreateRecurringResult) => void;
@@ -317,6 +363,71 @@ function CreateRecurringForm({
   const symbol = currencySymbol(groupCurrency);
   const parsedAmountMinor = parseDecimalToMinor(amountInput, groupCurrency);
   const lockedAfterPartialCreate = createdRule !== null;
+
+  const serializeCreateRecurringForm = (vals: {
+    payee: string;
+    description: string;
+    icon: string;
+    amountInput: string;
+    paidBy: string;
+    category: string;
+    tagsText: string;
+    frequency: RecurringFrequency;
+    nextRunDate: string;
+    useDefaultSplit: boolean;
+    splitDraft: SplitDraftState;
+    linkSourceExpense: boolean;
+  }) =>
+    JSON.stringify({
+      payee: vals.payee,
+      description: vals.description,
+      icon: vals.icon,
+      amountInput: vals.amountInput,
+      paidBy: vals.paidBy,
+      category: vals.category,
+      tagsText: vals.tagsText,
+      frequency: vals.frequency,
+      nextRunDate: vals.nextRunDate,
+      useDefaultSplit: vals.useDefaultSplit,
+      split: vals.useDefaultSplit ? '' : serializeSplitDraft(vals.splitDraft),
+      linkSourceExpense: vals.linkSourceExpense,
+    });
+
+  const [initialSnapshot] = useState(() =>
+    serializeCreateRecurringForm({
+      payee,
+      description,
+      icon,
+      amountInput,
+      paidBy,
+      category,
+      tagsText,
+      frequency,
+      nextRunDate,
+      useDefaultSplit,
+      splitDraft,
+      linkSourceExpense,
+    }),
+  );
+
+  const currentSnapshot = serializeCreateRecurringForm({
+    payee,
+    description,
+    icon,
+    amountInput,
+    paidBy,
+    category,
+    tagsText,
+    frequency,
+    nextRunDate,
+    useDefaultSplit,
+    splitDraft,
+    linkSourceExpense,
+  });
+
+  useEffect(() => {
+    onDirtyChange(!lockedAfterPartialCreate && currentSnapshot !== initialSnapshot);
+  }, [lockedAfterPartialCreate, currentSnapshot, initialSnapshot, onDirtyChange]);
 
   useEffect(() => {
     if (error) {
