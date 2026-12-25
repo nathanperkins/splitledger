@@ -3227,6 +3227,161 @@
         ],
         "type": "object"
       },
+      "MergeStubInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/MergeStubInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "stub_user_id": {
+            "description": "Placeholder (is_stub) user ID in this group",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "target_user_id": {
+            "description": "Real (non-stub) target user ID in this group",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "stub_user_id",
+          "target_user_id"
+        ],
+        "type": "object"
+      },
+      "MergeStubOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/MergeStubOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupDetailDTO"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/MergeStubSummaryDTO"
+          }
+        },
+        "required": [
+          "group",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "MergeStubSummaryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/MergeStubSummaryDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "activity_logs_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "adjustments_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "attachments_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checkpoints_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "comments_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "draft_rows_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expenses_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reactions_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "recurring_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "refunds_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settlements_removed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settlements_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "splits_merged": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "splits_updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stub_user_deleted": {
+            "type": "boolean"
+          },
+          "stub_user_id": {
+            "type": "string"
+          },
+          "target_user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stub_user_id",
+          "target_user_id",
+          "expenses_updated",
+          "splits_updated",
+          "splits_merged",
+          "comments_updated",
+          "reactions_updated",
+          "settlements_updated",
+          "settlements_removed",
+          "refunds_updated",
+          "recurring_updated",
+          "draft_rows_updated",
+          "attachments_updated",
+          "checkpoints_updated",
+          "adjustments_updated",
+          "activity_logs_updated",
+          "stub_user_deleted"
+        ],
+        "type": "object"
+      },
       "OkOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -6978,6 +7133,114 @@
           }
         },
         "summary": "Add group member",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/members/merge": {
+      "post": {
+        "description": "Owner-only atomic operation that reassigns all references to a placeholder (is_stub) member inside the group to a real member and deletes the placeholder user if no references remain anywhere.",
+        "operationId": "merge-stub-member",
+        "parameters": [
+          {
+            "description": "Group ID",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group ID",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeStubInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStubOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Merge placeholder member into real user",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/members/{stubUserId}/merge-preview": {
+      "get": {
+        "description": "Returns counts of records in the group referencing the placeholder member before an owner merges them into a real user.",
+        "operationId": "preview-merge-stub-member",
+        "parameters": [
+          {
+            "description": "Group ID",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Placeholder (is_stub) user ID",
+            "in": "path",
+            "name": "stubUserId",
+            "required": true,
+            "schema": {
+              "description": "Placeholder (is_stub) user ID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStubSummaryDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Preview placeholder member merge",
         "tags": [
           "Groups"
         ]

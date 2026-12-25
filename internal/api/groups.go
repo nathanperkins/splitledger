@@ -186,6 +186,8 @@ func (s *server) registerGroupRoutes(humaAPI huma.API) {
 		Description: "Adds an existing user to the group as a member.",
 		Tags:        []string{"Groups"},
 	}, s.handleAddGroupMember)
+
+	s.registerMergeStubRoutes(humaAPI)
 }
 
 func (s *server) requireGroupMember(ctx context.Context, groupID string) (*sqlc.User, sqlc.Group, error) {

@@ -2,8 +2,10 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   api,
   type GroupDetailDTO,
+  type GroupMemberDTO,
   type RecurringRuleDTO,
 } from '../api/client';
+import type { components } from '../api/schema';
 import { formatDateWithYear } from '../lib/dates';
 import { splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatMinor, formatNum } from '../lib/money';
@@ -12,6 +14,7 @@ import {
   formatFrequencyWeekdayLabel,
   isDayOfMonthAnchored,
 } from '../lib/recurring';
+import { ModalDialog } from './ModalDialog';
 import {
   createInitialSplitDraft,
   SplitEditor,
@@ -19,6 +22,8 @@ import {
   type SplitMode,
 } from './SplitEditor';
 import { UserAvatar } from './UserAvatar';
+
+type MergeStubSummaryDTO = components['schemas']['MergeStubSummaryDTO'];
 
 const ICON_PRESETS = ['🏡', '🏠', '🏔️', '✈️', '🍽️', '🛒', '🎉', '🚗'];
 
@@ -78,6 +83,9 @@ export function GroupSettingsView({
 }: GroupSettingsViewProps) {
   const activeRecurring = recurringRules.filter((r) => r.active);
   const stoppedRecurring = recurringRules.filter((r) => !r.active);
+  const isOwner = group.members.some((m) => m.id === currentUserId && m.role === 'owner');
+  const realMembers = group.members.filter((m) => !m.is_stub);
+  const [mergeStub, setMergeStub] = useState<GroupMemberDTO | null>(null);
 
   return (
     <section className="stack-md" aria-label="Group settings">
@@ -157,15 +165,39 @@ export function GroupSettingsView({
                   </div>
                 </div>
               </div>
-              <span
-                className={`badge ${m.role === 'owner' ? 'badge-accent' : ''}`}
-              >
-                {m.role === 'owner' ? 'Owner' : 'Member'}
-              </span>
+              <div className="flex-wrap" style={{ gap: '0.4rem', alignItems: 'center' }}>
+                {m.is_stub && isOwner && realMembers.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setMergeStub(m)}
+                  >
+                    Merge…
+                  </button>
+                )}
+                <span
+                  className={`badge ${m.role === 'owner' ? 'badge-accent' : ''}`}
+                >
+                  {m.role === 'owner' ? 'Owner' : 'Member'}
+                </span>
+              </div>
             </li>
           ))}
         </ul>
       </section>
+
+      {mergeStub && (
+        <MergeStubMemberDialog
+          group={group}
+          stubMember={mergeStub}
+          realMembers={realMembers}
+          onClose={() => setMergeStub(null)}
+          onMerged={(updated) => {
+            setMergeStub(null);
+            onGroupUpdated(updated);
+          }}
+        />
+      )}
 
       <section
         id="recurring-bills-section"
@@ -965,5 +997,177 @@ function CategoriesSettingsCard({
         </div>
       </form>
     </section>
+  );
+}
+
+interface MergeStubMemberDialogProps {
+  group: GroupDetailDTO;
+  stubMember: GroupMemberDTO;
+  realMembers: GroupMemberDTO[];
+  onClose: () => void;
+  onMerged: (updated: GroupDetailDTO) => void;
+}
+
+function MergeStubMemberDialog({
+  group,
+  stubMember,
+  realMembers,
+  onClose,
+  onMerged,
+}: MergeStubMemberDialogProps) {
+  const selectId = useId();
+  const [targetUserId, setTargetUserId] = useState(realMembers[0]?.id ?? '');
+  const [preview, setPreview] = useState<MergeStubSummaryDTO | null>(null);
+  const [previewError, setPreviewError] = useState('');
+  const [loadingPreview, setLoadingPreview] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoadingPreview(true);
+    setPreviewError('');
+    api
+      .previewMergeStubMember(group.id, stubMember.id)
+      .then((res) => {
+        if (active) {
+          setPreview(res);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setPreviewError(err instanceof Error ? err.message : 'Failed to load merge preview');
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoadingPreview(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [group.id, stubMember.id]);
+
+  const targetMember = realMembers.find((m) => m.id === targetUserId) ?? null;
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!targetUserId || submitting) {
+      return;
+    }
+    setSubmitting(true);
+    setSubmitError('');
+    try {
+      const res = await api.mergeStubMember(group.id, {
+        stub_user_id: stubMember.id,
+        target_user_id: targetUserId,
+      });
+      onMerged(res.group);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to merge placeholder member');
+      setSubmitting(false);
+    }
+  };
+
+  const summaryItems = preview
+    ? [
+        { label: 'Expenses (payer/creator)', count: preview.expenses_updated },
+        { label: 'Expense splits', count: preview.splits_updated },
+        { label: 'Settlements', count: preview.settlements_updated },
+        { label: 'Refunds', count: preview.refunds_updated },
+        { label: 'Recurring rules', count: preview.recurring_updated },
+        { label: 'Comments', count: preview.comments_updated },
+        { label: 'Reactions', count: preview.reactions_updated },
+        { label: 'Draft rows', count: preview.draft_rows_updated },
+        { label: 'Checkpoints', count: preview.checkpoints_updated },
+        { label: 'Adjustments', count: preview.adjustments_updated },
+        { label: 'Attachments', count: preview.attachments_updated },
+      ].filter((item) => item.count > 0)
+    : [];
+
+  return (
+    <ModalDialog
+      open
+      onClose={onClose}
+      dirty={submitting}
+      onCloseRequest={() => {
+        if (!submitting) {
+          onClose();
+        }
+      }}
+      title={`Merge "${stubMember.name}"`}
+      subtitle={`Reassign this placeholder member's records in ${group.name} to a real account`}
+    >
+      <form className="stack-md" onSubmit={handleSubmit}>
+        <div className="field">
+          <label htmlFor={selectId}>Merge into member</label>
+          <select
+            id={selectId}
+            className="input"
+            value={targetUserId}
+            onChange={(e) => setTargetUserId(e.target.value)}
+            disabled={submitting}
+            required
+          >
+            {realMembers.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.email})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="card" style={{ padding: '0.75rem' }}>
+          {loadingPreview ? (
+            <p className="hint" style={{ margin: 0 }}>
+              Checking records to reassign…
+            </p>
+          ) : previewError ? (
+            <div className="alert alert-danger" role="alert" style={{ margin: 0 }}>
+              {previewError}
+            </div>
+          ) : summaryItems.length === 0 ? (
+            <p className="hint" style={{ margin: 0 }}>
+              No ledger records reference this placeholder member in {group.name}.
+            </p>
+          ) : (
+            <div className="stack-sm">
+              <strong style={{ fontSize: '0.88rem' }}>Records to reassign in {group.name}:</strong>
+              <ul style={{ margin: 0, paddingInlineStart: '1.2rem' }} className="card-meta">
+                {summaryItems.map((item) => (
+                  <li key={item.label}>
+                    {item.count} {item.label.toLowerCase()}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div className="alert alert-warn">
+          This action cannot be undone. All references to <strong>{stubMember.name}</strong> in{' '}
+          <strong>{group.name}</strong> will be reassigned to{' '}
+          <strong>{targetMember?.name ?? 'the selected member'}</strong>, their shares on any shared
+          expenses will be combined, and the placeholder account will be deleted if no other groups
+          reference it.
+        </div>
+
+        {submitError && (
+          <div className="alert alert-danger" role="alert">
+            {submitError}
+          </div>
+        )}
+
+        <div className="flex-wrap" style={{ justifyContent: 'flex-end', gap: '0.5rem' }}>
+          <button type="button" className="btn" onClick={onClose} disabled={submitting}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={submitting || !targetUserId}>
+            {submitting ? 'Merging…' : 'Confirm Merge'}
+          </button>
+        </div>
+      </form>
+    </ModalDialog>
   );
 }

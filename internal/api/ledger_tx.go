@@ -224,6 +224,12 @@ type groupMembersData struct {
 }
 
 func (s *server) runWriteTx(ctx context.Context, fn func(ctx context.Context, q *sqlc.Queries) error) error {
+	return s.runWriteConnTx(ctx, func(ctx context.Context, _ *sql.Conn, q *sqlc.Queries) error {
+		return fn(ctx, q)
+	})
+}
+
+func (s *server) runWriteConnTx(ctx context.Context, fn func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error) error {
 	if s.deps.DB == nil {
 		return huma.Error503ServiceUnavailable("database unavailable")
 	}
@@ -244,7 +250,7 @@ func (s *server) runWriteTx(ctx context.Context, fn func(ctx context.Context, q 
 	}()
 
 	qtx := sqlc.New(conn)
-	if err := fn(ctx, qtx); err != nil {
+	if err := fn(ctx, conn, qtx); err != nil {
 		return err
 	}
 
@@ -264,6 +270,12 @@ const (
 )
 
 func (s *server) runReadTx(ctx context.Context, fn func(ctx context.Context, q *sqlc.Queries) error) error {
+	return s.runReadConnTx(ctx, func(ctx context.Context, _ *sql.Conn, q *sqlc.Queries) error {
+		return fn(ctx, q)
+	})
+}
+
+func (s *server) runReadConnTx(ctx context.Context, fn func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error) error {
 	if s.deps.DB == nil {
 		return huma.Error503ServiceUnavailable("database unavailable")
 	}
@@ -280,7 +292,7 @@ func (s *server) runReadTx(ctx context.Context, fn func(ctx context.Context, q *
 		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
 	}()
 
-	return fn(ctx, sqlc.New(conn))
+	return fn(ctx, conn, sqlc.New(conn))
 }
 
 func (s *server) requireGroupMemberTx(ctx context.Context, q *sqlc.Queries, groupID string) (*sqlc.User, sqlc.Group, error) {
@@ -304,6 +316,24 @@ func (s *server) requireGroupMemberTx(ctx context.Context, q *sqlc.Queries, grou
 	}
 	if !isMember {
 		return nil, sqlc.Group{}, huma.Error403Forbidden("not a member of this group")
+	}
+	return user, group, nil
+}
+
+func (s *server) requireGroupOwnerTx(ctx context.Context, conn *sql.Conn, q *sqlc.Queries, groupID string) (*sqlc.User, sqlc.Group, error) {
+	user, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+	if err != nil {
+		return nil, sqlc.Group{}, err
+	}
+	var role string
+	if err := conn.QueryRowContext(ctx, `SELECT role FROM group_members WHERE group_id = ? AND user_id = ?`, groupID, user.ID).Scan(&role); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, sqlc.Group{}, huma.Error403Forbidden("not a member of this group")
+		}
+		return nil, sqlc.Group{}, err
+	}
+	if role != "owner" {
+		return nil, sqlc.Group{}, huma.Error403Forbidden("group owner role required")
 	}
 	return user, group, nil
 }
