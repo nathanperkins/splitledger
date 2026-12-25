@@ -165,7 +165,10 @@ type listLinkableExpensesInput struct {
 
 type listLinkableExpensesOutput struct {
 	Body struct {
-		Expenses []LinkableExpenseDTO `json:"expenses"`
+		Expenses   []LinkableExpenseDTO `json:"expenses"`
+		HasMore    bool                 `json:"has_more"`
+		Truncated  bool                 `json:"truncated"`
+		TotalCount int                  `json:"total_count"`
 	}
 }
 
@@ -1096,7 +1099,10 @@ func (s *server) handleListLinkableExpenses(ctx context.Context, in *listLinkabl
 	}
 	qLower := strings.ToLower(strings.TrimSpace(in.Query))
 
-	var items []LinkableExpenseDTO
+	var (
+		items      []LinkableExpenseDTO
+		totalCount int
+	)
 	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
@@ -1187,7 +1193,8 @@ func (s *server) handleListLinkableExpenses(ctx context.Context, in *listLinkabl
 			}
 			return a.origIndex - b.origIndex
 		})
-		limit := min(len(candidates), maxLinkableExpenses)
+		totalCount = len(candidates)
+		limit := min(totalCount, maxLinkableExpenses)
 		items = make([]LinkableExpenseDTO, 0, limit)
 		for _, c := range candidates[:limit] {
 			items = append(items, c.dto)
@@ -1202,8 +1209,12 @@ func (s *server) handleListLinkableExpenses(ctx context.Context, in *listLinkabl
 		log.Printf("list linkable recurring expenses failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to list linkable expenses")
 	}
+	hasMore := totalCount > maxLinkableExpenses
 	out := &listLinkableExpensesOutput{}
 	out.Body.Expenses = items
+	out.Body.HasMore = hasMore
+	out.Body.Truncated = hasMore
+	out.Body.TotalCount = totalCount
 	return out, nil
 }
 

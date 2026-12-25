@@ -80,6 +80,25 @@ export function currentYearMonth(): string {
   return todayPlainDate().slice(0, 7);
 }
 
+export function currentTimeZoneId(): string {
+  const temporal = getTemporal();
+  if (temporal) {
+    try {
+      const tz = temporal.Now.timeZoneId();
+      if (tz && tz.trim()) {
+        return tz.trim();
+      }
+    } catch {
+      // Fall through to Intl
+    }
+  }
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
 export function shiftYearMonth(ym: string, deltaMonths: number): string {
   const trimmed = ym.trim();
   const temporal = getTemporal();

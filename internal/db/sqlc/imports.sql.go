@@ -27,6 +27,19 @@ func (q *Queries) CountActiveImportDraftsForOwner(ctx context.Context, ownerUser
 	return count, err
 }
 
+const countCommittedImportBatchItems = `-- name: CountCommittedImportBatchItems :one
+SELECT CAST(COUNT(*) AS INTEGER) AS count
+FROM import_draft_rows
+WHERE draft_id = ? AND committed_at IS NOT NULL
+`
+
+func (q *Queries) CountCommittedImportBatchItems(ctx context.Context, draftID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCommittedImportBatchItems, draftID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUncommittedImportDraftRows = `-- name: CountUncommittedImportDraftRows :one
 SELECT CAST(COUNT(*) AS INTEGER) AS count
 FROM import_draft_rows
@@ -317,6 +330,171 @@ func (q *Queries) GetImportDraftRow(ctx context.Context, arg GetImportDraftRowPa
 		&i.SourceUpdatedAt,
 	)
 	return i, err
+}
+
+const listCommittedImportBatchItems = `-- name: ListCommittedImportBatchItems :many
+SELECT
+    r.id AS row_id,
+    r.row_index,
+    r.row_date,
+    r.payee,
+    r.description,
+    r.amount_minor,
+    r.currency,
+    r.is_refund,
+    r.is_settlement,
+    r.replace_existing,
+    r.settlement_method,
+    r.paid_by_user_id,
+    r.settlement_to_user_id,
+    r.committed_at,
+    r.committed_expense_id,
+    r.committed_refund_id,
+    r.committed_settlement_id,
+    e.id AS live_expense_id,
+    e.payee AS live_expense_payee,
+    e.description AS live_expense_description,
+    e.expense_date AS live_expense_date,
+    e.amount_minor AS live_expense_amount_minor,
+    e.currency AS live_expense_currency,
+    e.deleted_at AS live_expense_deleted_at,
+    rf.id AS live_refund_id,
+    rf.expense_id AS live_refund_expense_id,
+    rf.description AS live_refund_description,
+    rf.refund_date AS live_refund_date,
+    rf.amount_minor AS live_refund_amount_minor,
+    rf.currency AS live_refund_currency,
+    rf.deleted_at AS live_refund_deleted_at,
+    s.id AS live_settlement_id,
+    s.from_user_id AS live_settlement_from_user_id,
+    s.to_user_id AS live_settlement_to_user_id,
+    s.method AS live_settlement_method,
+    s.settled_date AS live_settlement_date,
+    s.amount_minor AS live_settlement_amount_minor,
+    s.currency AS live_settlement_currency
+FROM import_draft_rows r
+LEFT JOIN expenses e ON e.id = r.committed_expense_id AND e.group_id = ?1
+LEFT JOIN refunds rf ON rf.id = r.committed_refund_id AND rf.group_id = ?1
+LEFT JOIN settlements s ON s.id = r.committed_settlement_id AND s.group_id = ?1
+WHERE r.draft_id = ?2
+  AND r.committed_at IS NOT NULL
+ORDER BY r.row_date ASC, r.row_index ASC
+LIMIT CAST(?3 AS INTEGER) OFFSET CAST(?4 AS INTEGER)
+`
+
+type ListCommittedImportBatchItemsParams struct {
+	GroupID    string `json:"group_id"`
+	DraftID    string `json:"draft_id"`
+	LimitRows  int64  `json:"limit_rows"`
+	OffsetRows int64  `json:"offset_rows"`
+}
+
+type ListCommittedImportBatchItemsRow struct {
+	RowID                     string         `json:"row_id"`
+	RowIndex                  int64          `json:"row_index"`
+	RowDate                   string         `json:"row_date"`
+	Payee                     string         `json:"payee"`
+	Description               string         `json:"description"`
+	AmountMinor               int64          `json:"amount_minor"`
+	Currency                  string         `json:"currency"`
+	IsRefund                  int64          `json:"is_refund"`
+	IsSettlement              int64          `json:"is_settlement"`
+	ReplaceExisting           int64          `json:"replace_existing"`
+	SettlementMethod          string         `json:"settlement_method"`
+	PaidByUserID              string         `json:"paid_by_user_id"`
+	SettlementToUserID        sql.NullString `json:"settlement_to_user_id"`
+	CommittedAt               sql.NullString `json:"committed_at"`
+	CommittedExpenseID        sql.NullString `json:"committed_expense_id"`
+	CommittedRefundID         sql.NullString `json:"committed_refund_id"`
+	CommittedSettlementID     sql.NullString `json:"committed_settlement_id"`
+	LiveExpenseID             sql.NullString `json:"live_expense_id"`
+	LiveExpensePayee          sql.NullString `json:"live_expense_payee"`
+	LiveExpenseDescription    sql.NullString `json:"live_expense_description"`
+	LiveExpenseDate           sql.NullString `json:"live_expense_date"`
+	LiveExpenseAmountMinor    sql.NullInt64  `json:"live_expense_amount_minor"`
+	LiveExpenseCurrency       sql.NullString `json:"live_expense_currency"`
+	LiveExpenseDeletedAt      sql.NullString `json:"live_expense_deleted_at"`
+	LiveRefundID              sql.NullString `json:"live_refund_id"`
+	LiveRefundExpenseID       sql.NullString `json:"live_refund_expense_id"`
+	LiveRefundDescription     sql.NullString `json:"live_refund_description"`
+	LiveRefundDate            sql.NullString `json:"live_refund_date"`
+	LiveRefundAmountMinor     sql.NullInt64  `json:"live_refund_amount_minor"`
+	LiveRefundCurrency        sql.NullString `json:"live_refund_currency"`
+	LiveRefundDeletedAt       sql.NullString `json:"live_refund_deleted_at"`
+	LiveSettlementID          sql.NullString `json:"live_settlement_id"`
+	LiveSettlementFromUserID  sql.NullString `json:"live_settlement_from_user_id"`
+	LiveSettlementToUserID    sql.NullString `json:"live_settlement_to_user_id"`
+	LiveSettlementMethod      sql.NullString `json:"live_settlement_method"`
+	LiveSettlementDate        sql.NullString `json:"live_settlement_date"`
+	LiveSettlementAmountMinor sql.NullInt64  `json:"live_settlement_amount_minor"`
+	LiveSettlementCurrency    sql.NullString `json:"live_settlement_currency"`
+}
+
+func (q *Queries) ListCommittedImportBatchItems(ctx context.Context, arg ListCommittedImportBatchItemsParams) ([]ListCommittedImportBatchItemsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCommittedImportBatchItems,
+		arg.GroupID,
+		arg.DraftID,
+		arg.LimitRows,
+		arg.OffsetRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommittedImportBatchItemsRow{}
+	for rows.Next() {
+		var i ListCommittedImportBatchItemsRow
+		if err := rows.Scan(
+			&i.RowID,
+			&i.RowIndex,
+			&i.RowDate,
+			&i.Payee,
+			&i.Description,
+			&i.AmountMinor,
+			&i.Currency,
+			&i.IsRefund,
+			&i.IsSettlement,
+			&i.ReplaceExisting,
+			&i.SettlementMethod,
+			&i.PaidByUserID,
+			&i.SettlementToUserID,
+			&i.CommittedAt,
+			&i.CommittedExpenseID,
+			&i.CommittedRefundID,
+			&i.CommittedSettlementID,
+			&i.LiveExpenseID,
+			&i.LiveExpensePayee,
+			&i.LiveExpenseDescription,
+			&i.LiveExpenseDate,
+			&i.LiveExpenseAmountMinor,
+			&i.LiveExpenseCurrency,
+			&i.LiveExpenseDeletedAt,
+			&i.LiveRefundID,
+			&i.LiveRefundExpenseID,
+			&i.LiveRefundDescription,
+			&i.LiveRefundDate,
+			&i.LiveRefundAmountMinor,
+			&i.LiveRefundCurrency,
+			&i.LiveRefundDeletedAt,
+			&i.LiveSettlementID,
+			&i.LiveSettlementFromUserID,
+			&i.LiveSettlementToUserID,
+			&i.LiveSettlementMethod,
+			&i.LiveSettlementDate,
+			&i.LiveSettlementAmountMinor,
+			&i.LiveSettlementCurrency,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listDraftReferencedStubUserIDs = `-- name: ListDraftReferencedStubUserIDs :many

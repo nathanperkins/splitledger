@@ -269,6 +269,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             member_select = page.locator("#activity-member-filter")
             month_select = page.locator("#activity-month-filter")
             all_rows = page.locator(".activity-row")
+            expect(live_region).to_have_text(re.compile(r"^Showing all \d+ activities$"))
             total_rows = all_rows.count()
             assert total_rows >= 4, f"Expected seeded + created activity rows, got {total_rows}"
             expect(live_region).to_have_text(f"Showing all {total_rows} activities")
@@ -277,14 +278,19 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Category pills
             filter_bar.get_by_role("button", name="Refunds", exact=True).click()
             expect(filter_bar.get_by_role("button", name="Refunds", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(live_region).to_have_text(re.compile(r"^Showing [1-9]\d* of [1-9]\d* activit(y|ies)$"))
             refund_count = all_rows.count()
             assert 0 < refund_count < total_rows, f"Expected filtered refund subset, got {refund_count}/{total_rows}"
-            expect(live_region).to_have_text(f"Showing {refund_count} of {total_rows} activities")
+            expect(live_region).to_have_text(
+                f"Showing {refund_count} of {refund_count} {'activity' if refund_count == 1 else 'activities'}"
+            )
             for idx in range(refund_count):
                 badge_text = all_rows.nth(idx).locator(".badge").first.inner_text().strip().lower()
                 assert badge_text.startswith("refund "), f"Unexpected non-refund badge under Refunds pill: {badge_text!r}"
 
             filter_bar.get_by_role("button", name="Settlements", exact=True).click()
+            expect(filter_bar.get_by_role("button", name="Settlements", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(live_region).to_have_text(re.compile(r"^Showing [1-9]\d* of [1-9]\d* activit(y|ies)$"))
             settled_count = all_rows.count()
             assert 0 < settled_count < total_rows
             for idx in range(settled_count):
@@ -306,18 +312,24 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(clear_btn).to_have_count(0)
             expect(live_region).to_have_text(f"Showing all {total_rows} activities")
 
-            # Search: case-insensitive match on summary & no raw JSON key/syntax leakage
+            # Search: case-insensitive match on summary & no raw JSON key/syntax leakage (past 200ms debounce)
             search_input.fill("trash service")
+            expect(all_rows.filter(has_text="changed default split")).to_have_count(0)
             expect(all_rows.filter(has_text="Trash Service").first).to_be_visible()
-            assert 0 < all_rows.count() < total_rows
+            trash_count = all_rows.count()
+            assert 0 < trash_count < total_rows
+            expect(live_region).to_have_text(
+                f"Showing {trash_count} of {trash_count} {'activity' if trash_count == 1 else 'activities'}"
+            )
 
             search_input.fill("amount_minor")
             expect(all_rows).to_have_count(0)
             expect(page.get_by_text("No activity matches your current filters.")).to_be_visible()
-            expect(live_region).to_have_text(f"Showing 0 of {total_rows} activities")
+            expect(live_region).to_have_text("Showing 0 of 0 activities")
 
             search_input.fill("{")
             expect(all_rows).to_have_count(0)
+            expect(live_region).to_have_text("Showing 0 of 0 activities")
 
             # Empty-state Reset filters restores list and returns focus to #activity-search
             page.get_by_role("button", name="Reset filters").click()
@@ -326,9 +338,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Member filter
             member_select.select_option(label="Sam")
+            expect(all_rows.filter(has_text="Trash Service")).to_have_count(0)
+            expect(live_region).to_have_text(re.compile(r"^Showing \d+ of \d+ activit(y|ies)$"))
             sam_count = all_rows.count()
             assert sam_count < total_rows, f"Expected Sam filter to exclude Alex's rows, got {sam_count}/{total_rows}"
-            expect(all_rows.filter(has_text="Trash Service")).to_have_count(0)
             for idx in range(sam_count):
                 expect(all_rows.nth(idx).locator(".activity-meta .avatar-inline-meta > span:last-child")).to_have_text("Sam")
             filter_bar.get_by_role("button", name="Clear filters").click()
@@ -340,9 +353,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             assert len(month_values) >= 1, "Expected at least one month option"
             month_select.select_option(value=month_values[0])
+            expect(live_region).to_have_text(re.compile(r"^Showing [1-9]\d* of [1-9]\d* activit(y|ies)$"))
             month_count = all_rows.count()
             assert month_count > 0
-            assert page.locator("#panel-activity .month-divider").count() == 1
+            expect(page.locator("#panel-activity .month-divider")).to_have_count(1)
             if len(month_values) > 1:
                 assert month_count < total_rows
 

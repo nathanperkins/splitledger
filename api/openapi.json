@@ -22,6 +22,26 @@
         ],
         "type": "object"
       },
+      "ActivityActorOptionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "is_historical": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "is_historical"
+        ],
+        "type": "object"
+      },
       "ActivityLogDTO": {
         "additionalProperties": false,
         "properties": {
@@ -96,10 +116,46 @@
               "array",
               "null"
             ]
+          },
+          "actor_options": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityActorOptionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "has_other_category": {
+            "type": "boolean"
+          },
+          "month_options": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "next_before_created_at": {
+            "type": "string"
+          },
+          "next_before_id": {
+            "type": "string"
+          },
+          "total_count": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
-          "activities"
+          "activities",
+          "has_more",
+          "total_count"
         ],
         "type": "object"
       },
@@ -2832,6 +2888,58 @@
         ],
         "type": "object"
       },
+      "ImportBatchItemPageDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "live",
+              "deleted",
+              "missing"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_type",
+          "id",
+          "title",
+          "date",
+          "amount_minor",
+          "currency",
+          "status",
+          "deleted"
+        ],
+        "type": "object"
+      },
       "ImportDraftDTO": {
         "additionalProperties": false,
         "properties": {
@@ -3389,6 +3497,18 @@
             "format": "int64",
             "type": "integer"
           },
+          "settled_cycles": {
+            "items": {
+              "$ref": "#/components/schemas/SettledCyclePageInfoDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settled_has_more": {
+            "type": "boolean"
+          },
           "settled_items": {
             "items": {
               "$ref": "#/components/schemas/SettledItemDTO"
@@ -3397,6 +3517,9 @@
               "array",
               "null"
             ]
+          },
+          "settled_next_cursor": {
+            "type": "string"
           },
           "settled_refunds": {
             "items": {
@@ -3448,6 +3571,7 @@
           "open_settlements",
           "checkpoints",
           "settled_count",
+          "settled_has_more",
           "settled_items",
           "settled_refunds",
           "settled_settlements",
@@ -3537,6 +3661,52 @@
         ],
         "type": "object"
       },
+      "ListImportBatchItemsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListImportBatchItemsOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportBatchItemPageDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total_count",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "type": "object"
+      },
       "ListImportDraftsOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -3584,10 +3754,23 @@
               "array",
               "null"
             ]
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "total_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
           }
         },
         "required": [
-          "expenses"
+          "expenses",
+          "has_more",
+          "truncated",
+          "total_count"
         ],
         "type": "object"
       },
@@ -5025,6 +5208,41 @@
           "refunded_quantity",
           "remaining_quantity",
           "assigned_user_ids"
+        ],
+        "type": "object"
+      },
+      "SettledCyclePageInfoDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "checkpoint_id": {
+            "type": "string"
+          },
+          "checkpoint_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "loaded_items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_items": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checkpoint_id",
+          "checkpoint_seq",
+          "label",
+          "total_items",
+          "loaded_items",
+          "has_more"
         ],
         "type": "object"
       },
@@ -7087,6 +7305,94 @@
               "description": "Group identifier",
               "type": "string"
             }
+          },
+          {
+            "description": "Max activity rows per page (default 50, min 1, max 200)",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "Max activity rows per page (default 50, min 1, max 200)",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Keyset pagination cursor timestamp (RFC3339)",
+            "explode": false,
+            "in": "query",
+            "name": "before_created_at",
+            "schema": {
+              "description": "Keyset pagination cursor timestamp (RFC3339)",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keyset pagination cursor tie-breaker row ID",
+            "explode": false,
+            "in": "query",
+            "name": "before_id",
+            "schema": {
+              "description": "Keyset pagination cursor tie-breaker row ID",
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Case-insensitive search over summary, actor, action, and safe detail fields",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Case-insensitive search over summary, actor, action, and safe detail fields",
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Activity category filter (expenses, refunds, settlements, recurring, imports, group, comments, other)",
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "description": "Activity category filter (expenses, refunds, settlements, recurring, imports, group, comments, other)",
+              "maxLength": 32,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact actor user ID filter",
+            "explode": false,
+            "in": "query",
+            "name": "actor_user_id",
+            "schema": {
+              "description": "Exact actor user ID filter",
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Year-month filter (YYYY-MM)",
+            "explode": false,
+            "in": "query",
+            "name": "month",
+            "schema": {
+              "description": "Year-month filter (YYYY-MM)",
+              "maxLength": 7,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional IANA timezone for month bucketing (defaults to UTC)",
+            "explode": false,
+            "in": "query",
+            "name": "tz",
+            "schema": {
+              "description": "Optional IANA timezone for month bucketing (defaults to UTC)",
+              "maxLength": 64,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7747,6 +8053,82 @@
         ]
       }
     },
+    "/api/groups/{groupId}/import-batches/{draftId}/items": {
+      "get": {
+        "description": "Returns a paginated list of committed rows for an import batch belonging to the group, joined with live entity status.",
+        "operationId": "list-import-batch-items",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Import batch draft identifier",
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "description": "Import batch draft identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max items per page (default 50, min 1, max 200)",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "Max items per page (default 50, min 1, max 200)",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Zero-based offset (default 0)",
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "description": "Zero-based offset (default 0)",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListImportBatchItemsOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List committed import batch items",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
     "/api/groups/{groupId}/invites": {
       "post": {
         "description": "Generates a cryptographically random 7-day single-use invite token. Only its SHA-256 hash is stored.",
@@ -7847,6 +8229,50 @@
             "schema": {
               "description": "Include settled items beneath checkpoints",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Max settled cycles per page when include_settled=true (default 5, max 20)",
+            "explode": false,
+            "in": "query",
+            "name": "settled_cycles_limit",
+            "schema": {
+              "description": "Max settled cycles per page when include_settled=true (default 5, max 20)",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Max settled rows per page when include_settled=true (default 100, max 300)",
+            "explode": false,
+            "in": "query",
+            "name": "settled_items_limit",
+            "schema": {
+              "description": "Max settled rows per page when include_settled=true (default 100, max 300)",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional exclusive checkpoint seq cursor to fetch older cycles",
+            "explode": false,
+            "in": "query",
+            "name": "settled_before_seq",
+            "schema": {
+              "description": "Optional exclusive checkpoint seq cursor to fetch older cycles",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional opaque pagination cursor returned as settled_next_cursor",
+            "explode": false,
+            "in": "query",
+            "name": "settled_cursor",
+            "schema": {
+              "description": "Optional opaque pagination cursor returned as settled_next_cursor",
+              "maxLength": 256,
+              "type": "string"
             }
           },
           {

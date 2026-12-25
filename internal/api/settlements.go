@@ -1,16 +1,20 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"math/big"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -150,27 +154,47 @@ type SettledSettlementDTO struct {
 	CheckpointSettledDate string `json:"checkpoint_settled_date"`
 }
 
+// SettledCyclePageInfoDTO reports pagination progress for a single settled checkpoint cycle.
+type SettledCyclePageInfoDTO struct {
+	CheckpointID  string `json:"checkpoint_id"`
+	CheckpointSeq int    `json:"checkpoint_seq"`
+	Label         string `json:"label"`
+	TotalItems    int    `json:"total_items"`
+	LoadedItems   int    `json:"loaded_items"`
+	HasMore       bool   `json:"has_more"`
+}
+
 // LedgerResponse represents the caller's personalized ledger feed with per-user settlement lines.
 type LedgerResponse struct {
-	GroupID             string                  `json:"group_id"`
-	Currency            string                  `json:"currency"`
-	YourBalanceMinor    int64                   `json:"your_balance_minor"`
-	OpenCycleNetMinor   int64                   `json:"open_cycle_net_minor"`
-	SimplifyDebts       bool                    `json:"simplify_debts"`
-	Balances            []MemberBalanceDTO      `json:"balances"`
-	SimplifiedTransfers []TransferSuggestionDTO `json:"simplified_transfers"`
-	LatestCheckpoint    *UserCheckpointDTO      `json:"latest_checkpoint,omitempty"`
-	DueRecurring        []RecurringRuleDTO      `json:"due_recurring"`
-	OpenExpenses        []OpenExpenseSummaryDTO `json:"open_expenses"`
-	OpenRefunds         []RefundDTO             `json:"open_refunds"`
-	OpenAdjustments     []AdjustmentDTO         `json:"open_adjustments"`
-	OpenSettlements     []SettlementDTO         `json:"open_settlements"`
-	Checkpoints         []UserCheckpointDTO     `json:"checkpoints"`
-	SettledCount        int                     `json:"settled_count"`
-	SettledItems        []SettledItemDTO        `json:"settled_items"`
-	SettledRefunds      []SettledRefundDTO      `json:"settled_refunds"`
-	SettledSettlements  []SettledSettlementDTO  `json:"settled_settlements"`
-	SettledAdjustments  []AdjustmentDTO         `json:"settled_adjustments"`
+	GroupID             string                    `json:"group_id"`
+	Currency            string                    `json:"currency"`
+	YourBalanceMinor    int64                     `json:"your_balance_minor"`
+	OpenCycleNetMinor   int64                     `json:"open_cycle_net_minor"`
+	SimplifyDebts       bool                      `json:"simplify_debts"`
+	Balances            []MemberBalanceDTO        `json:"balances"`
+	SimplifiedTransfers []TransferSuggestionDTO   `json:"simplified_transfers"`
+	LatestCheckpoint    *UserCheckpointDTO        `json:"latest_checkpoint,omitempty"`
+	DueRecurring        []RecurringRuleDTO        `json:"due_recurring"`
+	OpenExpenses        []OpenExpenseSummaryDTO   `json:"open_expenses"`
+	OpenRefunds         []RefundDTO               `json:"open_refunds"`
+	OpenAdjustments     []AdjustmentDTO           `json:"open_adjustments"`
+	OpenSettlements     []SettlementDTO           `json:"open_settlements"`
+	Checkpoints         []UserCheckpointDTO       `json:"checkpoints"`
+	SettledCount        int                       `json:"settled_count"`
+	SettledHasMore      bool                      `json:"settled_has_more"`
+	SettledNextCursor   string                    `json:"settled_next_cursor,omitempty"`
+	SettledCycles       []SettledCyclePageInfoDTO `json:"settled_cycles,omitempty"`
+	SettledItems        []SettledItemDTO          `json:"settled_items"`
+	SettledRefunds      []SettledRefundDTO        `json:"settled_refunds"`
+	SettledSettlements  []SettledSettlementDTO    `json:"settled_settlements"`
+	SettledAdjustments  []AdjustmentDTO           `json:"settled_adjustments"`
+}
+
+// ActivityActorOptionDTO represents a selectable member/former actor in activity filters.
+type ActivityActorOptionDTO struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	IsHistorical bool   `json:"is_historical"`
 }
 
 // ActivityLogDTO describes an entry in a group's chronological activity log.
@@ -190,12 +214,16 @@ type ActivityLogDTO struct {
 }
 
 type getLedgerInput struct {
-	GroupID        string `path:"groupId" doc:"Group identifier"`
-	Q              string `query:"q" maxLength:"200" doc:"Case-insensitive search query"`
-	Category       string `query:"category" maxLength:"40" doc:"Exact category filter (case-insensitive)"`
-	Tag            string `query:"tag" maxLength:"64" doc:"Exact tag filter"`
-	IncludeSettled bool   `query:"include_settled" doc:"Include settled items beneath checkpoints"`
-	AsOf           string `query:"as_of" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC"`
+	GroupID            string `path:"groupId" doc:"Group identifier"`
+	Q                  string `query:"q" maxLength:"200" doc:"Case-insensitive search query"`
+	Category           string `query:"category" maxLength:"40" doc:"Exact category filter (case-insensitive)"`
+	Tag                string `query:"tag" maxLength:"64" doc:"Exact tag filter"`
+	IncludeSettled     bool   `query:"include_settled" doc:"Include settled items beneath checkpoints"`
+	SettledCyclesLimit int    `query:"settled_cycles_limit" doc:"Max settled cycles per page when include_settled=true (default 5, max 20)"`
+	SettledItemsLimit  int    `query:"settled_items_limit" doc:"Max settled rows per page when include_settled=true (default 100, max 300)"`
+	SettledBeforeSeq   int    `query:"settled_before_seq" doc:"Optional exclusive checkpoint seq cursor to fetch older cycles"`
+	SettledCursor      string `query:"settled_cursor" maxLength:"256" doc:"Optional opaque pagination cursor returned as settled_next_cursor"`
+	AsOf               string `query:"as_of" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC"`
 }
 
 type getLedgerOutput struct {
@@ -245,9 +273,28 @@ type venmoLinkOutput struct {
 	}
 }
 
+type getActivityInput struct {
+	GroupID         string `path:"groupId" doc:"Group identifier"`
+	Limit           int    `query:"limit" doc:"Max activity rows per page (default 50, min 1, max 200)"`
+	BeforeCreatedAt string `query:"before_created_at" maxLength:"64" doc:"Keyset pagination cursor timestamp (RFC3339)"`
+	BeforeID        string `query:"before_id" maxLength:"128" doc:"Keyset pagination cursor tie-breaker row ID"`
+	Q               string `query:"q" maxLength:"200" doc:"Case-insensitive search over summary, actor, action, and safe detail fields"`
+	Category        string `query:"category" maxLength:"32" doc:"Activity category filter (expenses, refunds, settlements, recurring, imports, group, comments, other)"`
+	ActorUserID     string `query:"actor_user_id" maxLength:"128" doc:"Exact actor user ID filter"`
+	Month           string `query:"month" maxLength:"7" doc:"Year-month filter (YYYY-MM)"`
+	TZ              string `query:"tz" maxLength:"64" doc:"Optional IANA timezone for month bucketing (defaults to UTC)"`
+}
+
 type activityOutput struct {
 	Body struct {
-		Activities []ActivityLogDTO `json:"activities"`
+		Activities          []ActivityLogDTO         `json:"activities"`
+		HasMore             bool                     `json:"has_more"`
+		NextBeforeCreatedAt string                   `json:"next_before_created_at,omitempty"`
+		NextBeforeID        string                   `json:"next_before_id,omitempty"`
+		TotalCount          int                      `json:"total_count"`
+		ActorOptions        []ActivityActorOptionDTO `json:"actor_options,omitempty"`
+		MonthOptions        []string                 `json:"month_options,omitempty"`
+		HasOtherCategory    bool                     `json:"has_other_category,omitempty"`
 	}
 }
 
@@ -997,10 +1044,18 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 	}
 
+	settledCyclesLimit, settledItemsLimit, settledCursor, err := parseSettledPaginationParams(in)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+
 	settledItems := []SettledItemDTO{}
 	settledRefunds := []SettledRefundDTO{}
 	settledSettlements := []SettledSettlementDTO{}
 	settledAdjustments := []AdjustmentDTO{}
+	var settledHasMore bool
+	var settledNextCursor string
+	var settledCycles []SettledCyclePageInfoDTO
 	if in.IncludeSettled {
 		if normTag == "" && filterCategory == "" {
 			settledStRows, err := q.ListSettledSettlementsForUser(ctx, sqlc.ListSettledSettlementsForUserParams{
@@ -1324,6 +1379,24 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CreatedAt:        firstNonEmpty(sc.r.CreatedAt, rs.CreatedAt),
 			})
 		}
+
+		page := paginateSettledLedger(
+			checkpoints,
+			settledItems,
+			settledRefunds,
+			settledSettlements,
+			settledAdjustments,
+			settledCyclesLimit,
+			settledItemsLimit,
+			settledCursor,
+		)
+		settledItems = page.items
+		settledRefunds = page.refunds
+		settledSettlements = page.settlements
+		settledAdjustments = page.adjustments
+		settledHasMore = page.hasMore
+		settledNextCursor = page.nextCursor
+		settledCycles = page.cycles
 	}
 
 	asOf, err := resolveAsOfDate(in.AsOf)
@@ -1381,6 +1454,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			OpenSettlements:     openSettlements,
 			Checkpoints:         checkpoints,
 			SettledCount:        len(latestSnaps) + len(latestRefundSnaps) + len(settledNonCallerExps) + len(settledNonCallerRefunds) + settledNonCallerStCount,
+			SettledHasMore:      settledHasMore,
+			SettledNextCursor:   settledNextCursor,
+			SettledCycles:       settledCycles,
 			SettledItems:        settledItems,
 			SettledRefunds:      settledRefunds,
 			SettledSettlements:  settledSettlements,
@@ -1771,13 +1847,700 @@ func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*v
 	return out, nil
 }
 
-func (s *server) handleGetActivity(ctx context.Context, in *groupPathInput) (*activityOutput, error) {
+const (
+	defaultSettledCyclesLimit = 5
+	maxSettledCyclesLimit     = 20
+	defaultSettledItemsLimit  = 100
+	maxSettledItemsLimit      = 300
+
+	defaultActivityLimit = 50
+	maxActivityLimit     = 200
+)
+
+type settledLedgerCursor struct {
+	BeforeSeq    *int `json:"before_seq,omitempty"`
+	WithinSeq    *int `json:"within_seq,omitempty"`
+	WithinOffset int  `json:"within_offset,omitempty"`
+	OrphanOffset *int `json:"orphan_offset,omitempty"`
+}
+
+func encodeSettledCursor(c settledLedgerCursor) string {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeSettledCursor(raw string) (settledLedgerCursor, error) {
+	var c settledLedgerCursor
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return c, errors.New("invalid settled_cursor")
+	}
+	dec := json.NewDecoder(bytes.NewReader(decoded))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return c, errors.New("invalid settled_cursor")
+	}
+	if c.BeforeSeq != nil && *c.BeforeSeq < 0 {
+		return c, errors.New("invalid settled_cursor before_seq")
+	}
+	if c.WithinSeq != nil && *c.WithinSeq < 0 {
+		return c, errors.New("invalid settled_cursor within_seq")
+	}
+	if c.WithinOffset < 0 {
+		return c, errors.New("invalid settled_cursor within_offset")
+	}
+	if c.OrphanOffset != nil && *c.OrphanOffset < 0 {
+		return c, errors.New("invalid settled_cursor orphan_offset")
+	}
+	if c.WithinSeq == nil && c.WithinOffset > 0 {
+		return c, errors.New("invalid settled_cursor within_offset without within_seq")
+	}
+	return c, nil
+}
+
+func parseSettledPaginationParams(in *getLedgerInput) (cyclesLimit, itemsLimit int, cursor settledLedgerCursor, err error) {
+	cyclesLimit = in.SettledCyclesLimit
+	if cyclesLimit == 0 {
+		cyclesLimit = defaultSettledCyclesLimit
+	} else if cyclesLimit < 0 || cyclesLimit > maxSettledCyclesLimit {
+		return 0, 0, cursor, fmt.Errorf("settled_cycles_limit must be between 1 and %d", maxSettledCyclesLimit)
+	}
+
+	itemsLimit = in.SettledItemsLimit
+	if itemsLimit == 0 {
+		itemsLimit = defaultSettledItemsLimit
+	} else if itemsLimit < 0 || itemsLimit > maxSettledItemsLimit {
+		return 0, 0, cursor, fmt.Errorf("settled_items_limit must be between 1 and %d", maxSettledItemsLimit)
+	}
+
+	if in.SettledBeforeSeq < 0 {
+		return 0, 0, cursor, errors.New("settled_before_seq must be non-negative")
+	}
+
+	trimmedCursor := strings.TrimSpace(in.SettledCursor)
+	if trimmedCursor != "" && in.SettledBeforeSeq > 0 {
+		return 0, 0, cursor, errors.New("cannot specify both settled_cursor and settled_before_seq")
+	}
+	if trimmedCursor != "" {
+		cursor, err = decodeSettledCursor(trimmedCursor)
+		if err != nil {
+			return 0, 0, cursor, err
+		}
+	} else if in.SettledBeforeSeq > 0 {
+		seq := in.SettledBeforeSeq
+		cursor.BeforeSeq = &seq
+	}
+	return cyclesLimit, itemsLimit, cursor, nil
+}
+
+type settledEntryKind uint8
+
+const (
+	settledEntryClosingSettlement settledEntryKind = iota
+	settledEntryAdjustment
+	settledEntryItem
+	settledEntryRefund
+	settledEntryEarlierSettlement
+)
+
+type settledTimelineEntry struct {
+	kind      settledEntryKind
+	date      string
+	createdAt string
+	id        string
+	itemIdx   int
+}
+
+type settledPageResult struct {
+	items       []SettledItemDTO
+	refunds     []SettledRefundDTO
+	settlements []SettledSettlementDTO
+	adjustments []AdjustmentDTO
+	hasMore     bool
+	nextCursor  string
+	cycles      []SettledCyclePageInfoDTO
+}
+
+func sortSettledTimelineEntries(entries []settledTimelineEntry) {
+	slices.SortFunc(entries, func(a, b settledTimelineEntry) int {
+		if a.date != b.date {
+			return strings.Compare(b.date, a.date)
+		}
+		if a.createdAt != b.createdAt {
+			return strings.Compare(b.createdAt, a.createdAt)
+		}
+		return strings.Compare(b.id, a.id)
+	})
+}
+
+func paginateSettledLedger(
+	checkpoints []UserCheckpointDTO,
+	allItems []SettledItemDTO,
+	allRefunds []SettledRefundDTO,
+	allSettlements []SettledSettlementDTO,
+	allAdjustments []AdjustmentDTO,
+	cyclesLimit int,
+	itemsLimit int,
+	cursor settledLedgerCursor,
+) settledPageResult {
+	knownCPIDs := make(map[string]UserCheckpointDTO, len(checkpoints))
+	for _, cp := range checkpoints {
+		knownCPIDs[cp.ID] = cp
+	}
+
+	closingStByCP := make(map[string][]settledTimelineEntry)
+	earlierStByCP := make(map[string][]settledTimelineEntry)
+	var orphanTimeline []settledTimelineEntry
+	for idx, st := range allSettlements {
+		cp, ok := knownCPIDs[st.CheckpointID]
+		if !ok {
+			orphanTimeline = append(orphanTimeline, settledTimelineEntry{
+				kind:      settledEntryEarlierSettlement,
+				date:      st.SettledDate,
+				createdAt: st.CreatedAt,
+				id:        st.ID,
+				itemIdx:   idx,
+			})
+			continue
+		}
+		if st.ID == cp.SettlementID {
+			closingStByCP[cp.ID] = append(closingStByCP[cp.ID], settledTimelineEntry{
+				kind:      settledEntryClosingSettlement,
+				date:      st.SettledDate,
+				createdAt: st.CreatedAt,
+				id:        st.ID,
+				itemIdx:   idx,
+			})
+		} else {
+			earlierStByCP[cp.ID] = append(earlierStByCP[cp.ID], settledTimelineEntry{
+				kind:      settledEntryEarlierSettlement,
+				date:      st.SettledDate,
+				createdAt: st.CreatedAt,
+				id:        st.ID,
+				itemIdx:   idx,
+			})
+		}
+	}
+
+	adjByCP := make(map[string][]settledTimelineEntry)
+	var orphanAdjs []settledTimelineEntry
+	for idx, adj := range allAdjustments {
+		entry := settledTimelineEntry{
+			kind:      settledEntryAdjustment,
+			date:      adj.SettledDate,
+			createdAt: adj.CreatedAt,
+			id:        adj.ID,
+			itemIdx:   idx,
+		}
+		if _, ok := knownCPIDs[adj.SettledCheckpointID]; !ok {
+			orphanAdjs = append(orphanAdjs, entry)
+			continue
+		}
+		adjByCP[adj.SettledCheckpointID] = append(adjByCP[adj.SettledCheckpointID], entry)
+	}
+
+	itemsByCP := make(map[string][]settledTimelineEntry)
+	for idx, item := range allItems {
+		entry := settledTimelineEntry{
+			kind:      settledEntryItem,
+			date:      item.ExpenseDate,
+			createdAt: item.CreatedAt,
+			id:        item.SnapshotID,
+			itemIdx:   idx,
+		}
+		if _, ok := knownCPIDs[item.CheckpointID]; !ok {
+			orphanTimeline = append(orphanTimeline, entry)
+			continue
+		}
+		itemsByCP[item.CheckpointID] = append(itemsByCP[item.CheckpointID], entry)
+	}
+
+	refundsByCP := make(map[string][]settledTimelineEntry)
+	for idx, rf := range allRefunds {
+		entry := settledTimelineEntry{
+			kind:      settledEntryRefund,
+			date:      rf.RefundDate,
+			createdAt: rf.CreatedAt,
+			id:        rf.SnapshotID,
+			itemIdx:   idx,
+		}
+		if _, ok := knownCPIDs[rf.CheckpointID]; !ok {
+			orphanTimeline = append(orphanTimeline, entry)
+			continue
+		}
+		refundsByCP[rf.CheckpointID] = append(refundsByCP[rf.CheckpointID], entry)
+	}
+
+	res := settledPageResult{
+		items:       []SettledItemDTO{},
+		refunds:     []SettledRefundDTO{},
+		settlements: []SettledSettlementDTO{},
+		adjustments: []AdjustmentDTO{},
+	}
+
+	emit := func(e settledTimelineEntry) {
+		switch e.kind {
+		case settledEntryClosingSettlement, settledEntryEarlierSettlement:
+			res.settlements = append(res.settlements, allSettlements[e.itemIdx])
+		case settledEntryAdjustment:
+			res.adjustments = append(res.adjustments, allAdjustments[e.itemIdx])
+		case settledEntryItem:
+			res.items = append(res.items, allItems[e.itemIdx])
+		case settledEntryRefund:
+			res.refunds = append(res.refunds, allRefunds[e.itemIdx])
+		}
+	}
+
+	itemsEmitted := 0
+	cyclesEmitted := 0
+	var lastCompletedSeq int
+	haveCompletedSeq := false
+
+	// Checkpoints are ordered seq DESC (newest first).
+	if cursor.OrphanOffset == nil {
+		for _, cp := range checkpoints {
+			startOffset := 0
+			resumingCycle := false
+			if cursor.WithinSeq != nil {
+				if cp.Seq > *cursor.WithinSeq {
+					continue
+				}
+				if cp.Seq == *cursor.WithinSeq {
+					startOffset = cursor.WithinOffset
+					resumingCycle = true
+				}
+			} else if cursor.BeforeSeq != nil && cp.Seq >= *cursor.BeforeSeq {
+				continue
+			}
+
+			// Build ordered entries for this cycle:
+			// 1. Closing payment pinned first (only on offset 0 so resuming never duplicates it).
+			// 2. Settled adjustments (preserving query order).
+			// 3. Settled items, refunds, and earlier settlements interleaved chronologically DESC.
+			timeline := make([]settledTimelineEntry, 0, len(itemsByCP[cp.ID])+len(refundsByCP[cp.ID])+len(earlierStByCP[cp.ID]))
+			timeline = append(timeline, itemsByCP[cp.ID]...)
+			timeline = append(timeline, refundsByCP[cp.ID]...)
+			timeline = append(timeline, earlierStByCP[cp.ID]...)
+			sortSettledTimelineEntries(timeline)
+
+			ordered := make([]settledTimelineEntry, 0, len(closingStByCP[cp.ID])+len(adjByCP[cp.ID])+len(timeline))
+			ordered = append(ordered, closingStByCP[cp.ID]...)
+			ordered = append(ordered, adjByCP[cp.ID]...)
+			ordered = append(ordered, timeline...)
+
+			totalInCycle := len(ordered)
+			if totalInCycle == 0 || startOffset >= totalInCycle {
+				continue
+			}
+
+			remaining := itemsLimit - itemsEmitted
+			needCount := totalInCycle - startOffset
+
+			if cyclesEmitted >= cyclesLimit || itemsEmitted >= itemsLimit {
+				res.hasMore = true
+				if haveCompletedSeq {
+					seq := lastCompletedSeq
+					res.nextCursor = encodeSettledCursor(settledLedgerCursor{BeforeSeq: &seq})
+				} else if cursor.BeforeSeq != nil {
+					seq := *cursor.BeforeSeq
+					res.nextCursor = encodeSettledCursor(settledLedgerCursor{BeforeSeq: &seq})
+				}
+				return res
+			}
+
+			// Preserve complete cycles when we already emitted at least one cycle on this page.
+			if itemsEmitted > 0 && needCount > remaining {
+				res.hasMore = true
+				seq := lastCompletedSeq
+				res.nextCursor = encodeSettledCursor(settledLedgerCursor{BeforeSeq: &seq})
+				return res
+			}
+
+			take := needCount
+			splitCycle := false
+			if take > remaining {
+				take = remaining
+				splitCycle = true
+			}
+			for _, e := range ordered[startOffset : startOffset+take] {
+				emit(e)
+			}
+			itemsEmitted += take
+			cyclesEmitted++
+			loadedSoFar := startOffset + take
+			res.cycles = append(res.cycles, SettledCyclePageInfoDTO{
+				CheckpointID:  cp.ID,
+				CheckpointSeq: cp.Seq,
+				Label:         cp.Label,
+				TotalItems:    totalInCycle,
+				LoadedItems:   loadedSoFar,
+				HasMore:       splitCycle,
+			})
+
+			if splitCycle || (resumingCycle && loadedSoFar < totalInCycle) {
+				seq := cp.Seq
+				res.hasMore = true
+				res.nextCursor = encodeSettledCursor(settledLedgerCursor{
+					WithinSeq:    &seq,
+					WithinOffset: loadedSoFar,
+				})
+				return res
+			}
+			lastCompletedSeq = cp.Seq
+			haveCompletedSeq = true
+		}
+	}
+
+	// Non-caller / orphan settled entries appear after all caller checkpoints.
+	sortSettledTimelineEntries(orphanTimeline)
+	orphanOrdered := make([]settledTimelineEntry, 0, len(orphanAdjs)+len(orphanTimeline))
+	orphanOrdered = append(orphanOrdered, orphanAdjs...)
+	orphanOrdered = append(orphanOrdered, orphanTimeline...)
+
+	orphanStart := 0
+	if cursor.OrphanOffset != nil {
+		orphanStart = *cursor.OrphanOffset
+	}
+	if orphanStart < len(orphanOrdered) {
+		remaining := itemsLimit - itemsEmitted
+		needCount := len(orphanOrdered) - orphanStart
+		if cyclesEmitted >= cyclesLimit || itemsEmitted >= itemsLimit || (itemsEmitted > 0 && needCount > remaining) {
+			off := orphanStart
+			res.hasMore = true
+			res.nextCursor = encodeSettledCursor(settledLedgerCursor{OrphanOffset: &off})
+			return res
+		}
+		take := needCount
+		if take > remaining {
+			take = remaining
+		}
+		for _, e := range orphanOrdered[orphanStart : orphanStart+take] {
+			emit(e)
+		}
+		nextOff := orphanStart + take
+		if nextOff < len(orphanOrdered) {
+			res.hasMore = true
+			res.nextCursor = encodeSettledCursor(settledLedgerCursor{OrphanOffset: &nextOff})
+			return res
+		}
+	}
+
+	return res
+}
+
+var (
+	activityMonthPattern = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
+
+	validActivityCategories = map[string]struct{}{
+		"expenses":    {},
+		"refunds":     {},
+		"settlements": {},
+		"recurring":   {},
+		"imports":     {},
+		"group":       {},
+		"comments":    {},
+		"other":       {},
+	}
+
+	activityGroupActions = map[string]struct{}{
+		"group_updated":         {},
+		"default_split_updated": {},
+		"invite_created":        {},
+		"member_joined":         {},
+		"member_merged":         {},
+	}
+
+	activityExpenseActions = map[string]struct{}{
+		"created":     {},
+		"edited":      {},
+		"bulk_edited": {},
+		"deleted":     {},
+		"restored":    {},
+		"replaced":    {},
+	}
+
+	activitySafeSearchKeys = []string{
+		"payee",
+		"description",
+		"note",
+		"category",
+		"filename_hint",
+		"source",
+		"method",
+		"from_name",
+		"to_name",
+		"paid_by_name",
+		"received_by_name",
+		"stub_name",
+		"target_name",
+		"name",
+		"adjustment_detail",
+		"recurring_rule_title",
+		"changes_summary",
+	}
+
+	activitySafeSearchArrayKeys = []string{"tags", "tags_add", "tags_remove", "tags_replace", "metadata_remove", "categories"}
+)
+
+func classifyActivityCategory(entityType, action string) string {
+	act := strings.ToLower(strings.TrimSpace(action))
+	et := strings.ToLower(strings.TrimSpace(entityType))
+	if act == "comment" {
+		return "comments"
+	}
+	if et == "refund" || strings.HasPrefix(act, "refund_") {
+		return "refunds"
+	}
+	if et == "recurring" || strings.HasPrefix(act, "recurring_") {
+		return "recurring"
+	}
+	if et == "settlement" || act == "settled" {
+		return "settlements"
+	}
+	if et == "import_batch" || act == "imported" {
+		return "imports"
+	}
+	if et == "group" {
+		return "group"
+	}
+	if _, ok := activityGroupActions[act]; ok {
+		return "group"
+	}
+	if et == "expense" {
+		return "expenses"
+	}
+	if _, ok := activityExpenseActions[act]; ok {
+		return "expenses"
+	}
+	return "other"
+}
+
+func appendSafeActivityJSONSearchParts(rawJSON string, parts *[]string) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil || parsed == nil {
+		return
+	}
+	for _, key := range activitySafeSearchKeys {
+		if val, ok := parsed[key].(string); ok {
+			if s := strings.TrimSpace(val); s != "" {
+				*parts = append(*parts, strings.ToLower(s))
+			}
+		}
+	}
+	for _, key := range activitySafeSearchArrayKeys {
+		arr, ok := parsed[key].([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range arr {
+			if s, ok := item.(string); ok {
+				if trimmedItem := strings.TrimSpace(s); trimmedItem != "" {
+					*parts = append(*parts, strings.ToLower(trimmedItem))
+				}
+			}
+		}
+	}
+}
+
+func activityMatchesQuery(l sqlc.ActivityLog, actorName, qLower string) bool {
+	if qLower == "" {
+		return true
+	}
+	parts := make([]string, 0, 8)
+	if l.Summary != "" {
+		parts = append(parts, strings.ToLower(l.Summary))
+	}
+	if actorName != "" {
+		parts = append(parts, strings.ToLower(actorName))
+	}
+	if l.Action != "" {
+		parts = append(parts, strings.ToLower(strings.ReplaceAll(l.Action, "_", " ")))
+	}
+	if l.AfterJson.Valid {
+		appendSafeActivityJSONSearchParts(l.AfterJson.String, &parts)
+	}
+	if l.BeforeJson.Valid {
+		appendSafeActivityJSONSearchParts(l.BeforeJson.String, &parts)
+	}
+	for _, p := range parts {
+		if strings.Contains(p, qLower) {
+			return true
+		}
+	}
+	return false
+}
+
+func activityYearMonth(createdAt string, loc *time.Location) string {
+	trimmed := strings.TrimSpace(createdAt)
+	if trimmed == "" {
+		return ""
+	}
+	if len(trimmed) == 10 && trimmed[4] == '-' && trimmed[7] == '-' {
+		return trimmed[:7]
+	}
+	if t, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return t.In(loc).Format("2006-01")
+	}
+	if t, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return t.In(loc).Format("2006-01")
+	}
+	if len(trimmed) >= 7 && activityMonthPattern.MatchString(trimmed[:7]) {
+		return trimmed[:7]
+	}
+	return ""
+}
+
+func parseActivityParams(in *getActivityInput) (
+	limit int,
+	beforeCreatedAt string,
+	beforeID string,
+	qLower string,
+	category string,
+	actorUserID string,
+	month string,
+	loc *time.Location,
+	err error,
+) {
+	limit = in.Limit
+	if limit == 0 {
+		limit = defaultActivityLimit
+	} else if limit < 0 || limit > maxActivityLimit {
+		return 0, "", "", "", "", "", "", nil, fmt.Errorf("limit must be between 1 and %d", maxActivityLimit)
+	}
+
+	beforeCreatedAt = strings.TrimSpace(in.BeforeCreatedAt)
+	beforeID = strings.TrimSpace(in.BeforeID)
+	if (beforeCreatedAt == "") != (beforeID == "") {
+		return 0, "", "", "", "", "", "", nil, errors.New("before_created_at and before_id must be provided together")
+	}
+	if beforeCreatedAt != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, beforeCreatedAt)
+		if err != nil {
+			parsed, err = time.Parse(time.RFC3339, beforeCreatedAt)
+			if err != nil {
+				return 0, "", "", "", "", "", "", nil, errors.New("before_created_at must be a valid RFC3339 timestamp")
+			}
+		}
+		beforeCreatedAt = parsed.UTC().Format(db.FixedWidthRFC3339Layout)
+	}
+
+	qLower = strings.ToLower(strings.TrimSpace(in.Q))
+
+	category = strings.ToLower(strings.TrimSpace(in.Category))
+	if category == "all" {
+		category = ""
+	}
+	if category != "" {
+		if _, ok := validActivityCategories[category]; !ok {
+			return 0, "", "", "", "", "", "", nil, fmt.Errorf("invalid category %q", category)
+		}
+	}
+
+	actorUserID = strings.TrimSpace(in.ActorUserID)
+	if actorUserID == "all" {
+		actorUserID = ""
+	}
+
+	month = strings.TrimSpace(in.Month)
+	if month == "all" {
+		month = ""
+	}
+	if month != "" && !activityMonthPattern.MatchString(month) {
+		return 0, "", "", "", "", "", "", nil, errors.New("month must be in YYYY-MM format")
+	}
+
+	tz := strings.TrimSpace(in.TZ)
+	if tz == "" {
+		loc = time.UTC
+	} else if strings.EqualFold(tz, "local") {
+		return 0, "", "", "", "", "", "", nil, fmt.Errorf("invalid timezone %q", tz)
+	} else {
+		loc, err = time.LoadLocation(tz)
+		if err != nil {
+			return 0, "", "", "", "", "", "", nil, fmt.Errorf("invalid timezone %q", tz)
+		}
+	}
+
+	return limit, beforeCreatedAt, beforeID, qLower, category, actorUserID, month, loc, nil
+}
+
+func buildActivityActorOptions(members groupMembersData, historicalActorIDs map[string]struct{}) []ActivityActorOptionDTO {
+	byID := make(map[string]ActivityActorOptionDTO, len(members.IDs)+len(historicalActorIDs))
+	for _, id := range members.IDs {
+		m := members.ByID[id]
+		name := strings.TrimSpace(m.Name)
+		if name == "" {
+			name = id
+		}
+		byID[id] = ActivityActorOptionDTO{
+			ID:           id,
+			Name:         name,
+			IsHistorical: false,
+		}
+	}
+	for id := range historicalActorIDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := byID[trimmed]; exists {
+			continue
+		}
+		name := strings.TrimSpace(members.Names[trimmed])
+		if name == "" {
+			name = trimmed
+		}
+		byID[trimmed] = ActivityActorOptionDTO{
+			ID:           trimmed,
+			Name:         name,
+			IsHistorical: true,
+		}
+	}
+	out := make([]ActivityActorOptionDTO, 0, len(byID))
+	for _, opt := range byID {
+		out = append(out, opt)
+	}
+	slices.SortFunc(out, func(a, b ActivityActorOptionDTO) int {
+		na := strings.ToLower(a.Name)
+		nb := strings.ToLower(b.Name)
+		if na != nb {
+			return strings.Compare(na, nb)
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+func (s *server) handleGetActivity(ctx context.Context, in *getActivityInput) (*activityOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
 
-	var activities []ActivityLogDTO
-	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+	limit, beforeCreatedAt, beforeID, qLower, category, actorUserID, month, loc, err := parseActivityParams(in)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	hasFilter := qLower != "" || category != "" || actorUserID != "" || month != ""
+
+	var (
+		activities          []ActivityLogDTO
+		hasMore             bool
+		nextBeforeCreatedAt string
+		nextBeforeID        string
+		totalCount          int
+		actorOptions        []ActivityActorOptionDTO
+		monthOptions        []string
+		hasOtherCategory    bool
+	)
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
@@ -1786,29 +2549,161 @@ func (s *server) handleGetActivity(ctx context.Context, in *groupPathInput) (*ac
 		if err != nil {
 			return err
 		}
-		logs, err := q.ListGroupActivityLogs(ctx, group.ID)
+		// Batch-resolve names for all activity actors (including former members) before filtering.
+		actorNameRows, err := q.ListGroupActivityActorNames(ctx, group.ID)
 		if err != nil {
 			return err
 		}
-		exps, err := q.ListGroupExpenses(ctx, group.ID)
-		if err != nil {
-			return err
-		}
-		isDeletedExp := make(map[string]bool, len(exps))
-		for _, exp := range exps {
-			isDeletedExp[exp.ID] = exp.DeletedAt.Valid
-		}
-		refunds, err := q.ListGroupRefunds(ctx, group.ID)
-		if err != nil {
-			return err
-		}
-		isDeletedRefund := make(map[string]bool, len(refunds))
-		for _, r := range refunds {
-			isDeletedRefund[r.ID] = r.DeletedAt.Valid
+		for _, row := range actorNameRows {
+			if strings.TrimSpace(members.Names[row.ID]) == "" && strings.TrimSpace(row.Name) != "" {
+				members.Names[row.ID] = strings.TrimSpace(row.Name)
+			}
 		}
 
-		activities = make([]ActivityLogDTO, 0, len(logs))
-		for _, l := range logs {
+		historicalActorIDs := make(map[string]struct{})
+		monthSet := make(map[string]struct{})
+		var pageLogs []sqlc.ActivityLog
+
+		if !hasFilter {
+			metaRows, err := q.ListGroupActivityMeta(ctx, group.ID)
+			if err != nil {
+				return err
+			}
+			totalCount = len(metaRows)
+			for _, m := range metaRows {
+				if m.ActorUserID != "" {
+					historicalActorIDs[m.ActorUserID] = struct{}{}
+				}
+				if ym := activityYearMonth(m.CreatedAt, loc); ym != "" {
+					monthSet[ym] = struct{}{}
+				}
+				if !hasOtherCategory && classifyActivityCategory(m.EntityType, m.Action) == "other" {
+					hasOtherCategory = true
+				}
+			}
+
+			rows, err := q.ListGroupActivityLogsPage(ctx, sqlc.ListGroupActivityLogsPageParams{
+				GroupID:         group.ID,
+				BeforeCreatedAt: beforeCreatedAt,
+				BeforeID:        beforeID,
+				LimitRows:       int64(limit + 1),
+			})
+			if err != nil {
+				return err
+			}
+			if len(rows) > limit {
+				hasMore = true
+				pageLogs = rows[:limit]
+			} else {
+				pageLogs = rows
+			}
+		} else {
+			allLogs, err := q.ListGroupActivityLogsByCreatedDescIDDesc(ctx, group.ID)
+			if err != nil {
+				return err
+			}
+			for _, l := range allLogs {
+				if l.ActorUserID != "" {
+					historicalActorIDs[l.ActorUserID] = struct{}{}
+				}
+				ym := activityYearMonth(l.CreatedAt, loc)
+				if ym != "" {
+					monthSet[ym] = struct{}{}
+				}
+				cat := classifyActivityCategory(l.EntityType, l.Action)
+				if cat == "other" {
+					hasOtherCategory = true
+				}
+
+				if category != "" && cat != category {
+					continue
+				}
+				if actorUserID != "" && l.ActorUserID != actorUserID {
+					continue
+				}
+				if month != "" && ym != month {
+					continue
+				}
+				if qLower != "" && !activityMatchesQuery(l, members.Names[l.ActorUserID], qLower) {
+					continue
+				}
+				totalCount++
+
+				if beforeCreatedAt != "" {
+					if l.CreatedAt > beforeCreatedAt || (l.CreatedAt == beforeCreatedAt && l.ID >= beforeID) {
+						continue
+					}
+				}
+				if len(pageLogs) < limit {
+					pageLogs = append(pageLogs, l)
+				} else {
+					hasMore = true
+				}
+			}
+		}
+
+		// Populate dropdown options across all historical activity logs.
+		actorOptions = buildActivityActorOptions(members, historicalActorIDs)
+		monthOptions = make([]string, 0, len(monthSet))
+		for ym := range monthSet {
+			monthOptions = append(monthOptions, ym)
+		}
+		slices.SortFunc(monthOptions, func(a, b string) int {
+			return strings.Compare(b, a)
+		})
+
+		// Query deleted_at only for restorable expense/refund IDs actually present on this page.
+		expIDSet := make(map[string]struct{})
+		refundIDSet := make(map[string]struct{})
+		parsedRefundIDs := make(map[string]string)
+		for _, l := range pageLogs {
+			if l.EntityType == "expense" && l.Action == "deleted" && l.EntityID != "" {
+				expIDSet[l.EntityID] = struct{}{}
+			} else if l.Action == "refund_deleted" && l.AfterJson.Valid && l.AfterJson.String != "" {
+				var rs refundAuditState
+				if json.Unmarshal([]byte(l.AfterJson.String), &rs) == nil && rs.RefundID != "" {
+					refundIDSet[rs.RefundID] = struct{}{}
+					parsedRefundIDs[l.ID] = rs.RefundID
+				}
+			}
+		}
+		isDeletedExp := make(map[string]bool, len(expIDSet))
+		if len(expIDSet) > 0 {
+			expIDs := make([]string, 0, len(expIDSet))
+			for id := range expIDSet {
+				expIDs = append(expIDs, id)
+			}
+			expFlags, err := q.ListDeletedFlagsForExpenses(ctx, sqlc.ListDeletedFlagsForExpensesParams{
+				GroupID: group.ID,
+				Ids:     expIDs,
+			})
+			if err != nil {
+				return err
+			}
+			for _, f := range expFlags {
+				isDeletedExp[f.ID] = f.DeletedAt.Valid
+			}
+		}
+		isDeletedRefund := make(map[string]bool, len(refundIDSet))
+		if len(refundIDSet) > 0 {
+			refundIDs := make([]string, 0, len(refundIDSet))
+			for id := range refundIDSet {
+				refundIDs = append(refundIDs, id)
+			}
+			refFlags, err := q.ListDeletedFlagsForRefunds(ctx, sqlc.ListDeletedFlagsForRefundsParams{
+				GroupID: group.ID,
+				Ids:     refundIDs,
+			})
+			if err != nil {
+				return err
+			}
+			for _, f := range refFlags {
+				isDeletedRefund[f.ID] = f.DeletedAt.Valid
+			}
+		}
+
+		activities = make([]ActivityLogDTO, 0, len(pageLogs))
+		for _, l := range pageLogs {
 			var beforeStr, afterStr string
 			if l.BeforeJson.Valid {
 				beforeStr = l.BeforeJson.String
@@ -1817,9 +2712,8 @@ func (s *server) handleGetActivity(ctx context.Context, in *groupPathInput) (*ac
 				afterStr = l.AfterJson.String
 			}
 			canRestore := l.EntityType == "expense" && l.Action == "deleted" && isDeletedExp[l.EntityID]
-			if !canRestore && l.Action == "refund_deleted" && afterStr != "" {
-				var rs refundAuditState
-				if json.Unmarshal([]byte(afterStr), &rs) == nil && isDeletedRefund[rs.RefundID] {
+			if !canRestore && l.Action == "refund_deleted" {
+				if refID, ok := parsedRefundIDs[l.ID]; ok && isDeletedRefund[refID] {
 					canRestore = true
 				}
 			}
@@ -1838,6 +2732,11 @@ func (s *server) handleGetActivity(ctx context.Context, in *groupPathInput) (*ac
 				CreatedAt:   l.CreatedAt,
 			})
 		}
+		if hasMore && len(activities) > 0 {
+			last := activities[len(activities)-1]
+			nextBeforeCreatedAt = last.CreatedAt
+			nextBeforeID = last.ID
+		}
 		return nil
 	})
 	if err != nil {
@@ -1851,5 +2750,12 @@ func (s *server) handleGetActivity(ctx context.Context, in *groupPathInput) (*ac
 
 	out := &activityOutput{}
 	out.Body.Activities = activities
+	out.Body.HasMore = hasMore
+	out.Body.NextBeforeCreatedAt = nextBeforeCreatedAt
+	out.Body.NextBeforeID = nextBeforeID
+	out.Body.TotalCount = totalCount
+	out.Body.ActorOptions = actorOptions
+	out.Body.MonthOptions = monthOptions
+	out.Body.HasOtherCategory = hasOtherCategory
 	return out, nil
 }

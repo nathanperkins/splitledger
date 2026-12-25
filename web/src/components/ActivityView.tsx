@@ -1,23 +1,23 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
-import type {
-  ActivityLogDTO,
-  GroupMemberDTO,
-  LedgerResponse,
-  SettlementDTO,
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  api,
+  type ActivityActorOptionDTO,
+  type ActivityLogDTO,
+  type GroupMemberDTO,
+  type ImportBatchItemPageDTO,
+  type LedgerResponse,
+  type SettlementDTO,
 } from '../api/client';
 import {
+  currentTimeZoneId,
   formatDateWithYear,
   formatEventDateWithYear,
   formatYearMonth,
   getEventYearMonth,
 } from '../lib/dates';
 import {
-  buildActivityFilterIndex,
+  ACTIVITY_CATEGORY_OPTIONS,
   DEFAULT_ACTIVITY_FILTERS,
-  filterIndexedActivities,
-  getActivityCategoryOptions,
-  getActivityMemberOptions,
-  getActivityMonthOptions,
   hasActiveActivityFilters,
   type ActivityFilterState,
 } from '../lib/activityFilter';
@@ -40,10 +40,9 @@ import {
 type CheckpointItem = NonNullable<LedgerResponse['checkpoints']>[number];
 
 interface ActivityViewProps {
+  groupId: string;
+  refreshTick?: number;
   groupCurrency?: string;
-  activities: ActivityLogDTO[];
-  loading: boolean;
-  error: string;
   members: GroupMemberDTO[];
   openSettlements: SettlementDTO[];
   checkpoints: CheckpointItem[];
@@ -524,6 +523,8 @@ interface ImportBatchPreviewItem {
   date: string;
   amountMinor: number | null;
   currency: string;
+  status?: ImportBatchItemPageDTO['status'];
+  deleted?: boolean;
 }
 
 function parseImportBatchItems(raw: unknown, fallbackCurrency: string): ImportBatchPreviewItem[] {
@@ -837,6 +838,7 @@ function buildBulkEditChangeChips(after: JsonRecord | null): BulkEditChangeChip[
 }
 
 function ActivityDetailPanel({
+  groupId,
   activity,
   panelId,
   groupCurrency = 'USD',
@@ -850,6 +852,7 @@ function ActivityDetailPanel({
   onViewRecurring,
   onOpenRecurring,
 }: {
+  groupId: string;
   activity: ActivityLogDTO;
   panelId: string;
   groupCurrency?: string;
@@ -907,13 +910,89 @@ function ActivityDetailPanel({
       })
     : [];
   const batchCurrency = nonEmptyString(after?.currency) ?? groupCurrency;
-  const batchItems = isImportBatch ? parseImportBatchItems(after?.items, batchCurrency) : [];
-  const batchTotalItems =
+  const batchDraftId = isImportBatch
+    ? nonEmptyString(after?.draft_id) ?? (activity.entity_id.trim() || null)
+    : null;
+  const previewBatchItems = isImportBatch
+    ? parseImportBatchItems(after?.items, batchCurrency)
+    : [];
+  const previewBatchTotalItems =
     isImportBatch && typeof after?.total_items === 'number' && Number.isFinite(after.total_items)
       ? after.total_items
-      : batchItems.length;
+      : previewBatchItems.length;
+  const [pagedBatchItems, setPagedBatchItems] = useState<ImportBatchPreviewItem[] | null>(null);
+  const [pagedBatchTotal, setPagedBatchTotal] = useState<number | null>(null);
+  const [pagedBatchHasMore, setPagedBatchHasMore] = useState(false);
+  const [batchLoadingMore, setBatchLoadingMore] = useState(false);
+  const [batchLoadError, setBatchLoadError] = useState('');
+  const batchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      batchAbortRef.current?.abort();
+    };
+  }, []);
+
+  const batchItems = pagedBatchItems ?? previewBatchItems;
+  const batchTotalItems = pagedBatchTotal ?? previewBatchTotalItems;
   const batchItemsTruncated =
-    isImportBatch && Boolean(after?.items_truncated) && batchTotalItems > batchItems.length;
+    pagedBatchItems !== null
+      ? pagedBatchHasMore
+      : isImportBatch &&
+        Boolean(after?.items_truncated) &&
+        previewBatchTotalItems > previewBatchItems.length;
+
+  const handleLoadMoreBatchItems = () => {
+    if (!batchDraftId || batchLoadingMore) {
+      return;
+    }
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+    setBatchLoadingMore(true);
+    setBatchLoadError('');
+
+    // First click replaces the newest-first after_json preview with canonical
+    // row_date ASC, row_index ASC pages starting at offset 0 (limit 100 so count grows immediately).
+    const isInitialExpand = pagedBatchItems === null;
+    const offset = isInitialExpand ? 0 : pagedBatchItems.length;
+    const limit = isInitialExpand && previewBatchItems.length > 0 ? 100 : 50;
+
+    api
+      .listImportBatchItems(groupId, batchDraftId, { limit, offset }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        const mapped: ImportBatchPreviewItem[] = res.items.map((item) => ({
+          entityType: item.entity_type,
+          id: item.id,
+          expenseId: item.expense_id,
+          action: item.action,
+          title: item.title,
+          date: item.date,
+          amountMinor: item.amount_minor,
+          currency: item.currency || batchCurrency,
+          status: item.status,
+          deleted: item.deleted,
+        }));
+        setPagedBatchItems((prev) =>
+          isInitialExpand || !prev ? mapped : [...prev, ...mapped],
+        );
+        setPagedBatchTotal(res.total_count);
+        setPagedBatchHasMore(res.has_more);
+        setBatchLoadingMore(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setBatchLoadError(
+          err instanceof Error ? err.message : 'Failed to load more imported items.',
+        );
+        setBatchLoadingMore(false);
+      });
+  };
   const sourceExpenseId = isRecurring
     ? isRecurringLinkEvent
       ? nonEmptyString(after?.expense_id) ??
@@ -1459,6 +1538,12 @@ function ActivityDetailPanel({
                         {item.date ? formatDateWithYear(item.date) : '—'}
                       </span>
                       <span className="badge">{typeLabel}</span>
+                      {item.deleted && (
+                        <span className="badge badge-danger">Deleted</span>
+                      )}
+                      {!item.deleted && item.status === 'missing' && (
+                        <span className="badge">Removed</span>
+                      )}
                       <span className="activity-batch-item-title">{item.title}</span>
                     </span>
                     <span className="activity-batch-item-trail">
@@ -1474,7 +1559,7 @@ function ActivityDetailPanel({
                   </>
                 );
                 const itemKey = `${item.entityType}-${item.id || 'idx'}-${idx}`;
-                if (item.entityType === 'expense' && item.id) {
+                if (item.entityType === 'expense' && item.id && item.status !== 'missing') {
                   return (
                     <li key={itemKey}>
                       <button
@@ -1487,7 +1572,7 @@ function ActivityDetailPanel({
                     </li>
                   );
                 }
-                if (item.entityType === 'refund' && item.expenseId) {
+                if (item.entityType === 'refund' && item.expenseId && item.status !== 'missing') {
                   return (
                     <li key={itemKey}>
                       <button
@@ -1534,11 +1619,31 @@ function ActivityDetailPanel({
               })}
             </ul>
           )}
+          {batchLoadError && (
+            <div className="alert alert-danger" role="alert" style={{ marginTop: '0.5rem' }}>
+              {batchLoadError}
+            </div>
+          )}
           {batchItemsTruncated && (
-            <p className="activity-batch-more muted">
-              …and {formatNum(batchTotalItems - batchItems.length)} more{' '}
-              {batchTotalItems - batchItems.length === 1 ? 'item' : 'items'}
-            </p>
+            <div className="activity-batch-load-more">
+              {batchDraftId ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={batchLoadingMore}
+                  onClick={handleLoadMoreBatchItems}
+                >
+                  {batchLoadingMore
+                    ? 'Loading more items…'
+                    : `Show more (loaded ${formatNum(batchItems.length)} of ${formatNum(batchTotalItems)})`}
+                </button>
+              ) : (
+                <p className="activity-batch-more muted">
+                  …and {formatNum(batchTotalItems - batchItems.length)} more{' '}
+                  {batchTotalItems - batchItems.length === 1 ? 'item' : 'items'}
+                </p>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -1725,10 +1830,9 @@ function ActivityDetailPanel({
 }
 
 export function ActivityView({
+  groupId,
+  refreshTick = 0,
   groupCurrency = 'USD',
-  activities,
-  loading,
-  error,
   members,
   openSettlements,
   checkpoints,
@@ -1745,15 +1849,134 @@ export function ActivityView({
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [showAllChangesIds, setShowAllChangesIds] = useState<Set<string>>(() => new Set());
   const [filters, setFilters] = useState<ActivityFilterState>(DEFAULT_ACTIVITY_FILTERS);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [activities, setActivities] = useState<ActivityLogDTO[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState('');
+  const [retryTick, setRetryTick] = useState(0);
+  const [error, setError] = useState('');
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<{ beforeCreatedAt: string; beforeId: string } | null>(null);
+  const [totalCount, setTotalCount] = useState(0);
+  const [serverActorOptions, setServerActorOptions] = useState<ActivityActorOptionDTO[]>([]);
+  const [serverMonthOptions, setServerMonthOptions] = useState<string[]>([]);
+  const [hasOtherCategory, setHasOtherCategory] = useState(false);
+  const [lastResponseFiltered, setLastResponseFiltered] = useState(false);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const trimmed = filters.query.trim();
+    if (trimmed === debouncedQuery) {
+      return;
+    }
+    if (trimmed === '') {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [filters.query, debouncedQuery]);
+
+  useEffect(() => {
+    if (!groupId) {
+      return;
+    }
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    setLoadingMore(false);
+    setLoadMoreError('');
+
+    const requestIsFiltered =
+      debouncedQuery !== '' ||
+      filters.category !== 'all' ||
+      filters.actorId !== 'all' ||
+      filters.month !== 'all';
+
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    api
+      .getActivity(
+        groupId,
+        {
+          limit: 50,
+          q: debouncedQuery || undefined,
+          category: filters.category !== 'all' ? filters.category : undefined,
+          actorUserId: filters.actorId !== 'all' ? filters.actorId : undefined,
+          month: filters.month !== 'all' ? filters.month : undefined,
+          tz: currentTimeZoneId(),
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setActivities(res.activities);
+        setHasMore(res.has_more);
+        setNextCursor(
+          res.has_more && res.next_before_created_at && res.next_before_id
+            ? {
+                beforeCreatedAt: res.next_before_created_at,
+                beforeId: res.next_before_id,
+              }
+            : null,
+        );
+        setTotalCount(res.total_count);
+        setServerActorOptions(res.actor_options);
+        setServerMonthOptions(res.month_options);
+        setHasOtherCategory(res.has_other_category);
+        setLastResponseFiltered(requestIsFiltered);
+        setHasLoadedOnce(true);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setError(
+          err instanceof Error ? err.message : 'Failed to load activity log.',
+        );
+        setHasLoadedOnce(true);
+        setLoading(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [
+    groupId,
+    refreshTick,
+    retryTick,
+    debouncedQuery,
+    filters.category,
+    filters.actorId,
+    filters.month,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      loadMoreAbortRef.current?.abort();
+    };
+  }, []);
 
   const memberNames = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of members) {
       map.set(m.id, m.name);
     }
+    for (const opt of serverActorOptions) {
+      if (!map.has(opt.id) && opt.name) {
+        map.set(opt.id, opt.name);
+      }
+    }
     return map;
-  }, [members]);
+  }, [members, serverActorOptions]);
 
   const membersById = useMemo(() => {
     const map = new Map<string, GroupMemberDTO>();
@@ -1781,18 +2004,26 @@ export function ActivityView({
     return map;
   }, [checkpoints]);
 
-  const filterIndex = useMemo(
-    () => buildActivityFilterIndex(activities),
-    [activities],
-  );
-
-  const categoryOptions = useMemo(
-    () => getActivityCategoryOptions(activities),
-    [activities],
-  );
+  const categoryOptions = useMemo(() => {
+    if (!hasOtherCategory && filters.category !== 'other') {
+      return [...ACTIVITY_CATEGORY_OPTIONS];
+    }
+    return [...ACTIVITY_CATEGORY_OPTIONS, { value: 'other' as const, label: 'Other' }];
+  }, [hasOtherCategory, filters.category]);
 
   const memberOptions = useMemo(() => {
-    const options = getActivityMemberOptions(activities, members);
+    const options =
+      serverActorOptions.length > 0
+        ? serverActorOptions.map((opt) => ({
+            id: opt.id,
+            name: opt.name,
+            isHistorical: opt.is_historical,
+          }))
+        : members.map((m) => ({
+            id: m.id,
+            name: m.name.trim() || m.id,
+            isHistorical: false,
+          }));
     if (
       filters.actorId !== 'all' &&
       !options.some((opt) => opt.id === filters.actorId)
@@ -1807,24 +2038,18 @@ export function ActivityView({
       ];
     }
     return options;
-  }, [activities, members, filters.actorId, memberNames]);
+  }, [serverActorOptions, members, filters.actorId, memberNames]);
 
   const monthOptions = useMemo(() => {
-    const months = getActivityMonthOptions(activities);
-    if (filters.month !== 'all' && !months.includes(filters.month)) {
-      return [filters.month, ...months].sort((a, b) => b.localeCompare(a));
+    if (filters.month !== 'all' && !serverMonthOptions.includes(filters.month)) {
+      return [filters.month, ...serverMonthOptions].sort((a, b) => b.localeCompare(a));
     }
-    return months;
-  }, [activities, filters.month]);
-
-  const filteredActivities = useMemo(
-    () => filterIndexedActivities(filterIndex, filters),
-    [filterIndex, filters],
-  );
+    return serverMonthOptions;
+  }, [serverMonthOptions, filters.month]);
 
   const isFiltered = hasActiveActivityFilters(filters);
 
-  if (loading) {
+  if (!hasLoadedOnce && loading) {
     return (
       <section className="card">
         <p className="muted" style={{ margin: 0 }}>
@@ -1834,7 +2059,7 @@ export function ActivityView({
     );
   }
 
-  if (error) {
+  if (!hasLoadedOnce && error) {
     return (
       <div className="alert alert-danger" role="alert">
         {error}
@@ -1842,7 +2067,7 @@ export function ActivityView({
     );
   }
 
-  if (activities.length === 0) {
+  if (!isFiltered && !lastResponseFiltered && activities.length === 0 && !loading && !error) {
     return (
       <div className="empty-cycle">
         No activity recorded yet in this group.
@@ -1852,7 +2077,67 @@ export function ActivityView({
 
   const resetFilters = () => {
     setFilters(DEFAULT_ACTIVITY_FILTERS);
+    setDebouncedQuery('');
     searchInputRef.current?.focus();
+  };
+
+  const handleLoadMore = () => {
+    if (!nextCursor || loadingMore || loading) {
+      return;
+    }
+    loadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
+    setLoadingMore(true);
+    setLoadMoreError('');
+    api
+      .getActivity(
+        groupId,
+        {
+          limit: 50,
+          beforeCreatedAt: nextCursor.beforeCreatedAt,
+          beforeId: nextCursor.beforeId,
+          q: debouncedQuery || undefined,
+          category: filters.category !== 'all' ? filters.category : undefined,
+          actorUserId: filters.actorId !== 'all' ? filters.actorId : undefined,
+          month: filters.month !== 'all' ? filters.month : undefined,
+          tz: currentTimeZoneId(),
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setActivities((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          const appended = res.activities.filter((item) => !seen.has(item.id));
+          return [...prev, ...appended];
+        });
+        setHasMore(res.has_more);
+        setNextCursor(
+          res.has_more && res.next_before_created_at && res.next_before_id
+            ? {
+                beforeCreatedAt: res.next_before_created_at,
+                beforeId: res.next_before_id,
+              }
+            : null,
+        );
+        setTotalCount(res.total_count);
+        setServerActorOptions(res.actor_options);
+        setServerMonthOptions(res.month_options);
+        setHasOtherCategory(res.has_other_category);
+        setLoadingMore(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setLoadMoreError(
+          err instanceof Error ? err.message : 'Failed to load older activity.',
+        );
+        setLoadingMore(false);
+      });
   };
 
   const toggleExpanded = (id: string) => {
@@ -1898,9 +2183,11 @@ export function ActivityView({
     }
   };
 
-  const liveStatusMessage = isFiltered
-    ? `Showing ${filteredActivities.length} of ${activities.length} ${activities.length === 1 ? 'activity' : 'activities'}`
-    : `Showing all ${activities.length} ${activities.length === 1 ? 'activity' : 'activities'}`;
+  const liveStatusMessage = loading
+    ? 'Updating activity log…'
+    : isFiltered || hasMore
+      ? `Showing ${activities.length} of ${totalCount} ${totalCount === 1 ? 'activity' : 'activities'}`
+      : `Showing all ${totalCount} ${totalCount === 1 ? 'activity' : 'activities'}`;
 
   return (
     <section className="stack-sm" aria-label="Group activity log">
@@ -1979,18 +2266,20 @@ export function ActivityView({
           <span className="visually-hidden" role="status" aria-live="polite">
             {liveStatusMessage}
           </span>
-          {isFiltered && (
+          {(isFiltered || hasMore) && (
             <div className="activity-filter-status">
               <span className="open-sum-badge tabular" aria-hidden="true">
-                {filteredActivities.length} of {activities.length}
+                {activities.length} of {totalCount}
               </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={resetFilters}
-              >
-                Clear filters
-              </button>
+              {isFiltered && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={resetFilters}
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1999,12 +2288,33 @@ export function ActivityView({
       <div className="section-label">
         <span>Recent Activity</span>
       </div>
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
       {restoreError && (
         <div className="alert alert-danger" role="alert">
           {restoreError}
         </div>
       )}
-      {filteredActivities.length === 0 ? (
+      {loading && activities.length === 0 ? (
+        <section className="card">
+          <p className="muted" style={{ margin: 0 }}>
+            Loading activity log…
+          </p>
+        </section>
+      ) : error && activities.length === 0 ? (
+        <div className="empty-cycle activity-empty-filtered">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setRetryTick((prev) => prev + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : activities.length === 0 ? (
         <div className="empty-cycle activity-empty-filtered">
           <p style={{ margin: 0 }}>No activity matches your current filters.</p>
           <button
@@ -2018,7 +2328,7 @@ export function ActivityView({
       ) : (
         (() => {
           let prevYearMonth = '';
-          return filteredActivities.map((a) => {
+          return activities.map((a) => {
           const ym = getEventYearMonth(a.created_at);
           const showMonthDivider = ym !== '' && ym !== prevYearMonth;
           if (ym) {
@@ -2212,6 +2522,7 @@ export function ActivityView({
                 )}
             {isExpanded && (
               <ActivityDetailPanel
+                groupId={groupId}
                 activity={a}
                 panelId={panelId}
                 groupCurrency={groupCurrency}
@@ -2231,6 +2542,25 @@ export function ActivityView({
           );
         });
       })()
+      )}
+      {hasMore && !loading && (
+        <div className="activity-load-more-wrap">
+          {loadMoreError && (
+            <div className="alert alert-danger" role="alert">
+              {loadMoreError}
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={loadingMore}
+            onClick={handleLoadMore}
+          >
+            {loadingMore
+              ? 'Loading older activity…'
+              : 'Load older activity'}
+          </button>
+        </div>
       )}
     </section>
   );

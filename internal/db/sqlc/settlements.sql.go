@@ -8,6 +8,7 @@ package sqlc
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const createActivityLog = `-- name: CreateActivityLog :one
@@ -488,6 +489,108 @@ func (q *Queries) ListAdjustmentsForExpense(ctx context.Context, arg ListAdjustm
 	return items, nil
 }
 
+const listDeletedFlagsForExpenses = `-- name: ListDeletedFlagsForExpenses :many
+SELECT id, deleted_at
+FROM expenses
+WHERE group_id = ?1
+  AND id IN (/*SLICE:ids*/?)
+`
+
+type ListDeletedFlagsForExpensesParams struct {
+	GroupID string   `json:"group_id"`
+	Ids     []string `json:"ids"`
+}
+
+type ListDeletedFlagsForExpensesRow struct {
+	ID        string         `json:"id"`
+	DeletedAt sql.NullString `json:"deleted_at"`
+}
+
+func (q *Queries) ListDeletedFlagsForExpenses(ctx context.Context, arg ListDeletedFlagsForExpensesParams) ([]ListDeletedFlagsForExpensesRow, error) {
+	query := listDeletedFlagsForExpenses
+	var queryParams []any
+	queryParams = append(queryParams, arg.GroupID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDeletedFlagsForExpensesRow{}
+	for rows.Next() {
+		var i ListDeletedFlagsForExpensesRow
+		if err := rows.Scan(&i.ID, &i.DeletedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeletedFlagsForRefunds = `-- name: ListDeletedFlagsForRefunds :many
+SELECT id, deleted_at
+FROM refunds
+WHERE group_id = ?1
+  AND id IN (/*SLICE:ids*/?)
+`
+
+type ListDeletedFlagsForRefundsParams struct {
+	GroupID string   `json:"group_id"`
+	Ids     []string `json:"ids"`
+}
+
+type ListDeletedFlagsForRefundsRow struct {
+	ID        string         `json:"id"`
+	DeletedAt sql.NullString `json:"deleted_at"`
+}
+
+func (q *Queries) ListDeletedFlagsForRefunds(ctx context.Context, arg ListDeletedFlagsForRefundsParams) ([]ListDeletedFlagsForRefundsRow, error) {
+	query := listDeletedFlagsForRefunds
+	var queryParams []any
+	queryParams = append(queryParams, arg.GroupID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDeletedFlagsForRefundsRow{}
+	for rows.Next() {
+		var i ListDeletedFlagsForRefundsRow
+		if err := rows.Scan(&i.ID, &i.DeletedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntityActivityLogs = `-- name: ListEntityActivityLogs :many
 SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at FROM activity_logs
 WHERE group_id = ? AND entity_type = ? AND entity_id = ?
@@ -534,6 +637,41 @@ func (q *Queries) ListEntityActivityLogs(ctx context.Context, arg ListEntityActi
 	return items, nil
 }
 
+const listGroupActivityActorNames = `-- name: ListGroupActivityActorNames :many
+SELECT DISTINCT u.id, u.name
+FROM activity_logs a
+INNER JOIN users u ON u.id = a.actor_user_id
+WHERE a.group_id = ?
+`
+
+type ListGroupActivityActorNamesRow struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (q *Queries) ListGroupActivityActorNames(ctx context.Context, groupID string) ([]ListGroupActivityActorNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupActivityActorNames, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGroupActivityActorNamesRow{}
+	for rows.Next() {
+		var i ListGroupActivityActorNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGroupActivityLogs = `-- name: ListGroupActivityLogs :many
 SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at FROM activity_logs
 WHERE group_id = ?
@@ -559,6 +697,149 @@ func (q *Queries) ListGroupActivityLogs(ctx context.Context, groupID string) ([]
 			&i.Summary,
 			&i.BeforeJson,
 			&i.AfterJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupActivityLogsByCreatedDescIDDesc = `-- name: ListGroupActivityLogsByCreatedDescIDDesc :many
+SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at FROM activity_logs
+WHERE group_id = ?
+ORDER BY created_at DESC, id DESC
+`
+
+func (q *Queries) ListGroupActivityLogsByCreatedDescIDDesc(ctx context.Context, groupID string) ([]ActivityLog, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupActivityLogsByCreatedDescIDDesc, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ActivityLog{}
+	for rows.Next() {
+		var i ActivityLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.EntityType,
+			&i.EntityID,
+			&i.Action,
+			&i.ActorUserID,
+			&i.Summary,
+			&i.BeforeJson,
+			&i.AfterJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupActivityLogsPage = `-- name: ListGroupActivityLogsPage :many
+SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at FROM activity_logs
+WHERE group_id = ?1
+  AND (
+      CAST(?2 AS TEXT) = ''
+      OR created_at < CAST(?2 AS TEXT)
+      OR (
+          created_at = CAST(?2 AS TEXT)
+          AND id < CAST(?3 AS TEXT)
+      )
+  )
+ORDER BY created_at DESC, id DESC
+LIMIT CAST(?4 AS INTEGER)
+`
+
+type ListGroupActivityLogsPageParams struct {
+	GroupID         string `json:"group_id"`
+	BeforeCreatedAt string `json:"before_created_at"`
+	BeforeID        string `json:"before_id"`
+	LimitRows       int64  `json:"limit_rows"`
+}
+
+func (q *Queries) ListGroupActivityLogsPage(ctx context.Context, arg ListGroupActivityLogsPageParams) ([]ActivityLog, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupActivityLogsPage,
+		arg.GroupID,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.LimitRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ActivityLog{}
+	for rows.Next() {
+		var i ActivityLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.EntityType,
+			&i.EntityID,
+			&i.Action,
+			&i.ActorUserID,
+			&i.Summary,
+			&i.BeforeJson,
+			&i.AfterJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupActivityMeta = `-- name: ListGroupActivityMeta :many
+SELECT actor_user_id, entity_type, action, created_at
+FROM activity_logs
+WHERE group_id = ?
+ORDER BY created_at DESC, id DESC
+`
+
+type ListGroupActivityMetaRow struct {
+	ActorUserID string `json:"actor_user_id"`
+	EntityType  string `json:"entity_type"`
+	Action      string `json:"action"`
+	CreatedAt   string `json:"created_at"`
+}
+
+func (q *Queries) ListGroupActivityMeta(ctx context.Context, groupID string) ([]ListGroupActivityMetaRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupActivityMeta, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGroupActivityMetaRow{}
+	for rows.Next() {
+		var i ListGroupActivityMetaRow
+		if err := rows.Scan(
+			&i.ActorUserID,
+			&i.EntityType,
+			&i.Action,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

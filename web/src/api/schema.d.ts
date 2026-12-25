@@ -404,6 +404,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/import-batches/{draftId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List committed import batch items
+         * @description Returns a paginated list of committed rows for an import batch belonging to the group, joined with live entity status.
+         */
+        get: operations["list-import-batch-items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/invites": {
         parameters: {
             query?: never;
@@ -1129,6 +1149,11 @@ export interface components {
             readonly $schema?: string;
             group: components["schemas"]["GroupDetailDTO"];
         };
+        ActivityActorOptionDTO: {
+            id: string;
+            is_historical: boolean;
+            name: string;
+        };
         ActivityLogDTO: {
             action: string;
             actor_name: string;
@@ -1151,6 +1176,14 @@ export interface components {
              */
             readonly $schema?: string;
             activities: components["schemas"]["ActivityLogDTO"][] | null;
+            actor_options?: components["schemas"]["ActivityActorOptionDTO"][] | null;
+            has_more: boolean;
+            has_other_category?: boolean;
+            month_options?: string[] | null;
+            next_before_created_at?: string;
+            next_before_id?: string;
+            /** Format: int64 */
+            total_count: number;
         };
         AddGroupMemberInputBody: {
             /**
@@ -2106,6 +2139,20 @@ export interface components {
             id: string;
             summary: string;
         };
+        ImportBatchItemPageDTO: {
+            action?: string;
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            date: string;
+            deleted: boolean;
+            entity_type: string;
+            expense_id?: string;
+            id: string;
+            /** @enum {string} */
+            status: "live" | "deleted" | "missing";
+            title: string;
+        };
         ImportDraftDTO: {
             /**
              * Format: uri
@@ -2256,7 +2303,10 @@ export interface components {
             settled_adjustments: components["schemas"]["AdjustmentDTO"][] | null;
             /** Format: int64 */
             settled_count: number;
+            settled_cycles?: components["schemas"]["SettledCyclePageInfoDTO"][] | null;
+            settled_has_more: boolean;
             settled_items: components["schemas"]["SettledItemDTO"][] | null;
+            settled_next_cursor?: string;
             settled_refunds: components["schemas"]["SettledRefundDTO"][] | null;
             settled_settlements: components["schemas"]["SettledSettlementDTO"][] | null;
             simplified_transfers: components["schemas"]["TransferSuggestionDTO"][] | null;
@@ -2288,6 +2338,22 @@ export interface components {
             readonly $schema?: string;
             groups: components["schemas"]["GroupSummaryDTO"][] | null;
         };
+        ListImportBatchItemsOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ListImportBatchItemsOutputBody.json
+             */
+            readonly $schema?: string;
+            has_more: boolean;
+            items: components["schemas"]["ImportBatchItemPageDTO"][] | null;
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+            /** Format: int64 */
+            total_count: number;
+        };
         ListImportDraftsOutputBody: {
             /**
              * Format: uri
@@ -2305,6 +2371,10 @@ export interface components {
              */
             readonly $schema?: string;
             expenses: components["schemas"]["LinkableExpenseDTO"][] | null;
+            has_more: boolean;
+            /** Format: int64 */
+            total_count: number;
+            truncated: boolean;
         };
         ListRecurringOutputBody: {
             /**
@@ -2799,6 +2869,17 @@ export interface components {
             refunded_quantity: number;
             /** Format: int64 */
             remaining_quantity: number;
+        };
+        SettledCyclePageInfoDTO: {
+            checkpoint_id: string;
+            /** Format: int64 */
+            checkpoint_seq: number;
+            has_more: boolean;
+            label: string;
+            /** Format: int64 */
+            loaded_items: number;
+            /** Format: int64 */
+            total_items: number;
         };
         SettledItemDTO: {
             /** Format: int64 */
@@ -3693,7 +3774,24 @@ export interface operations {
     };
     "get-group-activity": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Max activity rows per page (default 50, min 1, max 200) */
+                limit?: number;
+                /** @description Keyset pagination cursor timestamp (RFC3339) */
+                before_created_at?: string;
+                /** @description Keyset pagination cursor tie-breaker row ID */
+                before_id?: string;
+                /** @description Case-insensitive search over summary, actor, action, and safe detail fields */
+                q?: string;
+                /** @description Activity category filter (expenses, refunds, settlements, recurring, imports, group, comments, other) */
+                category?: string;
+                /** @description Exact actor user ID filter */
+                actor_user_id?: string;
+                /** @description Year-month filter (YYYY-MM) */
+                month?: string;
+                /** @description Optional IANA timezone for month bucketing (defaults to UTC) */
+                tz?: string;
+            };
             header?: never;
             path: {
                 /** @description Group identifier */
@@ -4121,6 +4219,45 @@ export interface operations {
             };
         };
     };
+    "list-import-batch-items": {
+        parameters: {
+            query?: {
+                /** @description Max items per page (default 50, min 1, max 200) */
+                limit?: number;
+                /** @description Zero-based offset (default 0) */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Import batch draft identifier */
+                draftId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListImportBatchItemsOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "create-group-invite": {
         parameters: {
             query?: never;
@@ -4164,6 +4301,14 @@ export interface operations {
                 tag?: string;
                 /** @description Include settled items beneath checkpoints */
                 include_settled?: boolean;
+                /** @description Max settled cycles per page when include_settled=true (default 5, max 20) */
+                settled_cycles_limit?: number;
+                /** @description Max settled rows per page when include_settled=true (default 100, max 300) */
+                settled_items_limit?: number;
+                /** @description Optional exclusive checkpoint seq cursor to fetch older cycles */
+                settled_before_seq?: number;
+                /** @description Optional opaque pagination cursor returned as settled_next_cursor */
+                settled_cursor?: string;
                 /** @description Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC */
                 as_of?: string;
             };

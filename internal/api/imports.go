@@ -273,6 +273,15 @@ func (s *server) registerImportRoutes(r *chi.Mux, humaAPI huma.API) {
 		Description: "Deletes a caller-owned import draft and cascades all of its rows.",
 		Tags:        []string{"Imports"},
 	}, s.handleDeleteImportDraft)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "list-import-batch-items",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/import-batches/{draftId}/items",
+		Summary:     "List committed import batch items",
+		Description: "Returns a paginated list of committed rows for an import batch belonging to the group, joined with live entity status.",
+		Tags:        []string{"Imports"},
+	}, s.handleListImportBatchItems)
 }
 
 func writeImportStatusError(w http.ResponseWriter, err error, fallbackMsg string) {
@@ -3046,4 +3055,246 @@ func joinHumanParts(parts []string) string {
 	default:
 		return strings.Join(parts[:len(parts)-1], ", ") + ", and " + parts[len(parts)-1]
 	}
+}
+
+const (
+	defaultImportBatchItemsLimit = 50
+	maxImportBatchItemsLimit     = 200
+)
+
+// ImportBatchItemPageDTO represents one committed row from an import batch joined with live status.
+type ImportBatchItemPageDTO struct {
+	EntityType  string `json:"entity_type"`
+	ID          string `json:"id"`
+	ExpenseID   string `json:"expense_id,omitempty"`
+	Action      string `json:"action,omitempty"`
+	Title       string `json:"title"`
+	Date        string `json:"date"`
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+	Status      string `json:"status" enum:"live,deleted,missing"`
+	Deleted     bool   `json:"deleted"`
+}
+
+type listImportBatchItemsInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	DraftID string `path:"draftId" doc:"Import batch draft identifier"`
+	Limit   int    `query:"limit" doc:"Max items per page (default 50, min 1, max 200)"`
+	Offset  int    `query:"offset" doc:"Zero-based offset (default 0)"`
+}
+
+type listImportBatchItemsOutput struct {
+	Body struct {
+		Items      []ImportBatchItemPageDTO `json:"items"`
+		TotalCount int                      `json:"total_count"`
+		Offset     int                      `json:"offset"`
+		Limit      int                      `json:"limit"`
+		HasMore    bool                     `json:"has_more"`
+	}
+}
+
+func (s *server) handleListImportBatchItems(ctx context.Context, in *listImportBatchItemsInput) (*listImportBatchItemsOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	limit := in.Limit
+	if limit == 0 {
+		limit = defaultImportBatchItemsLimit
+	} else if limit < 0 || limit > maxImportBatchItemsLimit {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("limit must be between 1 and %d", maxImportBatchItemsLimit))
+	}
+	offset := in.Offset
+	if offset < 0 {
+		return nil, huma.Error422UnprocessableEntity("offset must be non-negative")
+	}
+
+	var (
+		items      []ImportBatchItemPageDTO
+		totalCount int
+	)
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		draft, err := q.GetImportDraftByID(ctx, in.DraftID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("import batch not found")
+			}
+			return err
+		}
+		if draft.TargetGroupID != group.ID {
+			return huma.Error404NotFound("import batch not found")
+		}
+
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		groupCurr := strings.TrimSpace(group.Currency)
+		if groupCurr == "" {
+			groupCurr = ledger.DefaultCurrency
+		}
+
+		count, err := q.CountCommittedImportBatchItems(ctx, draft.ID)
+		if err != nil {
+			return err
+		}
+		totalCount = int(count)
+
+		rows, err := q.ListCommittedImportBatchItems(ctx, sqlc.ListCommittedImportBatchItemsParams{
+			GroupID:    group.ID,
+			DraftID:    draft.ID,
+			LimitRows:  int64(limit),
+			OffsetRows: int64(offset),
+		})
+		if err != nil {
+			return err
+		}
+
+		items = make([]ImportBatchItemPageDTO, 0, len(rows))
+		for _, r := range rows {
+			curr := firstNonEmpty(r.Currency, groupCurr)
+			dto := ImportBatchItemPageDTO{
+				Title:       expenseDisplayTitle(r.Payee, r.Description),
+				Date:        r.RowDate,
+				AmountMinor: r.AmountMinor,
+				Currency:    curr,
+				Status:      "missing",
+			}
+
+			switch {
+			case r.IsSettlement == 1 || r.CommittedSettlementID.Valid:
+				dto.EntityType = "settlement"
+				fromID := r.PaidByUserID
+				toID := ""
+				if r.SettlementToUserID.Valid {
+					toID = r.SettlementToUserID.String
+				}
+				method := strings.TrimSpace(r.SettlementMethod)
+				if r.LiveSettlementID.Valid {
+					dto.ID = r.LiveSettlementID.String
+					dto.Status = "live"
+					if r.LiveSettlementFromUserID.Valid {
+						fromID = r.LiveSettlementFromUserID.String
+					}
+					if r.LiveSettlementToUserID.Valid {
+						toID = r.LiveSettlementToUserID.String
+					}
+					if r.LiveSettlementMethod.Valid && strings.TrimSpace(r.LiveSettlementMethod.String) != "" {
+						method = strings.TrimSpace(r.LiveSettlementMethod.String)
+					}
+					if r.LiveSettlementDate.Valid && r.LiveSettlementDate.String != "" {
+						dto.Date = r.LiveSettlementDate.String
+					}
+					if r.LiveSettlementAmountMinor.Valid {
+						dto.AmountMinor = r.LiveSettlementAmountMinor.Int64
+					}
+					if r.LiveSettlementCurrency.Valid && strings.TrimSpace(r.LiveSettlementCurrency.String) != "" {
+						dto.Currency = strings.TrimSpace(r.LiveSettlementCurrency.String)
+					}
+				} else if r.CommittedSettlementID.Valid {
+					dto.ID = r.CommittedSettlementID.String
+				}
+				fromName := memberDisplayName(members.Names, fromID)
+				toName := memberDisplayName(members.Names, toID)
+				if method == "" {
+					method = "bank"
+				}
+				dto.Title = fmt.Sprintf("%s paid %s (%s)", fromName, toName, method)
+
+			case r.IsRefund == 1 || r.CommittedRefundID.Valid:
+				dto.EntityType = "refund"
+				refTitle := strings.TrimSpace(r.Description)
+				if refTitle == "" {
+					refTitle = "Refund"
+				}
+				dto.Title = refTitle
+				if r.LiveRefundID.Valid {
+					dto.ID = r.LiveRefundID.String
+					if r.LiveRefundExpenseID.Valid {
+						dto.ExpenseID = r.LiveRefundExpenseID.String
+					}
+					if r.LiveRefundDescription.Valid && strings.TrimSpace(r.LiveRefundDescription.String) != "" {
+						dto.Title = strings.TrimSpace(r.LiveRefundDescription.String)
+					}
+					if r.LiveRefundDate.Valid && r.LiveRefundDate.String != "" {
+						dto.Date = r.LiveRefundDate.String
+					}
+					if r.LiveRefundAmountMinor.Valid {
+						dto.AmountMinor = r.LiveRefundAmountMinor.Int64
+					}
+					if r.LiveRefundCurrency.Valid && strings.TrimSpace(r.LiveRefundCurrency.String) != "" {
+						dto.Currency = strings.TrimSpace(r.LiveRefundCurrency.String)
+					}
+					if r.LiveRefundDeletedAt.Valid {
+						dto.Status = "deleted"
+						dto.Deleted = true
+					} else {
+						dto.Status = "live"
+					}
+				} else if r.CommittedRefundID.Valid {
+					dto.ID = r.CommittedRefundID.String
+				}
+
+			default:
+				dto.EntityType = "expense"
+				if r.ReplaceExisting == 1 {
+					dto.Action = "replaced"
+				}
+				if r.LiveExpenseID.Valid {
+					dto.ID = r.LiveExpenseID.String
+					dto.ExpenseID = r.LiveExpenseID.String
+					payee := r.Payee
+					desc := r.Description
+					if r.LiveExpensePayee.Valid {
+						payee = r.LiveExpensePayee.String
+					}
+					if r.LiveExpenseDescription.Valid {
+						desc = r.LiveExpenseDescription.String
+					}
+					dto.Title = expenseDisplayTitle(payee, desc)
+					if r.LiveExpenseDate.Valid && r.LiveExpenseDate.String != "" {
+						dto.Date = r.LiveExpenseDate.String
+					}
+					if r.LiveExpenseAmountMinor.Valid {
+						dto.AmountMinor = r.LiveExpenseAmountMinor.Int64
+					}
+					if r.LiveExpenseCurrency.Valid && strings.TrimSpace(r.LiveExpenseCurrency.String) != "" {
+						dto.Currency = strings.TrimSpace(r.LiveExpenseCurrency.String)
+					}
+					if r.LiveExpenseDeletedAt.Valid {
+						dto.Status = "deleted"
+						dto.Deleted = true
+					} else {
+						dto.Status = "live"
+					}
+				} else if r.CommittedExpenseID.Valid {
+					dto.ID = r.CommittedExpenseID.String
+					dto.ExpenseID = r.CommittedExpenseID.String
+				}
+			}
+
+			items = append(items, dto)
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("list import batch items failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load import batch items")
+	}
+
+	out := &listImportBatchItemsOutput{}
+	out.Body.Items = items
+	out.Body.TotalCount = totalCount
+	out.Body.Offset = offset
+	out.Body.Limit = limit
+	out.Body.HasMore = offset+len(items) < totalCount
+	return out, nil
 }

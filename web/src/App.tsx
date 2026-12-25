@@ -214,6 +214,9 @@ export function App() {
   } | null>(null);
   const [showSettled, setShowSettled] = useState(false);
   const [settledLoading, setSettledLoading] = useState(false);
+  const [settledLoadingMore, setSettledLoadingMore] = useState(false);
+  const [settledLoadMoreError, setSettledLoadMoreError] = useState('');
+  const settledLoadMoreAbortRef = useRef<AbortController | null>(null);
   const [confirmingRefundIds, setConfirmingRefundIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -243,10 +246,6 @@ export function App() {
   } | null>(null);
   const [recurringLoading, setRecurringLoading] = useState(false);
   const [recurringError, setRecurringError] = useState('');
-
-  const [activities, setActivities] = useState<ActivityLogDTO[]>([]);
-  const [activityLoading, setActivityLoading] = useState(false);
-  const [activityError, setActivityError] = useState('');
 
   const [importDraftsState, setImportDraftsState] = useState<{
     groupId: string;
@@ -716,7 +715,6 @@ export function App() {
     setSpendingCategory('');
     setSpendingTag('');
     setRecurringRulesState(null);
-    setActivities([]);
     setImportDraftsState(null);
     setImportDraftsLoading(false);
     setImportDraftsError('');
@@ -739,6 +737,10 @@ export function App() {
     setKnownTags([]);
     setGroupSuggestions(null);
     setShowSettled(false);
+    settledLoadMoreAbortRef.current?.abort();
+    settledLoadMoreAbortRef.current = null;
+    setSettledLoadingMore(false);
+    setSettledLoadMoreError('');
     confirmingRefundIdsRef.current.clear();
     setConfirmingRefundIds(new Set());
     busyRecurringIdsRef.current.clear();
@@ -749,7 +751,6 @@ export function App() {
     setLedgerError('');
     setSpendingError('');
     setRecurringError('');
-    setActivityError('');
   }, []);
 
   // Initial auth + maintenance bootstrap: single 200 OK session probe avoids 401/403 console errors.
@@ -941,7 +942,6 @@ export function App() {
             preserveRecurringErrorRef.current = false;
             setRecurringError('');
             setSpendingError('');
-            setActivityError('');
             setImportDraftsError('');
           }
           setTab('ledger');
@@ -1043,7 +1043,6 @@ export function App() {
         preserveRecurringErrorRef.current = false;
         setRecurringError('');
         setSpendingError('');
-        setActivityError('');
         setImportDraftsError('');
       }
 
@@ -1101,7 +1100,6 @@ export function App() {
         setActiveGroupId(null);
         setGroupDetail(null);
         setLedger(null);
-        setActivities([]);
         setImportDraftsState(null);
         setImportDraftsLoading(false);
         setImportDraftsError('');
@@ -1312,11 +1310,17 @@ export function App() {
     if (!activeGroupAuthorized || !activeGroupId) {
       return;
     }
+    settledLoadMoreAbortRef.current?.abort();
+    settledLoadMoreAbortRef.current = null;
+    setSettledLoadingMore(false);
+    setSettledLoadMoreError('');
     const controller = new AbortController();
     if (showSettled) {
       setSettledLoading(true);
     }
     const timer = window.setTimeout(() => {
+      settledLoadMoreAbortRef.current?.abort();
+      settledLoadMoreAbortRef.current = null;
       api
         .getLedger(
           activeGroupId,
@@ -1392,6 +1396,126 @@ export function App() {
     activeTag,
     showSettled,
     refreshTick,
+  ]);
+
+  const handleLoadMoreSettled = useCallback(() => {
+    if (
+      !activeGroupAuthorized ||
+      !activeGroupId ||
+      !showSettled ||
+      settledLoading ||
+      !ledger ||
+      ledger.group_id !== activeGroupId ||
+      !ledger.settled_has_more ||
+      !ledger.settled_next_cursor ||
+      settledLoadingMore
+    ) {
+      return;
+    }
+    settledLoadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    settledLoadMoreAbortRef.current = controller;
+    setSettledLoadingMore(true);
+    setSettledLoadMoreError('');
+    const cursor = ledger.settled_next_cursor;
+    const targetGroupId = activeGroupId;
+    api
+      .getLedger(
+        targetGroupId,
+        {
+          q: searchQuery,
+          category: activeCategory,
+          tag: activeTag,
+          includeSettled: true,
+          settledCursor: cursor,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setLedger((prev) => {
+          if (!prev || prev.group_id !== targetGroupId) {
+            return prev;
+          }
+          const seenItemIds = new Set(prev.settled_items.map((it) => it.snapshot_id));
+          const seenRefundIds = new Set(prev.settled_refunds.map((rf) => rf.snapshot_id));
+          const seenStKeys = new Set(
+            prev.settled_settlements.map((st) => `${st.id}:${st.checkpoint_id || 'other'}`),
+          );
+          const seenAdjIds = new Set(prev.settled_adjustments.map((adj) => adj.id));
+
+          const cycleMap = new Map(prev.settled_cycles.map((c) => [c.checkpoint_id, c]));
+          for (const c of res.settled_cycles) {
+            cycleMap.set(c.checkpoint_id, c);
+          }
+
+          return {
+            ...prev,
+            settled_has_more: res.settled_has_more,
+            settled_next_cursor: res.settled_next_cursor,
+            settled_cycles: Array.from(cycleMap.values()).sort(
+              (a, b) => b.checkpoint_seq - a.checkpoint_seq,
+            ),
+            settled_items: [
+              ...prev.settled_items,
+              ...res.settled_items.filter((it) => !seenItemIds.has(it.snapshot_id)),
+            ],
+            settled_refunds: [
+              ...prev.settled_refunds,
+              ...res.settled_refunds.filter((rf) => !seenRefundIds.has(rf.snapshot_id)),
+            ],
+            settled_settlements: [
+              ...prev.settled_settlements,
+              ...res.settled_settlements.filter(
+                (st) => !seenStKeys.has(`${st.id}:${st.checkpoint_id || 'other'}`),
+              ),
+            ],
+            settled_adjustments: [
+              ...prev.settled_adjustments,
+              ...res.settled_adjustments.filter((adj) => !seenAdjIds.has(adj.id)),
+            ],
+          };
+        });
+        setKnownTags((prev) => {
+          const set = new Set(prev);
+          for (const s of res.settled_items) {
+            for (const t of s.tags) set.add(t);
+          }
+          return Array.from(set).sort();
+        });
+        setKnownCategories((prev) => {
+          const map = new Map<string, string>();
+          for (const c of prev) {
+            map.set(c.toLowerCase(), c);
+          }
+          for (const s of res.settled_items) {
+            if (s.category) map.set(s.category.toLowerCase(), s.category);
+          }
+          return Array.from(map.values());
+        });
+        setSettledLoadingMore(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setSettledLoadMoreError(
+          err instanceof Error ? err.message : 'Failed to load older settled items.',
+        );
+        setSettledLoadingMore(false);
+      });
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    showSettled,
+    settledLoading,
+    ledger,
+    searchQuery,
+    activeCategory,
+    activeTag,
+    settledLoadingMore,
   ]);
 
   // Load monthly net spending summary when Spending tab is active.
@@ -1479,33 +1603,6 @@ export function App() {
     selectedRecurringRuleId,
     refreshTick,
   ]);
-
-  // Load activity log when Activity tab is active.
-  useEffect(() => {
-    if (!activeGroupAuthorized || !activeGroupId || tab !== 'activity') {
-      return;
-    }
-    const controller = new AbortController();
-    setActivityLoading(true);
-    setActivityError('');
-    api
-      .getActivity(activeGroupId, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setActivities(res.activities);
-          setActivityLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          setActivityError(
-            err instanceof Error ? err.message : 'Failed to load activity log.',
-          );
-          setActivityLoading(false);
-        }
-      });
-    return () => controller.abort();
-  }, [activeGroupAuthorized, activeGroupId, tab, refreshTick]);
 
   // Load caller's private active import drafts for the active group (powers tab count badge + ImportView).
   useEffect(() => {
@@ -2523,7 +2620,10 @@ export function App() {
                     onBulkEdited={() => bumpRefresh()}
                     showSettled={showSettled}
                     settledLoading={settledLoading}
+                    settledLoadingMore={settledLoadingMore}
+                    settledLoadMoreError={settledLoadMoreError}
                     onToggleSettled={() => setShowSettled((prev) => !prev)}
+                    onLoadMoreSettled={handleLoadMoreSettled}
                     onOpenExpense={(id) => handleOpenExpense(id, 'ledger')}
                     onOpenSettlement={(cpId) => handleOpenSettlement(cpId, 'ledger')}
                     onToggleReaction={handleToggleFeedReaction}
@@ -2577,10 +2677,9 @@ export function App() {
               <div id="panel-activity" role="tabpanel" aria-labelledby="tab-activity">
                 <ActivityView
                   key={`${activeGroupId ?? ''}:${user.id}`}
+                  groupId={activeGroupId ?? ''}
+                  refreshTick={refreshTick}
                   groupCurrency={activeGroupCurrency}
-                  activities={activities}
-                  loading={activityLoading}
-                  error={activityError}
                   members={syncedGroup?.members ?? []}
                   openSettlements={syncedLedger?.open_settlements ?? []}
                   checkpoints={syncedLedger?.checkpoints ?? []}

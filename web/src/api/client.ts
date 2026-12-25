@@ -46,6 +46,35 @@ type RawImportDraftSummaryDTO = components['schemas']['ImportDraftSummaryDTO'];
 type RawImportDraftRowDTO = components['schemas']['ImportDraftRowDTO'];
 type RawListImportDraftsResponse = components['schemas']['ListImportDraftsOutputBody'];
 type RawCommitImportDraftResponse = components['schemas']['CommitImportDraftResponse'];
+type RawActivityOutputBody = components['schemas']['ActivityOutputBody'];
+type RawListImportBatchItemsResponse = components['schemas']['ListImportBatchItemsOutputBody'];
+
+export type SettledCyclePageInfoDTO = components['schemas']['SettledCyclePageInfoDTO'];
+export type ActivityActorOptionDTO = components['schemas']['ActivityActorOptionDTO'];
+export type ImportBatchItemPageDTO = components['schemas']['ImportBatchItemPageDTO'];
+export type ImportBatchItemsPageResponse = {
+  items: ImportBatchItemPageDTO[];
+  total_count: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+};
+export type ActivityPageResponse = {
+  activities: ActivityLogDTO[];
+  has_more: boolean;
+  next_before_created_at?: string;
+  next_before_id?: string;
+  total_count: number;
+  actor_options: ActivityActorOptionDTO[];
+  month_options: string[];
+  has_other_category: boolean;
+};
+export type LinkableExpensesResult = {
+  expenses: LinkableExpenseDTO[];
+  hasMore: boolean;
+  truncated: boolean;
+  totalCount: number;
+};
 
 export type ImportSplitConfig = components['schemas']['ImportSplitConfig'];
 export type UpdateImportDraftRowInput = components['schemas']['PatchImportDraftRowInputBody'];
@@ -320,6 +349,7 @@ export type LedgerResponse = Omit<
   | 'settled_refunds'
   | 'settled_settlements'
   | 'settled_adjustments'
+  | 'settled_cycles'
 > & {
   balances: NonNullable<RawLedgerResponse['balances']>;
   simplified_transfers: TransferSuggestionDTO[];
@@ -333,6 +363,7 @@ export type LedgerResponse = Omit<
   settled_refunds: SettledRefundDTO[];
   settled_settlements: SettledSettlementDTO[];
   settled_adjustments: AdjustmentDTO[];
+  settled_cycles: SettledCyclePageInfoDTO[];
 };
 export type ExpenseDetailDTO = Omit<
   RawExpenseDetailDTO,
@@ -471,6 +502,8 @@ const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
   })),
   settled_settlements: raw.settled_settlements ?? [],
   settled_adjustments: raw.settled_adjustments ?? [],
+  settled_has_more: Boolean(raw.settled_has_more),
+  settled_cycles: raw.settled_cycles ?? [],
 });
 
 const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({
@@ -736,7 +769,16 @@ export const api = {
 
   getLedger: async (
     groupId: string,
-    params: { q?: string; category?: string; tag?: string; includeSettled?: boolean } = {},
+    params: {
+      q?: string;
+      category?: string;
+      tag?: string;
+      includeSettled?: boolean;
+      settledCyclesLimit?: number;
+      settledItemsLimit?: number;
+      settledBeforeSeq?: number;
+      settledCursor?: string;
+    } = {},
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
@@ -751,6 +793,17 @@ export const api = {
     }
     if (params.includeSettled) {
       qs.set('include_settled', 'true');
+      if (params.settledCyclesLimit && params.settledCyclesLimit > 0) {
+        qs.set('settled_cycles_limit', String(params.settledCyclesLimit));
+      }
+      if (params.settledItemsLimit && params.settledItemsLimit > 0) {
+        qs.set('settled_items_limit', String(params.settledItemsLimit));
+      }
+      if (params.settledCursor && params.settledCursor.trim()) {
+        qs.set('settled_cursor', params.settledCursor.trim());
+      } else if (params.settledBeforeSeq && params.settledBeforeSeq > 0) {
+        qs.set('settled_before_seq', String(params.settledBeforeSeq));
+      }
     }
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return normLedger(
@@ -956,12 +1009,90 @@ export const api = {
     );
   },
 
-  getActivity: async (groupId: string, signal?: AbortSignal) => {
-    const res = await request<{ activities: ActivityLogDTO[] | null }>(
-      `/api/groups/${encodeURIComponent(groupId)}/activity`,
+  getActivity: async (
+    groupId: string,
+    paramsOrSignal?:
+      | AbortSignal
+      | {
+          limit?: number;
+          beforeCreatedAt?: string;
+          beforeId?: string;
+          q?: string;
+          category?: string;
+          actorUserId?: string;
+          month?: string;
+          tz?: string;
+        },
+    maybeSignal?: AbortSignal,
+  ): Promise<ActivityPageResponse> => {
+    const isSignal = paramsOrSignal instanceof AbortSignal;
+    const params = isSignal ? {} : (paramsOrSignal ?? {});
+    const signal = isSignal ? paramsOrSignal : maybeSignal;
+    const qs = new URLSearchParams();
+    if (params.limit && params.limit > 0) {
+      qs.set('limit', String(params.limit));
+    }
+    if (params.beforeCreatedAt && params.beforeId) {
+      qs.set('before_created_at', params.beforeCreatedAt);
+      qs.set('before_id', params.beforeId);
+    }
+    if (params.q && params.q.trim()) {
+      qs.set('q', params.q.trim());
+    }
+    if (params.category && params.category !== 'all') {
+      qs.set('category', params.category);
+    }
+    if (params.actorUserId && params.actorUserId !== 'all') {
+      qs.set('actor_user_id', params.actorUserId);
+    }
+    if (params.month && params.month !== 'all') {
+      qs.set('month', params.month);
+    }
+    if (params.tz && params.tz.trim()) {
+      qs.set('tz', params.tz.trim());
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await request<RawActivityOutputBody>(
+      `/api/groups/${encodeURIComponent(groupId)}/activity${suffix}`,
       { signal },
     );
-    return { activities: res.activities ?? [] };
+    return {
+      activities: res.activities ?? [],
+      has_more: Boolean(res.has_more),
+      next_before_created_at: res.next_before_created_at,
+      next_before_id: res.next_before_id,
+      total_count: res.total_count ?? (res.activities?.length ?? 0),
+      actor_options: res.actor_options ?? [],
+      month_options: res.month_options ?? [],
+      has_other_category: Boolean(res.has_other_category),
+    };
+  },
+
+  listImportBatchItems: async (
+    groupId: string,
+    draftId: string,
+    params: { limit?: number; offset?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<ImportBatchItemsPageResponse> => {
+    const qs = new URLSearchParams();
+    if (params.limit && params.limit > 0) {
+      qs.set('limit', String(params.limit));
+    }
+    if (typeof params.offset === 'number' && params.offset >= 0) {
+      qs.set('offset', String(params.offset));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await request<RawListImportBatchItemsResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/import-batches/${encodeURIComponent(draftId)}/items${suffix}`,
+      { signal },
+    );
+    return {
+      items: res.items ?? [],
+      total_count: res.total_count ?? 0,
+      offset: res.offset ?? 0,
+      limit: res.limit ?? 50,
+      has_more: Boolean(res.has_more),
+    };
   },
 
   createRefund: async (
@@ -1094,7 +1225,7 @@ export const api = {
     ruleId: string,
     q?: string,
     signal?: AbortSignal,
-  ): Promise<LinkableExpenseDTO[]> => {
+  ): Promise<LinkableExpensesResult> => {
     const params = new URLSearchParams();
     if (q && q.trim()) {
       params.set('q', q.trim());
@@ -1104,7 +1235,14 @@ export const api = {
       `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}/linkable-expenses${qs ? `?${qs}` : ''}`,
       { signal },
     );
-    return raw.expenses ?? [];
+    const expenses = raw.expenses ?? [];
+    const hasMore = Boolean(raw.has_more ?? raw.truncated);
+    return {
+      expenses,
+      hasMore,
+      truncated: Boolean(raw.truncated ?? raw.has_more),
+      totalCount: raw.total_count ?? expenses.length,
+    };
   },
 
   attachExpenseToRecurring: async (

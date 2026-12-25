@@ -241,6 +241,49 @@ SELECT * FROM activity_logs
 WHERE group_id = ?
 ORDER BY created_at DESC, rowid DESC;
 
+-- name: ListGroupActivityLogsByCreatedDescIDDesc :many
+SELECT * FROM activity_logs
+WHERE group_id = ?
+ORDER BY created_at DESC, id DESC;
+
+-- name: ListGroupActivityLogsPage :many
+SELECT * FROM activity_logs
+WHERE group_id = sqlc.arg(group_id)
+  AND (
+      CAST(sqlc.arg(before_created_at) AS TEXT) = ''
+      OR created_at < CAST(sqlc.arg(before_created_at) AS TEXT)
+      OR (
+          created_at = CAST(sqlc.arg(before_created_at) AS TEXT)
+          AND id < CAST(sqlc.arg(before_id) AS TEXT)
+      )
+  )
+ORDER BY created_at DESC, id DESC
+LIMIT CAST(sqlc.arg(limit_rows) AS INTEGER);
+
+-- name: ListGroupActivityMeta :many
+SELECT actor_user_id, entity_type, action, created_at
+FROM activity_logs
+WHERE group_id = ?
+ORDER BY created_at DESC, id DESC;
+
+-- name: ListGroupActivityActorNames :many
+SELECT DISTINCT u.id, u.name
+FROM activity_logs a
+INNER JOIN users u ON u.id = a.actor_user_id
+WHERE a.group_id = ?;
+
+-- name: ListDeletedFlagsForExpenses :many
+SELECT id, deleted_at
+FROM expenses
+WHERE group_id = sqlc.arg(group_id)
+  AND id IN (sqlc.slice(ids));
+
+-- name: ListDeletedFlagsForRefunds :many
+SELECT id, deleted_at
+FROM refunds
+WHERE group_id = sqlc.arg(group_id)
+  AND id IN (sqlc.slice(ids));
+
 -- name: ListEntityActivityLogs :many
 SELECT * FROM activity_logs
 WHERE group_id = ? AND entity_type = ? AND entity_id = ?
