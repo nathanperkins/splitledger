@@ -599,6 +599,10 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				}
 			}
 
+			meta := row.Metadata
+			if meta == nil {
+				meta = map[string]string{}
+			}
 			rm, txErr := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
 				ID:                       db.NewID(),
 				DraftID:                  draft.ID,
@@ -609,7 +613,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				IsRefund:                 isRefundInt,
 				Category:                 rowCategory,
 				TagsJson:                 marshalJSONString(normTags, "[]"),
-				MetadataJson:             "{}",
+				MetadataJson:             marshalJSONString(meta, "{}"),
 				PaidByUserID:             caller.ID,
 				SplitMode:                "default",
 				SplitConfigJson:          "{}",

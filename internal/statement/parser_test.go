@@ -517,3 +517,305 @@ func TestGeminiPDFExtractor_JSONSanitizationAndBounds(t *testing.T) {
 		t.Fatalf("row 1 unexpected: %+v", res.Rows[1])
 	}
 }
+
+func TestParseCSV_BiltRealFormatAndLegacyType(t *testing.T) {
+	// Real-world Bilt CSV export: no Type column, positive charges, negative refunds/payments,
+	// Raw Merchant Name, Card Last 4, Name on Card, and "Payment - Bilt Housing".
+	realBilt := strings.Join([]string{
+		"Transaction Date,Posted Date,Description,Amount,Card Last 4,Name on Card,Raw Merchant Name",
+		"12/15/2026,12/16/2026,One 02a,19.99,4321,Alex Rivera,GOOGLE*GOOGLE*ONE 02A",
+		"12/16/2026,12/17/2026,Venmo,50.00,4321,Alex Rivera,BILT VENMO",
+		"12/17/2026,12/18/2026,Rent,4250.00,4321,Alex Rivera,BILT HOUSING RENT",
+		"12/18/2026,12/18/2026,Payment - Bilt Housing,-4250.00,4321,Alex Rivera,PAYMENT - BILT HOUSING",
+		"12/19/2026,12/19/2026,Payment,-249.99,4321,Alex Rivera,PAYMENT",
+		"12/20/2026,12/21/2026,Nordstrom,-199.99,8765,Sam Rivera,NORDSTROM RETURN #104",
+	}, "\n")
+
+	res, err := ParseCSV([]byte(realBilt))
+	if err != nil {
+		t.Fatalf("ParseCSV real Bilt error: %v", err)
+	}
+	if res.Source != SourceBilt {
+		t.Fatalf("source = %q, want %q", res.Source, SourceBilt)
+	}
+	if res.SkippedPayments != 2 {
+		t.Fatalf("skipped_payments = %d, want 2 (warnings=%v)", res.SkippedPayments, res.Warnings)
+	}
+	if len(res.Rows) != 4 {
+		t.Fatalf("len(rows) = %d, want 4: %+v", len(res.Rows), res.Rows)
+	}
+
+	// Row 0: positive charge, Raw Merchant Name unlocks Utilities hint while preserving clean Description.
+	r0 := res.Rows[0]
+	if r0.Date != "2026-12-15" || r0.Description != "One 02a" || r0.AmountMinor != 1999 || r0.IsRefund {
+		t.Fatalf("row 0 unexpected: %+v", r0)
+	}
+	if r0.CategoryHint != "Utilities" {
+		t.Fatalf("row 0 category_hint = %q, want %q", r0.CategoryHint, "Utilities")
+	}
+	if r0.Metadata["card_last4"] != "4321" || r0.Metadata["card_name"] != "Alex Rivera" || r0.Metadata["raw_merchant_name"] != "GOOGLE*GOOGLE*ONE 02A" {
+		t.Fatalf("row 0 metadata unexpected: %+v", r0.Metadata)
+	}
+
+	// Row 1: positive charge with generic description, Raw Merchant Name preserved in metadata.
+	r1 := res.Rows[1]
+	if r1.Description != "Venmo" || r1.AmountMinor != 5000 || r1.IsRefund {
+		t.Fatalf("row 1 unexpected: %+v", r1)
+	}
+	if r1.Metadata["raw_merchant_name"] != "BILT VENMO" {
+		t.Fatalf("row 1 raw_merchant_name = %q, want %q", r1.Metadata["raw_merchant_name"], "BILT VENMO")
+	}
+
+	// Row 2: large positive rent charge must NOT be treated as a refund or skipped as payment.
+	r2 := res.Rows[2]
+	if r2.Description != "Rent" || r2.AmountMinor != 425000 || r2.IsRefund {
+		t.Fatalf("row 2 unexpected: %+v", r2)
+	}
+
+	// Row 3: negative refund on second household member's card.
+	r3 := res.Rows[3]
+	if r3.Description != "Nordstrom" || r3.AmountMinor != 19999 || !r3.IsRefund {
+		t.Fatalf("row 3 unexpected: %+v", r3)
+	}
+	if r3.Metadata["card_last4"] != "8765" || r3.Metadata["card_name"] != "Sam Rivera" || r3.Metadata["raw_merchant_name"] != "NORDSTROM RETURN #104" {
+		t.Fatalf("row 3 metadata unexpected: %+v", r3.Metadata)
+	}
+
+	// Bilt export detected solely by Raw Merchant Name / Card Last 4 (no Posted Date).
+	altBilt := strings.Join([]string{
+		"Transaction Date,Description,Amount,Card Last 4,Raw Merchant Name",
+		"12/21/2026,Market,42.50,1111,TRADER JOE'S #122",
+	}, "\n")
+	altRes, err := ParseCSV([]byte(altBilt))
+	if err != nil {
+		t.Fatalf("ParseCSV alt Bilt error: %v", err)
+	}
+	if altRes.Source != SourceBilt || len(altRes.Rows) != 1 || altRes.Rows[0].IsRefund || altRes.Rows[0].AmountMinor != 4250 {
+		t.Fatalf("alt Bilt unexpected: %+v", altRes)
+	}
+
+	// Older Bilt CSV with explicit Type column keeps explicit overrides working,
+	// including a blank Type cell on a negative charge (must stay an expense).
+	legacyBilt := strings.Join([]string{
+		"Transaction Date,Post Date,Description,Category,Type,Amount",
+		"12/20/2026,12/21/2026,CAFE SAMPLE,Dining,Sale,-12.34",
+		"12/21/2026,12/22/2026,STORE SAMPLE,Shopping,Credit,34.56",
+		"12/22/2026,12/23/2026,GAS SAMPLE,Transport,Purchase,45.00",
+		"12/23/2026,12/24/2026,BLANK TYPE CHARGE,Other,,-18.90",
+	}, "\n")
+	legRes, err := ParseCSV([]byte(legacyBilt))
+	if err != nil {
+		t.Fatalf("ParseCSV legacy Bilt error: %v", err)
+	}
+	if legRes.Rows[0].IsRefund || !legRes.Rows[1].IsRefund || legRes.Rows[2].IsRefund {
+		t.Fatalf("legacy Bilt Type overrides broken: %+v", legRes.Rows)
+	}
+	if legRes.Rows[3].IsRefund || legRes.Rows[3].AmountMinor != 1890 {
+		t.Fatalf("legacy Bilt blank Type cell should keep negative charge as expense: %+v", legRes.Rows[3])
+	}
+}
+
+func TestParseCSV_USBankRealFormatMemoAndCleanup(t *testing.T) {
+	usBankCSV := strings.Join([]string{
+		"Date,Transaction,Name,Memo,Amount",
+		"12/15/2026,DEBIT,DOWNTOWN SCREENS         888-440-4262 KS,24431066344602173959683; 07832; ; ; ; ;,-32.50",
+		"12/16/2026,DEBIT,ACME DISTRICT            800-743-5000 CA,24431066344602173959684; 04900; ; ; ; ;,-115.40",
+		"12/17/2026,DEBIT,LOCAL SHOP               408-615-2300   CA,24431066344602173959685; 00300; ; ; ; ;,-25.00",
+		"12/18/2026,DEBIT,CORNER BAKERY            CA,24431066344602173959686; 00263; ; ; ; ;,-14.25",
+		"12/18/2026,DEBIT,BLUE BOTTLE COFFEE       800-555-0199 CA,24431066344602173959688; 05999; ; ; ; ;,-6.75",
+		"12/19/2026,CREDIT,INTERNET PAYMENT THANK YOU,24431066344602173959687; 00300; ; ; ; ;,500.00",
+		"12/20/2026,CREDIT,INTERNET PYMT THANK YOU,,200.00",
+		"12/21/2026,CREDIT,REWARDS REDEEMED FOR STATEMENT CREDIT,,25.00",
+	}, "\n")
+
+	res, err := ParseCSV([]byte(usBankCSV))
+	if err != nil {
+		t.Fatalf("ParseCSV US Bank error: %v", err)
+	}
+	if res.Source != SourceUSBank {
+		t.Fatalf("source = %q, want %q", res.Source, SourceUSBank)
+	}
+	if res.SkippedPayments != 3 {
+		t.Fatalf("skipped_payments = %d, want 3 (warnings=%v)", res.SkippedPayments, res.Warnings)
+	}
+	if len(res.Rows) != 5 {
+		t.Fatalf("len(rows) = %d, want 5: %+v", len(res.Rows), res.Rows)
+	}
+
+	// Row 0: opaque name + MCC 07832 -> Entertainment, ARN extracted, phone and state stripped.
+	r0 := res.Rows[0]
+	if r0.Description != "DOWNTOWN SCREENS" || r0.AmountMinor != 3250 || r0.IsRefund {
+		t.Fatalf("row 0 unexpected: %+v", r0)
+	}
+	if r0.Metadata["arn"] != "24431066344602173959683" || r0.Metadata["mcc"] != "7832" {
+		t.Fatalf("row 0 metadata unexpected: %+v", r0.Metadata)
+	}
+	if r0.CategoryHint != "Entertainment" {
+		t.Fatalf("row 0 category_hint = %q, want %q", r0.CategoryHint, "Entertainment")
+	}
+
+	// Row 1: opaque name + MCC 04900 -> Utilities, ARN extracted, phone and state stripped.
+	r1 := res.Rows[1]
+	if r1.Description != "ACME DISTRICT" || r1.AmountMinor != 11540 || r1.IsRefund {
+		t.Fatalf("row 1 unexpected: %+v", r1)
+	}
+	if r1.Metadata["arn"] != "24431066344602173959684" || r1.Metadata["mcc"] != "4900" {
+		t.Fatalf("row 1 metadata unexpected: %+v", r1.Metadata)
+	}
+	if r1.CategoryHint != "Utilities" {
+		t.Fatalf("row 1 category_hint = %q, want %q", r1.CategoryHint, "Utilities")
+	}
+
+	// Row 2: placeholder MCC 00300 ignored, ARN preserved, phone and state stripped.
+	r2 := res.Rows[2]
+	if r2.Description != "LOCAL SHOP" || r2.Metadata["arn"] != "24431066344602173959685" {
+		t.Fatalf("row 2 unexpected: %+v", r2)
+	}
+	if _, hasMCC := r2.Metadata["mcc"]; hasMCC || r2.CategoryHint != "" {
+		t.Fatalf("row 2 should ignore placeholder MCC 00300: metadata=%+v hint=%q", r2.Metadata, r2.CategoryHint)
+	}
+
+	// Row 3: placeholder MCC 00263 ignored, trailing padded state stripped.
+	r3 := res.Rows[3]
+	if r3.Description != "CORNER BAKERY" || r3.Metadata["arn"] != "24431066344602173959686" {
+		t.Fatalf("row 3 unexpected: %+v", r3)
+	}
+	if _, hasMCC := r3.Metadata["mcc"]; hasMCC || r3.CategoryHint != "" {
+		t.Fatalf("row 3 should ignore placeholder MCC 00263: metadata=%+v hint=%q", r3.Metadata, r3.CategoryHint)
+	}
+
+	// Row 4: catch-all MCC 5999 must NOT override Dining keyword match for BLUE BOTTLE COFFEE.
+	r4 := res.Rows[4]
+	if r4.Description != "BLUE BOTTLE COFFEE" || r4.Metadata["mcc"] != "5999" {
+		t.Fatalf("row 4 unexpected: %+v", r4)
+	}
+	if r4.CategoryHint != "" {
+		t.Fatalf("row 4 category_hint = %q, want empty (catch-all MCC must not override keyword rule)", r4.CategoryHint)
+	}
+
+	// Verify US Bank name cleanup preserves legitimate merchant names.
+	cleanupCases := []struct {
+		in   string
+		want string
+	}{
+		{"ACME ELECTRIC            888-440-4262 KS", "ACME ELECTRIC"},
+		{"PG&E WEBRECURRING 800-743-5000 CA", "PG&E WEBRECURRING"},
+		{"MERCHANT 408-615-2300 SERVICE CA", "MERCHANT  SERVICE"},
+		{"ACME CO", "ACME CO"},
+		{"ACME   CO", "ACME"},
+		{"ACME 303-555-0100 CO", "ACME"},
+		{"SOME CO   888-440-4262", "SOME CO"},
+		{"BANK OF NY", "BANK OF NY"},
+		{"AMZN MKTP US", "AMZN MKTP US"},
+		{"888-440-4262", "888-440-4262"},
+	}
+	for _, tc := range cleanupCases {
+		got := collapseSpaces(cleanUSBankName(tc.in))
+		want := collapseSpaces(tc.want)
+		if got != want {
+			t.Errorf("cleanUSBankName(%q) = %q, want %q", tc.in, got, want)
+		}
+	}
+
+	// Verify ARN bounds (20-26 ASCII digits) and valid MCC without ARN.
+	if arn, mcc := parseUSBankMemo("12345; 05411; ; ;"); arn != "" || mcc != "5411" {
+		t.Fatalf("parseUSBankMemo(short id) = (%q, %q), want (\"\", \"5411\")", arn, mcc)
+	}
+	if arn, mcc := parseUSBankMemo("123456789012345678901234567; 05812;"); arn != "" || mcc != "5812" {
+		t.Fatalf("parseUSBankMemo(too long id) = (%q, %q), want (\"\", \"5812\")", arn, mcc)
+	}
+}
+
+func TestParseCSV_CitiRealFormatNullSuffixAndPending(t *testing.T) {
+	citiCSV := strings.Join([]string{
+		"Status,Date,Description,Debit,Credit",
+		"Cleared,12/15/2026,BLUE BOTTLE COFFEE null XXXXXXXXXXXX8089,14.75,",
+		"Cleared,12/16/2026,TARGET #0421 NULL xxxx8089,,22.50",
+		"Pending,12/17/2026,AIRLINE HOLD null XXXXXXXXXXXX8089,450.00,",
+		"pending,12/18/2026,HOTEL HOLD,210.00,",
+		"Cleared,12/19/2026,ONLINE PAYMENT - THANK YOU null XXXXXXXXXXXX8089,,-500.00",
+	}, "\n")
+
+	res, err := ParseCSV([]byte(citiCSV))
+	if err != nil {
+		t.Fatalf("ParseCSV Citi error: %v", err)
+	}
+	if res.Source != SourceCiti {
+		t.Fatalf("source = %q, want %q", res.Source, SourceCiti)
+	}
+	if res.SkippedPayments != 1 {
+		t.Fatalf("skipped_payments = %d, want 1", res.SkippedPayments)
+	}
+	if len(res.Rows) != 2 {
+		t.Fatalf("len(rows) = %d, want 2: %+v", len(res.Rows), res.Rows)
+	}
+
+	r0 := res.Rows[0]
+	if r0.Description != "BLUE BOTTLE COFFEE" || r0.AmountMinor != 1475 || r0.IsRefund {
+		t.Fatalf("row 0 unexpected: %+v", r0)
+	}
+	if r0.Metadata["card_last4"] != "8089" {
+		t.Fatalf("row 0 card_last4 = %q, want %q", r0.Metadata["card_last4"], "8089")
+	}
+
+	r1 := res.Rows[1]
+	if r1.Description != "TARGET #0421" || r1.AmountMinor != 2250 || !r1.IsRefund {
+		t.Fatalf("row 1 unexpected: %+v", r1)
+	}
+	if r1.Metadata["card_last4"] != "8089" {
+		t.Fatalf("row 1 card_last4 = %q, want %q", r1.Metadata["card_last4"], "8089")
+	}
+
+	foundPendingWarn := false
+	for _, w := range res.Warnings {
+		if strings.Contains(strings.ToLower(w), "pending") && strings.Contains(w, "2") {
+			foundPendingWarn = true
+		}
+	}
+	if !foundPendingWarn {
+		t.Fatalf("expected pending skip warning mentioning 2 rows in %v", res.Warnings)
+	}
+}
+
+func TestParseCSV_ReviewEdgeCases(t *testing.T) {
+	// 1. Non-Bilt checking CSV with "Rent Payment - Bilt" must NOT be skipped.
+	checkingCSV := strings.Join([]string{
+		"Date,Description,Amount",
+		"2026-12-15,Rent Payment - Bilt,-3200.00",
+		"2026-12-16,ACH Payment - Bilt Housing,-100.00",
+	}, "\n")
+	chkRes, err := ParseCSV([]byte(checkingCSV))
+	if err != nil {
+		t.Fatalf("ParseCSV checking error: %v", err)
+	}
+	if chkRes.SkippedPayments != 0 || len(chkRes.Rows) != 2 {
+		t.Fatalf("checking Bilt rent rows must not be skipped: skipped=%d rows=%+v", chkRes.SkippedPayments, chkRes.Rows)
+	}
+
+	// 2. Control characters in CSV metadata must be stripped cleanly.
+	ctrlBilt := strings.Join([]string{
+		"Transaction Date,Posted Date,Description,Amount,Card Last 4,Name on Card,Raw Merchant Name",
+		"12/15/2026,12/16/2026,Shop,19.99,43\x0021,Alex\x07 Rivera,RAW\x1b MERCHANT",
+	}, "\n")
+	ctrlRes, err := ParseCSV([]byte(ctrlBilt))
+	if err != nil {
+		t.Fatalf("ParseCSV ctrl Bilt error: %v", err)
+	}
+	meta := ctrlRes.Rows[0].Metadata
+	if meta["card_last4"] != "4321" || meta["card_name"] != "Alex Rivera" || meta["raw_merchant_name"] != "RAW MERCHANT" {
+		t.Fatalf("expected control chars stripped from metadata, got %+v", meta)
+	}
+
+	// 3. Non-Citi CSV (USAA) with Status=Pending must NOT be skipped.
+	usaaPending := strings.Join([]string{
+		"Date,Description,Original Description,Category,Amount,Status",
+		"2026-12-20,TRADER JOE'S #122,TRADER JOE'S #122,Groceries,-45.00,Pending",
+	}, "\n")
+	usaaRes, err := ParseCSV([]byte(usaaPending))
+	if err != nil {
+		t.Fatalf("ParseCSV USAA pending error: %v", err)
+	}
+	if len(usaaRes.Rows) != 1 {
+		t.Fatalf("non-Citi Pending row must not be skipped: %+v", usaaRes)
+	}
+}

@@ -125,7 +125,7 @@ var (
 	nonUSDCurrencyRe = regexp.MustCompile(`(?i)(?:^(?:cad|eur|gbp|aud|jpy|chf|mxn)\s|€|£|[¥￥]|\b(?:cad|eur|gbp|aud|jpy|chf|mxn)$)`)
 	nonJPYCurrencyRe = regexp.MustCompile(`(?i)(?:^(?:usd|cad|eur|gbp|aud|chf|mxn)\s|\$|€|£|\b(?:usd|cad|eur|gbp|aud|chf|mxn)$)`)
 	multiSpaceRe     = regexp.MustCompile(`\s+`)
-	autopayWordRe    = regexp.MustCompile(`\b(?:autopay|auto\s+pay|directpay|automatic\s+(?:payment|pymt)|online\s+(?:payment|pymt)\b.*thank\s+you|mobile\s+(?:payment|pymt)\b.*thank\s+you|epayment\b.*thank\s+you|payment\s*-?\s*thank\s+you|thank\s+you\s+for\s+your\s+payment|payment\s+received|credit\s+card\s+payment)\b`)
+	autopayWordRe    = regexp.MustCompile(`\b(?:autopay|auto\s+pay|directpay|automatic\s+(?:payment|pymt)|online\s+(?:payment|pymt)\b.*thank\s+you|internet\s+(?:payment|pymt)\b.*thank\s+you|mobile\s+(?:payment|pymt)\b.*thank\s+you|epayment\b.*thank\s+you|payment\s*-?\s*thank\s+you|thank\s+you\s+for\s+your\s+payment|payment\s+received|credit\s+card\s+payment|rewards?\s+redeemed\s+for\s+statement\s+credit)\b`)
 )
 
 func collapseSpaces(s string) string {
@@ -570,7 +570,7 @@ func isAutopayOrPayment(description, category, txType string) bool {
 	if desc == "total balance" || strings.HasPrefix(desc, "total balance ") {
 		return true
 	}
-	if desc == "payment" || desc == "online pymt" {
+	if desc == "payment" || desc == "online pymt" || strings.HasPrefix(desc, "payment - bilt") {
 		return true
 	}
 	return autopayWordRe.MatchString(desc)
