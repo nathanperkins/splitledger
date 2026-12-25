@@ -699,7 +699,7 @@ func TestParseSplitwiseJSONInfersFromRepaymentsWhenUsersMissing(t *testing.T) {
 		`Skipped multi-payer expense 2023-06-14 "Multi-to ambiguous"`,
 		`Skipped expense 2023-06-15 "No repayments" ($15.00): missing share and repayment details.`,
 		`Skipped expense 2023-06-16 "Repayments exceed cost" ($10.00): repayments exceed total cost.`,
-		`Skipped expense 2023-06-17 "Self repayment" ($10.00): invalid repayment amounts.`,
+		`Skipped expense 2023-06-17 "Self repayment" ($10.00): invalid repayment amounts (invalid participant (from=100, to=100)).`,
 		`Skipped expense 2023-06-18 "Users present zero payers" ($20.00): no payer found in share details.`,
 		`Imported 2025-11-08 "Lacma" ($50.00) as a solo expense (no repayments in Splitwise; $0.00 balance impact).`,
 	} {

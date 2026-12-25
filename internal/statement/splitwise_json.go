@@ -516,8 +516,8 @@ func collectExpenseUserIDs(exp swExpense) []int64 {
 		rowCurr = ledger.DefaultCurrency
 	}
 	for _, sh := range exp.Users {
-		paid, _, _, _ := parseSWExactMinorForCurrency(string(sh.PaidShare), rowCurr)
-		owed, _, _, _ := parseSWExactMinorForCurrency(string(sh.OwedShare), rowCurr)
+		paid, _, _, _, _ := parseSWAmountMinorForCurrency(string(sh.PaidShare), rowCurr)
+		owed, _, _, _, _ := parseSWAmountMinorForCurrency(string(sh.OwedShare), rowCurr)
 		if paid != 0 || owed != 0 || len(exp.Repayments) == 0 {
 			add(sh.UserID)
 		}
@@ -545,6 +545,293 @@ func parseSWExactMinorForCurrency(raw, currency string) (int64, bool, bool, erro
 		return 0, false, false, nil
 	}
 	return parseAmountMinorForCurrency(s, currency)
+}
+
+const (
+	maxSWJPYRawFracDigits     = 128
+	maxSWJPYTrimmedFracDigits = 32
+)
+
+// parseSWAmountMinorForCurrency parses Splitwise JSON amount strings. For USD (or empty),
+// it delegates strictly to parseSWExactMinorForCurrency. For JPY, it parses strictly via
+// math/big.Rat and rounds half-up to whole yen, returning roundedFrom (trimmed decimal
+// string) when nonzero fractional digits were rounded.
+func parseSWAmountMinorForCurrency(raw, currency string) (amountMinor int64, isCredit bool, hasAmt bool, roundedFrom string, err error) {
+	amountMinor, isCredit, hasAmt, roundedFrom, _, err = parseSWAmountAndRatForCurrency(raw, currency)
+	return amountMinor, isCredit, hasAmt, roundedFrom, err
+}
+
+func parseSWAmountAndRatForCurrency(raw, currency string) (amountMinor int64, isCredit bool, hasAmt bool, roundedFrom string, exactRat *big.Rat, err error) {
+	curr := strings.ToUpper(strings.TrimSpace(currency))
+	if curr != "JPY" {
+		amt, cred, ok, pErr := parseSWExactMinorForCurrency(raw, currency)
+		return amt, cred, ok, "", nil, pErr
+	}
+
+	rat, cred, ok, trimmed, jpyErr := parseSWJPYDecimal(raw)
+	if jpyErr != nil {
+		return 0, false, false, "", nil, jpyErr
+	}
+	if !ok {
+		return 0, cred, false, "", nil, nil
+	}
+	rounded, rErr := roundRatHalfUp(rat, raw)
+	if rErr != nil {
+		return 0, false, false, "", nil, rErr
+	}
+	return rounded.Int64(), cred, true, trimmed, rat, nil
+}
+
+// parseSWJPYDecimal strictly parses a JPY decimal string (accepting optional sign,
+// parens, CR/DB/DR markers, JPY/¥/￥ markers, and commas) into an exact *big.Rat.
+// It rejects double signs, mismatched currency markers, non-numeric input, and
+// oversized digit lengths. When nonzero fractional digits exist, trimmed returns a
+// normalized decimal representation (e.g., "8.22", "-100.5").
+func parseSWJPYDecimal(raw string) (rat *big.Rat, isCredit bool, hasAmt bool, trimmed string, err error) {
+	s := strings.TrimSpace(strings.TrimPrefix(raw, "\xef\xbb\xbf"))
+	if s == "" {
+		return nil, false, false, "", nil
+	}
+	if nonJPYCurrencyRe.MatchString(s) {
+		return nil, false, false, "", fmt.Errorf("currency marker does not match JPY in %q", raw)
+	}
+
+	signCount := 0
+	neg := false
+
+	upper := strings.ToUpper(s)
+	switch {
+	case strings.HasSuffix(upper, " CR"):
+		isCredit = true
+		s = strings.TrimSpace(s[:len(s)-3])
+	case strings.HasSuffix(upper, "CR") && len(s) > 2 && s[len(s)-3] >= '0' && s[len(s)-3] <= '9':
+		isCredit = true
+		s = strings.TrimSpace(s[:len(s)-2])
+	case strings.HasSuffix(upper, " DB"), strings.HasSuffix(upper, " DR"):
+		s = strings.TrimSpace(s[:len(s)-3])
+	case (strings.HasSuffix(upper, "DB") || strings.HasSuffix(upper, "DR")) && len(s) > 2 && s[len(s)-3] >= '0' && s[len(s)-3] <= '9':
+		s = strings.TrimSpace(s[:len(s)-2])
+	}
+
+	if strings.HasPrefix(s, "-") {
+		signCount++
+		neg = true
+		s = strings.TrimSpace(s[1:])
+	} else if strings.HasPrefix(s, "+") {
+		signCount++
+		s = strings.TrimSpace(s[1:])
+	}
+	if strings.HasSuffix(s, "-") {
+		signCount++
+		neg = true
+		s = strings.TrimSpace(s[:len(s)-1])
+	} else if strings.HasSuffix(s, "+") {
+		signCount++
+		s = strings.TrimSpace(s[:len(s)-1])
+	}
+	if signCount > 1 {
+		return nil, false, false, "", fmt.Errorf("invalid double-signed amount %q", raw)
+	}
+
+	if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") && len(s) > 2 {
+		if signCount > 0 {
+			return nil, false, false, "", fmt.Errorf("invalid double-signed amount %q", raw)
+		}
+		signCount++
+		neg = true
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+
+	if nonJPYCurrencyRe.MatchString(s) {
+		return nil, false, false, "", fmt.Errorf("currency marker does not match JPY in %q", raw)
+	}
+
+	s = jpyPrefixRe.ReplaceAllString(s, "")
+	s = jpySuffixRe.ReplaceAllString(s, "")
+	s = strings.TrimSpace(s)
+
+	if strings.HasPrefix(s, "-") {
+		if signCount > 0 {
+			return nil, false, false, "", fmt.Errorf("invalid double-signed amount %q", raw)
+		}
+		neg = true
+		s = strings.TrimSpace(s[1:])
+	} else if strings.HasPrefix(s, "+") {
+		if signCount > 0 {
+			return nil, false, false, "", fmt.Errorf("invalid double-signed amount %q", raw)
+		}
+		s = strings.TrimSpace(s[1:])
+	}
+
+	s = strings.ReplaceAll(s, ",", "")
+	if s == "" {
+		return nil, isCredit, false, "", nil
+	}
+
+	dotParts := strings.Split(s, ".")
+	if len(dotParts) > 2 {
+		return nil, false, false, "", fmt.Errorf("invalid amount %q", raw)
+	}
+	wholeStr := dotParts[0]
+	fracStr := ""
+	if len(dotParts) == 2 {
+		fracStr = dotParts[1]
+	}
+	if wholeStr == "" && fracStr == "" {
+		return nil, false, false, "", fmt.Errorf("invalid amount %q", raw)
+	}
+	if wholeStr == "" {
+		wholeStr = "0"
+	}
+	for i := 0; i < len(wholeStr); i++ {
+		if wholeStr[i] < '0' || wholeStr[i] > '9' {
+			return nil, false, false, "", fmt.Errorf("invalid amount %q", raw)
+		}
+	}
+	if len(fracStr) > maxSWJPYRawFracDigits {
+		return nil, false, false, "", fmt.Errorf("fractional JPY amount %q has too many decimal digits", raw)
+	}
+	for i := 0; i < len(fracStr); i++ {
+		if fracStr[i] < '0' || fracStr[i] > '9' {
+			return nil, false, false, "", fmt.Errorf("invalid amount %q", raw)
+		}
+	}
+
+	trimmedWhole := strings.TrimLeft(wholeStr, "0")
+	if len(trimmedWhole) > 21 {
+		return nil, false, false, "", fmt.Errorf("amount %q exceeds maximum ledger limit", raw)
+	}
+	if trimmedWhole == "" {
+		trimmedWhole = "0"
+	}
+
+	trimmedFrac := strings.TrimRight(fracStr, "0")
+	if len(trimmedFrac) > maxSWJPYTrimmedFracDigits {
+		return nil, false, false, "", fmt.Errorf("fractional JPY amount %q has too many decimal digits", raw)
+	}
+
+	num, ok := new(big.Int).SetString(trimmedWhole+trimmedFrac, 10)
+	if !ok {
+		return nil, false, false, "", fmt.Errorf("invalid amount %q", raw)
+	}
+	denom := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(len(trimmedFrac))), nil)
+	rat = new(big.Rat).SetFrac(num, denom)
+	if neg && rat.Sign() != 0 {
+		rat.Neg(rat)
+	}
+	if trimmedFrac != "" {
+		trimmed = trimmedWhole + "." + trimmedFrac
+		if neg {
+			trimmed = "-" + trimmed
+		}
+	}
+	return rat, isCredit, true, trimmed, nil
+}
+
+// roundRatHalfUp rounds a rational number half-up on magnitude (2*rem >= denom),
+// preserving sign, and enforces ledger.MaxLedgerAmountMinor.
+func roundRatHalfUp(r *big.Rat, raw string) (*big.Int, error) {
+	neg := r.Sign() < 0
+	abs := new(big.Rat).Abs(r)
+	denom := abs.Denom()
+	quot, rem := new(big.Int).QuoRem(abs.Num(), denom, new(big.Int))
+	if new(big.Int).Lsh(rem, 1).Cmp(denom) >= 0 {
+		quot.Add(quot, big.NewInt(1))
+	}
+	if quot.Cmp(maxLedgerBig) > 0 {
+		return nil, fmt.Errorf("amount %q exceeds maximum ledger limit", raw)
+	}
+	if neg && quot.Sign() != 0 {
+		quot.Neg(quot)
+	}
+	return quot, nil
+}
+
+type swRoundedShare struct {
+	userID   int64
+	rounded  int64
+	exactRat *big.Rat
+}
+
+// adjustRoundedJPYShares adjusts rounded whole-yen shares by ±1 deterministically so
+// their sum matches the target (delta = currentSum - target), prioritizing entries with
+// the largest rounding error in the adjustment direction (tie-breaking by userID, then index).
+func adjustRoundedJPYShares(items []swRoundedShare, delta int64) {
+	if delta == 0 || len(items) == 0 {
+		return
+	}
+	order := make([]int, len(items))
+	for i := range order {
+		order[i] = i
+	}
+	errRat := func(idx int) *big.Rat {
+		return new(big.Rat).Sub(big.NewRat(items[idx].rounded, 1), items[idx].exactRat)
+	}
+	if delta > 0 {
+		slices.SortFunc(order, func(a, b int) int {
+			if c := errRat(b).Cmp(errRat(a)); c != 0 {
+				return c
+			}
+			if items[a].userID != items[b].userID {
+				if items[a].userID < items[b].userID {
+					return -1
+				}
+				return 1
+			}
+			if a < b {
+				return -1
+			}
+			if a > b {
+				return 1
+			}
+			return 0
+		})
+		for delta > 0 {
+			progressed := false
+			for _, idx := range order {
+				if delta == 0 {
+					break
+				}
+				if items[idx].rounded > 0 {
+					items[idx].rounded--
+					delta--
+					progressed = true
+				}
+			}
+			if !progressed {
+				break
+			}
+		}
+		return
+	}
+	need := -delta
+	slices.SortFunc(order, func(a, b int) int {
+		if c := errRat(a).Cmp(errRat(b)); c != 0 {
+			return c
+		}
+		if items[a].userID != items[b].userID {
+			if items[a].userID < items[b].userID {
+				return -1
+			}
+			return 1
+		}
+		if a < b {
+			return -1
+		}
+		if a > b {
+			return 1
+		}
+		return 0
+	})
+	for need > 0 {
+		for _, idx := range order {
+			if need == 0 {
+				break
+			}
+			items[idx].rounded++
+			need--
+		}
+	}
 }
 
 func mapSplitwiseCategory(cat *swCategory) string {
@@ -756,7 +1043,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			continue
 		}
 
-		costMinor, _, hasCost, costErr := parseSWExactMinorForCurrency(string(exp.Cost), rowCurrency)
+		costMinor, _, hasCost, costRoundedFrom, costRat, costErr := parseSWAmountAndRatForCurrency(string(exp.Cost), rowCurrency)
 		if costErr != nil || !hasCost || costMinor <= 0 {
 			skipped.NonPositive++
 			continue
@@ -840,12 +1127,15 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			// repayments[{ from: recipient, to: payer, amount }] -> payer pays recipient.
 			var fromSW, toSW int64
 			var stMinor int64
+			var repRoundedFrom string
 			switch len(exp.Repayments) {
 			case 1:
 				rep := exp.Repayments[0]
-				amt, _, hasAmt, repErr := parseSWExactMinorForCurrency(string(rep.Amount), rowCurrency)
+				amt, _, hasAmt, rRounded, repErr := parseSWAmountMinorForCurrency(string(rep.Amount), rowCurrency)
 				if repErr != nil || !hasAmt || amt <= 0 {
 					amt = costMinor
+				} else {
+					repRoundedFrom = rRounded
 				}
 				fromSW = rep.To
 				toSW = rep.From
@@ -853,8 +1143,8 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			case 0:
 				var payers, recipients []int64
 				for _, sh := range exp.Users {
-					p, _, _, _ := parseSWExactMinorForCurrency(string(sh.PaidShare), rowCurrency)
-					o, _, _, _ := parseSWExactMinorForCurrency(string(sh.OwedShare), rowCurrency)
+					p, _, _, _, _ := parseSWAmountMinorForCurrency(string(sh.PaidShare), rowCurrency)
+					o, _, _, _, _ := parseSWAmountMinorForCurrency(string(sh.OwedShare), rowCurrency)
 					if p > 0 {
 						payers = append(payers, sh.UserID)
 					}
@@ -901,6 +1191,13 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				skipped.NonPositive++
 				warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): converted amount rounds to zero in %s.", dateISO, desc, rowCostLabel, canonicalCurrency))
 				continue
+			}
+			if costRoundedFrom != "" {
+				warnings = append(warnings, fmt.Sprintf("Rounded fractional JPY cost %q → %s on %s %q — verify currency if this looks like USD.", costRoundedFrom, rowCostLabel, dateISO, desc))
+			}
+			if len(exp.Repayments) == 1 && repRoundedFrom != "" && repRoundedFrom != costRoundedFrom {
+				stLabel := ledger.FormatMinorCurrency(stMinor, rowCurrency)
+				warnings = append(warnings, fmt.Sprintf("Rounded fractional JPY repayment %q → %s on %s %q — verify currency if this looks like USD.", repRoundedFrom, stLabel, dateISO, desc))
 			}
 
 			if isPreCutoff {
@@ -968,31 +1265,72 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				}
 			} else {
 				var (
-					repayBad    bool
-					repayExceed bool
-					repaySum    = new(big.Int)
-					costBig     = big.NewInt(costMinor)
-					toSet       = make(map[int64]bool)
+					repayBad        bool
+					repayBadReason  string
+					repayExceed     bool
+					repaySum        = new(big.Int)
+					unroundedRepSum = new(big.Rat)
+					repShares       = make([]swRoundedShare, 0, len(exp.Repayments))
+					costBig         = big.NewInt(costMinor)
+					toSet           = make(map[int64]bool)
 				)
 				for _, rep := range exp.Repayments {
-					amt, _, hasAmt, rErr := parseSWExactMinorForCurrency(string(rep.Amount), rowCurrency)
-					if rErr != nil || !hasAmt || amt <= 0 || rep.From == 0 || rep.To == 0 || rep.From == rep.To {
+					amt, _, hasAmt, _, repRat, rErr := parseSWAmountAndRatForCurrency(string(rep.Amount), rowCurrency)
+					if rErr != nil {
 						repayBad = true
+						repayBadReason = rErr.Error()
+						break
+					}
+					if !hasAmt {
+						repayBad = true
+						repayBadReason = "missing amount"
+						break
+					}
+					if (repRat != nil && repRat.Sign() <= 0) || (repRat == nil && amt <= 0) {
+						repayBad = true
+						repayBadReason = fmt.Sprintf("zero/invalid amount %q", string(rep.Amount))
+						break
+					}
+					if rep.From == 0 || rep.To == 0 || rep.From == rep.To {
+						repayBad = true
+						repayBadReason = fmt.Sprintf("invalid participant (from=%d, to=%d)", rep.From, rep.To)
 						break
 					}
 					toSet[rep.To] = true
 					payerSW = rep.To
 					repaySum.Add(repaySum, big.NewInt(amt))
-					if repaySum.Cmp(costBig) > 0 {
+					if repRat != nil {
+						unroundedRepSum.Add(unroundedRepSum, repRat)
+					}
+					repShares = append(repShares, swRoundedShare{
+						userID:   rep.From,
+						rounded:  amt,
+						exactRat: repRat,
+					})
+					if rowCurrency != "JPY" && repaySum.Cmp(costBig) > 0 {
 						repayExceed = true
 						break
 					}
-					owedBySW[rep.From] += amt
 				}
 				if repayBad {
 					skipped.NonPositive++
-					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid repayment amounts.", dateISO, desc, rowCostLabel))
+					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid repayment amounts (%s).", dateISO, desc, rowCostLabel, repayBadReason))
 					continue
+				}
+				if rowCurrency == "JPY" && costRat != nil && unroundedRepSum.Cmp(costRat) > 0 {
+					repayExceed = true
+				} else if repaySum.Cmp(costBig) > 0 {
+					if rowCurrency == "JPY" && costRat != nil {
+						diff := new(big.Int).Sub(repaySum, costBig)
+						if diff.IsInt64() {
+							adjustRoundedJPYShares(repShares, diff.Int64())
+							repaySum.Set(costBig)
+						} else {
+							repayExceed = true
+						}
+					} else {
+						repayExceed = true
+					}
 				}
 				if repayExceed {
 					skipped.MultiPayer++
@@ -1004,6 +1342,11 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 					warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, rowCostLabel))
 					continue
 				}
+				for _, s := range repShares {
+					if s.rounded > 0 {
+						owedBySW[s.userID] += s.rounded
+					}
+				}
 				payerOwed := new(big.Int).Sub(costBig, repaySum).Int64()
 				if payerOwed > 0 {
 					owedBySW[payerSW] += payerOwed
@@ -1013,21 +1356,51 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				payerPaid = costMinor
 			}
 		} else {
+			var (
+				unroundedOwedSum = new(big.Rat)
+				owedShares       = make([]swRoundedShare, 0, len(exp.Users))
+			)
 			for _, sh := range exp.Users {
-				paid, _, _, pErr := parseSWExactMinorForCurrency(string(sh.PaidShare), rowCurrency)
-				owed, _, _, oErr := parseSWExactMinorForCurrency(string(sh.OwedShare), rowCurrency)
-				if pErr != nil || oErr != nil || paid < 0 || owed < 0 {
+				paid, _, _, _, paidRat, pErr := parseSWAmountAndRatForCurrency(string(sh.PaidShare), rowCurrency)
+				owed, _, _, _, owedRat, oErr := parseSWAmountAndRatForCurrency(string(sh.OwedShare), rowCurrency)
+				if pErr != nil || oErr != nil || (paidRat != nil && paidRat.Sign() < 0) || (paidRat == nil && paid < 0) || (owedRat != nil && owedRat.Sign() < 0) || (owedRat == nil && owed < 0) {
 					shareBad = true
 					break
 				}
-				if paid > 0 {
+				if (paidRat != nil && paidRat.Sign() > 0) || (paidRat == nil && paid > 0) {
 					payerCount++
 					payerSW = sh.UserID
 					payerPaid = paid
 				}
-				if owed > 0 {
-					owedBySW[sh.UserID] += owed
-					owedSum.Add(owedSum, big.NewInt(owed))
+				if (owedRat != nil && owedRat.Sign() > 0) || (owedRat == nil && owed > 0) {
+					if owedRat != nil {
+						unroundedOwedSum.Add(unroundedOwedSum, owedRat)
+						owedShares = append(owedShares, swRoundedShare{
+							userID:   sh.UserID,
+							rounded:  owed,
+							exactRat: owedRat,
+						})
+					}
+					if owed > 0 {
+						owedBySW[sh.UserID] += owed
+						owedSum.Add(owedSum, big.NewInt(owed))
+					}
+				}
+			}
+			if !shareBad && payerCount == 1 && rowCurrency == "JPY" && costRat != nil {
+				costBig := big.NewInt(costMinor)
+				if owedSum.Cmp(costBig) != 0 && unroundedOwedSum.Cmp(costRat) == 0 {
+					diff := new(big.Int).Sub(owedSum, costBig)
+					if diff.IsInt64() {
+						adjustRoundedJPYShares(owedShares, diff.Int64())
+						owedBySW = make(map[int64]int64, len(owedShares))
+						for _, s := range owedShares {
+							if s.rounded > 0 {
+								owedBySW[s.userID] += s.rounded
+							}
+						}
+						owedSum.Set(costBig)
+					}
 				}
 			}
 		}
@@ -1086,6 +1459,9 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			if err != nil {
 				return SplitwiseParseResult{}, fmt.Errorf("convert exact splits for %q on %s: %w", desc, dateISO, err)
 			}
+		}
+		if costRoundedFrom != "" {
+			warnings = append(warnings, fmt.Sprintf("Rounded fractional JPY cost %q → %s on %s %q — verify currency if this looks like USD.", costRoundedFrom, rowCostLabel, dateISO, desc))
 		}
 
 		if isPreCutoff {
