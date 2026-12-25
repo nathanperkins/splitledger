@@ -100,7 +100,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             top_line_btn = page.locator(".settlement-line button.settlement-pill-btn").first
             expect(top_line_btn).to_be_visible()
             expect(top_line_btn).to_contain_text(
-                "Settled up · Dec 15 (C3) · You paid Alex $90.00 via Venmo"
+                "Settled up · Dec 15 · You paid Alex $90.00 via Venmo"
             )
             top_line_btn.click()
 
