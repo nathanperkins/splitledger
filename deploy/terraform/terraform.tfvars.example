@@ -13,3 +13,5 @@ zone   = "us-west1-b"
 # backup_retention_days  = 30
 # enable_oslogin         = true
 # github_repository      = "nathanperkins/splitledger"
+# billing_account_id     = "XXXXXX-XXXXXX-XXXXXX"  # from: gcloud billing accounts list
+# monthly_budget_usd     = 5

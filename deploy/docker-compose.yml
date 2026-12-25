@@ -24,6 +24,11 @@ services:
     volumes:
       - /var/lib/splitledger:/data
     stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   cloudflared:
     # Bump periodically to track Cloudflare Tunnel security updates:
@@ -51,3 +56,8 @@ services:
     depends_on:
       splitledger:
         condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

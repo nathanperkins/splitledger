@@ -88,6 +88,7 @@ echo "==> Waiting for /api/health..."
 for i in $(seq 1 15); do
   if curl -sf --max-time 5 http://127.0.0.1:8080/api/health >/dev/null </dev/null; then
     echo "Healthy on attempt ${i}!"
+    sudo docker image prune -f >/dev/null </dev/null || true
     sudo docker compose -f "${REMOTE_DIR}/docker-compose.yml" --env-file "$ENV_FILE" ps </dev/null
     exit 0
   fi

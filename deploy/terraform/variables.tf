@@ -102,6 +102,28 @@ variable "github_repository" {
   }
 }
 
+variable "billing_account_id" {
+  description = "Optional GCP billing account ID (XXXXXX-XXXXXX-XXXXXX) to create a monthly billing budget alert. Leave empty to disable."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.billing_account_id == "" || can(regex("^[A-Z0-9]{6}-[A-Z0-9]{6}-[A-Z0-9]{6}$", var.billing_account_id))
+    error_message = "billing_account_id must be empty or match XXXXXX-XXXXXX-XXXXXX (from `gcloud billing accounts list`)."
+  }
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly budget threshold in USD for the billing budget alert (emails at 50% actual, 100% actual, and 100% forecasted)."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.monthly_budget_usd >= 1 && var.monthly_budget_usd <= 1000 && floor(var.monthly_budget_usd) == var.monthly_budget_usd
+    error_message = "monthly_budget_usd must be a whole integer between 1 and 1000."
+  }
+}
+
 locals {
   backup_bucket_name = var.backup_bucket_name != "" ? var.backup_bucket_name : "${var.project_id}-splitledger-backups"
 }

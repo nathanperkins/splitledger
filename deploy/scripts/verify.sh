@@ -37,6 +37,14 @@ echo ''
 echo '--- Disk & Memory ---'
 df -h / /var/lib/splitledger
 free -h
+echo ''
+echo '--- Reboot Status ---'
+if [[ -f /var/run/reboot-required ]]; then
+  echo 'Reboot required (run: sudo reboot via task deploy:ssh)'
+  cat /var/run/reboot-required.pkgs 2>/dev/null || true
+else
+  echo 'No reboot required.'
+fi
 REMOTE
 
 echo ""
