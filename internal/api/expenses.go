@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -697,6 +698,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		auditAfter := expenseAuditState{
 			Payee:               payee,
 			Description:         desc,
+			Icon:                icon,
 			ExpenseDate:         expDate,
 			AmountMinor:         splitRes.TotalMinor,
 			Currency:            fxRes.canonicalCurrency,
@@ -711,6 +713,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			Category:            category,
 			Tags:                normTags,
 			Metadata:            metadata,
+			ReceiptURI:          receiptURI.String,
 		}
 		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, ledger.FormatMinorCurrency(splitRes.TotalMinor, fxRes.canonicalCurrency))
 		pushBody = summary
@@ -1192,8 +1195,68 @@ type expenseUpdateResult struct {
 	Detail    ExpenseDetailDTO
 	Updated   sqlc.Expense
 	PushBody  string
+	NoOp      bool
 	AdjDelta  int64
 	AdjDetail string
+}
+
+func nullInt64Equal(a, b sql.NullInt64) bool {
+	return a.Valid == b.Valid && (!a.Valid || a.Int64 == b.Int64)
+}
+
+func nullStringEqual(a, b sql.NullString) bool {
+	return a.Valid == b.Valid && (!a.Valid || a.String == b.String)
+}
+
+func stringSetsEqual(a, b []string) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	sa := slices.Clone(a)
+	sb := slices.Clone(b)
+	slices.Sort(sa)
+	slices.Sort(sb)
+	sa = slices.Compact(sa)
+	sb = slices.Compact(sb)
+	return slices.Equal(sa, sb)
+}
+
+func expenseSplitsEqual(existing []sqlc.ExpenseSplit, next []ledger.SplitShare) bool {
+	if len(existing) != len(next) {
+		return false
+	}
+	byUser := make(map[string]sqlc.ExpenseSplit, len(existing))
+	for _, sp := range existing {
+		byUser[sp.UserID] = sp
+	}
+	if len(byUser) != len(existing) {
+		return false
+	}
+	for _, sh := range next {
+		prev, ok := byUser[sh.UserID]
+		if !ok || prev.OwedMinor != sh.OwedMinor || prev.ShareValue != sh.ShareValue {
+			return false
+		}
+	}
+	return true
+}
+
+func expenseItemsEqual(existing []sqlc.ExpenseItem, next []ExpenseItemDTO) bool {
+	if len(existing) != len(next) {
+		return false
+	}
+	for i := range existing {
+		oldIt := existing[i]
+		newIt := next[i]
+		if oldIt.ID != newIt.ID ||
+			oldIt.Name != newIt.Name ||
+			oldIt.AmountMinor != newIt.AmountMinor ||
+			int(oldIt.Quantity) != newIt.Quantity ||
+			!stringSetsEqual(parseStringSliceJSON(oldIt.AssignedUserIdsJson), newIt.AssignedUserIDs) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *server) applyExpenseUpdateTx(
@@ -1343,6 +1406,49 @@ func (s *server) applyExpenseUpdateTx(
 		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
 	}
 
+	existingTags := parseTagsJSON(existing.TagsJson)
+	existingMeta := parseMetadataJSON(existing.MetadataJson)
+	nextFingerprint := nullableFingerprint(expDate, splitRes.TotalMinor, expenseMatchKey(payee, desc))
+	fxUnchanged := true
+	if fxUpdate != nil {
+		origAmt, origCurr, fxRate, fxRateDate, fxSource := fxUpdate.dbColumns()
+		fxUnchanged = currency == existing.Currency &&
+			nullInt64Equal(existing.OriginalAmountMinor, origAmt) &&
+			nullStringEqual(existing.OriginalCurrency, origCurr) &&
+			nullStringEqual(existing.FxRate, fxRate) &&
+			nullStringEqual(existing.FxRateDate, fxRateDate) &&
+			existing.FxSource == fxSource
+	}
+	isNoOp := payee == existing.Payee &&
+		desc == existing.Description &&
+		icon == existing.Icon &&
+		category == existingCategory &&
+		stringSetsEqual(existingTags, tags) &&
+		maps.Equal(existingMeta, metadata) &&
+		expDate == existing.ExpenseDate &&
+		splitRes.TotalMinor == existing.AmountMinor &&
+		currency == existing.Currency &&
+		fxUnchanged &&
+		paidBy == existing.PaidByUserID &&
+		mode == existing.SplitMode &&
+		expenseSplitsEqual(existingSplits, splitRes.Shares) &&
+		taxMinor == existing.TaxMinor &&
+		tipMinor == existing.TipMinor &&
+		(!itemsReplaced || expenseItemsEqual(existingItems, dtoItems)) &&
+		nullStringEqual(existing.ReceiptUri, receiptURI) &&
+		nullStringEqual(existing.ImportFingerprint, nextFingerprint)
+	if isNoOp {
+		detail, err := s.loadExpenseDetailTx(ctx, q, group.ID, existing.ID, caller.ID)
+		if err != nil {
+			return expenseUpdateResult{}, err
+		}
+		return expenseUpdateResult{
+			Detail:  detail,
+			Updated: existing,
+			NoOp:    true,
+		}, nil
+	}
+
 	// Protect active refunds against lowering expense total below the refunded sum,
 	// and protect items-mode refunds against losing referenced items, lowering
 	// quantity below already-refunded amounts, or switching away from itemized mode.
@@ -1423,6 +1529,7 @@ func (s *server) applyExpenseUpdateTx(
 	beforeState := expenseAuditState{
 		Payee:               existing.Payee,
 		Description:         existing.Description,
+		Icon:                existing.Icon,
 		ExpenseDate:         existing.ExpenseDate,
 		AmountMinor:         existing.AmountMinor,
 		Currency:            existing.Currency,
@@ -1435,8 +1542,9 @@ func (s *server) applyExpenseUpdateTx(
 		SplitMode:           existing.SplitMode,
 		Splits:              beforeOwed,
 		Category:            existingCategory,
-		Tags:                parseTagsJSON(existing.TagsJson),
-		Metadata:            parseMetadataJSON(existing.MetadataJson),
+		Tags:                existingTags,
+		Metadata:            existingMeta,
+		ReceiptURI:          existing.ReceiptUri.String,
 	}
 
 	now := db.NowRFC3339()
@@ -1455,7 +1563,7 @@ func (s *server) applyExpenseUpdateTx(
 		TaxMinor:          taxMinor,
 		TipMinor:          tipMinor,
 		ReceiptUri:        receiptURI,
-		ImportFingerprint: nullableFingerprint(expDate, splitRes.TotalMinor, expenseMatchKey(payee, desc)),
+		ImportFingerprint: nextFingerprint,
 		UpdatedAt:         now,
 		ID:                existing.ID,
 		GroupID:           group.ID,
@@ -1559,6 +1667,7 @@ func (s *server) applyExpenseUpdateTx(
 	afterState := expenseAuditState{
 		Payee:               updated.Payee,
 		Description:         updated.Description,
+		Icon:                updated.Icon,
 		ExpenseDate:         updated.ExpenseDate,
 		AmountMinor:         updated.AmountMinor,
 		Currency:            updated.Currency,
@@ -1573,6 +1682,7 @@ func (s *server) applyExpenseUpdateTx(
 		Category:            updated.Category,
 		Tags:                tags,
 		Metadata:            metadata,
+		ReceiptURI:          updated.ReceiptUri.String,
 		AdjDeltaMinor:       adjDelta,
 		AdjDetail:           adjDetail,
 	}
@@ -1666,12 +1776,14 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 		return nil, huma.Error500InternalServerError("failed to update expense")
 	}
 
-	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
-		Title: groupName,
-		Body:  res.PushBody,
-		URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(res.Detail.ID),
-		Tag:   "expense-" + res.Detail.ID,
-	})
+	if !res.NoOp {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  res.PushBody,
+			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(res.Detail.ID),
+			Tag:   "expense-" + res.Detail.ID,
+		})
+	}
 
 	return &expenseDetailOutput{Body: res.Detail}, nil
 }
@@ -1766,6 +1878,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 		beforeState := expenseAuditState{
 			Payee:               existing.Payee,
 			Description:         existing.Description,
+			Icon:                existing.Icon,
 			ExpenseDate:         existing.ExpenseDate,
 			AmountMinor:         existing.AmountMinor,
 			Currency:            existing.Currency,
@@ -1778,10 +1891,12 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			SplitMode:           existing.SplitMode,
 			Splits:              owed,
 			Category:            existing.Category,
+			ReceiptURI:          existing.ReceiptUri.String,
 		}
 		afterState := expenseAuditState{
 			Payee:         deleted.Payee,
 			Description:   deleted.Description,
+			Icon:          deleted.Icon,
 			ExpenseDate:   deleted.ExpenseDate,
 			AmountMinor:   0,
 			Currency:      deleted.Currency,
@@ -1789,6 +1904,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			SplitMode:     deleted.SplitMode,
 			Splits:        map[string]int64{},
 			Category:      deleted.Category,
+			ReceiptURI:    deleted.ReceiptUri.String,
 			Deleted:       true,
 			AdjDeltaMinor: adjDelta,
 			AdjDetail:     adjDetail,
@@ -1896,6 +2012,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 		afterState := expenseAuditState{
 			Payee:               restored.Payee,
 			Description:         restored.Description,
+			Icon:                restored.Icon,
 			ExpenseDate:         restored.ExpenseDate,
 			AmountMinor:         restored.AmountMinor,
 			Currency:            restored.Currency,
@@ -1908,6 +2025,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			SplitMode:           restored.SplitMode,
 			Splits:              owed,
 			Category:            restored.Category,
+			ReceiptURI:          restored.ReceiptUri.String,
 			AdjDeltaMinor:       adjDelta,
 			AdjDetail:           adjDetail,
 		}

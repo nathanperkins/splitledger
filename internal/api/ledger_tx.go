@@ -212,6 +212,7 @@ type EditPreviewResponse struct {
 type expenseAuditState struct {
 	Payee               string            `json:"payee,omitempty"`
 	Description         string            `json:"description"`
+	Icon                string            `json:"icon,omitempty"`
 	ExpenseDate         string            `json:"expense_date"`
 	AmountMinor         int64             `json:"amount_minor"`
 	Currency            string            `json:"currency,omitempty"`
@@ -226,6 +227,7 @@ type expenseAuditState struct {
 	Category            string            `json:"category,omitempty"`
 	Tags                []string          `json:"tags,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
+	ReceiptURI          string            `json:"receipt_uri,omitempty"`
 	Deleted             bool              `json:"deleted,omitempty"`
 	AdjDeltaMinor       int64             `json:"adjustment_delta_minor,omitempty"`
 	AdjDetail           string            `json:"adjustment_detail,omitempty"`
@@ -2003,6 +2005,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		auditState := expenseAuditState{
 			Payee:               exp.Payee,
 			Description:         exp.Description,
+			Icon:                exp.Icon,
 			ExpenseDate:         exp.ExpenseDate,
 			AmountMinor:         exp.AmountMinor,
 			Currency:            exp.Currency,
@@ -2017,6 +2020,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			Category:            expCategory,
 			Tags:                expTags,
 			Metadata:            expMeta,
+			ReceiptURI:          exp.ReceiptUri.String,
 		}
 		if earliestEditBeforeJSON != "" {
 			var beforeState expenseAuditState

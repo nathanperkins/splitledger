@@ -1842,6 +1842,7 @@ func (s *server) commitImportExpenseRowTx(
 	auditAfter := expenseAuditState{
 		Payee:               row.Payee,
 		Description:         row.Description,
+		Icon:                icon,
 		ExpenseDate:         row.RowDate,
 		AmountMinor:         splitRes.TotalMinor,
 		Currency:            rowFX.canonicalCurrency,

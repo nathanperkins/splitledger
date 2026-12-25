@@ -1695,6 +1695,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 		auditAfter := expenseAuditState{
 			Payee:        rule.Payee,
 			Description:  rule.Description,
+			Icon:         rule.Icon,
 			ExpenseDate:  effectiveDate,
 			AmountMinor:  splitRes.TotalMinor,
 			PaidByUserID: effectivePaidBy,
