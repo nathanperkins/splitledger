@@ -169,7 +169,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(settings_panel.get_by_role("heading", name="Recurring Bills")).to_be_visible()
 
             # Verify active recurring bill appears on Settings (and not on Spending).
-            expect(settings_panel.locator(".recurring-row").filter(has_text="Sonic Fiber Internet")).to_be_visible()
+            expect(settings_panel.locator(".recurring-row").filter(has_text="Fiber Internet")).to_be_visible()
 
             assert_single_row_tab_bar(page, "desktop-light-settings")
             assert_no_horizontal_overflow(page, "desktop-light-settings")

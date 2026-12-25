@@ -45,11 +45,13 @@ func isSeedDemoDisabled(raw string) bool {
 	return !enabled
 }
 
-// RunIfDevEmpty seeds rich demo users, groups, multi-month expenses,
-// settlements, adjustments, refunds, recurring rules, a private statement
-// import draft, comments, reactions, and a soft-deleted expense strictly when
-// DevAuthEnabled is true, SeedDemoEnv is not disabled ("false", "0", "no",
-// "off", etc.), and the users table is empty.
+// RunIfDevEmpty seeds rich demo users, groups (Household, Tahoe Trip, Costa Rica
+// Trip, and Japan Trip), multi-month expenses, multi-currency FX entries and
+// reconciled JPY settlements, adjustments, refunds, recurring rules, private
+// statement and Splitwise import drafts plus a completed Splitwise import batch,
+// comments, reactions, and a soft-deleted expense strictly when DevAuthEnabled
+// is true, SeedDemoEnv is not disabled ("false", "0", "no", "off", etc.), and
+// the users table is empty.
 //
 // All ledger mutations execute directly against opts.Router.ServeHTTP using
 // signed session cookies (without importing net/http/httptest, keeping
@@ -74,7 +76,7 @@ func RunIfDevEmpty(ctx context.Context, opts Options) (seeded bool, retErr error
 	}
 
 	createdUserIDs := make([]string, 0, 4)
-	createdGroupIDs := make([]string, 0, 3)
+	createdGroupIDs := make([]string, 0, 4)
 	succeeded := false
 	defer func() {
 		if !succeeded {
@@ -174,6 +176,14 @@ func RunIfDevEmpty(ctx context.Context, opts Options) (seeded bool, retErr error
 	costaRicaID, err := seedCostaRicaTrip(ctx, c, alex, sam, jordan, taylor)
 	if costaRicaID != "" {
 		createdGroupIDs = append(createdGroupIDs, costaRicaID)
+	}
+	if err != nil {
+		return false, err
+	}
+
+	japanID, err := seedJapanTrip(ctx, opts.Queries, c, alex, sam, jordan)
+	if japanID != "" {
+		createdGroupIDs = append(createdGroupIDs, japanID)
 	}
 	if err != nil {
 		return false, err
@@ -344,6 +354,10 @@ func (c *apiClient) do(ctx context.Context, userID, method, path string, body an
 }
 
 func (c *apiClient) doMultipartCSV(ctx context.Context, userID, path, filename, csvContent string, wantStatus int, out any) error {
+	return c.doMultipartFile(ctx, userID, path, filename, "text/csv; charset=utf-8", csvContent, nil, wantStatus, out)
+}
+
+func (c *apiClient) doMultipartFile(ctx context.Context, userID, path, filename, contentType, content string, fields map[string]string, wantStatus int, out any) error {
 	cookie, err := c.cookieFor(userID)
 	if err != nil {
 		return err
@@ -353,13 +367,18 @@ func (c *apiClient) doMultipartCSV(ctx context.Context, userID, path, filename, 
 	mw := multipart.NewWriter(&buf)
 	hdr := make(textproto.MIMEHeader)
 	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, filename))
-	hdr.Set("Content-Type", "text/csv; charset=utf-8")
+	hdr.Set("Content-Type", contentType)
 	part, err := mw.CreatePart(hdr)
 	if err != nil {
 		return fmt.Errorf("create multipart part: %w", err)
 	}
-	if _, err := part.Write([]byte(csvContent)); err != nil {
-		return fmt.Errorf("write multipart csv: %w", err)
+	if _, err := part.Write([]byte(content)); err != nil {
+		return fmt.Errorf("write multipart file: %w", err)
+	}
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			return fmt.Errorf("write multipart field %s: %w", k, err)
+		}
 	}
 	if err := mw.Close(); err != nil {
 		return fmt.Errorf("close multipart writer: %w", err)
@@ -599,7 +618,8 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	// -------------------------------------------------------------------------
 	var tjGroceries idResp
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
-		"description":     "Trader Joe's Groceries",
+		"payee":           "Trader Joe's",
+		"description":     "Groceries",
 		"icon":            "🛒",
 		"category":        "Groceries",
 		"expense_date":    "2026-12-05",
@@ -746,7 +766,8 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	}
 
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
-		"description":     "Target Household",
+		"payee":           "Target",
+		"description":     "",
 		"icon":            "🛋️",
 		"category":        "Household",
 		"expense_date":    "2026-12-19",
@@ -774,7 +795,8 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		} `json:"items"`
 	}
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
-		"description":     "Amazon Order",
+		"payee":           "Amazon",
+		"description":     "Order",
 		"icon":            "📦",
 		"category":        "Shopping",
 		"expense_date":    "2026-12-20",
@@ -912,7 +934,8 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 
 	var weeklyTJ idResp
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
-		"description":     "Trader Joe's Weekly Run",
+		"payee":           "Trader Joe's",
+		"description":     "Weekly Run",
 		"icon":            "🛒",
 		"category":        "Groceries",
 		"expense_date":    "2026-12-22",
@@ -993,7 +1016,8 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 	// All 5 recurring cadences ($0.00 balance impact until confirmed).
 	recurringRules := []map[string]any{
 		{
-			"description":     "Sonic Fiber Internet",
+			"payee":           "Sonic",
+			"description":     "Fiber Internet",
 			"icon":            "🌐",
 			"category":        "Utilities",
 			"tags":            []string{"internet"},
@@ -1005,6 +1029,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"next_run_date":   "2026-12-01",
 		},
 		{
+			"payee":           "",
 			"description":     "Curbside Compost & Trash",
 			"icon":            "♻️",
 			"category":        "Utilities",
@@ -1016,6 +1041,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"next_run_date":   "2026-12-21",
 		},
 		{
+			"payee":           "",
 			"description":     "Lawn & Garden Service",
 			"icon":            "🌿",
 			"category":        "Household",
@@ -1027,6 +1053,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"next_run_date":   "2027-01-07",
 		},
 		{
+			"payee":           "",
 			"description":     "City Water & Sewer",
 			"icon":            "💧",
 			"category":        "Utilities",
@@ -1039,7 +1066,8 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"next_run_date":   "2027-02-01",
 		},
 		{
-			"description":     "Amazon Prime Membership",
+			"payee":           "Amazon",
+			"description":     "Prime Membership",
 			"icon":            "📦",
 			"category":        "Shopping",
 			"tags":            []string{"subscription"},
@@ -1103,17 +1131,39 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		return grp.ID, fmt.Errorf("seed Household statement import draft: %w", err)
 	}
 	for _, row := range draft.Rows {
-		if strings.Contains(row.Description, "Whole Foods") {
-			if err := c.do(ctx, alex.ID, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+row.ID, map[string]any{
+		var patch map[string]any
+		switch {
+		case strings.Contains(row.Description, "Trader Joe's"):
+			patch = map[string]any{
+				"payee":       "Trader Joe's",
+				"description": "Weekly Run",
+			}
+		case strings.Contains(row.Description, "Target Refund"):
+			patch = map[string]any{
+				"payee":       "Target",
+				"description": "Refund",
+			}
+		case strings.Contains(row.Description, "Whole Foods"):
+			patch = map[string]any{
+				"payee":       "Whole Foods",
+				"description": "",
 				"metadata": map[string]string{
 					"card":     "Visa *4242",
 					"store":    "Noe Valley",
 					"order_id": "WFM-3109",
 				},
-			}, http.StatusOK, nil); err != nil {
-				return grp.ID, fmt.Errorf("seed import draft row metadata: %w", err)
 			}
-			break
+		case strings.Contains(row.Description, "Philz Coffee"):
+			patch = map[string]any{
+				"payee":       "Philz Coffee",
+				"description": "",
+			}
+		}
+		if patch == nil {
+			continue
+		}
+		if err := c.do(ctx, alex.ID, http.MethodPatch, "/api/import-drafts/"+draft.ID+"/rows/"+row.ID, patch, http.StatusOK, nil); err != nil {
+			return grp.ID, fmt.Errorf("seed import draft row %q: %w", row.Description, err)
 		}
 	}
 
@@ -1465,6 +1515,443 @@ func seedCostaRicaTrip(ctx context.Context, c *apiClient, alex, sam, jordan, tay
 		"settled_date": "2026-12-10",
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Costa Rica partial settlement: %w", err)
+	}
+
+	return grp.ID, nil
+}
+
+func seedJapanTrip(ctx context.Context, queries *sqlc.Queries, c *apiClient, alex, sam, jordan sqlc.User) (string, error) {
+	var grp idResp
+	if err := c.do(ctx, alex.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":               "Japan Trip",
+		"icon":               "🗾",
+		"currency":           "USD",
+		"default_split_mode": "equal",
+		"simplify_debts":     true,
+		"member_ids":         []string{sam.ID, jordan.ID},
+	}, http.StatusCreated, &grp); err != nil {
+		return "", fmt.Errorf("seed Japan Trip group: %w", err)
+	}
+	base := "/api/groups/" + grp.ID
+
+	// Pre-populate historical JPY->USD rates in fx_rates so Splitwise JSON parsing
+	// executes 100% offline and deterministically with source="frankfurter_v2".
+	fetchedAt := db.NowRFC3339()
+	for _, r := range []struct {
+		date string
+		rate string
+	}{
+		{"2026-11-18", "0.0066"},
+		{"2026-11-19", "0.0066"},
+		{"2026-11-20", "0.0065"},
+		{"2026-11-22", "0.0065"},
+		{"2026-12-08", "0.0066"},
+		{"2026-12-09", "0.0065"},
+		{"2026-12-10", "0.0065"},
+	} {
+		if err := queries.UpsertFXRate(ctx, sqlc.UpsertFXRateParams{
+			BaseCurrency:  "JPY",
+			QuoteCurrency: "USD",
+			RateDate:      r.date,
+			EffectiveDate: r.date,
+			RateText:      r.rate,
+			Source:        "frankfurter_v2",
+			FetchedAt:     fetchedAt,
+		}); err != nil {
+			return grp.ID, fmt.Errorf("seed fx_rates %s: %w", r.date, err)
+		}
+	}
+
+	swMembers := map[string]any{
+		"101": map[string]any{"action": "map", "user_id": alex.ID},
+		"102": map[string]any{"action": "map", "user_id": sam.ID},
+		"103": map[string]any{"action": "map", "user_id": jordan.ID},
+	}
+	swMappingsJSON, err := json.Marshal(swMembers)
+	if err != nil {
+		return grp.ID, fmt.Errorf("marshal Splitwise member mappings: %w", err)
+	}
+
+	// -------------------------------------------------------------------------
+	// Completed Splitwise import batch (Tokyo leg, 4 JPY expenses):
+	//   Alex:   +3960 + 26400 - 1300 - 650 = +28410 (+$284.10)
+	//   Sam:    -1980 - 13200 + 2600 - 650 = -13230 (-$132.30)
+	//   Jordan: -1980 - 13200 - 1300 + 1300 = -15180 (-$151.80)
+	// -------------------------------------------------------------------------
+	tokyoSWJSON := `{
+		"user": { "id": 101, "first_name": "Alex", "email": "alex@example.com" },
+		"groups": [
+			{
+				"id": 801,
+				"name": "Japan Trip",
+				"members": [
+					{ "id": 101, "first_name": "Alex", "email": "alex@example.com" },
+					{ "id": 102, "first_name": "Sam", "email": "sam@example.com" },
+					{ "id": 103, "first_name": "Jordan", "email": "jordan@example.com" }
+				]
+			}
+		],
+		"expenses": [
+			{
+				"id": 8101,
+				"group_id": 801,
+				"description": "JR East Shinkansen to Tokyo",
+				"payment": false,
+				"cost": "9000",
+				"currency_code": "JPY",
+				"date": "2026-11-18T10:30:00Z",
+				"category": { "id": 32, "name": "Train" },
+				"users": [
+					{ "user_id": 101, "paid_share": "9000", "owed_share": "3000" },
+					{ "user_id": 102, "paid_share": "0", "owed_share": "3000" },
+					{ "user_id": 103, "paid_share": "0", "owed_share": "3000" }
+				]
+			},
+			{
+				"id": 8102,
+				"group_id": 801,
+				"description": "Shinjuku Prince Hotel (3 Nights)",
+				"payment": false,
+				"cost": "60000",
+				"currency_code": "JPY",
+				"date": "2026-11-19T15:00:00Z",
+				"category": { "id": 35, "name": "Hotel" },
+				"users": [
+					{ "user_id": 101, "paid_share": "60000", "owed_share": "20000" },
+					{ "user_id": 102, "paid_share": "0", "owed_share": "20000" },
+					{ "user_id": 103, "paid_share": "0", "owed_share": "20000" }
+				]
+			},
+			{
+				"id": 8103,
+				"group_id": 801,
+				"description": "Ichiran Ramen Dinner",
+				"payment": false,
+				"cost": "6000",
+				"currency_code": "JPY",
+				"date": "2026-11-20T19:45:00Z",
+				"category": { "id": 13, "name": "Dining out" },
+				"users": [
+					{ "user_id": 101, "paid_share": "0", "owed_share": "2000" },
+					{ "user_id": 102, "paid_share": "6000", "owed_share": "2000" },
+					{ "user_id": 103, "paid_share": "0", "owed_share": "2000" }
+				]
+			},
+			{
+				"id": 8104,
+				"group_id": 801,
+				"description": "7-Eleven",
+				"payment": false,
+				"cost": "3000",
+				"currency_code": "JPY",
+				"date": "2026-11-22T08:15:00Z",
+				"category": { "id": 12, "name": "Groceries" },
+				"users": [
+					{ "user_id": 101, "paid_share": "0", "owed_share": "1000" },
+					{ "user_id": 102, "paid_share": "0", "owed_share": "1000" },
+					{ "user_id": 103, "paid_share": "3000", "owed_share": "1000" }
+				]
+			}
+		]
+	}`
+
+	var tokyoDraftResp struct {
+		Draft struct {
+			ID   string `json:"id"`
+			Rows []struct {
+				ID          string `json:"id"`
+				Description string `json:"description"`
+			} `json:"rows"`
+		} `json:"draft"`
+	}
+	if err := c.doMultipartFile(ctx, alex.ID, base+"/imports/splitwise/parse", "splitwise-tokyo-leg.json", "application/json", tokyoSWJSON, map[string]string{
+		"splitwise_group_id":   "801",
+		"member_mappings_json": string(swMappingsJSON),
+		"include_settlements":  "false",
+	}, http.StatusCreated, &tokyoDraftResp); err != nil {
+		return grp.ID, fmt.Errorf("seed Japan Splitwise Tokyo draft: %w", err)
+	}
+
+	for _, row := range tokyoDraftResp.Draft.Rows {
+		var patch map[string]any
+		switch {
+		case strings.Contains(row.Description, "Shinkansen"):
+			patch = map[string]any{"payee": "JR East", "description": "Shinkansen to Tokyo"}
+		case strings.Contains(row.Description, "Hotel"):
+			patch = map[string]any{"payee": "Shinjuku Prince Hotel", "description": "3 Nights Lodging"}
+		case strings.Contains(row.Description, "Ichiran"):
+			patch = map[string]any{"payee": "Ichiran", "description": "Ramen Dinner"}
+		case strings.Contains(row.Description, "7-Eleven"):
+			patch = map[string]any{"payee": "7-Eleven", "description": ""}
+		}
+		if patch != nil {
+			if err := c.do(ctx, alex.ID, http.MethodPatch, "/api/import-drafts/"+tokyoDraftResp.Draft.ID+"/rows/"+row.ID, patch, http.StatusOK, nil); err != nil {
+				return grp.ID, fmt.Errorf("patch Japan Tokyo draft row %q: %w", row.Description, err)
+			}
+		}
+	}
+
+	if err := c.do(ctx, alex.ID, http.MethodPost, "/api/import-drafts/"+tokyoDraftResp.Draft.ID+"/commit", map[string]any{}, http.StatusOK, nil); err != nil {
+		return grp.ID, fmt.Errorf("commit Japan Splitwise Tokyo batch: %w", err)
+	}
+
+	// -------------------------------------------------------------------------
+	// Reconciled JPY settlements closing Tokyo leg to $0.00 (stamps C1 for all 3):
+	//   Sam pays Alex    ¥20,000 @ 0.006615 = $132.30 exact -> Sam C1
+	//   Jordan pays Alex ¥23,000 @ 0.0066   = $151.80 exact -> Alex C1, Jordan C1
+	// -------------------------------------------------------------------------
+	if err := c.do(ctx, sam.ID, http.MethodPost, base+"/settlements", map[string]any{
+		"from_user_id": sam.ID,
+		"to_user_id":   alex.ID,
+		"amount_minor": 20000,
+		"currency":     "JPY",
+		"fx_rate":      "0.006615",
+		"fx_rate_date": "2026-11-24",
+		"method":       "cash",
+		"note":         "Tokyo leg cash settle (reconciled JPY rate)",
+		"settled_date": "2026-11-24",
+	}, http.StatusCreated, nil); err != nil {
+		return grp.ID, fmt.Errorf("seed Japan JPY settlement Sam->Alex: %w", err)
+	}
+	if err := c.do(ctx, jordan.ID, http.MethodPost, base+"/settlements", map[string]any{
+		"from_user_id": jordan.ID,
+		"to_user_id":   alex.ID,
+		"amount_minor": 23000,
+		"currency":     "JPY",
+		"fx_rate":      "0.0066",
+		"fx_rate_date": "2026-11-24",
+		"method":       "cash",
+		"note":         "Tokyo leg cash settle (reconciled JPY rate)",
+		"settled_date": "2026-11-24",
+	}, http.StatusCreated, nil); err != nil {
+		return grp.ID, fmt.Errorf("seed Japan JPY settlement Jordan->Alex: %w", err)
+	}
+
+	// -------------------------------------------------------------------------
+	// Open Cycle (Kyoto/Osaka, above C1):
+	//   Alex:   +1980 - 1188 - 536 + 938 - 800  = +394   (+$3.94)
+	//   Sam:    -990  + 2376 - 536 - 469 + 1600 = +1981  (+$19.81)
+	//   Jordan: -990  - 1188 + 1072 - 469 - 800 = -2375  (-$23.75)
+	// -------------------------------------------------------------------------
+	openExpenses := []struct {
+		actor string
+		body  map[string]any
+		label string
+	}{
+		{
+			actor: alex.ID,
+			label: "JR Central Shinkansen",
+			body: map[string]any{
+				"payee":           "JR Central",
+				"description":     "Shinkansen Kyoto → Osaka",
+				"icon":            "🚄",
+				"category":        "Transport",
+				"expense_date":    "2026-12-01",
+				"amount_minor":    4500,
+				"currency":        "JPY",
+				"fx_rate":         "0.0066",
+				"fx_rate_date":    "2026-12-01",
+				"paid_by_user_id": alex.ID,
+				"split_mode":      "equal",
+				"participants":    []string{alex.ID, sam.ID, jordan.ID},
+				"tags":            []string{"rail"},
+			},
+		},
+		{
+			actor: sam.ID,
+			label: "Ippudo Ramen",
+			body: map[string]any{
+				"payee":           "Ippudo",
+				"description":     "Hakata Ramen",
+				"icon":            "🍜",
+				"category":        "Dining",
+				"expense_date":    "2026-12-02",
+				"amount_minor":    5400,
+				"currency":        "JPY",
+				"fx_rate":         "0.0066",
+				"fx_rate_date":    "2026-12-02",
+				"paid_by_user_id": sam.ID,
+				"split_mode":      "equal",
+				"participants":    []string{alex.ID, sam.ID, jordan.ID},
+				"tags":            []string{},
+			},
+		},
+		{
+			actor: jordan.ID,
+			label: "FamilyMart",
+			body: map[string]any{
+				"payee":           "FamilyMart",
+				"description":     "",
+				"icon":            "🏪",
+				"category":        "Groceries",
+				"expense_date":    "2026-12-03",
+				"amount_minor":    2400,
+				"currency":        "JPY",
+				"fx_rate":         "0.0067",
+				"fx_rate_date":    "2026-12-03",
+				"paid_by_user_id": jordan.ID,
+				"split_mode":      "equal",
+				"participants":    []string{alex.ID, sam.ID, jordan.ID},
+				"tags":            []string{},
+			},
+		},
+		{
+			actor: alex.ID,
+			label: "Kyoto Bus Day Pass",
+			body: map[string]any{
+				"payee":           "",
+				"description":     "Kyoto Bus Day Pass",
+				"icon":            "🚌",
+				"category":        "Transport",
+				"expense_date":    "2026-12-04",
+				"amount_minor":    2100,
+				"currency":        "JPY",
+				"fx_rate":         "0.0067",
+				"fx_rate_date":    "2026-12-04",
+				"paid_by_user_id": alex.ID,
+				"split_mode":      "equal",
+				"participants":    []string{alex.ID, sam.ID, jordan.ID},
+				"tags":            []string{},
+			},
+		},
+		{
+			actor: sam.ID,
+			label: "Airalo eSIM",
+			body: map[string]any{
+				"payee":           "Airalo",
+				"description":     "Japan eSIM Data Plan",
+				"icon":            "📶",
+				"category":        "Travel",
+				"expense_date":    "2026-12-05",
+				"amount_minor":    2400,
+				"currency":        "USD",
+				"paid_by_user_id": sam.ID,
+				"split_mode":      "equal",
+				"participants":    []string{alex.ID, sam.ID, jordan.ID},
+				"tags":            []string{"esim"},
+			},
+		},
+	}
+	for _, item := range openExpenses {
+		if err := c.do(ctx, item.actor, http.MethodPost, base+"/expenses", item.body, http.StatusCreated, nil); err != nil {
+			return grp.ID, fmt.Errorf("seed Japan %s: %w", item.label, err)
+		}
+	}
+
+	// -------------------------------------------------------------------------
+	// Pending Splitwise import draft (left uncommitted for Alex to review):
+	// Showcases JPY FX conversion and category mapping in the Import tab.
+	// -------------------------------------------------------------------------
+	pendingSWJSON := `{
+		"user": { "id": 101, "first_name": "Alex", "email": "alex@example.com" },
+		"groups": [
+			{
+				"id": 802,
+				"name": "Japan Trip - Kyoto",
+				"members": [
+					{ "id": 101, "first_name": "Alex", "email": "alex@example.com" },
+					{ "id": 102, "first_name": "Sam", "email": "sam@example.com" },
+					{ "id": 103, "first_name": "Jordan", "email": "jordan@example.com" }
+				]
+			}
+		],
+		"expenses": [
+			{
+				"id": 8201,
+				"group_id": 802,
+				"description": "Kichi Kichi Omurice Dinner",
+				"payment": false,
+				"cost": "4800",
+				"currency_code": "JPY",
+				"date": "2026-12-08T19:00:00Z",
+				"category": { "id": 13, "name": "Dining out" },
+				"users": [
+					{ "user_id": 101, "paid_share": "4800", "owed_share": "1600" },
+					{ "user_id": 102, "paid_share": "0", "owed_share": "1600" },
+					{ "user_id": 103, "paid_share": "0", "owed_share": "1600" }
+				]
+			},
+			{
+				"id": 8202,
+				"group_id": 802,
+				"description": "Don Quijote Souvenirs & Snacks",
+				"payment": false,
+				"cost": "6000",
+				"currency_code": "JPY",
+				"date": "2026-12-09T16:30:00Z",
+				"category": { "id": 24, "name": "Shopping" },
+				"users": [
+					{ "user_id": 101, "paid_share": "0", "owed_share": "2000" },
+					{ "user_id": 102, "paid_share": "0", "owed_share": "2000" },
+					{ "user_id": 103, "paid_share": "6000", "owed_share": "2000" }
+				]
+			},
+			{
+				"id": 8203,
+				"group_id": 802,
+				"description": "JR West Haruka Airport Express",
+				"payment": false,
+				"cost": "8400",
+				"currency_code": "JPY",
+				"date": "2026-12-10T09:00:00Z",
+				"category": { "id": 32, "name": "Train" },
+				"users": [
+					{ "user_id": 101, "paid_share": "0", "owed_share": "2800" },
+					{ "user_id": 102, "paid_share": "8400", "owed_share": "2800" },
+					{ "user_id": 103, "paid_share": "0", "owed_share": "2800" }
+				]
+			},
+			{
+				"id": 8204,
+				"group_id": 802,
+				"description": "Lawson",
+				"payment": false,
+				"cost": "1500",
+				"currency_code": "JPY",
+				"date": "2026-12-10T11:20:00Z",
+				"category": { "id": 12, "name": "Groceries" },
+				"users": [
+					{ "user_id": 101, "paid_share": "1500", "owed_share": "500" },
+					{ "user_id": 102, "paid_share": "0", "owed_share": "500" },
+					{ "user_id": 103, "paid_share": "0", "owed_share": "500" }
+				]
+			}
+		]
+	}`
+
+	var pendingDraftResp struct {
+		Draft struct {
+			ID   string `json:"id"`
+			Rows []struct {
+				ID          string `json:"id"`
+				Description string `json:"description"`
+			} `json:"rows"`
+		} `json:"draft"`
+	}
+	if err := c.doMultipartFile(ctx, alex.ID, base+"/imports/splitwise/parse", "splitwise-kyoto-pending.json", "application/json", pendingSWJSON, map[string]string{
+		"splitwise_group_id":   "802",
+		"member_mappings_json": string(swMappingsJSON),
+		"include_settlements":  "false",
+	}, http.StatusCreated, &pendingDraftResp); err != nil {
+		return grp.ID, fmt.Errorf("seed Japan pending Splitwise draft: %w", err)
+	}
+	for _, row := range pendingDraftResp.Draft.Rows {
+		var patch map[string]any
+		switch {
+		case strings.Contains(row.Description, "Kichi Kichi"):
+			patch = map[string]any{"payee": "Kichi Kichi", "description": "Omurice Dinner"}
+		case strings.Contains(row.Description, "Don Quijote"):
+			patch = map[string]any{"payee": "Don Quijote", "description": "Souvenirs & Snacks"}
+		case strings.Contains(row.Description, "Haruka"):
+			patch = map[string]any{"payee": "JR West", "description": "Haruka Airport Express"}
+		case strings.Contains(row.Description, "Lawson"):
+			patch = map[string]any{"payee": "Lawson", "description": ""}
+		}
+		if patch != nil {
+			if err := c.do(ctx, alex.ID, http.MethodPatch, "/api/import-drafts/"+pendingDraftResp.Draft.ID+"/rows/"+row.ID, patch, http.StatusOK, nil); err != nil {
+				return grp.ID, fmt.Errorf("patch Japan pending draft row %q: %w", row.Description, err)
+			}
+		}
 	}
 
 	return grp.ID, nil

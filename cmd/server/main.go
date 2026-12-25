@@ -149,7 +149,7 @@ func run() error {
 			return fmt.Errorf("seed demo data: %w", err)
 		}
 		if seeded {
-			log.Printf("seeded demo users, Household, Tahoe Trip, and Costa Rica Trip groups")
+			log.Printf("seeded demo users, Household, Tahoe Trip, Costa Rica Trip, and Japan Trip groups")
 		}
 	}
 

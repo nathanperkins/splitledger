@@ -182,7 +182,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator(".balance-amount")).to_have_text("+$158.10")
 
             # Scenario 4: Click Trader Joe's Weekly Run -> read-only detail (NO slider!) + comment composer order
-            page.get_by_role("button", name="Trader Joe's Weekly Run").click()
+            page.get_by_role("button", name="Weekly Run").click()
             history_heading = page.get_by_role("heading", name="Complete Item History")
             expect(history_heading).to_be_visible()
             assert page.locator('input[type="range"]').count() == 0, "Detail view must have NO slider"
