@@ -55,7 +55,9 @@ Phones / Desktop (IPv4 or IPv6, HTTPS)
 # 1. Enable APIs, create tfstate bucket, write deploy/terraform/backend.hcl
 task tf:bootstrap PROJECT_ID=YOUR_PROJECT_ID REGION=us-west1
 
-# 2. Configure variables (set project_id, matching region/zone, and github_repository = "OWNER/REPO")
+# 2. Configure variables:
+#    - Required: project_id, matching region/zone
+#    - Recommended: github_repository = "OWNER/REPO", billing_account_id = "XXXXXX-XXXXXX-XXXXXX" (from `gcloud billing accounts list`)
 cp deploy/terraform/terraform.tfvars.example deploy/terraform/terraform.tfvars
 
 # 3. Initialize, review plan, and apply

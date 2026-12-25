@@ -42,6 +42,8 @@ gcloud services enable \
   artifactregistry.googleapis.com \
   iap.googleapis.com \
   cloudresourcemanager.googleapis.com \
+  billingbudgets.googleapis.com \
+  serviceusage.googleapis.com \
   --project="${PROJECT_ID}"
 
 if gcloud storage buckets describe "gs://${STATE_BUCKET}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
@@ -56,8 +58,22 @@ else
     --public-access-prevention
 fi
 
-echo "==> Ensuring object versioning is enabled on gs://${STATE_BUCKET}..."
-gcloud storage buckets update "gs://${STATE_BUCKET}" --versioning
+echo "==> Ensuring object versioning and 30-day noncurrent version cleanup on gs://${STATE_BUCKET}..."
+LIFECYCLE_FILE="$(mktemp)"
+trap 'rm -f "${LIFECYCLE_FILE}"' EXIT
+cat > "${LIFECYCLE_FILE}" <<'EOF'
+{
+  "rule": [
+    {
+      "action": { "type": "Delete" },
+      "condition": { "daysSinceNoncurrentTime": 30 }
+    }
+  ]
+}
+EOF
+gcloud storage buckets update "gs://${STATE_BUCKET}" --versioning --lifecycle-file="${LIFECYCLE_FILE}"
+rm -f "${LIFECYCLE_FILE}"
+trap - EXIT
 
 echo "==> Writing ${BACKEND_FILE}..."
 cat > "${BACKEND_FILE}" <<EOF
