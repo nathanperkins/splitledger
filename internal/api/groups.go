@@ -333,7 +333,7 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		member, err := s.deps.Queries.GetUserByID(ctx, id)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil, huma.Error404NotFound("member user not found")
+				return nil, huma.Error404NotFound("One or more selected members were not found.")
 			}
 			log.Printf("lookup member by id failed: %v", err)
 			return nil, huma.Error500InternalServerError("failed to look up member")
@@ -347,15 +347,22 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		}
 	}
 
+	var missingEmails []string
+	seenCheckedEmails := make(map[string]struct{})
 	for _, rawEmail := range in.Body.MemberEmails {
 		email := strings.ToLower(strings.TrimSpace(rawEmail))
 		if email == "" {
 			return nil, huma.Error400BadRequest("member_emails must not contain empty values")
 		}
+		if _, checked := seenCheckedEmails[email]; checked {
+			continue
+		}
+		seenCheckedEmails[email] = struct{}{}
 		member, err := s.deps.Queries.GetUserByEmail(ctx, email)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil, huma.Error404NotFound("member user not found")
+				missingEmails = append(missingEmails, email)
+				continue
 			}
 			log.Printf("lookup member by email failed: %v", err)
 			return nil, huma.Error500InternalServerError("failed to look up member")
@@ -367,6 +374,9 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 			seen[member.ID] = struct{}{}
 			memberIDs = append(memberIDs, member.ID)
 		}
+	}
+	if len(missingEmails) > 0 {
+		return nil, huma.Error404NotFound(formatMissingMemberEmailsError(missingEmails))
 	}
 
 	mode := strings.TrimSpace(in.Body.DefaultSplitMode)
@@ -445,6 +455,23 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		return nil, huma.Error500InternalServerError("failed to load created group")
 	}
 	return &groupDetailOutput{Body: detail}, nil
+}
+
+const maxMissingEmailsListed = 5
+
+func formatMissingMemberEmailsError(missing []string) string {
+	var listed string
+	if len(missing) <= maxMissingEmailsListed {
+		listed = strings.Join(missing, ", ")
+	} else {
+		remaining := len(missing) - maxMissingEmailsListed
+		listed = fmt.Sprintf("%s, and %d more", strings.Join(missing[:maxMissingEmailsListed], ", "), remaining)
+	}
+	return fmt.Sprintf("No SplitLedger account found for %s. Leave this field blank to create the group, then invite them from Settings → Members → Invite.", listed)
+}
+
+func formatMissingAddMemberEmailError(email string) string {
+	return fmt.Sprintf("No SplitLedger account found for %s. To add someone new, invite them from Settings → Members → Invite.", email)
 }
 
 func (s *server) handleGetGroup(ctx context.Context, in *groupPathInput) (*groupDetailOutput, error) {
@@ -1082,7 +1109,10 @@ func (s *server) handleAddGroupMember(ctx context.Context, in *addGroupMemberInp
 	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, huma.Error404NotFound("user not found")
+			if userID != "" {
+				return nil, huma.Error404NotFound("member user not found")
+			}
+			return nil, huma.Error404NotFound(formatMissingAddMemberEmailError(email))
 		}
 		log.Printf("lookup user to add to group failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to look up user")

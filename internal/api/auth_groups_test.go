@@ -1195,3 +1195,138 @@ func TestAPICacheHeadersDefaultPrivateNoStore(t *testing.T) {
 		t.Fatalf("GET /api/health Vary = %q, want empty", vary)
 	}
 }
+
+func TestCreateGroupAndAddMemberMissingEmailErrors(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+
+	decodeDetail := func(t *testing.T, rec *httptest.ResponseRecorder) string {
+		t.Helper()
+		var body struct {
+			Detail string `json:"detail"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode error body %q: %v", rec.Body.String(), err)
+		}
+		return body.Detail
+	}
+
+	assertGroupCount := func(t *testing.T, want int) {
+		t.Helper()
+		var got int
+		if err := h.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM groups").Scan(&got); err != nil {
+			t.Fatalf("count groups: %v", err)
+		}
+		if got != want {
+			t.Fatalf("groups count = %d, want %d", got, want)
+		}
+	}
+
+	t.Run("single missing email returns actionable 404 without creating group", func(t *testing.T) {
+		rec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+			"name":          "Weekend Trip",
+			"member_emails": []string{"  Partner@Example.com "},
+		}, alexCookie)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+		}
+		want := "No SplitLedger account found for partner@example.com. Leave this field blank to create the group, then invite them from Settings → Members → Invite."
+		if got := decodeDetail(t, rec); got != want {
+			t.Fatalf("detail = %q, want %q", got, want)
+		}
+		assertGroupCount(t, 0)
+	})
+
+	t.Run("multiple missing emails are deduplicated in order alongside existing members", func(t *testing.T) {
+		rec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+			"name": "Road Trip",
+			"member_emails": []string{
+				"a@example.com",
+				"SAM@example.com",
+				"  A@EXAMPLE.COM ",
+				"b@example.com",
+				"b@example.com",
+			},
+		}, alexCookie)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+		}
+		want := "No SplitLedger account found for a@example.com, b@example.com. Leave this field blank to create the group, then invite them from Settings → Members → Invite."
+		if got := decodeDetail(t, rec); got != want {
+			t.Fatalf("detail = %q, want %q", got, want)
+		}
+		assertGroupCount(t, 0)
+	})
+
+	t.Run("more than five missing emails are capped cleanly", func(t *testing.T) {
+		rec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+			"name": "Big Trip",
+			"member_emails": []string{
+				"m1@example.com",
+				"m2@example.com",
+				"m3@example.com",
+				"m4@example.com",
+				"m5@example.com",
+				"m6@example.com",
+				"m7@example.com",
+			},
+		}, alexCookie)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+		}
+		want := "No SplitLedger account found for m1@example.com, m2@example.com, m3@example.com, m4@example.com, m5@example.com, and 2 more. Leave this field blank to create the group, then invite them from Settings → Members → Invite."
+		if got := decodeDetail(t, rec); got != want {
+			t.Fatalf("detail = %q, want %q", got, want)
+		}
+		assertGroupCount(t, 0)
+	})
+
+	t.Run("missing member_ids returns clear 404 without creating group", func(t *testing.T) {
+		rec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+			"name":       "Bad IDs",
+			"member_ids": []string{"u_does_not_exist"},
+		}, alexCookie)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+		}
+		want := "One or more selected members were not found."
+		if got := decodeDetail(t, rec); got != want {
+			t.Fatalf("detail = %q, want %q", got, want)
+		}
+		assertGroupCount(t, 0)
+	})
+
+	t.Run("add group member returns consistent 404 for missing email and user_id", func(t *testing.T) {
+		createRec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+			"name": "Existing Group",
+		}, alexCookie)
+		if createRec.Code != http.StatusCreated {
+			t.Fatalf("create group status = %d, want 201 (body=%s)", createRec.Code, createRec.Body.String())
+		}
+		var created api.GroupDetailDTO
+		if err := json.NewDecoder(createRec.Body).Decode(&created); err != nil {
+			t.Fatalf("decode created group: %v", err)
+		}
+
+		emailRec := h.doJSON(t, http.MethodPost, "/api/groups/"+created.ID+"/members", map[string]any{
+			"email": "Stranger@Example.com",
+		}, alexCookie)
+		if emailRec.Code != http.StatusNotFound {
+			t.Fatalf("add by missing email status = %d, want 404 (body=%s)", emailRec.Code, emailRec.Body.String())
+		}
+		wantEmail := "No SplitLedger account found for stranger@example.com. To add someone new, invite them from Settings → Members → Invite."
+		if got := decodeDetail(t, emailRec); got != wantEmail {
+			t.Fatalf("email detail = %q, want %q", got, wantEmail)
+		}
+
+		idRec := h.doJSON(t, http.MethodPost, "/api/groups/"+created.ID+"/members", map[string]any{
+			"user_id": "u_missing",
+		}, alexCookie)
+		if idRec.Code != http.StatusNotFound {
+			t.Fatalf("add by missing user_id status = %d, want 404 (body=%s)", idRec.Code, idRec.Body.String())
+		}
+		if got := decodeDetail(t, idRec); got != "member user not found" {
+			t.Fatalf("user_id detail = %q, want %q", got, "member user not found")
+		}
+	})
+}
