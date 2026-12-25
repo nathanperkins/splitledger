@@ -41,7 +41,7 @@ if [ -n "$LITESTREAM_GCS_BUCKET" ]; then
 
 	CONFIG_FILE="/tmp/litestream.yml"
 	umask 077
-	printf 'dbs:\n  - path: "%s"\n    replica:\n      type: gcs\n      bucket: "%s"\n      path: "%s"\n      sync-interval: "%s"\n' \
+	printf 'dbs:\n  - path: "%s"\n    replica:\n      type: gs\n      bucket: "%s"\n      path: "%s"\n      sync-interval: "%s"\n' \
 		"$DATABASE_PATH" \
 		"$LITESTREAM_GCS_BUCKET" \
 		"$LITESTREAM_GCS_PATH" \
