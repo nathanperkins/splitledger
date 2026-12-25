@@ -369,6 +369,7 @@ interface SplitEditorProps {
   hideItemizedBody?: boolean;
   disableItemized?: boolean;
   disableItemizedReason?: string;
+  disabled?: boolean;
 }
 
 export function SplitEditor({
@@ -382,7 +383,13 @@ export function SplitEditor({
   hideItemizedBody = false,
   disableItemized = false,
   disableItemizedReason,
+  disabled = false,
 }: SplitEditorProps) {
+  const emitChange = (next: SplitDraftState) => {
+    if (!disabled) {
+      onChange(next);
+    }
+  };
   const symbol = currencySymbol(currency);
   const step = currencyExponent(currency) === 0 ? '1' : '0.01';
   const inputMode = currencyInputMode(currency);
@@ -396,7 +403,7 @@ export function SplitEditor({
   const compiled = compileSplitDraft(draft, members, amountMinor, currency);
 
   const switchMode = (mode: SplitMode) => {
-    if (mode === 'itemized' && disableItemized) {
+    if (disabled || (mode === 'itemized' && disableItemized)) {
       return;
     }
     const memberIds = members.map((m) => m.id);
@@ -409,10 +416,10 @@ export function SplitEditor({
       for (const id of memberIds) {
         exacts[id] = minorToInputValue(alloc[id] ?? 0, currency);
       }
-      onChange({ ...draft, mode, exacts });
+      emitChange({ ...draft, mode, exacts });
       return;
     }
-    onChange({ ...draft, mode });
+    emitChange({ ...draft, mode });
   };
 
   const setPercentValue = (userId: string, val: string) => {
@@ -424,14 +431,14 @@ export function SplitEditor({
         nextPercents[other.id] = formatNum(Math.max(0, 100 - n));
       }
     }
-    onChange({ ...draft, percents: nextPercents });
+    emitChange({ ...draft, percents: nextPercents });
   };
 
   const applyPreset = (p0: number, p1: number) => {
-    if (members.length !== 2) {
+    if (disabled || members.length !== 2) {
       return;
     }
-    onChange({
+    emitChange({
       ...draft,
       mode: 'percent',
       percents: {
@@ -442,27 +449,31 @@ export function SplitEditor({
   };
 
   return (
-    <div className="split-editor">
-      <div className="hint" style={{ fontWeight: 650 }}>
-        Split mode
-      </div>
-      <div className="split-mode-row" role="group" aria-label="Split mode">
-        {allowedModes.map((m) => {
-          const isDisabled = m === 'itemized' && disableItemized;
-          return (
-            <button
-              key={m}
-              type="button"
-              className="chip"
-              aria-pressed={draft.mode === m}
-              disabled={isDisabled}
-              title={isDisabled ? disableItemizedReason : undefined}
-              onClick={() => switchMode(m)}
-            >
-              {modeLabels[m]}
-            </button>
-          );
-        })}
+    <fieldset
+      disabled={disabled}
+      style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}
+    >
+      <div className="split-editor">
+        <div className="hint" style={{ fontWeight: 650 }}>
+          Split mode
+        </div>
+        <div className="split-mode-row" role="group" aria-label="Split mode">
+          {allowedModes.map((m) => {
+            const isDisabled = disabled || (m === 'itemized' && disableItemized);
+            return (
+              <button
+                key={m}
+                type="button"
+                className="chip"
+                aria-pressed={draft.mode === m}
+                disabled={isDisabled}
+                title={m === 'itemized' && disableItemized ? disableItemizedReason : undefined}
+                onClick={() => switchMode(m)}
+              >
+                {modeLabels[m]}
+              </button>
+            );
+          })}
       </div>
       {disableItemized && disableItemizedReason && allowedModes.includes('itemized') && (
         <span className="hint">{disableItemizedReason}</span>
@@ -484,7 +495,7 @@ export function SplitEditor({
                       const next = checked
                         ? draft.participants.filter((id) => id !== m.id)
                         : [...draft.participants, m.id];
-                      onChange({ ...draft, participants: next });
+                      emitChange({ ...draft, participants: next });
                     }}
                   />
                   <span>{m.name}</span>
@@ -557,7 +568,7 @@ export function SplitEditor({
                   aria-invalid="false"
                   value={draft.exacts[m.id] ?? ''}
                   onChange={(e) =>
-                    onChange({
+                    emitChange({
                       ...draft,
                       exacts: { ...draft.exacts, [m.id]: e.target.value },
                     })
@@ -584,7 +595,7 @@ export function SplitEditor({
                 aria-invalid="false"
                 value={draft.shares[m.id] ?? ''}
                 onChange={(e) =>
-                  onChange({
+                  emitChange({
                     ...draft,
                     shares: { ...draft.shares, [m.id]: e.target.value },
                   })
@@ -613,7 +624,7 @@ export function SplitEditor({
                       const next = draft.items.map((r) =>
                         r.key === row.key ? { ...r, name: e.target.value } : r,
                       );
-                      onChange({ ...draft, items: next });
+                      emitChange({ ...draft, items: next });
                     }}
                   />
                   <input
@@ -630,7 +641,7 @@ export function SplitEditor({
                       const next = draft.items.map((r) =>
                         r.key === row.key ? { ...r, dollars: e.target.value } : r,
                       );
-                      onChange({ ...draft, items: next });
+                      emitChange({ ...draft, items: next });
                     }}
                   />
                   <input
@@ -646,7 +657,7 @@ export function SplitEditor({
                       const next = draft.items.map((r) =>
                         r.key === row.key ? { ...r, quantity: e.target.value } : r,
                       );
-                      onChange({ ...draft, items: next });
+                      emitChange({ ...draft, items: next });
                     }}
                   />
                   <button
@@ -655,7 +666,7 @@ export function SplitEditor({
                     aria-label={`Remove ${itemLabel}`}
                     disabled={draft.items.length === 1}
                     onClick={() => {
-                      onChange({
+                      emitChange({
                         ...draft,
                         items: draft.items.filter((r) => r.key !== row.key),
                       });
@@ -689,7 +700,7 @@ export function SplitEditor({
                                   ? { ...r, assignedUserIds: nextIds }
                                   : r,
                               );
-                              onChange({ ...draft, items: next });
+                              emitChange({ ...draft, items: next });
                             }}
                           />
                           <span>{m.name}</span>
@@ -706,7 +717,7 @@ export function SplitEditor({
               type="button"
               className="btn btn-sm"
               onClick={() =>
-                onChange({
+                emitChange({
                   ...draft,
                   items: [
                     ...draft.items,
@@ -737,7 +748,7 @@ export function SplitEditor({
                 style={{ inlineSize: '5.5rem' }}
                 aria-invalid="false"
                 value={draft.taxDollars}
-                onChange={(e) => onChange({ ...draft, taxDollars: e.target.value })}
+                onChange={(e) => emitChange({ ...draft, taxDollars: e.target.value })}
               />
               <label className="hint" htmlFor={`${idPrefix}-tip`}>
                 Tip {symbol}
@@ -752,7 +763,7 @@ export function SplitEditor({
                 style={{ inlineSize: '5.5rem' }}
                 aria-invalid="false"
                 value={draft.tipDollars}
-                onChange={(e) => onChange({ ...draft, tipDollars: e.target.value })}
+                onChange={(e) => emitChange({ ...draft, tipDollars: e.target.value })}
               />
             </div>
           </div>
@@ -778,6 +789,7 @@ export function SplitEditor({
           </div>
         ) : null
       )}
-    </div>
+      </div>
+    </fieldset>
   );
 }

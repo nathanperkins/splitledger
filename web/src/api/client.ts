@@ -235,6 +235,7 @@ export type RefundItemInputDTO = components['schemas']['RefundItemInputDTO'];
 export type SettledRefundDTO = RawSettledRefundDTO;
 export type CategorySpendingDTO = components['schemas']['CategorySpendingDTO'];
 export type TagSpendingDTO = components['schemas']['TagSpendingDTO'];
+export type CreateRecurringInput = components['schemas']['CreateRecurringInputBody'];
 export type ConfirmRecurringInput = components['schemas']['ConfirmRecurringInputBody'];
 export type PushConfigDTO = components['schemas']['PushConfigDTO'];
 export type PushSubscriptionDTO = components['schemas']['PushSubscriptionDTO'];
@@ -1206,6 +1207,17 @@ export const api = {
       instances: raw.instances ?? [],
       stats: raw.stats,
     };
+  },
+
+  createRecurringRule: async (
+    groupId: string,
+    body: CreateRecurringInput,
+  ): Promise<RecurringRuleDTO> => {
+    const raw = await request<RawRecurringRuleDTO>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring`,
+      { method: 'POST', body },
+    );
+    return normRecurringRule(raw);
   },
 
   updateRecurringRule: async (

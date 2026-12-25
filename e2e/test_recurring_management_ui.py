@@ -194,8 +194,162 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
 
             assert not console_errors, f"Unexpected console errors: {console_errors}"
             assert not page_errors, f"Unexpected page errors: {page_errors}"
+
+            # --- Issue #157: Create recurring from Settings & convert existing expenses ---
+            run_create_recurring_flows_test(browser, base_url, page_errors)
         finally:
             browser.close()
+
+
+def run_create_recurring_flows_test(
+    browser,
+    base_url: str,
+    page_errors: list[str],
+) -> None:
+    cf_console_errors: list[str] = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 860}, color_scheme="light")
+    page = ctx.new_page()
+    attach_error_listeners(page, cf_console_errors, page_errors)
+
+    try:
+        # 1. Create a fresh group with 0 recurring rules and test "+ New Recurring Bill"
+        sign_in_demo_alex(page, base_url)
+        grp_resp = page.request.post(
+            f"{base_url}/api/groups",
+            data={"name": "Fresh Recurring Group", "currency": "USD"},
+        )
+        assert grp_resp.status == 201, f"create group failed: {grp_resp.status} {grp_resp.text()}"
+
+        page.goto(base_url, wait_until="networkidle")
+        page.get_by_role("button", name="Fresh Recurring Group").click()
+        expect(page.locator(".balance-amount")).to_be_visible()
+
+        # Verify validation alert/aria-invalid/focus on empty submit from Settings
+        page.get_by_role("tab", name="Settings").click()
+        rec_section = page.locator("#recurring-bills-section")
+        expect(rec_section).to_be_visible()
+        expect(rec_section.get_by_text("No active recurring bills yet.")).to_be_visible()
+        new_btn = rec_section.get_by_role("button", name="+ New Recurring Bill")
+        expect(new_btn).to_be_visible()
+        new_btn.click()
+
+        dialog = page.locator("dialog[open]")
+        expect(dialog).to_be_visible()
+        dialog.get_by_label("Expected amount ($)").fill("45.00")
+        dialog.get_by_role("button", name="Create Recurring Bill").click()
+        expect(dialog.get_by_label("Payee (optional)")).to_have_attribute("aria-invalid", "true")
+        expect(dialog.get_by_role("alert")).to_contain_text("Enter a payee, a description, or both.")
+
+        # Fill valid standalone recurring bill without creating any expense instance
+        dialog.get_by_label("Payee (optional)").fill("Equinox")
+        dialog.get_by_label("Description (optional)").fill("Gym Membership")
+        dialog.get_by_label("Start / next due date").fill("2027-02-01")
+        dialog.get_by_role("button", name="Create Recurring Bill").click()
+        expect(page.locator("dialog[open]")).to_have_count(0)
+
+        gym_row = rec_section.locator(".recurring-row").filter(has_text="Equinox")
+        expect(gym_row).to_be_visible()
+        expect(gym_row.locator(".badge", has_text="linked")).to_have_count(0)
+
+        # Ledger must have NO expense instance created
+        page.get_by_role("tab", name="Ledger").click()
+        expect(page.locator(".ledger-card").filter(has_text="Equinox")).to_have_count(0)
+        expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
+
+        # 2. Switch back to demo group and convert "Blue Bottle" via "Make recurring"
+        page.get_by_role("button", name="Household").click()
+        expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+
+        bb_card = page.locator(".ledger-card").filter(has_text="Blue Bottle")
+        expect(bb_card).to_have_count(1)
+        bb_card.click()
+        expect(page.get_by_role("button", name="Link to recurring bill")).to_be_visible()
+        page.get_by_role("button", name="Make recurring").click()
+
+        dialog = page.locator("dialog[open]")
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_label("Payee (optional)")).to_have_value("Blue Bottle")
+        expect(dialog.get_by_label("Description (optional)")).to_have_value("Coffee & Pastries")
+        expect(dialog.get_by_label("Expected amount ($)")).to_have_value("24.00")
+        expect(dialog.get_by_label("Category")).to_have_value("Dining")
+        expect(dialog.get_by_label("Next due date")).to_have_value("2027-01-18")
+        expect(dialog.get_by_label("Link this existing expense to the new recurring bill")).to_be_checked()
+
+        dialog.get_by_role("button", name="Create Recurring Bill").click()
+        expect(page.locator("dialog[open]")).to_have_count(0)
+
+        # Pill must immediately display real title (never "Recurring rule")
+        pill = page.locator(".item-recurring-pill")
+        expect(pill).to_be_visible()
+        expect(pill).to_contain_text("Blue Bottle")
+        assert "Recurring rule" not in (pill.inner_text() or ""), "Flashed placeholder title"
+
+        # Return to ledger: no duplicate Blue Bottle row, balance unchanged
+        page.get_by_role("button", name="← Back to Ledger").click()
+        expect(page.locator(".ledger-card").filter(has_text="Blue Bottle")).to_have_count(1)
+        expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+
+        # 3. Partial-failure Retry Linking flow on "Target" (percent 60/40 so SplitEditor is open)
+        create_rule_calls = 0
+        attach_calls = 0
+
+        def track_and_intercept(route) -> None:
+            nonlocal create_rule_calls, attach_calls
+            req = route.request
+            if req.method == "POST" and req.url.rstrip("/").endswith("/recurring"):
+                create_rule_calls += 1
+                route.continue_()
+                return
+            if req.method == "POST" and "/recurring/" in req.url and req.url.rstrip("/").endswith("/expenses"):
+                attach_calls += 1
+                if attach_calls == 1:
+                    route.fulfill(
+                        status=500,
+                        content_type="application/json",
+                        body='{"detail":"simulated transient attach error"}',
+                    )
+                    return
+                route.continue_()
+                return
+            route.continue_()
+
+        page.route("**/api/groups/*/recurring**", track_and_intercept)
+
+        target_card = page.locator(".ledger-card").filter(has_text="Target")
+        expect(target_card).to_have_count(1)
+        target_card.click()
+        page.get_by_role("button", name="Make recurring").click()
+
+        dialog = page.locator("dialog[open]")
+        expect(dialog).to_be_visible()
+        # Percent split expense opens SplitEditor automatically
+        expect(dialog.locator(".split-editor")).to_be_visible()
+        dialog.get_by_role("button", name="Create Recurring Bill").click()
+
+        expect(dialog.get_by_role("alert")).to_contain_text(
+            "was created, but linking this expense failed"
+        )
+        # Rule fields AND SplitEditor fieldset must be locked disabled
+        expect(dialog.get_by_label("Payee (optional)")).to_be_disabled()
+        expect(dialog.get_by_label("Expected amount ($)")).to_be_disabled()
+        expect(dialog.locator("fieldset")).to_have_attribute("disabled", "")
+        expect(dialog.locator(".split-editor button").first).to_be_disabled()
+        expect(dialog.locator(".split-editor input").first).to_be_disabled()
+        expect(dialog.get_by_role("button", name="Retry Linking")).to_be_visible()
+
+        # Retry Linking must NOT double-create the recurring rule
+        dialog.get_by_role("button", name="Retry Linking").click()
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        expect(page.locator(".item-recurring-pill")).to_contain_text("Target")
+        assert create_rule_calls == 1, f"Expected 1 create rule POST, got {create_rule_calls}"
+        assert attach_calls == 2, f"Expected 2 attach POSTs, got {attach_calls}"
+
+        unexpected = [
+            err for err in cf_console_errors if "status of 500" not in err
+        ]
+        assert not unexpected, f"Unexpected console errors: {unexpected}"
+    finally:
+        ctx.close()
 
 
 def main() -> None:
