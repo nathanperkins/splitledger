@@ -49,7 +49,11 @@ REMOTE
 
 echo ""
 echo "==> Checking GCS backups in gs://${TF_BACKUP_BUCKET}/db/..."
-gcloud storage ls -l "gs://${TF_BACKUP_BUCKET}/db/" | tail -n 10
+if GCS_LIST="$(gcloud storage ls -l -r "gs://${TF_BACKUP_BUCKET}/db/" 2>&1)"; then
+  printf '%s\n' "$GCS_LIST" | tail -n 15
+else
+  echo "WARNING: no backup objects found yet under gs://${TF_BACKUP_BUCKET}/db/ (wait ~15s after first start for Litestream sync, or check container logs)." >&2
+fi
 
 if [[ -n "${PUBLIC_URL:-}" ]]; then
   if ! [[ "$PUBLIC_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$ ]]; then
@@ -58,5 +62,16 @@ if [[ -n "${PUBLIC_URL:-}" ]]; then
   fi
   echo ""
   echo "==> Checking public endpoint ${PUBLIC_URL%/}/api/health..."
-  curl -sf --max-time 10 "${PUBLIC_URL%/}/api/health" && echo ""
+  PUBLIC_HOST="${PUBLIC_URL#https://}"
+  PUBLIC_HOST="${PUBLIC_HOST%%/*}"
+  PUBLIC_HOST="${PUBLIC_HOST%%:*}"
+  if curl -sf --max-time 10 "${PUBLIC_URL%/}/api/health"; then
+    echo ""
+  else
+    rc=$?
+    if [[ "$rc" -eq 6 ]]; then
+      echo "Hint: DNS did not resolve '${PUBLIC_HOST}'. If you just created the tunnel route, your router/ISP may still be caching NXDOMAIN (check with: dig @1.1.1.1 ${PUBLIC_HOST} +short)." >&2
+    fi
+    exit "$rc"
+  fi
 fi

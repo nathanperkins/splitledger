@@ -39,8 +39,16 @@ REMOTE_DIR="/opt/splitledger"
 ENV_FILE="${REMOTE_DIR}/splitledger.env"
 PREV_FILE="${REMOTE_DIR}/.previous_image"
 
+if ! sudo test -f "${REMOTE_DIR}/docker-compose.yml"; then
+  echo "ERROR: ${REMOTE_DIR}/docker-compose.yml not found on VM. Run 'task deploy' or 'task deploy:sync-compose' first." >&2
+  exit 1
+fi
 if ! sudo test -f "$ENV_FILE"; then
-  echo "ERROR: ${ENV_FILE} not found on VM. Run 'task deploy:env' first." >&2
+  echo "ERROR: ${ENV_FILE} not found on VM. Run 'task deploy' or 'task deploy:env' first." >&2
+  exit 1
+fi
+if ! sudo test -f "${REMOTE_DIR}/cloudflared.env"; then
+  echo "ERROR: ${REMOTE_DIR}/cloudflared.env not found on VM. Run 'task deploy' or 'task deploy:env' first." >&2
   exit 1
 fi
 

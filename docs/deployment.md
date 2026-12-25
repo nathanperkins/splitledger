@@ -68,6 +68,8 @@ task tf:output
 ```
 
 > **IAP SSH access:** Non-owner IAM accounts need `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin`.
+>
+> **Lock file:** Commit `deploy/terraform/.terraform.lock.hcl` to git (it locks provider versions/checksums like `go.sum`, not state—remote state and runtime locking stay in GCS).
 
 ### 2. Wire Up Automated Image Builds (GitHub Actions)
 
@@ -75,6 +77,8 @@ task tf:output
 
 ```bash
 task deploy:setup-gh-vars
+# Trigger the first push to Artifact Registry (earlier main runs were dry-runs):
+gh workflow run docker.yml --ref main
 ```
 
 This sets `GCP_WIF_PROVIDER`, `GCP_WIF_SERVICE_ACCOUNT`, and `ARTIFACT_REGISTRY_IMAGE` automatically using `gh variable set`.
@@ -83,13 +87,15 @@ This sets `GCP_WIF_PROVIDER`, `GCP_WIF_SERVICE_ACCOUNT`, and `ARTIFACT_REGISTRY_
 
 ### 3. Configure Cloudflare Tunnel (Dashboard)
 
-Terraform stays GCP-only so no Cloudflare API token lives in Terraform state:
+Terraform stays GCP-only so no Cloudflare API token lives in Terraform state. *(Tunnel-only usage with Google OAuth inside SplitLedger consumes **0** Zero Trust seats.)*
 
-1. Open [Cloudflare Zero Trust](https://one.dash.cloudflare.com/) (**Free** plan).
-2. Go to **Networks → Tunnels → Create a tunnel → Cloudflared**, name it `splitledger`, and save.
-3. Under **Install and run a connector**, copy only the token string after `--token ` for `TUNNEL_TOKEN` (do **not** run the dashboard's `docker run` command).
-4. Add a **Public Hostname** route:
-   - **Subdomain / Domain:** e.g. `ledger.yourdomain.com`
+1. Open the Cloudflare dashboard:
+   - **Main dashboard (`dash.cloudflare.com`):** **Networking → Tunnels**
+   - **Zero Trust / Cloudflare One (`one.dash.cloudflare.com`):** **Networks → Connectors → Tunnels**
+2. Click **Create a tunnel → Cloudflared**, name it `splitledger`, and save.
+3. Choose **Docker** and copy **only** the token string after `--token ` for `TUNNEL_TOKEN` (do **not** run the dashboard's `docker run` command). If the wizard waits for a connector before letting you continue, leave that tab open and proceed to steps 4–5 below—once `cloudflared` connects, it will let you finish adding the route.
+4. Add the route (**Public Hostname**, or **Routes → Add route → Published application** in the newer UI):
+   - **Subdomain / Domain:** e.g. `ledger.yourdomain.com` *(Cloudflare automatically creates the proxied DNS record)*
    - **Service Type:** `HTTP`
    - **Service URL:** `127.0.0.1:8080` *(not `localhost:8080` — Debian may resolve `localhost` to `::1` while SplitLedger binds to `127.0.0.1`)*
 
@@ -108,22 +114,25 @@ Keep Cloudflare defaults (no "Cache Everything" rule, no Cloudflare Access layer
    cp deploy/cloudflared.env.example deploy/cloudflared.env
    chmod 600 deploy/splitledger.env deploy/cloudflared.env
    task secrets:session   # paste into SESSION_SECRET
-   task secrets:vapid     # optional: paste into VAPID_* for Web Push
+   task secrets:vapid     # optional: paste into VAPID_* (replace mailto:you@example.com with a real email)
    ```
-   Fill in `SPLITLEDGER_IMAGE`, `ALLOWED_EMAILS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL`, `LITESTREAM_GCS_BUCKET`, and `TUNNEL_TOKEN`. Keep a copy of both files in your password manager for disaster recovery.
+   Fill in `SPLITLEDGER_IMAGE`, `ALLOWED_EMAILS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL`, `LITESTREAM_GCS_BUCKET`, and `TUNNEL_TOKEN`. Optionally add `PUBLIC_URL=https://ledger.yourdomain.com` to your root `.env` so `task deploy` and `task deploy:verify` pick it up automatically. Keep a copy of both env files in your password manager for disaster recovery.
    - **Fail-closed auth:** In production with Google OAuth configured, SplitLedger refuses to start without `ALLOWED_EMAILS` (unless `ALLOW_ANY_EMAIL=true`). To revoke an existing session immediately after removing an email, rotate `SESSION_SECRET`.
    - **Optional AI extraction:** Set `GEMINI_API_KEY` (and optional `GEMINI_MODEL`). Leave blank for offline mock mode.
 
 ### 5. First Deploy & Verify
 
+Once the initial `Docker Build & Push` workflow run finishes:
+
 ```bash
-task deploy:sync-compose
-task deploy:env
-task deploy:update
-task deploy:verify PUBLIC_URL=https://ledger.yourdomain.com
+task deploy PUBLIC_URL=https://ledger.yourdomain.com
 ```
 
-> **IPv6 pull note:** If pulling `cloudflare/cloudflared` from Docker Hub fails over IPv6 on the VM, mirror it into Artifact Registry (`docker pull cloudflare/cloudflared:2026.12.2`, tag and push to `${artifact_registry_repo}/cloudflared:2026.12.2`), set `CLOUDFLARED_IMAGE` in `deploy/splitledger.env`, and re-run `task deploy:env`.
+This runs Terraform apply, uploads `docker-compose.yml` + local `deploy/*.env` files, pulls & starts `splitledger` (waiting for `/api/health`), brings up `cloudflared`, and verifies the VM, GCS backups, and public URL. *(If you kept Cloudflare's tunnel wizard open from step 3, it should now show Connected—add the route and re-run `task deploy:verify PUBLIC_URL=https://ledger.yourdomain.com`.)*
+
+> **DNS negative cache note:** If `curl` fails with exit status `6` right after adding the tunnel route, check `dig @1.1.1.1 ledger.yourdomain.com +short`. If Cloudflare returns proxy IPs, your router/ISP is still caching the earlier `NXDOMAIN` (Cloudflare's default SOA negative TTL is 30 min); test immediately on cellular or with `curl --resolve`.
+>
+> **IPv6 pull note:** If pulling `cloudflare/cloudflared` from Docker Hub fails over IPv6 on the VM, mirror it into Artifact Registry (`docker pull cloudflare/cloudflared:2026.12.2`, tag and push to `${artifact_registry_repo}/cloudflared:2026.12.2`), set `CLOUDFLARED_IMAGE` in `deploy/splitledger.env`, and re-run `task deploy`.
 
 Also verify in a browser: sign in with an allowed Gmail account, confirm an unlisted account is blocked, and test *Add to Home Screen* + push notifications on mobile.
 
@@ -133,7 +142,8 @@ Also verify in a browser: sign in with an allowed Gmail account, confirm an unli
 
 | Task | Command | What it does |
 |---|---|---|
-| Deploy latest `main` | `task deploy:update` | Saves current tag, pulls `:latest`, restarts `splitledger`, waits for `/api/health` |
+| **Full deploy (after any PR)** | `task deploy` | Runs `tf:apply`, uploads `docker-compose.yml` + local `deploy/*.env` (if present), deploys `splitledger`, reconciles `cloudflared`, and runs `verify` *(flags: `SKIP_TF=true`, `SKIP_ENV=true`, `SKIP_VERIFY=true`, `AUTO_APPROVE=true`, `TAG=sha-...`, `PUBLIC_URL=https://...`)* |
+| Deploy latest `main` app only | `task deploy:update` | Saves current tag, pulls `:latest`, restarts `splitledger`, waits for `/api/health` |
 | Pin a specific commit | `task deploy:update TAG=sha-abc1234` | Updates `SPLITLEDGER_IMAGE`, pulls, restarts, checks health |
 | Roll back | `task deploy:rollback` *(or `TAG=sha-...`)* | Restores previous image saved in `/opt/splitledger/.previous_image` and restarts |
 | Update Compose file | `task deploy:sync-compose` | Uploads `deploy/docker-compose.yml` (`chmod 640`) and applies it |
@@ -151,13 +161,9 @@ Also verify in a browser: sign in with an allowed Gmail account, confirm an unli
 
 Both SQLite (`Litestream`) and receipt attachments (`systemd` rsync timer) live in the protected GCS bucket (`prevent_destroy = true`, 7-day soft delete):
 
-1. Run `task tf:apply` to recreate the VM (`startup.sh.tftpl` automatically restores `/var/lib/splitledger/attachments/` from GCS).
-2. Restore your saved `deploy/splitledger.env` and `deploy/cloudflared.env` locally (from your password manager).
-3. Run:
+1. Restore your saved `deploy/splitledger.env` and `deploy/cloudflared.env` locally (from your password manager).
+2. Run:
    ```bash
-   task deploy:sync-compose
-   task deploy:env
-   task deploy:update
-   task deploy:verify PUBLIC_URL=https://ledger.yourdomain.com
+   task deploy PUBLIC_URL=https://ledger.yourdomain.com
    ```
-   On startup, `deploy/entrypoint.sh` sees `/data/splitledger.db` is missing and automatically restores it from GCS via Litestream before starting SplitLedger.
+   Terraform recreates the VM (`startup.sh.tftpl` automatically restores `/var/lib/splitledger/attachments/` from GCS), uploads Compose and env files, starts `splitledger` and `cloudflared`, and verifies health. On startup, `deploy/entrypoint.sh` sees `/data/splitledger.db` is missing and automatically restores it from GCS via Litestream before starting SplitLedger.

@@ -358,6 +358,18 @@ tasks:
     cmds:
       - terraform -chdir=deploy/terraform output
 
+  deploy:
+    desc: "Deploy everything (Terraform, compose, local envs if present, image, cloudflared, verify)"
+    env:
+      TAG: '{{.TAG | default "latest"}}'
+      SKIP_TF: '{{.SKIP_TF | default "false"}}'
+      SKIP_ENV: '{{.SKIP_ENV | default "false"}}'
+      SKIP_VERIFY: '{{.SKIP_VERIFY | default "false"}}'
+      AUTO_APPROVE: '{{.AUTO_APPROVE | default "false"}}'
+      PUBLIC_URL: '{{.PUBLIC_URL}}'
+    cmds:
+      - ./deploy/scripts/deploy-all.sh
+
   deploy:setup-gh-vars:
     desc: Set GitHub Actions WIF and Artifact Registry repo variables from Terraform outputs
     env:
