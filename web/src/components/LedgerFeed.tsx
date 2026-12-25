@@ -1069,26 +1069,29 @@ export function LedgerFeed({
     refunds: SettledRefundDTO[],
     settlements: SettledSettlementDTO[],
   ): Array<
-    | { kind: 'expense'; date: string; id: string; item: SettledItemDTO }
-    | { kind: 'refund'; date: string; id: string; item: SettledRefundDTO }
-    | { kind: 'settlement'; date: string; id: string; item: SettledSettlementDTO }
+    | { kind: 'expense'; date: string; createdAt: string; id: string; item: SettledItemDTO }
+    | { kind: 'refund'; date: string; createdAt: string; id: string; item: SettledRefundDTO }
+    | { kind: 'settlement'; date: string; createdAt: string; id: string; item: SettledSettlementDTO }
   > =>
     [
       ...items.map((item) => ({
         kind: 'expense' as const,
         date: item.expense_date,
+        createdAt: item.created_at,
         id: item.snapshot_id,
         item,
       })),
       ...refunds.map((item) => ({
         kind: 'refund' as const,
         date: item.refund_date,
+        createdAt: item.created_at,
         id: item.snapshot_id,
         item,
       })),
       ...settlements.map((item) => ({
         kind: 'settlement' as const,
         date: item.settled_date,
+        createdAt: item.created_at,
         id: item.id,
         item,
       })),
@@ -1096,6 +1099,10 @@ export function LedgerFeed({
       const byDate = b.date.localeCompare(a.date);
       if (byDate !== 0) {
         return byDate;
+      }
+      const byCreatedAt = b.createdAt.localeCompare(a.createdAt);
+      if (byCreatedAt !== 0) {
+        return byCreatedAt;
       }
       return b.id.localeCompare(a.id);
     });

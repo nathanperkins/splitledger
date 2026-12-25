@@ -96,6 +96,8 @@ type ParsedRow struct {
 	Metadata            map[string]string `json:"metadata,omitempty"`
 	CategoryHint        string            `json:"category_hint,omitempty"`
 	SuggestedTags       []string          `json:"suggested_tags,omitempty"`
+	SourceCreatedAt     string            `json:"source_created_at,omitempty"`
+	SourceUpdatedAt     string            `json:"source_updated_at,omitempty"`
 }
 
 // ParseResult contains normalized transactions and parser metadata.

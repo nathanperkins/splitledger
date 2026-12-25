@@ -92,6 +92,7 @@ type SettledRefundDTO struct {
 	CallerInvolved   bool             `json:"caller_involved"`
 	UserNetMinor     int64            `json:"user_net_minor"`
 	CreditedByUser   map[string]int64 `json:"credited_by_user"`
+	CreatedAt        string           `json:"created_at"`
 }
 
 // CategorySpendingDTO aggregates monthly spend and linked refund rollups for a single exclusive category.

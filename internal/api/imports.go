@@ -628,6 +628,8 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				CommittedAt:              sql.NullString{},
 				CommittedExpenseID:       sql.NullString{},
 				CommittedRefundID:        sql.NullString{},
+				SourceCreatedAt:          sql.NullString{String: row.SourceCreatedAt, Valid: row.SourceCreatedAt != ""},
+				SourceUpdatedAt:          sql.NullString{String: row.SourceUpdatedAt, Valid: row.SourceUpdatedAt != ""},
 			})
 			if txErr != nil {
 				return txErr
@@ -1413,44 +1415,74 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 			seenReplaceTargets[targetID] = true
 		}
 
-		// Commit replacements first. When settlements are present, commit remaining rows
-		// chronologically (row_date ASC, is_settlement ASC, is_refund ASC, row_index ASC)
-		// so historical settlement lines stamp checkpoints accurately.
+		// Commit replacements first. When settlements are present, commit opening-balance
+		// carry-forward rows first, then remaining rows chronologically by source_created_at ASC
+		// when all non-opening rows provide it (falling back to row_date ASC, is_settlement ASC,
+		// is_refund ASC, row_index ASC for bank CSVs or mixed drafts) so historical settlement
+		// lines stamp checkpoints accurately.
 		orderedSelected := make([]sqlc.ImportDraftRow, 0, len(selected))
 		if hasSettlements {
-			var rest []sqlc.ImportDraftRow
+			type commitSortEntry struct {
+				row       sqlc.ImportDraftRow
+				isOpening bool
+			}
+			var rest []commitSortEntry
+			allHaveSourceCreatedAt := true
 			for _, row := range selected {
 				if row.IsRefund == 0 && row.IsSettlement == 0 && row.ReplaceExisting == 1 {
 					orderedSelected = append(orderedSelected, row)
-				} else {
-					rest = append(rest, row)
+					continue
 				}
+				meta := parseMetadataJSON(row.MetadataJson)
+				isOpening := meta["splitwise_opening_balance"] == "true"
+				if !isOpening && (!row.SourceCreatedAt.Valid || strings.TrimSpace(row.SourceCreatedAt.String) == "") {
+					allHaveSourceCreatedAt = false
+				}
+				rest = append(rest, commitSortEntry{
+					row:       row,
+					isOpening: isOpening,
+				})
 			}
-			slices.SortFunc(rest, func(a, b sqlc.ImportDraftRow) int {
-				if a.RowDate != b.RowDate {
-					return strings.Compare(a.RowDate, b.RowDate)
-				}
-				if a.IsSettlement != b.IsSettlement {
-					if a.IsSettlement < b.IsSettlement {
+			slices.SortFunc(rest, func(a, b commitSortEntry) int {
+				if a.isOpening != b.isOpening {
+					if a.isOpening {
 						return -1
 					}
 					return 1
 				}
-				if a.IsRefund != b.IsRefund {
-					if a.IsRefund < b.IsRefund {
+				if allHaveSourceCreatedAt && !a.isOpening {
+					ca := strings.TrimSpace(a.row.SourceCreatedAt.String)
+					cb := strings.TrimSpace(b.row.SourceCreatedAt.String)
+					if ca != cb {
+						return strings.Compare(ca, cb)
+					}
+				}
+				if a.row.RowDate != b.row.RowDate {
+					return strings.Compare(a.row.RowDate, b.row.RowDate)
+				}
+				if a.row.IsSettlement != b.row.IsSettlement {
+					if a.row.IsSettlement < b.row.IsSettlement {
 						return -1
 					}
 					return 1
 				}
-				if a.RowIndex < b.RowIndex {
+				if a.row.IsRefund != b.row.IsRefund {
+					if a.row.IsRefund < b.row.IsRefund {
+						return -1
+					}
+					return 1
+				}
+				if a.row.RowIndex < b.row.RowIndex {
 					return -1
 				}
-				if a.RowIndex > b.RowIndex {
+				if a.row.RowIndex > b.row.RowIndex {
 					return 1
 				}
 				return 0
 			})
-			orderedSelected = append(orderedSelected, rest...)
+			for _, entry := range rest {
+				orderedSelected = append(orderedSelected, entry.row)
+			}
 		} else {
 			for _, row := range selected {
 				if row.IsRefund == 0 && row.ReplaceExisting == 1 {
@@ -1624,6 +1656,18 @@ func resolvedFXFromDraftRow(row sqlc.ImportDraftRow, groupCurrency string) (reso
 	}, nil
 }
 
+func importRowTimestamps(row sqlc.ImportDraftRow, fallbackNow string) (createdAt, updatedAt string, hasSource bool) {
+	createdAt = strings.TrimSpace(row.SourceCreatedAt.String)
+	if !row.SourceCreatedAt.Valid || createdAt == "" {
+		return fallbackNow, fallbackNow, false
+	}
+	updatedAt = strings.TrimSpace(row.SourceUpdatedAt.String)
+	if !row.SourceUpdatedAt.Valid || updatedAt == "" {
+		updatedAt = createdAt
+	}
+	return createdAt, updatedAt, true
+}
+
 func (s *server) commitImportSettlementRowTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -1671,7 +1715,8 @@ func (s *server) commitImportSettlementRowTx(
 	if method == "venmo" && (rowFX.canonicalCurrency != ledger.DefaultCurrency || (rowFX.isForeign && rowFX.originalCurrency != ledger.DefaultCurrency)) {
 		return SettlementDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("settlement row %q: Venmo settlements are only supported in USD for USD groups", rowTitle))
 	}
-	res, err := s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, row.AmountMinor, method, strings.TrimSpace(row.Note), row.RowDate, now, &rowFX, skipActivityLog)
+	createdAt, _, _ := importRowTimestamps(row, now)
+	res, err := s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, row.AmountMinor, method, strings.TrimSpace(row.Note), row.RowDate, createdAt, now, &rowFX, skipActivityLog)
 	if err != nil {
 		return SettlementDTO{}, err
 	}
@@ -1729,6 +1774,16 @@ func (s *server) commitImportExpenseRowTx(
 		normTags = []string{}
 	}
 	rowMeta := parseMetadataJSON(row.MetadataJson)
+	createdAt, updatedAt, hasSourceTS := importRowTimestamps(row, now)
+	if hasSourceTS {
+		if rowMeta == nil {
+			rowMeta = map[string]string{}
+		}
+		if _, exists := rowMeta["imported_at"]; !exists && len(rowMeta) >= maxMetadataEntries {
+			return ExpenseDetailDTO{}, false, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q: at most %d metadata entries are allowed per expense (remove one key to leave room for imported_at)", rowTitle, maxMetadataEntries))
+		}
+		rowMeta["imported_at"] = now
+	}
 	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
 	rowCategory := strings.TrimSpace(row.Category)
 	if rowCategory == "" {
@@ -1783,8 +1838,8 @@ func (s *server) commitImportExpenseRowTx(
 		RecurringRuleID:   sql.NullString{},
 		DeletedAt:         sql.NullString{},
 		CreatedBy:         caller.ID,
-		CreatedAt:         now,
-		UpdatedAt:         now,
+		CreatedAt:         createdAt,
+		UpdatedAt:         updatedAt,
 	}); err != nil {
 		return ExpenseDetailDTO{}, false, err
 	}
@@ -1797,7 +1852,7 @@ func (s *server) commitImportExpenseRowTx(
 			FxRate:              fxRate,
 			FxRateDate:          fxRateDate,
 			FxSource:            fxSource,
-			UpdatedAt:           now,
+			UpdatedAt:           updatedAt,
 			ID:                  expID,
 			GroupID:             group.ID,
 		}); err != nil {
@@ -2125,6 +2180,7 @@ func (s *server) commitImportRefundRowTx(
 		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("refund row %q: %s", rowTitle, err.Error()))
 	}
 
+	createdAt, updatedAt, _ := importRowTimestamps(row, now)
 	created, err := q.CreateRefund(ctx, sqlc.CreateRefundParams{
 		ID:                db.NewID(),
 		GroupID:           group.ID,
@@ -2141,8 +2197,8 @@ func (s *server) commitImportRefundRowTx(
 		Note:              "",
 		DeletedAt:         sql.NullString{},
 		CreatedBy:         caller.ID,
-		CreatedAt:         now,
-		UpdatedAt:         now,
+		CreatedAt:         createdAt,
+		UpdatedAt:         updatedAt,
 	})
 	if err != nil {
 		return RefundDTO{}, err

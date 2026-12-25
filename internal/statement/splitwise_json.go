@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 )
 
@@ -142,6 +144,7 @@ type swExpense struct {
 	CurrencyCode      string           `json:"currency_code"`
 	Date              string           `json:"date"`
 	CreatedAt         string           `json:"created_at"`
+	UpdatedAt         string           `json:"updated_at"`
 	CreatedBy         *swUser          `json:"created_by"`
 	DeletedAt         *string          `json:"deleted_at"`
 	Repeats           bool             `json:"repeats"`
@@ -283,6 +286,27 @@ func swExpenseDate(exp swExpense) (string, bool) {
 		return d, true
 	}
 	return parseSplitwiseDate(exp.CreatedAt)
+}
+
+func normalizeSplitwiseTimestamp(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC().Format(db.FixedWidthRFC3339Layout)
+	}
+	return ""
+}
+
+func splitwiseSortKey(exp swExpense) string {
+	if ts := normalizeSplitwiseTimestamp(exp.CreatedAt); ts != "" {
+		return ts
+	}
+	if d, ok := swExpenseDate(exp); ok {
+		return d + "T00:00:00.000000000Z"
+	}
+	return ""
 }
 
 func swExpenseCurrency(exp swExpense) string {
@@ -1176,14 +1200,28 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		fxTracker    = newFXOpenBalanceTracker()
 	)
 
-	// Sort deterministically by date ASC, non-payments before payments, id ASC so opening balance,
-	// FX settlement reconciliation, and chronological commits are stable.
+	// Partition pre-cutoff rows (date < dateFrom) before post-cutoff rows so FX settlement
+	// reconciliation never bleeds post-cutoff amounts into preCutoffNet. Within each partition,
+	// sort deterministically by source created_at ASC (falling back to date at 00:00:00Z),
+	// non-payments before payments, id ASC to match commit replay order.
 	exps := slices.Clone(doc.Expenses)
 	slices.SortFunc(exps, func(a, b swExpense) int {
-		da, _ := swExpenseDate(a)
-		db, _ := swExpenseDate(b)
-		if da != db {
-			return strings.Compare(da, db)
+		if dateFrom != "" {
+			da, okA := swExpenseDate(a)
+			db, okB := swExpenseDate(b)
+			preA := okA && da < dateFrom
+			preB := okB && db < dateFrom
+			if preA != preB {
+				if preA {
+					return -1
+				}
+				return 1
+			}
+		}
+		ka := splitwiseSortKey(a)
+		kb := splitwiseSortKey(b)
+		if ka != kb {
+			return strings.Compare(ka, kb)
 		}
 		if a.Payment != b.Payment {
 			if !a.Payment {
@@ -1276,6 +1314,11 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		}
 		if txID := strings.TrimSpace(exp.TransactionID); txID != "" {
 			meta["splitwise_tx_id"] = txID
+		}
+		sourceCreatedAt := normalizeSplitwiseTimestamp(exp.CreatedAt)
+		sourceUpdatedAt := normalizeSplitwiseTimestamp(exp.UpdatedAt)
+		if sourceUpdatedAt == "" && sourceCreatedAt != "" {
+			sourceUpdatedAt = sourceCreatedAt
 		}
 
 		// Filter by DateTo before mapping/emitting.
@@ -1458,6 +1501,8 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 					SettlementMethod:    method,
 					Note:                note,
 					Metadata:            meta,
+					SourceCreatedAt:     sourceCreatedAt,
+					SourceUpdatedAt:     sourceUpdatedAt,
 				},
 			})
 			continue
@@ -1726,6 +1771,8 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				CategoryHint:        catHint,
 				Note:                note,
 				Metadata:            meta,
+				SourceCreatedAt:     sourceCreatedAt,
+				SourceUpdatedAt:     sourceUpdatedAt,
 			},
 		})
 	}
@@ -1745,6 +1792,14 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			openingCurr = ledger.DefaultCurrency
 		}
 		transfers := ledger.SimplifyDebts(preCutoffNet)
+		openingTS := dateFrom + "T00:00:00.000000000Z"
+		for _, cand := range inRange {
+			if cand.row.SourceCreatedAt != "" && cand.row.SourceCreatedAt <= openingTS {
+				if t, err := time.Parse(time.RFC3339Nano, cand.row.SourceCreatedAt); err == nil {
+					openingTS = t.Add(-time.Nanosecond).UTC().Format(db.FixedWidthRFC3339Layout)
+				}
+			}
+		}
 		for _, tr := range transfers {
 			if tr.AmountMinor <= 0 {
 				continue
@@ -1764,6 +1819,8 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				Metadata: map[string]string{
 					"splitwise_opening_balance": "true",
 				},
+				SourceCreatedAt: openingTS,
+				SourceUpdatedAt: openingTS,
 			})
 			openingCount++
 		}

@@ -773,6 +773,8 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 				CommittedExpenseID:       sql.NullString{},
 				CommittedRefundID:        sql.NullString{},
 				CommittedSettlementID:    sql.NullString{},
+				SourceCreatedAt:          sql.NullString{String: row.SourceCreatedAt, Valid: row.SourceCreatedAt != ""},
+				SourceUpdatedAt:          sql.NullString{String: row.SourceUpdatedAt, Valid: row.SourceUpdatedAt != ""},
 			})
 			if txErr != nil {
 				return txErr
