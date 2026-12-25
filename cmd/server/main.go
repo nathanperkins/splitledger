@@ -26,6 +26,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/seed"
@@ -130,6 +131,7 @@ func run() error {
 		Receipts:      receiptScanner,
 		StatementPDF:  statementPDF,
 		Push:          pushSvc,
+		FXService:     fx.NewService(queries),
 		Env:           env,
 		DevAuth:       devAuth,
 	})

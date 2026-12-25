@@ -76,20 +76,26 @@ var maxLedgerBig = big.NewInt(ledger.MaxLedgerAmountMinor)
 
 // ParsedRow is a single normalized candidate transaction extracted strictly in memory.
 type ParsedRow struct {
-	Date               string            `json:"date"`
-	Description        string            `json:"description"`
-	AmountMinor        int64             `json:"amount_minor"`
-	IsRefund           bool              `json:"is_refund"`
-	IsSettlement       bool              `json:"is_settlement,omitempty"`
-	PaidByUserID       string            `json:"paid_by_user_id,omitempty"`
-	SettlementToUserID string            `json:"settlement_to_user_id,omitempty"`
-	SettlementMethod   string            `json:"settlement_method,omitempty"`
-	Note               string            `json:"note,omitempty"`
-	SplitMode          string            `json:"split_mode,omitempty"`
-	ExactMinor         map[string]int64  `json:"exact_minor,omitempty"`
-	Metadata           map[string]string `json:"metadata,omitempty"`
-	CategoryHint       string            `json:"category_hint,omitempty"`
-	SuggestedTags      []string          `json:"suggested_tags,omitempty"`
+	Date                string            `json:"date"`
+	Description         string            `json:"description"`
+	AmountMinor         int64             `json:"amount_minor"`
+	Currency            string            `json:"currency,omitempty"`
+	OriginalAmountMinor *int64            `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string            `json:"original_currency,omitempty"`
+	FXRate              string            `json:"fx_rate,omitempty"`
+	FXRateDate          string            `json:"fx_rate_date,omitempty"`
+	FXSource            string            `json:"fx_source,omitempty"`
+	IsRefund            bool              `json:"is_refund"`
+	IsSettlement        bool              `json:"is_settlement,omitempty"`
+	PaidByUserID        string            `json:"paid_by_user_id,omitempty"`
+	SettlementToUserID  string            `json:"settlement_to_user_id,omitempty"`
+	SettlementMethod    string            `json:"settlement_method,omitempty"`
+	Note                string            `json:"note,omitempty"`
+	SplitMode           string            `json:"split_mode,omitempty"`
+	ExactMinor          map[string]int64  `json:"exact_minor,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
+	CategoryHint        string            `json:"category_hint,omitempty"`
+	SuggestedTags       []string          `json:"suggested_tags,omitempty"`
 }
 
 // ParseResult contains normalized transactions and parser metadata.
@@ -114,7 +120,10 @@ type PDFExtractor interface {
 
 var (
 	usdPrefixRe      = regexp.MustCompile(`(?i)^(?:usd|\$)\s*`)
-	nonUSDCurrencyRe = regexp.MustCompile(`(?i)(?:^(?:cad|eur|gbp|aud|jpy|chf|mxn)\s|€|£|¥|\b(?:cad|eur|gbp|aud|jpy|chf|mxn)$)`)
+	jpyPrefixRe      = regexp.MustCompile(`(?i)^(?:jpy|[¥￥])\s*`)
+	jpySuffixRe      = regexp.MustCompile(`(?i)\s*jpy$`)
+	nonUSDCurrencyRe = regexp.MustCompile(`(?i)(?:^(?:cad|eur|gbp|aud|jpy|chf|mxn)\s|€|£|[¥￥]|\b(?:cad|eur|gbp|aud|jpy|chf|mxn)$)`)
+	nonJPYCurrencyRe = regexp.MustCompile(`(?i)(?:^(?:usd|cad|eur|gbp|aud|chf|mxn)\s|\$|€|£|\b(?:usd|cad|eur|gbp|aud|chf|mxn)$)`)
 	multiSpaceRe     = regexp.MustCompile(`\s+`)
 	autopayWordRe    = regexp.MustCompile(`\b(?:autopay|auto\s+pay|directpay|automatic\s+(?:payment|pymt)|online\s+(?:payment|pymt)\b.*thank\s+you|mobile\s+(?:payment|pymt)\b.*thank\s+you|epayment\b.*thank\s+you|payment\s*-?\s*thank\s+you|thank\s+you\s+for\s+your\s+payment|payment\s+received|credit\s+card\s+payment)\b`)
 )
@@ -297,6 +306,9 @@ func parseAmountMinor(raw string) (int64, bool, bool, error) {
 		signCount++
 		s = strings.TrimSpace(s[:len(s)-1])
 	}
+	if signCount > 1 {
+		return 0, false, false, fmt.Errorf("invalid double-signed amount %q", raw)
+	}
 
 	// Parenthesized negative: ($12.34) or (12.34). Reject double negation like -($12.34) or (-12.34).
 	if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") && len(s) > 2 {
@@ -395,6 +407,147 @@ func parseAmountMinor(raw string) (int64, bool, bool, error) {
 		return 0, false, false, fmt.Errorf("amount %q exceeds maximum ledger limit", raw)
 	}
 	val := cents.Int64()
+	if neg {
+		val = -val
+	}
+	return val, isCredit, true, nil
+}
+
+// parseAmountMinorForCurrency parses a currency string in the given supported currency's
+// minor units (USD → cents, JPY → whole yen). For JPY, "1500", "1500.0", and "1500.00"
+// parse to 1500; nonzero fractional yen are rejected.
+func parseAmountMinorForCurrency(raw, currency string) (int64, bool, bool, error) {
+	curr := strings.ToUpper(strings.TrimSpace(currency))
+	if curr == "" || curr == ledger.DefaultCurrency {
+		return parseAmountMinor(raw)
+	}
+	if curr != "JPY" {
+		return 0, false, false, fmt.Errorf("unsupported currency %q", currency)
+	}
+
+	s := strings.TrimSpace(strings.TrimPrefix(raw, "\xef\xbb\xbf"))
+	if s == "" {
+		return 0, false, false, nil
+	}
+	if nonJPYCurrencyRe.MatchString(s) {
+		return 0, false, false, fmt.Errorf("currency marker does not match JPY in %q", raw)
+	}
+
+	signCount := 0
+	neg := false
+	isCredit := false
+
+	upper := strings.ToUpper(s)
+	switch {
+	case strings.HasSuffix(upper, " CR"):
+		isCredit = true
+		s = strings.TrimSpace(s[:len(s)-3])
+	case strings.HasSuffix(upper, "CR") && len(s) > 2 && s[len(s)-3] >= '0' && s[len(s)-3] <= '9':
+		isCredit = true
+		s = strings.TrimSpace(s[:len(s)-2])
+	case strings.HasSuffix(upper, " DB"), strings.HasSuffix(upper, " DR"):
+		s = strings.TrimSpace(s[:len(s)-3])
+	case (strings.HasSuffix(upper, "DB") || strings.HasSuffix(upper, "DR")) && len(s) > 2 && s[len(s)-3] >= '0' && s[len(s)-3] <= '9':
+		s = strings.TrimSpace(s[:len(s)-2])
+	}
+
+	if strings.HasPrefix(s, "-") {
+		signCount++
+		neg = true
+		s = strings.TrimSpace(s[1:])
+	} else if strings.HasPrefix(s, "+") {
+		signCount++
+		s = strings.TrimSpace(s[1:])
+	}
+	if strings.HasSuffix(s, "-") {
+		signCount++
+		neg = true
+		s = strings.TrimSpace(s[:len(s)-1])
+	} else if strings.HasSuffix(s, "+") {
+		signCount++
+		s = strings.TrimSpace(s[:len(s)-1])
+	}
+	if signCount > 1 {
+		return 0, false, false, fmt.Errorf("invalid double-signed amount %q", raw)
+	}
+
+	if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") && len(s) > 2 {
+		if signCount > 0 {
+			return 0, false, false, fmt.Errorf("invalid double-signed amount %q", raw)
+		}
+		signCount++
+		neg = true
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+
+	if nonJPYCurrencyRe.MatchString(s) {
+		return 0, false, false, fmt.Errorf("currency marker does not match JPY in %q", raw)
+	}
+
+	s = jpyPrefixRe.ReplaceAllString(s, "")
+	s = jpySuffixRe.ReplaceAllString(s, "")
+	s = strings.TrimSpace(s)
+
+	if strings.HasPrefix(s, "-") {
+		if signCount > 0 {
+			return 0, false, false, fmt.Errorf("invalid double-signed amount %q", raw)
+		}
+		neg = true
+		s = strings.TrimSpace(s[1:])
+	} else if strings.HasPrefix(s, "+") {
+		if signCount > 0 {
+			return 0, false, false, fmt.Errorf("invalid double-signed amount %q", raw)
+		}
+		s = strings.TrimSpace(s[1:])
+	}
+
+	s = strings.ReplaceAll(s, ",", "")
+	if s == "" {
+		return 0, false, false, nil
+	}
+
+	dotParts := strings.Split(s, ".")
+	if len(dotParts) > 2 {
+		return 0, false, false, fmt.Errorf("invalid amount %q", raw)
+	}
+	wholeStr := dotParts[0]
+	if wholeStr == "" {
+		wholeStr = "0"
+	}
+	fracStr := ""
+	if len(dotParts) == 2 {
+		fracStr = dotParts[1]
+	}
+	for i := 0; i < len(wholeStr); i++ {
+		if wholeStr[i] < '0' || wholeStr[i] > '9' {
+			return 0, false, false, fmt.Errorf("invalid amount %q", raw)
+		}
+	}
+	for i := 0; i < len(fracStr); i++ {
+		if fracStr[i] < '0' || fracStr[i] > '9' {
+			return 0, false, false, fmt.Errorf("invalid amount %q", raw)
+		}
+		if fracStr[i] != '0' {
+			return 0, false, false, fmt.Errorf("invalid fractional JPY amount %q", raw)
+		}
+	}
+
+	trimmedWhole := strings.TrimLeft(wholeStr, "0")
+	if len(trimmedWhole) > 21 {
+		return 0, false, false, fmt.Errorf("amount %q exceeds maximum ledger limit", raw)
+	}
+	if trimmedWhole == "" {
+		trimmedWhole = "0"
+	}
+
+	yen, ok := new(big.Int).SetString(trimmedWhole, 10)
+	if !ok {
+		return 0, false, false, fmt.Errorf("invalid amount %q", raw)
+	}
+	if yen.Cmp(maxLedgerBig) > 0 {
+		return 0, false, false, fmt.Errorf("amount %q exceeds maximum ledger limit", raw)
+	}
+	val := yen.Int64()
 	if neg {
 		val = -val
 	}

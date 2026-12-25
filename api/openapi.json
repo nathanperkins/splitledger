@@ -628,7 +628,7 @@
             "type": "string"
           },
           "currency": {
-            "description": "ISO currency code (defaults to USD; only USD supported)",
+            "description": "ISO currency code (USD or JPY; defaults to group primary currency)",
             "maxLength": 8,
             "type": "string"
           },
@@ -642,11 +642,21 @@
               "format": "int64",
               "type": "integer"
             },
-            "description": "Exact cent amounts per user ID",
+            "description": "Exact minor-unit amounts per user ID",
             "type": "object"
           },
           "expense_date": {
             "description": "ISO date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "fx_rate": {
+            "description": "Optional manual exchange rate override (1 input currency = rate group currency)",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate",
             "maxLength": 10,
             "type": "string"
           },
@@ -754,13 +764,13 @@
             ]
           },
           "tax_minor": {
-            "description": "Optional tax amount in cents",
+            "description": "Optional tax amount in minor units",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "tip_minor": {
-            "description": "Optional tip amount in cents",
+            "description": "Optional tip amount in minor units",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -782,6 +792,11 @@
             ],
             "format": "uri",
             "readOnly": true,
+            "type": "string"
+          },
+          "currency": {
+            "description": "Primary ledger currency (USD or JPY; defaults to USD)",
+            "maxLength": 8,
             "type": "string"
           },
           "default_split_config": {
@@ -1077,15 +1092,30 @@
             "type": "string"
           },
           "amount_minor": {
-            "description": "Settlement amount in cents",
+            "description": "Settlement amount in minor units of currency",
             "format": "int64",
             "minimum": 1,
             "type": "integer"
+          },
+          "currency": {
+            "description": "ISO currency code (USD or JPY; defaults to group primary currency)",
+            "maxLength": 8,
+            "type": "string"
           },
           "from_user_id": {
             "description": "Sender user ID",
             "maxLength": 128,
             "minLength": 1,
+            "type": "string"
+          },
+          "fx_rate": {
+            "description": "Optional manual exchange rate override (1 input currency = rate group currency)",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate",
+            "maxLength": 10,
             "type": "string"
           },
           "method": {
@@ -1611,6 +1641,15 @@
           "expense_date": {
             "type": "string"
           },
+          "fx_rate": {
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "type": "string"
+          },
+          "fx_source": {
+            "type": "string"
+          },
           "group_id": {
             "type": "string"
           },
@@ -1649,6 +1688,13 @@
           },
           "open_adjustment": {
             "$ref": "#/components/schemas/AdjustmentDTO"
+          },
+          "original_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
+            "type": "string"
           },
           "paid_by_name": {
             "type": "string"
@@ -1805,6 +1851,14 @@
             "type": "object"
           },
           "expense_date": {
+            "maxLength": 10,
+            "type": "string"
+          },
+          "fx_rate": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "fx_rate_date": {
             "maxLength": 10,
             "type": "string"
           },
@@ -2055,6 +2109,58 @@
         ],
         "type": "object"
       },
+      "FXRateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/FXRateResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "base": {
+            "description": "Source ISO 4217 currency code (USD or JPY)",
+            "type": "string"
+          },
+          "effective_date": {
+            "description": "Effective rate date returned by provider or cache (YYYY-MM-DD)",
+            "type": "string"
+          },
+          "quote": {
+            "description": "Target ISO 4217 currency code (USD or JPY)",
+            "type": "string"
+          },
+          "rate": {
+            "description": "Positive decimal exchange rate (1 base = rate quote)",
+            "type": "string"
+          },
+          "requested_date": {
+            "description": "Requested ISO date (YYYY-MM-DD)",
+            "type": "string"
+          },
+          "source": {
+            "description": "Rate source",
+            "enum": [
+              "identity",
+              "frankfurter_v2",
+              "manual"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "base",
+          "quote",
+          "requested_date",
+          "effective_date",
+          "rate",
+          "source"
+        ],
+        "type": "object"
+      },
       "GroupDetailDTO": {
         "additionalProperties": false,
         "properties": {
@@ -2079,6 +2185,14 @@
           },
           "created_at": {
             "description": "Creation timestamp (RFC3339)",
+            "type": "string"
+          },
+          "currency": {
+            "description": "Primary ledger currency (USD or JPY)",
+            "enum": [
+              "USD",
+              "JPY"
+            ],
             "type": "string"
           },
           "default_split_config": {
@@ -2128,6 +2242,7 @@
           "default_split_mode",
           "default_split_config",
           "simplify_debts",
+          "currency",
           "categories",
           "created_at"
         ],
@@ -2286,6 +2401,14 @@
             "description": "Creation timestamp (RFC3339)",
             "type": "string"
           },
+          "currency": {
+            "description": "Primary ledger currency (USD or JPY)",
+            "enum": [
+              "USD",
+              "JPY"
+            ],
+            "type": "string"
+          },
           "default_split_config": {
             "$ref": "#/components/schemas/DefaultSplitConfigDTO",
             "description": "Default split rule parameters"
@@ -2323,6 +2446,7 @@
           "default_split_mode",
           "default_split_config",
           "simplify_debts",
+          "currency",
           "categories",
           "created_at"
         ],
@@ -2546,6 +2670,9 @@
           "committed_settlement_id": {
             "type": "string"
           },
+          "currency": {
+            "type": "string"
+          },
           "description": {
             "type": "string"
           },
@@ -2567,6 +2694,15 @@
           "fingerprint": {
             "type": "string"
           },
+          "fx_rate": {
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "type": "string"
+          },
+          "fx_source": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -2583,6 +2719,13 @@
             "type": "object"
           },
           "note": {
+            "type": "string"
+          },
+          "original_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
             "type": "string"
           },
           "paid_by_user_id": {
@@ -2653,6 +2796,7 @@
           "payee",
           "description",
           "amount_minor",
+          "currency",
           "is_refund",
           "is_settlement",
           "category",
@@ -2871,6 +3015,9 @@
               "null"
             ]
           },
+          "currency": {
+            "type": "string"
+          },
           "due_recurring": {
             "items": {
               "$ref": "#/components/schemas/RecurringRuleDTO"
@@ -2985,6 +3132,7 @@
         },
         "required": [
           "group_id",
+          "currency",
           "your_balance_minor",
           "open_cycle_net_minor",
           "simplify_debts",
@@ -3429,6 +3577,15 @@
           "expense_date": {
             "type": "string"
           },
+          "fx_rate": {
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "type": "string"
+          },
+          "fx_source": {
+            "type": "string"
+          },
           "icon": {
             "type": "string"
           },
@@ -3443,6 +3600,13 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "original_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
+            "type": "string"
           },
           "paid_by_name": {
             "type": "string"
@@ -4724,10 +4888,22 @@
           "created_by": {
             "type": "string"
           },
+          "currency": {
+            "type": "string"
+          },
           "from_name": {
             "type": "string"
           },
           "from_user_id": {
+            "type": "string"
+          },
+          "fx_rate": {
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "type": "string"
+          },
+          "fx_source": {
             "type": "string"
           },
           "group_id": {
@@ -4748,6 +4924,13 @@
           "note": {
             "type": "string"
           },
+          "original_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
+            "type": "string"
+          },
           "settled_date": {
             "type": "string"
           },
@@ -4766,6 +4949,7 @@
           "to_user_id",
           "to_name",
           "amount_minor",
+          "currency",
           "method",
           "note",
           "settled_date",
@@ -4981,10 +5165,22 @@
           "created_by": {
             "type": "string"
           },
+          "currency": {
+            "type": "string"
+          },
           "from_name": {
             "type": "string"
           },
           "from_user_id": {
+            "type": "string"
+          },
+          "fx_rate": {
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "type": "string"
+          },
+          "fx_source": {
             "type": "string"
           },
           "group_id": {
@@ -5005,6 +5201,13 @@
           "note": {
             "type": "string"
           },
+          "original_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
+            "type": "string"
+          },
           "settled_date": {
             "type": "string"
           },
@@ -5023,6 +5226,7 @@
           "to_user_id",
           "to_name",
           "amount_minor",
+          "currency",
           "method",
           "note",
           "settled_date",
@@ -5579,6 +5783,11 @@
             },
             "maxItems": 50,
             "type": "array"
+          },
+          "currency": {
+            "description": "Updated primary ledger currency (USD or JPY; allowed only before any financial history exists)",
+            "maxLength": 8,
+            "type": "string"
           },
           "icon": {
             "description": "Updated optional emoji icon (empty string clears it)",
@@ -6151,6 +6360,73 @@
         "summary": "Get auth session status",
         "tags": [
           "Auth"
+        ]
+      }
+    },
+    "/api/fx/rate": {
+      "get": {
+        "description": "Returns the cached or Frankfurter v2 historical exchange rate for 1 `base` currency in `quote` currency on `date` (YYYY-MM-DD, defaulting to today UTC). Same-currency requests return an identity rate of 1.",
+        "operationId": "get-fx-rate",
+        "parameters": [
+          {
+            "description": "Source currency code (USD or JPY)",
+            "explode": false,
+            "in": "query",
+            "name": "base",
+            "schema": {
+              "description": "Source currency code (USD or JPY)",
+              "maxLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target currency code (USD or JPY)",
+            "explode": false,
+            "in": "query",
+            "name": "quote",
+            "schema": {
+              "description": "Target currency code (USD or JPY)",
+              "maxLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional ISO date (YYYY-MM-DD); defaults to today UTC",
+            "explode": false,
+            "in": "query",
+            "name": "date",
+            "schema": {
+              "description": "Optional ISO date (YYYY-MM-DD); defaults to today UTC",
+              "maxLength": 10,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FXRateResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get historical FX exchange rate",
+        "tags": [
+          "FX"
         ]
       }
     },

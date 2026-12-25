@@ -108,6 +108,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fx/rate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get historical FX exchange rate
+         * @description Returns the cached or Frankfurter v2 historical exchange rate for 1 `base` currency in `quote` currency on `date` (YYYY-MM-DD, defaulting to today UTC). Same-currency requests return an identity rate of 1.
+         */
+        get: operations["get-fx-rate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups": {
         parameters: {
             query?: never;
@@ -1228,16 +1248,20 @@ export interface components {
             category?: string;
             /** @description Optional initial comment */
             comment?: string;
-            /** @description ISO currency code (defaults to USD; only USD supported) */
+            /** @description ISO currency code (USD or JPY; defaults to group primary currency) */
             currency?: string;
             /** @description Optional expense description (payee or description is required) */
             description?: string;
-            /** @description Exact cent amounts per user ID */
+            /** @description Exact minor-unit amounts per user ID */
             exact_minor?: {
                 [key: string]: number;
             };
             /** @description ISO date (YYYY-MM-DD) */
             expense_date: string;
+            /** @description Optional manual exchange rate override (1 input currency = rate group currency) */
+            fx_rate?: string;
+            /** @description Optional ISO date (YYYY-MM-DD) for manual FX rate */
+            fx_rate_date?: string;
             /** @description Optional emoji icon (auto-suggested if omitted) */
             icon?: string;
             /** @description Optional line items (used for split math in itemized mode; stored for visibility and item refunds in any mode) */
@@ -1278,12 +1302,12 @@ export interface components {
             tags?: string[] | null;
             /**
              * Format: int64
-             * @description Optional tax amount in cents
+             * @description Optional tax amount in minor units
              */
             tax_minor?: number;
             /**
              * Format: int64
-             * @description Optional tip amount in cents
+             * @description Optional tip amount in minor units
              */
             tip_minor?: number;
         };
@@ -1294,6 +1318,8 @@ export interface components {
              * @example https://example.com/schemas/CreateGroupInputBody.json
              */
             readonly $schema?: string;
+            /** @description Primary ledger currency (USD or JPY; defaults to USD) */
+            currency?: string;
             /** @description Default split rule parameters */
             default_split_config?: components["schemas"]["DefaultSplitConfigDTO"];
             /**
@@ -1418,11 +1444,17 @@ export interface components {
             readonly $schema?: string;
             /**
              * Format: int64
-             * @description Settlement amount in cents
+             * @description Settlement amount in minor units of currency
              */
             amount_minor: number;
+            /** @description ISO currency code (USD or JPY; defaults to group primary currency) */
+            currency?: string;
             /** @description Sender user ID */
             from_user_id: string;
+            /** @description Optional manual exchange rate override (1 input currency = rate group currency) */
+            fx_rate?: string;
+            /** @description Optional ISO date (YYYY-MM-DD) for manual FX rate */
+            fx_rate_date?: string;
             /**
              * @description Payment method
              * @enum {string}
@@ -1610,6 +1642,9 @@ export interface components {
             deleted_at?: string;
             description: string;
             expense_date: string;
+            fx_rate?: string;
+            fx_rate_date?: string;
+            fx_source?: string;
             group_id: string;
             history: components["schemas"]["HistoryEntryDTO"][] | null;
             icon: string;
@@ -1620,6 +1655,9 @@ export interface components {
                 [key: string]: string;
             };
             open_adjustment?: components["schemas"]["AdjustmentDTO"];
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
             paid_by_name: string;
             paid_by_user_id: string;
             payee: string;
@@ -1656,6 +1694,8 @@ export interface components {
                 [key: string]: number;
             };
             expense_date?: string;
+            fx_rate?: string;
+            fx_rate_date?: string;
             icon?: string;
             items?: components["schemas"]["ExpenseItemDTO"][] | null;
             metadata?: {
@@ -1723,6 +1763,29 @@ export interface components {
             user_id: string;
             user_name: string;
         };
+        FXRateResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/FXRateResponse.json
+             */
+            readonly $schema?: string;
+            /** @description Source ISO 4217 currency code (USD or JPY) */
+            base: string;
+            /** @description Effective rate date returned by provider or cache (YYYY-MM-DD) */
+            effective_date: string;
+            /** @description Target ISO 4217 currency code (USD or JPY) */
+            quote: string;
+            /** @description Positive decimal exchange rate (1 base = rate quote) */
+            rate: string;
+            /** @description Requested ISO date (YYYY-MM-DD) */
+            requested_date: string;
+            /**
+             * @description Rate source
+             * @enum {string}
+             */
+            source: "identity" | "frankfurter_v2" | "manual";
+        };
         GroupDetailDTO: {
             /**
              * Format: uri
@@ -1734,6 +1797,11 @@ export interface components {
             categories: string[] | null;
             /** @description Creation timestamp (RFC3339) */
             created_at: string;
+            /**
+             * @description Primary ledger currency (USD or JPY)
+             * @enum {string}
+             */
+            currency: "USD" | "JPY";
             /** @description Default split rule parameters */
             default_split_config: components["schemas"]["DefaultSplitConfigDTO"];
             /**
@@ -1796,6 +1864,11 @@ export interface components {
             categories: string[] | null;
             /** @description Creation timestamp (RFC3339) */
             created_at: string;
+            /**
+             * @description Primary ledger currency (USD or JPY)
+             * @enum {string}
+             */
+            currency: "USD" | "JPY";
             /** @description Default split rule parameters */
             default_split_config: components["schemas"]["DefaultSplitConfigDTO"];
             /**
@@ -1877,6 +1950,7 @@ export interface components {
             committed_expense_id?: string;
             committed_refund_id?: string;
             committed_settlement_id?: string;
+            currency: string;
             description: string;
             draft_id: string;
             duplicate_of_description?: string;
@@ -1884,6 +1958,9 @@ export interface components {
             duplicate_reason?: string;
             duplicate_reason_label?: string;
             fingerprint: string;
+            fx_rate?: string;
+            fx_rate_date?: string;
+            fx_source?: string;
             id: string;
             is_refund: boolean;
             is_settlement: boolean;
@@ -1891,6 +1968,9 @@ export interface components {
                 [key: string]: string;
             };
             note?: string;
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
             paid_by_user_id: string;
             payee: string;
             replace_existing: boolean;
@@ -1968,6 +2048,7 @@ export interface components {
             readonly $schema?: string;
             balances: components["schemas"]["MemberBalanceDTO"][] | null;
             checkpoints: components["schemas"]["UserCheckpointDTO"][] | null;
+            currency: string;
             due_recurring: components["schemas"]["RecurringRuleDTO"][] | null;
             group_id: string;
             latest_checkpoint?: components["schemas"]["UserCheckpointDTO"];
@@ -2137,12 +2218,18 @@ export interface components {
             currency: string;
             description: string;
             expense_date: string;
+            fx_rate?: string;
+            fx_rate_date?: string;
+            fx_source?: string;
             icon: string;
             id: string;
             is_backdated: boolean;
             metadata: {
                 [key: string]: string;
             };
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
             paid_by_name: string;
             paid_by_user_id: string;
             payee: string;
@@ -2561,13 +2648,20 @@ export interface components {
             checkpoint_settled_date: string;
             created_at: string;
             created_by: string;
+            currency: string;
             from_name: string;
             from_user_id: string;
+            fx_rate?: string;
+            fx_rate_date?: string;
+            fx_source?: string;
             group_id: string;
             id: string;
             /** @enum {string} */
             method: "venmo" | "zelle" | "cash" | "bank";
             note: string;
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
             settled_date: string;
             to_name: string;
             to_user_id: string;
@@ -2628,13 +2722,20 @@ export interface components {
             amount_minor: number;
             created_at: string;
             created_by: string;
+            currency: string;
             from_name: string;
             from_user_id: string;
+            fx_rate?: string;
+            fx_rate_date?: string;
+            fx_source?: string;
             group_id: string;
             id: string;
             /** @enum {string} */
             method: "venmo" | "zelle" | "cash" | "bank";
             note: string;
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
             settled_date: string;
             to_name: string;
             to_user_id: string;
@@ -2811,6 +2912,8 @@ export interface components {
             readonly $schema?: string;
             /** @description Updated group category list (always includes Other) */
             categories?: string[];
+            /** @description Updated primary ledger currency (USD or JPY; allowed only before any financial history exists) */
+            currency?: string;
             /** @description Updated optional emoji icon (empty string clears it) */
             icon?: string;
             /** @description Updated group display name */
@@ -3129,6 +3232,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthSessionOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-fx-rate": {
+        parameters: {
+            query?: {
+                /** @description Source currency code (USD or JPY) */
+                base?: string;
+                /** @description Target currency code (USD or JPY) */
+                quote?: string;
+                /** @description Optional ISO date (YYYY-MM-DD); defaults to today UTC */
+                date?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FXRateResponse"];
                 };
             };
             /** @description Error */

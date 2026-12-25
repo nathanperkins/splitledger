@@ -38,6 +38,7 @@ type GroupSummaryDTO struct {
 	DefaultSplitMode   string                `json:"default_split_mode" enum:"equal,percent,shares" doc:"Default split mode (equal, percent, shares)"`
 	DefaultSplitConfig DefaultSplitConfigDTO `json:"default_split_config" doc:"Default split rule parameters"`
 	SimplifyDebts      bool                  `json:"simplify_debts" doc:"Whether Simplify Debts is enabled"`
+	Currency           string                `json:"currency" enum:"USD,JPY" doc:"Primary ledger currency (USD or JPY)"`
 	Categories         []string              `json:"categories" doc:"Ordered list of exclusive categories available in this group"`
 	CreatedAt          string                `json:"created_at" doc:"Creation timestamp (RFC3339)"`
 }
@@ -94,6 +95,7 @@ type createGroupInput struct {
 		Name               string                `json:"name" minLength:"1" maxLength:"120" doc:"Group display name"`
 		Icon               string                `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon"`
 		SimplifyDebts      *bool                 `json:"simplify_debts,omitempty" doc:"Whether Simplify Debts is enabled (defaults to true)"`
+		Currency           *string               `json:"currency,omitempty" maxLength:"8" doc:"Primary ledger currency (USD or JPY; defaults to USD)"`
 		MemberIDs          []string              `json:"member_ids,omitempty" maxItems:"50" doc:"Existing user IDs to include in addition to the caller"`
 		MemberEmails       []string              `json:"member_emails,omitempty" maxItems:"50" doc:"Existing user emails to include in addition to the caller"`
 		DefaultSplitMode   string                `json:"default_split_mode,omitempty" enum:"equal,percent,shares" doc:"Default split mode: equal, percent, or shares"`
@@ -111,6 +113,7 @@ type updateGroupInput struct {
 		Name          *string   `json:"name,omitempty" maxLength:"120" doc:"Updated group display name"`
 		Icon          *string   `json:"icon,omitempty" maxLength:"32" doc:"Updated optional emoji icon (empty string clears it)"`
 		SimplifyDebts *bool     `json:"simplify_debts,omitempty" doc:"Whether Simplify Debts is enabled"`
+		Currency      *string   `json:"currency,omitempty" maxLength:"8" doc:"Updated primary ledger currency (USD or JPY; allowed only before any financial history exists)"`
 		Categories    *[]string `json:"categories,omitempty" maxItems:"50" doc:"Updated group category list (always includes Other)"`
 	}
 }
@@ -239,6 +242,10 @@ func groupSummaryFromModel(g sqlc.Group) GroupSummaryDTO {
 	if strings.TrimSpace(g.DefaultSplitConfigJson) != "" {
 		_ = json.Unmarshal([]byte(g.DefaultSplitConfigJson), &cfg)
 	}
+	currency := strings.TrimSpace(g.Currency)
+	if currency == "" {
+		currency = ledger.DefaultCurrency
+	}
 	return GroupSummaryDTO{
 		ID:                 g.ID,
 		Name:               g.Name,
@@ -246,6 +253,7 @@ func groupSummaryFromModel(g sqlc.Group) GroupSummaryDTO {
 		DefaultSplitMode:   g.DefaultSplitMode,
 		DefaultSplitConfig: cfg,
 		SimplifyDebts:      g.SimplifyDebts == 1,
+		Currency:           currency,
 		Categories:         parseGroupCategoriesJSON(g.CategoriesJson),
 		CreatedAt:          g.CreatedAt,
 	}
@@ -303,6 +311,10 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 	icon, err := validateGroupIcon(in.Body.Icon)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	currency, err := validateCurrencyPtr(in.Body.Currency, ledger.DefaultCurrency)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -391,6 +403,17 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		log.Printf("create group insert failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to create group")
 	}
+	if currency != group.Currency {
+		group, err = qtx.UpdateGroupCurrency(ctx, sqlc.UpdateGroupCurrencyParams{
+			Currency: currency,
+			ID:       group.ID,
+		})
+		if err != nil {
+			_ = tx.Rollback()
+			log.Printf("set group currency failed: %v", err)
+			return nil, huma.Error500InternalServerError("failed to create group")
+		}
+	}
 
 	for i, memberID := range memberIDs {
 		role := "member"
@@ -439,6 +462,7 @@ type groupDetailsAuditState struct {
 	Name          string   `json:"name"`
 	Icon          string   `json:"icon"`
 	SimplifyDebts bool     `json:"simplify_debts"`
+	Currency      string   `json:"currency,omitempty"`
 	Categories    []string `json:"categories,omitempty"`
 }
 
@@ -476,6 +500,23 @@ func validateGroupIcon(raw string) (string, error) {
 	return trimmed, nil
 }
 
+func groupHasFinancialHistoryTx(ctx context.Context, conn *sql.Conn, groupID string) (bool, error) {
+	var hasHistory int
+	err := conn.QueryRowContext(ctx, `
+		SELECT CASE WHEN
+			EXISTS (SELECT 1 FROM expenses WHERE group_id = ?) OR
+			EXISTS (SELECT 1 FROM settlements WHERE group_id = ?) OR
+			EXISTS (SELECT 1 FROM refunds WHERE group_id = ?) OR
+			EXISTS (SELECT 1 FROM recurring_rules WHERE group_id = ?) OR
+			EXISTS (SELECT 1 FROM import_draft_rows r JOIN import_drafts d ON d.id = r.draft_id WHERE d.target_group_id = ?)
+		THEN 1 ELSE 0 END
+	`, groupID, groupID, groupID, groupID, groupID).Scan(&hasHistory)
+	if err != nil {
+		return false, err
+	}
+	return hasHistory == 1, nil
+}
+
 func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*groupDetailOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
@@ -497,6 +538,14 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		}
 		validatedIcon = &trimmed
 	}
+	var validatedCurrency *string
+	if in.Body.Currency != nil {
+		curr, err := ledger.ValidateSupportedCurrency(*in.Body.Currency)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		validatedCurrency = &curr
+	}
 	var validatedCategories []string
 	if in.Body.Categories != nil {
 		norm, err := ledger.NormalizeGroupCategories(*in.Body.Categories)
@@ -507,7 +556,7 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 	}
 
 	var detail GroupDetailDTO
-	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
@@ -529,6 +578,15 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 			newSimplify = *in.Body.SimplifyDebts
 		}
 
+		oldCurrency := strings.TrimSpace(group.Currency)
+		if oldCurrency == "" {
+			oldCurrency = ledger.DefaultCurrency
+		}
+		newCurrency := oldCurrency
+		if validatedCurrency != nil {
+			newCurrency = *validatedCurrency
+		}
+
 		oldCategories := parseGroupCategoriesJSON(group.CategoriesJson)
 		newCategories := oldCategories
 		if in.Body.Categories != nil {
@@ -545,6 +603,9 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		if newSimplify != oldSimplify {
 			changedFields = append(changedFields, "simplify debts")
 		}
+		if newCurrency != oldCurrency {
+			changedFields = append(changedFields, "currency")
+		}
 		if !slices.Equal(oldCategories, newCategories) {
 			changedFields = append(changedFields, "categories")
 		}
@@ -552,6 +613,16 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		if len(changedFields) == 0 {
 			detail, err = loadGroupDetailTx(ctx, q, group)
 			return err
+		}
+
+		if newCurrency != oldCurrency {
+			hasHistory, err := groupHasFinancialHistoryTx(ctx, conn, group.ID)
+			if err != nil {
+				return err
+			}
+			if hasHistory {
+				return huma.Error409Conflict("cannot change group currency after expenses, settlements, refunds, recurring rules, or import drafts exist")
+			}
 		}
 
 		simplifyInt := int64(0)
@@ -568,17 +639,28 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		if err != nil {
 			return err
 		}
+		if newCurrency != oldCurrency {
+			updated, err = q.UpdateGroupCurrency(ctx, sqlc.UpdateGroupCurrencyParams{
+				Currency: newCurrency,
+				ID:       group.ID,
+			})
+			if err != nil {
+				return err
+			}
+		}
 
 		beforeState := groupDetailsAuditState{
 			Name:          group.Name,
 			Icon:          group.Icon,
 			SimplifyDebts: oldSimplify,
+			Currency:      oldCurrency,
 			Categories:    oldCategories,
 		}
 		afterState := groupDetailsAuditState{
 			Name:          updated.Name,
 			Icon:          updated.Icon,
 			SimplifyDebts: updated.SimplifyDebts == 1,
+			Currency:      updated.Currency,
 			Categories:    parseGroupCategoriesJSON(updated.CategoriesJson),
 		}
 		summary := fmt.Sprintf("%s updated group settings (%s)", caller.Name, strings.Join(changedFields, ", "))

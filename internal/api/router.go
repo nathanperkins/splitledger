@@ -17,6 +17,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/statement"
@@ -35,6 +36,7 @@ type Deps struct {
 	Receipts      receipt.Extractor
 	StatementPDF  statement.PDFExtractor
 	Push          *push.Service
+	FXService     *fx.Service
 	Env           string
 	DevAuth       bool
 }
@@ -126,6 +128,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerGroupRoutes(humaAPI)
 	s.registerInviteRoutes(humaAPI)
 	s.registerPushRoutes(humaAPI)
+	s.registerFXRoutes(humaAPI)
 	s.registerExpenseRoutes(humaAPI)
 	s.registerDuplicateRoutes(humaAPI)
 	s.registerRefundRoutes(humaAPI)
