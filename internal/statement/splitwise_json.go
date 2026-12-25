@@ -859,21 +859,73 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			owedSum    = new(big.Int)
 			shareBad   bool
 		)
-		for _, sh := range exp.Users {
-			paid, _, _, pErr := parseSWExactMinor(string(sh.PaidShare))
-			owed, _, _, oErr := parseSWExactMinor(string(sh.OwedShare))
-			if pErr != nil || oErr != nil || paid < 0 || owed < 0 {
-				shareBad = true
-				break
+		if len(exp.Users) == 0 {
+			if len(exp.Repayments) == 0 {
+				skipped.NonPositive++
+				warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): missing share and repayment details.", dateISO, desc, ledger.FormatMinor(costMinor)))
+				continue
 			}
-			if paid > 0 {
-				payerCount++
-				payerSW = sh.UserID
-				payerPaid = paid
+			var (
+				repayBad    bool
+				repayExceed bool
+				repaySum    = new(big.Int)
+				costBig     = big.NewInt(costMinor)
+				toSet       = make(map[int64]bool)
+			)
+			for _, rep := range exp.Repayments {
+				amt, _, hasAmt, rErr := parseSWExactMinor(string(rep.Amount))
+				if rErr != nil || !hasAmt || amt <= 0 || rep.From == 0 || rep.To == 0 || rep.From == rep.To {
+					repayBad = true
+					break
+				}
+				toSet[rep.To] = true
+				payerSW = rep.To
+				repaySum.Add(repaySum, big.NewInt(amt))
+				if repaySum.Cmp(costBig) > 0 {
+					repayExceed = true
+					break
+				}
+				owedBySW[rep.From] += amt
 			}
-			if owed > 0 {
-				owedBySW[sh.UserID] += owed
-				owedSum.Add(owedSum, big.NewInt(owed))
+			if repayBad {
+				skipped.NonPositive++
+				warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid repayment amounts.", dateISO, desc, ledger.FormatMinor(costMinor)))
+				continue
+			}
+			if repayExceed {
+				skipped.MultiPayer++
+				warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): repayments exceed total cost.", dateISO, desc, ledger.FormatMinor(costMinor)))
+				continue
+			}
+			if len(toSet) > 1 {
+				skipped.MultiPayer++
+				warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, ledger.FormatMinor(costMinor)))
+				continue
+			}
+			payerOwed := new(big.Int).Sub(costBig, repaySum).Int64()
+			if payerOwed > 0 {
+				owedBySW[payerSW] += payerOwed
+			}
+			owedSum.Set(costBig)
+			payerCount = 1
+			payerPaid = costMinor
+		} else {
+			for _, sh := range exp.Users {
+				paid, _, _, pErr := parseSWExactMinor(string(sh.PaidShare))
+				owed, _, _, oErr := parseSWExactMinor(string(sh.OwedShare))
+				if pErr != nil || oErr != nil || paid < 0 || owed < 0 {
+					shareBad = true
+					break
+				}
+				if paid > 0 {
+					payerCount++
+					payerSW = sh.UserID
+					payerPaid = paid
+				}
+				if owed > 0 {
+					owedBySW[sh.UserID] += owed
+					owedSum.Add(owedSum, big.NewInt(owed))
+				}
 			}
 		}
 		if shareBad {
@@ -881,7 +933,12 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid share amounts.", dateISO, desc, ledger.FormatMinor(costMinor)))
 			continue
 		}
-		if payerCount != 1 {
+		if payerCount == 0 {
+			skipped.NonPositive++
+			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): no payer found in share details.", dateISO, desc, ledger.FormatMinor(costMinor)))
+			continue
+		}
+		if payerCount > 1 {
 			skipped.MultiPayer++
 			warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, ledger.FormatMinor(costMinor)))
 			continue
