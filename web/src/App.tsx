@@ -2732,6 +2732,11 @@ export function App() {
                     group={syncedGroup}
                     hasFinancialHistory={hasFinancialHistory}
                     currentUserId={user.id}
+                    suggestedTags={
+                      groupSuggestions?.groupId === syncedGroup.id
+                        ? groupSuggestions.tags
+                        : knownTags
+                    }
                     onGroupUpdated={(updated) => {
                       setGroups((prev) =>
                         prev.map((g) => (g.id === updated.id ? updated : g)),
@@ -2752,6 +2757,7 @@ export function App() {
                     onStopRecurring={(rule) =>
                       setStopConfirmTarget({ rule, source: 'settings' })
                     }
+                    onRecurringCreated={bumpRefresh}
                     busyRecurringIds={busyRecurringIds}
                   />
                 ) : (

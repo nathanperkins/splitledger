@@ -31,6 +31,7 @@ import { formatEventDate, formatShortDate } from '../lib/dates';
 import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
+import { CreateRecurringDialog } from './CreateRecurringDialog';
 import { EmojiField } from './EmojiPicker';
 import { EmojiReactions } from './EmojiReactions';
 import { FxRateFields, useFxRate } from './FxRateFields';
@@ -341,6 +342,8 @@ export function ItemDetailView({
   const [mutatingRefundIds, setMutatingRefundIds] = useState<Set<string>>(() => new Set());
   const mutatingRefundIdsRef = useRef<Set<string>>(new Set());
   const [recurringPickerOpen, setRecurringPickerOpen] = useState(false);
+  const [createRecurringOpen, setCreateRecurringOpen] = useState(false);
+  const [lastLinkedRule, setLastLinkedRule] = useState<RecurringRuleDTO | null>(null);
   const [selectedRuleId, setSelectedRuleId] = useState('');
   const [mutatingRecurringLink, setMutatingRecurringLink] = useState(false);
   const refreshSeqRef = useRef(0);
@@ -361,6 +364,9 @@ export function ItemDetailView({
     setLoadError('');
     setIsEditing(false);
     setAddRefundOpen(false);
+    setCreateRecurringOpen(false);
+    setRecurringPickerOpen(false);
+    setLastLinkedRule(null);
     setReceiptModalOpen(false);
     setReceiptImgError(false);
     setActionError('');
@@ -929,12 +935,13 @@ export function ItemDetailView({
             {(() => {
               const linkedRuleId = detail.recurring_rule_id ?? '';
               const linkedRule = linkedRuleId
-                ? recurringRules.find((r) => r.id === linkedRuleId)
+                ? (recurringRules.find((r) => r.id === linkedRuleId) ??
+                  (lastLinkedRule?.id === linkedRuleId ? lastLinkedRule : undefined))
                 : undefined;
               const linkedRuleTitle = linkedRule
                 ? formatExpenseTitle(linkedRule.payee, linkedRule.description)
                 : 'Recurring rule';
-              const showLinkBar = Boolean(linkedRuleId) || (!isDeleted && recurringRules.length > 0);
+              const showLinkBar = Boolean(linkedRuleId) || !isDeleted;
               if (!showLinkBar) {
                 return null;
               }
@@ -951,6 +958,7 @@ export function ItemDetailView({
                   if (activeKeyRef.current !== keyAtStart) {
                     return;
                   }
+                  setLastLinkedRule(res.rule);
                   setDetail(res.expense);
                   setRecurringPickerOpen(false);
                   onMutated();
@@ -979,6 +987,7 @@ export function ItemDetailView({
                   if (activeKeyRef.current !== keyAtStart) {
                     return;
                   }
+                  setLastLinkedRule(null);
                   setDetail(res.expense);
                   setRecurringPickerOpen(false);
                   onMutated();
@@ -1037,16 +1046,27 @@ export function ItemDetailView({
                       )}
                     </>
                   ) : !linkedRuleId && !recurringPickerOpen ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => {
-                        setSelectedRuleId(recurringRules[0]?.id ?? '');
-                        setRecurringPickerOpen(true);
-                      }}
-                    >
-                      <span aria-hidden="true">🔁</span> Link to recurring bill
-                    </button>
+                    <>
+                      {recurringRules.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            setSelectedRuleId(recurringRules[0]?.id ?? '');
+                            setRecurringPickerOpen(true);
+                          }}
+                        >
+                          <span aria-hidden="true">🔁</span> Link to recurring bill
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setCreateRecurringOpen(true)}
+                      >
+                        <span aria-hidden="true">🔁</span> Make recurring
+                      </button>
+                    </>
                   ) : (
                     <div className="item-recurring-picker">
                       <label htmlFor="item-recurring-select" className="visually-hidden">
@@ -1892,6 +1912,28 @@ export function ItemDetailView({
           setAddRefundOpen(false);
           onMutated();
           void refreshDetail();
+        }}
+      />
+
+      <CreateRecurringDialog
+        open={createRecurringOpen}
+        onClose={() => setCreateRecurringOpen(false)}
+        groupId={groupId}
+        groupCurrency={groupCurrency}
+        members={members}
+        groupCategories={categoryList}
+        suggestedTags={suggestedTags}
+        currentUserId={currentUserId}
+        sourceExpense={detail}
+        onCreated={({ rule, linkedExpense }) => {
+          setCreateRecurringOpen(false);
+          if (linkedExpense) {
+            setLastLinkedRule(rule);
+            setDetail(linkedExpense);
+          } else {
+            void refreshDetail();
+          }
+          onMutated();
         }}
       />
 

@@ -22,6 +22,8 @@ import {
   formatFrequencyWeekdayLabel,
   isDayOfMonthAnchored,
 } from '../lib/recurring';
+import { defaultSplitRatioLabel } from './BalanceCard';
+import { CreateRecurringDialog } from './CreateRecurringDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import {
@@ -40,6 +42,7 @@ interface GroupSettingsViewProps {
   group: GroupDetailDTO;
   currentUserId: string;
   hasFinancialHistory?: boolean;
+  suggestedTags?: string[];
   onGroupUpdated: (group: GroupDetailDTO) => void;
   onOpenInvite: () => void;
   onOpenAddMember: () => void;
@@ -48,6 +51,7 @@ interface GroupSettingsViewProps {
   recurringError: string;
   onOpenRecurring: (ruleId: string, options?: { edit?: boolean }) => void;
   onStopRecurring: (rule: RecurringRuleDTO) => void;
+  onRecurringCreated: () => void;
   busyRecurringIds: ReadonlySet<string>;
 }
 
@@ -83,6 +87,7 @@ export function GroupSettingsView({
   group,
   currentUserId,
   hasFinancialHistory = false,
+  suggestedTags = [],
   onGroupUpdated,
   onOpenInvite,
   onOpenAddMember,
@@ -91,6 +96,7 @@ export function GroupSettingsView({
   recurringError,
   onOpenRecurring,
   onStopRecurring,
+  onRecurringCreated,
   busyRecurringIds,
 }: GroupSettingsViewProps) {
   const groupCurrency = normalizeCurrency(group.currency);
@@ -99,6 +105,7 @@ export function GroupSettingsView({
   const isOwner = group.members.some((m) => m.id === currentUserId && m.role === 'owner');
   const realMembers = group.members.filter((m) => !m.is_stub);
   const [mergeStub, setMergeStub] = useState<GroupMemberDTO | null>(null);
+  const [createRecurringOpen, setCreateRecurringOpen] = useState(false);
 
   return (
     <section className="stack-md" aria-label="Group settings">
@@ -223,9 +230,18 @@ export function GroupSettingsView({
           <h2 id="recurring-bills-heading" className="settings-heading">
             Recurring Bills
           </h2>
-          <span className="hint tabular">
-            {activeRecurring.length} active
-          </span>
+          <div className="flex-wrap" style={{ gap: '0.5rem', alignItems: 'center' }}>
+            <span className="hint tabular">
+              {activeRecurring.length} active
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setCreateRecurringOpen(true)}
+            >
+              + New Recurring Bill
+            </button>
+          </div>
         </div>
 
         {recurringError && (
@@ -240,7 +256,7 @@ export function GroupSettingsView({
           </p>
         ) : activeRecurring.length === 0 ? (
           <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            No active recurring bills yet. Check &ldquo;Repeat&rdquo; when adding an expense to schedule one.
+            No active recurring bills yet. Click &ldquo;+ New Recurring Bill&rdquo; above or check &ldquo;Repeat&rdquo; when adding an expense to schedule one.
           </p>
         ) : (
           <div className="recurring-list">
@@ -353,6 +369,22 @@ export function GroupSettingsView({
           </div>
         )}
       </section>
+
+      <CreateRecurringDialog
+        open={createRecurringOpen}
+        onClose={() => setCreateRecurringOpen(false)}
+        groupId={group.id}
+        groupCurrency={groupCurrency}
+        defaultSplitLabel={defaultSplitRatioLabel(group)}
+        members={group.members}
+        groupCategories={group.categories}
+        suggestedTags={suggestedTags}
+        currentUserId={currentUserId}
+        onCreated={() => {
+          setCreateRecurringOpen(false);
+          onRecurringCreated();
+        }}
+      />
     </section>
   );
 }

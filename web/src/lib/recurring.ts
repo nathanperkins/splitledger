@@ -162,3 +162,71 @@ export function formatFrequencyRepeatDetail(
       return `Repeats monthly (day ${dayOfMonth})`;
   }
 }
+
+function formatISODateUTC(dt: Date): string {
+  const y = String(dt.getUTCFullYear()).padStart(4, '0');
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function advanceCalendarMonthsISO(
+  year: number,
+  monthIndex: number,
+  anchorDay: number,
+  addMonths: number,
+): string {
+  const totalMonths = year * 12 + monthIndex + addMonths;
+  const nextYear = Math.floor(totalMonths / 12);
+  const nextMonthIndex = ((totalMonths % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(nextYear, nextMonthIndex + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(Math.max(1, anchorDay), lastDay);
+  return formatISODateUTC(new Date(Date.UTC(nextYear, nextMonthIndex, clampedDay)));
+}
+
+/**
+ * Advances an ISO YYYY-MM-DD date by one recurrence cycle, mirroring
+ * the Go ledger engine's AdvanceRecurringDate clamping rules.
+ */
+export function nextRecurringDueDate(
+  isoDate: string,
+  rawFrequency?: string,
+  anchorDay?: number,
+): string {
+  const trimmed = isoDate.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    return trimmed;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return trimmed;
+  }
+
+  const freq = normalizeRecurringFrequency(rawFrequency);
+  const effectiveAnchor = anchorDay && anchorDay >= 1 && anchorDay <= 31 ? anchorDay : day;
+  switch (freq) {
+    case 'weekly': {
+      const next = new Date(Date.UTC(year, month - 1, day + 7));
+      return formatISODateUTC(next);
+    }
+    case 'biweekly': {
+      const next = new Date(Date.UTC(year, month - 1, day + 14));
+      return formatISODateUTC(next);
+    }
+    case 'quarterly':
+      return advanceCalendarMonthsISO(year, month - 1, effectiveAnchor, 3);
+    case 'yearly':
+      return advanceCalendarMonthsISO(year, month - 1, effectiveAnchor, 12);
+    default:
+      return advanceCalendarMonthsISO(year, month - 1, effectiveAnchor, 1);
+  }
+}
+
