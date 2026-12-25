@@ -85,6 +85,8 @@ type SplitwiseSkipStats struct {
 // SplitwiseParseResult extends ParseResult with balance carry-forward preview and skip statistics.
 type SplitwiseParseResult struct {
 	ParseResult
+	// PreCutoffBalances holds pre-cutoff net balances. When IncludeOpeningBalance is false,
+	// foreign-currency pre-cutoff balances remain raw spot-converted for preview only.
 	PreCutoffBalances          map[string]int64   `json:"pre_cutoff_balances"`
 	ExpectedPostImportBalances map[string]int64   `json:"expected_post_import_balances"`
 	OpeningBalanceRowCount     int                `json:"opening_balance_row_count"`
@@ -908,6 +910,195 @@ func addBalance(m map[string]int64, userID string, delta int64) {
 	m[userID] = new(big.Int).Add(big.NewInt(m[userID]), big.NewInt(delta)).Int64()
 }
 
+type fxPairKey struct {
+	userA    string
+	userB    string
+	currency string
+}
+
+type fxOpenBalance struct {
+	foreign   *big.Int // signed: > 0 means userB owes userA
+	canonical *big.Int // signed: > 0 means userB owes userA
+}
+
+// fxOpenBalanceTracker tracks running foreign- and primary-currency open balances
+// per unordered pair of mapped users and foreign currency.
+type fxOpenBalanceTracker struct {
+	balances map[fxPairKey]*fxOpenBalance
+}
+
+func newFXOpenBalanceTracker() *fxOpenBalanceTracker {
+	return &fxOpenBalanceTracker{
+		balances: make(map[fxPairKey]*fxOpenBalance),
+	}
+}
+
+func canonicalFXPair(fromUser, toUser, currency string) (key fxPairKey, inverted bool) {
+	if fromUser > toUser {
+		return fxPairKey{userA: toUser, userB: fromUser, currency: currency}, false
+	}
+	return fxPairKey{userA: fromUser, userB: toUser, currency: currency}, true
+}
+
+// add records that debtor owes payer (foreignAmt, canonAmt), or symmetrically
+// that sender settled (foreignAmt, canonAmt) toward recipient.
+func (t *fxOpenBalanceTracker) add(payer, debtor, currency string, foreignAmt, canonAmt int64) {
+	if payer == "" || debtor == "" || payer == debtor || (foreignAmt == 0 && canonAmt == 0) {
+		return
+	}
+	key, inverted := canonicalFXPair(debtor, payer, currency)
+	bal, ok := t.balances[key]
+	if !ok {
+		bal = &fxOpenBalance{
+			foreign:   new(big.Int),
+			canonical: new(big.Int),
+		}
+		t.balances[key] = bal
+	}
+	fDelta := big.NewInt(foreignAmt)
+	cDelta := big.NewInt(canonAmt)
+	if inverted {
+		fDelta.Neg(fDelta)
+		cDelta.Neg(cDelta)
+	}
+	bal.foreign.Add(bal.foreign, fDelta)
+	bal.canonical.Add(bal.canonical, cDelta)
+	if bal.foreign.Sign() == 0 && bal.canonical.Sign() == 0 {
+		delete(t.balances, key)
+	}
+}
+
+// owed returns how much fromUser currently owes toUser in currency.
+// Positive values mean fromUser owes toUser.
+func (t *fxOpenBalanceTracker) owed(fromUser, toUser, currency string) (foreign, canonical *big.Int) {
+	if fromUser == "" || toUser == "" || fromUser == toUser {
+		return new(big.Int), new(big.Int)
+	}
+	key, inverted := canonicalFXPair(fromUser, toUser, currency)
+	bal, ok := t.balances[key]
+	if !ok {
+		return new(big.Int), new(big.Int)
+	}
+	f := new(big.Int).Set(bal.foreign)
+	c := new(big.Int).Set(bal.canonical)
+	if inverted {
+		f.Neg(f)
+		c.Neg(c)
+	}
+	return f, c
+}
+
+// reset clears the open balance between user1 and user2 in currency.
+func (t *fxOpenBalanceTracker) reset(user1, user2, currency string) {
+	if user1 == "" || user2 == "" || user1 == user2 {
+		return
+	}
+	key, _ := canonicalFXPair(user1, user2, currency)
+	delete(t.balances, key)
+}
+
+// fxReconcileTolerance returns the rounding tolerance in source minor units when
+// matching a foreign-currency settlement against an open balance (e.g., ±5 yen for
+// exponent-0 currencies like JPY, ±2 minor units for exponent-2 currencies like USD).
+func fxReconcileTolerance(currency string) int64 {
+	switch ledger.CurrencyMinorUnitExponent(currency) {
+	case 0:
+		return 5
+	default:
+		return 2
+	}
+}
+
+func trimFixedDecimal(s string) string {
+	if strings.ContainsRune(s, '.') {
+		s = strings.TrimRight(s, "0")
+		s = strings.TrimRight(s, ".")
+	}
+	return s
+}
+
+func formatFXRateForNote(rat *big.Rat, fallback string) string {
+	if rat == nil || rat.Sign() <= 0 {
+		return fallback
+	}
+	s := trimFixedDecimal(rat.FloatString(6))
+	if s == "" || s == "0" {
+		return fallback
+	}
+	return s
+}
+
+// deriveEffectiveFXRate computes the positive decimal rate such that
+// ledger.ConvertMinorWithRate(origMinor, srcCurrency, dstCurrency, rate) equals targetMinor exactly.
+func deriveEffectiveFXRate(origMinor, targetMinor int64, srcCurrency, dstCurrency string) (string, *big.Rat, error) {
+	if origMinor <= 0 || targetMinor <= 0 {
+		return "", nil, fmt.Errorf("effective FX rate requires positive amounts (orig=%d, target=%d)", origMinor, targetMinor)
+	}
+	rat := new(big.Rat).SetFrac(big.NewInt(targetMinor), big.NewInt(origMinor))
+	expDiff := ledger.CurrencyMinorUnitExponent(srcCurrency) - ledger.CurrencyMinorUnitExponent(dstCurrency)
+	if expDiff > 0 {
+		scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(expDiff)), nil)
+		rat.Mul(rat, new(big.Rat).SetInt(scale))
+	} else if expDiff < 0 {
+		scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-expDiff)), nil)
+		rat.Quo(rat, new(big.Rat).SetInt(scale))
+	}
+
+	precisions := []int{12, 16, 20, 24, 32, 40, 48}
+	for _, prec := range precisions {
+		cand := trimFixedDecimal(rat.FloatString(prec))
+		if len(cand) > 64 {
+			continue
+		}
+		valid, err := ledger.ValidatePositiveDecimalRate(cand)
+		if err != nil {
+			continue
+		}
+		conv, err := ledger.ConvertMinorWithRate(origMinor, srcCurrency, dstCurrency, valid)
+		if err == nil && conv == targetMinor {
+			return valid, rat, nil
+		}
+	}
+	return "", nil, fmt.Errorf("could not format exact effective FX rate for %d %s -> %d %s", origMinor, srcCurrency, targetMinor, dstCurrency)
+}
+
+func tryReconcileFXSettlement(
+	tracker *fxOpenBalanceTracker,
+	fromMapped, toMapped, rowCurrency, canonicalCurrency string,
+	origMinor int64,
+) (canonMinor int64, effRate string, effRateRat *big.Rat, matched bool) {
+	owedForeign, owedCanonical := tracker.owed(fromMapped, toMapped, rowCurrency)
+	if owedForeign.Sign() <= 0 || owedCanonical.Sign() <= 0 {
+		return 0, "", nil, false
+	}
+	if !owedCanonical.IsInt64() || owedCanonical.Int64() > ledger.MaxLedgerAmountMinor {
+		return 0, "", nil, false
+	}
+	tol := fxReconcileTolerance(rowCurrency)
+	origBig := big.NewInt(origMinor)
+	diff := new(big.Int).Sub(owedForeign, origBig)
+	diff.Abs(diff)
+	if diff.Cmp(big.NewInt(tol)) > 0 {
+		return 0, "", nil, false
+	}
+	// Guard against large relative distortions on tiny balances (e.g., 3 JPY vs 8 JPY).
+	// Require diff <= 10% of max(origMinor, owedForeign).
+	maxForeign := owedForeign
+	if origBig.Cmp(maxForeign) > 0 {
+		maxForeign = origBig
+	}
+	scaledDiff := new(big.Int).Mul(diff, big.NewInt(10))
+	if scaledDiff.Cmp(maxForeign) > 0 {
+		return 0, "", nil, false
+	}
+	targetMinor := owedCanonical.Int64()
+	rateText, rateRat, err := deriveEffectiveFXRate(origMinor, targetMinor, rowCurrency, canonicalCurrency)
+	if err != nil {
+		return 0, "", nil, false
+	}
+	return targetMinor, rateText, rateRat, true
+}
+
 // ParseSplitwiseJSON parses a Splitwise JSON export strictly in memory using exact integer minor units.
 func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParseResult, error) {
 	doc, err := decodeSplitwiseExport(data)
@@ -982,15 +1173,23 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		skipped      SplitwiseSkipStats
 		inRange      []rawCandidate
 		preCutoffNet = make(map[string]int64)
+		fxTracker    = newFXOpenBalanceTracker()
 	)
 
-	// Sort deterministically by date ASC, id ASC so opening balance and chronological commits are stable.
+	// Sort deterministically by date ASC, non-payments before payments, id ASC so opening balance,
+	// FX settlement reconciliation, and chronological commits are stable.
 	exps := slices.Clone(doc.Expenses)
 	slices.SortFunc(exps, func(a, b swExpense) int {
 		da, _ := swExpenseDate(a)
 		db, _ := swExpenseDate(b)
 		if da != db {
 			return strings.Compare(da, db)
+		}
+		if a.Payment != b.Payment {
+			if !a.Payment {
+				return -1
+			}
+			return 1
 		}
 		if a.ID < b.ID {
 			return -1
@@ -1191,6 +1390,31 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				skipped.NonPositive++
 				warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): converted amount rounds to zero in %s.", dateISO, desc, rowCostLabel, canonicalCurrency))
 				continue
+			}
+			trackFXBalance := rowCurrency != canonicalCurrency && (!isPreCutoff || opts.IncludeOpeningBalance)
+			if trackFXBalance {
+				spotRate := fxRate
+				if reconciledMinor, effRate, effRateRat, matched := tryReconcileFXSettlement(fxTracker, fromMapped, toMapped, rowCurrency, canonicalCurrency, stMinor); matched {
+					canonStMinor = reconciledMinor
+					fxRate = effRate
+					fxDate = dateISO
+					fxSrc = "manual"
+					fxTracker.reset(fromMapped, toMapped, rowCurrency)
+					displayEff := formatFXRateForNote(effRateRat, effRate)
+					if isPreCutoff {
+						warnings = append(warnings, fmt.Sprintf("Reconciled %s settlement %q (%s) on %s to exact open balance: %s (effective rate %s vs spot %s) (pre-cutoff; applied to opening balance).", rowCurrency, desc, rowCostLabel, dateISO, ledger.FormatMinorCurrency(reconciledMinor, canonicalCurrency), displayEff, spotRate))
+					} else {
+						reconcileNote := fmt.Sprintf("Matched open %s balance (effective rate %s vs spot %s)", rowCurrency, displayEff, spotRate)
+						if note != "" {
+							note = truncateRunes(note+" — "+reconcileNote, MaxNoteRunes)
+						} else {
+							note = truncateRunes(reconcileNote, MaxNoteRunes)
+						}
+						warnings = append(warnings, fmt.Sprintf("Reconciled %s settlement %q (%s) on %s to exact open balance: %s (effective rate %s vs spot %s).", rowCurrency, desc, rowCostLabel, dateISO, ledger.FormatMinorCurrency(reconciledMinor, canonicalCurrency), displayEff, spotRate))
+					}
+				} else {
+					fxTracker.add(fromMapped, toMapped, rowCurrency, stMinor, canonStMinor)
+				}
 			}
 			if costRoundedFrom != "" {
 				warnings = append(warnings, fmt.Sprintf("Rounded fractional JPY cost %q → %s on %s %q — verify currency if this looks like USD.", costRoundedFrom, rowCostLabel, dateISO, desc))
@@ -1462,6 +1686,15 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		}
 		if costRoundedFrom != "" {
 			warnings = append(warnings, fmt.Sprintf("Rounded fractional JPY cost %q → %s on %s %q — verify currency if this looks like USD.", costRoundedFrom, rowCostLabel, dateISO, desc))
+		}
+
+		if rowCurrency != canonicalCurrency && (!isPreCutoff || opts.IncludeOpeningBalance) {
+			for debtorMapped, foreignOwed := range exactMapped {
+				if debtorMapped == payerMapped || foreignOwed <= 0 {
+					continue
+				}
+				fxTracker.add(payerMapped, debtorMapped, rowCurrency, foreignOwed, canonExact[debtorMapped])
+			}
 		}
 
 		if isPreCutoff {
