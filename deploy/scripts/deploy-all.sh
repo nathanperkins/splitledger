@@ -7,6 +7,7 @@ source "${SCRIPT_DIR}/_common.sh"
 
 TAG="${TAG:-latest}"
 SKIP_TF="${SKIP_TF:-false}"
+SKIP_BUILD="${SKIP_BUILD:-false}"
 SKIP_ENV="${SKIP_ENV:-false}"
 SKIP_VERIFY="${SKIP_VERIFY:-false}"
 AUTO_APPROVE="${AUTO_APPROVE:-false}"
@@ -25,6 +26,7 @@ validate_bool() {
 }
 
 validate_bool SKIP_TF "$SKIP_TF"
+validate_bool SKIP_BUILD "$SKIP_BUILD"
 validate_bool SKIP_ENV "$SKIP_ENV"
 validate_bool SKIP_VERIFY "$SKIP_VERIFY"
 validate_bool AUTO_APPROVE "$AUTO_APPROVE"
@@ -36,7 +38,7 @@ if [[ "$SKIP_TF" != "true" ]]; then
     echo "ERROR: Terraform is not initialized in ${TF_DIR}. Run 'task tf:init' first (or pass SKIP_TF=true)." >&2
     exit 1
   fi
-  echo "==> [1/4] Applying Terraform..."
+  echo "==> [1/5] Applying Terraform..."
   if [[ "$AUTO_APPROVE" == "true" ]]; then
     terraform -chdir="$TF_DIR" apply -auto-approve
   else
@@ -59,10 +61,17 @@ if [[ "$SKIP_TF" != "true" ]]; then
     exit 1
   fi
 else
-  echo "==> [1/4] Skipping Terraform (SKIP_TF=true)."
+  echo "==> [1/5] Skipping Terraform (SKIP_TF=true)."
 fi
 
-echo "==> [2/4] Uploading Compose & env config..."
+if [[ "$SKIP_BUILD" != "true" ]]; then
+  echo "==> [2/5] Building and pushing image (${TAG})..."
+  "${SCRIPT_DIR}/push-image.sh" "$TAG"
+else
+  echo "==> [2/5] Skipping local image build & push (SKIP_BUILD=true)."
+fi
+
+echo "==> [3/5] Uploading Compose & env config..."
 "${SCRIPT_DIR}/push-config.sh" compose --no-up
 
 if [[ "$SKIP_ENV" != "true" ]]; then
@@ -80,13 +89,13 @@ else
   echo "    Skipping env upload (SKIP_ENV=true)."
 fi
 
-echo "==> [3/4] Updating splitledger (${TAG}) and reconciling Compose stack..."
+echo "==> [4/5] Updating splitledger (${TAG}) and reconciling Compose stack..."
 "${SCRIPT_DIR}/update.sh" "$TAG"
 "${SCRIPT_DIR}/push-config.sh" up
 
 if [[ "$SKIP_VERIFY" != "true" ]]; then
-  echo "==> [4/4] Verifying deployment..."
+  echo "==> [5/5] Verifying deployment..."
   "${SCRIPT_DIR}/verify.sh"
 else
-  echo "==> [4/4] Skipping verification (SKIP_VERIFY=true)."
+  echo "==> [5/5] Skipping verification (SKIP_VERIFY=true)."
 fi

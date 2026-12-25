@@ -41,9 +41,9 @@ Phones / Desktop (IPv4 or IPv6, HTTPS)
 
 - **GCP account** with an active project and billing linked (required even for Always Free).
 - [`gcloud` CLI](https://cloud.google.com/sdk/docs/install) authenticated (`gcloud auth login`).
-- **Terraform** `>= 1.6.0` (or OpenTofu), **go-task** (`task`), and [`gh` CLI](https://cli.github.com/).
+- **Terraform** `>= 1.6.0` (or OpenTofu) and **go-task** (`task`).
 - **Cloudflare account** managing DNS for your custom domain.
-- **Docker** with `buildx` (only needed if building locally instead of GitHub Actions).
+- **Docker** with `buildx` (for building and pushing `linux/amd64` images locally).
 
 ---
 
@@ -57,7 +57,7 @@ task tf:bootstrap PROJECT_ID=YOUR_PROJECT_ID REGION=us-west1
 
 # 2. Configure variables:
 #    - Required: project_id, matching region/zone
-#    - Recommended: github_repository = "OWNER/REPO", billing_account_id = "XXXXXX-XXXXXX-XXXXXX" (from `gcloud billing accounts list`)
+#    - Recommended: billing_account_id = "XXXXXX-XXXXXX-XXXXXX" (from `gcloud billing accounts list`)
 cp deploy/terraform/terraform.tfvars.example deploy/terraform/terraform.tfvars
 
 # 3. Initialize, review plan, and apply
@@ -71,19 +71,20 @@ task tf:output
 >
 > **Lock file:** Commit `deploy/terraform/.terraform.lock.hcl` to git (it locks provider versions/checksums like `go.sum`, not state—remote state and runtime locking stay in GCS).
 
-### 2. Wire Up Automated Image Builds (GitHub Actions)
+### 2. Configure Docker Auth & Push First Image
 
-[`.github/workflows/docker.yml`](../.github/workflows/docker.yml) builds `linux/amd64` images on PRs (dry-run) and pushes `:latest` + `:sha-<short>` on `main` (plus semver tags on `v*` tags) via keyless Workload Identity Federation. With `github_repository` set in `terraform.tfvars` and applied:
+Images are built locally for `linux/amd64` via `docker buildx` and pushed directly to Artifact Registry—no GitHub Actions image publisher or Workload Identity Federation (WIF) setup is needed. Configure Docker's GCP credential helper once (adjust the registry host if you changed `region`):
 
 ```bash
-task deploy:setup-gh-vars
-# Trigger the first push to Artifact Registry (earlier main runs were dry-runs):
-gh workflow run docker.yml --ref main
+gcloud auth configure-docker us-west1-docker.pkg.dev
+
+# Build and push the initial :latest image (or pass TAG=v1.0.0):
+task deploy:push-image
 ```
 
-This sets `GCP_WIF_PROVIDER`, `GCP_WIF_SERVICE_ACCOUNT`, and `ARTIFACT_REGISTRY_IMAGE` automatically using `gh variable set`.
-
-*(Manual local build fallback if not using CI: `gcloud auth configure-docker us-west1-docker.pkg.dev && docker buildx build --platform linux/amd64 -t "$(terraform -chdir=deploy/terraform output -raw artifact_registry_image):latest" --push .`)*
+> **Upgrading from an earlier GitHub Actions/WIF setup:**
+> 1. Remove `github_repository` from your local `deploy/terraform/terraform.tfvars` (if set) and run `task tf:apply` from your laptop to delete the old Workload Identity Pool, provider, and `splitledger-gha` service account from GCP.
+> 2. Delete the old GitHub repository variables (`GCP_WIF_PROVIDER`, `GCP_WIF_SERVICE_ACCOUNT`, and `ARTIFACT_REGISTRY_IMAGE`) in **Settings → Secrets and variables → Actions → Variables** (or with `gh variable delete`).
 
 ### 3. Configure Cloudflare Tunnel (Dashboard)
 
@@ -122,13 +123,13 @@ Keep Cloudflare defaults (no "Cache Everything" rule, no Cloudflare Access layer
 
 ### 5. First Deploy & Verify
 
-Once the initial `Docker Build & Push` workflow run finishes:
+Once Docker auth is configured for Artifact Registry:
 
 ```bash
 task deploy PUBLIC_URL=https://ledger.yourdomain.com
 ```
 
-This runs Terraform apply, uploads `docker-compose.yml` + local `deploy/*.env` files, pulls & starts `splitledger` (waiting for `/api/health`), brings up `cloudflared`, and verifies the VM, GCS backups, and public URL. *(If you kept Cloudflare's tunnel wizard open from step 3, it should now show Connected—add the route and re-run `task deploy:verify PUBLIC_URL=https://ledger.yourdomain.com`.)*
+This runs Terraform apply, builds and pushes the `linux/amd64` image locally, uploads `docker-compose.yml` + local `deploy/*.env` files, pulls & starts `splitledger` (waiting for `/api/health`), brings up `cloudflared`, and verifies the VM, GCS backups, and public URL. *(If you kept Cloudflare's tunnel wizard open from step 3, it should now show Connected—add the route and re-run `task deploy:verify PUBLIC_URL=https://ledger.yourdomain.com`.)*
 
 > **DNS negative cache note:** If `curl` fails with exit status `6` right after adding the tunnel route, check `dig @1.1.1.1 ledger.yourdomain.com +short`. If Cloudflare returns proxy IPs, your router/ISP is still caching the earlier `NXDOMAIN` (Cloudflare's default SOA negative TTL is 30 min); test immediately on cellular or with `curl --resolve`.
 >
@@ -142,10 +143,11 @@ Also verify in a browser: sign in with an allowed Gmail account, confirm an unli
 
 | Task | Command | What it does |
 |---|---|---|
-| **Full deploy (after any PR)** | `task deploy` | Runs `tf:apply`, uploads `docker-compose.yml` + local `deploy/*.env` (if present), deploys `splitledger`, reconciles `cloudflared`, and runs `verify` *(flags: `SKIP_TF=true`, `SKIP_ENV=true`, `SKIP_VERIFY=true`, `AUTO_APPROVE=true`, `TAG=sha-...`, `PUBLIC_URL=https://...`)* |
-| Deploy latest `main` app only | `task deploy:update` | Saves current tag, pulls `:latest`, restarts `splitledger`, waits for `/api/health` |
-| Pin a specific commit | `task deploy:update TAG=sha-abc1234` | Updates `SPLITLEDGER_IMAGE`, pulls, restarts, checks health |
-| Roll back | `task deploy:rollback` *(or `TAG=sha-...`)* | Restores previous image saved in `/opt/splitledger/.previous_image` and restarts |
+| **Full deploy (after any PR)** | `task deploy` | Runs `tf:apply`, builds & pushes the `linux/amd64` image locally, uploads `docker-compose.yml` + local `deploy/*.env` (if present), deploys `splitledger`, reconciles `cloudflared`, and runs `verify` *(flags: `SKIP_TF=true`, `SKIP_BUILD=true`, `SKIP_ENV=true`, `SKIP_VERIFY=true`, `AUTO_APPROVE=true`, `TAG=...`, `PUBLIC_URL=https://...`)* |
+| Build & push image only | `task deploy:push-image` *(or `TAG=v1.0.0`)* | Builds `linux/amd64` locally via `docker buildx` and pushes to Artifact Registry |
+| Deploy pushed image only | `task deploy:update` | Saves current tag, pulls `:latest`, restarts `splitledger`, waits for `/api/health` |
+| Pin a specific tag | `task deploy:update TAG=v1.0.0` | Updates `SPLITLEDGER_IMAGE`, pulls, restarts, checks health |
+| Roll back | `task deploy:rollback` *(or `TAG=v1.0.0`)* | Restores previous image saved in `/opt/splitledger/.previous_image` and restarts *(requires distinct tags per deploy; default `:latest` overwrites in place)* |
 | Update Compose file | `task deploy:sync-compose` | Uploads `deploy/docker-compose.yml` (`chmod 640`) and applies it |
 | Push updated secrets | `task deploy:env` | Validates placeholders, uploads both `.env` files (`chmod 600`), applies them |
 | Status & disk/RAM | `task deploy:status` | Runs `docker compose ps`, `df -h`, and `free -h` on the VM |
@@ -155,7 +157,7 @@ Also verify in a browser: sign in with an allowed Gmail account, confirm an unli
 | Non-destructive DB restore test | `task deploy:verify-restore` | Restores SQLite from GCS to `/tmp/verify.db` in-container and deletes it |
 | Interactive SSH | `task deploy:ssh` | Opens an IAP SSH session |
 
-*(SplitLedger handles `SIGTERM` gracefully with `stop_grace_period: 30s`, letting Litestream flush final WAL segments before exiting. Artifact Registry keeps the 3 most recent image versions under the 0.5 GB free tier.)*
+*(SplitLedger handles `SIGTERM` gracefully with `stop_grace_period: 30s`, letting Litestream flush final WAL segments before exiting. Artifact Registry keeps the 3 most recent image versions under the 0.5 GB free tier; deploy with distinct tags such as `TAG=v1.0.0` or `TAG=sha-$(git rev-parse --short HEAD)` when you want fast `.previous_image` rollbacks.)*
 
 ### Disaster Recovery (Full VM Rebuild)
 
@@ -166,4 +168,4 @@ Both SQLite (`Litestream`) and receipt attachments (`systemd` rsync timer) live 
    ```bash
    task deploy PUBLIC_URL=https://ledger.yourdomain.com
    ```
-   Terraform recreates the VM (`startup.sh.tftpl` automatically restores `/var/lib/splitledger/attachments/` from GCS), uploads Compose and env files, starts `splitledger` and `cloudflared`, and verifies health. On startup, `deploy/entrypoint.sh` sees `/data/splitledger.db` is missing and automatically restores it from GCS via Litestream before starting SplitLedger.
+   Terraform recreates the VM (`startup.sh.tftpl` automatically restores `/var/lib/splitledger/attachments/` from GCS), builds & pushes the image locally (pass `SKIP_BUILD=true` if the tag is already in Artifact Registry), uploads Compose and env files, starts `splitledger` and `cloudflared`, and verifies health. On startup, `deploy/entrypoint.sh` sees `/data/splitledger.db` is missing and automatically restores it from GCS via Litestream before starting SplitLedger.

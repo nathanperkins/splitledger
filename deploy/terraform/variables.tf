@@ -91,17 +91,6 @@ variable "enable_oslogin" {
   default     = true
 }
 
-variable "github_repository" {
-  description = "Optional GitHub repository (owner/repo) allowed to push images to Artifact Registry via Workload Identity Federation. Leave empty to disable WIF resources."
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.github_repository == "" || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
-    error_message = "github_repository must be empty or in owner/repo format."
-  }
-}
-
 variable "billing_account_id" {
   description = "Optional GCP billing account ID (XXXXXX-XXXXXX-XXXXXX) to create a monthly billing budget alert. Leave empty to disable."
   type        = string
