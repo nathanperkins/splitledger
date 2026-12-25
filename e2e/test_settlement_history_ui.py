@@ -145,8 +145,29 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(c4_section.locator(".ledger-card-settled").filter(has_text="Target")).to_be_visible()
             expect(c4_section.locator(".ledger-card-settled").filter(has_text="Returned spoiled avocados & olive oil")).to_be_visible()
 
-            # Issue #136: Only the closing $100.00 payment is pinned above the month divider;
-            # the earlier $58.10 payment (Dec 22) is interleaved chronologically after Walgreens (Dec 23) and before Order · Amazon (Dec 20).
+            # Issues #136 & #154: Month dividers are scoped strictly to chronological timelines.
+            # Pinned non-chronological due_recurring cards in the open cycle do not emit a month divider
+            # (only the open pending refund in openTimeline emits one below them); in settled history,
+            # December 2026 appears once right above CLOSING:$100.00 in C4, C3 has no duplicate December 2026
+            # divider, and November 2026 / October 2026 appear at the real month boundaries in C2 / C1.
+            open_order = page.evaluate(
+                """() => Array.from(document.querySelectorAll('.feed-list .month-divider, .feed-list .ledger-card')).map((node) => {
+                    if (node.classList.contains('month-divider')) return 'DIV:' + (node.textContent || '').trim();
+                    if (node.classList.contains('ledger-card-recurring')) return 'REC';
+                    if (node.classList.contains('ledger-card-refund-pending')) return 'PENDING_REFUND';
+                    return 'OTHER';
+                })"""
+            )
+            assert open_order == ["REC", "REC", "DIV:December 2026", "PENDING_REFUND"], (
+                f"Expected due_recurring without month divider and openTimeline pending refund with December 2026, got: {open_order!r}"
+            )
+            month_dividers = page.locator(".settled-history-groups .month-divider").evaluate_all(
+                "els => els.map(e => (e.textContent || '').trim())"
+            )
+            assert month_dividers == ["December 2026", "November 2026", "October 2026"], (
+                f"Expected deduplicated month dividers across settled history, got: {month_dividers!r}"
+            )
+
             c4_order = c4_section.evaluate(
                 """(el) => Array.from(el.querySelectorAll('.month-divider, .ledger-card')).map((node) => {
                     if (node.classList.contains('month-divider')) return 'DIV:' + (node.textContent || '').trim();
@@ -159,8 +180,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     return 'OTHER';
                 })"""
             )
-            assert c4_order.index("CLOSING:$100.00") < c4_order.index("ADJ:Sushi") < c4_order.index("DIV:December 2026") < c4_order.index("EXP:Walgreens") < c4_order.index("EARLIER:$58.10") < c4_order.index("EXP:Amazon"), (
-                f"Expected closing payment pinned before month divider and earlier payment interleaved chronologically after Walgreens, got: {c4_order!r}"
+            assert c4_order.count("DIV:December 2026") == 1, (
+                f"Expected single December 2026 divider in C4, got: {c4_order!r}"
+            )
+            assert c4_order.index("DIV:December 2026") < c4_order.index("CLOSING:$100.00") < c4_order.index("ADJ:Sushi") < c4_order.index("EXP:Walgreens") < c4_order.index("EARLIER:$58.10") < c4_order.index("EXP:Amazon"), (
+                f"Expected December 2026 divider right above closing payment and earlier payment interleaved chronologically after Walgreens, got: {c4_order!r}"
             )
 
             # Assert NO cross-cycle duplication.
@@ -176,13 +200,28 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(c3_section.locator(".ledger-card-settled").filter(has_text="Electric Bill")).to_be_visible()
             c3_order = c3_section.evaluate(
                 """(el) => Array.from(el.querySelectorAll('.month-divider, .ledger-card')).map((node) => {
-                    if (node.classList.contains('month-divider')) return 'DIV';
+                    if (node.classList.contains('month-divider')) return 'DIV:' + (node.textContent || '').trim();
                     if (node.classList.contains('ledger-card-settlement-closed')) return 'CLOSING';
                     return 'ITEM';
                 })"""
             )
-            assert c3_order.index("CLOSING") < c3_order.index("DIV") < c3_order.index("ITEM"), (
-                f"Expected single-payment C3 closing payment pinned before month divider, got: {c3_order!r}"
+            assert all(not entry.startswith("DIV:") for entry in c3_order), (
+                f"Expected no duplicate December 2026 divider in C3, got: {c3_order!r}"
+            )
+            assert c3_order.index("CLOSING") < c3_order.index("ITEM"), (
+                f"Expected single-payment C3 closing payment before C3 items, got: {c3_order!r}"
+            )
+
+            c2_section = cycle_sections.nth(2)
+            c2_order = c2_section.evaluate(
+                """(el) => Array.from(el.querySelectorAll('.month-divider, .ledger-card')).map((node) => {
+                    if (node.classList.contains('month-divider')) return 'DIV:' + (node.textContent || '').trim();
+                    if (node.classList.contains('ledger-card-settlement-closed')) return 'CLOSING';
+                    return 'ITEM';
+                })"""
+            )
+            assert c2_order.index("DIV:November 2026") < c2_order.index("CLOSING") < c2_order.index("ITEM"), (
+                f"Expected November 2026 divider above C2 closing payment at December -> November boundary, got: {c2_order!r}"
             )
 
             assert_no_horizontal_overflow(page, "desktop-multi-settlement-light")
