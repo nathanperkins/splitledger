@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import type { ReactionGroupDTO } from '../api/client';
 import { EmojiPickerPopover } from './EmojiPicker';
+import { normalizeEmojiKey } from './emojiPresets';
 
 interface EmojiReactionsProps {
   reactions: ReactionGroupDTO[];
@@ -24,8 +25,9 @@ export function EmojiReactions({
     if (!trimmed) {
       return;
     }
-    const existing = reactions.find((r) => r.emoji === trimmed);
-    onToggle(trimmed, Boolean(existing?.reacted_by_me));
+    const key = normalizeEmojiKey(trimmed);
+    const existing = reactions.find((r) => normalizeEmojiKey(r.emoji) === key);
+    onToggle(existing ? existing.emoji : trimmed, Boolean(existing?.reacted_by_me));
   };
 
   return (

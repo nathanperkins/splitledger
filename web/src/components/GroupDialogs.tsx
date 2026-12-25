@@ -15,6 +15,7 @@ import {
   sanitizeAvatarColor,
 } from '../lib/avatars';
 import { currencyLabel, SUPPORTED_CURRENCIES, type SupportedCurrency } from '../lib/money';
+import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import { UserAvatar } from './UserAvatar';
 
@@ -125,18 +126,16 @@ function CreateGroupForm({
             Please enter a group name.
           </div>
         </div>
-        <div className="field">
-          <label htmlFor="new-group-icon">Icon (emoji)</label>
-          <input
-            id="new-group-icon"
-            type="text"
-            className="input"
-            maxLength={16}
-            aria-invalid="false"
-            value={icon}
-            onChange={(e) => setIcon(e.target.value)}
-          />
-        </div>
+        <EmojiField
+          id="new-group-icon"
+          name="icon"
+          label="Icon (emoji)"
+          value={icon}
+          placeholder="🏡"
+          maxLength={16}
+          mode="expense"
+          onChange={setIcon}
+        />
       </div>
 
       <div className="field">

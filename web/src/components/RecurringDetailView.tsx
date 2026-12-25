@@ -1208,7 +1208,7 @@ export function RecurringDetailView({
               setLinkModalOpen(true);
             }}
           >
-            + Link Existing Expense
+            + Link Existing Expenses
           </button>
         </div>
 
@@ -1354,8 +1354,7 @@ export function RecurringDetailView({
       <ModalDialog
         open={linkModalOpen}
         onClose={() => closeLinkModal()}
-        dirty={linking}
-        onCloseRequest={() => {}}
+        disableClose={linking}
         title="Link Existing Expenses"
         subtitle={`Select past or open expenses to attach to ${fullTitle}.`}
         wide
@@ -1512,8 +1511,7 @@ export function RecurringDetailView({
       <ModalDialog
         open={bulkUnlinkConfirmOpen}
         onClose={() => closeBulkUnlinkModal()}
-        dirty={bulkUnlinking}
-        onCloseRequest={() => {}}
+        disableClose={bulkUnlinking}
         title={
           selectedInstanceCount === 1
             ? 'Unlink 1 expense?'

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import {
   getPresetsForMode,
@@ -102,7 +103,6 @@ export function EmojiPickerPopover({
     const panelWidth = Math.min(PANEL_WIDTH, vw - VIEWPORT_MARGIN * 2);
     const panelEl = popoverRef.current;
     const measuredHeight = panelEl?.offsetHeight || ESTIMATED_PANEL_HEIGHT;
-    const panelHeight = Math.min(measuredHeight, vh - VIEWPORT_MARGIN * 2);
 
     let left = rect.left;
     if (left + panelWidth > vw - VIEWPORT_MARGIN) {
@@ -110,23 +110,53 @@ export function EmojiPickerPopover({
     }
     left = Math.max(VIEWPORT_MARGIN, Math.min(left, vw - panelWidth - VIEWPORT_MARGIN));
 
-    const spaceBelow = vh - rect.bottom - VIEWPORT_MARGIN;
-    const spaceAbove = rect.top - VIEWPORT_MARGIN;
+    // When opened inside a <dialog>, keep the popover below its header / × close button.
+    const openDialog = anchor.closest('dialog[open]');
+    const dialogHeader = openDialog?.querySelector<HTMLElement>(':scope > .modal-header');
+    const dialogHeaderRect = dialogHeader?.getBoundingClientRect();
+    const minTop =
+      dialogHeaderRect && dialogHeaderRect.bottom > VIEWPORT_MARGIN
+        ? Math.max(VIEWPORT_MARGIN, Math.ceil(dialogHeaderRect.bottom) + 6)
+        : VIEWPORT_MARGIN;
+
+    const availableHeight = Math.max(0, vh - minTop - VIEWPORT_MARGIN);
+    const availableBelow = vh - (rect.bottom + 6) - VIEWPORT_MARGIN;
+    const availableAbove = rect.top - 6 - minTop;
+    const preferBelow =
+      availableBelow >= measuredHeight || availableBelow >= availableAbove;
+
     let top: number;
-    if (spaceBelow >= panelHeight || spaceBelow >= spaceAbove) {
-      top = Math.min(rect.bottom + 6, vh - panelHeight - VIEWPORT_MARGIN);
+    let maxHeight: number;
+    if (preferBelow && availableBelow >= 180) {
+      top = Math.max(minTop, rect.bottom + 6);
+      maxHeight = Math.min(availableHeight, availableBelow);
+    } else if (!preferBelow && availableAbove >= 180) {
+      maxHeight = Math.min(availableHeight, availableAbove);
+      const effectiveHeight = Math.min(measuredHeight, maxHeight);
+      top = Math.max(minTop, rect.top - 6 - effectiveHeight);
     } else {
-      top = Math.max(VIEWPORT_MARGIN, rect.top - panelHeight - 6);
+      maxHeight = Math.max(120, Math.min(availableHeight, vh - VIEWPORT_MARGIN * 2));
+      const effectiveHeight = Math.min(measuredHeight, maxHeight);
+      top = Math.max(minTop, Math.min(rect.bottom + 6, vh - effectiveHeight - VIEWPORT_MARGIN));
     }
 
-    setPanelStyle({
+    const nextStyle: CSSProperties = {
       position: 'fixed',
       top: `${Math.round(top)}px`,
       left: `${Math.round(left)}px`,
       width: `${Math.round(panelWidth)}px`,
-      maxHeight: `${Math.round(vh - VIEWPORT_MARGIN * 2)}px`,
+      maxHeight: `${Math.round(maxHeight)}px`,
       margin: 0,
-    });
+    };
+    setPanelStyle((prev) =>
+      prev &&
+      prev.top === nextStyle.top &&
+      prev.left === nextStyle.left &&
+      prev.width === nextStyle.width &&
+      prev.maxHeight === nextStyle.maxHeight
+        ? prev
+        : nextStyle,
+    );
   }, [anchorRef, isMobile]);
 
   useLayoutEffect(() => {
@@ -335,6 +365,7 @@ export function EmojiPickerPopover({
 
 interface EmojiFieldProps {
   id: string;
+  name?: string;
   label: string;
   value: string;
   onChange: (next: string) => void;
@@ -343,6 +374,7 @@ interface EmojiFieldProps {
   disabled?: boolean;
   mode?: EmojiPickerMode;
   describedby?: string;
+  hint?: ReactNode;
 }
 
 /**
@@ -352,6 +384,7 @@ interface EmojiFieldProps {
  */
 export function EmojiField({
   id,
+  name,
   label,
   value,
   onChange,
@@ -360,6 +393,7 @@ export function EmojiField({
   disabled = false,
   mode = 'expense',
   describedby,
+  hint,
 }: EmojiFieldProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -388,6 +422,7 @@ export function EmojiField({
         </button>
         <input
           id={id}
+          name={name}
           type="text"
           className="input emoji-field-input"
           placeholder={placeholder}
@@ -410,6 +445,7 @@ export function EmojiField({
           </button>
         )}
       </div>
+      {hint}
       <EmojiPickerPopover
         open={open}
         mode={mode}

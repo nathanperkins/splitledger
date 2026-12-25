@@ -1785,6 +1785,12 @@ select.input {
   font-size: 0.8125rem;
 }
 
+@media (max-width: 600px), (pointer: coarse) {
+  .input-compact {
+    font-size: 1rem;
+  }
+}
+
 .error-msg {
   display: none;
   color: var(--color-danger-fg);
@@ -2039,8 +2045,13 @@ dialog::backdrop {
   justify-content: center;
 }
 
-.modal-close:hover {
+.modal-close:hover:not(:disabled) {
   border-color: var(--color-accent);
+}
+
+.modal-close:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .modal-body {
@@ -5393,6 +5404,13 @@ dialog::backdrop {
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+}
+
+.maintenance-signout-btn {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .maintenance-admin-signin {

@@ -22,6 +22,7 @@ import {
   formatFrequencyWeekdayLabel,
   isDayOfMonthAnchored,
 } from '../lib/recurring';
+import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import {
   createInitialSplitDraft,
@@ -546,26 +547,25 @@ function GeneralSettingsCard({
             />
           </div>
 
-          <div className="field">
-            <label htmlFor={iconId}>Icon (emoji)</label>
-            <input
-              id={iconId}
-              name="icon"
-              type="text"
-              className="input"
-              maxLength={32}
-              placeholder="Optional"
-              aria-describedby={iconHintId}
-              value={icon}
-              onChange={(e) => {
-                setIcon(e.target.value);
-                setSavedMsg('');
-              }}
-            />
-            <span id={iconHintId} className="hint">
-              Leave blank to remove the icon.
-            </span>
-          </div>
+          <EmojiField
+            id={iconId}
+            name="icon"
+            label="Icon (emoji)"
+            value={icon}
+            placeholder="Optional"
+            maxLength={32}
+            mode="expense"
+            describedby={iconHintId}
+            hint={
+              <span id={iconHintId} className="hint">
+                Leave blank to remove the icon.
+              </span>
+            }
+            onChange={(next) => {
+              setIcon(next);
+              setSavedMsg('');
+            }}
+          />
         </div>
 
         <div className="emoji-preset-row" role="group" aria-label="Quick icon presets">

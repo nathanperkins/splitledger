@@ -121,8 +121,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             # Past instances remain unchanged ($96, $112, $40 -> Total $248.00)
             expect(page.locator(".recurring-kpi-card").filter(has_text="Total")).to_contain_text("$248.00")
 
-            # Open Link Existing Expense modal, search, link, verify count 3 -> 4
-            page.get_by_role("button", name="+ Link Existing Expense").click()
+            # Open Link Existing Expenses modal, search, link, verify count 3 -> 4
+            page.get_by_role("button", name="+ Link Existing Expenses").click()
             dialog = page.locator("dialog[open]")
             expect(dialog).to_be_visible()
             search = dialog.get_by_label("Search expenses")
