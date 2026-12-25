@@ -42,6 +42,16 @@ SET recurring_rule_id = ?,
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
 RETURNING *;
 
+-- name: BulkUpdateExpenseMetadata :one
+UPDATE expenses
+SET category = ?,
+    tags_json = ?,
+    metadata_json = ?,
+    recurring_rule_id = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+RETURNING *;
+
 -- name: SetExpenseFX :one
 UPDATE expenses
 SET currency = ?,

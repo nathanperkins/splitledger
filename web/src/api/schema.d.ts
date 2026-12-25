@@ -256,6 +256,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/expenses/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Bulk update expense metadata
+         * @description Atomically applies non-financial updates (category, tags, metadata, recurring bill link) to multiple open or settled expenses without modifying balances, splits, or settlement checkpoints.
+         */
+        patch: operations["bulk-update-expenses"];
+        trace?: never;
+    };
     "/api/groups/{groupId}/expenses/check-duplicates": {
         parameters: {
             query?: never;
@@ -1258,6 +1278,50 @@ export interface components {
             /** Format: int64 */
             unlinked_count: number;
             unlinked_ids: string[] | null;
+        };
+        BulkUpdateExpensesInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BulkUpdateExpensesInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional group category to set on all selected expenses */
+            category?: string;
+            /** @description Expense IDs to update (trimmed, deduplicated, max 200) */
+            expense_ids: string[] | null;
+            /** @description Optional metadata keys to remove */
+            metadata_remove?: string[] | null;
+            /** @description Optional metadata key-value pairs to add or overwrite */
+            metadata_set?: {
+                [key: string]: string;
+            };
+            /**
+             * @description Optional recurring bill action (link or unlink)
+             * @enum {string}
+             */
+            recurring_action?: "link" | "unlink";
+            /** @description Target recurring rule ID (required when recurring_action is link) */
+            recurring_rule_id?: string;
+            /** @description Optional tags to merge onto existing tags without removing others */
+            tags_add?: string[] | null;
+            /** @description Optional tags to remove from selected expenses */
+            tags_remove?: string[] | null;
+            /** @description Optional replacement tags list (cannot be combined with tags_add or tags_remove) */
+            tags_replace?: string[];
+        };
+        BulkUpdateExpensesOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BulkUpdateExpensesOutputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            skipped_count: number;
+            /** Format: int64 */
+            updated_count: number;
+            updated_ids: string[] | null;
         };
         CategorySpendingDTO: {
             category: string;
@@ -3718,6 +3782,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExpenseDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "bulk-update-expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkUpdateExpensesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkUpdateExpensesOutputBody"];
                 };
             };
             /** @description Error */

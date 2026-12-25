@@ -60,6 +60,7 @@ const GROUP_ACTIONS = new Set([
 const EXPENSE_ACTIONS = new Set([
   'created',
   'edited',
+  'bulk_edited',
   'deleted',
   'restored',
   'replaced',
@@ -70,6 +71,7 @@ const SAFE_SEARCH_DETAIL_KEYS = [
   'description',
   'note',
   'category',
+  'changes_summary',
   'filename_hint',
   'source',
   'method',
@@ -84,7 +86,14 @@ const SAFE_SEARCH_DETAIL_KEYS = [
   'recurring_rule_title',
 ] as const;
 
-const SAFE_SEARCH_ARRAY_KEYS = ['tags', 'categories'] as const;
+const SAFE_SEARCH_ARRAY_KEYS = [
+  'tags',
+  'tags_add',
+  'tags_remove',
+  'tags_replace',
+  'metadata_remove',
+  'categories',
+] as const;
 
 export function getActivityCategory(
   activity: Pick<ActivityLogDTO, 'action' | 'entity_type'>,

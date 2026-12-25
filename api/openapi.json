@@ -466,6 +466,139 @@
         ],
         "type": "object"
       },
+      "BulkUpdateExpensesInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BulkUpdateExpensesInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "category": {
+            "description": "Optional group category to set on all selected expenses",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "expense_ids": {
+            "description": "Expense IDs to update (trimmed, deduplicated, max 200)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "metadata_remove": {
+            "description": "Optional metadata keys to remove",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "metadata_set": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional metadata key-value pairs to add or overwrite",
+            "type": "object"
+          },
+          "recurring_action": {
+            "description": "Optional recurring bill action (link or unlink)",
+            "enum": [
+              "link",
+              "unlink"
+            ],
+            "type": "string"
+          },
+          "recurring_rule_id": {
+            "description": "Target recurring rule ID (required when recurring_action is link)",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "tags_add": {
+            "description": "Optional tags to merge onto existing tags without removing others",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tags_remove": {
+            "description": "Optional tags to remove from selected expenses",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tags_replace": {
+            "description": "Optional replacement tags list (cannot be combined with tags_add or tags_remove)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "expense_ids"
+        ],
+        "type": "object"
+      },
+      "BulkUpdateExpensesOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BulkUpdateExpensesOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "skipped_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "updated_count",
+          "skipped_count",
+          "updated_ids"
+        ],
+        "type": "object"
+      },
       "CategorySpendingDTO": {
         "additionalProperties": false,
         "properties": {
@@ -7087,6 +7220,60 @@
           }
         },
         "summary": "Create expense",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/bulk": {
+      "patch": {
+        "description": "Atomically applies non-financial updates (category, tags, metadata, recurring bill link) to multiple open or settled expenses without modifying balances, splits, or settlement checkpoints.",
+        "operationId": "bulk-update-expenses",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkUpdateExpensesInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkUpdateExpensesOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Bulk update expense metadata",
         "tags": [
           "Expenses"
         ]

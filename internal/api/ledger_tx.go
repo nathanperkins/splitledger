@@ -2189,6 +2189,54 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		})
 	}
 
+	bulkEditRows, err := q.ListGroupBulkEditActivityLogs(ctx, groupID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	for _, a := range bulkEditRows {
+		if !a.AfterJson.Valid || !strings.Contains(a.AfterJson.String, expenseID) {
+			continue
+		}
+		var bs bulkEditAuditState
+		if json.Unmarshal([]byte(a.AfterJson.String), &bs) != nil {
+			continue
+		}
+		var matched *bulkEditExpenseItem
+		for i := range bs.Expenses {
+			if bs.Expenses[i].ExpenseID == expenseID {
+				matched = &bs.Expenses[i]
+				break
+			}
+		}
+		if matched == nil {
+			continue
+		}
+		actorName := strings.TrimSpace(members.Names[a.ActorUserID])
+		if actorName == "" {
+			actorName = "Member"
+		}
+		expTitle := strings.TrimSpace(matched.Title)
+		if expTitle == "" {
+			expTitle = parentTitle
+		}
+		if expTitle == "" {
+			expTitle = "expense"
+		}
+		changesSummary := strings.TrimSpace(bs.ChangesSummary)
+		if changesSummary == "" {
+			changesSummary = "Updated metadata"
+		}
+		history = append(history, HistoryEntryDTO{
+			ID:          "bulk-edit-" + a.ID + "-" + expenseID,
+			Event:       "edited",
+			Summary:     fmt.Sprintf("%s edited %s", actorName, expTitle),
+			Detail:      fmt.Sprintf("%s (bulk edit of %d expenses)", changesSummary, bs.Count),
+			ActorUserID: a.ActorUserID,
+			ActorName:   actorName,
+			CreatedAt:   a.CreatedAt,
+		})
+	}
+
 	slices.SortFunc(history, func(a, b HistoryEntryDTO) int {
 		if c := strings.Compare(a.CreatedAt, b.CreatedAt); c != 0 {
 			return c

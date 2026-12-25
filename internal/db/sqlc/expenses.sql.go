@@ -41,6 +41,70 @@ func (q *Queries) AddReaction(ctx context.Context, arg AddReactionParams) (int64
 	return result.RowsAffected()
 }
 
+const bulkUpdateExpenseMetadata = `-- name: BulkUpdateExpenseMetadata :one
+UPDATE expenses
+SET category = ?,
+    tags_json = ?,
+    metadata_json = ?,
+    recurring_rule_id = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+RETURNING id, group_id, description, icon, tags_json, metadata_json, expense_date, amount_minor, currency, paid_by_user_id, split_mode, tax_minor, tip_minor, receipt_uri, import_fingerprint, deleted_at, created_by, created_at, updated_at, category, payee, recurring_rule_id, original_amount_minor, original_currency, fx_rate, fx_rate_date, fx_source
+`
+
+type BulkUpdateExpenseMetadataParams struct {
+	Category        string         `json:"category"`
+	TagsJson        string         `json:"tags_json"`
+	MetadataJson    string         `json:"metadata_json"`
+	RecurringRuleID sql.NullString `json:"recurring_rule_id"`
+	UpdatedAt       string         `json:"updated_at"`
+	ID              string         `json:"id"`
+	GroupID         string         `json:"group_id"`
+}
+
+func (q *Queries) BulkUpdateExpenseMetadata(ctx context.Context, arg BulkUpdateExpenseMetadataParams) (Expense, error) {
+	row := q.db.QueryRowContext(ctx, bulkUpdateExpenseMetadata,
+		arg.Category,
+		arg.TagsJson,
+		arg.MetadataJson,
+		arg.RecurringRuleID,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.GroupID,
+	)
+	var i Expense
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Description,
+		&i.Icon,
+		&i.TagsJson,
+		&i.MetadataJson,
+		&i.ExpenseDate,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.PaidByUserID,
+		&i.SplitMode,
+		&i.TaxMinor,
+		&i.TipMinor,
+		&i.ReceiptUri,
+		&i.ImportFingerprint,
+		&i.DeletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Category,
+		&i.Payee,
+		&i.RecurringRuleID,
+		&i.OriginalAmountMinor,
+		&i.OriginalCurrency,
+		&i.FxRate,
+		&i.FxRateDate,
+		&i.FxSource,
+	)
+	return i, err
+}
+
 const createExpense = `-- name: CreateExpense :one
 INSERT INTO expenses (
     id, group_id, payee, description, icon, category, tags_json, metadata_json,

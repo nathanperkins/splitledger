@@ -72,6 +72,7 @@ function actionBadgeClass(action: string): string {
     case 'member_joined':
       return 'badge-ok';
     case 'edited':
+    case 'bulk_edited':
     case 'refund_created':
     case 'refund_updated':
     case 'recurring_skipped':
@@ -640,6 +641,9 @@ function extractParentExpenseId(
       nonEmptyString(before?.source_expense_id)
     );
   }
+  if (a.action === 'bulk_edited') {
+    return null;
+  }
   if (a.entity_type === 'expense' && a.entity_id.trim()) {
     return a.entity_id.trim();
   }
@@ -758,6 +762,80 @@ function renderDiffLineItem(line: ExpenseDiffLine) {
   );
 }
 
+interface BulkEditChangeChip {
+  key: string;
+  label: string;
+  tone: 'accent' | 'ok' | 'warn' | 'danger' | 'neutral';
+}
+
+function buildBulkEditChangeChips(after: JsonRecord | null): BulkEditChangeChip[] {
+  if (!after) {
+    return [];
+  }
+  const chips: BulkEditChangeChip[] = [];
+  const category = nonEmptyString(after.category);
+  if (category) {
+    chips.push({ key: `cat-${category}`, label: `Category → ${category}`, tone: 'accent' });
+  }
+  if (Array.isArray(after.tags_replace)) {
+    const clean = after.tags_replace
+      .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      .map((t) => `#${t.trim()}`);
+    chips.push({
+      key: 'tags-replace',
+      label: clean.length === 0 ? 'Cleared all tags' : `Tags → ${clean.join(', ')}`,
+      tone: clean.length === 0 ? 'danger' : 'accent',
+    });
+  } else {
+    if (Array.isArray(after.tags_add)) {
+      const clean = after.tags_add.filter((t): t is string => typeof t === 'string' && t.trim() !== '');
+      for (const t of clean) {
+        chips.push({ key: `tag-add-${t}`, label: `+ #${t.trim()}`, tone: 'ok' });
+      }
+    }
+    if (Array.isArray(after.tags_remove)) {
+      const clean = after.tags_remove.filter((t): t is string => typeof t === 'string' && t.trim() !== '');
+      for (const t of clean) {
+        chips.push({ key: `tag-rm-${t}`, label: `− #${t.trim()}`, tone: 'danger' });
+      }
+    }
+  }
+  if (isPlainObject(after.metadata_set)) {
+    for (const [k, v] of Object.entries(after.metadata_set).sort(([a], [b]) => a.localeCompare(b))) {
+      const valStr = typeof v === 'string' ? v : '';
+      chips.push({
+        key: `meta-set-${k}`,
+        label: valStr ? `${k} = ${valStr}` : `Set ${k}`,
+        tone: 'neutral',
+      });
+    }
+  }
+  if (Array.isArray(after.metadata_remove)) {
+    const clean = after.metadata_remove
+      .filter((k): k is string => typeof k === 'string' && k.trim() !== '')
+      .sort((a, b) => a.localeCompare(b));
+    for (const k of clean) {
+      chips.push({ key: `meta-rm-${k}`, label: `− ${k}`, tone: 'danger' });
+    }
+  }
+  const recAction = nonEmptyString(after.recurring_action);
+  if (recAction === 'link') {
+    const ruleTitle = nonEmptyString(after.recurring_rule_title);
+    chips.push({
+      key: 'rec-link',
+      label: ruleTitle ? `Linked → ${ruleTitle}` : 'Linked recurring bill',
+      tone: 'ok',
+    });
+  } else if (recAction === 'unlink') {
+    chips.push({
+      key: 'rec-unlink',
+      label: 'Unlinked recurring bill',
+      tone: 'warn',
+    });
+  }
+  return chips;
+}
+
 function ActivityDetailPanel({
   activity,
   panelId,
@@ -793,6 +871,7 @@ function ActivityDetailPanel({
   const isImportBatch = isImportBatchActivity(activity);
   const isDefaultSplit = activity.action === 'default_split_updated';
   const isGroupUpdated = activity.action === 'group_updated';
+  const isBulkEdited = activity.entity_type === 'expense' && activity.action === 'bulk_edited';
   const isExpenseEdited = activity.entity_type === 'expense' && activity.action === 'edited';
   const isRecurringLinkEvent =
     activity.action === 'recurring_linked' || activity.action === 'recurring_unlinked';
@@ -812,6 +891,14 @@ function ActivityDetailPanel({
     isRecurringBulkOp && typeof after?.count === 'number' && Number.isFinite(after.count)
       ? after.count
       : bulkLinkItems.length;
+  const bulkEditItems = isBulkEdited
+    ? parseRecurringBulkLinkItems(after?.expenses, groupCurrency ?? 'USD')
+    : [];
+  const bulkEditCount =
+    isBulkEdited && typeof after?.count === 'number' && Number.isFinite(after.count)
+      ? after.count
+      : bulkEditItems.length;
+  const bulkEditChips = isBulkEdited ? buildBulkEditChangeChips(after) : [];
   const expenseDiffLines: ExpenseDiffLine[] = isExpenseEdited
     ? buildExpenseDiffLines(activity.before_json, activity.after_json, {
         members: memberNames,
@@ -923,6 +1010,17 @@ function ActivityDetailPanel({
         after: formatSplitConfig(afterCfg, afterMode, memberNames, totalMemberCount, groupCurrency),
       },
     ];
+  } else if (isBulkEdited && after) {
+    heading = 'Bulk Expense Edit';
+    rows.push({
+      key: 'updated_count',
+      label: 'Updated',
+      value: `${formatNum(bulkEditCount)} ${bulkEditCount === 1 ? 'expense' : 'expenses'}`,
+    });
+    const ruleTitle = nonEmptyString(after.recurring_rule_title);
+    if (ruleTitle) {
+      rows.push({ key: 'recurring_rule', label: 'Recurring bill', value: ruleTitle });
+    }
   } else if (isRecurringBulkOp && after) {
     heading = isRecurringBulkUnlink ? 'Bulk Recurring Unlink' : 'Bulk Recurring Link';
     const ruleTitle = nonEmptyString(after.recurring_rule_title);
@@ -1490,6 +1588,71 @@ function ActivityDetailPanel({
         </div>
       )}
 
+      {isBulkEdited && bulkEditChips.length > 0 && (
+        <div className="activity-change-chips-wrap">
+          <div className="activity-detail-heading">Applied Changes</div>
+          <div className="activity-change-chips">
+            {bulkEditChips.map((chip) => {
+              const toneClass =
+                chip.tone === 'ok'
+                  ? ' badge-ok'
+                  : chip.tone === 'warn'
+                    ? ' badge-warn'
+                    : chip.tone === 'danger'
+                      ? ' badge-danger'
+                      : chip.tone === 'accent'
+                        ? ' badge-accent'
+                        : '';
+              return (
+                <span key={chip.key} className={`badge${toneClass}`}>
+                  {chip.label}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {isBulkEdited && bulkEditItems.length > 0 && (
+        <div className="activity-batch-items-wrap">
+          <div className="activity-detail-heading">
+            Updated Expenses ({formatNum(bulkEditCount)})
+          </div>
+          <ul className="activity-batch-items">
+            {bulkEditItems.map((item, idx) => {
+              const amountLabel =
+                item.amountMinor !== null
+                  ? formatMinor(item.amountMinor, item.currency)
+                  : '—';
+              return (
+                <li key={`${item.expenseId}-${idx}`}>
+                  <button
+                    type="button"
+                    className="activity-batch-item activity-batch-item-btn"
+                    onClick={() => onOpenExpense(item.expenseId)}
+                  >
+                    <span className="activity-batch-item-main">
+                      <span className="activity-batch-item-date">
+                        {item.expenseDate ? formatDateWithYear(item.expenseDate) : '—'}
+                      </span>
+                      <span className="activity-batch-item-title">{item.title}</span>
+                    </span>
+                    <span className="activity-batch-item-trail">
+                      <span className="activity-batch-item-amount mono tabular">
+                        {amountLabel}
+                      </span>
+                      <span className="activity-batch-item-chevron" aria-hidden="true">
+                        ›
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {isDefaultSplit && (
         <p className="hint" style={{ margin: 0 }}>
           Applies only to future expenses — existing open and settled items are never altered.
@@ -1866,7 +2029,8 @@ export function ActivityView({
           const isExpanded = expandedIds.has(a.id);
           const panelId = `activity-details-${a.id}`;
           const isRefund = isRefundActivity(a);
-          const isExpense = a.entity_type === 'expense' && !isRefund;
+          const isBulkEdited = a.entity_type === 'expense' && a.action === 'bulk_edited';
+          const isExpense = a.entity_type === 'expense' && !isRefund && !isBulkEdited;
           const isExpenseEdited = isExpense && a.action === 'edited';
           const isImportBatch = isImportBatchActivity(a);
           const hasAuditJson = Boolean(

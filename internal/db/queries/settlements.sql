@@ -253,3 +253,10 @@ WHERE group_id = ?
   AND action IN ('recurring_linked', 'recurring_unlinked')
 ORDER BY created_at ASC, rowid ASC;
 
+-- name: ListGroupBulkEditActivityLogs :many
+SELECT id, actor_user_id, action, after_json, created_at FROM activity_logs
+WHERE group_id = ?
+  AND entity_type = 'expense'
+  AND action = 'bulk_edited'
+ORDER BY created_at ASC, rowid ASC;
+

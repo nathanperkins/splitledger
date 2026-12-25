@@ -2494,6 +2494,7 @@ export function App() {
               <div id="panel-ledger" role="tabpanel" aria-labelledby="tab-ledger">
                 {syncedGroup && syncedLedger ? (
                   <LedgerFeed
+                    groupId={syncedGroup.id}
                     ledger={syncedLedger}
                     members={syncedGroup.members}
                     currentUserId={user.id}
@@ -2513,6 +2514,13 @@ export function App() {
                     activeTag={activeTag}
                     onTagChange={setActiveTag}
                     availableTags={knownTags}
+                    availableMetadataKeys={
+                      groupSuggestions?.groupId === syncedGroup.id
+                        ? groupSuggestions.metadataKeys
+                        : []
+                    }
+                    recurringRules={syncedRecurringRules}
+                    onBulkEdited={() => bumpRefresh()}
                     showSettled={showSettled}
                     settledLoading={settledLoading}
                     onToggleSettled={() => setShowSettled((prev) => !prev)}
