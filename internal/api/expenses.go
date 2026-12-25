@@ -1204,6 +1204,7 @@ func (s *server) applyExpenseUpdateTx(
 	fields expenseEditFieldsBody,
 	summarySuffix string,
 	fxUpdate *resolvedFX,
+	skipActivityLog bool,
 ) (expenseUpdateResult, error) {
 	if existing.DeletedAt.Valid {
 		return expenseUpdateResult{}, huma.Error409Conflict("cannot edit a deleted expense")
@@ -1574,19 +1575,21 @@ func (s *server) applyExpenseUpdateTx(
 		AdjDeltaMinor:       adjDelta,
 		AdjDetail:           adjDetail,
 	}
-	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
-		ID:          db.NewID(),
-		GroupID:     group.ID,
-		EntityType:  "expense",
-		EntityID:    updated.ID,
-		Action:      "edited",
-		ActorUserID: caller.ID,
-		Summary:     summary,
-		BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
-		AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
-		CreatedAt:   now,
-	}); err != nil {
-		return expenseUpdateResult{}, err
+	if !skipActivityLog {
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    updated.ID,
+			Action:      "edited",
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return expenseUpdateResult{}, err
+		}
 	}
 
 	detail, err := s.loadExpenseDetailTx(ctx, q, group.ID, updated.ID, caller.ID)
@@ -1650,7 +1653,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 		if fxPrep.usedExistingExpDate && existing.ExpenseDate != fxPrep.existingExpDate {
 			return huma.Error409Conflict("expense date changed while updating; please retry")
 		}
-		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "", fxPrep.fxUpdate)
+		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "", fxPrep.fxUpdate, false)
 		return err
 	})
 	if err != nil {

@@ -1468,22 +1468,23 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 			}
 		}
 
+		isBatch := len(orderedSelected) >= 2
 		for _, row := range orderedSelected {
 			switch {
 			case row.IsSettlement == 1:
-				stDTO, txErr := s.commitImportSettlementRowTx(ctx, q, draft, row, txCaller, group, members, now)
+				stDTO, txErr := s.commitImportSettlementRowTx(ctx, q, draft, row, txCaller, group, members, now, isBatch)
 				if txErr != nil {
 					return txErr
 				}
 				committedSettlements = append(committedSettlements, stDTO)
 			case row.IsRefund == 1:
-				refDTO, txErr := s.commitImportRefundRowTx(ctx, q, draft, row, txCaller, group, members, latestCP, now)
+				refDTO, txErr := s.commitImportRefundRowTx(ctx, q, draft, row, txCaller, group, members, latestCP, now, isBatch)
 				if txErr != nil {
 					return txErr
 				}
 				committedRefunds = append(committedRefunds, refDTO)
 			default:
-				expDTO, replaced, txErr := s.commitImportExpenseRowTx(ctx, q, draft, row, txCaller, group, members, merchantHistory, now)
+				expDTO, replaced, txErr := s.commitImportExpenseRowTx(ctx, q, draft, row, txCaller, group, members, merchantHistory, now, isBatch)
 				if txErr != nil {
 					return txErr
 				}
@@ -1492,6 +1493,29 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 				} else {
 					committedExpenses = append(committedExpenses, expDTO)
 				}
+			}
+		}
+
+		if isBatch {
+			groupCurr := strings.TrimSpace(group.Currency)
+			if groupCurr == "" {
+				groupCurr = ledger.DefaultCurrency
+			}
+			batchState := buildImportBatchAuditState(draft, groupCurr, committedExpenses, replacedExpenses, committedRefunds, committedSettlements)
+			batchSummary := formatImportBatchSummary(txCaller.Name, batchState)
+			if _, txErr := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+				ID:          db.NewID(),
+				GroupID:     group.ID,
+				EntityType:  "import_batch",
+				EntityID:    draft.ID,
+				Action:      "imported",
+				ActorUserID: txCaller.ID,
+				Summary:     batchSummary,
+				BeforeJson:  sql.NullString{},
+				AfterJson:   sql.NullString{String: marshalJSONString(batchState, "{}"), Valid: true},
+				CreatedAt:   now,
+			}); txErr != nil {
+				return txErr
 			}
 		}
 
@@ -1608,6 +1632,7 @@ func (s *server) commitImportSettlementRowTx(
 	group sqlc.Group,
 	members groupMembersData,
 	now string,
+	skipActivityLog bool,
 ) (SettlementDTO, error) {
 	rowTitle := expenseDisplayTitle(row.Payee, row.Description)
 	fromID := strings.TrimSpace(row.PaidByUserID)
@@ -1645,7 +1670,7 @@ func (s *server) commitImportSettlementRowTx(
 	if method == "venmo" && (rowFX.canonicalCurrency != ledger.DefaultCurrency || (rowFX.isForeign && rowFX.originalCurrency != ledger.DefaultCurrency)) {
 		return SettlementDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("settlement row %q: Venmo settlements are only supported in USD for USD groups", rowTitle))
 	}
-	res, err := s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, row.AmountMinor, method, strings.TrimSpace(row.Note), row.RowDate, now, &rowFX)
+	res, err := s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, row.AmountMinor, method, strings.TrimSpace(row.Note), row.RowDate, now, &rowFX, skipActivityLog)
 	if err != nil {
 		return SettlementDTO{}, err
 	}
@@ -1673,6 +1698,7 @@ func (s *server) commitImportExpenseRowTx(
 	members groupMembersData,
 	merchantHistory map[string][]string,
 	now string,
+	skipActivityLog bool,
 ) (ExpenseDetailDTO, bool, error) {
 	rowTitle := expenseDisplayTitle(row.Payee, row.Description)
 	if _, ok := members.Set[row.PaidByUserID]; !ok {
@@ -1830,20 +1856,22 @@ func (s *server) commitImportExpenseRowTx(
 		Tags:                normTags,
 		Metadata:            rowMeta,
 	}
-	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatMinorCurrency(splitRes.TotalMinor, rowFX.canonicalCurrency))
-	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
-		ID:          db.NewID(),
-		GroupID:     group.ID,
-		EntityType:  "expense",
-		EntityID:    expID,
-		Action:      "created",
-		ActorUserID: caller.ID,
-		Summary:     summary,
-		BeforeJson:  sql.NullString{},
-		AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
-		CreatedAt:   now,
-	}); err != nil {
-		return ExpenseDetailDTO{}, false, err
+	if !skipActivityLog {
+		summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatMinorCurrencyGrouped(splitRes.TotalMinor, rowFX.canonicalCurrency))
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    expID,
+			Action:      "created",
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{},
+			AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return ExpenseDetailDTO{}, false, err
+		}
 	}
 
 	if _, err := q.MarkImportDraftRowCommitted(ctx, sqlc.MarkImportDraftRowCommittedParams{
@@ -1986,7 +2014,7 @@ func (s *server) replaceImportExpenseRowTx(
 	if err != nil {
 		return ExpenseDetailDTO{}, err
 	}
-	res, err := s.applyExpenseUpdateTx(ctx, q, caller, group, existing, fields, " (via statement import)", &rowFX)
+	res, err := s.applyExpenseUpdateTx(ctx, q, caller, group, existing, fields, " (via statement import)", &rowFX, false)
 	if err != nil {
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
@@ -2024,6 +2052,7 @@ func (s *server) commitImportRefundRowTx(
 	members groupMembersData,
 	latestCP *UserCheckpointDTO,
 	now string,
+	skipActivityLog bool,
 ) (RefundDTO, error) {
 	rowTitle := expenseDisplayTitle(row.Payee, row.Description)
 	if _, ok := members.Set[row.PaidByUserID]; !ok {
@@ -2117,21 +2146,23 @@ func (s *server) commitImportRefundRowTx(
 		return RefundDTO{}, err
 	}
 
-	summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatMinorCurrency(created.AmountMinor, created.Currency), parentTitle)
-	auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
-	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
-		ID:          db.NewID(),
-		GroupID:     group.ID,
-		EntityType:  "expense",
-		EntityID:    parent.ID,
-		Action:      "refund_created",
-		ActorUserID: caller.ID,
-		Summary:     summary,
-		BeforeJson:  sql.NullString{},
-		AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
-		CreatedAt:   now,
-	}); err != nil {
-		return RefundDTO{}, err
+	if !skipActivityLog {
+		summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatMinorCurrencyGrouped(created.AmountMinor, created.Currency), parentTitle)
+		auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
+		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    parent.ID,
+			Action:      "refund_created",
+			ActorUserID: caller.ID,
+			Summary:     summary,
+			BeforeJson:  sql.NullString{},
+			AfterJson:   sql.NullString{String: marshalJSONString(auditAfter, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return RefundDTO{}, err
+		}
 	}
 
 	if _, err := q.MarkImportDraftRowCommitted(ctx, sqlc.MarkImportDraftRowCommittedParams{
@@ -2642,4 +2673,319 @@ func formatImportCommitPushBody(actorName string, expenseCount, replacedCount, r
 		parts = append(parts, fmt.Sprintf("%d settlements", settlementCount))
 	}
 	return fmt.Sprintf("%s imported %s from statement", actorName, strings.Join(parts, ", "))
+}
+
+const maxImportBatchPreviewItems = 50
+
+type importBatchItemDTO struct {
+	EntityType  string `json:"entity_type"`
+	ID          string `json:"id"`
+	ExpenseID   string `json:"expense_id,omitempty"`
+	Action      string `json:"action,omitempty"`
+	Title       string `json:"title"`
+	Date        string `json:"date"`
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+}
+
+type importBatchAuditState struct {
+	DraftID          string               `json:"draft_id"`
+	Source           string               `json:"source"`
+	FilenameHint     string               `json:"filename_hint,omitempty"`
+	ExpenseCount     int                  `json:"expense_count"`
+	ReplacedCount    int                  `json:"replaced_count"`
+	RefundCount      int                  `json:"refund_count"`
+	SettlementCount  int                  `json:"settlement_count"`
+	TotalItems       int                  `json:"total_items"`
+	TotalAmountMinor int64                `json:"total_amount_minor"`
+	Currency         string               `json:"currency"`
+	DateMin          string               `json:"date_min,omitempty"`
+	DateMax          string               `json:"date_max,omitempty"`
+	Items            []importBatchItemDTO `json:"items"`
+	ItemsTruncated   bool                 `json:"items_truncated,omitempty"`
+}
+
+func buildImportBatchAuditState(
+	draft sqlc.ImportDraft,
+	groupCurrency string,
+	committedExpenses []ExpenseDetailDTO,
+	replacedExpenses []ExpenseDetailDTO,
+	committedRefunds []RefundDTO,
+	committedSettlements []SettlementDTO,
+) importBatchAuditState {
+	total := len(committedExpenses) + len(replacedExpenses) + len(committedRefunds) + len(committedSettlements)
+	allItems := make([]importBatchItemDTO, 0, total)
+	var dateMin, dateMax string
+	trackDate := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			return
+		}
+		if dateMin == "" || d < dateMin {
+			dateMin = d
+		}
+		if dateMax == "" || d > dateMax {
+			dateMax = d
+		}
+	}
+
+	var expenseTotal, refundTotal, settlementTotal int64
+	for _, exp := range committedExpenses {
+		trackDate(exp.ExpenseDate)
+		expenseTotal += exp.AmountMinor
+		curr := strings.TrimSpace(exp.Currency)
+		if curr == "" {
+			curr = groupCurrency
+		}
+		allItems = append(allItems, importBatchItemDTO{
+			EntityType:  "expense",
+			ID:          exp.ID,
+			Title:       expenseDisplayTitle(exp.Payee, exp.Description),
+			Date:        exp.ExpenseDate,
+			AmountMinor: exp.AmountMinor,
+			Currency:    curr,
+		})
+	}
+	for _, exp := range replacedExpenses {
+		trackDate(exp.ExpenseDate)
+		expenseTotal += exp.AmountMinor
+		curr := strings.TrimSpace(exp.Currency)
+		if curr == "" {
+			curr = groupCurrency
+		}
+		allItems = append(allItems, importBatchItemDTO{
+			EntityType:  "expense",
+			ID:          exp.ID,
+			Action:      "replaced",
+			Title:       expenseDisplayTitle(exp.Payee, exp.Description),
+			Date:        exp.ExpenseDate,
+			AmountMinor: exp.AmountMinor,
+			Currency:    curr,
+		})
+	}
+	for _, ref := range committedRefunds {
+		trackDate(ref.RefundDate)
+		refundTotal += ref.AmountMinor
+		curr := strings.TrimSpace(ref.Currency)
+		if curr == "" {
+			curr = groupCurrency
+		}
+		title := strings.TrimSpace(ref.Description)
+		if title == "" {
+			if ref.ExpenseDescription != "" {
+				title = "Refund: " + ref.ExpenseDescription
+			} else {
+				title = "Refund"
+			}
+		}
+		allItems = append(allItems, importBatchItemDTO{
+			EntityType:  "refund",
+			ID:          ref.ID,
+			ExpenseID:   ref.ExpenseID,
+			Title:       title,
+			Date:        ref.RefundDate,
+			AmountMinor: ref.AmountMinor,
+			Currency:    curr,
+		})
+	}
+	for _, st := range committedSettlements {
+		trackDate(st.SettledDate)
+		settlementTotal += st.AmountMinor
+		curr := strings.TrimSpace(st.Currency)
+		if curr == "" {
+			curr = groupCurrency
+		}
+		allItems = append(allItems, importBatchItemDTO{
+			EntityType:  "settlement",
+			ID:          st.ID,
+			Title:       fmt.Sprintf("%s paid %s (%s)", st.FromName, st.ToName, st.Method),
+			Date:        st.SettledDate,
+			AmountMinor: st.AmountMinor,
+			Currency:    curr,
+		})
+	}
+
+	// Sort newest-first so the bounded preview surfaces the most recent imported items.
+	slices.SortFunc(allItems, func(a, b importBatchItemDTO) int {
+		if a.Date != b.Date {
+			return strings.Compare(b.Date, a.Date)
+		}
+		if a.Title != b.Title {
+			return strings.Compare(a.Title, b.Title)
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+
+	truncated := len(allItems) > maxImportBatchPreviewItems
+	preview := allItems
+	if truncated {
+		preview = allItems[:maxImportBatchPreviewItems]
+	}
+
+	totalAmount := expenseTotal
+	if len(committedExpenses)+len(replacedExpenses) == 0 {
+		if len(committedRefunds) > 0 {
+			totalAmount = refundTotal
+		} else {
+			totalAmount = settlementTotal
+		}
+	}
+
+	return importBatchAuditState{
+		DraftID:          draft.ID,
+		Source:           draft.Source,
+		FilenameHint:     draft.FilenameHint,
+		ExpenseCount:     len(committedExpenses),
+		ReplacedCount:    len(replacedExpenses),
+		RefundCount:      len(committedRefunds),
+		SettlementCount:  len(committedSettlements),
+		TotalItems:       total,
+		TotalAmountMinor: totalAmount,
+		Currency:         groupCurrency,
+		DateMin:          dateMin,
+		DateMax:          dateMax,
+		Items:            preview,
+		ItemsTruncated:   truncated,
+	}
+}
+
+func formatImportBatchSummary(actorName string, st importBatchAuditState) string {
+	actor := strings.TrimSpace(actorName)
+	if actor == "" {
+		actor = "Member"
+	}
+	sourceLabel := formatImportSourceLabel(st.Source)
+	dateRange := formatImportDateRange(st.DateMin, st.DateMax)
+	suffix := " from " + sourceLabel
+	if dateRange != "" {
+		suffix += " (" + dateRange + ")"
+	}
+
+	if st.ReplacedCount > 0 && st.ExpenseCount == 0 && st.RefundCount == 0 && st.SettlementCount == 0 {
+		noun := "expenses"
+		if st.ReplacedCount == 1 {
+			noun = "expense"
+		}
+		return fmt.Sprintf("%s updated %s %s%s", actor, formatIntWithCommas(st.ReplacedCount), noun, suffix)
+	}
+
+	var parts []string
+	if st.ExpenseCount > 0 {
+		noun := "expenses"
+		if st.ExpenseCount == 1 {
+			noun = "expense"
+		}
+		if st.ReplacedCount > 0 {
+			noun = "new " + noun
+		}
+		parts = append(parts, fmt.Sprintf("%s %s", formatIntWithCommas(st.ExpenseCount), noun))
+	}
+	if st.ReplacedCount > 0 {
+		noun := "updated expenses"
+		if st.ReplacedCount == 1 {
+			noun = "updated expense"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s", formatIntWithCommas(st.ReplacedCount), noun))
+	}
+	if st.SettlementCount > 0 {
+		noun := "settlements"
+		if st.SettlementCount == 1 {
+			noun = "settlement"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s", formatIntWithCommas(st.SettlementCount), noun))
+	}
+	if st.RefundCount > 0 {
+		noun := "refunds"
+		if st.RefundCount == 1 {
+			noun = "refund"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s", formatIntWithCommas(st.RefundCount), noun))
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("%s imported items%s", actor, suffix)
+	}
+	return fmt.Sprintf("%s imported %s%s", actor, joinHumanParts(parts), suffix)
+}
+
+func formatImportSourceLabel(source string) string {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case "splitwise":
+		return "Splitwise JSON"
+	case "usaa":
+		return "USAA"
+	case "citi":
+		return "Citi"
+	case "usbank":
+		return "U.S. Bank"
+	case "bilt":
+		return "Bilt"
+	case "pdf":
+		return "PDF statement"
+	case "generic", "":
+		return "statement"
+	default:
+		return source
+	}
+}
+
+func formatImportDateRange(dateMin, dateMax string) string {
+	tMin, errMin := time.Parse("2006-01-02", strings.TrimSpace(dateMin))
+	tMax, errMax := time.Parse("2006-01-02", strings.TrimSpace(dateMax))
+	if errMin != nil && errMax != nil {
+		return ""
+	}
+	if errMin != nil {
+		return tMax.Format("Jan 2006")
+	}
+	if errMax != nil {
+		return tMin.Format("Jan 2006")
+	}
+	minLabel := tMin.Format("Jan 2006")
+	maxLabel := tMax.Format("Jan 2006")
+	if minLabel == maxLabel {
+		return minLabel
+	}
+	return minLabel + " – " + maxLabel
+}
+
+func formatIntWithCommas(n int) string {
+	neg := n < 0
+	s := strconv.Itoa(n)
+	if neg {
+		s = s[1:]
+	}
+	if len(s) <= 3 {
+		if neg {
+			return "-" + s
+		}
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + (len(s)-1)/3 + 1)
+	if neg {
+		b.WriteByte('-')
+	}
+	lead := len(s) % 3
+	if lead == 0 {
+		lead = 3
+	}
+	b.WriteString(s[:lead])
+	for i := lead; i < len(s); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
+func joinHumanParts(parts []string) string {
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	case 2:
+		return parts[0] + " and " + parts[1]
+	default:
+		return strings.Join(parts[:len(parts)-1], ", ") + ", and " + parts[len(parts)-1]
+	}
 }

@@ -1792,6 +1792,13 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		}
 	}
 
+	hasCreatedLog := false
+	seenRefundCreatedIDs := make(map[string]bool)
+	var (
+		earliestEditCreatedAt  string
+		earliestEditID         string
+		earliestEditBeforeJSON string
+	)
 	for _, a := range actRows {
 		beforeStr := ""
 		if a.BeforeJson.Valid {
@@ -1804,6 +1811,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		detail := a.Summary
 		switch a.Action {
 		case "created":
+			hasCreatedLog = true
 			if afterStr != "" {
 				var st expenseAuditState
 				if json.Unmarshal([]byte(afterStr), &st) == nil && st.ExpenseDate != "" && st.AmountMinor > 0 {
@@ -1811,6 +1819,15 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 				}
 			}
 		case "edited":
+			if beforeStr != "" {
+				if earliestEditBeforeJSON == "" ||
+					a.CreatedAt < earliestEditCreatedAt ||
+					(a.CreatedAt == earliestEditCreatedAt && a.ID < earliestEditID) {
+					earliestEditCreatedAt = a.CreatedAt
+					earliestEditID = a.ID
+					earliestEditBeforeJSON = beforeStr
+				}
+			}
 			if beforeStr != "" && afterStr != "" {
 				var before, after expenseAuditState
 				if json.Unmarshal([]byte(beforeStr), &before) == nil && json.Unmarshal([]byte(afterStr), &after) == nil {
@@ -1838,27 +1855,32 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			}
 			if afterStr != "" {
 				var rs refundAuditState
-				if json.Unmarshal([]byte(afterStr), &rs) == nil && rs.AmountMinor > 0 {
-					label := "Refund"
-					if rs.Status == string(ledger.RefundPending) {
-						label = "Pending refund"
-					} else if a.Action == "refund_confirmed" {
-						label = "Confirmed refund"
+				if json.Unmarshal([]byte(afterStr), &rs) == nil {
+					if a.Action == "refund_created" && rs.RefundID != "" {
+						seenRefundCreatedIDs[rs.RefundID] = true
 					}
-					refundDesc := strings.TrimSpace(rs.Description)
-					if refundDesc == "" || refundDesc == "Refund:" {
-						if parentTitle != "" {
-							refundDesc = "Refund: " + parentTitle
-						} else {
-							refundDesc = ""
+					if rs.AmountMinor > 0 {
+						label := "Refund"
+						if rs.Status == string(ledger.RefundPending) {
+							label = "Pending refund"
+						} else if a.Action == "refund_confirmed" {
+							label = "Confirmed refund"
 						}
-					}
-					if refundDesc != "" {
-						detail = fmt.Sprintf("%s of %s on %s (%s)",
-							label, ledger.FormatMinorCurrency(rs.AmountMinor, exp.Currency), rs.RefundDate, refundDesc)
-					} else {
-						detail = fmt.Sprintf("%s of %s on %s",
-							label, ledger.FormatMinorCurrency(rs.AmountMinor, exp.Currency), rs.RefundDate)
+						refundDesc := strings.TrimSpace(rs.Description)
+						if refundDesc == "" || refundDesc == "Refund:" {
+							if parentTitle != "" {
+								refundDesc = "Refund: " + parentTitle
+							} else {
+								refundDesc = ""
+							}
+						}
+						if refundDesc != "" {
+							detail = fmt.Sprintf("%s of %s on %s (%s)",
+								label, ledger.FormatMinorCurrency(rs.AmountMinor, exp.Currency), rs.RefundDate, refundDesc)
+						} else {
+							detail = fmt.Sprintf("%s of %s on %s",
+								label, ledger.FormatMinorCurrency(rs.AmountMinor, exp.Currency), rs.RefundDate)
+						}
 					}
 				}
 			}
@@ -1873,6 +1895,118 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			BeforeJSON:  beforeStr,
 			AfterJSON:   afterStr,
 			CreatedAt:   a.CreatedAt,
+		})
+	}
+
+	expCategory := strings.TrimSpace(exp.Category)
+	if expCategory == "" {
+		expCategory = ledger.DefaultFallbackCategory
+	}
+	origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
+		exp.OriginalAmountMinor, exp.OriginalCurrency, exp.FxRate, exp.FxRateDate, exp.FxSource,
+	)
+	expTags := parseTagsJSON(exp.TagsJson)
+	expMeta := parseMetadataJSON(exp.MetadataJson)
+	parentTitle := expenseDisplayTitle(exp.Payee, exp.Description)
+
+	// Synthesize per-item imported history entries when a multi-row import batch skipped
+	// individual activity_logs rows to avoid flooding the group activity feed.
+	if !hasCreatedLog {
+		actorName := strings.TrimSpace(members.Names[exp.CreatedBy])
+		if actorName == "" {
+			actorName = "Member"
+		}
+		owedByUser := make(map[string]int64, len(splitRows))
+		for _, sp := range splitRows {
+			owedByUser[sp.UserID] = sp.OwedMinor
+		}
+		auditState := expenseAuditState{
+			Payee:               exp.Payee,
+			Description:         exp.Description,
+			ExpenseDate:         exp.ExpenseDate,
+			AmountMinor:         exp.AmountMinor,
+			Currency:            exp.Currency,
+			OriginalAmountMinor: origAmt,
+			OriginalCurrency:    origCurr,
+			FXRate:              fxRate,
+			FXRateDate:          fxRateDate,
+			FXSource:            fxSource,
+			PaidByUserID:        exp.PaidByUserID,
+			SplitMode:           exp.SplitMode,
+			Splits:              owedByUser,
+			Category:            expCategory,
+			Tags:                expTags,
+			Metadata:            expMeta,
+		}
+		if earliestEditBeforeJSON != "" {
+			var beforeState expenseAuditState
+			if json.Unmarshal([]byte(earliestEditBeforeJSON), &beforeState) == nil &&
+				(beforeState.AmountMinor > 0 || strings.TrimSpace(beforeState.ExpenseDate) != "") {
+				if strings.TrimSpace(beforeState.Currency) == "" {
+					beforeState.Currency = exp.Currency
+				}
+				if strings.TrimSpace(beforeState.ExpenseDate) == "" {
+					beforeState.ExpenseDate = exp.ExpenseDate
+				}
+				beforeState.Deleted = false
+				beforeState.AdjDeltaMinor = 0
+				beforeState.AdjDetail = ""
+				auditState = beforeState
+			}
+		}
+		importedTitle := expenseDisplayTitle(auditState.Payee, auditState.Description)
+		if importedTitle == "" {
+			importedTitle = "expense"
+		}
+		amtFormatted := ledger.FormatMinorCurrencyGrouped(auditState.AmountMinor, auditState.Currency)
+		history = append(history, HistoryEntryDTO{
+			ID:          "imported-" + exp.ID,
+			Event:       "created",
+			Summary:     fmt.Sprintf("%s imported %s (%s)", actorName, importedTitle, amtFormatted),
+			Detail:      fmt.Sprintf("Imported on %s at %s", auditState.ExpenseDate, amtFormatted),
+			ActorUserID: exp.CreatedBy,
+			ActorName:   actorName,
+			AfterJSON:   marshalJSONString(auditState, "{}"),
+			CreatedAt:   exp.CreatedAt,
+		})
+	}
+
+	for _, r := range expRefundRows {
+		if seenRefundCreatedIDs[r.ID] {
+			continue
+		}
+		actorName := strings.TrimSpace(members.Names[r.CreatedBy])
+		if actorName == "" {
+			actorName = "Member"
+		}
+		amtFormatted := ledger.FormatMinorCurrencyGrouped(r.AmountMinor, r.Currency)
+		summary := fmt.Sprintf("%s imported a %s refund on %s", actorName, amtFormatted, parentTitle)
+		if parentTitle == "" {
+			summary = fmt.Sprintf("%s imported a %s refund", actorName, amtFormatted)
+		}
+		refundDesc := strings.TrimSpace(r.Description)
+		if refundDesc == "" || refundDesc == "Refund:" {
+			if parentTitle != "" {
+				refundDesc = "Refund: " + parentTitle
+			} else {
+				refundDesc = ""
+			}
+		}
+		detail := fmt.Sprintf("Refund of %s on %s", amtFormatted, r.RefundDate)
+		if refundDesc != "" {
+			detail = fmt.Sprintf("Refund of %s on %s (%s)", amtFormatted, r.RefundDate, refundDesc)
+		}
+		auditAfter := buildRefundAuditState(r, parseSplitsJSON(r.SplitsJson))
+		auditAfter.Deleted = false
+		history = append(history, HistoryEntryDTO{
+			ID:          "imported-refund-" + r.ID,
+			Event:       "refund_created",
+			Summary:     summary,
+			Detail:      detail,
+			ActorUserID: r.CreatedBy,
+			ActorName:   actorName,
+			AfterJSON:   marshalJSONString(auditAfter, "{}"),
+			CreatedAt:   r.CreatedAt,
 		})
 	}
 
@@ -1901,15 +2035,6 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	if exp.RecurringRuleID.Valid {
 		recurringRuleID = exp.RecurringRuleID.String
 	}
-
-	expCategory := strings.TrimSpace(exp.Category)
-	if expCategory == "" {
-		expCategory = ledger.DefaultFallbackCategory
-	}
-
-	origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
-		exp.OriginalAmountMinor, exp.OriginalCurrency, exp.FxRate, exp.FxRateDate, exp.FxSource,
-	)
 
 	return ExpenseDetailDTO{
 		ID:                  exp.ID,
