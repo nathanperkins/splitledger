@@ -225,7 +225,7 @@ export function MaintenanceSplash({
           </button>
 
           {isSignedIn ? (
-            <button type="button" className="btn" onClick={onLogout}>
+            <button type="button" className="btn maintenance-signout-btn" onClick={onLogout}>
               Sign out{userName ? ` (${userName})` : ''}
             </button>
           ) : (
@@ -366,10 +366,7 @@ export function MaintenanceControlDialog({
     <ModalDialog
       open={open}
       onClose={handleClose}
-      dirty={busy}
-      onCloseRequest={() => {
-        // Ignore Esc/outside-click/close while save or turn-off request is in-flight.
-      }}
+      disableClose={busy}
       title={maintenance?.enabled ? 'Manage Maintenance Mode' : 'Turn On Maintenance Mode'}
       subtitle={
         maintenance?.enabled

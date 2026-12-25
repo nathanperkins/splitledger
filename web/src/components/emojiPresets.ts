@@ -40,6 +40,10 @@ export function getPresetsForMode(mode: EmojiPickerMode): readonly string[] {
   return mode === 'reaction' ? REACTION_PRESETS : EXPENSE_ICON_PRESETS;
 }
 
+export function normalizeEmojiKey(emoji: string): string {
+  return emoji.replace(/[\uFE0E\uFE0F]/gu, '');
+}
+
 export function getRecentEmojis(mode: EmojiPickerMode): string[] {
   if (typeof window === 'undefined') {
     return [];

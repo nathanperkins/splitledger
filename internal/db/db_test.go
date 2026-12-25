@@ -2878,3 +2878,28 @@ func TestMigration017To018MaintenanceMode(t *testing.T) {
 		t.Fatalf("expected updated_by_user_id NULL after user delete, got %+v", afterDel.UpdatedByUserID)
 	}
 }
+
+func TestMigration019ActivityLogsActionIndex(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "idx_019.db")
+
+	sqlDB, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	var idxSQL string
+	err = sqlDB.QueryRowContext(ctx, `
+		SELECT sql FROM sqlite_master
+		WHERE type = 'index' AND name = 'idx_activity_logs_group_entity_action_created' AND tbl_name = 'activity_logs'
+	`).Scan(&idxSQL)
+	if err != nil {
+		t.Fatalf("expected idx_activity_logs_group_entity_action_created index to exist: %v", err)
+	}
+	for _, col := range []string{"group_id", "entity_type", "action", "created_at ASC"} {
+		if !strings.Contains(idxSQL, col) {
+			t.Errorf("expected index SQL %q to contain %q", idxSQL, col)
+		}
+	}
+}

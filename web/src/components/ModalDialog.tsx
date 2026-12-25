@@ -4,8 +4,10 @@ import { initAriaInvalidIn } from '../lib/formValidation';
 interface ModalDialogProps {
   open: boolean;
   onClose: () => void;
-  /** Optional guard for dirty forms: sets closedby="none", intercepts Esc/Close/outside clicks. */
+  /** Optional guard for dirty forms: sets closedby="closerequest", intercepts Esc/Close/outside clicks. */
   dirty?: boolean;
+  /** Disables the header × button and ignores Esc/backdrop/close requests (e.g. while an action is in-flight). */
+  disableClose?: boolean;
   onCloseRequest?: () => void;
   title: string;
   subtitle?: string;
@@ -18,6 +20,7 @@ interface ModalDialogProps {
  * Native <dialog> modal wrapper adhering to Modern Web Guidance:
  * - Opened via showModal(), dismissed via Esc, visible Close button, or closedby="any"
  * - Dirty forms opt into closedby="closerequest" + cancel interception via onCloseRequest
+ * - In-flight actions can opt into disableClose to disable the × button and ignore dismissal
  * - Safari fallback via pointerdown + pointerup rect check when closedBy is unsupported
  * - NO role="dialog", NO aria-modal, NO manual focus trap, NO html/body scroll locking
  */
@@ -25,6 +28,7 @@ export function ModalDialog({
   open,
   onClose,
   dirty = false,
+  disableClose = false,
   onCloseRequest,
   title,
   subtitle,
@@ -38,6 +42,8 @@ export function ModalDialog({
   onCloseRef.current = onClose;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const disableCloseRef = useRef(disableClose);
+  disableCloseRef.current = disableClose;
   const onCloseRequestRef = useRef(onCloseRequest);
   onCloseRequestRef.current = onCloseRequest;
 
@@ -79,6 +85,10 @@ export function ModalDialog({
       onCloseRef.current();
     };
     const handleCancel = (e: Event) => {
+      if (disableCloseRef.current) {
+        e.preventDefault();
+        return;
+      }
       if (dirtyRef.current && onCloseRequestRef.current) {
         e.preventDefault();
         onCloseRequestRef.current();
@@ -108,6 +118,10 @@ export function ModalDialog({
     };
     const handlePointerUp = (e: PointerEvent) => {
       if (pressedOutside && isOutside(e) && dialog.open) {
+        if (disableCloseRef.current) {
+          pressedOutside = false;
+          return;
+        }
         if (dirtyRef.current && onCloseRequestRef.current) {
           onCloseRequestRef.current();
         } else if (!dirtyRef.current) {
@@ -133,6 +147,9 @@ export function ModalDialog({
   }, []);
 
   const handleCloseClick = () => {
+    if (disableCloseRef.current) {
+      return;
+    }
     if (dirtyRef.current && onCloseRequestRef.current) {
       onCloseRequestRef.current();
       return;
@@ -145,7 +162,7 @@ export function ModalDialog({
       ref={dialogRef}
       className={xl ? 'dialog-xl' : wide ? 'dialog-wide' : undefined}
       aria-labelledby={titleId}
-      {...({ closedby: dirty ? 'closerequest' : 'any' } as Record<string, string>)}
+      {...({ closedby: disableClose ? 'none' : dirty ? 'closerequest' : 'any' } as Record<string, string>)}
     >
       <header className="modal-header">
         <div>
@@ -158,6 +175,7 @@ export function ModalDialog({
           type="button"
           className="modal-close"
           aria-label="Close"
+          disabled={disableClose}
           onClick={handleCloseClick}
         >
           ×

@@ -17,7 +17,7 @@ import {
 type EmojiDataEntry = EmojiData['emojis'][number];
 import compactEmojis from 'emojibase-data/en/compact.json';
 import messagesData from 'emojibase-data/en/messages.json';
-import type { EmojiPickerMode } from './emojiPresets';
+import { normalizeEmojiKey, type EmojiPickerMode } from './emojiPresets';
 
 interface CompactEmojiEntry {
   unicode: string;
@@ -45,10 +45,6 @@ const SKIN_TONE_HEX_RE = /1F3F[B-F]/g;
 
 function capitalize(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
-}
-
-function normalizeEmojiKey(emoji: string): string {
-  return emoji.replace(/[\uFE0E\uFE0F]/gu, '');
 }
 
 function extractSkins(

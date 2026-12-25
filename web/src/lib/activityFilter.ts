@@ -81,6 +81,7 @@ const SAFE_SEARCH_DETAIL_KEYS = [
   'target_name',
   'name',
   'adjustment_detail',
+  'recurring_rule_title',
 ] as const;
 
 const SAFE_SEARCH_ARRAY_KEYS = ['tags', 'categories'] as const;
