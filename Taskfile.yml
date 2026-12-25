@@ -322,3 +322,107 @@ tasks:
           console.log("VAPID_PRIVATE_KEY=" + d.toString("base64url"));
           console.log("VAPID_SUBJECT=mailto:you@example.com");
         '
+
+  # ---------------------------------------------------------------------------
+  # Terraform & Production Deployment
+  # ---------------------------------------------------------------------------
+
+  tf:bootstrap:
+    desc: "Bootstrap GCP APIs and Terraform state bucket (PROJECT_ID=... [REGION=us-west1])"
+    env:
+      PROJECT_ID: '{{.PROJECT_ID}}'
+      REGION: '{{.REGION | default "us-west1"}}'
+    preconditions:
+      - sh: test -n "$PROJECT_ID"
+        msg: "PROJECT_ID is required (e.g. task tf:bootstrap PROJECT_ID=my-gcp-project)"
+    cmds:
+      - ./deploy/terraform/bootstrap.sh "$PROJECT_ID" "$REGION"
+
+  tf:init:
+    desc: Initialize Terraform with the GCS remote state backend
+    cmds:
+      - terraform -chdir=deploy/terraform init -backend-config=backend.hcl
+
+  tf:plan:
+    desc: Preview Terraform infrastructure changes
+    cmds:
+      - terraform -chdir=deploy/terraform plan
+
+  tf:apply:
+    desc: Apply Terraform infrastructure changes
+    cmds:
+      - terraform -chdir=deploy/terraform apply
+
+  tf:output:
+    desc: Show Terraform outputs
+    cmds:
+      - terraform -chdir=deploy/terraform output
+
+  deploy:setup-gh-vars:
+    desc: Set GitHub Actions WIF and Artifact Registry repo variables from Terraform outputs
+    env:
+      GITHUB_REPO: '{{.GITHUB_REPO}}'
+    cmds:
+      - ./deploy/scripts/setup-gh-vars.sh
+
+  deploy:sync-compose:
+    desc: Upload deploy/docker-compose.yml to the VM and apply it
+    cmds:
+      - ./deploy/scripts/push-config.sh compose
+
+  deploy:env:
+    desc: Upload local gitignored deploy/splitledger.env and deploy/cloudflared.env to the VM
+    cmds:
+      - ./deploy/scripts/push-config.sh env
+
+  deploy:update:
+    desc: "Deploy SplitLedger image tag to the VM and wait for /api/health (default TAG=latest)"
+    env:
+      TAG: '{{.TAG | default "latest"}}'
+    cmds:
+      - ./deploy/scripts/update.sh "$TAG"
+
+  deploy:rollback:
+    desc: "Roll back SplitLedger to the previous image (or explicit TAG=sha-abc1234)"
+    env:
+      TAG: '{{.TAG}}'
+    cmds:
+      - ./deploy/scripts/update.sh --rollback "$TAG"
+
+  deploy:status:
+    desc: Show container status, disk usage, and memory on the VM
+    cmds:
+      - ./deploy/scripts/vm.sh status
+
+  deploy:logs:
+    desc: "Show recent container logs on the VM (optional SERVICE=splitledger|cloudflared TAIL=50)"
+    env:
+      SERVICE: '{{.SERVICE}}'
+      TAIL: '{{.TAIL | default "50"}}'
+    cmds:
+      - ./deploy/scripts/vm.sh logs "$SERVICE" "$TAIL"
+
+  deploy:restart:
+    desc: "Restart a service on the VM (default SERVICE=splitledger)"
+    env:
+      SERVICE: '{{.SERVICE | default "splitledger"}}'
+    cmds:
+      - ./deploy/scripts/vm.sh restart "$SERVICE"
+
+  deploy:ssh:
+    desc: Open an interactive IAP SSH shell on the VM
+    interactive: true
+    cmds:
+      - ./deploy/scripts/vm.sh ssh
+
+  deploy:verify:
+    desc: "Verify VM health, cloudflared, backup timer, disk, GCS backups (optional PUBLIC_URL=https://...)"
+    env:
+      PUBLIC_URL: '{{.PUBLIC_URL}}'
+    cmds:
+      - ./deploy/scripts/verify.sh
+
+  deploy:verify-restore:
+    desc: Run a non-destructive Litestream restore test into /tmp/verify.db inside the container
+    cmds:
+      - ./deploy/scripts/verify.sh --restore-test
