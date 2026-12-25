@@ -2005,6 +2005,42 @@ dialog::backdrop {
   background-color: var(--color-surface);
 }
 
+.ledger-card.ledger-card-non-participant {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border);
+  border-style: dashed;
+}
+
+.ledger-card.ledger-card-non-participant:hover {
+  border-color: var(--color-accent);
+}
+
+.card-non-participant-label {
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .ledger-card-non-participant .card-main {
+    flex-wrap: wrap;
+  }
+
+  .ledger-card-non-participant .card-left {
+    flex: 1 1 11rem;
+  }
+
+  .ledger-card-non-participant .card-right {
+    flex: 1 0 100%;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    text-align: left;
+  }
+}
+
 .refund-card-footer {
   padding-top: 0.5rem;
   border-top: 1px dashed var(--color-border);

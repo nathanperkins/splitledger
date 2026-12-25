@@ -59,6 +59,7 @@ type OpenExpenseSummaryDTO struct {
 	PaidByUserID        string             `json:"paid_by_user_id"`
 	PaidByName          string             `json:"paid_by_name"`
 	SplitMode           string             `json:"split_mode"`
+	CallerInvolved      bool               `json:"caller_involved"`
 	UserNetMinor        int64              `json:"user_net_minor"`
 	IsBackdated         bool               `json:"is_backdated"`
 	CommentCount        int64              `json:"comment_count"`
@@ -86,6 +87,7 @@ type SettledItemDTO struct {
 	PaidByUserID       string             `json:"paid_by_user_id"`
 	PaidByName         string             `json:"paid_by_name"`
 	OwedMinor          int64              `json:"owed_minor"`
+	CallerInvolved     bool               `json:"caller_involved"`
 	UserNetMinor       int64              `json:"user_net_minor"`
 	AdjustedDeltaMinor int64              `json:"adjusted_delta_minor"`
 	AdjustedTotalMinor int64              `json:"adjusted_total_minor"`
@@ -114,6 +116,8 @@ type SettlementDTO struct {
 	Method              string `json:"method" enum:"venmo,zelle,cash,bank"`
 	Note                string `json:"note"`
 	SettledDate         string `json:"settled_date"`
+	CallerInvolved      bool   `json:"caller_involved"`
+	DeltaMinor          int64  `json:"delta_minor"`
 	CreatedBy           string `json:"created_by"`
 	CreatedAt           string `json:"created_at"`
 }
@@ -136,6 +140,7 @@ type SettledSettlementDTO struct {
 	Method                string `json:"method" enum:"venmo,zelle,cash,bank"`
 	Note                  string `json:"note"`
 	SettledDate           string `json:"settled_date"`
+	CallerInvolved        bool   `json:"caller_involved"`
 	CreatedBy             string `json:"created_by"`
 	CreatedAt             string `json:"created_at"`
 	CheckpointID          string `json:"checkpoint_id"`
@@ -293,13 +298,24 @@ func (s *server) registerSettlementRoutes(humaAPI huma.API) {
 	}, s.handleGetActivity)
 }
 
-func settlementToDTO(st sqlc.Settlement, names map[string]string) SettlementDTO {
+func settlementToDTO(st sqlc.Settlement, names map[string]string, callerID string) SettlementDTO {
 	origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
 		st.OriginalAmountMinor, st.OriginalCurrency, st.FxRate, st.FxRateDate, st.FxSource,
 	)
 	currency := strings.TrimSpace(st.Currency)
 	if currency == "" {
 		currency = ledger.DefaultCurrency
+	}
+	var deltaMinor int64
+	callerInvolved := false
+	if callerID != "" {
+		if st.FromUserID == callerID {
+			callerInvolved = true
+			deltaMinor = st.AmountMinor
+		} else if st.ToUserID == callerID {
+			callerInvolved = true
+			deltaMinor = -st.AmountMinor
+		}
 	}
 	return SettlementDTO{
 		ID:                  st.ID,
@@ -318,9 +334,114 @@ func settlementToDTO(st sqlc.Settlement, names map[string]string) SettlementDTO 
 		Method:              st.Method,
 		Note:                st.Note,
 		SettledDate:         st.SettledDate,
+		CallerInvolved:      callerInvolved,
+		DeltaMinor:          deltaMinor,
 		CreatedBy:           st.CreatedBy,
 		CreatedAt:           st.CreatedAt,
 	}
+}
+
+func expenseActualParticipants(dom ledger.Expense) []string {
+	seen := make(map[string]struct{}, len(dom.OwedByUser)+1)
+	out := make([]string, 0, len(dom.OwedByUser)+1)
+	if dom.PaidByUserID != "" {
+		seen[dom.PaidByUserID] = struct{}{}
+		out = append(out, dom.PaidByUserID)
+	}
+	for uid, owed := range dom.OwedByUser {
+		if owed == 0 {
+			continue
+		}
+		if _, ok := seen[uid]; !ok {
+			seen[uid] = struct{}{}
+			out = append(out, uid)
+		}
+	}
+	return out
+}
+
+func refundActualParticipants(dom ledger.Refund) []string {
+	seen := make(map[string]struct{}, len(dom.CreditedByUser)+1)
+	out := make([]string, 0, len(dom.CreditedByUser)+1)
+	if dom.ReceivedByUserID != "" {
+		seen[dom.ReceivedByUserID] = struct{}{}
+		out = append(out, dom.ReceivedByUserID)
+	}
+	for uid, cred := range dom.CreditedByUser {
+		if cred == 0 {
+			continue
+		}
+		if _, ok := seen[uid]; !ok {
+			seen[uid] = struct{}{}
+			out = append(out, uid)
+		}
+	}
+	return out
+}
+
+func isLaterSnapshotCP(cp, bestCP sqlc.UserCheckpoint, createdAt, bestCreatedAt, id, bestID string) bool {
+	if cp.SettledDate != bestCP.SettledDate {
+		return cp.SettledDate > bestCP.SettledDate
+	}
+	if cp.Seq != bestCP.Seq {
+		return cp.Seq > bestCP.Seq
+	}
+	if createdAt != bestCreatedAt {
+		return createdAt > bestCreatedAt
+	}
+	return id > bestID
+}
+
+func latestSettledExpSnapshot(
+	participants []string,
+	snapsByUser map[string]sqlc.ExpenseUserSnapshot,
+	cpByID map[string]sqlc.UserCheckpoint,
+) (sqlc.ExpenseUserSnapshot, sqlc.UserCheckpoint, bool) {
+	if len(participants) == 0 || len(snapsByUser) == 0 {
+		return sqlc.ExpenseUserSnapshot{}, sqlc.UserCheckpoint{}, false
+	}
+	var best sqlc.ExpenseUserSnapshot
+	var bestCP sqlc.UserCheckpoint
+	have := false
+	for _, uid := range participants {
+		sn, ok := snapsByUser[uid]
+		if !ok {
+			return sqlc.ExpenseUserSnapshot{}, sqlc.UserCheckpoint{}, false
+		}
+		cp := cpByID[sn.UserCheckpointID]
+		if !have || isLaterSnapshotCP(cp, bestCP, sn.CreatedAt, best.CreatedAt, sn.ID, best.ID) {
+			best = sn
+			bestCP = cp
+			have = true
+		}
+	}
+	return best, bestCP, have
+}
+
+func latestSettledRefundSnapshot(
+	participants []string,
+	snapsByUser map[string]sqlc.RefundUserSnapshot,
+	cpByID map[string]sqlc.UserCheckpoint,
+) (sqlc.RefundUserSnapshot, sqlc.UserCheckpoint, bool) {
+	if len(participants) == 0 || len(snapsByUser) == 0 {
+		return sqlc.RefundUserSnapshot{}, sqlc.UserCheckpoint{}, false
+	}
+	var best sqlc.RefundUserSnapshot
+	var bestCP sqlc.UserCheckpoint
+	have := false
+	for _, uid := range participants {
+		rs, ok := snapsByUser[uid]
+		if !ok {
+			return sqlc.RefundUserSnapshot{}, sqlc.UserCheckpoint{}, false
+		}
+		cp := cpByID[rs.UserCheckpointID]
+		if !have || isLaterSnapshotCP(cp, bestCP, rs.CreatedAt, best.CreatedAt, rs.ID, best.ID) {
+			best = rs
+			bestCP = cp
+			have = true
+		}
+	}
+	return best, bestCP, have
 }
 
 func buildBalanceAndTransferDTOs(members groupMembersData, balances map[string]int64) ([]MemberBalanceDTO, []TransferSuggestionDTO) {
@@ -446,7 +567,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 
 	stByID := make(map[string]SettlementDTO, len(dd.stRows))
 	for _, st := range dd.stRows {
-		stByID[st.ID] = settlementToDTO(st, members.Names)
+		stByID[st.ID] = settlementToDTO(st, members.Names, caller.ID)
 	}
 
 	checkpoints := make([]UserCheckpointDTO, 0, len(cpRows))
@@ -464,42 +585,76 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 	}
 
-	latestSnaps, err := q.ListLatestSnapshotsForUser(ctx, sqlc.ListLatestSnapshotsForUserParams{
-		GroupID: group.ID,
-		UserID:  caller.ID,
-	})
+	allGroupExpSnaps, err := q.ListGroupExpenseSnapshots(ctx, group.ID)
 	if err != nil {
-		log.Printf("ledger load latest snapshots failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load settled snapshots")
+		log.Printf("ledger load group expense snapshots failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load expense snapshots")
 	}
-	hasSnapshot := make(map[string]struct{}, len(latestSnaps))
-	for _, sn := range latestSnaps {
-		hasSnapshot[sn.ExpenseID] = struct{}{}
-	}
-
-	latestRefundSnaps, err := q.ListLatestRefundSnapshotsForUser(ctx, sqlc.ListLatestRefundSnapshotsForUserParams{
-		GroupID: group.ID,
-		UserID:  caller.ID,
-	})
-	if err != nil {
-		log.Printf("ledger load latest refund snapshots failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load settled refund snapshots")
-	}
-	hasRefundSnapshot := make(map[string]struct{}, len(latestRefundSnaps))
-	for _, rs := range latestRefundSnaps {
-		hasRefundSnapshot[rs.RefundID] = struct{}{}
-	}
-	refundSnapCountsRows, err := q.ListRefundSnapshotCountsForGroup(ctx, group.ID)
-	if err != nil {
-		log.Printf("ledger load refund snapshot counts failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load refund snapshot counts")
-	}
-	settledRefundIDs := make(map[string]bool, len(refundSnapCountsRows))
-	for _, row := range refundSnapCountsRows {
-		if row.SnapshotCount > 0 {
-			settledRefundIDs[row.RefundID] = true
+	latestExpSnapByExpUser := make(map[string]map[string]sqlc.ExpenseUserSnapshot)
+	callerLatestExpSnap := make(map[string]sqlc.ExpenseUserSnapshot)
+	for _, sn := range allGroupExpSnaps {
+		byUser := latestExpSnapByExpUser[sn.ExpenseID]
+		if byUser == nil {
+			byUser = make(map[string]sqlc.ExpenseUserSnapshot)
+			latestExpSnapByExpUser[sn.ExpenseID] = byUser
+		}
+		// Rows are ordered by uc.seq ASC, created_at ASC, rowid ASC so later rows overwrite earlier ones.
+		byUser[sn.UserID] = sn
+		if sn.UserID == caller.ID {
+			callerLatestExpSnap[sn.ExpenseID] = sn
 		}
 	}
+	latestSnaps := make([]sqlc.ExpenseUserSnapshot, 0, len(callerLatestExpSnap))
+	hasSnapshot := make(map[string]struct{}, len(callerLatestExpSnap))
+	for expID, sn := range callerLatestExpSnap {
+		hasSnapshot[expID] = struct{}{}
+		latestSnaps = append(latestSnaps, sn)
+	}
+	slices.SortFunc(latestSnaps, func(a, b sqlc.ExpenseUserSnapshot) int {
+		if a.ExpenseDate != b.ExpenseDate {
+			return strings.Compare(b.ExpenseDate, a.ExpenseDate)
+		}
+		if a.CreatedAt != b.CreatedAt {
+			return strings.Compare(b.CreatedAt, a.CreatedAt)
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
+
+	allGroupRefundSnaps, err := q.ListGroupRefundSnapshots(ctx, group.ID)
+	if err != nil {
+		log.Printf("ledger load group refund snapshots failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load refund snapshots")
+	}
+	latestRefundSnapByRefundUser := make(map[string]map[string]sqlc.RefundUserSnapshot)
+	callerLatestRefundSnap := make(map[string]sqlc.RefundUserSnapshot)
+	settledRefundIDs := make(map[string]bool)
+	for _, rs := range allGroupRefundSnaps {
+		settledRefundIDs[rs.RefundID] = true
+		byUser := latestRefundSnapByRefundUser[rs.RefundID]
+		if byUser == nil {
+			byUser = make(map[string]sqlc.RefundUserSnapshot)
+			latestRefundSnapByRefundUser[rs.RefundID] = byUser
+		}
+		byUser[rs.UserID] = rs
+		if rs.UserID == caller.ID {
+			callerLatestRefundSnap[rs.RefundID] = rs
+		}
+	}
+	latestRefundSnaps := make([]sqlc.RefundUserSnapshot, 0, len(callerLatestRefundSnap))
+	hasRefundSnapshot := make(map[string]struct{}, len(callerLatestRefundSnap))
+	for refundID, rs := range callerLatestRefundSnap {
+		hasRefundSnapshot[refundID] = struct{}{}
+		latestRefundSnaps = append(latestRefundSnaps, rs)
+	}
+	slices.SortFunc(latestRefundSnaps, func(a, b sqlc.RefundUserSnapshot) int {
+		if a.RefundDate != b.RefundDate {
+			return strings.Compare(b.RefundDate, a.RefundDate)
+		}
+		if a.CreatedAt != b.CreatedAt {
+			return strings.Compare(b.CreatedAt, a.CreatedAt)
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
 
 	openAdjRows, err := q.ListOpenAdjustmentsForUser(ctx, sqlc.ListOpenAdjustmentsForUserParams{
 		GroupID:        group.ID,
@@ -509,14 +664,31 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		log.Printf("ledger load open adjustments failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to load open adjustments")
 	}
-
-	openStRows, err := q.ListOpenSettlementsForUser(ctx, sqlc.ListOpenSettlementsForUserParams{
-		GroupID: group.ID,
-		UserID:  caller.ID,
-	})
+	allGroupAdjs, err := q.ListGroupAdjustments(ctx, group.ID)
 	if err != nil {
-		log.Printf("ledger load open settlements failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load open settlements")
+		log.Printf("ledger load group adjustments failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load group adjustments")
+	}
+	openAdjExpSet := make(map[string]bool)
+	for _, adj := range allGroupAdjs {
+		if !adj.SettledCheckpointID.Valid {
+			openAdjExpSet[adj.ExpenseID] = true
+		}
+	}
+
+	allGroupSUCs, err := q.ListGroupSettlementUserCheckpoints(ctx, group.ID)
+	if err != nil {
+		log.Printf("ledger load settlement checkpoints failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load settlement checkpoints")
+	}
+	settledCPByStUser := make(map[string]map[string]sqlc.UserCheckpoint)
+	for _, suc := range allGroupSUCs {
+		byUser := settledCPByStUser[suc.SettlementID]
+		if byUser == nil {
+			byUser = make(map[string]sqlc.UserCheckpoint)
+			settledCPByStUser[suc.SettlementID] = byUser
+		}
+		byUser[suc.UserID] = cpByID[suc.UserCheckpointID]
 	}
 
 	commentCountsRows, err := q.ListGroupCommentCounts(ctx, group.ID)
@@ -569,23 +741,59 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		expByID[exp.ID] = exp
 	}
 
+	type settledNonCallerExp struct {
+		exp sqlc.Expense
+		sn  sqlc.ExpenseUserSnapshot
+		cp  sqlc.UserCheckpoint
+	}
+	type settledNonCallerRefund struct {
+		r  sqlc.Refund
+		rs sqlc.RefundUserSnapshot
+		cp sqlc.UserCheckpoint
+	}
+	type settledNonCallerSt struct {
+		st          sqlc.Settlement
+		settledDate string
+	}
+
 	cycleNet := new(big.Int)
 	openExpenses := []OpenExpenseSummaryDTO{}
+	var settledNonCallerExps []settledNonCallerExp
 	for _, exp := range expRows {
-		if exp.DeletedAt.Valid {
-			continue
-		}
 		if _, settled := hasSnapshot[exp.ID]; settled {
 			continue
 		}
 		spRows := splitsByExp[exp.ID]
 		dom := expenseModelToDomain(exp, spRows)
-		if dom.PaidByUserID != caller.ID && dom.OwedByUser[caller.ID] == 0 {
+		callerInvolved := dom.PaidByUserID == caller.ID || dom.OwedByUser[caller.ID] != 0
+		if exp.DeletedAt.Valid {
+			if !callerInvolved && openAdjExpSet[exp.ID] {
+				if sn, cp, allSettled := latestSettledExpSnapshot(expenseActualParticipants(dom), latestExpSnapByExpUser[exp.ID], cpByID); allSettled {
+					settledNonCallerExps = append(settledNonCallerExps, settledNonCallerExp{
+						exp: exp,
+						sn:  sn,
+						cp:  cp,
+					})
+				}
+			}
 			continue
 		}
-		userNet := ledger.ExpenseUserNet(dom, caller.ID)
-		// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
-		cycleNet.Add(cycleNet, big.NewInt(userNet))
+		if !callerInvolved && !openAdjExpSet[exp.ID] {
+			if sn, cp, allSettled := latestSettledExpSnapshot(expenseActualParticipants(dom), latestExpSnapByExpUser[exp.ID], cpByID); allSettled {
+				settledNonCallerExps = append(settledNonCallerExps, settledNonCallerExp{
+					exp: exp,
+					sn:  sn,
+					cp:  cp,
+				})
+				continue
+			}
+		}
+		var userNet int64
+		if callerInvolved {
+			userNet = ledger.ExpenseUserNet(dom, caller.ID)
+			// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
+			cycleNet.Add(cycleNet, big.NewInt(userNet))
+		}
 
 		expCategory := strings.TrimSpace(exp.Category)
 		if expCategory == "" {
@@ -605,7 +813,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			}
 		}
 
-		isBackdated := latestCP != nil &&
+		isBackdated := callerInvolved &&
+			latestCP != nil &&
 			exp.ExpenseDate != "" &&
 			latestCP.SettledDate != "" &&
 			exp.ExpenseDate < latestCP.SettledDate
@@ -642,6 +851,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			PaidByUserID:        exp.PaidByUserID,
 			PaidByName:          members.Names[exp.PaidByUserID],
 			SplitMode:           exp.SplitMode,
+			CallerInvolved:      callerInvolved,
 			UserNetMinor:        userNet,
 			IsBackdated:         isBackdated,
 			CommentCount:        commentCounts[exp.ID],
@@ -653,6 +863,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	}
 
 	openRefunds := []RefundDTO{}
+	var settledNonCallerRefunds []settledNonCallerRefund
 	itemNamesByExp := make(map[string]map[string]string)
 	for _, r := range dd.refundRows {
 		if r.DeletedAt.Valid {
@@ -662,11 +873,21 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			continue
 		}
 		domR := refundModelToDomain(r)
-		if domR.ReceivedByUserID != caller.ID && domR.CreditedByUser[caller.ID] == 0 {
-			continue
+		callerInvolved := domR.ReceivedByUserID == caller.ID || domR.CreditedByUser[caller.ID] != 0
+		if !callerInvolved && r.Status == string(ledger.RefundConfirmed) {
+			if rs, cp, allSettled := latestSettledRefundSnapshot(refundActualParticipants(domR), latestRefundSnapByRefundUser[r.ID], cpByID); allSettled {
+				settledNonCallerRefunds = append(settledNonCallerRefunds, settledNonCallerRefund{
+					r:  r,
+					rs: rs,
+					cp: cp,
+				})
+				continue
+			}
 		}
-		// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
-		cycleNet.Add(cycleNet, big.NewInt(ledger.RefundUserNet(domR, caller.ID)))
+		if callerInvolved {
+			// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
+			cycleNet.Add(cycleNet, big.NewInt(ledger.RefundUserNet(domR, caller.ID)))
+		}
 
 		parent := expByID[r.ExpenseID]
 		if !matchesCategoryFilter(parent.Category, filterCategory) {
@@ -725,14 +946,50 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		openAdjustments = append(openAdjustments, adjustmentToDTO(adj, exp, cpByID, members.Names))
 	}
 
-	openSettlements := make([]SettlementDTO, 0, len(openStRows))
-	for _, st := range openStRows {
+	openSettlements := []SettlementDTO{}
+	var settledNonCallerSts []settledNonCallerSt
+	// dd.stRows is ordered settled_date ASC, created_at ASC, rowid ASC; iterate in reverse to match DESC feed order.
+	for i := len(dd.stRows) - 1; i >= 0; i-- {
+		st := dd.stRows[i]
+		settledCPs := settledCPByStUser[st.ID]
+		callerInvolved := st.FromUserID == caller.ID || st.ToUserID == caller.ID
+		if callerInvolved {
+			if _, ok := settledCPs[caller.ID]; ok {
+				continue
+			}
+		} else {
+			fromCP, fromSettled := settledCPs[st.FromUserID]
+			toCP, toSettled := settledCPs[st.ToUserID]
+			if fromSettled && toSettled {
+				settledDate := fromCP.SettledDate
+				if toCP.SettledDate > settledDate {
+					settledDate = toCP.SettledDate
+				}
+				settledNonCallerSts = append(settledNonCallerSts, settledNonCallerSt{
+					st:          st,
+					settledDate: settledDate,
+				})
+				continue
+			}
+		}
 		if st.FromUserID == caller.ID {
 			cycleNet.Add(cycleNet, big.NewInt(st.AmountMinor))
 		} else if st.ToUserID == caller.ID {
 			cycleNet.Sub(cycleNet, big.NewInt(st.AmountMinor))
 		}
-		openSettlements = append(openSettlements, settlementToDTO(st, members.Names))
+		openSettlements = append(openSettlements, settlementToDTO(st, members.Names, caller.ID))
+	}
+
+	settledNonCallerStCount := 0
+	if normTag == "" && filterCategory == "" {
+		for _, sc := range settledNonCallerSts {
+			fromName := members.Names[sc.st.FromUserID]
+			toName := members.Names[sc.st.ToUserID]
+			if qLower != "" && !matchesQueryFilter(qLower, fromName, toName, sc.st.Method, sc.st.Note) {
+				continue
+			}
+			settledNonCallerStCount++
+		}
 	}
 
 	settledItems := []SettledItemDTO{}
@@ -781,12 +1038,54 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 					Method:                st.Method,
 					Note:                  st.Note,
 					SettledDate:           st.SettledDate,
+					CallerInvolved:        true,
 					CreatedBy:             st.CreatedBy,
 					CreatedAt:             st.CreatedAt,
 					CheckpointID:          st.UserCheckpointID,
 					CheckpointSeq:         int(st.CheckpointSeq),
 					CheckpointLabel:       checkpointLabel(int(st.CheckpointSeq)),
 					CheckpointSettledDate: st.CheckpointSettledDate,
+				})
+			}
+
+			for _, sc := range settledNonCallerSts {
+				st := sc.st
+				fromName := members.Names[st.FromUserID]
+				toName := members.Names[st.ToUserID]
+				if qLower != "" && !matchesQueryFilter(qLower, fromName, toName, st.Method, st.Note) {
+					continue
+				}
+				origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
+					st.OriginalAmountMinor, st.OriginalCurrency, st.FxRate, st.FxRateDate, st.FxSource,
+				)
+				stCurrency := strings.TrimSpace(st.Currency)
+				if stCurrency == "" {
+					stCurrency = ledger.DefaultCurrency
+				}
+				settledSettlements = append(settledSettlements, SettledSettlementDTO{
+					ID:                    st.ID,
+					GroupID:               st.GroupID,
+					FromUserID:            st.FromUserID,
+					FromName:              fromName,
+					ToUserID:              st.ToUserID,
+					ToName:                toName,
+					AmountMinor:           st.AmountMinor,
+					Currency:              stCurrency,
+					OriginalAmountMinor:   origAmt,
+					OriginalCurrency:      origCurr,
+					FXRate:                fxRate,
+					FXRateDate:            fxRateDate,
+					FXSource:              fxSource,
+					Method:                st.Method,
+					Note:                  st.Note,
+					SettledDate:           st.SettledDate,
+					CallerInvolved:        false,
+					CreatedBy:             st.CreatedBy,
+					CreatedAt:             st.CreatedAt,
+					CheckpointID:          "",
+					CheckpointSeq:         0,
+					CheckpointLabel:       "",
+					CheckpointSettledDate: sc.settledDate,
 				})
 			}
 		}
@@ -851,13 +1150,14 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				adjDelta = exp.AmountMinor - sn.TotalMinor
 			}
 
+			cp := cpByID[sn.UserCheckpointID]
 			settledItems = append(settledItems, SettledItemDTO{
 				SnapshotID:         sn.ID,
 				ExpenseID:          sn.ExpenseID,
 				CheckpointID:       sn.UserCheckpointID,
-				CheckpointSeq:      int(sn.CheckpointSeq),
-				CheckpointLabel:    checkpointLabel(int(sn.CheckpointSeq)),
-				SettledDate:        sn.CheckpointSettledDate,
+				CheckpointSeq:      int(cp.Seq),
+				CheckpointLabel:    checkpointLabel(int(cp.Seq)),
+				SettledDate:        cp.SettledDate,
 				Payee:              sn.Payee,
 				Description:        sn.Description,
 				Icon:               sn.Icon,
@@ -868,11 +1168,75 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				PaidByUserID:       sn.PaidByUserID,
 				PaidByName:         members.Names[sn.PaidByUserID],
 				OwedMinor:          sn.OwedMinor,
+				CallerInvolved:     true,
 				UserNetMinor:       sn.UserNetMinor,
 				AdjustedDeltaMinor: adjDelta,
 				AdjustedTotalMinor: adjTotal,
 				RemovedAboveLine:   removed,
 				OpenAdjustmentID:   openAdjByExp[sn.ExpenseID],
+				CommentCount:       commentCounts[sn.ExpenseID],
+				Reactions:          groupReactions(expReactions[sn.ExpenseID], members.Names, caller.ID),
+				Splits:             parseSplitsJSON(sn.SplitsJson),
+			})
+		}
+
+		for _, sc := range settledNonCallerExps {
+			exp := sc.exp
+			sn := sc.sn
+			snapCat := strings.TrimSpace(sn.Category)
+			if snapCat == "" {
+				snapCat = strings.TrimSpace(exp.Category)
+			}
+			if snapCat == "" {
+				snapCat = ledger.DefaultFallbackCategory
+			}
+			if !matchesCategoryFilter(snapCat, filterCategory) {
+				continue
+			}
+			tags := parseTagsJSON(exp.TagsJson)
+			if !matchesTagFilter(tags, normTag) {
+				continue
+			}
+			if qLower != "" {
+				fields := append([]string{sn.Payee, exp.Payee, sn.Description, exp.Description, snapCat}, commentsByExp[sn.ExpenseID]...)
+				if !matchesQueryFilter(qLower, fields...) {
+					continue
+				}
+			}
+
+			var adjDelta, adjTotal int64
+			var removed bool
+			if exp.DeletedAt.Valid {
+				adjTotal = 0
+				adjDelta = -sn.TotalMinor
+				removed = sn.TotalMinor > 0
+			} else {
+				adjTotal = exp.AmountMinor
+				adjDelta = exp.AmountMinor - sn.TotalMinor
+			}
+
+			settledItems = append(settledItems, SettledItemDTO{
+				SnapshotID:         sn.ID,
+				ExpenseID:          sn.ExpenseID,
+				CheckpointID:       "",
+				CheckpointSeq:      0,
+				CheckpointLabel:    "",
+				SettledDate:        sc.cp.SettledDate,
+				Payee:              sn.Payee,
+				Description:        sn.Description,
+				Icon:               sn.Icon,
+				Category:           snapCat,
+				Tags:               tags,
+				ExpenseDate:        sn.ExpenseDate,
+				TotalMinor:         sn.TotalMinor,
+				PaidByUserID:       sn.PaidByUserID,
+				PaidByName:         members.Names[sn.PaidByUserID],
+				OwedMinor:          0,
+				CallerInvolved:     false,
+				UserNetMinor:       0,
+				AdjustedDeltaMinor: adjDelta,
+				AdjustedTotalMinor: adjTotal,
+				RemovedAboveLine:   removed,
 				CommentCount:       commentCounts[sn.ExpenseID],
 				Reactions:          groupReactions(expReactions[sn.ExpenseID], members.Names, caller.ID),
 				Splits:             parseSplitsJSON(sn.SplitsJson),
@@ -894,21 +1258,59 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 					continue
 				}
 			}
+			cp := cpByID[rs.UserCheckpointID]
 			settledRefunds = append(settledRefunds, SettledRefundDTO{
 				SnapshotID:       rs.ID,
 				RefundID:         rs.RefundID,
 				ExpenseID:        rs.ExpenseID,
 				CheckpointID:     rs.UserCheckpointID,
-				CheckpointSeq:    int(rs.CheckpointSeq),
-				CheckpointLabel:  checkpointLabel(int(rs.CheckpointSeq)),
-				SettledDate:      rs.CheckpointSettledDate,
+				CheckpointSeq:    int(cp.Seq),
+				CheckpointLabel:  checkpointLabel(int(cp.Seq)),
+				SettledDate:      cp.SettledDate,
 				Description:      rs.Description,
 				RefundDate:       rs.RefundDate,
 				AmountMinor:      rs.AmountMinor,
 				ReceivedByUserID: rs.ReceivedByUserID,
 				ReceivedByName:   members.Names[rs.ReceivedByUserID],
 				CreditedMinor:    rs.CreditedMinor,
+				CallerInvolved:   true,
 				UserNetMinor:     rs.UserNetMinor,
+				CreditedByUser:   parseSplitsJSON(rs.SplitsJson),
+			})
+		}
+
+		for _, sc := range settledNonCallerRefunds {
+			rs := sc.rs
+			parent := expByID[rs.ExpenseID]
+			if !matchesCategoryFilter(parent.Category, filterCategory) {
+				continue
+			}
+			tags := parseTagsJSON(parent.TagsJson)
+			if !matchesTagFilter(tags, normTag) {
+				continue
+			}
+			if qLower != "" {
+				fields := []string{rs.Description, parent.Payee, parent.Description}
+				if !matchesQueryFilter(qLower, fields...) {
+					continue
+				}
+			}
+			settledRefunds = append(settledRefunds, SettledRefundDTO{
+				SnapshotID:       rs.ID,
+				RefundID:         rs.RefundID,
+				ExpenseID:        rs.ExpenseID,
+				CheckpointID:     "",
+				CheckpointSeq:    0,
+				CheckpointLabel:  "",
+				SettledDate:      sc.cp.SettledDate,
+				Description:      rs.Description,
+				RefundDate:       rs.RefundDate,
+				AmountMinor:      rs.AmountMinor,
+				ReceivedByUserID: rs.ReceivedByUserID,
+				ReceivedByName:   members.Names[rs.ReceivedByUserID],
+				CreditedMinor:    0,
+				CallerInvolved:   false,
+				UserNetMinor:     0,
 				CreditedByUser:   parseSplitsJSON(rs.SplitsJson),
 			})
 		}
@@ -968,7 +1370,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			OpenAdjustments:     openAdjustments,
 			OpenSettlements:     openSettlements,
 			Checkpoints:         checkpoints,
-			SettledCount:        len(latestSnaps) + len(latestRefundSnaps),
+			SettledCount:        len(latestSnaps) + len(latestRefundSnaps) + len(settledNonCallerExps) + len(settledNonCallerRefunds) + settledNonCallerStCount,
 			SettledItems:        settledItems,
 			SettledRefunds:      settledRefunds,
 			SettledSettlements:  settledSettlements,
@@ -1050,7 +1452,7 @@ func (s *server) createSettlementTx(
 	balances := ledger.ComputeLifetimeBalancesWithRefunds(members.IDs, dd.domainExps, dd.domainRefunds, dd.domainSts)
 	balDTOs, transferDTOs := buildBalanceAndTransferDTOs(members, balances)
 
-	createdSt := settlementToDTO(st, members.Names)
+	createdSt := settlementToDTO(st, members.Names, caller.ID)
 
 	involved := []string{fromID, toID}
 	slices.Sort(involved)

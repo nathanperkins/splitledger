@@ -3589,6 +3589,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "caller_involved": {
+            "type": "boolean"
+          },
           "category": {
             "type": "string"
           },
@@ -3700,6 +3703,7 @@
           "paid_by_user_id",
           "paid_by_name",
           "split_mode",
+          "caller_involved",
           "user_net_minor",
           "is_backdated",
           "comment_count",
@@ -4490,6 +4494,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "caller_involved": {
+            "type": "boolean"
+          },
           "created_at": {
             "type": "string"
           },
@@ -4591,6 +4598,7 @@
           "credited_by_user",
           "status",
           "note",
+          "caller_involved",
           "user_net_minor",
           "is_backdated",
           "is_settled",
@@ -4702,6 +4710,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "caller_involved": {
+            "type": "boolean"
+          },
           "category": {
             "type": "string"
           },
@@ -4807,6 +4818,7 @@
           "paid_by_user_id",
           "paid_by_name",
           "owed_minor",
+          "caller_involved",
           "user_net_minor",
           "adjusted_delta_minor",
           "adjusted_total_minor",
@@ -4823,6 +4835,9 @@
           "amount_minor": {
             "format": "int64",
             "type": "integer"
+          },
+          "caller_involved": {
+            "type": "boolean"
           },
           "checkpoint_id": {
             "type": "string"
@@ -4888,6 +4903,7 @@
           "received_by_user_id",
           "received_by_name",
           "credited_minor",
+          "caller_involved",
           "user_net_minor",
           "credited_by_user"
         ],
@@ -4899,6 +4915,9 @@
           "amount_minor": {
             "format": "int64",
             "type": "integer"
+          },
+          "caller_involved": {
+            "type": "boolean"
           },
           "checkpoint_id": {
             "type": "string"
@@ -4984,6 +5003,7 @@
           "method",
           "note",
           "settled_date",
+          "caller_involved",
           "created_by",
           "created_at",
           "checkpoint_id",
@@ -5190,6 +5210,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "caller_involved": {
+            "type": "boolean"
+          },
           "created_at": {
             "type": "string"
           },
@@ -5198,6 +5221,10 @@
           },
           "currency": {
             "type": "string"
+          },
+          "delta_minor": {
+            "format": "int64",
+            "type": "integer"
           },
           "from_name": {
             "type": "string"
@@ -5261,6 +5288,8 @@
           "method",
           "note",
           "settled_date",
+          "caller_involved",
+          "delta_minor",
           "created_by",
           "created_at"
         ],

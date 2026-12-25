@@ -185,7 +185,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 		payments := make([]SettlementDTO, 0, len(paymentRows))
 		var totalPaymentMinor int64
 		for _, st := range paymentRows {
-			payments = append(payments, settlementToDTO(st, members.Names))
+			payments = append(payments, settlementToDTO(st, members.Names, caller.ID))
 			totalPaymentMinor += st.AmountMinor
 		}
 
