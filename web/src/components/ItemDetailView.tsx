@@ -31,7 +31,7 @@ import { formatEventDate, formatShortDate } from '../lib/dates';
 import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
-import { ConfirmDialog } from './ConfirmDialog';
+import { ConfirmDialog, DiscardChangesDialog } from './ConfirmDialog';
 import { CreateRecurringDialog } from './CreateRecurringDialog';
 import { EmojiField } from './EmojiPicker';
 import { EmojiReactions } from './EmojiReactions';
@@ -40,6 +40,7 @@ import {
   compileMetadataDraft,
   createMetadataPairsFromRecord,
   MetadataPairsEditor,
+  serializeMetadataPairs,
   type MetadataPairRow,
 } from './MetadataPairsEditor';
 import { UserAvatar } from './UserAvatar';
@@ -48,6 +49,7 @@ import {
   compileSplitDraft,
   computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
+  serializeSplitDraft,
   SplitEditor,
   type SplitDraftState,
   type SplitMode,
@@ -327,6 +329,9 @@ export function ItemDetailView({
   const [editSplit, setEditSplit] = useState<SplitDraftState>(() =>
     createInitialSplitDraft(members, 'equal', { currency: groupCurrency }),
   );
+  const [editInitialSnapshot, setEditInitialSnapshot] = useState('');
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<'cancel' | 'back' | null>(null);
+  const [revertNotice, setRevertNotice] = useState('');
   const [preview, setPreview] = useState<EditPreviewResponse | null>(null);
   const [previewNote, setPreviewNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -378,6 +383,9 @@ export function ItemDetailView({
     setLoading(true);
     setLoadError('');
     setIsEditing(false);
+    setEditInitialSnapshot('');
+    setPendingDiscardAction(null);
+    setRevertNotice('');
     setConfirmDeleteExpenseOpen(false);
     setDeleteExpenseError('');
     setPendingDeleteRefund(null);
@@ -417,6 +425,76 @@ export function ItemDetailView({
     setReceiptImgError(false);
   }, [detail?.receipt_uri, detail?.deleted_at]);
 
+  const serializeExpenseEditForm = (vals: {
+    payee: string;
+    desc: string;
+    date: string;
+    currency: SupportedCurrency;
+    manualRate: string;
+    dollars: string;
+    paidBy: string;
+    category: string;
+    icon: string;
+    tags: string;
+    metadataPairs: MetadataPairRow[];
+    split: SplitDraftState;
+  }) =>
+    JSON.stringify({
+      payee: vals.payee,
+      desc: vals.desc,
+      date: vals.date,
+      currency: vals.currency,
+      manualRate: vals.manualRate,
+      dollars: vals.dollars,
+      paidBy: vals.paidBy,
+      category: vals.category,
+      icon: vals.icon,
+      tags: vals.tags,
+      metadata: serializeMetadataPairs(vals.metadataPairs),
+      split: serializeSplitDraft(vals.split),
+    });
+
+  const closeEditMode = () => {
+    setIsEditing(false);
+    setEditInitialSnapshot('');
+    setPendingDiscardAction(null);
+    setRevertNotice('');
+    setPreview(null);
+    setPreviewNote('');
+  };
+
+  const buildSavedSplitDraft = (
+    expense: ExpenseDetailDTO,
+    primaryCur: SupportedCurrency,
+  ): SplitDraftState => {
+    const mode = expense.split_mode as SplitMode;
+    const percents: Record<string, number> = {};
+    const shares: Record<string, number> = {};
+    const exacts: Record<string, number> = {};
+    const participants: string[] = [];
+    for (const sp of expense.splits) {
+      participants.push(sp.user_id);
+      if (mode === 'percent') {
+        percents[sp.user_id] = sp.share_value;
+      } else if (mode === 'shares') {
+        shares[sp.user_id] = sp.share_value;
+      } else if (mode === 'exact') {
+        exacts[sp.user_id] = sp.owed_minor;
+      }
+    }
+    return createInitialSplitDraft(members, mode, {
+      participants,
+      percents: mode === 'percent' ? percents : undefined,
+      shares: mode === 'shares' ? shares : undefined,
+      exacts: mode === 'exact' ? exacts : undefined,
+      items: expense.items,
+      taxMinor: expense.tax_minor,
+      tipMinor: expense.tip_minor,
+      amountMinor: expense.amount_minor,
+      currency: primaryCur,
+    });
+  };
+
   const startEdit = () => {
     if (!detail) {
       return;
@@ -438,45 +516,44 @@ export function ItemDetailView({
         ? detail.fx_rate
         : '';
 
-    const mode = detail.split_mode as SplitMode;
-    const percents: Record<string, number> = {};
-    const shares: Record<string, number> = {};
-    const exacts: Record<string, number> = {};
-    const participants: string[] = [];
-    for (const sp of detail.splits) {
-      participants.push(sp.user_id);
-      if (mode === 'percent') {
-        percents[sp.user_id] = sp.share_value;
-      } else if (mode === 'shares') {
-        shares[sp.user_id] = sp.share_value;
-      } else if (mode === 'exact') {
-        exacts[sp.user_id] = sp.owed_minor;
-      }
-    }
-    setEditPayee(detail.payee ?? '');
-    setEditDesc(detail.description);
-    setEditDate(detail.expense_date);
+    const nextPayee = detail.payee ?? '';
+    const nextDesc = detail.description;
+    const nextDate = detail.expense_date;
+    const nextCategory = detail.category || 'Other';
+    const nextIcon = detail.icon ?? '';
+    const nextTags = detail.tags.join(', ');
+    const nextMetadataPairs = createMetadataPairsFromRecord(detail.metadata);
+    const nextSplit = buildSavedSplitDraft(detail, primaryCur);
+    setEditPayee(nextPayee);
+    setEditDesc(nextDesc);
+    setEditDate(nextDate);
     setEditCurrency(initialEditCurrency);
     setEditManualRate(initialManualRate);
     setEditDollars(initialAmountStr);
     setEditPaidBy(detail.paid_by_user_id);
-    setEditCategory(detail.category || 'Other');
-    setEditIcon(detail.icon ?? '');
-    setEditTags(detail.tags.join(', '));
-    setEditMetadataPairs(createMetadataPairsFromRecord(detail.metadata));
-    setEditSplit(
-      createInitialSplitDraft(members, mode, {
-        participants,
-        percents: mode === 'percent' ? percents : undefined,
-        shares: mode === 'shares' ? shares : undefined,
-        exacts: mode === 'exact' ? exacts : undefined,
-        items: detail.items,
-        taxMinor: detail.tax_minor,
-        tipMinor: detail.tip_minor,
-        amountMinor: detail.amount_minor,
-        currency: primaryCur,
+    setEditCategory(nextCategory);
+    setEditIcon(nextIcon);
+    setEditTags(nextTags);
+    setEditMetadataPairs(nextMetadataPairs);
+    setEditSplit(nextSplit);
+    setEditInitialSnapshot(
+      serializeExpenseEditForm({
+        payee: nextPayee,
+        desc: nextDesc,
+        date: nextDate,
+        currency: initialEditCurrency,
+        manualRate: initialManualRate,
+        dollars: initialAmountStr,
+        paidBy: detail.paid_by_user_id,
+        category: nextCategory,
+        icon: nextIcon,
+        tags: nextTags,
+        metadataPairs: nextMetadataPairs,
+        split: nextSplit,
       }),
     );
+    setPendingDiscardAction(null);
+    setRevertNotice('');
     setPreview(null);
     setPreviewNote('');
     setActionError('');
@@ -603,7 +680,7 @@ export function ItemDetailView({
         return;
       }
       setDetail(updated);
-      setIsEditing(false);
+      closeEditMode();
       onMutated();
     } catch (err) {
       if (activeKeyRef.current === keyAtStart) {
@@ -638,7 +715,7 @@ export function ItemDetailView({
         return;
       }
       setDetail(updated);
-      setIsEditing(false);
+      closeEditMode();
       setConfirmDeleteExpenseOpen(false);
       onMutated();
     } catch (err) {
@@ -813,6 +890,98 @@ export function ItemDetailView({
     }
   };
 
+  const isItemized = !editIsForeign && editSplit.mode === 'itemized';
+  const itemizedTotal = isItemized
+    ? computeItemizedGrandTotalMinor(editSplit, groupCurrency)
+    : null;
+  const editInputAmountMinor = isItemized
+    ? null
+    : parseDecimalToMinor(editDollars, editCurrency);
+  const editHasManualRate = editManualRate.trim() !== '';
+  const editActiveRate = editHasManualRate
+    ? isValidPositiveDecimalRate(editManualRate)
+      ? editManualRate.trim()
+      : null
+    : editFx.fetchedRate?.rate ?? null;
+  const editCanonicalAmountMinor = editIsForeign
+    ? editInputAmountMinor !== null && editInputAmountMinor > 0 && editActiveRate
+      ? convertMinorWithRate(editInputAmountMinor, editCurrency, groupCurrency, editActiveRate)
+      : null
+    : editInputAmountMinor;
+  const editAmountMinor = isItemized ? itemizedTotal : editCanonicalAmountMinor;
+
+  const activeSplitsMatch = (
+    a: Record<string, number>,
+    b: Record<string, number>,
+  ) => members.every((m) => (a[m.id] ?? 0) === (b[m.id] ?? 0));
+
+  const settledSnapshot = detail?.latest_snapshot ?? null;
+  const editDiffersFromSnapshot = (() => {
+    if (!isEditing || !settledSnapshot) {
+      return false;
+    }
+    if (editCurrency !== groupCurrency || editManualRate.trim() !== '') {
+      return true;
+    }
+    if (editAmountMinor === null || editAmountMinor !== settledSnapshot.total_minor) {
+      return true;
+    }
+    if (editPaidBy !== settledSnapshot.paid_by_user_id) {
+      return true;
+    }
+    const compiled = compileSplitDraft(editSplit, members, editAmountMinor, groupCurrency);
+    if (compiled.error || !compiled.breakdown) {
+      return true;
+    }
+    return !activeSplitsMatch(compiled.breakdown, settledSnapshot.splits ?? {});
+  })();
+
+  useEffect(() => {
+    if (revertNotice && editDiffersFromSnapshot) {
+      setRevertNotice('');
+    }
+  }, [revertNotice, editDiffersFromSnapshot]);
+
+  const isEditDirty =
+    isEditing &&
+    editInitialSnapshot !== '' &&
+    serializeExpenseEditForm({
+      payee: editPayee,
+      desc: editDesc,
+      date: editDate,
+      currency: editCurrency,
+      manualRate: editManualRate,
+      dollars: editDollars,
+      paidBy: editPaidBy,
+      category: editCategory,
+      icon: editIcon,
+      tags: editTags,
+      metadataPairs: editMetadataPairs,
+      split: editSplit,
+    }) !== editInitialSnapshot;
+
+  const handleRequestCancelEdit = () => {
+    if (saving) {
+      return;
+    }
+    if (isEditDirty) {
+      setPendingDiscardAction('cancel');
+      return;
+    }
+    closeEditMode();
+  };
+
+  const handleRequestBack = () => {
+    if (saving) {
+      return;
+    }
+    if (isEditing && isEditDirty) {
+      setPendingDiscardAction('back');
+      return;
+    }
+    onBack();
+  };
+
   if (loading) {
     return (
       <section className="card detail-card">
@@ -843,25 +1012,6 @@ export function ItemDetailView({
   const isFullyRefunded =
     hasFullRefund || (detail.amount_minor > 0 && totalRefundedMinor >= detail.amount_minor);
   const metadataEntries = Object.entries(detail.metadata);
-  const isItemized = !editIsForeign && editSplit.mode === 'itemized';
-  const itemizedTotal = isItemized
-    ? computeItemizedGrandTotalMinor(editSplit, groupCurrency)
-    : null;
-  const editInputAmountMinor = isItemized
-    ? null
-    : parseDecimalToMinor(editDollars, editCurrency);
-  const editHasManualRate = editManualRate.trim() !== '';
-  const editActiveRate = editHasManualRate
-    ? isValidPositiveDecimalRate(editManualRate)
-      ? editManualRate.trim()
-      : null
-    : editFx.fetchedRate?.rate ?? null;
-  const editCanonicalAmountMinor = editIsForeign
-    ? editInputAmountMinor !== null && editInputAmountMinor > 0 && editActiveRate
-      ? convertMinorWithRate(editInputAmountMinor, editCurrency, groupCurrency, editActiveRate)
-      : null
-    : editInputAmountMinor;
-  const editAmountMinor = isItemized ? itemizedTotal : editCanonicalAmountMinor;
   const fxBadge = formatForeignBadge(
     detail.original_amount_minor,
     detail.original_currency,
@@ -976,7 +1126,7 @@ export function ItemDetailView({
   return (
     <div className="stack-md">
       <div>
-        <button type="button" className="btn btn-sm" onClick={onBack}>
+        <button type="button" className="btn btn-sm" disabled={saving} onClick={handleRequestBack}>
           ← {backLabel}
         </button>
       </div>
@@ -1226,32 +1376,64 @@ export function ItemDetailView({
               <strong style={{ fontSize: '0.875rem' }}>
                 Edit Expense, Payer &amp; Split
               </strong>
-              {detail.latest_snapshot && (
+              {detail.latest_snapshot && editDiffersFromSnapshot && (
                 <div className="flex-wrap">
                   <button
                     type="button"
                     className="btn btn-sm"
+                    title="Resets amount, currency/FX rate, payer, and split shares back to the settled snapshot (leaves payee, description, date, category, tags, and metadata unchanged)."
                     onClick={() => {
                       const snap = detail.latest_snapshot!;
                       const snapSplits = snap.splits ?? {};
+                      let nextSplit: SplitDraftState | null = null;
+                      if (detail.split_mode !== 'exact') {
+                        const savedDraft = buildSavedSplitDraft(detail, groupCurrency);
+                        const compiledSaved = compileSplitDraft(
+                          savedDraft,
+                          members,
+                          snap.total_minor,
+                          groupCurrency,
+                        );
+                        if (
+                          !compiledSaved.error &&
+                          compiledSaved.breakdown &&
+                          (compiledSaved.totalMinor ?? snap.total_minor) === snap.total_minor &&
+                          activeSplitsMatch(compiledSaved.breakdown, snapSplits)
+                        ) {
+                          nextSplit = savedDraft;
+                        }
+                      }
                       setEditCurrency(groupCurrency);
                       setEditManualRate('');
                       setEditDollars(minorToInputValue(snap.total_minor, groupCurrency));
                       setEditPaidBy(snap.paid_by_user_id);
                       setEditSplit(
-                        createInitialSplitDraft(members, 'exact', {
-                          exacts: snapSplits,
-                          amountMinor: snap.total_minor,
-                          currency: groupCurrency,
-                        }),
+                        nextSplit ??
+                          createInitialSplitDraft(members, 'exact', {
+                            exacts: snapSplits,
+                            amountMinor: snap.total_minor,
+                            currency: groupCurrency,
+                          }),
                       );
+                      setRevertNotice('Restored settled values — click Save Changes to apply.');
                     }}
                   >
-                    Revert {formatMinor(detail.latest_snapshot.total_minor, groupCurrency)}
+                    Revert to settled ({formatMinor(detail.latest_snapshot.total_minor, groupCurrency)})
                   </button>
                 </div>
               )}
             </div>
+
+            {revertNotice && (
+              <p
+                className="hint"
+                role="status"
+                aria-live="polite"
+                style={{ margin: 0, color: 'var(--color-ok-fg)' }}
+              >
+                {revertNotice}
+              </p>
+            )}
 
             <div className="form-row-2">
               <div className="field">
@@ -1536,7 +1718,8 @@ export function ItemDetailView({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setIsEditing(false)}
+                disabled={saving}
+                onClick={handleRequestCancelEdit}
               >
                 Cancel
               </button>
@@ -2111,6 +2294,18 @@ export function ItemDetailView({
         onCancel={() => {
           setConfirmUnlinkRuleOpen(false);
           setUnlinkRuleError('');
+        }}
+      />
+
+      <DiscardChangesDialog
+        open={pendingDiscardAction !== null}
+        onKeepEditing={() => setPendingDiscardAction(null)}
+        onDiscard={() => {
+          const action = pendingDiscardAction;
+          closeEditMode();
+          if (action === 'back') {
+            onBack();
+          }
         }}
       />
     </div>

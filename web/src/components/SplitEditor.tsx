@@ -31,6 +31,29 @@ export interface SplitDraftState {
   tipDollars: string;
 }
 
+/** Stable serialization of a split draft (ignores ephemeral item keys and map ordering). */
+export function serializeSplitDraft(draft: SplitDraftState): string {
+  const sortRecord = (rec: Record<string, string>) =>
+    Object.keys(rec)
+      .sort()
+      .map((k) => [k, (rec[k] ?? '').trim()]);
+  return JSON.stringify({
+    mode: draft.mode,
+    participants: [...draft.participants].sort(),
+    percents: sortRecord(draft.percents),
+    exacts: sortRecord(draft.exacts),
+    shares: sortRecord(draft.shares),
+    items: draft.items.map((it) => ({
+      name: it.name,
+      dollars: it.dollars,
+      quantity: it.quantity,
+      assignedUserIds: [...it.assignedUserIds].sort(),
+    })),
+    taxDollars: draft.taxDollars.trim(),
+    tipDollars: draft.tipDollars.trim(),
+  });
+}
+
 export function createInitialSplitDraft(
   members: GroupMemberDTO[],
   defaultMode: SplitMode = 'equal',

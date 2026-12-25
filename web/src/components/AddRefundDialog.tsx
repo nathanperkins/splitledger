@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   api,
   type CreateRefundInput,
@@ -28,6 +28,7 @@ import {
   refundNetDeltaForUser,
   type RefundPreviewResult,
 } from '../lib/refunds';
+import { DiscardChangesDialog } from './ConfirmDialog';
 import { ModalDialog } from './ModalDialog';
 
 type RefundMode = 'items' | 'full' | 'proportional' | 'custom';
@@ -53,23 +54,64 @@ export function AddRefundDialog({
   onCreated,
 }: AddRefundDialogProps) {
   const currency = normalizeCurrency(expense.currency);
+  const [isDirty, setIsDirty] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  const requestClose = () => {
+    if (submitting) {
+      return;
+    }
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <ModalDialog
-      open={open}
-      onClose={onClose}
-      title="Add Refund"
-      subtitle={`${expense.icon ? `${expense.icon} ` : ''}${formatExpenseTitle(expense.payee, expense.description)} · ${formatMinor(expense.amount_minor, currency)}`}
-      wide
-    >
-      <AddRefundForm
-        groupId={groupId}
-        expense={expense}
-        members={members}
-        currentUserId={currentUserId}
-        onCancel={onClose}
-        onCreated={onCreated}
+    <>
+      <ModalDialog
+        open={open}
+        dirty={isDirty}
+        disableClose={submitting}
+        onCloseRequest={requestClose}
+        onClose={() => {
+          setIsDirty(false);
+          setSubmitting(false);
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+        title="Add Refund"
+        subtitle={`${expense.icon ? `${expense.icon} ` : ''}${formatExpenseTitle(expense.payee, expense.description)} · ${formatMinor(expense.amount_minor, currency)}`}
+        wide
+      >
+        <AddRefundForm
+          groupId={groupId}
+          expense={expense}
+          members={members}
+          currentUserId={currentUserId}
+          onDirtyChange={setIsDirty}
+          onSubmittingChange={setSubmitting}
+          onCancel={requestClose}
+          onCreated={() => {
+            setIsDirty(false);
+            setSubmitting(false);
+            setConfirmDiscardOpen(false);
+            onCreated();
+          }}
+        />
+      </ModalDialog>
+      <DiscardChangesDialog
+        open={open && confirmDiscardOpen}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onDiscard={() => {
+          setConfirmDiscardOpen(false);
+          setIsDirty(false);
+          onClose();
+        }}
       />
-    </ModalDialog>
+    </>
   );
 }
 
@@ -78,6 +120,8 @@ function AddRefundForm({
   expense,
   members,
   currentUserId,
+  onDirtyChange,
+  onSubmittingChange,
   onCancel,
   onCreated,
 }: {
@@ -85,6 +129,8 @@ function AddRefundForm({
   expense: ExpenseDetailDTO;
   members: GroupMemberDTO[];
   currentUserId: string;
+  onDirtyChange: (dirty: boolean) => void;
+  onSubmittingChange: (submitting: boolean) => void;
   onCancel: () => void;
   onCreated: () => void;
 }) {
@@ -137,6 +183,80 @@ function AddRefundForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const itemsAmountInputRef = useRef<HTMLInputElement>(null);
+
+  const serializeRefundForm = (vals: {
+    mode: RefundMode;
+    status: RefundStatus;
+    receivedBy: string;
+    refundDate: string;
+    description: string;
+    note: string;
+    checkedItems: Record<string, boolean>;
+    itemQtys: Record<string, number>;
+    itemsAmountDollars: string;
+    itemsAmountOverridden: boolean;
+    amountDollars: string;
+    customCredits: Record<string, string>;
+  }) => {
+    const selectedItemState = expense.refundable_items
+      .filter((it) => Boolean(vals.checkedItems[it.expense_item_id]))
+      .map((it) => [it.expense_item_id, vals.itemQtys[it.expense_item_id] ?? 1]);
+    return JSON.stringify({
+      mode: vals.mode,
+      status: vals.status,
+      receivedBy: vals.receivedBy,
+      refundDate: vals.refundDate,
+      description: vals.description,
+      note: vals.note,
+      selectedItemState,
+      itemsAmountDollars: vals.itemsAmountDollars,
+      itemsAmountOverridden: vals.itemsAmountOverridden,
+      amountDollars: vals.amountDollars,
+      customCredits: Object.keys(vals.customCredits)
+        .sort()
+        .map((k) => [k, (vals.customCredits[k] ?? '').trim()]),
+    });
+  };
+
+  const [initialSnapshot] = useState(() =>
+    serializeRefundForm({
+      mode,
+      status,
+      receivedBy,
+      refundDate,
+      description,
+      note,
+      checkedItems,
+      itemQtys,
+      itemsAmountDollars,
+      itemsAmountOverridden,
+      amountDollars,
+      customCredits,
+    }),
+  );
+
+  const currentSnapshot = serializeRefundForm({
+    mode,
+    status,
+    receivedBy,
+    refundDate,
+    description,
+    note,
+    checkedItems,
+    itemQtys,
+    itemsAmountDollars,
+    itemsAmountOverridden,
+    amountDollars,
+    customCredits,
+  });
+
+  useEffect(() => {
+    onDirtyChange(currentSnapshot !== initialSnapshot);
+  }, [currentSnapshot, initialSnapshot, onDirtyChange]);
+
+  useEffect(() => {
+    onSubmittingChange(submitting);
+  }, [submitting, onSubmittingChange]);
 
   const memberNames = useMemo(
     () => Object.fromEntries(members.map((m) => [m.id, m.name])),
@@ -842,7 +962,7 @@ function AddRefundForm({
       </div>
 
       <div className="form-actions">
-        <button type="button" className="btn" onClick={onCancel}>
+        <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
           Cancel
         </button>
         <button

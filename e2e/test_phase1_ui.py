@@ -215,11 +215,18 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_text("Dec 15 · Settled in checkpoint C3")).to_be_visible()
             assert page.locator('input[type="range"]').count() == 0
             page.get_by_role("button", name="Edit").click()
+            revert_tooltip = (
+                "Resets amount, currency/FX rate, payer, and split shares back to the "
+                "settled snapshot (leaves payee, description, date, category, tags, and metadata unchanged)."
+            )
             page.get_by_label("Total ($)").fill("120.00")
             page.get_by_role("button", name="Percent (%)").click()
             page.get_by_role("button", name="60/40").click()
             expect(page.get_by_text("Post-settlement impact")).to_be_visible()
             expect(page.get_by_text("Already settled")).to_be_visible()
+            revert_btn = page.get_by_role("button", name="Revert to settled ($100.00)")
+            expect(revert_btn).to_be_visible()
+            expect(revert_btn).to_have_attribute("title", revert_tooltip)
             maybe_shot(page, shot_dir, "desktop-item-detail-edit.png", full_page=True)
             page.get_by_role("button", name="Save Changes").click()
             expect(page.get_by_text("Edit Expense, Payer & Split")).to_have_count(0)
@@ -233,12 +240,94 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Revert Sushi Dinner back to $100.00 baseline -> clears Adjustment card
             page.get_by_role("button", name="Adjustment · 🍣 Rintaro — Sushi Dinner").click()
             page.get_by_role("button", name="Edit").click()
-            page.get_by_role("button", name="Revert $100.00").click()
+            revert_btn = page.get_by_role("button", name="Revert to settled ($100.00)")
+            expect(revert_btn).to_have_attribute("title", revert_tooltip)
+            revert_btn.click()
+            expect(page.get_by_role("button", name="Revert to settled ($100.00)")).to_have_count(0)
+            expect(
+                page.get_by_text("Restored settled values — click Save Changes to apply.")
+            ).to_be_visible()
             expect(page.get_by_text("Matches settled baseline")).to_be_visible()
+
+            # Clearing Total ($) marks form as differing from snapshot so Revert reappears and clears notice.
+            page.get_by_label("Total ($)").fill("")
+            expect(page.get_by_role("button", name="Revert to settled ($100.00)")).to_be_visible()
+            expect(
+                page.get_by_text("Restored settled values — click Save Changes to apply.")
+            ).to_have_count(0)
+            page.get_by_role("button", name="Revert to settled ($100.00)").click()
+            expect(
+                page.get_by_text("Restored settled values — click Save Changes to apply.")
+            ).to_be_visible()
             page.get_by_role("button", name="Save Changes").click()
+
+            # When form already matches settled snapshot, Revert to settled is hidden & Cancel closes cleanly.
+            page.get_by_role("button", name="Edit").click()
+            expect(page.get_by_role("button", name="Revert to settled ($100.00)")).to_have_count(0)
+            # Switch back to equal split and save, then verify $100 -> $120 -> Revert restores equal mode (clean Cancel).
+            page.get_by_role("button", name="Equal").click()
+            page.get_by_role("button", name="Save Changes").click()
+            expect(page.get_by_text("Edit Expense, Payer & Split")).to_have_count(0)
+
+            page.get_by_role("button", name="Edit").click()
+            expect(page.get_by_role("button", name="Revert to settled ($100.00)")).to_have_count(0)
+            page.get_by_label("Total ($)").fill("120.00")
+            page.get_by_role("button", name="Revert to settled ($100.00)").click()
+            expect(
+                page.get_by_text("Restored settled values — click Save Changes to apply.")
+            ).to_be_visible()
+            page.get_by_role("button", name="Cancel").click()
+            expect(page.get_by_role("dialog", name="Discard unsaved changes?")).to_have_count(0)
+            expect(page.get_by_text("Edit Expense, Payer & Split")).to_have_count(0)
+
+            # Inline Edit unsaved-changes guard on Cancel and ← Back to Ledger.
+            page.get_by_role("button", name="Edit").click()
+            desc_input = page.get_by_label("Description (optional)")
+            desc_input.fill("Sushi Dinner (draft edit)")
+            page.get_by_role("button", name="Cancel").click()
+            discard_dlg = page.get_by_role("dialog", name="Discard unsaved changes?")
+            expect(discard_dlg).to_be_visible()
+            expect(discard_dlg.get_by_role("button", name="Keep editing")).to_be_focused()
+            discard_dlg.get_by_role("button", name="Keep editing").click()
+            expect(discard_dlg).to_be_hidden()
+            expect(desc_input).to_have_value("Sushi Dinner (draft edit)")
             page.get_by_role("button", name="← Back to Ledger").click()
+            discard_dlg = page.get_by_role("dialog", name="Discard unsaved changes?")
+            expect(discard_dlg).to_be_visible()
+            discard_dlg.get_by_role("button", name="Discard changes").click()
             expect(page.get_by_text("Adjustment · 🍣 Rintaro — Sushi Dinner")).to_have_count(0)
             expect(page.locator(".balance-amount")).to_have_text("+$150.10")
+
+            # Add Expense unsaved-changes guard: clean close, Escape, backdrop, revert-to-clean.
+            page.get_by_role("button", name="+ Add Expense").click()
+            add_dlg = page.get_by_role("dialog", name="Add Expense")
+            expect(add_dlg).to_be_visible()
+            add_dlg.get_by_role("button", name="Cancel").click()
+            expect(add_dlg).to_be_hidden()
+
+            page.get_by_role("button", name="+ Add Expense").click()
+            add_dlg = page.get_by_role("dialog", name="Add Expense")
+            payee_input = add_dlg.get_by_label("Payee (optional)")
+            payee_input.fill("Draft Cafe")
+            page.keyboard.press("Escape")
+            discard_dlg = page.get_by_role("dialog", name="Discard unsaved changes?")
+            expect(discard_dlg).to_be_visible()
+            expect(discard_dlg.get_by_role("button", name="Keep editing")).to_be_focused()
+            discard_dlg.get_by_role("button", name="Keep editing").click()
+            expect(discard_dlg).to_be_hidden()
+            expect(payee_input).to_have_value("Draft Cafe")
+            # Clicking outside the modal (backdrop) also triggers Discard unsaved changes?.
+            page.mouse.click(8, 8)
+            discard_dlg = page.get_by_role("dialog", name="Discard unsaved changes?")
+            expect(discard_dlg).to_be_visible()
+            discard_dlg.get_by_role("button", name="Keep editing").click()
+            expect(discard_dlg).to_be_hidden()
+            # Reverting field back to original empty value clears dirty state -> Escape closes immediately.
+            payee_input.fill("")
+            expect(add_dlg).to_have_attribute("closedby", "any")
+            page.keyboard.press("Escape")
+            expect(add_dlg).to_be_hidden()
+            expect(page.get_by_role("dialog", name="Discard unsaved changes?")).to_have_count(0)
 
             # Scenario 6: Soft-delete Parking Ticket -> Activity tab -> Undo -> returns to Ledger
             page.get_by_role("button", name="Parking Ticket").click()

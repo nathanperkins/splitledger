@@ -32,12 +32,14 @@ import {
 import {
   compileMetadataDraft,
   MetadataPairsEditor,
+  serializeMetadataPairs,
   type MetadataPairRow,
 } from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
   createInitialSplitDraft,
+  serializeSplitDraft,
   SplitEditor,
   type SplitDraftState,
   type SplitMode,
@@ -291,9 +293,80 @@ function ScanReceiptFlow({
     };
   }, []);
 
+  const serializeReceiptForm = (vals: {
+    payee: string;
+    description: string;
+    expenseDate: string;
+    amountDollars: string;
+    icon: string;
+    category: string;
+    tagsText: string;
+    metadataPairs: MetadataPairRow[];
+    paidBy: string;
+    splitDraft: SplitDraftState;
+    taxDollars: string;
+    tipDollars: string;
+    items: DraftReceiptItem[];
+  }) =>
+    JSON.stringify({
+      payee: vals.payee,
+      description: vals.description,
+      expenseDate: vals.expenseDate,
+      amountDollars: vals.amountDollars,
+      icon: vals.icon,
+      category: vals.category,
+      tagsText: vals.tagsText,
+      metadata: serializeMetadataPairs(vals.metadataPairs),
+      paidBy: vals.paidBy,
+      split: serializeSplitDraft(vals.splitDraft),
+      taxDollars: vals.taxDollars,
+      tipDollars: vals.tipDollars,
+      items: vals.items.map((it) => ({
+        name: it.name,
+        dollars: it.dollars,
+        quantity: it.quantity,
+        assignedUserIds: [...it.assignedUserIds].sort(),
+      })),
+    });
+
+  const [initialFormSnapshot] = useState(() =>
+    serializeReceiptForm({
+      payee,
+      description,
+      expenseDate,
+      amountDollars,
+      icon,
+      category,
+      tagsText,
+      metadataPairs,
+      paidBy,
+      splitDraft,
+      taxDollars,
+      tipDollars,
+      items,
+    }),
+  );
+
+  const hasManualEdits =
+    serializeReceiptForm({
+      payee,
+      description,
+      expenseDate,
+      amountDollars,
+      icon,
+      category,
+      tagsText,
+      metadataPairs,
+      paidBy,
+      splitDraft,
+      taxDollars,
+      tipDollars,
+      items,
+    }) !== initialFormSnapshot;
+
   useEffect(() => {
-    onDirtyChange(scan !== null);
-  }, [scan, onDirtyChange]);
+    onDirtyChange(scan !== null || hasManualEdits);
+  }, [scan, hasManualEdits, onDirtyChange]);
 
   useEffect(() => {
     onSavingChange(saving);

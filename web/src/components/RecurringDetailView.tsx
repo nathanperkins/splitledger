@@ -29,12 +29,13 @@ import {
   RECURRING_FREQUENCY_OPTIONS,
   type RecurringFrequency,
 } from '../lib/recurring';
-import { ConfirmDialog } from './ConfirmDialog';
+import { ConfirmDialog, DiscardChangesDialog } from './ConfirmDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
   createInitialSplitDraft,
+  serializeSplitDraft,
   SplitEditor,
   type SplitDraftState,
   type SplitMode,
@@ -212,6 +213,8 @@ export function RecurringDetailView({
   const [editSplitDraft, setEditSplitDraft] = useState<SplitDraftState>(() =>
     createInitialSplitDraft(members),
   );
+  const [editInitialSnapshot, setEditInitialSnapshot] = useState('');
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<'cancel' | 'back' | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const editPayeeRef = useRef<HTMLInputElement>(null);
@@ -265,19 +268,78 @@ export function RecurringDetailView({
     [members],
   );
 
+  const serializeRecurringEditForm = (vals: {
+    payee: string;
+    desc: string;
+    icon: string;
+    dollars: string;
+    paidBy: string;
+    category: string;
+    tags: string;
+    frequency: RecurringFrequency;
+    dayOfMonth: string;
+    nextRunDate: string;
+    useDefaultSplit: boolean;
+    splitDraft: SplitDraftState;
+  }) =>
+    JSON.stringify({
+      payee: vals.payee,
+      desc: vals.desc,
+      icon: vals.icon,
+      dollars: vals.dollars,
+      paidBy: vals.paidBy,
+      category: vals.category,
+      tags: vals.tags,
+      frequency: vals.frequency,
+      dayOfMonth: isDayOfMonthAnchored(vals.frequency) ? vals.dayOfMonth : '',
+      nextRunDate: vals.nextRunDate,
+      useDefaultSplit: vals.useDefaultSplit,
+      split: vals.useDefaultSplit ? '' : serializeSplitDraft(vals.splitDraft),
+    });
+
+  const closeEditMode = () => {
+    setIsEditing(false);
+    setEditInitialSnapshot('');
+    setPendingDiscardAction(null);
+    setSaveError('');
+  };
+
   const initEditForm = (rule: RecurringRuleDTO) => {
+    const nextDollars = minorToInputValue(rule.amount_minor, currency);
+    const nextTags = rule.tags.join(', ');
+    const nextFreq = normalizeRecurringFrequency(rule.frequency);
+    const nextDay = String(rule.day_of_month || 1);
+    const nextUseDefault = rule.split_mode === 'default';
+    const nextSplit = createSplitDraftFromRule(rule, members, currency);
     setEditPayee(rule.payee);
     setEditDesc(rule.description);
     setEditIcon(rule.icon);
-    setEditDollars(minorToInputValue(rule.amount_minor, currency));
+    setEditDollars(nextDollars);
     setEditPaidBy(rule.paid_by_user_id);
     setEditCategory(rule.category);
-    setEditTags(rule.tags.join(', '));
-    setEditFrequency(normalizeRecurringFrequency(rule.frequency));
-    setEditDayOfMonth(String(rule.day_of_month || 1));
+    setEditTags(nextTags);
+    setEditFrequency(nextFreq);
+    setEditDayOfMonth(nextDay);
     setEditNextRunDate(rule.next_run_date);
-    setEditUseDefaultSplit(rule.split_mode === 'default');
-    setEditSplitDraft(createSplitDraftFromRule(rule, members, currency));
+    setEditUseDefaultSplit(nextUseDefault);
+    setEditSplitDraft(nextSplit);
+    setEditInitialSnapshot(
+      serializeRecurringEditForm({
+        payee: rule.payee,
+        desc: rule.description,
+        icon: rule.icon,
+        dollars: nextDollars,
+        paidBy: rule.paid_by_user_id,
+        category: rule.category,
+        tags: nextTags,
+        frequency: nextFreq,
+        dayOfMonth: nextDay,
+        nextRunDate: rule.next_run_date,
+        useDefaultSplit: nextUseDefault,
+        splitDraft: nextSplit,
+      }),
+    );
+    setPendingDiscardAction(null);
     setSaveError('');
   };
 
@@ -436,7 +498,7 @@ export function RecurringDetailView({
     try {
       const res = await api.updateRecurringRule(groupId, ruleId, body);
       setDetail((prev) => (prev ? { ...prev, rule: res.rule } : prev));
-      setIsEditing(false);
+      closeEditMode();
       setStatusMsg('Recurring bill updated. Previous expenses remain unchanged.');
       onLoadedTitle?.(formatExpenseTitle(res.rule.payee, res.rule.description));
       onMutated();
@@ -826,11 +888,50 @@ export function RecurringDetailView({
   const busy = busyRecurringIds.has(rule.id);
   const editAmountMinor = parseDecimalToMinor(editDollars, currency) ?? rule.amount_minor;
   const anchoredEdit = isDayOfMonthAnchored(editFrequency);
+  const isEditDirty =
+    isEditing &&
+    editInitialSnapshot !== '' &&
+    serializeRecurringEditForm({
+      payee: editPayee,
+      desc: editDesc,
+      icon: editIcon,
+      dollars: editDollars,
+      paidBy: editPaidBy,
+      category: editCategory,
+      tags: editTags,
+      frequency: editFrequency,
+      dayOfMonth: editDayOfMonth,
+      nextRunDate: editNextRunDate,
+      useDefaultSplit: editUseDefaultSplit,
+      splitDraft: editSplitDraft,
+    }) !== editInitialSnapshot;
+
+  const handleRequestCancelEdit = () => {
+    if (saving) {
+      return;
+    }
+    if (isEditDirty) {
+      setPendingDiscardAction('cancel');
+      return;
+    }
+    closeEditMode();
+  };
+
+  const handleRequestBack = () => {
+    if (saving) {
+      return;
+    }
+    if (isEditing && isEditDirty) {
+      setPendingDiscardAction('back');
+      return;
+    }
+    onBack();
+  };
 
   return (
     <section className="stack-md recurring-detail-view" aria-labelledby="recurring-detail-title">
       <div className="detail-nav">
-        <button type="button" className="btn btn-sm" onClick={onBack}>
+        <button type="button" className="btn btn-sm" disabled={saving} onClick={handleRequestBack}>
           ← {backLabel}
         </button>
       </div>
@@ -1116,10 +1217,7 @@ export function RecurringDetailView({
                 type="button"
                 className="btn btn-sm"
                 disabled={saving}
-                onClick={() => {
-                  setIsEditing(false);
-                  setSaveError('');
-                }}
+                onClick={handleRequestCancelEdit}
               >
                 Cancel
               </button>
@@ -1658,6 +1756,18 @@ export function RecurringDetailView({
         onCancel={() => {
           setUnlinkTarget(null);
           setUnlinkError('');
+        }}
+      />
+
+      <DiscardChangesDialog
+        open={pendingDiscardAction !== null}
+        onKeepEditing={() => setPendingDiscardAction(null)}
+        onDiscard={() => {
+          const action = pendingDiscardAction;
+          closeEditMode();
+          if (action === 'back') {
+            onBack();
+          }
         }}
       />
     </section>

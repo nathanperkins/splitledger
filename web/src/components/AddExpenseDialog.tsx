@@ -30,6 +30,7 @@ import {
   type RecurringFrequency,
 } from '../lib/recurring';
 import { defaultSplitRatioLabel } from './BalanceCard';
+import { DiscardChangesDialog } from './ConfirmDialog';
 import {
   DuplicateWarningBanner,
   ReplaceExpenseConfirmPanel,
@@ -41,6 +42,7 @@ import { FxRateFields, useFxRate } from './FxRateFields';
 import {
   compileMetadataDraft,
   MetadataPairsEditor,
+  serializeMetadataPairs,
   type MetadataPairRow,
 } from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
@@ -48,6 +50,7 @@ import {
   compileSplitDraft,
   computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
+  serializeSplitDraft,
   SplitEditor,
   type SplitDraftState,
   type SplitMode,
@@ -84,44 +87,72 @@ export function AddExpenseDialog({
   onCreated,
 }: AddExpenseDialogProps) {
   const [submitting, setSubmitting] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setSubmitting(false);
+      setIsDirty(false);
+      setConfirmDiscardOpen(false);
     }
   }, [open, group.id]);
 
+  const requestClose = () => {
+    if (submitting) {
+      return;
+    }
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <ModalDialog
-      open={open}
-      dirty={submitting}
-      onCloseRequest={() => {
-        // Ignore Esc / backdrop / Close while create or replace mutation is in flight.
-      }}
-      onClose={() => {
-        if (!submitting) {
-          onClose();
-        }
-      }}
-      title="Add Expense"
-      subtitle={`Group default: ${defaultSplitRatioLabel(group)} (can override below)`}
-      wide
-    >
-      <AddExpenseForm
-        key={group.id}
-        group={group}
-        currentUserId={currentUserId}
-        suggestedTags={suggestedTags}
-        suggestedMetadataKeys={suggestedMetadataKeys}
-        onSubmittingChange={setSubmitting}
-        onCancel={() => {
+    <>
+      <ModalDialog
+        open={open}
+        dirty={isDirty}
+        disableClose={submitting}
+        onCloseRequest={requestClose}
+        onClose={() => {
           if (!submitting) {
+            setIsDirty(false);
+            setConfirmDiscardOpen(false);
             onClose();
           }
         }}
-        onCreated={onCreated}
+        title="Add Expense"
+        subtitle={`Group default: ${defaultSplitRatioLabel(group)} (can override below)`}
+        wide
+      >
+        <AddExpenseForm
+          key={group.id}
+          group={group}
+          currentUserId={currentUserId}
+          suggestedTags={suggestedTags}
+          suggestedMetadataKeys={suggestedMetadataKeys}
+          onSubmittingChange={setSubmitting}
+          onDirtyChange={setIsDirty}
+          onCancel={requestClose}
+          onCreated={() => {
+            setIsDirty(false);
+            setConfirmDiscardOpen(false);
+            onCreated();
+          }}
+        />
+      </ModalDialog>
+      <DiscardChangesDialog
+        open={open && confirmDiscardOpen}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onDiscard={() => {
+          setConfirmDiscardOpen(false);
+          setIsDirty(false);
+          onClose();
+        }}
       />
-    </ModalDialog>
+    </>
   );
 }
 
@@ -131,6 +162,7 @@ function AddExpenseForm({
   suggestedTags,
   suggestedMetadataKeys,
   onSubmittingChange,
+  onDirtyChange,
   onCancel,
   onCreated,
 }: {
@@ -139,6 +171,7 @@ function AddExpenseForm({
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
   onSubmittingChange: (submitting: boolean) => void;
+  onDirtyChange: (dirty: boolean) => void;
   onCancel: () => void;
   onCreated: () => void;
 }) {
@@ -192,6 +225,93 @@ function AddExpenseForm({
   useEffect(() => {
     onSubmittingChange(submitting);
   }, [submitting, onSubmittingChange]);
+
+  const serializeAddExpenseForm = (vals: {
+    payee: string;
+    description: string;
+    icon: string;
+    iconTouched: boolean;
+    category: string;
+    tagsText: string;
+    tagsTouched: boolean;
+    expenseDate: string;
+    currency: SupportedCurrency;
+    manualRate: string;
+    amountDollars: string;
+    paidBy: string;
+    overrideSplit: boolean;
+    splitDraft: SplitDraftState;
+    comment: string;
+    metadataPairs: MetadataPairRow[];
+    repeatMonthly: boolean;
+    repeatFrequency: RecurringFrequency;
+  }) =>
+    JSON.stringify({
+      payee: vals.payee,
+      description: vals.description,
+      icon: vals.iconTouched ? vals.icon : '',
+      category: vals.category,
+      tagsText: vals.tagsTouched ? vals.tagsText : '',
+      expenseDate: vals.expenseDate,
+      currency: vals.currency,
+      manualRate: vals.manualRate,
+      amountDollars: vals.amountDollars,
+      paidBy: vals.paidBy,
+      overrideSplit: vals.overrideSplit,
+      split: vals.overrideSplit ? serializeSplitDraft(vals.splitDraft) : '',
+      comment: vals.comment,
+      metadata: serializeMetadataPairs(vals.metadataPairs),
+      repeatMonthly: vals.repeatMonthly,
+      repeatFrequency: vals.repeatMonthly ? vals.repeatFrequency : '',
+    });
+
+  const [initialSnapshot] = useState(() =>
+    serializeAddExpenseForm({
+      payee,
+      description,
+      icon,
+      iconTouched,
+      category,
+      tagsText,
+      tagsTouched,
+      expenseDate,
+      currency,
+      manualRate,
+      amountDollars,
+      paidBy,
+      overrideSplit,
+      splitDraft,
+      comment,
+      metadataPairs,
+      repeatMonthly,
+      repeatFrequency,
+    }),
+  );
+
+  const currentSnapshot = serializeAddExpenseForm({
+    payee,
+    description,
+    icon,
+    iconTouched,
+    category,
+    tagsText,
+    tagsTouched,
+    expenseDate,
+    currency,
+    manualRate,
+    amountDollars,
+    paidBy,
+    overrideSplit,
+    splitDraft,
+    comment,
+    metadataPairs,
+    repeatMonthly,
+    repeatFrequency,
+  });
+
+  useEffect(() => {
+    onDirtyChange(currentSnapshot !== initialSnapshot);
+  }, [currentSnapshot, initialSnapshot, onDirtyChange]);
 
   useEffect(() => {
     mountedRef.current = true;

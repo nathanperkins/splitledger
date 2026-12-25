@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { api, type MaintenanceState } from '../api/client';
+import { DiscardChangesDialog } from './ConfirmDialog';
 import { ModalDialog } from './ModalDialog';
 
 const DURATION_PRESETS = [
@@ -354,55 +355,106 @@ export function MaintenanceControlDialog({
   onUpdated: (next: MaintenanceState) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
-  const handleClose = () => {
+  useEffect(() => {
+    if (!open) {
+      setIsDirty(false);
+      setConfirmDiscardOpen(false);
+    }
+  }, [open, maintenance?.enabled]);
+
+  const requestClose = () => {
     if (busy) {
+      return;
+    }
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
       return;
     }
     onClose();
   };
 
   return (
-    <ModalDialog
-      open={open}
-      onClose={handleClose}
-      disableClose={busy}
-      title={maintenance?.enabled ? 'Manage Maintenance Mode' : 'Turn On Maintenance Mode'}
-      subtitle={
-        maintenance?.enabled
-          ? 'Update the notice or ETA without resetting the start time, or turn maintenance mode off.'
-          : 'Temporarily block non-admin users from reading or writing ledger data.'
-      }
-    >
-      <MaintenanceControlForm
-        key={open ? (maintenance?.enabled ? 'open-on' : 'open-off') : 'closed'}
-        maintenance={maintenance}
-        onBusyChange={setBusy}
-        onCancel={handleClose}
-        onUpdated={onUpdated}
+    <>
+      <ModalDialog
+        open={open}
+        dirty={isDirty}
+        onCloseRequest={requestClose}
+        onClose={() => {
+          if (!busy) {
+            setIsDirty(false);
+            setConfirmDiscardOpen(false);
+            onClose();
+          }
+        }}
+        disableClose={busy}
+        title={maintenance?.enabled ? 'Manage Maintenance Mode' : 'Turn On Maintenance Mode'}
+        subtitle={
+          maintenance?.enabled
+            ? 'Update the notice or ETA without resetting the start time, or turn maintenance mode off.'
+            : 'Temporarily block non-admin users from reading or writing ledger data.'
+        }
+      >
+        <MaintenanceControlForm
+          key={open ? (maintenance?.enabled ? 'open-on' : 'open-off') : 'closed'}
+          maintenance={maintenance}
+          onBusyChange={setBusy}
+          onDirtyChange={setIsDirty}
+          onCancel={requestClose}
+          onUpdated={(next) => {
+            setIsDirty(false);
+            setConfirmDiscardOpen(false);
+            onUpdated(next);
+          }}
+        />
+      </ModalDialog>
+      <DiscardChangesDialog
+        open={open && confirmDiscardOpen}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onDiscard={() => {
+          setConfirmDiscardOpen(false);
+          setIsDirty(false);
+          onClose();
+        }}
       />
-    </ModalDialog>
+    </>
   );
 }
 
 function MaintenanceControlForm({
   maintenance,
   onBusyChange,
+  onDirtyChange,
   onCancel,
   onUpdated,
 }: {
   maintenance: MaintenanceState | null;
   onBusyChange: (busy: boolean) => void;
+  onDirtyChange: (dirty: boolean) => void;
   onCancel: () => void;
   onUpdated: (next: MaintenanceState) => void;
 }) {
   const isEnabled = Boolean(maintenance?.enabled);
-  const [durationStr, setDurationStr] = useState(
-    maintenance?.expected_duration_minutes ? String(maintenance.expected_duration_minutes) : '30',
-  );
-  const [message, setMessage] = useState(maintenance?.message ?? '');
+  const initialDurationStr = maintenance?.expected_duration_minutes
+    ? String(maintenance.expected_duration_minutes)
+    : '30';
+  const initialMessage = maintenance?.message ?? '';
+  const [durationStr, setDurationStr] = useState(initialDurationStr);
+  const [message, setMessage] = useState(initialMessage);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const isDirty = durationStr !== initialDurationStr || message !== initialMessage;
+
+  useEffect(() => {
+    onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => onDirtyChange(false);
+  }, [onDirtyChange]);
 
   useEffect(() => {
     onBusyChange(busy);

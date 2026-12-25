@@ -76,3 +76,29 @@ export function ConfirmDialog({
     </ModalDialog>
   );
 }
+
+export interface DiscardChangesDialogProps {
+  open: boolean;
+  onKeepEditing: () => void;
+  onDiscard: () => void;
+}
+
+export function DiscardChangesDialog({
+  open,
+  onKeepEditing,
+  onDiscard,
+}: DiscardChangesDialogProps) {
+  return (
+    <ConfirmDialog
+      open={open}
+      title="Discard unsaved changes?"
+      description="You have unsaved changes. Are you sure you want to discard them?"
+      cancelLabel="Keep editing"
+      confirmLabel="Discard changes"
+      confirmVariant="danger"
+      onCancel={onKeepEditing}
+      onConfirm={onDiscard}
+    />
+  );
+}
+
