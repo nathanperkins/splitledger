@@ -708,3 +708,35 @@ func TestParseSplitwiseJSONInfersFromRepaymentsWhenUsersMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestMapSplitwiseCategoryFallbackHints(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"General", ""},
+		{"general", ""},
+		{"Other", ""},
+		{"Payment", ""},
+		{"Payments", ""},
+		{"", ""},
+		{"Groceries", "Groceries"},
+		{"Dining out", "Dining"},
+		{"Electricity", "Utilities"},
+		{"Rent", "Housing"},
+		{"Taxi", "Transport"},
+		{"Hotel", "Travel"},
+		{"Clothing", "Shopping"},
+		{"Medical expenses", "Health"},
+		{"Movies", "Entertainment"},
+	}
+	for _, tc := range cases {
+		var cat *swCategory
+		if tc.raw != "" {
+			cat = &swCategory{Name: tc.raw}
+		}
+		if got := mapSplitwiseCategory(cat); got != tc.want {
+			t.Errorf("mapSplitwiseCategory(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
