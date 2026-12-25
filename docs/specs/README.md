@@ -1,6 +1,6 @@
 # SplitLedger Specifications
 
-SplitLedger is a couple-first shared expense ledger designed primarily for two people while cleanly supporting occasional 3+ person friend or trip groups. It runs as a responsive **desktop and mobile installable web app (PWA)** covering iPhone, Android, and desktop browsers from a single codebase.
+SplitLedger is a shared expense ledger for households, partners, and small groups. It runs as a responsive **desktop and mobile installable web app (PWA)** covering iPhone, Android, and desktop browsers from a single codebase.
 
 These documents are **living specifications** describing the target design of the system. Executable acceptance criteria live alongside them in [`specs/`](../../specs/).
 

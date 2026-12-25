@@ -1881,7 +1881,7 @@ export function App() {
             <div>
               <h1 className="brand-title">SplitLedger</h1>
               <p className="brand-subtitle">
-                Couple-first shared expense ledger with per-user settlement lines.
+                Shared expense ledger for splitting bills and settling up.
               </p>
             </div>
           </div>
@@ -2000,7 +2000,7 @@ export function App() {
           <div>
             <h1 className="brand-title">SplitLedger</h1>
             <p className="brand-subtitle">
-              Shared expenses &amp; personal settlement lines
+              Shared expenses &amp; settle-up
             </p>
           </div>
         </div>
