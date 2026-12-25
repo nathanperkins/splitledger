@@ -41,26 +41,31 @@ type TransferSuggestionDTO struct {
 
 // OpenExpenseSummaryDTO describes an unsettled expense above the caller's settlement line.
 type OpenExpenseSummaryDTO struct {
-	ID           string             `json:"id"`
-	Payee        string             `json:"payee"`
-	Description  string             `json:"description"`
-	Icon         string             `json:"icon"`
-	Category     string             `json:"category"`
-	Tags         []string           `json:"tags"`
-	Metadata     map[string]string  `json:"metadata"`
-	ExpenseDate  string             `json:"expense_date"`
-	AmountMinor  int64              `json:"amount_minor"`
-	Currency     string             `json:"currency"`
-	PaidByUserID string             `json:"paid_by_user_id"`
-	PaidByName   string             `json:"paid_by_name"`
-	SplitMode    string             `json:"split_mode"`
-	UserNetMinor int64              `json:"user_net_minor"`
-	IsBackdated  bool               `json:"is_backdated"`
-	CommentCount int64              `json:"comment_count"`
-	Reactions    []ReactionGroupDTO `json:"reactions"`
-	Splits       []ExpenseSplitDTO  `json:"splits"`
-	CreatedAt    string             `json:"created_at"`
-	UpdatedAt    string             `json:"updated_at"`
+	ID                  string             `json:"id"`
+	Payee               string             `json:"payee"`
+	Description         string             `json:"description"`
+	Icon                string             `json:"icon"`
+	Category            string             `json:"category"`
+	Tags                []string           `json:"tags"`
+	Metadata            map[string]string  `json:"metadata"`
+	ExpenseDate         string             `json:"expense_date"`
+	AmountMinor         int64              `json:"amount_minor"`
+	Currency            string             `json:"currency"`
+	OriginalAmountMinor *int64             `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string             `json:"original_currency,omitempty"`
+	FXRate              string             `json:"fx_rate,omitempty"`
+	FXRateDate          string             `json:"fx_rate_date,omitempty"`
+	FXSource            string             `json:"fx_source,omitempty"`
+	PaidByUserID        string             `json:"paid_by_user_id"`
+	PaidByName          string             `json:"paid_by_name"`
+	SplitMode           string             `json:"split_mode"`
+	UserNetMinor        int64              `json:"user_net_minor"`
+	IsBackdated         bool               `json:"is_backdated"`
+	CommentCount        int64              `json:"comment_count"`
+	Reactions           []ReactionGroupDTO `json:"reactions"`
+	Splits              []ExpenseSplitDTO  `json:"splits"`
+	CreatedAt           string             `json:"created_at"`
+	UpdatedAt           string             `json:"updated_at"`
 }
 
 // SettledItemDTO describes a locked expense snapshot beneath the caller's settlement line.
@@ -93,18 +98,24 @@ type SettledItemDTO struct {
 
 // SettlementDTO describes a recorded payment between two group members.
 type SettlementDTO struct {
-	ID          string `json:"id"`
-	GroupID     string `json:"group_id"`
-	FromUserID  string `json:"from_user_id"`
-	FromName    string `json:"from_name"`
-	ToUserID    string `json:"to_user_id"`
-	ToName      string `json:"to_name"`
-	AmountMinor int64  `json:"amount_minor"`
-	Method      string `json:"method" enum:"venmo,zelle,cash,bank"`
-	Note        string `json:"note"`
-	SettledDate string `json:"settled_date"`
-	CreatedBy   string `json:"created_by"`
-	CreatedAt   string `json:"created_at"`
+	ID                  string `json:"id"`
+	GroupID             string `json:"group_id"`
+	FromUserID          string `json:"from_user_id"`
+	FromName            string `json:"from_name"`
+	ToUserID            string `json:"to_user_id"`
+	ToName              string `json:"to_name"`
+	AmountMinor         int64  `json:"amount_minor"`
+	Currency            string `json:"currency"`
+	OriginalAmountMinor *int64 `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string `json:"original_currency,omitempty"`
+	FXRate              string `json:"fx_rate,omitempty"`
+	FXRateDate          string `json:"fx_rate_date,omitempty"`
+	FXSource            string `json:"fx_source,omitempty"`
+	Method              string `json:"method" enum:"venmo,zelle,cash,bank"`
+	Note                string `json:"note"`
+	SettledDate         string `json:"settled_date"`
+	CreatedBy           string `json:"created_by"`
+	CreatedAt           string `json:"created_at"`
 }
 
 // SettledSettlementDTO describes a recorded payment closed beneath a caller's checkpoint.
@@ -116,6 +127,12 @@ type SettledSettlementDTO struct {
 	ToUserID              string `json:"to_user_id"`
 	ToName                string `json:"to_name"`
 	AmountMinor           int64  `json:"amount_minor"`
+	Currency              string `json:"currency"`
+	OriginalAmountMinor   *int64 `json:"original_amount_minor,omitempty"`
+	OriginalCurrency      string `json:"original_currency,omitempty"`
+	FXRate                string `json:"fx_rate,omitempty"`
+	FXRateDate            string `json:"fx_rate_date,omitempty"`
+	FXSource              string `json:"fx_source,omitempty"`
 	Method                string `json:"method" enum:"venmo,zelle,cash,bank"`
 	Note                  string `json:"note"`
 	SettledDate           string `json:"settled_date"`
@@ -130,6 +147,7 @@ type SettledSettlementDTO struct {
 // LedgerResponse represents the caller's personalized ledger feed with per-user settlement lines.
 type LedgerResponse struct {
 	GroupID             string                  `json:"group_id"`
+	Currency            string                  `json:"currency"`
 	YourBalanceMinor    int64                   `json:"your_balance_minor"`
 	OpenCycleNetMinor   int64                   `json:"open_cycle_net_minor"`
 	SimplifyDebts       bool                    `json:"simplify_debts"`
@@ -181,12 +199,15 @@ type getLedgerOutput struct {
 type createSettlementInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		FromUserID  string `json:"from_user_id" minLength:"1" maxLength:"128" doc:"Sender user ID"`
-		ToUserID    string `json:"to_user_id" minLength:"1" maxLength:"128" doc:"Recipient user ID"`
-		AmountMinor int64  `json:"amount_minor" minimum:"1" doc:"Settlement amount in cents"`
-		Method      string `json:"method" enum:"venmo,zelle,cash,bank" doc:"Payment method"`
-		Note        string `json:"note,omitempty" maxLength:"500" doc:"Optional note"`
-		SettledDate string `json:"settled_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
+		FromUserID  string  `json:"from_user_id" minLength:"1" maxLength:"128" doc:"Sender user ID"`
+		ToUserID    string  `json:"to_user_id" minLength:"1" maxLength:"128" doc:"Recipient user ID"`
+		AmountMinor int64   `json:"amount_minor" minimum:"1" doc:"Settlement amount in minor units of currency"`
+		Currency    *string `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (USD or JPY; defaults to group primary currency)"`
+		FXRate      *string `json:"fx_rate,omitempty" maxLength:"64" doc:"Optional manual exchange rate override (1 input currency = rate group currency)"`
+		FXRateDate  *string `json:"fx_rate_date,omitempty" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for manual FX rate"`
+		Method      string  `json:"method" enum:"venmo,zelle,cash,bank" doc:"Payment method"`
+		Note        string  `json:"note,omitempty" maxLength:"500" doc:"Optional note"`
+		SettledDate string  `json:"settled_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
 	}
 }
 
@@ -273,19 +294,32 @@ func (s *server) registerSettlementRoutes(humaAPI huma.API) {
 }
 
 func settlementToDTO(st sqlc.Settlement, names map[string]string) SettlementDTO {
+	origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
+		st.OriginalAmountMinor, st.OriginalCurrency, st.FxRate, st.FxRateDate, st.FxSource,
+	)
+	currency := strings.TrimSpace(st.Currency)
+	if currency == "" {
+		currency = ledger.DefaultCurrency
+	}
 	return SettlementDTO{
-		ID:          st.ID,
-		GroupID:     st.GroupID,
-		FromUserID:  st.FromUserID,
-		FromName:    names[st.FromUserID],
-		ToUserID:    st.ToUserID,
-		ToName:      names[st.ToUserID],
-		AmountMinor: st.AmountMinor,
-		Method:      st.Method,
-		Note:        st.Note,
-		SettledDate: st.SettledDate,
-		CreatedBy:   st.CreatedBy,
-		CreatedAt:   st.CreatedAt,
+		ID:                  st.ID,
+		GroupID:             st.GroupID,
+		FromUserID:          st.FromUserID,
+		FromName:            names[st.FromUserID],
+		ToUserID:            st.ToUserID,
+		ToName:              names[st.ToUserID],
+		AmountMinor:         st.AmountMinor,
+		Currency:            currency,
+		OriginalAmountMinor: origAmt,
+		OriginalCurrency:    origCurr,
+		FXRate:              fxRate,
+		FXRateDate:          fxRateDate,
+		FXSource:            fxSource,
+		Method:              st.Method,
+		Note:                st.Note,
+		SettledDate:         st.SettledDate,
+		CreatedBy:           st.CreatedBy,
+		CreatedAt:           st.CreatedAt,
 	}
 }
 
@@ -586,27 +620,35 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			})
 		}
 
+		origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
+			exp.OriginalAmountMinor, exp.OriginalCurrency, exp.FxRate, exp.FxRateDate, exp.FxSource,
+		)
 		openExpenses = append(openExpenses, OpenExpenseSummaryDTO{
-			ID:           exp.ID,
-			Payee:        exp.Payee,
-			Description:  exp.Description,
-			Icon:         exp.Icon,
-			Category:     expCategory,
-			Tags:         tags,
-			Metadata:     parseMetadataJSON(exp.MetadataJson),
-			ExpenseDate:  exp.ExpenseDate,
-			AmountMinor:  exp.AmountMinor,
-			Currency:     exp.Currency,
-			PaidByUserID: exp.PaidByUserID,
-			PaidByName:   members.Names[exp.PaidByUserID],
-			SplitMode:    exp.SplitMode,
-			UserNetMinor: userNet,
-			IsBackdated:  isBackdated,
-			CommentCount: commentCounts[exp.ID],
-			Reactions:    groupReactions(expReactions[exp.ID], members.Names, caller.ID),
-			Splits:       splitsDTO,
-			CreatedAt:    exp.CreatedAt,
-			UpdatedAt:    exp.UpdatedAt,
+			ID:                  exp.ID,
+			Payee:               exp.Payee,
+			Description:         exp.Description,
+			Icon:                exp.Icon,
+			Category:            expCategory,
+			Tags:                tags,
+			Metadata:            parseMetadataJSON(exp.MetadataJson),
+			ExpenseDate:         exp.ExpenseDate,
+			AmountMinor:         exp.AmountMinor,
+			Currency:            exp.Currency,
+			OriginalAmountMinor: origAmt,
+			OriginalCurrency:    origCurr,
+			FXRate:              fxRate,
+			FXRateDate:          fxRateDate,
+			FXSource:            fxSource,
+			PaidByUserID:        exp.PaidByUserID,
+			PaidByName:          members.Names[exp.PaidByUserID],
+			SplitMode:           exp.SplitMode,
+			UserNetMinor:        userNet,
+			IsBackdated:         isBackdated,
+			CommentCount:        commentCounts[exp.ID],
+			Reactions:           groupReactions(expReactions[exp.ID], members.Names, caller.ID),
+			Splits:              splitsDTO,
+			CreatedAt:           exp.CreatedAt,
+			UpdatedAt:           exp.UpdatedAt,
 		})
 	}
 
@@ -715,6 +757,13 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 						continue
 					}
 				}
+				origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
+					st.OriginalAmountMinor, st.OriginalCurrency, st.FxRate, st.FxRateDate, st.FxSource,
+				)
+				stCurrency := strings.TrimSpace(st.Currency)
+				if stCurrency == "" {
+					stCurrency = ledger.DefaultCurrency
+				}
 				settledSettlements = append(settledSettlements, SettledSettlementDTO{
 					ID:                    st.ID,
 					GroupID:               st.GroupID,
@@ -723,6 +772,12 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 					ToUserID:              st.ToUserID,
 					ToName:                toName,
 					AmountMinor:           st.AmountMinor,
+					Currency:              stCurrency,
+					OriginalAmountMinor:   origAmt,
+					OriginalCurrency:      origCurr,
+					FXRate:                fxRate,
+					FXRateDate:            fxRateDate,
+					FXSource:              fxSource,
 					Method:                st.Method,
 					Note:                  st.Note,
 					SettledDate:           st.SettledDate,
@@ -893,9 +948,14 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		dueRecurring = append(dueRecurring, dto)
 	}
 
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
 	return &getLedgerOutput{
 		Body: LedgerResponse{
 			GroupID:             group.ID,
+			Currency:            groupCurr,
 			YourBalanceMinor:    balances[caller.ID],
 			OpenCycleNetMinor:   cycleNet.Int64(),
 			SimplifyDebts:       group.SimplifyDebts == 1,
@@ -934,6 +994,7 @@ func (s *server) createSettlementTx(
 	fromID, toID string,
 	amountMinor int64,
 	method, note, settledDate, now string,
+	fxRes *resolvedFX,
 ) (createSettlementTxResult, error) {
 	st, err := q.CreateSettlement(ctx, sqlc.CreateSettlementParams{
 		ID:          db.NewID(),
@@ -949,6 +1010,36 @@ func (s *server) createSettlementTx(
 	})
 	if err != nil {
 		return createSettlementTxResult{}, err
+	}
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+	if fxRes != nil {
+		origAmt, origCurr, fxRate, fxRateDate, fxSource := fxRes.dbColumns()
+		st, err = q.SetSettlementFX(ctx, sqlc.SetSettlementFXParams{
+			Currency:            fxRes.canonicalCurrency,
+			OriginalAmountMinor: origAmt,
+			OriginalCurrency:    origCurr,
+			FxRate:              fxRate,
+			FxRateDate:          fxRateDate,
+			FxSource:            fxSource,
+			ID:                  st.ID,
+			GroupID:             group.ID,
+		})
+		if err != nil {
+			return createSettlementTxResult{}, err
+		}
+	} else if groupCurr != st.Currency {
+		st, err = q.SetSettlementFX(ctx, sqlc.SetSettlementFXParams{
+			Currency: groupCurr,
+			FxSource: "",
+			ID:       st.ID,
+			GroupID:  group.ID,
+		})
+		if err != nil {
+			return createSettlementTxResult{}, err
+		}
 	}
 
 	dd, err := loadGroupDomainData(ctx, q, group.ID)
@@ -979,7 +1070,7 @@ func (s *server) createSettlementTx(
 	}
 
 	summary := fmt.Sprintf("%s paid %s %s via %s",
-		members.Names[fromID], members.Names[toID], ledger.FormatMinor(st.AmountMinor), st.Method)
+		members.Names[fromID], members.Names[toID], ledger.FormatMinorCurrency(st.AmountMinor, st.Currency), st.Method)
 	pushBody := summary
 	if len(newCheckpoints) > 0 {
 		pushBody = fmt.Sprintf("%s — Settlement Line checkpoint stamped", summary)
@@ -1044,7 +1135,8 @@ func (s *server) createSettlementTx(
 }
 
 func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlementInput) (*createSettlementOutput, error) {
-	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+	_, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1060,8 +1152,25 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
+	groupCurrency := strings.TrimSpace(preGroup.Currency)
+	if groupCurrency == "" {
+		groupCurrency = ledger.DefaultCurrency
+	}
+	inputCurrency, err := validateCurrencyPtr(in.Body.Currency, groupCurrency)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
 	method := strings.TrimSpace(in.Body.Method)
+	if method == "venmo" && (groupCurrency != ledger.DefaultCurrency || inputCurrency != ledger.DefaultCurrency) {
+		return nil, huma.Error422UnprocessableEntity("Venmo settlements are only supported in USD for USD groups")
+	}
 	note := strings.TrimSpace(in.Body.Note)
+
+	// Resolve FX rate strictly BEFORE opening SQLite write lock.
+	fxRes, err := s.resolveFXInput(ctx, inputCurrency, groupCurrency, settledDate, in.Body.AmountMinor, in.Body.FXRate, in.Body.FXRateDate)
+	if err != nil {
+		return nil, err
+	}
 
 	var (
 		res       createSettlementTxResult
@@ -1072,6 +1181,16 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
+		}
+		txGroupCurr := strings.TrimSpace(group.Currency)
+		if txGroupCurr == "" {
+			txGroupCurr = ledger.DefaultCurrency
+		}
+		if txGroupCurr != fxRes.canonicalCurrency {
+			return huma.Error409Conflict("group currency changed while recording settlement; please retry")
+		}
+		if method == "venmo" && (txGroupCurr != ledger.DefaultCurrency || inputCurrency != ledger.DefaultCurrency) {
+			return huma.Error422UnprocessableEntity("Venmo settlements are only supported in USD for USD groups")
 		}
 		actorID = caller.ID
 		groupName = group.Name
@@ -1086,7 +1205,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 			return huma.Error422UnprocessableEntity("to_user_id must be a group member")
 		}
 
-		res, err = s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, in.Body.AmountMinor, method, note, settledDate, db.NowRFC3339())
+		res, err = s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, fxRes.canonicalAmountMinor, method, note, settledDate, db.NowRFC3339(), &fxRes)
 		return err
 	})
 	if err != nil {
@@ -1162,6 +1281,13 @@ func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*v
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
+		}
+		groupCurr := strings.TrimSpace(group.Currency)
+		if groupCurr == "" {
+			groupCurr = ledger.DefaultCurrency
+		}
+		if groupCurr != ledger.DefaultCurrency {
+			return huma.Error422UnprocessableEntity("Venmo deep links are only supported for USD groups")
 		}
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {

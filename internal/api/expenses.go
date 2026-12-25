@@ -17,6 +17,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/storage"
@@ -72,16 +73,18 @@ type createExpenseInput struct {
 		Tags               []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags (max 20, <= 64 bytes each)"`
 		Metadata           map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
 		AmountMinor        int64              `json:"amount_minor,omitempty" minimum:"0" doc:"Total amount in cents (optional only for itemized mode)"`
-		Currency           *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD; only USD supported)"`
+		Currency           *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (USD or JPY; defaults to group primary currency)"`
+		FXRate             *string            `json:"fx_rate,omitempty" maxLength:"64" doc:"Optional manual exchange rate override (1 input currency = rate group currency)"`
+		FXRateDate         *string            `json:"fx_rate_date,omitempty" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for manual FX rate"`
 		PaidByUserID       string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the payer"`
 		SplitMode          string             `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized" doc:"Split mode (omit to apply group default)"`
 		Participants       []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
-		ExactMinor         map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
+		ExactMinor         map[string]int64   `json:"exact_minor,omitempty" doc:"Exact minor-unit amounts per user ID"`
 		Percents           map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
 		Shares             map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
 		Items              []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200" doc:"Optional line items (used for split math in itemized mode; stored for visibility and item refunds in any mode)"`
-		TaxMinor           int64              `json:"tax_minor,omitempty" minimum:"0" doc:"Optional tax amount in cents"`
-		TipMinor           int64              `json:"tip_minor,omitempty" minimum:"0" doc:"Optional tip amount in cents"`
+		TaxMinor           int64              `json:"tax_minor,omitempty" minimum:"0" doc:"Optional tax amount in minor units"`
+		TipMinor           int64              `json:"tip_minor,omitempty" minimum:"0" doc:"Optional tip amount in minor units"`
 		ReceiptURI         string             `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional local:// receipt attachment URI"`
 		Comment            string             `json:"comment,omitempty" maxLength:"2000" doc:"Optional initial comment"`
 		RepeatMonthly      bool               `json:"repeat_monthly,omitempty" doc:"When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses)"`
@@ -99,6 +102,8 @@ type expenseEditFieldsBody struct {
 	Metadata     map[string]string  `json:"metadata,omitempty"`
 	AmountMinor  *int64             `json:"amount_minor,omitempty" minimum:"0"`
 	Currency     *string            `json:"currency,omitempty" maxLength:"8"`
+	FXRate       *string            `json:"fx_rate,omitempty" maxLength:"64"`
+	FXRateDate   *string            `json:"fx_rate_date,omitempty" maxLength:"10"`
 	PaidByUserID *string            `json:"paid_by_user_id,omitempty" maxLength:"128"`
 	SplitMode    *string            `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized"`
 	Participants []string           `json:"participants,omitempty" maxItems:"50"`
@@ -393,7 +398,8 @@ func (s *server) handleGetGroupSuggestions(ctx context.Context, in *groupSuggest
 }
 
 func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput) (*expenseDetailOutput, error) {
-	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+	_, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -405,7 +411,11 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
-	currency, err := validateCurrencyPtr(in.Body.Currency, ledger.DefaultCurrency)
+	groupCurrency := strings.TrimSpace(preGroup.Currency)
+	if groupCurrency == "" {
+		groupCurrency = ledger.DefaultCurrency
+	}
+	inputCurrency, err := validateCurrencyPtr(in.Body.Currency, groupCurrency)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -427,6 +437,20 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		receiptURI = sql.NullString{String: rawURI, Valid: true}
 	}
 
+	// Fetch/validate FX rate strictly BEFORE acquiring the SQLite write lock.
+	fxRes, err := s.resolveFXInput(ctx, inputCurrency, groupCurrency, expDate, in.Body.AmountMinor, in.Body.FXRate, in.Body.FXRateDate)
+	if err != nil {
+		return nil, err
+	}
+	if fxRes.isForeign && strings.TrimSpace(in.Body.SplitMode) == string(ledger.SplitItemized) {
+		return nil, huma.Error422UnprocessableEntity("foreign-currency itemized expenses are not supported; enter line items in " + groupCurrency)
+	}
+	exactMinor, err := resolveExactSplitsForFX(in.Body.ExactMinor, fxRes)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	canonicalAmount := fxRes.canonicalAmountMinor
+
 	commentText := strings.TrimSpace(in.Body.Comment)
 	icon := strings.TrimSpace(in.Body.Icon)
 
@@ -440,6 +464,13 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
+		}
+		txGroupCurr := strings.TrimSpace(group.Currency)
+		if txGroupCurr == "" {
+			txGroupCurr = ledger.DefaultCurrency
+		}
+		if txGroupCurr != fxRes.canonicalCurrency {
+			return huma.Error409Conflict("group currency changed while saving expense; please retry")
 		}
 		actorID = caller.ID
 		groupName = group.Name
@@ -458,8 +489,8 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 
 		mode, splitRes, dtoItems, err := computeSplitsForCreate(
 			group, members,
-			in.Body.AmountMinor, in.Body.SplitMode,
-			in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
+			canonicalAmount, in.Body.SplitMode,
+			in.Body.Participants, exactMinor, in.Body.Percents, in.Body.Shares,
 			in.Body.Items, in.Body.TaxMinor, in.Body.TipMinor,
 		)
 		if err != nil {
@@ -546,7 +577,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			}
 			ruleSplitMode, ruleSplitCfg := buildRecurringSplitConfig(
 				in.Body.SplitMode, mode, splitRes,
-				in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
+				in.Body.Participants, exactMinor, in.Body.Percents, in.Body.Shares,
 			)
 			ruleRow, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
 				ID:              db.NewID(),
@@ -557,7 +588,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				Category:        category,
 				TagsJson:        marshalJSONString(normTags, "[]"),
 				AmountMinor:     splitRes.TotalMinor,
-				Currency:        currency,
+				Currency:        fxRes.canonicalCurrency,
 				PaidByUserID:    paidBy,
 				SplitMode:       ruleSplitMode,
 				SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
@@ -591,7 +622,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 			MetadataJson:      marshalJSONString(metadata, "{}"),
 			ExpenseDate:       expDate,
 			AmountMinor:       splitRes.TotalMinor,
-			Currency:          currency,
+			Currency:          fxRes.canonicalCurrency,
 			PaidByUserID:      paidBy,
 			SplitMode:         mode,
 			TaxMinor:          taxMinor,
@@ -608,6 +639,22 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				return huma.Error409Conflict("receipt_uri is already attached to another expense")
 			}
 			return err
+		}
+		if fxRes.isForeign {
+			origAmt, origCurr, fxRate, fxRateDate, fxSource := fxRes.dbColumns()
+			if _, err := q.SetExpenseFX(ctx, sqlc.SetExpenseFXParams{
+				Currency:            fxRes.canonicalCurrency,
+				OriginalAmountMinor: origAmt,
+				OriginalCurrency:    origCurr,
+				FxRate:              fxRate,
+				FxRateDate:          fxRateDate,
+				FxSource:            fxSource,
+				UpdatedAt:           now,
+				ID:                  expID,
+				GroupID:             group.ID,
+			}); err != nil {
+				return err
+			}
 		}
 
 		for _, sh := range splitRes.Shares {
@@ -636,19 +683,35 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		}
 
 		title := expenseDisplayTitle(payee, desc)
-		auditAfter := expenseAuditState{
-			Payee:        payee,
-			Description:  desc,
-			ExpenseDate:  expDate,
-			AmountMinor:  splitRes.TotalMinor,
-			PaidByUserID: paidBy,
-			SplitMode:    mode,
-			Splits:       splitRes.OwedByUser,
-			Category:     category,
-			Tags:         normTags,
-			Metadata:     metadata,
+		var auditOrigAmt *int64
+		var auditOrigCurr, auditFXRate, auditFXDate, auditFXSrc string
+		if fxRes.isForeign {
+			v := fxRes.originalAmountMinor
+			auditOrigAmt = &v
+			auditOrigCurr = fxRes.originalCurrency
+			auditFXRate = fxRes.fxRate
+			auditFXDate = fxRes.fxRateDate
+			auditFXSrc = fxRes.fxSource
 		}
-		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, ledger.FormatMinor(splitRes.TotalMinor))
+		auditAfter := expenseAuditState{
+			Payee:               payee,
+			Description:         desc,
+			ExpenseDate:         expDate,
+			AmountMinor:         splitRes.TotalMinor,
+			Currency:            fxRes.canonicalCurrency,
+			OriginalAmountMinor: auditOrigAmt,
+			OriginalCurrency:    auditOrigCurr,
+			FXRate:              auditFXRate,
+			FXRateDate:          auditFXDate,
+			FXSource:            auditFXSrc,
+			PaidByUserID:        paidBy,
+			SplitMode:           mode,
+			Splits:              splitRes.OwedByUser,
+			Category:            category,
+			Tags:                normTags,
+			Metadata:            metadata,
+		}
+		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, ledger.FormatMinorCurrency(splitRes.TotalMinor, fxRes.canonicalCurrency))
 		pushBody = summary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
@@ -682,7 +745,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 				EntityID:    createdRule.ID,
 				Action:      "recurring_created",
 				ActorUserID: caller.ID,
-				Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, ledger.FormatMinor(splitRes.TotalMinor), createdRule.Frequency),
+				Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, ledger.FormatMinorCurrency(splitRes.TotalMinor, fxRes.canonicalCurrency), createdRule.Frequency),
 				BeforeJson:  sql.NullString{},
 				AfterJson:   sql.NullString{String: marshalJSONString(recurringAudit, "{}"), Valid: true},
 				CreatedAt:   now,
@@ -774,16 +837,158 @@ func (s *server) handleGetExpense(ctx context.Context, in *expensePathInput) (*e
 	return &expenseDetailOutput{Body: detail}, nil
 }
 
+type expensePatchFXPrep struct {
+	fxUpdate            *resolvedFX
+	expectedGroupCurr   string
+	usedExistingOrigAmt bool
+	existingOrigAmt     int64
+	existingOrigCurr    string
+	usedExistingExpDate bool
+	existingExpDate     string
+}
+
+func (s *server) prepareExpensePatchFX(
+	ctx context.Context,
+	groupID string,
+	expenseID string,
+	fields expenseEditFieldsBody,
+) (expensePatchFXPrep, error) {
+	touchesFX := fields.Currency != nil || fields.AmountMinor != nil || fields.FXRate != nil || fields.FXRateDate != nil
+	if !touchesFX {
+		return expensePatchFXPrep{}, nil
+	}
+
+	// Validate explicit currency syntax up front (e.g. rejects "EUR" or "   ").
+	if fields.Currency != nil {
+		if _, err := ledger.ValidateSupportedCurrency(*fields.Currency); err != nil {
+			return expensePatchFXPrep{}, huma.Error422UnprocessableEntity(err.Error())
+		}
+	}
+
+	var (
+		group    sqlc.Group
+		existing sqlc.Expense
+	)
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		_, g, err := s.requireGroupMemberTx(ctx, q, groupID)
+		if err != nil {
+			return err
+		}
+		exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      expenseID,
+			GroupID: g.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("expense not found")
+			}
+			return err
+		}
+		if exp.DeletedAt.Valid {
+			return huma.Error409Conflict("cannot edit a deleted expense")
+		}
+		group = g
+		existing = exp
+		return nil
+	})
+	if err != nil {
+		return expensePatchFXPrep{}, err
+	}
+
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+
+	effDate := existing.ExpenseDate
+	usedExistingExpDate := fields.ExpenseDate == nil
+	if fields.ExpenseDate != nil {
+		parsed, err := validateISODate(*fields.ExpenseDate)
+		if err != nil {
+			return expensePatchFXPrep{}, huma.Error422UnprocessableEntity(err.Error())
+		}
+		effDate = parsed
+	}
+
+	var inputCurr string
+	switch {
+	case fields.Currency != nil:
+		inputCurr, _ = ledger.ValidateSupportedCurrency(*fields.Currency)
+	case (fields.FXRate != nil && strings.TrimSpace(*fields.FXRate) != "") || (fields.FXRateDate != nil && strings.TrimSpace(*fields.FXRateDate) != "" && fields.AmountMinor == nil):
+		if existing.OriginalCurrency.Valid && existing.OriginalCurrency.String != groupCurr {
+			inputCurr = existing.OriginalCurrency.String
+		} else {
+			inputCurr = groupCurr
+		}
+	default:
+		// Editing amount_minor without specifying currency edits the canonical group-currency amount
+		// and clears any stale FX metadata.
+		inputCurr = groupCurr
+	}
+
+	var (
+		origAmt             int64
+		usedExistingOrigAmt bool
+	)
+	if inputCurr != groupCurr {
+		if fields.AmountMinor != nil {
+			origAmt = *fields.AmountMinor
+		} else if existing.OriginalCurrency.Valid && existing.OriginalCurrency.String == inputCurr && existing.OriginalAmountMinor.Valid {
+			origAmt = existing.OriginalAmountMinor.Int64
+			usedExistingOrigAmt = true
+		} else {
+			return expensePatchFXPrep{}, huma.Error422UnprocessableEntity("amount_minor is required when changing expense currency to " + inputCurr)
+		}
+	} else if fields.AmountMinor != nil {
+		origAmt = *fields.AmountMinor
+	}
+
+	manualRate := fields.FXRate
+	if manualRate == nil && inputCurr != groupCurr && fields.Currency == nil && fields.AmountMinor == nil && fields.FXRateDate != nil &&
+		existing.OriginalCurrency.Valid && existing.OriginalCurrency.String == inputCurr && existing.FxSource == fx.SourceManual && existing.FxRate.Valid {
+		r := existing.FxRate.String
+		manualRate = &r
+	}
+
+	fxRes, err := s.resolveFXInput(ctx, inputCurr, groupCurr, effDate, origAmt, manualRate, fields.FXRateDate)
+	if err != nil {
+		return expensePatchFXPrep{}, err
+	}
+	return expensePatchFXPrep{
+		fxUpdate:            &fxRes,
+		expectedGroupCurr:   groupCurr,
+		usedExistingOrigAmt: usedExistingOrigAmt,
+		existingOrigAmt:     existing.OriginalAmountMinor.Int64,
+		existingOrigCurr:    existing.OriginalCurrency.String,
+		usedExistingExpDate: usedExistingExpDate && fxRes.isForeign,
+		existingExpDate:     existing.ExpenseDate,
+	}, nil
+}
+
 func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseInput) (*editPreviewOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
 
+	fxPrep, err := s.prepareExpensePatchFX(ctx, in.GroupID, in.ExpenseID, in.Body)
+	if err != nil {
+		return nil, err
+	}
+
 	var resp EditPreviewResponse
-	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
+		}
+		if fxPrep.fxUpdate != nil {
+			txGroupCurr := strings.TrimSpace(group.Currency)
+			if txGroupCurr == "" {
+				txGroupCurr = ledger.DefaultCurrency
+			}
+			if txGroupCurr != fxPrep.expectedGroupCurr {
+				return huma.Error409Conflict("group currency changed while previewing edit; please retry")
+			}
 		}
 		existing, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      in.ExpenseID,
@@ -862,11 +1067,30 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 			return err
 		}
 
+		patchAmountMinor := in.Body.AmountMinor
+		patchExactMinor := in.Body.ExactMinor
+		if fxPrep.fxUpdate != nil && fxPrep.fxUpdate.isForeign {
+			effMode := existing.SplitMode
+			if in.Body.SplitMode != nil && strings.TrimSpace(*in.Body.SplitMode) != "" {
+				effMode = strings.TrimSpace(*in.Body.SplitMode)
+			}
+			if effMode == string(ledger.SplitItemized) {
+				return huma.Error422UnprocessableEntity("foreign-currency itemized expenses are not supported; enter line items in " + fxPrep.fxUpdate.canonicalCurrency)
+			}
+			canon := fxPrep.fxUpdate.canonicalAmountMinor
+			patchAmountMinor = &canon
+			convertedExact, convErr := resolveExactSplitsForFX(patchExactMinor, *fxPrep.fxUpdate)
+			if convErr != nil {
+				return huma.Error422UnprocessableEntity(convErr.Error())
+			}
+			patchExactMinor = convertedExact
+		}
+
 		_, splitRes, _, _, _, _, err := computeSplitsForPatch(existing, existingSplits, existingItems, members, splitPatchParams{
-			AmountMinor:  in.Body.AmountMinor,
+			AmountMinor:  patchAmountMinor,
 			SplitMode:    in.Body.SplitMode,
 			Participants: in.Body.Participants,
-			ExactMinor:   in.Body.ExactMinor,
+			ExactMinor:   patchExactMinor,
 			Percents:     in.Body.Percents,
 			Shares:       in.Body.Shares,
 			Items:        in.Body.Items,
@@ -979,6 +1203,7 @@ func (s *server) applyExpenseUpdateTx(
 	existing sqlc.Expense,
 	fields expenseEditFieldsBody,
 	summarySuffix string,
+	fxUpdate *resolvedFX,
 ) (expenseUpdateResult, error) {
 	if existing.DeletedAt.Valid {
 		return expenseUpdateResult{}, huma.Error409Conflict("cannot edit a deleted expense")
@@ -1055,6 +1280,27 @@ func (s *server) applyExpenseUpdateTx(
 	if err != nil {
 		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
 	}
+	patchAmountMinor := fields.AmountMinor
+	patchExactMinor := fields.ExactMinor
+	if fxUpdate != nil {
+		currency = fxUpdate.canonicalCurrency
+		if fxUpdate.isForeign {
+			effMode := existing.SplitMode
+			if fields.SplitMode != nil && strings.TrimSpace(*fields.SplitMode) != "" {
+				effMode = strings.TrimSpace(*fields.SplitMode)
+			}
+			if effMode == string(ledger.SplitItemized) {
+				return expenseUpdateResult{}, huma.Error422UnprocessableEntity("foreign-currency itemized expenses are not supported; enter line items in " + fxUpdate.canonicalCurrency)
+			}
+			canon := fxUpdate.canonicalAmountMinor
+			patchAmountMinor = &canon
+			convertedExact, convErr := resolveExactSplitsForFX(patchExactMinor, *fxUpdate)
+			if convErr != nil {
+				return expenseUpdateResult{}, huma.Error422UnprocessableEntity(convErr.Error())
+			}
+			patchExactMinor = convertedExact
+		}
+	}
 
 	paidBy := existing.PaidByUserID
 	if fields.PaidByUserID != nil {
@@ -1080,10 +1326,10 @@ func (s *server) applyExpenseUpdateTx(
 
 	mode, splitRes, dtoItems, taxMinor, tipMinor, itemsReplaced, err := computeSplitsForPatch(
 		existing, existingSplits, existingItems, members, splitPatchParams{
-			AmountMinor:  fields.AmountMinor,
+			AmountMinor:  patchAmountMinor,
 			SplitMode:    fields.SplitMode,
 			Participants: fields.Participants,
-			ExactMinor:   fields.ExactMinor,
+			ExactMinor:   patchExactMinor,
 			Percents:     fields.Percents,
 			Shares:       fields.Shares,
 			Items:        fields.Items,
@@ -1111,13 +1357,13 @@ func (s *server) applyExpenseUpdateTx(
 		if amountChanged {
 			refundedBig := computeActiveRefundedBig(expRefunds, "")
 			if big.NewInt(splitRes.TotalMinor).Cmp(refundedBig) < 0 {
-				refundedLabel := refundedBig.String() + " cents"
+				refundedLabel := refundedBig.String() + " minor units"
 				if refundedBig.IsInt64() {
-					refundedLabel = ledger.FormatMinor(refundedBig.Int64())
+					refundedLabel = ledger.FormatMinorCurrency(refundedBig.Int64(), currency)
 				}
 				return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf(
 					"cannot reduce expense amount to %s: %s is already refunded",
-					ledger.FormatMinor(splitRes.TotalMinor),
+					ledger.FormatMinorCurrency(splitRes.TotalMinor, currency),
 					refundedLabel,
 				))
 			}
@@ -1158,7 +1404,7 @@ func (s *server) applyExpenseUpdateTx(
 					}
 					refundedMinor := priorItemMinor[oldIt.ID]
 					if newIt.AmountMinor < refundedMinor && newIt.AmountMinor < oldIt.AmountMinor {
-						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatMinor(newIt.AmountMinor), ledger.FormatMinor(refundedMinor)))
+						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatMinorCurrency(newIt.AmountMinor, currency), ledger.FormatMinorCurrency(refundedMinor, currency)))
 					}
 				}
 			}
@@ -1169,17 +1415,26 @@ func (s *server) applyExpenseUpdateTx(
 	for _, sp := range existingSplits {
 		beforeOwed[sp.UserID] = sp.OwedMinor
 	}
+	beforeOrigAmt, beforeOrigCurr, beforeFXRate, beforeFXDate, beforeFXSrc := fxFieldsFromSQL(
+		existing.OriginalAmountMinor, existing.OriginalCurrency, existing.FxRate, existing.FxRateDate, existing.FxSource,
+	)
 	beforeState := expenseAuditState{
-		Payee:        existing.Payee,
-		Description:  existing.Description,
-		ExpenseDate:  existing.ExpenseDate,
-		AmountMinor:  existing.AmountMinor,
-		PaidByUserID: existing.PaidByUserID,
-		SplitMode:    existing.SplitMode,
-		Splits:       beforeOwed,
-		Category:     existingCategory,
-		Tags:         parseTagsJSON(existing.TagsJson),
-		Metadata:     parseMetadataJSON(existing.MetadataJson),
+		Payee:               existing.Payee,
+		Description:         existing.Description,
+		ExpenseDate:         existing.ExpenseDate,
+		AmountMinor:         existing.AmountMinor,
+		Currency:            existing.Currency,
+		OriginalAmountMinor: beforeOrigAmt,
+		OriginalCurrency:    beforeOrigCurr,
+		FXRate:              beforeFXRate,
+		FXRateDate:          beforeFXDate,
+		FXSource:            beforeFXSrc,
+		PaidByUserID:        existing.PaidByUserID,
+		SplitMode:           existing.SplitMode,
+		Splits:              beforeOwed,
+		Category:            existingCategory,
+		Tags:                parseTagsJSON(existing.TagsJson),
+		Metadata:            parseMetadataJSON(existing.MetadataJson),
 	}
 
 	now := db.NowRFC3339()
@@ -1208,6 +1463,23 @@ func (s *server) applyExpenseUpdateTx(
 			return expenseUpdateResult{}, huma.Error409Conflict("receipt_uri is already attached to another expense")
 		}
 		return expenseUpdateResult{}, err
+	}
+	if fxUpdate != nil {
+		origAmt, origCurr, fxRate, fxRateDate, fxSource := fxUpdate.dbColumns()
+		updated, err = q.SetExpenseFX(ctx, sqlc.SetExpenseFXParams{
+			Currency:            fxUpdate.canonicalCurrency,
+			OriginalAmountMinor: origAmt,
+			OriginalCurrency:    origCurr,
+			FxRate:              fxRate,
+			FxRateDate:          fxRateDate,
+			FxSource:            fxSource,
+			UpdatedAt:           now,
+			ID:                  existing.ID,
+			GroupID:             group.ID,
+		})
+		if err != nil {
+			return expenseUpdateResult{}, err
+		}
 	}
 
 	if err := q.DeleteExpenseSplits(ctx, existing.ID); err != nil {
@@ -1250,11 +1522,30 @@ func (s *server) applyExpenseUpdateTx(
 		return expenseUpdateResult{}, err
 	}
 
+	afterOrigAmt, afterOrigCurr, afterFXRate, afterFXDate, afterFXSrc := fxFieldsFromSQL(
+		updated.OriginalAmountMinor, updated.OriginalCurrency, updated.FxRate, updated.FxRateDate, updated.FxSource,
+	)
+	fxChanged := existing.OriginalAmountMinor != updated.OriginalAmountMinor ||
+		existing.OriginalCurrency != updated.OriginalCurrency ||
+		existing.FxRate != updated.FxRate ||
+		existing.FxSource != updated.FxSource
+
 	title := expenseDisplayTitle(payee, desc)
 	summary := fmt.Sprintf("%s edited %s", caller.Name, title)
 	if existing.AmountMinor != updated.AmountMinor {
 		summary = fmt.Sprintf("%s edited %s (%s → %s)",
-			caller.Name, title, ledger.FormatMinor(existing.AmountMinor), ledger.FormatMinor(updated.AmountMinor))
+			caller.Name, title, ledger.FormatMinorCurrency(existing.AmountMinor, existing.Currency), ledger.FormatMinorCurrency(updated.AmountMinor, updated.Currency))
+	}
+	if fxChanged {
+		if afterOrigAmt != nil && afterOrigCurr != "" {
+			if afterFXRate != "" {
+				summary += fmt.Sprintf(" [FX %s @ %s]", ledger.FormatMinorCurrency(*afterOrigAmt, afterOrigCurr), afterFXRate)
+			} else {
+				summary += fmt.Sprintf(" [FX %s]", ledger.FormatMinorCurrency(*afterOrigAmt, afterOrigCurr))
+			}
+		} else {
+			summary += " [FX cleared]"
+		}
 	}
 	if summarySuffix != "" {
 		summary += summarySuffix
@@ -1264,18 +1555,24 @@ func (s *server) applyExpenseUpdateTx(
 		pushBody = fmt.Sprintf("%s — post-settlement adjustment above the settlement line", summary)
 	}
 	afterState := expenseAuditState{
-		Payee:         updated.Payee,
-		Description:   updated.Description,
-		ExpenseDate:   updated.ExpenseDate,
-		AmountMinor:   updated.AmountMinor,
-		PaidByUserID:  updated.PaidByUserID,
-		SplitMode:     updated.SplitMode,
-		Splits:        splitRes.OwedByUser,
-		Category:      updated.Category,
-		Tags:          tags,
-		Metadata:      metadata,
-		AdjDeltaMinor: adjDelta,
-		AdjDetail:     adjDetail,
+		Payee:               updated.Payee,
+		Description:         updated.Description,
+		ExpenseDate:         updated.ExpenseDate,
+		AmountMinor:         updated.AmountMinor,
+		Currency:            updated.Currency,
+		OriginalAmountMinor: afterOrigAmt,
+		OriginalCurrency:    afterOrigCurr,
+		FXRate:              afterFXRate,
+		FXRateDate:          afterFXDate,
+		FXSource:            afterFXSrc,
+		PaidByUserID:        updated.PaidByUserID,
+		SplitMode:           updated.SplitMode,
+		Splits:              splitRes.OwedByUser,
+		Category:            updated.Category,
+		Tags:                tags,
+		Metadata:            metadata,
+		AdjDeltaMinor:       adjDelta,
+		AdjDetail:           adjDetail,
 	}
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 		ID:          db.NewID(),
@@ -1310,18 +1607,32 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 		return nil, err
 	}
 
+	fxPrep, err := s.prepareExpensePatchFX(ctx, in.GroupID, in.ExpenseID, in.Body)
+	if err != nil {
+		return nil, err
+	}
+
 	var (
 		res       expenseUpdateResult
 		actorID   string
 		groupName string
 	)
-	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
 		actorID = caller.ID
 		groupName = group.Name
+		if fxPrep.fxUpdate != nil {
+			txGroupCurr := strings.TrimSpace(group.Currency)
+			if txGroupCurr == "" {
+				txGroupCurr = ledger.DefaultCurrency
+			}
+			if txGroupCurr != fxPrep.expectedGroupCurr {
+				return huma.Error409Conflict("group currency changed while updating expense; please retry")
+			}
+		}
 		existing, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      in.ExpenseID,
 			GroupID: group.ID,
@@ -1332,7 +1643,14 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			}
 			return err
 		}
-		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "")
+		if fxPrep.usedExistingOrigAmt &&
+			(existing.OriginalAmountMinor.Int64 != fxPrep.existingOrigAmt || existing.OriginalCurrency.String != fxPrep.existingOrigCurr) {
+			return huma.Error409Conflict("expense original amount changed while updating; please retry")
+		}
+		if fxPrep.usedExistingExpDate && existing.ExpenseDate != fxPrep.existingExpDate {
+			return huma.Error409Conflict("expense date changed while updating; please retry")
+		}
+		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "", fxPrep.fxUpdate)
 		return err
 	})
 	if err != nil {
@@ -1433,26 +1751,36 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 			return err
 		}
 
-		summary := fmt.Sprintf("%s deleted %s (%s)", caller.Name, expenseDisplayTitle(deleted.Payee, deleted.Description), ledger.FormatMinor(existing.AmountMinor))
+		summary := fmt.Sprintf("%s deleted %s (%s)", caller.Name, expenseDisplayTitle(deleted.Payee, deleted.Description), ledger.FormatMinorCurrency(existing.AmountMinor, existing.Currency))
 		if adjDelta != 0 || adjDetail != "" {
 			pushBody = fmt.Sprintf("%s — post-settlement adjustment reversal above the settlement line", summary)
 		}
 
+		delOrigAmt, delOrigCurr, delFXRate, delFXDate, delFXSrc := fxFieldsFromSQL(
+			existing.OriginalAmountMinor, existing.OriginalCurrency, existing.FxRate, existing.FxRateDate, existing.FxSource,
+		)
 		beforeState := expenseAuditState{
-			Payee:        existing.Payee,
-			Description:  existing.Description,
-			ExpenseDate:  existing.ExpenseDate,
-			AmountMinor:  existing.AmountMinor,
-			PaidByUserID: existing.PaidByUserID,
-			SplitMode:    existing.SplitMode,
-			Splits:       owed,
-			Category:     existing.Category,
+			Payee:               existing.Payee,
+			Description:         existing.Description,
+			ExpenseDate:         existing.ExpenseDate,
+			AmountMinor:         existing.AmountMinor,
+			Currency:            existing.Currency,
+			OriginalAmountMinor: delOrigAmt,
+			OriginalCurrency:    delOrigCurr,
+			FXRate:              delFXRate,
+			FXRateDate:          delFXDate,
+			FXSource:            delFXSrc,
+			PaidByUserID:        existing.PaidByUserID,
+			SplitMode:           existing.SplitMode,
+			Splits:              owed,
+			Category:            existing.Category,
 		}
 		afterState := expenseAuditState{
 			Payee:         deleted.Payee,
 			Description:   deleted.Description,
 			ExpenseDate:   deleted.ExpenseDate,
 			AmountMinor:   0,
+			Currency:      deleted.Currency,
 			PaidByUserID:  deleted.PaidByUserID,
 			SplitMode:     deleted.SplitMode,
 			Splits:        map[string]int64{},
@@ -1558,17 +1886,26 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			return err
 		}
 
+		resOrigAmt, resOrigCurr, resFXRate, resFXDate, resFXSrc := fxFieldsFromSQL(
+			restored.OriginalAmountMinor, restored.OriginalCurrency, restored.FxRate, restored.FxRateDate, restored.FxSource,
+		)
 		afterState := expenseAuditState{
-			Payee:         restored.Payee,
-			Description:   restored.Description,
-			ExpenseDate:   restored.ExpenseDate,
-			AmountMinor:   restored.AmountMinor,
-			PaidByUserID:  restored.PaidByUserID,
-			SplitMode:     restored.SplitMode,
-			Splits:        owed,
-			Category:      restored.Category,
-			AdjDeltaMinor: adjDelta,
-			AdjDetail:     adjDetail,
+			Payee:               restored.Payee,
+			Description:         restored.Description,
+			ExpenseDate:         restored.ExpenseDate,
+			AmountMinor:         restored.AmountMinor,
+			Currency:            restored.Currency,
+			OriginalAmountMinor: resOrigAmt,
+			OriginalCurrency:    resOrigCurr,
+			FXRate:              resFXRate,
+			FXRateDate:          resFXDate,
+			FXSource:            resFXSrc,
+			PaidByUserID:        restored.PaidByUserID,
+			SplitMode:           restored.SplitMode,
+			Splits:              owed,
+			Category:            restored.Category,
+			AdjDeltaMinor:       adjDelta,
+			AdjDetail:           adjDetail,
 		}
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
@@ -1577,7 +1914,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			EntityID:    restored.ID,
 			Action:      "restored",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatMinor(restored.AmountMinor)),
+			Summary:     fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatMinorCurrency(restored.AmountMinor, restored.Currency)),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,

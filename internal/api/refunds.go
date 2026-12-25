@@ -429,7 +429,8 @@ func (s *server) loadLatestCheckpointDTO(ctx context.Context, q *sqlc.Queries, g
 }
 
 func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) (*refundOutput, error) {
-	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+	_, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -437,9 +438,16 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
-	currency, err := validateCurrencyPtr(in.Body.Currency, ledger.DefaultCurrency)
+	groupCurrency := strings.TrimSpace(preGroup.Currency)
+	if groupCurrency == "" {
+		groupCurrency = ledger.DefaultCurrency
+	}
+	currency, err := validateCurrencyPtr(in.Body.Currency, groupCurrency)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	if currency != groupCurrency {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("refund currency must match group primary currency (%s)", groupCurrency))
 	}
 	mode := ledger.RefundMode(strings.TrimSpace(in.Body.Mode))
 	if !mode.Valid() {
@@ -616,7 +624,7 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			statusLabel = "pending "
 		}
 		summary := fmt.Sprintf("%s logged a %s%s refund",
-			caller.Name, statusLabel, ledger.FormatMinor(created.AmountMinor))
+			caller.Name, statusLabel, ledger.FormatMinorCurrency(created.AmountMinor, created.Currency))
 		if parentTitle != "" {
 			summary += " on " + parentTitle
 		}
@@ -778,10 +786,10 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 
 		parentTitle := expenseDisplayTitle(parent.Payee, parent.Description)
 		action := "refund_updated"
-		summary := fmt.Sprintf("%s updated refund %s (%s)", caller.Name, updated.Description, ledger.FormatMinor(updated.AmountMinor))
+		summary := fmt.Sprintf("%s updated refund %s (%s)", caller.Name, updated.Description, ledger.FormatMinorCurrency(updated.AmountMinor, updated.Currency))
 		if existing.Status == string(ledger.RefundPending) && updated.Status == string(ledger.RefundConfirmed) {
 			action = "refund_confirmed"
-			summary = fmt.Sprintf("%s confirmed %s refund", caller.Name, ledger.FormatMinor(updated.AmountMinor))
+			summary = fmt.Sprintf("%s confirmed %s refund", caller.Name, ledger.FormatMinorCurrency(updated.AmountMinor, updated.Currency))
 			if parentTitle != "" {
 				summary += " on " + parentTitle
 			}
@@ -907,7 +915,7 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 			EntityID:    parent.ID,
 			Action:      "refund_deleted",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s deleted refund %s (%s)", caller.Name, deleted.Description, ledger.FormatMinor(deleted.AmountMinor)),
+			Summary:     fmt.Sprintf("%s deleted refund %s (%s)", caller.Name, deleted.Description, ledger.FormatMinorCurrency(deleted.AmountMinor, deleted.Currency)),
 			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -1021,7 +1029,7 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 		remainingMinor := computeRemainingRefundableMinor(parent.AmountMinor, expRefunds, existing.ID)
 		if existing.AmountMinor > remainingMinor {
 			return huma.Error409Conflict(fmt.Sprintf("cannot restore refund (%s): exceeds remaining refundable balance (%s)",
-				ledger.FormatMinor(existing.AmountMinor), ledger.FormatMinor(remainingMinor)))
+				ledger.FormatMinorCurrency(existing.AmountMinor, existing.Currency), ledger.FormatMinorCurrency(remainingMinor, existing.Currency)))
 		}
 
 		now := db.NowRFC3339()
@@ -1050,7 +1058,7 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 			EntityID:    parent.ID,
 			Action:      "refund_restored",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s restored refund %s (%s)", caller.Name, restored.Description, ledger.FormatMinor(restored.AmountMinor)),
+			Summary:     fmt.Sprintf("%s restored refund %s (%s)", caller.Name, restored.Description, ledger.FormatMinorCurrency(restored.AmountMinor, restored.Currency)),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,

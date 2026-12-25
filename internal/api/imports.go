@@ -76,6 +76,12 @@ type ImportDraftRowDTO struct {
 	Payee                    string            `json:"payee"`
 	Description              string            `json:"description"`
 	AmountMinor              int64             `json:"amount_minor"`
+	Currency                 string            `json:"currency"`
+	OriginalAmountMinor      *int64            `json:"original_amount_minor,omitempty"`
+	OriginalCurrency         string            `json:"original_currency,omitempty"`
+	FXRate                   string            `json:"fx_rate,omitempty"`
+	FXRateDate               string            `json:"fx_rate_date,omitempty"`
+	FXSource                 string            `json:"fx_source,omitempty"`
 	IsRefund                 bool              `json:"is_refund"`
 	IsSettlement             bool              `json:"is_settlement"`
 	SettlementToUserID       string            `json:"settlement_to_user_id,omitempty"`
@@ -1157,6 +1163,23 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			}
 			return txErr
 		}
+		if amountMinor != row.AmountMinor && (row.OriginalAmountMinor.Valid || row.FxSource != "") {
+			rowCurr := strings.TrimSpace(row.Currency)
+			if rowCurr == "" {
+				rowCurr = ledger.DefaultCurrency
+			}
+			if _, txErr := q.SetImportDraftRowFX(ctx, sqlc.SetImportDraftRowFXParams{
+				Currency: rowCurr,
+				FxSource: "",
+				ID:       row.ID,
+				DraftID:  draft.ID,
+			}); txErr != nil {
+				if errors.Is(txErr, sql.ErrNoRows) {
+					return huma.Error409Conflict("cannot edit a committed import draft row")
+				}
+				return txErr
+			}
+		}
 
 		now := db.NowRFC3339()
 		if txErr := q.TouchImportDraftUpdatedAt(ctx, sqlc.TouchImportDraftUpdatedAtParams{
@@ -1532,6 +1555,46 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 	return &commitImportDraftOutput{Body: resp}, nil
 }
 
+func resolvedFXFromDraftRow(row sqlc.ImportDraftRow, groupCurrency string) (resolvedFX, error) {
+	canonCurr := strings.TrimSpace(row.Currency)
+	if canonCurr == "" {
+		canonCurr = groupCurrency
+	}
+	if canonCurr == "" {
+		canonCurr = ledger.DefaultCurrency
+	}
+	if strings.TrimSpace(row.Currency) != "" && groupCurrency != "" && canonCurr != groupCurrency {
+		return resolvedFX{}, huma.Error409Conflict(fmt.Sprintf("import draft row currency (%s) does not match group primary currency (%s)", canonCurr, groupCurrency))
+	}
+	if !row.OriginalAmountMinor.Valid || !row.OriginalCurrency.Valid || row.OriginalCurrency.String == canonCurr {
+		return resolvedFX{
+			isForeign:            false,
+			canonicalCurrency:    canonCurr,
+			canonicalAmountMinor: row.AmountMinor,
+			fxSource:             "",
+		}, nil
+	}
+	fxRate := strings.TrimSpace(row.FxRate.String)
+	fxDate := strings.TrimSpace(row.FxRateDate.String)
+	if !row.FxRate.Valid || fxRate == "" || !row.FxRateDate.Valid || fxDate == "" {
+		return resolvedFX{}, huma.Error422UnprocessableEntity("foreign-currency import draft row is missing fx_rate or fx_rate_date")
+	}
+	fxSrc := strings.TrimSpace(row.FxSource)
+	if fxSrc != "manual" && fxSrc != "frankfurter_v2" {
+		return resolvedFX{}, huma.Error422UnprocessableEntity(fmt.Sprintf("foreign-currency import draft row has invalid fx_source %q", row.FxSource))
+	}
+	return resolvedFX{
+		isForeign:            true,
+		canonicalCurrency:    canonCurr,
+		canonicalAmountMinor: row.AmountMinor,
+		originalAmountMinor:  row.OriginalAmountMinor.Int64,
+		originalCurrency:     row.OriginalCurrency.String,
+		fxRate:               fxRate,
+		fxRateDate:           fxDate,
+		fxSource:             fxSrc,
+	}, nil
+}
+
 func (s *server) commitImportSettlementRowTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -1567,7 +1630,18 @@ func (s *server) commitImportSettlementRowTx(
 		return SettlementDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("settlement row %q has invalid method %q", rowTitle, method))
 	}
 
-	res, err := s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, row.AmountMinor, method, strings.TrimSpace(row.Note), row.RowDate, now)
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+	rowFX, err := resolvedFXFromDraftRow(row, groupCurr)
+	if err != nil {
+		return SettlementDTO{}, err
+	}
+	if method == "venmo" && (rowFX.canonicalCurrency != ledger.DefaultCurrency || (rowFX.isForeign && rowFX.originalCurrency != ledger.DefaultCurrency)) {
+		return SettlementDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("settlement row %q: Venmo settlements are only supported in USD for USD groups", rowTitle))
+	}
+	res, err := s.createSettlementTx(ctx, q, caller, group, members, fromID, toID, row.AmountMinor, method, strings.TrimSpace(row.Note), row.RowDate, now, &rowFX)
 	if err != nil {
 		return SettlementDTO{}, err
 	}
@@ -1647,6 +1721,15 @@ func (s *server) commitImportExpenseRowTx(
 		fpNull = sql.NullString{String: fp, Valid: true}
 	}
 
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+	rowFX, err := resolvedFXFromDraftRow(row, groupCurr)
+	if err != nil {
+		return ExpenseDetailDTO{}, false, err
+	}
+
 	expID := db.NewID()
 	if _, err := q.CreateExpense(ctx, sqlc.CreateExpenseParams{
 		ID:                expID,
@@ -1659,7 +1742,7 @@ func (s *server) commitImportExpenseRowTx(
 		MetadataJson:      marshalJSONString(rowMeta, "{}"),
 		ExpenseDate:       row.RowDate,
 		AmountMinor:       splitRes.TotalMinor,
-		Currency:          ledger.DefaultCurrency,
+		Currency:          rowFX.canonicalCurrency,
 		PaidByUserID:      row.PaidByUserID,
 		SplitMode:         mode,
 		TaxMinor:          0,
@@ -1673,6 +1756,22 @@ func (s *server) commitImportExpenseRowTx(
 		UpdatedAt:         now,
 	}); err != nil {
 		return ExpenseDetailDTO{}, false, err
+	}
+	if rowFX.isForeign {
+		origAmt, origCurr, fxRate, fxRateDate, fxSource := rowFX.dbColumns()
+		if _, err := q.SetExpenseFX(ctx, sqlc.SetExpenseFXParams{
+			Currency:            rowFX.canonicalCurrency,
+			OriginalAmountMinor: origAmt,
+			OriginalCurrency:    origCurr,
+			FxRate:              fxRate,
+			FxRateDate:          fxRateDate,
+			FxSource:            fxSource,
+			UpdatedAt:           now,
+			ID:                  expID,
+			GroupID:             group.ID,
+		}); err != nil {
+			return ExpenseDetailDTO{}, false, err
+		}
 	}
 
 	for _, sh := range splitRes.Shares {
@@ -1699,19 +1798,35 @@ func (s *server) commitImportExpenseRowTx(
 		}
 	}
 
-	auditAfter := expenseAuditState{
-		Payee:        row.Payee,
-		Description:  row.Description,
-		ExpenseDate:  row.RowDate,
-		AmountMinor:  splitRes.TotalMinor,
-		PaidByUserID: row.PaidByUserID,
-		SplitMode:    mode,
-		Splits:       splitRes.OwedByUser,
-		Category:     rowCategory,
-		Tags:         normTags,
-		Metadata:     rowMeta,
+	var auditOrigAmt *int64
+	var auditOrigCurr, auditFXRate, auditFXDate, auditFXSrc string
+	if rowFX.isForeign {
+		v := rowFX.originalAmountMinor
+		auditOrigAmt = &v
+		auditOrigCurr = rowFX.originalCurrency
+		auditFXRate = rowFX.fxRate
+		auditFXDate = rowFX.fxRateDate
+		auditFXSrc = rowFX.fxSource
 	}
-	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatMinor(splitRes.TotalMinor))
+	auditAfter := expenseAuditState{
+		Payee:               row.Payee,
+		Description:         row.Description,
+		ExpenseDate:         row.RowDate,
+		AmountMinor:         splitRes.TotalMinor,
+		Currency:            rowFX.canonicalCurrency,
+		OriginalAmountMinor: auditOrigAmt,
+		OriginalCurrency:    auditOrigCurr,
+		FXRate:              auditFXRate,
+		FXRateDate:          auditFXDate,
+		FXSource:            auditFXSrc,
+		PaidByUserID:        row.PaidByUserID,
+		SplitMode:           mode,
+		Splits:              splitRes.OwedByUser,
+		Category:            rowCategory,
+		Tags:                normTags,
+		Metadata:            rowMeta,
+	}
+	summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatMinorCurrency(splitRes.TotalMinor, rowFX.canonicalCurrency))
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 		ID:          db.NewID(),
 		GroupID:     group.ID,
@@ -1859,7 +1974,15 @@ func (s *server) replaceImportExpenseRowTx(
 		}
 	}
 
-	res, err := s.applyExpenseUpdateTx(ctx, q, caller, group, existing, fields, " (via statement import)")
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+	rowFX, err := resolvedFXFromDraftRow(row, groupCurr)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	res, err := s.applyExpenseUpdateTx(ctx, q, caller, group, existing, fields, " (via statement import)", &rowFX)
 	if err != nil {
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
@@ -1928,13 +2051,20 @@ func (s *server) commitImportRefundRowTx(
 	if err != nil {
 		return RefundDTO{}, err
 	}
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+	if rowCurr := strings.TrimSpace(row.Currency); rowCurr != "" && rowCurr != groupCurr {
+		return RefundDTO{}, huma.Error409Conflict(fmt.Sprintf("import draft row currency (%s) does not match group primary currency (%s)", rowCurr, groupCurr))
+	}
 	remaining := computeRemainingRefundableMinor(parent.AmountMinor, existingRefunds, "")
 	if row.AmountMinor > remaining {
 		return RefundDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf(
 			"refund row %q (%s) exceeds remaining refundable balance (%s) on %q",
 			rowTitle,
-			ledger.FormatMinor(row.AmountMinor),
-			ledger.FormatMinor(remaining),
+			ledger.FormatMinorCurrency(row.AmountMinor, groupCurr),
+			ledger.FormatMinorCurrency(remaining, groupCurr),
 			parentTitle,
 		))
 	}
@@ -1967,7 +2097,7 @@ func (s *server) commitImportRefundRowTx(
 		Description:       rowTitle,
 		RefundDate:        row.RowDate,
 		AmountMinor:       splitRes.AmountMinor,
-		Currency:          ledger.DefaultCurrency,
+		Currency:          groupCurr,
 		ReceivedByUserID:  row.PaidByUserID,
 		Mode:              string(ledger.RefundProportional),
 		RefundedItemsJson: "[]",
@@ -1983,7 +2113,7 @@ func (s *server) commitImportRefundRowTx(
 		return RefundDTO{}, err
 	}
 
-	summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatMinor(created.AmountMinor), parentTitle)
+	summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatMinorCurrency(created.AmountMinor, created.Currency), parentTitle)
 	auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
 	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 		ID:          db.NewID(),
@@ -2291,6 +2421,14 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 			rowCat = ledger.DefaultFallbackCategory
 		}
 
+		origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
+			rm.OriginalAmountMinor, rm.OriginalCurrency, rm.FxRate, rm.FxRateDate, rm.FxSource,
+		)
+		rowCurr := strings.TrimSpace(rm.Currency)
+		if rowCurr == "" {
+			rowCurr = ledger.DefaultCurrency
+		}
+
 		rows = append(rows, ImportDraftRowDTO{
 			ID:                       rm.ID,
 			DraftID:                  rm.DraftID,
@@ -2299,6 +2437,12 @@ func buildImportDraftDTO(draft sqlc.ImportDraft, rowModels []sqlc.ImportDraftRow
 			Payee:                    rm.Payee,
 			Description:              rm.Description,
 			AmountMinor:              rm.AmountMinor,
+			Currency:                 rowCurr,
+			OriginalAmountMinor:      origAmt,
+			OriginalCurrency:         origCurr,
+			FXRate:                   fxRate,
+			FXRateDate:               fxRateDate,
+			FXSource:                 fxSource,
 			IsRefund:                 rm.IsRefund == 1,
 			IsSettlement:             rm.IsSettlement == 1,
 			SettlementToUserID:       rm.SettlementToUserID.String,

@@ -39,6 +39,7 @@ type SplitwiseGroupSummary struct {
 	SettlementCount      int                      `json:"settlement_count"`
 	SkippedDeletedCount  int                      `json:"skipped_deleted_count"`
 	SkippedNonUSDCount   int                      `json:"skipped_non_usd_count"`
+	CurrencyCounts       map[string]int           `json:"currency_counts,omitempty"`
 	MinDate              string                   `json:"min_date,omitempty"`
 	MaxDate              string                   `json:"max_date,omitempty"`
 	LatestSettlementDate string                   `json:"latest_settlement_date,omitempty"`
@@ -52,6 +53,9 @@ type SplitwiseInspectResult struct {
 	Groups      []SplitwiseGroupSummary `json:"groups"`
 }
 
+// SplitwiseFXResolver returns the FX rate (1 base = rate quote) on dateISO.
+type SplitwiseFXResolver func(baseCurrency, quoteCurrency, dateISO string) (rateText, effectiveDate, source string, err error)
+
 // SplitwiseParseOptions controls how ParseSplitwiseJSON filters, maps, and carries forward balances.
 type SplitwiseParseOptions struct {
 	SplitwiseGroupID      int64
@@ -62,6 +66,8 @@ type SplitwiseParseOptions struct {
 	IncludeOpeningBalance bool
 	MemberMap             map[int64]string
 	ExcludedUserIDs       map[int64]bool
+	TargetCurrency        string
+	FXResolver            SplitwiseFXResolver
 }
 
 // SplitwiseSkipStats reports exact skipped row counts for transparency.
@@ -377,10 +383,15 @@ func InspectSplitwiseJSON(data []byte) (SplitwiseInspectResult, error) {
 			gs.SkippedDeletedCount++
 			continue
 		}
-		if swExpenseCurrency(exp) != "USD" {
+		rowCurr, currErr := ledger.ValidateSupportedCurrency(swExpenseCurrency(exp))
+		if currErr != nil {
 			gs.SkippedNonUSDCount++
 			continue
 		}
+		if gs.CurrencyCounts == nil {
+			gs.CurrencyCounts = make(map[string]int)
+		}
+		gs.CurrencyCounts[rowCurr]++
 
 		dateISO, hasDate := swExpenseDate(exp)
 		if hasDate {
@@ -500,9 +511,13 @@ func collectExpenseUserIDs(exp swExpense) []int64 {
 			out = append(out, id)
 		}
 	}
+	rowCurr := swExpenseCurrency(exp)
+	if _, err := ledger.ValidateSupportedCurrency(rowCurr); err != nil {
+		rowCurr = ledger.DefaultCurrency
+	}
 	for _, sh := range exp.Users {
-		paid, _, _, _ := parseSWExactMinor(string(sh.PaidShare))
-		owed, _, _, _ := parseSWExactMinor(string(sh.OwedShare))
+		paid, _, _, _ := parseSWExactMinorForCurrency(string(sh.PaidShare), rowCurr)
+		owed, _, _, _ := parseSWExactMinorForCurrency(string(sh.OwedShare), rowCurr)
 		if paid != 0 || owed != 0 || len(exp.Repayments) == 0 {
 			add(sh.UserID)
 		}
@@ -517,13 +532,19 @@ func collectExpenseUserIDs(exp swExpense) []int64 {
 	return out
 }
 
-// parseSWExactMinor strictly parses decimal currency strings using exact big.Int arithmetic.
+// parseSWExactMinor strictly parses decimal USD strings using exact big.Int arithmetic.
 func parseSWExactMinor(raw string) (int64, bool, bool, error) {
+	return parseSWExactMinorForCurrency(raw, ledger.DefaultCurrency)
+}
+
+// parseSWExactMinorForCurrency strictly parses decimal currency strings in the given
+// supported currency's minor units (USD → cents, JPY → whole yen).
+func parseSWExactMinorForCurrency(raw, currency string) (int64, bool, bool, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return 0, false, false, nil
 	}
-	return parseAmountMinor(s)
+	return parseAmountMinorForCurrency(s, currency)
 }
 
 func mapSplitwiseCategory(cat *swCategory) string {
@@ -627,6 +648,15 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		return SplitwiseParseResult{}, fmt.Errorf("%w: date_from must not be after date_to", ErrInvalidSplitwiseJSON)
 	}
 
+	var targetCurrency string
+	if strings.TrimSpace(opts.TargetCurrency) != "" {
+		tc, tcErr := ledger.ValidateSupportedCurrency(opts.TargetCurrency)
+		if tcErr != nil {
+			return SplitwiseParseResult{}, fmt.Errorf("%w: %v", ErrInvalidSplitwiseJSON, tcErr)
+		}
+		targetCurrency = tc
+	}
+
 	userDir := buildSWUserDirectory(doc)
 	friendFilter := make(map[int64]bool, len(opts.FriendUserIDs))
 	if opts.SplitwiseGroupID == 0 {
@@ -713,7 +743,8 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			skipped.Deleted++
 			continue
 		}
-		if swExpenseCurrency(exp) != "USD" {
+		rowCurrency, currErr := ledger.ValidateSupportedCurrency(swExpenseCurrency(exp))
+		if currErr != nil {
 			skipped.NonUSD++
 			continue
 		}
@@ -725,7 +756,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			continue
 		}
 
-		costMinor, _, hasCost, costErr := parseSWExactMinor(string(exp.Cost))
+		costMinor, _, hasCost, costErr := parseSWExactMinorForCurrency(string(exp.Cost), rowCurrency)
 		if costErr != nil || !hasCost || costMinor <= 0 {
 			skipped.NonPositive++
 			continue
@@ -768,6 +799,37 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		}
 
 		isPreCutoff := dateFrom != "" && dateISO < dateFrom
+		rowCostLabel := ledger.FormatMinorCurrency(costMinor, rowCurrency)
+		canonicalCurrency := rowCurrency
+		if targetCurrency != "" {
+			canonicalCurrency = targetCurrency
+		}
+		convertRowAmount := func(origMinor int64) (converted int64, fxRate, fxDate, fxSrc string, ok bool, err error) {
+			if rowCurrency == canonicalCurrency {
+				return origMinor, "", "", "", true, nil
+			}
+			if opts.FXResolver == nil {
+				return 0, "", "", "", false, fmt.Errorf("FX resolver required to convert %s to %s on %s", rowCurrency, canonicalCurrency, dateISO)
+			}
+			rateText, effDate, source, rErr := opts.FXResolver(rowCurrency, canonicalCurrency, dateISO)
+			if rErr != nil {
+				return 0, "", "", "", false, fmt.Errorf("resolve FX rate %s/%s on %s: %w", rowCurrency, canonicalCurrency, dateISO, rErr)
+			}
+			conv, cErr := ledger.ConvertMinorWithRate(origMinor, rowCurrency, canonicalCurrency, rateText)
+			if cErr != nil {
+				return 0, "", "", "", false, fmt.Errorf("convert %d %s -> %s on %s: %w", origMinor, rowCurrency, canonicalCurrency, dateISO, cErr)
+			}
+			if conv <= 0 {
+				return 0, "", "", "", false, nil
+			}
+			if conv > ledger.MaxLedgerAmountMinor {
+				return 0, "", "", "", false, fmt.Errorf("converted amount %d exceeds maximum ledger limit for %d %s -> %s on %s", conv, origMinor, rowCurrency, canonicalCurrency, dateISO)
+			}
+			if source != "manual" && source != "frankfurter_v2" {
+				return 0, "", "", "", false, fmt.Errorf("invalid FX source %q for %s/%s on %s", source, rowCurrency, canonicalCurrency, dateISO)
+			}
+			return conv, rateText, effDate, source, true, nil
+		}
 
 		if exp.Payment {
 			if !isPreCutoff && !opts.IncludeSettlements {
@@ -781,7 +843,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			switch len(exp.Repayments) {
 			case 1:
 				rep := exp.Repayments[0]
-				amt, _, hasAmt, repErr := parseSWExactMinor(string(rep.Amount))
+				amt, _, hasAmt, repErr := parseSWExactMinorForCurrency(string(rep.Amount), rowCurrency)
 				if repErr != nil || !hasAmt || amt <= 0 {
 					amt = costMinor
 				}
@@ -791,8 +853,8 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			case 0:
 				var payers, recipients []int64
 				for _, sh := range exp.Users {
-					p, _, _, _ := parseSWExactMinor(string(sh.PaidShare))
-					o, _, _, _ := parseSWExactMinor(string(sh.OwedShare))
+					p, _, _, _ := parseSWExactMinorForCurrency(string(sh.PaidShare), rowCurrency)
+					o, _, _, _ := parseSWExactMinorForCurrency(string(sh.OwedShare), rowCurrency)
 					if p > 0 {
 						payers = append(payers, sh.UserID)
 					}
@@ -802,7 +864,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				}
 				if len(payers) != 1 || len(recipients) != 1 {
 					skipped.MultiPayer++
-					warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): ambiguous payer/recipient.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): ambiguous payer/recipient.", dateISO, desc, rowCostLabel))
 					continue
 				}
 				fromSW = payers[0]
@@ -810,7 +872,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				stMinor = costMinor
 			default:
 				skipped.MultiPayer++
-				warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): multiple repayments cannot be represented as a single settlement.", dateISO, desc, ledger.FormatMinor(costMinor)))
+				warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): multiple repayments cannot be represented as a single settlement.", dateISO, desc, rowCostLabel))
 				continue
 			}
 			if fromSW == toSW {
@@ -831,27 +893,50 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				continue
 			}
 
+			canonStMinor, fxRate, fxDate, fxSrc, convOK, err := convertRowAmount(stMinor)
+			if err != nil {
+				return SplitwiseParseResult{}, err
+			}
+			if !convOK {
+				skipped.NonPositive++
+				warnings = append(warnings, fmt.Sprintf("Skipped payment %s %q (%s): converted amount rounds to zero in %s.", dateISO, desc, rowCostLabel, canonicalCurrency))
+				continue
+			}
+
 			if isPreCutoff {
-				addBalance(preCutoffNet, fromMapped, stMinor)
-				addBalance(preCutoffNet, toMapped, -stMinor)
+				addBalance(preCutoffNet, fromMapped, canonStMinor)
+				addBalance(preCutoffNet, toMapped, -canonStMinor)
 				skipped.BeforeDateFrom++
 				continue
 			}
 
+			var origAmtPtr *int64
+			var origCurr string
+			if rowCurrency != canonicalCurrency {
+				origVal := stMinor
+				origAmtPtr = &origVal
+				origCurr = rowCurrency
+			}
 			method := mapSplitwiseMethod(exp.TransactionMethod, desc)
 			inRange = append(inRange, rawCandidate{
 				dateISO: dateISO,
 				id:      exp.ID,
 				row: ParsedRow{
-					Date:               dateISO,
-					Description:        desc,
-					AmountMinor:        stMinor,
-					IsSettlement:       true,
-					PaidByUserID:       fromMapped,
-					SettlementToUserID: toMapped,
-					SettlementMethod:   method,
-					Note:               note,
-					Metadata:           meta,
+					Date:                dateISO,
+					Description:         desc,
+					AmountMinor:         canonStMinor,
+					Currency:            canonicalCurrency,
+					OriginalAmountMinor: origAmtPtr,
+					OriginalCurrency:    origCurr,
+					FXRate:              fxRate,
+					FXRateDate:          fxDate,
+					FXSource:            fxSrc,
+					IsSettlement:        true,
+					PaidByUserID:        fromMapped,
+					SettlementToUserID:  toMapped,
+					SettlementMethod:    method,
+					Note:                note,
+					Metadata:            meta,
 				},
 			})
 			continue
@@ -874,10 +959,11 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 					payerPaid = costMinor
 					owedBySW[payerSW] = costMinor
 					owedSum.SetInt64(costMinor)
-					warnings = append(warnings, fmt.Sprintf("Imported %s %q (%s) as a solo expense (no repayments in Splitwise; $0.00 balance impact).", dateISO, desc, ledger.FormatMinor(costMinor)))
+					zeroLabel := ledger.FormatMinorCurrency(0, rowCurrency)
+					warnings = append(warnings, fmt.Sprintf("Imported %s %q (%s) as a solo expense (no repayments in Splitwise; %s balance impact).", dateISO, desc, rowCostLabel, zeroLabel))
 				} else {
 					skipped.NonPositive++
-					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): missing share and repayment details.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): missing share and repayment details.", dateISO, desc, rowCostLabel))
 					continue
 				}
 			} else {
@@ -889,7 +975,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 					toSet       = make(map[int64]bool)
 				)
 				for _, rep := range exp.Repayments {
-					amt, _, hasAmt, rErr := parseSWExactMinor(string(rep.Amount))
+					amt, _, hasAmt, rErr := parseSWExactMinorForCurrency(string(rep.Amount), rowCurrency)
 					if rErr != nil || !hasAmt || amt <= 0 || rep.From == 0 || rep.To == 0 || rep.From == rep.To {
 						repayBad = true
 						break
@@ -905,17 +991,17 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				}
 				if repayBad {
 					skipped.NonPositive++
-					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid repayment amounts.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid repayment amounts.", dateISO, desc, rowCostLabel))
 					continue
 				}
 				if repayExceed {
 					skipped.MultiPayer++
-					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): repayments exceed total cost.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): repayments exceed total cost.", dateISO, desc, rowCostLabel))
 					continue
 				}
 				if len(toSet) > 1 {
 					skipped.MultiPayer++
-					warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, ledger.FormatMinor(costMinor)))
+					warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, rowCostLabel))
 					continue
 				}
 				payerOwed := new(big.Int).Sub(costBig, repaySum).Int64()
@@ -928,8 +1014,8 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			}
 		} else {
 			for _, sh := range exp.Users {
-				paid, _, _, pErr := parseSWExactMinor(string(sh.PaidShare))
-				owed, _, _, oErr := parseSWExactMinor(string(sh.OwedShare))
+				paid, _, _, pErr := parseSWExactMinorForCurrency(string(sh.PaidShare), rowCurrency)
+				owed, _, _, oErr := parseSWExactMinorForCurrency(string(sh.OwedShare), rowCurrency)
 				if pErr != nil || oErr != nil || paid < 0 || owed < 0 {
 					shareBad = true
 					break
@@ -947,22 +1033,22 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		}
 		if shareBad {
 			skipped.NonPositive++
-			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid share amounts.", dateISO, desc, ledger.FormatMinor(costMinor)))
+			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): invalid share amounts.", dateISO, desc, rowCostLabel))
 			continue
 		}
 		if payerCount == 0 {
 			skipped.NonPositive++
-			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): no payer found in share details.", dateISO, desc, ledger.FormatMinor(costMinor)))
+			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): no payer found in share details.", dateISO, desc, rowCostLabel))
 			continue
 		}
 		if payerCount > 1 {
 			skipped.MultiPayer++
-			warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, ledger.FormatMinor(costMinor)))
+			warnings = append(warnings, fmt.Sprintf("Skipped multi-payer expense %s %q (%s): SplitLedger requires a single payer.", dateISO, desc, rowCostLabel))
 			continue
 		}
 		if payerPaid != costMinor || owedSum.Cmp(big.NewInt(costMinor)) != 0 {
 			skipped.MultiPayer++
-			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): shares do not sum to total cost.", dateISO, desc, ledger.FormatMinor(costMinor)))
+			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): shares do not sum to total cost.", dateISO, desc, rowCostLabel))
 			continue
 		}
 
@@ -979,9 +1065,32 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			exactMapped[mapped] += owed
 		}
 
+		canonCostMinor, fxRate, fxDate, fxSrc, convOK, err := convertRowAmount(costMinor)
+		if err != nil {
+			return SplitwiseParseResult{}, err
+		}
+		if !convOK {
+			skipped.NonPositive++
+			warnings = append(warnings, fmt.Sprintf("Skipped expense %s %q (%s): converted amount rounds to zero in %s.", dateISO, desc, rowCostLabel, canonicalCurrency))
+			continue
+		}
+		canonExact := exactMapped
+		var origAmtPtr *int64
+		var origCurr string
+		if rowCurrency != canonicalCurrency {
+			origVal := costMinor
+			origAmtPtr = &origVal
+			origCurr = rowCurrency
+			// Proportional exact big.Int largest-remainder rounding guarantees sum(canonExact) == canonCostMinor.
+			canonExact, err = ledger.AllocateExactWeights(canonCostMinor, exactMapped)
+			if err != nil {
+				return SplitwiseParseResult{}, fmt.Errorf("convert exact splits for %q on %s: %w", desc, dateISO, err)
+			}
+		}
+
 		if isPreCutoff {
-			addBalance(preCutoffNet, payerMapped, costMinor)
-			for uid, owed := range exactMapped {
+			addBalance(preCutoffNet, payerMapped, canonCostMinor)
+			for uid, owed := range canonExact {
 				addBalance(preCutoffNet, uid, -owed)
 			}
 			skipped.BeforeDateFrom++
@@ -993,15 +1102,21 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 			dateISO: dateISO,
 			id:      exp.ID,
 			row: ParsedRow{
-				Date:         dateISO,
-				Description:  desc,
-				AmountMinor:  costMinor,
-				PaidByUserID: payerMapped,
-				SplitMode:    string(ledger.SplitExact),
-				ExactMinor:   exactMapped,
-				CategoryHint: catHint,
-				Note:         note,
-				Metadata:     meta,
+				Date:                dateISO,
+				Description:         desc,
+				AmountMinor:         canonCostMinor,
+				Currency:            canonicalCurrency,
+				OriginalAmountMinor: origAmtPtr,
+				OriginalCurrency:    origCurr,
+				FXRate:              fxRate,
+				FXRateDate:          fxDate,
+				FXSource:            fxSrc,
+				PaidByUserID:        payerMapped,
+				SplitMode:           string(ledger.SplitExact),
+				ExactMinor:          canonExact,
+				CategoryHint:        catHint,
+				Note:                note,
+				Metadata:            meta,
 			},
 		})
 	}
@@ -1016,6 +1131,10 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 	rows := make([]ParsedRow, 0, len(inRange)+len(preCutoffNet))
 	openingCount := 0
 	if opts.IncludeOpeningBalance && dateFrom != "" && len(preCutoffNet) > 0 {
+		openingCurr := targetCurrency
+		if openingCurr == "" {
+			openingCurr = ledger.DefaultCurrency
+		}
 		transfers := ledger.SimplifyDebts(preCutoffNet)
 		for _, tr := range transfers {
 			if tr.AmountMinor <= 0 {
@@ -1026,6 +1145,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 				Date:         dateFrom,
 				Description:  "Opening balance carry-forward (Splitwise)",
 				AmountMinor:  tr.AmountMinor,
+				Currency:     openingCurr,
 				PaidByUserID: tr.ToUserID,
 				SplitMode:    string(ledger.SplitExact),
 				ExactMinor: map[string]int64{
@@ -1052,7 +1172,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 		warnings = appendUniqueWarning(warnings, fmt.Sprintf("Skipped %d deleted Splitwise row(s).", skipped.Deleted))
 	}
 	if skipped.NonUSD > 0 {
-		warnings = appendUniqueWarning(warnings, fmt.Sprintf("Skipped %d non-USD Splitwise row(s); only USD transactions are supported.", skipped.NonUSD))
+		warnings = appendUniqueWarning(warnings, fmt.Sprintf("Skipped %d Splitwise row(s) with unsupported currency; only USD and JPY transactions are supported.", skipped.NonUSD))
 	}
 	if skipped.ExcludedMember > 0 {
 		warnings = appendUniqueWarning(warnings, fmt.Sprintf("Skipped %d Splitwise row(s) involving excluded member(s).", skipped.ExcludedMember))

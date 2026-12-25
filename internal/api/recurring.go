@@ -779,11 +779,18 @@ func (s *server) handleUpdateRecurringRule(ctx context.Context, in *updateRecurr
 			amountMinor = *in.Body.AmountMinor
 		}
 
+		groupCurrency := strings.TrimSpace(group.Currency)
+		if groupCurrency == "" {
+			groupCurrency = ledger.DefaultCurrency
+		}
 		currency := rule.Currency
 		if in.Body.Currency != nil {
-			currency, err = validateCurrencyPtr(in.Body.Currency, ledger.DefaultCurrency)
+			currency, err = validateCurrencyPtr(in.Body.Currency, groupCurrency)
 			if err != nil {
 				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			if currency != groupCurrency {
+				return huma.Error422UnprocessableEntity(fmt.Sprintf("recurring rule currency must match group primary currency (%s)", groupCurrency))
 			}
 		}
 
@@ -1015,8 +1022,8 @@ func (s *server) handleListLinkableExpenses(ctx context.Context, in *listLinkabl
 				continue
 			}
 			if qLower != "" {
-				amtFormatted := ledger.FormatMinor(exp.AmountMinor)
-				amtDecimal := formatDecimalDollars(exp.AmountMinor)
+				amtFormatted := ledger.FormatMinorCurrency(exp.AmountMinor, exp.Currency)
+				amtDecimal := formatDecimalMinor(exp.AmountMinor, exp.Currency)
 				if !matchesQueryFilter(qLower, exp.Payee, exp.Description, exp.ExpenseDate, amtFormatted, amtDecimal) {
 					continue
 				}
@@ -1317,7 +1324,8 @@ func (s *server) handleDetachExpenseFromRecurring(ctx context.Context, in *detac
 }
 
 func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringInput) (*recurringRuleOutput, error) {
-	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+	_, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1328,9 +1336,16 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 	if in.Body.AmountMinor <= 0 || in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
 		return nil, huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
 	}
-	currency, err := validateCurrencyPtr(in.Body.Currency, ledger.DefaultCurrency)
+	groupCurrency := strings.TrimSpace(preGroup.Currency)
+	if groupCurrency == "" {
+		groupCurrency = ledger.DefaultCurrency
+	}
+	currency, err := validateCurrencyPtr(in.Body.Currency, groupCurrency)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	if currency != groupCurrency {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("recurring rule currency must match group primary currency (%s)", groupCurrency))
 	}
 	normTags, err := validateTags(in.Body.Tags)
 	if err != nil {
@@ -1374,6 +1389,13 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
+		}
+		txGroupCurr := strings.TrimSpace(group.Currency)
+		if txGroupCurr == "" {
+			txGroupCurr = ledger.DefaultCurrency
+		}
+		if txGroupCurr != currency {
+			return huma.Error409Conflict("group currency changed while creating recurring rule; please retry")
 		}
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
@@ -1492,7 +1514,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			EntityID:    created.ID,
 			Action:      "recurring_created",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatMinor(created.AmountMinor), frequency),
+			Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatMinorCurrency(created.AmountMinor, created.Currency), frequency),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(recurringRuleToDTO(created, members.Names, asOf), "{}"), Valid: true},
 			CreatedAt:   now,
@@ -1681,7 +1703,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			Category:     ruleCategory,
 			Tags:         tags,
 		}
-		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, expenseDisplayTitle(rule.Payee, rule.Description), ledger.FormatMinor(splitRes.TotalMinor))
+		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, expenseDisplayTitle(rule.Payee, rule.Description), ledger.FormatMinorCurrency(splitRes.TotalMinor, rule.Currency))
 		pushBody = summary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),

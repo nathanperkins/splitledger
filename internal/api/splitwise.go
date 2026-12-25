@@ -52,6 +52,7 @@ type SplitwiseInspectResponse struct {
 	CurrentUser           *statement.SplitwiseMemberInfo    `json:"current_user,omitempty"`
 	Groups                []statement.SplitwiseGroupSummary `json:"groups"`
 	SuggestedMemberMap    map[string]string                 `json:"suggested_member_map"`
+	TargetGroupCurrency   string                            `json:"target_group_currency"`
 	TargetGroupHasHistory bool                              `json:"target_group_has_history"`
 	ActiveExpenseCount    int                               `json:"active_expense_count"`
 	SettlementCount       int                               `json:"settlement_count"`
@@ -67,6 +68,7 @@ type SplitwiseMemberMappingAction struct {
 
 // SplitwiseBalancePreview summarizes pre-cutoff balances, expected net balances, and skip counts.
 type SplitwiseBalancePreview struct {
+	Currency                   string                       `json:"currency"`
 	PreCutoffBalances          map[string]int64             `json:"pre_cutoff_balances"`
 	ExpectedPostImportBalances map[string]int64             `json:"expected_post_import_balances"`
 	OpeningBalanceRowCount     int                          `json:"opening_balance_row_count"`
@@ -276,10 +278,15 @@ func (s *server) handleInspectSplitwiseImport(w http.ResponseWriter, r *http.Req
 			}
 		}
 
+		grpCurr := strings.TrimSpace(grp.Currency)
+		if grpCurr == "" {
+			grpCurr = ledger.DefaultCurrency
+		}
 		resp = SplitwiseInspectResponse{
 			CurrentUser:           inspected.CurrentUser,
 			Groups:                inspected.Groups,
 			SuggestedMemberMap:    suggested,
+			TargetGroupCurrency:   grpCurr,
 			ActiveExpenseCount:    len(activeExps),
 			SettlementCount:       len(sts),
 			CheckpointCount:       len(cps),
@@ -448,6 +455,48 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	targetCurrency := strings.TrimSpace(group.Currency)
+	if targetCurrency == "" {
+		targetCurrency = ledger.DefaultCurrency
+	}
+	type fxCacheKey struct {
+		base, quote, date string
+	}
+	type fxCacheVal struct {
+		rate, effDate, source string
+	}
+	fxMemo := make(map[fxCacheKey]fxCacheVal)
+	var (
+		fxUnavailableErr bool
+		fxUpstreamErr    bool
+	)
+	fxResolver := func(baseCurrency, quoteCurrency, dateISO string) (string, string, string, error) {
+		if baseCurrency == quoteCurrency {
+			return "1", dateISO, "", nil
+		}
+		key := fxCacheKey{base: baseCurrency, quote: quoteCurrency, date: dateISO}
+		if cached, ok := fxMemo[key]; ok {
+			return cached.rate, cached.effDate, cached.source, nil
+		}
+		if s.deps.FXService == nil {
+			fxUnavailableErr = true
+			return "", "", "", errors.New("FX rate service unavailable")
+		}
+		rate, fxErr := s.deps.FXService.GetRate(r.Context(), baseCurrency, quoteCurrency, dateISO)
+		if fxErr != nil {
+			fxUpstreamErr = true
+			log.Printf("splitwise import fx rate %s/%s on %s failed: %s", baseCurrency, quoteCurrency, dateISO, truncateForLog(fxErr.Error()))
+			return "", "", "", errors.New("failed to fetch exchange rate")
+		}
+		if rate.Source != "manual" && rate.Source != "frankfurter_v2" {
+			fxUpstreamErr = true
+			return "", "", "", fmt.Errorf("unexpected exchange rate source %q", rate.Source)
+		}
+		val := fxCacheVal{rate: rate.RateText, effDate: rate.EffectiveDate, source: rate.Source}
+		fxMemo[key] = val
+		return val.rate, val.effDate, val.source, nil
+	}
+
 	parsed, err := statement.ParseSplitwiseJSON(data, statement.SplitwiseParseOptions{
 		SplitwiseGroupID:      swGroupID,
 		FriendUserIDs:         friendUserIDs,
@@ -457,8 +506,18 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 		IncludeOpeningBalance: includeOpeningBalance,
 		MemberMap:             tempMemberMap,
 		ExcludedUserIDs:       excludedUsers,
+		TargetCurrency:        targetCurrency,
+		FXResolver:            fxResolver,
 	})
 	if err != nil {
+		if fxUnavailableErr {
+			writeProblemError(w, http.StatusServiceUnavailable, "FX rate service unavailable")
+			return
+		}
+		if fxUpstreamErr {
+			writeProblemError(w, http.StatusBadGateway, "failed to fetch exchange rate for Splitwise import")
+			return
+		}
 		writeProblemError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -473,6 +532,13 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 		caller, grp, txErr := s.requireGroupMemberTx(ctx, q, group.ID)
 		if txErr != nil {
 			return txErr
+		}
+		txGroupCurr := strings.TrimSpace(grp.Currency)
+		if txGroupCurr == "" {
+			txGroupCurr = ledger.DefaultCurrency
+		}
+		if txGroupCurr != targetCurrency {
+			return huma.Error409Conflict("group currency changed during Splitwise import; please retry")
 		}
 		activeCount, txErr := q.CountActiveImportDraftsForOwner(ctx, caller.ID)
 		if txErr != nil {
@@ -710,6 +776,47 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 			if txErr != nil {
 				return txErr
 			}
+			rowCurr := strings.TrimSpace(row.Currency)
+			if rowCurr == "" {
+				rowCurr = targetCurrency
+			}
+			var (
+				origAmtNull  sql.NullInt64
+				origCurrNull sql.NullString
+				fxRateNull   sql.NullString
+				fxDateNull   sql.NullString
+				fxSource     string
+			)
+			if row.OriginalAmountMinor != nil && strings.TrimSpace(row.OriginalCurrency) != "" {
+				origAmtNull = sql.NullInt64{Int64: *row.OriginalAmountMinor, Valid: true}
+				origCurrNull = sql.NullString{String: row.OriginalCurrency, Valid: true}
+				if strings.TrimSpace(row.FXRate) != "" {
+					fxRateNull = sql.NullString{String: row.FXRate, Valid: true}
+				}
+				if strings.TrimSpace(row.FXRateDate) != "" {
+					fxDateNull = sql.NullString{String: row.FXRateDate, Valid: true}
+				}
+				if row.FXSource == "manual" || row.FXSource == "frankfurter_v2" {
+					fxSource = row.FXSource
+				} else {
+					return huma.Error422UnprocessableEntity(fmt.Sprintf("invalid fx_source %q for Splitwise row %q", row.FXSource, row.Description))
+				}
+			}
+			if rowCurr != rm.Currency || origAmtNull.Valid {
+				rm, txErr = q.SetImportDraftRowFX(ctx, sqlc.SetImportDraftRowFXParams{
+					Currency:            rowCurr,
+					OriginalAmountMinor: origAmtNull,
+					OriginalCurrency:    origCurrNull,
+					FxRate:              fxRateNull,
+					FxRateDate:          fxDateNull,
+					FxSource:            fxSource,
+					ID:                  rm.ID,
+					DraftID:             draft.ID,
+				})
+				if txErr != nil {
+					return txErr
+				}
+			}
 			rowModels = append(rowModels, rm)
 		}
 
@@ -750,6 +857,7 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 		resp = SplitwiseParseResponse{
 			Draft: draftDTO,
 			BalancePreview: SplitwiseBalancePreview{
+				Currency:                   targetCurrency,
 				PreCutoffBalances:          preBalances,
 				ExpectedPostImportBalances: expectedBalances,
 				OpeningBalanceRowCount:     parsed.OpeningBalanceRowCount,

@@ -31,33 +31,38 @@ const (
 
 // BackupExpenseDTO is the lossless JSON backup representation of an expense and its nested records.
 type BackupExpenseDTO struct {
-	ID                string              `json:"id"`
-	GroupID           string              `json:"group_id"`
-	Payee             string              `json:"payee"`
-	Description       string              `json:"description"`
-	Icon              string              `json:"icon"`
-	Category          string              `json:"category"`
-	Tags              []string            `json:"tags"`
-	Metadata          map[string]string   `json:"metadata"`
-	ExpenseDate       string              `json:"expense_date"`
-	AmountMinor       int64               `json:"amount_minor"`
-	Currency          string              `json:"currency"`
-	PaidByUserID      string              `json:"paid_by_user_id"`
-	PaidByName        string              `json:"paid_by_name"`
-	SplitMode         string              `json:"split_mode"`
-	TaxMinor          int64               `json:"tax_minor"`
-	TipMinor          int64               `json:"tip_minor"`
-	ReceiptURI        string              `json:"receipt_uri,omitempty"`
-	ImportFingerprint string              `json:"import_fingerprint,omitempty"`
-	RecurringRuleID   string              `json:"recurring_rule_id,omitempty"`
-	DeletedAt         string              `json:"deleted_at,omitempty"`
-	CreatedBy         string              `json:"created_by"`
-	CreatedAt         string              `json:"created_at"`
-	UpdatedAt         string              `json:"updated_at"`
-	Splits            []ExpenseSplitDTO   `json:"splits"`
-	Items             []ExpenseItemDTO    `json:"items"`
-	Comments          []ExpenseCommentDTO `json:"comments"`
-	Reactions         []ReactionGroupDTO  `json:"reactions"`
+	ID                  string              `json:"id"`
+	GroupID             string              `json:"group_id"`
+	Payee               string              `json:"payee"`
+	Description         string              `json:"description"`
+	Icon                string              `json:"icon"`
+	Category            string              `json:"category"`
+	Tags                []string            `json:"tags"`
+	Metadata            map[string]string   `json:"metadata"`
+	ExpenseDate         string              `json:"expense_date"`
+	AmountMinor         int64               `json:"amount_minor"`
+	Currency            string              `json:"currency"`
+	OriginalAmountMinor *int64              `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string              `json:"original_currency,omitempty"`
+	FXRate              string              `json:"fx_rate,omitempty"`
+	FXRateDate          string              `json:"fx_rate_date,omitempty"`
+	FXSource            string              `json:"fx_source,omitempty"`
+	PaidByUserID        string              `json:"paid_by_user_id"`
+	PaidByName          string              `json:"paid_by_name"`
+	SplitMode           string              `json:"split_mode"`
+	TaxMinor            int64               `json:"tax_minor"`
+	TipMinor            int64               `json:"tip_minor"`
+	ReceiptURI          string              `json:"receipt_uri,omitempty"`
+	ImportFingerprint   string              `json:"import_fingerprint,omitempty"`
+	RecurringRuleID     string              `json:"recurring_rule_id,omitempty"`
+	DeletedAt           string              `json:"deleted_at,omitempty"`
+	CreatedBy           string              `json:"created_by"`
+	CreatedAt           string              `json:"created_at"`
+	UpdatedAt           string              `json:"updated_at"`
+	Splits              []ExpenseSplitDTO   `json:"splits"`
+	Items               []ExpenseItemDTO    `json:"items"`
+	Comments            []ExpenseCommentDTO `json:"comments"`
+	Reactions           []ReactionGroupDTO  `json:"reactions"`
 }
 
 // BackupReactionRowDTO preserves the exact raw reactions table row (including id and created_at).
@@ -195,6 +200,13 @@ func formatDecimalDollars(cents int64) string {
 		return fmt.Sprintf("-%d.%02d", cents/100, cents%100)
 	}
 	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
+}
+
+func formatDecimalMinor(minor int64, currency string) string {
+	if ledger.CurrencyMinorUnitExponent(currency) == 0 {
+		return strconv.FormatInt(minor, 10)
+	}
+	return formatDecimalDollars(minor)
 }
 
 func writeProblemError(w http.ResponseWriter, status int, detail string) {
@@ -365,6 +377,11 @@ func (s *server) writeCSVExportTx(
 		return err
 	}
 
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+
 	expTagsByID := make(map[string]string, len(exps))
 	expCategoryByID := make(map[string]string, len(exps))
 	rows := make([]csvExportRow, 0, len(exps)+len(refunds)+len(settlements)+len(checkpoints))
@@ -385,6 +402,18 @@ func (s *server) writeCSVExportTx(
 		if exp.DeletedAt.Valid {
 			continue
 		}
+		var origAmtMinorStr, origAmtStr, origCurrStr, fxRateStr, fxDateStr string
+		if exp.OriginalAmountMinor.Valid && exp.OriginalCurrency.Valid {
+			origAmtMinorStr = strconv.FormatInt(exp.OriginalAmountMinor.Int64, 10)
+			origAmtStr = formatDecimalMinor(exp.OriginalAmountMinor.Int64, exp.OriginalCurrency.String)
+			origCurrStr = exp.OriginalCurrency.String
+		}
+		if exp.FxRate.Valid {
+			fxRateStr = exp.FxRate.String
+		}
+		if exp.FxRateDate.Valid {
+			fxDateStr = exp.FxRateDate.String
+		}
 		rows = append(rows, csvExportRow{
 			date:      exp.ExpenseDate,
 			typeOrder: 1,
@@ -399,12 +428,18 @@ func (s *server) writeCSVExportTx(
 				neutralizeCSVText(expCat),
 				neutralizeCSVText(joinedTags),
 				strconv.FormatInt(exp.AmountMinor, 10),
-				formatDecimalDollars(exp.AmountMinor),
+				formatDecimalMinor(exp.AmountMinor, exp.Currency),
 				exp.Currency,
 				neutralizeCSVText(members.Names[exp.PaidByUserID]),
 				"active",
 				"",
 				"",
+				origAmtMinorStr,
+				origAmtStr,
+				origCurrStr,
+				fxRateStr,
+				fxDateStr,
+				exp.FxSource,
 			},
 		})
 	}
@@ -432,12 +467,18 @@ func (s *server) writeCSVExportTx(
 				neutralizeCSVText(expCategoryByID[r.ExpenseID]),
 				neutralizeCSVText(expTagsByID[r.ExpenseID]),
 				strconv.FormatInt(r.AmountMinor, 10),
-				formatDecimalDollars(r.AmountMinor),
+				formatDecimalMinor(r.AmountMinor, r.Currency),
 				r.Currency,
 				neutralizeCSVText(members.Names[r.ReceivedByUserID]),
 				r.Status,
 				r.ExpenseID,
 				neutralizeCSVText(r.Note),
+				"",
+				"",
+				"",
+				"",
+				"",
+				"",
 			},
 		})
 	}
@@ -447,6 +488,22 @@ func (s *server) writeCSVExportTx(
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+		}
+		stCurr := strings.TrimSpace(st.Currency)
+		if stCurr == "" {
+			stCurr = groupCurr
+		}
+		var origAmtMinorStr, origAmtStr, origCurrStr, fxRateStr, fxDateStr string
+		if st.OriginalAmountMinor.Valid && st.OriginalCurrency.Valid {
+			origAmtMinorStr = strconv.FormatInt(st.OriginalAmountMinor.Int64, 10)
+			origAmtStr = formatDecimalMinor(st.OriginalAmountMinor.Int64, st.OriginalCurrency.String)
+			origCurrStr = st.OriginalCurrency.String
+		}
+		if st.FxRate.Valid {
+			fxRateStr = st.FxRate.String
+		}
+		if st.FxRateDate.Valid {
+			fxDateStr = st.FxRateDate.String
 		}
 		desc := fmt.Sprintf("%s paid %s (%s)", members.Names[st.FromUserID], members.Names[st.ToUserID], st.Method)
 		rows = append(rows, csvExportRow{
@@ -463,12 +520,18 @@ func (s *server) writeCSVExportTx(
 				"",
 				"",
 				strconv.FormatInt(st.AmountMinor, 10),
-				formatDecimalDollars(st.AmountMinor),
-				"USD",
+				formatDecimalMinor(st.AmountMinor, stCurr),
+				stCurr,
 				neutralizeCSVText(members.Names[st.FromUserID]),
 				st.Method,
 				"",
 				neutralizeCSVText(st.Note),
+				origAmtMinorStr,
+				origAmtStr,
+				origCurrStr,
+				fxRateStr,
+				fxDateStr,
+				st.FxSource,
 			},
 		})
 	}
@@ -494,11 +557,17 @@ func (s *server) writeCSVExportTx(
 				"",
 				"",
 				"0",
-				"0.00",
-				"USD",
+				formatDecimalMinor(0, groupCurr),
+				groupCurr,
 				neutralizeCSVText(caller.Name),
 				label,
 				cp.SettlementID,
+				"",
+				"",
+				"",
+				"",
+				"",
+				"",
 				"",
 			},
 		})
@@ -536,6 +605,12 @@ func (s *server) writeCSVExportTx(
 		"status",
 		"linked_expense_id",
 		"note",
+		"original_amount_minor",
+		"original_amount",
+		"original_currency",
+		"fx_rate",
+		"fx_rate_date",
+		"fx_source",
 	}); err != nil {
 		return err
 	}
@@ -779,34 +854,42 @@ func (s *server) buildJSONBackupTx(
 		if expCat == "" {
 			expCat = ledger.DefaultFallbackCategory
 		}
+		origAmt, origCurr, fxRate, fxRateDate, fxSource := fxFieldsFromSQL(
+			exp.OriginalAmountMinor, exp.OriginalCurrency, exp.FxRate, exp.FxRateDate, exp.FxSource,
+		)
 		backupExps = append(backupExps, BackupExpenseDTO{
-			ID:                exp.ID,
-			GroupID:           exp.GroupID,
-			Payee:             exp.Payee,
-			Description:       exp.Description,
-			Icon:              exp.Icon,
-			Category:          expCat,
-			Tags:              parseTagsJSON(exp.TagsJson),
-			Metadata:          parseMetadataJSON(exp.MetadataJson),
-			ExpenseDate:       exp.ExpenseDate,
-			AmountMinor:       exp.AmountMinor,
-			Currency:          exp.Currency,
-			PaidByUserID:      exp.PaidByUserID,
-			PaidByName:        memberNames[exp.PaidByUserID],
-			SplitMode:         exp.SplitMode,
-			TaxMinor:          exp.TaxMinor,
-			TipMinor:          exp.TipMinor,
-			ReceiptURI:        receiptURI,
-			ImportFingerprint: importFP,
-			RecurringRuleID:   recurringRuleID,
-			DeletedAt:         deletedAt,
-			CreatedBy:         exp.CreatedBy,
-			CreatedAt:         exp.CreatedAt,
-			UpdatedAt:         exp.UpdatedAt,
-			Splits:            splits,
-			Items:             items,
-			Comments:          comments,
-			Reactions:         groupReactions(expReactions[exp.ID], memberNames, caller.ID),
+			ID:                  exp.ID,
+			GroupID:             exp.GroupID,
+			Payee:               exp.Payee,
+			Description:         exp.Description,
+			Icon:                exp.Icon,
+			Category:            expCat,
+			Tags:                parseTagsJSON(exp.TagsJson),
+			Metadata:            parseMetadataJSON(exp.MetadataJson),
+			ExpenseDate:         exp.ExpenseDate,
+			AmountMinor:         exp.AmountMinor,
+			Currency:            exp.Currency,
+			OriginalAmountMinor: origAmt,
+			OriginalCurrency:    origCurr,
+			FXRate:              fxRate,
+			FXRateDate:          fxRateDate,
+			FXSource:            fxSource,
+			PaidByUserID:        exp.PaidByUserID,
+			PaidByName:          memberNames[exp.PaidByUserID],
+			SplitMode:           exp.SplitMode,
+			TaxMinor:            exp.TaxMinor,
+			TipMinor:            exp.TipMinor,
+			ReceiptURI:          receiptURI,
+			ImportFingerprint:   importFP,
+			RecurringRuleID:     recurringRuleID,
+			DeletedAt:           deletedAt,
+			CreatedBy:           exp.CreatedBy,
+			CreatedAt:           exp.CreatedAt,
+			UpdatedAt:           exp.UpdatedAt,
+			Splits:              splits,
+			Items:               items,
+			Comments:            comments,
+			Reactions:           groupReactions(expReactions[exp.ID], memberNames, caller.ID),
 		})
 	}
 
@@ -830,20 +913,7 @@ func (s *server) buildJSONBackupTx(
 
 	backupSettlements := make([]SettlementDTO, 0, len(settlementRows))
 	for _, st := range settlementRows {
-		backupSettlements = append(backupSettlements, SettlementDTO{
-			ID:          st.ID,
-			GroupID:     st.GroupID,
-			FromUserID:  st.FromUserID,
-			FromName:    memberNames[st.FromUserID],
-			ToUserID:    st.ToUserID,
-			ToName:      memberNames[st.ToUserID],
-			AmountMinor: st.AmountMinor,
-			Method:      st.Method,
-			Note:        st.Note,
-			SettledDate: st.SettledDate,
-			CreatedBy:   st.CreatedBy,
-			CreatedAt:   st.CreatedAt,
-		})
+		backupSettlements = append(backupSettlements, settlementToDTO(st, memberNames))
 	}
 
 	cpByID := make(map[string]sqlc.UserCheckpoint, len(cpRows))
