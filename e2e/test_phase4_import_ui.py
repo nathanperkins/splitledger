@@ -512,7 +512,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(review_card).to_be_hidden()
 
         # 10. Logout clears Import tab draft state cleanly (re-signing in as Sam shows no badge).
-        open_profile(page, "Alex (@alex-demo)")
+        open_profile(page, "Alex")
         dialog.get_by_role("button", name="Sign Out").click()
         expect(page.get_by_text("Local Dev Sign-In")).to_be_visible()
         page.get_by_role("button", name="Sam", exact=False).first.click()

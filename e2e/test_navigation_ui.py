@@ -371,7 +371,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Switch to Alex and create a private group Sam does not belong to, then test cross-user devSwitch fallback.
             switch_demo_user(page, "Alex")
             menu_panel = open_app_menu(page)
-            expect(menu_panel.get_by_role("button", name="Alex (@alex-demo)")).to_be_visible()
+            expect(menu_panel.get_by_role("button", name="Alex", exact=True)).to_be_visible()
             close_app_menu(page)
             alex_only_id = page.evaluate(
                 """async () => {
@@ -406,7 +406,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
             # Sign out via Profile dialog and verify open-redirect payload in splitledger.pending_route is ignored and cleared.
-            open_profile(page, "Sam (@sam-demo)")
+            open_profile(page, "Sam")
             page.locator("dialog[open]").get_by_role("button", name="Sign Out").click()
             expect(page.get_by_text("Local Dev Sign-In")).to_be_visible()
             page.evaluate(
