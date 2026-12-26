@@ -81,6 +81,11 @@ export function ModalDialog({
     }
 
     const handleClose = () => {
+      // Chromium queues the native `close` event asynchronously after close().
+      // If the dialog was reopened via showModal() before that task ran, ignore it.
+      if (dialog.open) {
+        return;
+      }
       dialog.returnValue = '';
       onCloseRef.current();
     };
