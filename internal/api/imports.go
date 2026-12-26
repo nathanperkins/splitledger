@@ -432,9 +432,14 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 	var parsed statement.ParseResult
 	switch {
 	case statement.IsPDFBytes(data):
-		extractor := s.deps.StatementPDF
-		if extractor == nil {
-			extractor = statement.NewGeminiPDFExtractor("", "")
+		baseExtractor := s.deps.StatementPDF
+		if baseExtractor == nil {
+			baseExtractor = statement.NewGeminiPDFExtractor("", "")
+		}
+		extractor := &quotaPDFExtractor{
+			inner:  baseExtractor,
+			quota:  s.geminiQuota,
+			userID: user.ID,
 		}
 		parsed, err = statement.ParsePDF(r.Context(), statement.PDFParseRequest{
 			Data:        data,
@@ -443,6 +448,12 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 			Extractor:   extractor,
 		})
 		if err != nil {
+			var quotaErr *geminiQuotaExceededError
+			if errors.As(err, &quotaErr) {
+				w.Header().Set("Retry-After", strconv.Itoa(quotaErr.retryAfterSec))
+				writeProblemError(w, http.StatusTooManyRequests, quotaErr.Error())
+				return
+			}
 			if errors.Is(err, statement.ErrPDFLocalExtractionFailed) {
 				writeProblemErrorWithCode(w, http.StatusUnprocessableEntity, "pdf_local_extraction_failed", err.Error(), map[string]any{
 					"allow_gemini_retry": true,

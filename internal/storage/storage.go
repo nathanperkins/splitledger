@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const localSchemePrefix = "local://"
@@ -152,4 +154,110 @@ func (s *LocalStorage) Delete(_ context.Context, uri string) error {
 		return fmt.Errorf("delete attachment %q: %w", id, err)
 	}
 	return nil
+}
+
+// FileInfo describes a regular attachment file residing directly inside LocalStorage.
+type FileInfo struct {
+	Name    string
+	Size    int64
+	ModTime time.Time
+}
+
+// ListFiles lists regular, non-symlink files directly inside the confined root directory
+// whose names satisfy ValidateAttachmentID. Directories, symlinks, special files, and
+// unexpected filenames are skipped safely.
+func (s *LocalStorage) ListFiles() ([]FileInfo, error) {
+	if s == nil || s.root == nil {
+		return nil, errors.New("local storage is closed")
+	}
+	entries, err := fs.ReadDir(s.root.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("read attachments directory: %w", err)
+	}
+	files := make([]FileInfo, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if err := ValidateAttachmentID(name); err != nil {
+			continue
+		}
+		info, err := s.root.Lstat(name)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("lstat attachment %q: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		files = append(files, FileInfo{
+			Name:    name,
+			Size:    info.Size(),
+			ModTime: info.ModTime(),
+		})
+	}
+	return files, nil
+}
+
+// UsageBytes returns the cumulative size in bytes of regular non-symlink files inside root.
+func (s *LocalStorage) UsageBytes() (int64, error) {
+	if s == nil || s.root == nil {
+		return 0, errors.New("local storage is closed")
+	}
+	entries, err := fs.ReadDir(s.root.FS(), ".")
+	if err != nil {
+		return 0, fmt.Errorf("read attachments directory: %w", err)
+	}
+	var total int64
+	for _, entry := range entries {
+		info, err := s.root.Lstat(entry.Name())
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return 0, fmt.Errorf("lstat attachment %q: %w", entry.Name(), err)
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		sz := info.Size()
+		if sz > 0 {
+			if total > math.MaxInt64-sz {
+				total = math.MaxInt64
+			} else {
+				total += sz
+			}
+		}
+	}
+	return total, nil
+}
+
+// DeleteIfRegular removes uri from the confined root directory only if it refers to a
+// regular non-symlink file. Returns ErrNotFound if absent or ErrInvalidID/ErrInvalidURI
+// if uri is unsafe; returns (false, nil) after skipping non-regular entries.
+func (s *LocalStorage) DeleteIfRegular(_ context.Context, uri string) (bool, error) {
+	if s == nil || s.root == nil {
+		return false, errors.New("local storage is closed")
+	}
+	id, err := ParseLocalURI(uri)
+	if err != nil {
+		return false, err
+	}
+	info, err := s.root.Lstat(id)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, ErrNotFound
+		}
+		return false, fmt.Errorf("lstat attachment %q: %w", id, err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, nil
+	}
+	if err := s.root.Remove(id); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, ErrNotFound
+		}
+		return false, fmt.Errorf("delete attachment %q: %w", id, err)
+	}
+	return true, nil
 }

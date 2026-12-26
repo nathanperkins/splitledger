@@ -48,6 +48,7 @@ type Deps struct {
 	PublicURL      string
 	MCPHistoryDays int
 	MCPIconURL     string
+	Quota          *QuotaConfig
 }
 
 type server struct {
@@ -70,10 +71,14 @@ type server struct {
 	inviteAccessLimiter   *receiptRateLimiter
 	dupCheckLimiter       *receiptRateLimiter
 	avatarLimiter         *receiptRateLimiter
+	fxUserLimiter         *receiptRateLimiter
 	oauthRegisterLimiter  *receiptRateLimiter
 	oauthAuthorizeLimiter *receiptRateLimiter
 	oauthTokenLimiter     *receiptRateLimiter
 	mcpLimiter            *receiptRateLimiter
+	geminiQuota           *geminiQuota
+	uploadQuota           *uploadQuota
+	maxAttachmentsBytes   int64
 	mcpLastUsedMu         sync.Mutex
 	mcpLastUsedAt         map[string]time.Time
 	oauthCleanupMu        sync.Mutex
@@ -127,6 +132,10 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	if mcpHistoryDays <= 0 {
 		mcpHistoryDays = defaultMCPHistoryDays
 	}
+	quotaCfg := DefaultQuotaConfig()
+	if deps.Quota != nil {
+		quotaCfg = *deps.Quota
+	}
 	s := &server{
 		deps:                  deps,
 		devAuthEnabled:        deps.DevAuth && IsDevEnv(normEnv),
@@ -147,10 +156,14 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		inviteAccessLimiter:   newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
 		dupCheckLimiter:       newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
 		avatarLimiter:         newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
+		fxUserLimiter:         newReceiptRateLimiter(quotaCfg.FXUserPerMinLimit, time.Minute),
 		oauthRegisterLimiter:  newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
 		oauthAuthorizeLimiter: newReceiptRateLimiter(maxOAuthAuthorizeReqsPerMin, oauthAuthorizeRateWindow),
 		oauthTokenLimiter:     newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
 		mcpLimiter:            newReceiptRateLimiter(maxMCPReqsPerMin, mcpRateWindow),
+		geminiQuota:           newGeminiQuota(quotaCfg.GeminiUserHourlyLimit, quotaCfg.GeminiUserDailyLimit, quotaCfg.GeminiGlobalDailyLimit),
+		uploadQuota:           newUploadQuota(quotaCfg.UploadUserHourlyCount, quotaCfg.UploadUserDailyBytes),
+		maxAttachmentsBytes:   quotaCfg.MaxAttachmentsBytes,
 		mcpLastUsedAt:         make(map[string]time.Time),
 	}
 
