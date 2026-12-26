@@ -1,0 +1,483 @@
+import type { ActivityLogDTO } from '../api/client.ts';
+import { getEventYearMonth } from './dates.ts';
+import { buildExpenseDiffLines } from './expenseDiff.ts';
+
+export const ACTIVITY_GROUP_MAX_GAP_MS = 5 * 60 * 1000;
+export const ACTIVITY_GROUP_MAX_SPAN_MS = 10 * 60 * 1000;
+
+export type ActivityGroupActionBucket =
+  | 'expense_created'
+  | 'expense_edited'
+  | 'expense_deleted'
+  | 'expense_restored'
+  | 'refund_created'
+  | 'refund_updated'
+  | 'refund_deleted'
+  | 'refund_restored'
+  | 'comment_created';
+
+/**
+ * Activity item shape accepted by the grouper. Optional `source` and `agent_name`
+ * fields are reserved for Issue #225 so manual vs. AI edits stay cleanly separated.
+ */
+export type GroupableActivity = ActivityLogDTO & {
+  source?: string | null;
+  agent_name?: string | null;
+};
+
+export interface ActivityFeedSingleEntry {
+  kind: 'single';
+  key: string;
+  item: ActivityLogDTO;
+}
+
+export interface ActivityFeedGroupEntry {
+  kind: 'group';
+  key: string;
+  group_id: string;
+  actor_user_id: string;
+  actor_name: string;
+  action_bucket: ActivityGroupActionBucket;
+  action_label: string;
+  badge_class: string;
+  count: number;
+  newest_created_at: string;
+  oldest_created_at: string;
+  shared_highlight?: string;
+  items: ActivityLogDTO[];
+}
+
+export type ActivityFeedEntry = ActivityFeedSingleEntry | ActivityFeedGroupEntry;
+
+export interface GroupActivitiesOptions {
+  members?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;
+  groupCurrency?: string;
+  getYearMonth?: (createdAt: string) => string;
+}
+
+interface ActionBucketMeta {
+  label: string;
+  badgeClass: string;
+  verb: string;
+  nounPlural: string;
+}
+
+const ACTION_BUCKET_META: Readonly<Record<ActivityGroupActionBucket, ActionBucketMeta>> = {
+  expense_created: {
+    label: 'created',
+    badgeClass: '',
+    verb: 'added',
+    nounPlural: 'expenses',
+  },
+  expense_edited: {
+    label: 'edited',
+    badgeClass: 'badge-warn',
+    verb: 'edited',
+    nounPlural: 'expenses',
+  },
+  expense_deleted: {
+    label: 'deleted',
+    badgeClass: 'badge-danger',
+    verb: 'deleted',
+    nounPlural: 'expenses',
+  },
+  expense_restored: {
+    label: 'restored',
+    badgeClass: 'badge-ok',
+    verb: 'restored',
+    nounPlural: 'expenses',
+  },
+  refund_created: {
+    label: 'refund created',
+    badgeClass: 'badge-warn',
+    verb: 'added',
+    nounPlural: 'refunds',
+  },
+  refund_updated: {
+    label: 'refund updated',
+    badgeClass: 'badge-warn',
+    verb: 'updated',
+    nounPlural: 'refunds',
+  },
+  refund_deleted: {
+    label: 'refund deleted',
+    badgeClass: 'badge-danger',
+    verb: 'deleted',
+    nounPlural: 'refunds',
+  },
+  refund_restored: {
+    label: 'refund restored',
+    badgeClass: 'badge-ok',
+    verb: 'restored',
+    nounPlural: 'refunds',
+  },
+  comment_created: {
+    label: 'comment',
+    badgeClass: '',
+    verb: 'commented on',
+    nounPlural: 'expenses',
+  },
+};
+
+export function actionBadgeClass(action: string): string {
+  switch (action) {
+    case 'deleted':
+    case 'refund_deleted':
+    case 'recurring_stopped':
+      return 'badge-danger';
+    case 'settled':
+    case 'refund_confirmed':
+    case 'refund_restored':
+    case 'restored':
+    case 'recurring_created':
+    case 'recurring_linked':
+    case 'member_joined':
+      return 'badge-ok';
+    case 'edited':
+    case 'bulk_edited':
+    case 'refund_created':
+    case 'refund_updated':
+    case 'recurring_skipped':
+    case 'recurring_updated':
+    case 'recurring_unlinked':
+    case 'default_split_updated':
+    case 'group_updated':
+      return 'badge-warn';
+    case 'invite_created':
+    case 'member_merged':
+    case 'imported':
+      return 'badge-accent';
+    default:
+      return '';
+  }
+}
+
+export function getGroupableActionBucket(
+  activity: Pick<ActivityLogDTO, 'entity_type' | 'action'>,
+): ActivityGroupActionBucket | null {
+  const entityType = activity.entity_type.trim().toLowerCase();
+  const action = activity.action.trim().toLowerCase();
+
+  if (entityType === 'expense') {
+    switch (action) {
+      case 'created':
+        return 'expense_created';
+      case 'edited':
+        return 'expense_edited';
+      case 'deleted':
+        return 'expense_deleted';
+      case 'restored':
+        return 'expense_restored';
+      case 'comment':
+        return 'comment_created';
+      case 'refund_created':
+        return 'refund_created';
+      case 'refund_updated':
+        return 'refund_updated';
+      case 'refund_deleted':
+        return 'refund_deleted';
+      case 'refund_restored':
+        return 'refund_restored';
+      default:
+        return null;
+    }
+  }
+
+  if (entityType === 'refund') {
+    switch (action) {
+      case 'refund_created':
+      case 'created':
+        return 'refund_created';
+      case 'refund_updated':
+      case 'updated':
+      case 'edited':
+        return 'refund_updated';
+      case 'refund_deleted':
+      case 'deleted':
+        return 'refund_deleted';
+      case 'refund_restored':
+      case 'restored':
+        return 'refund_restored';
+      default:
+        return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Builds the grouping key for consecutive burst coalescing.
+ * Includes optional `source` and `agent_name` fields (Issue #225) so manual
+ * vs. AI agent activity automatically stays in separate groups when present.
+ */
+export function buildActivityGroupKey(
+  item: GroupableActivity,
+  actionBucket: ActivityGroupActionBucket,
+  yearMonth: string,
+): string {
+  const source = (item.source ?? '').trim().toLowerCase();
+  const agentName = (item.agent_name ?? '').trim().toLowerCase();
+  return [
+    item.group_id.trim(),
+    item.actor_user_id.trim(),
+    actionBucket,
+    yearMonth,
+    source,
+    agentName,
+  ].join('\0');
+}
+
+export function formatActivityGroupSummary(
+  entry: Pick<ActivityFeedGroupEntry, 'actor_name' | 'action_bucket' | 'count'>,
+): string {
+  const meta = ACTION_BUCKET_META[entry.action_bucket];
+  const actor = entry.actor_name.trim() || 'Member';
+  return `${actor} ${meta.verb} ${entry.count} ${meta.nounPlural}`;
+}
+
+export function parseActivityTimestampMs(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const temporal = (
+    globalThis as {
+      Temporal?: { Instant?: { from(input: string): { epochMilliseconds: number } } };
+    }
+  ).Temporal;
+  if (temporal?.Instant) {
+    try {
+      const ms = temporal.Instant.from(trimmed).epochMilliseconds;
+      return typeof ms === 'number' && Number.isFinite(ms) ? ms : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Fallback without Temporal: reject calendar rollovers like 2026-02-30.
+  const datePrefix = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s]|$)/.exec(trimmed);
+  if (datePrefix) {
+    const year = Number(datePrefix[1]);
+    const month = Number(datePrefix[2]);
+    const day = Number(datePrefix[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) {
+      return null;
+    }
+    const probe = new Date(Date.UTC(year, month - 1, day));
+    if (
+      probe.getUTCFullYear() !== year ||
+      probe.getUTCMonth() !== month - 1 ||
+      probe.getUTCDate() !== day
+    ) {
+      return null;
+    }
+  }
+
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseJsonObject(raw: string | undefined): Record<string, unknown> | null {
+  if (!raw || !raw.trim()) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function computeSharedHighlight(
+  items: readonly ActivityLogDTO[],
+  actionBucket: ActivityGroupActionBucket,
+  options: GroupActivitiesOptions,
+): string | undefined {
+  if (items.length < 2 || actionBucket !== 'expense_edited') {
+    return undefined;
+  }
+
+  const firstLines = buildExpenseDiffLines(items[0].before_json, items[0].after_json, {
+    members: options.members,
+    groupCurrency: options.groupCurrency,
+    headline: items[0].summary,
+  });
+  if (firstLines.length !== 1) {
+    return undefined;
+  }
+
+  const targetKey = firstLines[0].key;
+  const firstValue = firstLines[0].value;
+  const firstText = firstLines[0].text;
+
+  if (targetKey === 'category') {
+    const firstAfter = parseJsonObject(items[0].after_json);
+    const targetCategory =
+      typeof firstAfter?.category === 'string' ? firstAfter.category.trim() : '';
+
+    for (let i = 1; i < items.length; i += 1) {
+      const lines = buildExpenseDiffLines(items[i].before_json, items[i].after_json, {
+        members: options.members,
+        groupCurrency: options.groupCurrency,
+        headline: items[i].summary,
+      });
+      if (lines.length !== 1 || lines[0].key !== 'category') {
+        return undefined;
+      }
+      const after = parseJsonObject(items[i].after_json);
+      const itemCategory = typeof after?.category === 'string' ? after.category.trim() : '';
+      if (itemCategory !== targetCategory) {
+        return undefined;
+      }
+    }
+
+    return targetCategory ? `Category → ${targetCategory}` : 'Category cleared';
+  }
+
+  for (let i = 1; i < items.length; i += 1) {
+    const lines = buildExpenseDiffLines(items[i].before_json, items[i].after_json, {
+      members: options.members,
+      groupCurrency: options.groupCurrency,
+      headline: items[i].summary,
+    });
+    if (lines.length !== 1 || lines[0].key !== targetKey || lines[0].value !== firstValue) {
+      return undefined;
+    }
+  }
+
+  if (targetKey === 'tags') {
+    if (!firstValue.includes(',') && firstValue.startsWith('+') && firstValue.length > 1) {
+      return `Added #${firstValue.slice(1)}`;
+    }
+    if (!firstValue.includes(',') && firstValue.startsWith('-') && firstValue.length > 1) {
+      return `Removed #${firstValue.slice(1)}`;
+    }
+    return firstText;
+  }
+
+  if (targetKey === 'split_mode') {
+    const arrowIdx = firstValue.lastIndexOf(' → ');
+    if (arrowIdx >= 0) {
+      const afterMode = firstValue.slice(arrowIdx + 3).trim();
+      if (afterMode) {
+        return `Split mode → ${afterMode}`;
+      }
+    }
+  }
+
+  return firstText;
+}
+
+interface PendingBurst {
+  groupKey: string;
+  actionBucket: ActivityGroupActionBucket;
+  newestTs: number;
+  prevTs: number;
+  items: GroupableActivity[];
+}
+
+function flushBurst(
+  burst: PendingBurst,
+  out: ActivityFeedEntry[],
+  options: GroupActivitiesOptions,
+): void {
+  if (burst.items.length === 1) {
+    const only = burst.items[0];
+    out.push({ kind: 'single', key: only.id, item: only });
+    return;
+  }
+
+  const newest = burst.items[0];
+  const oldest = burst.items[burst.items.length - 1];
+  const meta = ACTION_BUCKET_META[burst.actionBucket];
+  const sharedHighlight = computeSharedHighlight(burst.items, burst.actionBucket, options);
+
+  const entry: ActivityFeedGroupEntry = {
+    kind: 'group',
+    key: `group:${newest.id}`,
+    group_id: newest.group_id,
+    actor_user_id: newest.actor_user_id,
+    actor_name: newest.actor_name || 'Member',
+    action_bucket: burst.actionBucket,
+    action_label: meta.label,
+    badge_class: meta.badgeClass,
+    count: burst.items.length,
+    newest_created_at: newest.created_at,
+    oldest_created_at: oldest.created_at,
+    items: burst.items,
+  };
+  if (sharedHighlight) {
+    entry.shared_highlight = sharedHighlight;
+  }
+  out.push(entry);
+}
+
+/**
+ * Coalesces consecutive newest-first activity rows into compact burst groups
+ * when they share the same group, actor, groupable action bucket, calendar
+ * month (and optional source/agent provenance), within a 5-minute sliding gap
+ * and a 10-minute total span cap.
+ */
+export function groupActivities(
+  activities: readonly GroupableActivity[],
+  options: GroupActivitiesOptions = {},
+): ActivityFeedEntry[] {
+  const resolveYearMonth = options.getYearMonth ?? getEventYearMonth;
+  const out: ActivityFeedEntry[] = [];
+  let pending: PendingBurst | null = null;
+
+  for (const item of activities) {
+    const actionBucket = getGroupableActionBucket(item);
+    const ts = parseActivityTimestampMs(item.created_at);
+    const yearMonth = ts !== null ? resolveYearMonth(item.created_at) : '';
+    const hasIdentity = item.group_id.trim() !== '' && item.actor_user_id.trim() !== '';
+
+    if (!actionBucket || ts === null || !yearMonth || !hasIdentity) {
+      if (pending) {
+        flushBurst(pending, out, options);
+        pending = null;
+      }
+      out.push({ kind: 'single', key: item.id, item });
+      continue;
+    }
+
+    const groupKey = buildActivityGroupKey(item, actionBucket, yearMonth);
+    if (pending) {
+      const gapMs = pending.prevTs - ts;
+      const spanMs = pending.newestTs - ts;
+      const withinWindow =
+        gapMs >= 0 &&
+        gapMs <= ACTIVITY_GROUP_MAX_GAP_MS &&
+        spanMs >= 0 &&
+        spanMs <= ACTIVITY_GROUP_MAX_SPAN_MS;
+
+      if (pending.groupKey === groupKey && withinWindow) {
+        pending.items.push(item);
+        pending.prevTs = ts;
+        continue;
+      }
+
+      flushBurst(pending, out, options);
+    }
+
+    pending = {
+      groupKey,
+      actionBucket,
+      newestTs: ts,
+      prevTs: ts,
+      items: [item],
+    };
+  }
+
+  if (pending) {
+    flushBurst(pending, out, options);
+  }
+
+  return out;
+}
