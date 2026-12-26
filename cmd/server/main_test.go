@@ -422,3 +422,55 @@ func TestResolveMCPIconURL(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveQuotaConfig(t *testing.T) {
+	defaults, err := resolveQuotaConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("defaults unexpected error: %v", err)
+	}
+	if defaults != api.DefaultQuotaConfig() {
+		t.Fatalf("defaults = %+v, want %+v", defaults, api.DefaultQuotaConfig())
+	}
+
+	envMap := map[string]string{
+		"GEMINI_USER_HOURLY_LIMIT":  "10",
+		"GEMINI_USER_DAILY_LIMIT":   "40",
+		"GEMINI_GLOBAL_DAILY_LIMIT": "0",
+		"UPLOAD_USER_HOURLY_COUNT":  "15",
+		"UPLOAD_USER_DAILY_BYTES":   "1048576",
+		"MAX_ATTACHMENTS_BYTES":     "5242880",
+		"FX_USER_PER_MIN_LIMIT":     "20",
+		"FX_GLOBAL_PER_MIN_LIMIT":   "50",
+	}
+	got, err := resolveQuotaConfig(func(k string) string { return envMap[k] })
+	if err != nil {
+		t.Fatalf("overrides unexpected error: %v", err)
+	}
+	if got.GeminiUserHourlyLimit != 10 || got.GeminiUserDailyLimit != 40 || got.GeminiGlobalDailyLimit != 0 ||
+		got.UploadUserHourlyCount != 15 || got.UploadUserDailyBytes != 1048576 || got.MaxAttachmentsBytes != 5242880 ||
+		got.FXUserPerMinLimit != 20 || got.FXGlobalPerMinLimit != 50 {
+		t.Fatalf("unexpected overrides: %+v", got)
+	}
+
+	for _, key := range []string{
+		"GEMINI_USER_HOURLY_LIMIT",
+		"GEMINI_USER_DAILY_LIMIT",
+		"GEMINI_GLOBAL_DAILY_LIMIT",
+		"UPLOAD_USER_HOURLY_COUNT",
+		"UPLOAD_USER_DAILY_BYTES",
+		"MAX_ATTACHMENTS_BYTES",
+		"FX_USER_PER_MIN_LIMIT",
+		"FX_GLOBAL_PER_MIN_LIMIT",
+	} {
+		for _, bad := range []string{"-1", "abc"} {
+			if _, err := resolveQuotaConfig(func(k string) string {
+				if k == key {
+					return bad
+				}
+				return ""
+			}); err == nil {
+				t.Errorf("expected error for %s=%q", key, bad)
+			}
+		}
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 	"github.com/nathanperkins/splitledger/internal/statement"
 )
@@ -469,6 +470,7 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 	var (
 		fxUnavailableErr bool
 		fxUpstreamErr    bool
+		fxRateLimitErr   *fx.RateLimitError
 	)
 	fxResolver := func(baseCurrency, quoteCurrency, dateISO string) (string, string, string, error) {
 		if baseCurrency == quoteCurrency {
@@ -482,8 +484,17 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 			fxUnavailableErr = true
 			return "", "", "", errors.New("FX rate service unavailable")
 		}
-		rate, fxErr := s.deps.FXService.GetRate(r.Context(), baseCurrency, quoteCurrency, dateISO)
+		rate, fxErr := s.getFXRateLimited(r.Context(), user.ID, baseCurrency, quoteCurrency, dateISO)
 		if fxErr != nil {
+			var rlErr *fx.RateLimitError
+			if errors.As(fxErr, &rlErr) {
+				fxRateLimitErr = rlErr
+				return "", "", "", fxErr
+			}
+			if errors.Is(fxErr, fx.ErrRateLimited) {
+				fxRateLimitErr = &fx.RateLimitError{RetryAfterSec: 1, Message: fxErr.Error()}
+				return "", "", "", fxErr
+			}
 			fxUpstreamErr = true
 			log.Printf("splitwise import fx rate %s/%s on %s failed: %s", baseCurrency, quoteCurrency, dateISO, truncateForLog(fxErr.Error()))
 			return "", "", "", errors.New("failed to fetch exchange rate")
@@ -512,6 +523,13 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		if fxUnavailableErr {
 			writeProblemError(w, http.StatusServiceUnavailable, "FX rate service unavailable")
+			return
+		}
+		if fxRateLimitErr != nil {
+			if fxRateLimitErr.RetryAfterSec > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(fxRateLimitErr.RetryAfterSec))
+			}
+			writeProblemError(w, http.StatusTooManyRequests, fxRateLimitErr.Error())
 			return
 		}
 		if fxUpstreamErr {

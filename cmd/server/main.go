@@ -149,6 +149,16 @@ func run() error {
 		}
 	}
 
+	quotaCfg, err := resolveQuotaConfig(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("quota configuration: %w", err)
+	}
+
+	fxSvc := fx.NewService(
+		queries,
+		fx.WithOutboundLimiter(quotaCfg.FXGlobalPerMinLimit, time.Minute),
+	)
+
 	r, _ := api.NewRouter(api.Deps{
 		DB:             dbConn,
 		Queries:        queries,
@@ -160,13 +170,14 @@ func run() error {
 		Receipts:       receiptScanner,
 		StatementPDF:   statementPDF,
 		Push:           pushSvc,
-		FXService:      fx.NewService(queries),
+		FXService:      fxSvc,
 		Env:            env,
 		DevAuth:        devAuth,
 		MCPEnabled:     mcpCfg.Enabled,
 		PublicURL:      mcpCfg.PublicURL,
 		MCPHistoryDays: mcpCfg.HistoryDays,
 		MCPIconURL:     mcpIconURL,
+		Quota:          &quotaCfg,
 	})
 
 	if devAuth {
@@ -219,6 +230,17 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	gcCtx, stopGCWorker := context.WithCancel(context.Background())
+	waitGCWorker := api.StartAttachmentGCWorker(gcCtx, dbConn, localStore, api.AttachmentGCConfig{
+		MinAge:       api.DefaultAttachmentGCMinAge,
+		Interval:     api.DefaultAttachmentGCInterval,
+		InitialDelay: api.DefaultAttachmentGCInitialDelay,
+	})
+	defer func() {
+		stopGCWorker()
+		waitGCWorker()
+	}()
+
 	var stopPushWorker context.CancelFunc
 	waitPushWorker := func() {}
 	if pushSvc != nil && pushSvc.Enabled() {
@@ -232,6 +254,8 @@ func run() error {
 	}
 
 	serverErr := runServer(ctx, srv, 10*time.Second)
+	stopGCWorker()
+	waitGCWorker()
 	if pushSvc != nil && pushSvc.Enabled() {
 		stopPushWorker()
 		waitPushWorker()
@@ -336,6 +360,60 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func resolveQuotaConfig(getenv func(string) string) (api.QuotaConfig, error) {
+	cfg := api.DefaultQuotaConfig()
+	var err error
+	if cfg.GeminiUserHourlyLimit, err = parseNonNegIntEnv(getenv, "GEMINI_USER_HOURLY_LIMIT", cfg.GeminiUserHourlyLimit); err != nil {
+		return api.QuotaConfig{}, err
+	}
+	if cfg.GeminiUserDailyLimit, err = parseNonNegIntEnv(getenv, "GEMINI_USER_DAILY_LIMIT", cfg.GeminiUserDailyLimit); err != nil {
+		return api.QuotaConfig{}, err
+	}
+	if cfg.GeminiGlobalDailyLimit, err = parseNonNegIntEnv(getenv, "GEMINI_GLOBAL_DAILY_LIMIT", cfg.GeminiGlobalDailyLimit); err != nil {
+		return api.QuotaConfig{}, err
+	}
+	if cfg.UploadUserHourlyCount, err = parseNonNegIntEnv(getenv, "UPLOAD_USER_HOURLY_COUNT", cfg.UploadUserHourlyCount); err != nil {
+		return api.QuotaConfig{}, err
+	}
+	if cfg.UploadUserDailyBytes, err = parseNonNegInt64Env(getenv, "UPLOAD_USER_DAILY_BYTES", cfg.UploadUserDailyBytes); err != nil {
+		return api.QuotaConfig{}, err
+	}
+	if cfg.MaxAttachmentsBytes, err = parseNonNegInt64Env(getenv, "MAX_ATTACHMENTS_BYTES", cfg.MaxAttachmentsBytes); err != nil {
+		return api.QuotaConfig{}, err
+	}
+	if cfg.FXUserPerMinLimit, err = parseNonNegIntEnv(getenv, "FX_USER_PER_MIN_LIMIT", cfg.FXUserPerMinLimit); err != nil {
+		return api.QuotaConfig{}, err
+	}
+	if cfg.FXGlobalPerMinLimit, err = parseNonNegIntEnv(getenv, "FX_GLOBAL_PER_MIN_LIMIT", cfg.FXGlobalPerMinLimit); err != nil {
+		return api.QuotaConfig{}, err
+	}
+	return cfg, nil
+}
+
+func parseNonNegIntEnv(getenv func(string) string, key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative integer (got %q)", key, raw)
+	}
+	return v, nil
+}
+
+func parseNonNegInt64Env(getenv func(string) string, key string, fallback int64) (int64, error) {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative integer (got %q)", key, raw)
+	}
+	return v, nil
 }
 
 func resolveDevAuth(raw, normEnv string) bool {

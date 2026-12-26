@@ -298,6 +298,16 @@ func (s *server) handleUploadMyAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if status, msg := s.checkAttachmentStorageCap(int64(len(cleanData))); status != 0 {
+		writeProblemError(w, status, msg)
+		return
+	}
+	if allowed, reason, retrySec := s.uploadQuota.allow(user.ID, int64(len(cleanData))); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
+		return
+	}
+
 	fileID := "avatar_" + db.NewID() + ext
 	newURI, err := s.deps.Storage.Put(r.Context(), fileID, cleanData)
 	if err != nil {

@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -41,69 +40,6 @@ const (
 	receiptRateWindow         = time.Minute
 	maxLoggedErrorLen         = 300
 )
-
-type receiptRateLimiter struct {
-	mu     sync.Mutex
-	limit  int
-	window time.Duration
-	nowFn  func() time.Time
-	hits   map[string][]time.Time
-}
-
-func newReceiptRateLimiter(limit int, window time.Duration) *receiptRateLimiter {
-	return &receiptRateLimiter{
-		limit:  limit,
-		window: window,
-		nowFn:  time.Now,
-		hits:   make(map[string][]time.Time),
-	}
-}
-
-func (l *receiptRateLimiter) allow(userID string) (ok bool, retryAfterSec int) {
-	if l == nil || l.limit <= 0 {
-		return true, 0
-	}
-	now := l.nowFn()
-	cutoff := now.Add(-l.window)
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	// Lazy pruning keeps memory bounded without requiring a background goroutine.
-	if len(l.hits) > 256 {
-		for k, times := range l.hits {
-			kept := pruneOldTimes(times, cutoff)
-			if len(kept) == 0 {
-				delete(l.hits, k)
-			} else {
-				l.hits[k] = kept
-			}
-		}
-	}
-
-	recent := pruneOldTimes(l.hits[userID], cutoff)
-	if len(recent) >= l.limit {
-		wait := l.window - now.Sub(recent[0])
-		sec := int(wait.Seconds()) + 1
-		if sec < 1 {
-			sec = 1
-		}
-		l.hits[userID] = recent
-		return false, sec
-	}
-	l.hits[userID] = append(recent, now)
-	return true, 0
-}
-
-func pruneOldTimes(times []time.Time, cutoff time.Time) []time.Time {
-	kept := times[:0]
-	for _, ts := range times {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
-		}
-	}
-	return kept
-}
 
 // ScanReceiptResponse is returned by POST /api/groups/{groupId}/receipts/scan.
 type ScanReceiptResponse struct {
@@ -329,6 +265,17 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		suggestedCategory string
 	)
 	if allowGemini {
+		// Pre-check upload quota and storage budget before burning Gemini tokens.
+		if status, msg := s.checkAttachmentStorageCap(int64(len(data))); status != 0 {
+			writeProblemError(w, status, msg)
+			return
+		}
+		if allowed, reason, retrySec := s.uploadQuota.check(user.ID, int64(len(data))); !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
+			return
+		}
+
 		activeExps, err := s.deps.Queries.ListGroupActiveExpenses(r.Context(), group.ID)
 		if err != nil {
 			log.Printf("list expenses for receipt scan tag history failed: %v", truncateForLog(err.Error()))
@@ -337,9 +284,23 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		}
 		history := buildMerchantHistory(activeExps)
 
+		if err := r.Context().Err(); err != nil {
+			writeProblemError(w, http.StatusRequestTimeout, "receipt scanning was canceled")
+			return
+		}
+
 		extractor := s.deps.Receipts
 		if extractor == nil {
 			extractor = receipt.NewScanner("", "")
+		}
+		mode := receipt.ModeMock
+		if ma, ok := extractor.(modeAwareReceiptExtractor); ok && strings.TrimSpace(ma.Mode()) != "" {
+			mode = ma.Mode()
+		}
+		if allowed, reason, retrySec := s.geminiQuota.allow(user.ID, "receipt_scan", mode); !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			writeProblemError(w, http.StatusTooManyRequests, geminiQuotaMessage(reason))
+			return
 		}
 
 		// Run extraction before persisting so extractor failures never leave orphan blobs or DB rows.
@@ -385,6 +346,16 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 	// Abort before writing storage/DB if the client disconnected during extraction.
 	if err := r.Context().Err(); err != nil {
 		writeProblemError(w, http.StatusRequestTimeout, "request canceled before saving receipt")
+		return
+	}
+
+	if status, msg := s.checkAttachmentStorageCap(int64(len(data))); status != 0 {
+		writeProblemError(w, status, msg)
+		return
+	}
+	if allowed, reason, retrySec := s.uploadQuota.allow(user.ID, int64(len(data))); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
 		return
 	}
 

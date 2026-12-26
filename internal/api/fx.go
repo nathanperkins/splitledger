@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"math/big"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,8 +52,40 @@ func (s *server) registerFXRoutes(humaAPI huma.API) {
 	}, s.handleGetFXRate)
 }
 
+func (s *server) getFXRateLimited(ctx context.Context, userID, baseCode, quoteCode, reqDate string) (fx.Rate, error) {
+	if s.deps.FXService == nil {
+		return fx.Rate{}, huma.Error503ServiceUnavailable("FX rate service unavailable")
+	}
+	var gate func() error
+	if s.fxUserLimiter != nil && userID != "" {
+		gate = func() error {
+			if ok, retrySec := s.fxUserLimiter.allow(userID); !ok {
+				return &fx.RateLimitError{
+					RetryAfterSec: retrySec,
+					Message:       fmt.Sprintf("too many uncached FX rate lookups (retry in %ds)", retrySec),
+				}
+			}
+			return nil
+		}
+	}
+	return s.deps.FXService.GetRateWithGate(ctx, baseCode, quoteCode, reqDate, gate)
+}
+
+func fxRateLimitHumaError(err error) error {
+	retrySec := 1
+	var rlErr *fx.RateLimitError
+	if errors.As(err, &rlErr) && rlErr.RetryAfterSec > 0 {
+		retrySec = rlErr.RetryAfterSec
+	}
+	return huma.ErrorWithHeaders(
+		huma.Error429TooManyRequests(err.Error()),
+		http.Header{"Retry-After": {strconv.Itoa(retrySec)}},
+	)
+}
+
 func (s *server) handleGetFXRate(ctx context.Context, in *getFXRateInput) (*getFXRateOutput, error) {
-	if _, ok := auth.UserFromContext(ctx); !ok {
+	caller, ok := auth.UserFromContext(ctx)
+	if !ok {
 		return nil, huma.Error401Unauthorized("authentication required")
 	}
 
@@ -96,8 +130,12 @@ func (s *server) handleGetFXRate(ctx context.Context, in *getFXRateInput) (*getF
 		return nil, huma.Error503ServiceUnavailable("FX rate service unavailable")
 	}
 
-	rate, err := s.deps.FXService.GetRate(ctx, baseCode, quoteCode, reqDate)
+	rate, err := s.getFXRateLimited(ctx, caller.ID, baseCode, quoteCode, reqDate)
 	if err != nil {
+		var rlErr *fx.RateLimitError
+		if errors.As(err, &rlErr) || errors.Is(err, fx.ErrRateLimited) {
+			return nil, fxRateLimitHumaError(err)
+		}
 		log.Printf("get fx rate %s/%s on %s failed: %v", baseCode, quoteCode, reqDate, err)
 		return nil, huma.Error502BadGateway("failed to fetch exchange rate")
 	}
@@ -224,8 +262,16 @@ func (s *server) resolveFXInput(
 		if s.deps.FXService == nil {
 			return resolvedFX{}, huma.Error503ServiceUnavailable("FX rate service unavailable")
 		}
-		rate, err := s.deps.FXService.GetRate(ctx, srcCurr, dstCurr, rateDate)
+		var userID string
+		if caller, ok := auth.UserFromContext(ctx); ok && caller != nil {
+			userID = caller.ID
+		}
+		rate, err := s.getFXRateLimited(ctx, userID, srcCurr, dstCurr, rateDate)
 		if err != nil {
+			var rlErr *fx.RateLimitError
+			if errors.As(err, &rlErr) || errors.Is(err, fx.ErrRateLimited) {
+				return resolvedFX{}, fxRateLimitHumaError(err)
+			}
 			log.Printf("resolve fx rate %s/%s on %s failed: %v", srcCurr, dstCurr, rateDate, err)
 			return resolvedFX{}, huma.Error502BadGateway("failed to fetch exchange rate")
 		}

@@ -29,9 +29,31 @@ const (
 	SourceManual        = "manual"
 	SourceIdentity      = "identity"
 
-	maxResponseBytes = 64 << 10
-	dateISOLayout    = "2006-01-02"
+	maxResponseBytes      = 64 << 10
+	dateISOLayout         = "2006-01-02"
+	DefaultErrorCacheTTL  = 30 * time.Second
+	maxNegativeCacheItems = 256
 )
+
+// ErrRateLimited is returned when an uncached outbound FX lookup exceeds configured limits.
+var ErrRateLimited = errors.New("fx rate limit exceeded")
+
+// RateLimitError wraps ErrRateLimited with a Retry-After hint in seconds.
+type RateLimitError struct {
+	RetryAfterSec int
+	Message       string
+}
+
+func (e *RateLimitError) Error() string {
+	if e == nil || e.Message == "" {
+		return ErrRateLimited.Error()
+	}
+	return e.Message
+}
+
+func (e *RateLimitError) Unwrap() error {
+	return ErrRateLimited
+}
 
 // Rate represents a resolved historical FX conversion rate where 1 Base = RateText Quote.
 type Rate struct {
@@ -51,15 +73,57 @@ type inflightCall struct {
 	err     error
 }
 
+type cachedFXError struct {
+	err       error
+	expiresAt time.Time
+}
+
+type outboundWindowLimiter struct {
+	mu     sync.Mutex
+	limit  int
+	window time.Duration
+	hits   []time.Time
+}
+
+func (l *outboundWindowLimiter) allow(now time.Time) (bool, int) {
+	if l == nil || l.limit <= 0 {
+		return true, 0
+	}
+	cutoff := now.Add(-l.window)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kept := l.hits[:0]
+	for _, ts := range l.hits {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	clear(l.hits[len(kept):])
+	l.hits = kept
+	if len(l.hits) >= l.limit {
+		wait := l.window - now.Sub(l.hits[0])
+		sec := int(wait.Seconds()) + 1
+		if sec < 1 {
+			sec = 1
+		}
+		return false, sec
+	}
+	l.hits = append(l.hits, now)
+	return true, 0
+}
+
 // Service resolves and caches historical FX rates in SQLite using Frankfurter v2.
 type Service struct {
-	queries *sqlc.Queries
-	baseURL string
-	client  *http.Client
-	now     func() time.Time
+	queries     *sqlc.Queries
+	baseURL     string
+	client      *http.Client
+	now         func() time.Time
+	errCacheTTL time.Duration
+	outboundLim *outboundWindowLimiter
 
 	mu       sync.Mutex
 	inflight map[string]*inflightCall
+	errCache map[string]cachedFXError
 }
 
 // Option configures a Service.
@@ -90,6 +154,30 @@ func WithNow(now func() time.Time) Option {
 	}
 }
 
+// WithErrorCacheTTL overrides the in-memory negative cache TTL for transient upstream FX errors.
+// A non-positive TTL disables negative error caching.
+func WithErrorCacheTTL(ttl time.Duration) Option {
+	return func(s *Service) {
+		s.errCacheTTL = ttl
+	}
+}
+
+// WithOutboundLimiter limits uncached outbound HTTP fetches to the FX provider.
+// Cache hits, same-currency lookups, and coalesced singleflight waiters never consume quota.
+// A non-positive limit disables the outbound limiter.
+func WithOutboundLimiter(limit int, window time.Duration) Option {
+	return func(s *Service) {
+		if limit > 0 && window > 0 {
+			s.outboundLim = &outboundWindowLimiter{
+				limit:  limit,
+				window: window,
+			}
+		} else {
+			s.outboundLim = nil
+		}
+	}
+}
+
 // NewService constructs a Service backed by the fx_rates cache table.
 func NewService(queries *sqlc.Queries, opts ...Option) *Service {
 	s := &Service{
@@ -101,8 +189,10 @@ func NewService(queries *sqlc.Queries, opts ...Option) *Service {
 				return http.ErrUseLastResponse
 			},
 		},
-		now:      time.Now,
-		inflight: make(map[string]*inflightCall),
+		now:         time.Now,
+		errCacheTTL: DefaultErrorCacheTTL,
+		inflight:    make(map[string]*inflightCall),
+		errCache:    make(map[string]cachedFXError),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -162,6 +252,14 @@ func (s *Service) fetchTimeout() time.Duration {
 // Cross-currency lookups read from fx_rates first and fall back to Frankfurter v2,
 // deduplicating concurrent cache misses for the same (base, quote, date).
 func (s *Service) GetRate(ctx context.Context, base, quote, dateISO string) (Rate, error) {
+	return s.GetRateWithGate(ctx, base, quote, dateISO, nil)
+}
+
+// GetRateWithGate behaves like GetRate, invoking beforeFetch only when an uncached
+// outbound HTTP request is about to be initiated (after DB cache, negative error cache,
+// and singleflight coalescing checks). Cache hits and coalesced waiters never call
+// beforeFetch or consume the global outbound limiter.
+func (s *Service) GetRateWithGate(ctx context.Context, base, quote, dateISO string, beforeFetch func() error) (Rate, error) {
 	if s == nil {
 		return Rate{}, errors.New("fx service is nil")
 	}
@@ -217,12 +315,55 @@ func (s *Service) GetRate(ctx context.Context, base, quote, dateISO string) (Rat
 	}
 
 	key := baseCode + "|" + quoteCode + "|" + reqDate
+	now := s.now()
 	s.mu.Lock()
 	if s.inflight == nil {
 		s.inflight = make(map[string]*inflightCall)
 	}
+	if s.errCacheTTL > 0 && len(s.errCache) > 0 {
+		if entry, ok := s.errCache[key]; ok {
+			if now.Before(entry.expiresAt) {
+				s.mu.Unlock()
+				return Rate{}, entry.err
+			}
+			delete(s.errCache, key)
+		}
+	}
+	// Note: s.mu is intentionally released before invoking beforeFetch so caller-supplied
+	// limiters never run under the FX service lock (avoiding lock-ordering inversions).
+	// If another caller inserts into inflight concurrently, the re-check below coalesces
+	// cleanly onto the existing flight (worst case: one extra per-user token check).
 	call, exists := s.inflight[key]
 	if !exists {
+		if beforeFetch != nil {
+			s.mu.Unlock()
+			if gateErr := beforeFetch(); gateErr != nil {
+				return Rate{}, gateErr
+			}
+			s.mu.Lock()
+			if s.inflight == nil {
+				s.inflight = make(map[string]*inflightCall)
+			}
+			if s.errCacheTTL > 0 && len(s.errCache) > 0 {
+				if entry, ok := s.errCache[key]; ok {
+					if s.now().Before(entry.expiresAt) {
+						s.mu.Unlock()
+						return Rate{}, entry.err
+					}
+					delete(s.errCache, key)
+				}
+			}
+			call, exists = s.inflight[key]
+		}
+	}
+	if !exists {
+		if ok, retrySec := s.outboundLim.allow(s.now()); !ok {
+			s.mu.Unlock()
+			return Rate{}, &RateLimitError{
+				RetryAfterSec: retrySec,
+				Message:       fmt.Sprintf("FX provider rate limit exceeded (retry in %ds)", retrySec),
+			}
+		}
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.fetchTimeout())
 		call = &inflightCall{
 			done:    make(chan struct{}),
@@ -242,7 +383,7 @@ func (s *Service) GetRate(ctx context.Context, base, quote, dateISO string) (Rat
 				s.mu.Unlock()
 				close(call.done)
 			}()
-			call.rate, call.err = s.fetchAndCache(fetchCtx, baseCode, quoteCode, reqDate)
+			call.rate, call.err = s.fetchAndCache(fetchCtx, baseCode, quoteCode, reqDate, key)
 		}()
 	} else {
 		call.waiters++
@@ -266,11 +407,48 @@ func (s *Service) GetRate(ctx context.Context, base, quote, dateISO string) (Rat
 	}
 }
 
-func (s *Service) fetchAndCache(ctx context.Context, baseCode, quoteCode, reqDate string) (Rate, error) {
+func (s *Service) storeCachedError(key string, err error) {
+	if s.errCacheTTL <= 0 || err == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.errCache == nil {
+		s.errCache = make(map[string]cachedFXError)
+	}
+	if len(s.errCache) >= maxNegativeCacheItems {
+		for k, entry := range s.errCache {
+			if !now.Before(entry.expiresAt) {
+				delete(s.errCache, k)
+			}
+		}
+		if len(s.errCache) >= maxNegativeCacheItems {
+			// Still full of active negative entries: skip inserting to keep memory strictly bounded.
+			return
+		}
+	}
+	s.errCache[key] = cachedFXError{
+		err:       err,
+		expiresAt: now.Add(s.errCacheTTL),
+	}
+}
+
+func (s *Service) clearCachedError(key string) {
+	s.mu.Lock()
+	if len(s.errCache) > 0 {
+		delete(s.errCache, key)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Service) fetchAndCache(ctx context.Context, baseCode, quoteCode, reqDate, cacheKey string) (Rate, error) {
 	rate, err := s.fetchFrankfurterV2(ctx, baseCode, quoteCode, reqDate)
 	if err != nil {
+		s.storeCachedError(cacheKey, err)
 		return Rate{}, err
 	}
+	s.clearCachedError(cacheKey)
 
 	nowUTC := s.now().UTC()
 	todayUTC := nowUTC.Format(dateISOLayout)
