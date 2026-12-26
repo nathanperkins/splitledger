@@ -74,11 +74,7 @@ type debounceTestFixture struct {
 func newDebounceFixture(t *testing.T, enablePush bool) *debounceTestFixture {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := openTestDB(t)
 
 	q := sqlc.New(sqlDB)
 	sessions, err := auth.NewSessionManager([]byte("debounce-test-secret-32-bytes!!!"), false)
@@ -651,7 +647,12 @@ func TestMigration024AppliesOnFreshAndExistingDBs(t *testing.T) {
 	if _, err := preDB.ExecContext(ctx, `PRAGMA foreign_keys = ON;`); err != nil {
 		t.Fatalf("fk pragma: %v", err)
 	}
-	if _, err := preDB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+	tx, err := preDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin pre db tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
 		t.Fatalf("create schema_migrations: %v", err)
 	}
 	migDir := filepath.Join("..", "db", "migrations")
@@ -668,15 +669,18 @@ func TestMigration024AppliesOnFreshAndExistingDBs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read migration %s: %v", entry.Name(), err)
 		}
-		if _, err := preDB.ExecContext(ctx, string(raw)); err != nil {
+		if _, err := tx.ExecContext(ctx, string(raw)); err != nil {
 			t.Fatalf("apply migration %s: %v", entry.Name(), err)
 		}
-		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, entry.Name(), now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, entry.Name(), now); err != nil {
 			t.Fatalf("record migration %s: %v", entry.Name(), err)
 		}
 	}
-	if _, err := preDB.ExecContext(ctx, `INSERT INTO users (id, email, name, created_at) VALUES ('u_keep', 'keep@example.com', 'Keep', ?)`, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO users (id, email, name, created_at) VALUES ('u_keep', 'keep@example.com', 'Keep', ?)`, now); err != nil {
 		t.Fatalf("seed user: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit pre db tx: %v", err)
 	}
 	if err := preDB.Close(); err != nil {
 		t.Fatalf("close pre db: %v", err)

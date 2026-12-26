@@ -19,11 +19,7 @@ import (
 func setupRefundAPITest(t *testing.T) (*httptest.Server, *auth.SessionManager, *sqlc.Queries, sqlc.User, sqlc.User, sqlc.User, string, string) {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := openTestDB(t)
 
 	q := sqlc.New(sqlDB)
 	sessions, err := auth.NewSessionManager([]byte("refund-api-test-secret-32-bytes!"), false)
