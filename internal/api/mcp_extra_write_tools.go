@@ -27,7 +27,7 @@ func (s *server) registerMCPExtraWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_refunds",
 		Title:       "Update Refunds",
-		Description: "Updates 1 to 25 existing refunds in a single group within the caller's MCP visibility window (checked against each refund's parent expense). Rejects duplicate refund_id entries in the same call. Supports updating status (pending/confirmed), description, date, note, and decimal amount (for unsnapshotted proportional or custom refunds with custom_credits).",
+		Description: "Updates 1 to 25 existing SplitLedger refunds in a single group within the caller's MCP visibility window (checked against each refund's parent expense). Rejects duplicate refund_id entries in the same call. Supports updating status (pending/confirmed), description, date, note, and decimal amount (for unsnapshotted proportional or custom refunds with custom_credits).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -74,7 +74,7 @@ func (s *server) registerMCPExtraWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "delete_refunds",
 		Title:       "Delete Refunds",
-		Description: "Soft-deletes 1 to 25 unsnapshotted refunds within the caller's MCP visibility window (checked against each refund's parent expense). Duplicate IDs are deduplicated in order. Returns per-item status including outside_mcp_window with a SplitLedger url for any out-of-window refund.",
+		Description: "Soft-deletes 1 to 25 unsnapshotted SplitLedger refunds within the caller's MCP visibility window (checked against each refund's parent expense). Duplicate IDs are deduplicated in order. Returns per-item status including outside_mcp_window with a SplitLedger url for any out-of-window refund.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -96,7 +96,7 @@ func (s *server) registerMCPExtraWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "delete_settlement",
 		Title:       "Delete Settlement",
-		Description: "Undoes a recent or open-cycle settlement (and any latest settlement checkpoints it stamped), restoring member balances cleanly. Rejects older historical checkpoints outside the caller's MCP visibility window with outside_mcp_window.",
+		Description: "Undoes a recent or open-cycle SplitLedger settlement (and any latest settlement checkpoints it stamped), restoring member balances cleanly. Rejects older historical checkpoints outside the caller's MCP visibility window with outside_mcp_window.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -112,7 +112,7 @@ func (s *server) registerMCPExtraWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "skip_recurring_bill",
 		Title:       "Skip Recurring Bill",
-		Description: "Skips the current occurrence of an active recurring bill rule and advances next_run_date to the following cycle. Pass optional expected_run_date (YYYY-MM-DD) as an idempotency guard matching the rule's current next_run_date.",
+		Description: "Skips the current occurrence of an active SplitLedger recurring bill rule and advances next_run_date to the following cycle. Pass optional expected_run_date (YYYY-MM-DD) as an idempotency guard matching the rule's current next_run_date.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -129,7 +129,7 @@ func (s *server) registerMCPExtraWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "add_comments",
 		Title:       "Add Comments",
-		Description: "Adds 1 to 25 comments onto active expenses in a single group within the caller's MCP visibility window. Each comment runs independently in its own atomic transaction.",
+		Description: "Adds 1 to 25 comments onto active SplitLedger expenses in a single group within the caller's MCP visibility window. Each comment runs independently in its own atomic transaction.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -1088,7 +1088,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp delete_settlement failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to delete settlement", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to delete settlement")
 	}
 
 	if pushBody != "" {

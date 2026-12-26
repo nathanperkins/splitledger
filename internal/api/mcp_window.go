@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
@@ -374,13 +376,91 @@ func formatMCPSignedMoney(minor int64, currency string) string {
 	return ledger.FormatSignedMinorCurrency(minor, curr)
 }
 
+const (
+	mcpJSONRPCCodeServiceUnavailable int64 = -32003
+	mcpJSONRPCCodeRateLimited        int64 = -32029
+)
+
+// mcpTerminalJSONRPCError maps terminal system errors to JSON-RPC wire errors
+// so clients can distinguish infrastructure failures from recoverable tool errors.
+func mcpTerminalJSONRPCError(code, message string) *jsonrpc.Error {
+	var rpcCode int64
+	switch code {
+	case "rate_limited":
+		rpcCode = mcpJSONRPCCodeRateLimited
+	case "service_unavailable":
+		rpcCode = mcpJSONRPCCodeServiceUnavailable
+	case "internal_error":
+		rpcCode = jsonrpc.CodeInternalError
+	default:
+		return nil
+	}
+	data, _ := json.Marshal(map[string]any{
+		"error":   code,
+		"message": message,
+	})
+	return &jsonrpc.Error{
+		Code:    rpcCode,
+		Message: message,
+		Data:    data,
+	}
+}
+
+func mcpAssignedUserNames(userIDs []string, names map[string]string) []string {
+	out := make([]string, len(userIDs))
+	for i, uid := range userIDs {
+		if n := strings.TrimSpace(names[uid]); n != "" {
+			out[i] = n
+		} else {
+			out[i] = uid
+		}
+	}
+	return out
+}
+
+func mcpRefundCreditsList(credited map[string]int64, currency string, members groupMembersData) []map[string]any {
+	out := make([]map[string]any, 0, len(credited))
+	seen := make(map[string]bool, len(credited))
+	appendEntry := func(uid string, amt int64) {
+		name := strings.TrimSpace(members.Names[uid])
+		if name == "" {
+			name = uid
+		}
+		out = append(out, map[string]any{
+			"user_id":            uid,
+			"user_name":          name,
+			"credited_minor":     amt,
+			"credited_formatted": formatMCPMoney(amt, currency),
+		})
+	}
+	for _, uid := range members.IDs {
+		amt, ok := credited[uid]
+		if !ok {
+			continue
+		}
+		seen[uid] = true
+		appendEntry(uid, amt)
+	}
+	var extras []string
+	for uid := range credited {
+		if !seen[uid] {
+			extras = append(extras, uid)
+		}
+	}
+	slices.Sort(extras)
+	for _, uid := range extras {
+		appendEntry(uid, credited[uid])
+	}
+	return out
+}
+
 // MCP JSON-in-TextContent result builders.
 // StructuredContent is intentionally left nil because Gemini Connected Apps
 // does not yet support structuredContent responses.
 func mcpJSONResult(payload any) (*mcp.CallToolResult, any, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return mcpErrorResult("internal_error", "failed to serialize tool response", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to serialize tool response")
 	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{
@@ -474,6 +554,9 @@ func mcpHumaErrorCodeAndMessage(err error) (string, string) {
 
 func mcpFromHumaError(err error) (*mcp.CallToolResult, any, error) {
 	code, msg := mcpHumaErrorCodeAndMessage(err)
+	if rpcErr := mcpTerminalJSONRPCError(code, msg); rpcErr != nil {
+		return nil, nil, rpcErr
+	}
 	return mcpErrorResult(code, msg, nil)
 }
 

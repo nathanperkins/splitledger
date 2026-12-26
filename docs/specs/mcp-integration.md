@@ -20,7 +20,7 @@ This specification defines SplitLedger's **remote, stateless Streamable HTTP Mod
 - Android `AppFunctions` (SplitLedger is a cross-platform PWA, not a native Android binary).
 - Exposing private statement import drafts, receipt image binaries, avatars, push subscriptions, group invites, or admin/maintenance endpoints via MCP.
 - Per-group consent checkboxes on the OAuth screen (tokens cover all groups the caller belongs to, enforced live on every call).
-- Sandboxed iframe UI widgets (`meta.ui.resourceUri`) — deferred as optional Phase 2 follow-up.
+- Sandboxed iframe UI widgets (`meta.ui.resourceUri`) — **shipped:** 3 static, self-contained `ui://` cards live in `internal/api/mcp_ui_cards.go` (`balance-summary.html`, `expense-confirmation.html`, `monthly-spending.html`).
 - In-app "Connected AI Apps" management UI — specified in Section 6 (API ships in v1; UI ships as a small follow-up PR).
 
 ---
@@ -51,7 +51,7 @@ Because `cmd/server/main.go` (`mountSPA`) serves `web/dist/index.html` with `200
 
 ## 3. Transport, Middleware & Protocol
 
-- **Endpoint:** `POST /mcp` (and standard SDK handling for protocol negotiation) on the main SplitLedger HTTP server.
+- **Endpoint:** `POST /mcp` (and standard SDK handling for protocol negotiation; `GET /mcp` and `DELETE /mcp` return `405 Method Not Allowed` in stateless mode) on the main SplitLedger HTTP server.
 - **SDK:** Official Go MCP SDK (`github.com/modelcontextprotocol/go-sdk/mcp`).
 - **Mode:** `StreamableHTTPOptions{Stateless: true}` so the server speaks the stateless `2026-07-28` MCP Streamable HTTP spec while remaining backward-compatible with `2025-11-25` clients.
 - **Authentication:** Requires `Authorization: Bearer <access_token>`. Unauthenticated or invalid/expired tokens return `401 Unauthorized` with:
@@ -205,7 +205,7 @@ On every MCP request:
 
 ## 5. SQLite Schema (`oauth_*` tables)
 
-A future migration (`022_oauth_mcp.sql`) will introduce:
+Migration `022_oauth_mcp.sql` defines:
 
 - **`oauth_clients`**:
   - `id TEXT PRIMARY KEY` (opaque client ID)
@@ -298,7 +298,7 @@ At initialization, the MCP server advertises explicit `Instructions` guiding mod
 | `get_venmo_settle_link` | Generates a Venmo settle-up link for a `USD` group (returns a clear error explaining Venmo is `USD`-only for non-`USD` groups, matching [multi-currency-fx.md](./multi-currency-fx.md)). |
 | `list_activity_events` | Lists recent group activity events with cursor pagination, strictly filtered by [Section 7.6](#76-data-visibility-window) (excludes out-of-window expense/refund events and excluded surfaces like `import_batch`/`invite_created`, and recursively scrubs `receipt_uri` from `before_json`/`after_json`). |
 | `list_suggestions` | Returns the group's configured `categories`, frequent `tags`, and recent `payees` (plus optional contextual `suggested` category/tags for a candidate `payee`/`description`), computed strictly from expenses inside the caller's [Section 7.6](#76-data-visibility-window) window. |
-| `get_fx_rate` | Returns cached or live historical FX rates between supported currencies (`USD`, `JPY`) for an optional `YYYY-MM-DD` date (outbound HTTP runs strictly outside SQLite write locks). |
+| `get_fx_rate` | Returns cached or live historical FX rates (via `api.frankfurter.dev`, `openWorldHint: true`) between supported currencies (`USD`, `JPY`) for an optional `YYYY-MM-DD` date (outbound HTTP runs strictly outside SQLite write locks). |
 
 ### 7.4 Write Tools (`scope: ledger:write`, `readOnlyHint: false`)
 
@@ -317,7 +317,7 @@ All write tools record standard `activity_logs` entries attributed to the authen
 | `delete_settlement` | `destructiveHint: true` | Undoes a recent or open-cycle settlement (and any latest settlement checkpoints it stamped), restoring member balances and reconciling post-settlement adjustments. Rejects older historical checkpoints outside [Section 7.6](#76-data-visibility-window) with `outside_mcp_window`. |
 | `confirm_recurring_bill` | `destructiveHint: true` | Confirms a due recurring bill instance. Inputs: `group_id`, `rule_id`, `expected_run_date` (`YYYY-MM-DD` idempotency guard), and optional overrides (`amount`, `date`, `paid_by`, `note`). |
 | `skip_recurring_bill` | `destructiveHint: true` | Skips the current occurrence of an active recurring bill rule and advances `next_run_date` (optional `expected_run_date` idempotency guard). |
-| `update_group_categories` | `destructiveHint: true` | Adds, renames, or removes custom expense categories for a group (`add`, `rename`, `remove`). |
+| `update_group_categories` | `destructiveHint: true`, `idempotentHint: true` | Updates a group's allowed category picker list. Accepts either `categories` (full ordered replacement) or incremental `add`/`remove` lists (mutually exclusive; `"Other"` is always preserved). |
 | `add_comments` | `destructiveHint: true` | Adds 1–25 comments (`comments[]`: `{ expense_id, body }`) onto active expenses **within the [Section 7.6](#76-data-visibility-window) window**. |
 
 *(When `ledger:write` is not present on the caller's token, `tools/list` omits write tools and direct write calls return an `insufficient_scope` error.)*

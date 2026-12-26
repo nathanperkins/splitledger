@@ -94,6 +94,13 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 			if !tool.Annotations.IdempotentHint {
 				t.Fatalf("restore_expenses expected idempotentHint=true")
 			}
+		} else if tool.Name == "update_group_categories" {
+			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Fatalf("update_group_categories expected destructiveHint=true")
+			}
+			if !tool.Annotations.IdempotentHint {
+				t.Fatalf("update_group_categories expected idempotentHint=true")
+			}
 		} else {
 			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
 				t.Fatalf("write tool %q expected destructiveHint=true", tool.Name)

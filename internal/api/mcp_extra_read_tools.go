@@ -22,22 +22,48 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_activity_events",
 		Title:       "List Activity Events",
-		Description: "Lists recent group activity events (newest first) strictly filtered by the caller's MCP visibility window. Excludes out-of-window expense/refund events and scrubs any internal receipt_uri fields. Supports optional category, actor, query, limit, and cursor pagination.",
+		Description: "Lists recent SplitLedger group activity events (newest first) within the caller's MCP visibility window. Excludes out-of-window expense/refund events and scrubs internal receipt_uri fields.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"category": map[string]any{"type": "string", "enum": []string{"expenses", "refunds", "settlements", "comments", "recurring", "group", "other"}, "description": "Optional activity category filter."},
+				"actor":    map[string]any{"type": "string", "description": "Optional actor user_id, email, or unique display name."},
+				"query":    map[string]any{"type": "string", "description": "Optional search text matching summary or actor name."},
+				"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Max events to return (default 25)."},
+				"cursor":   map[string]any{"type": "string", "description": "Opaque pagination cursor from a previous call."},
+			},
+			"required":             []string{"group_id"},
+			"additionalProperties": false,
+		},
 		Annotations: mcpReadOnlyAnnotations("List Activity Events"),
 	}, s.mcpListActivityEvents)
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_suggestions",
 		Title:       "List Suggestions",
-		Description: "Returns the group's configured categories, frequent tags, and recent payees computed strictly from expenses within the caller's MCP visibility window. Pass optional payee/description to get a suggested category and tags.",
+		Description: "Returns a SplitLedger group's configured categories, frequent tags, and recent payees computed strictly within the caller's MCP visibility window. Pass optional payee/description to get a suggested category and tags.",
 		Annotations: mcpReadOnlyAnnotations("List Suggestions"),
 	}, s.mcpListSuggestions)
 
+	fxAnnotations := mcpReadOnlyAnnotations("Get FX Rate")
+	openWorld := true
+	fxAnnotations.OpenWorldHint = &openWorld
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_fx_rate",
 		Title:       "Get FX Rate",
-		Description: "Returns the cached or live historical FX exchange rate between supported currencies (USD and JPY) for an optional YYYY-MM-DD date (defaults to today UTC).",
-		Annotations: mcpReadOnlyAnnotations("Get FX Rate"),
+		Description: "Returns the cached or live historical FX exchange rate (fetched from api.frankfurter.dev when uncached) between USD and JPY for an optional YYYY-MM-DD date (defaults to today UTC).",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"from": map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Source ISO 4217 currency code."},
+				"to":   map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Target ISO 4217 currency code."},
+				"date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD); defaults to today UTC."},
+			},
+			"required":             []string{"from", "to"},
+			"additionalProperties": false,
+		},
+		Annotations: fxAnnotations,
 	}, s.mcpGetFXRate)
 }
 
@@ -430,7 +456,7 @@ func (s *server) mcpListActivityEvents(ctx context.Context, _ *mcp.CallToolReque
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp list_activity_events failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to list activity events", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list activity events")
 	}
 
 	return mcpJSONResult(payload)
@@ -591,7 +617,7 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp list_suggestions failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to load group suggestions", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load group suggestions")
 	}
 
 	return mcpJSONResult(payload)

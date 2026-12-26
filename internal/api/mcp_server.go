@@ -31,15 +31,14 @@ const (
 
 	mcpServerVersion = "0.1.0"
 
-	mcpServerInstructions = "SplitLedger manages shared household and group expenses, balances, recurring bills, and spending summaries. " +
-		"Call list_groups first when IDs are unknown. " +
-		"Pass human-readable decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply to minor units. " +
-		"Use check_duplicate_expenses (up to 25 candidates) before logging; if add_expenses returns possible_duplicate, surface matches and only retry with force: true after confirmation. " +
-		"Batch up to 25 items with add_expenses, update_expenses, delete_expenses, restore_expenses, add_refunds, update_refunds, delete_refunds, and add_comments. " +
-		"Confirm with the user before calling any write tool (including record_settlement, delete_settlement, confirm_recurring_bill, skip_recurring_bill, update_group_categories). " +
-		"Reads and writes are bounded by mcp_window (recent history plus open cycle); share SplitLedger links for older settled items. " +
-		"Use get_monthly_spending (single month or 1-12 month range) for unrestricted aggregates. " +
-		"Include get_venmo_settle_link for USD balances and returned SplitLedger web URLs."
+	mcpServerInstructions = "SplitLedger tracks shared household and group expenses, balances, recurring bills, and spending summaries. " +
+		"Fetch group IDs, members, categories, and default split rules when unknown. " +
+		"Pass decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply to minor units. " +
+		"Omit split_mode and splits unless overriding the group default (or existing split on update). " +
+		"Check duplicates before logging; on possible_duplicate, show matches and only retry with force: true after confirmation. " +
+		"Before calling write tools, present a concise human-readable breakdown (member names, decimal amounts, split) and confirm with the user. " +
+		"Detailed access is bounded by mcp_window (recent history plus open cycle); share SplitLedger links for older settled items and use monthly aggregates for full history. " +
+		"Include Venmo links for USD balances and share returned SplitLedger URLs."
 )
 
 // mcpWriteToolNames lists all mutating MCP tools so read-only callers receive a
@@ -111,7 +110,7 @@ func (s *server) mcpImplementation() *mcp.Implementation {
 	impl := &mcp.Implementation{
 		Name:        "SplitLedger",
 		Title:       "SplitLedger",
-		Description: "Shared household and group expense ledger",
+		Description: "Shared household and group expense ledger for splitting bills and receipts, tracking balances and who owes what, settling up, managing recurring bills, and reviewing monthly spending summaries.",
 		Version:     mcpServerVersion,
 	}
 	if s.publicURL != "" {
@@ -199,8 +198,7 @@ func (s *server) mcpScopeGuardMiddleware(hasRead, hasWrite bool) mcp.Middleware 
 				if checked, _ := ctx.Value(mcpRateLimitCheckedKey{}).(bool); !checked && s.mcpLimiter != nil {
 					if user, ok := auth.UserFromContext(ctx); ok {
 						if allowed, _ := s.mcpLimiter.allow(user.ID); !allowed {
-							res, _, _ := mcpErrorResult("rate_limited", "rate limit exceeded", nil)
-							return res, nil
+							return nil, mcpTerminalJSONRPCError("rate_limited", "rate limit exceeded")
 						}
 					}
 				}
