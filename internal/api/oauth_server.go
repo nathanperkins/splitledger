@@ -38,7 +38,7 @@ const (
 	maxOAuthFormBodyBytes     = 64 << 10 // 64 KiB
 	maxOAuthDecisionBodyBytes = 16 << 10 // 16 KiB
 	maxOAuthRedirectURIs      = 10
-	maxOAuthStateLen          = 512
+	maxOAuthStateLen          = 8192
 
 	oauthCleanupInterval      = 5 * time.Minute
 	oauthCleanupTimeout       = 5 * time.Second
