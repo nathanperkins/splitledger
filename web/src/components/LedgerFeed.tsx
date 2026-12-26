@@ -23,6 +23,11 @@ import {
   normalizeCurrency,
 } from '../lib/money';
 import { formatShortDate, getEventYearMonth } from '../lib/dates';
+import {
+  isDeemphasizedSettledPersonalItem,
+  isPersonalOpenExpense,
+  isPersonalSettledItem,
+} from '../lib/ledgerCard';
 import { formatFrequencyRepeatDetail } from '../lib/recurring';
 import type { LedgerViewMode } from '../lib/router';
 import { BulkEditDialog } from './BulkEditDialog';
@@ -778,6 +783,7 @@ export function LedgerFeed({
 
   const renderOpenExpenseCard = (exp: OpenExpenseSummaryDTO) => {
     const notInvolved = exp.caller_involved === false;
+    const isPersonalDeemphasized = isPersonalOpenExpense(exp);
     const isSelected = selectionMode && selectedIds.has(exp.id);
     const fxBadge = formatForeignBadge(
       exp.original_amount_minor,
@@ -867,7 +873,7 @@ export function LedgerFeed({
     return (
       <article
         key={exp.id}
-        className={`ledger-card${notInvolved ? ' ledger-card-non-participant' : ''}${selectionMode ? ' ledger-card-selectable' : ''}${isSelected ? ' ledger-card-selected' : ''}`}
+        className={`ledger-card${notInvolved ? ' ledger-card-non-participant' : ''}${isPersonalDeemphasized ? ' ledger-card-personal' : ''}${selectionMode ? ' ledger-card-selectable' : ''}${isSelected ? ' ledger-card-selected' : ''}`}
       >
         {selectionMode ? (
           <label htmlFor={checkboxId} className="ledger-card-select-row">
@@ -989,6 +995,8 @@ export function LedgerFeed({
   const renderSettledItemCard = (item: SettledItemDTO) => {
     const hasAdj = item.adjusted_delta_minor !== 0;
     const notInvolved = item.caller_involved === false;
+    const isPersonal = isPersonalSettledItem(item);
+    const isPersonalDeemphasized = isDeemphasizedSettledPersonalItem(item);
     const isSelected = selectionMode && selectedIds.has(item.expense_id);
     const checkboxId = `select-settled-exp-${item.snapshot_id}`;
     const cardMain = (
@@ -1020,8 +1028,7 @@ export function LedgerFeed({
                 Settled
               </span>
             )}
-            {item.split_mode === 'personal' &&
-              Object.values(item.splits ?? {}).filter((v) => v > 0).length <= 1 && (
+            {isPersonal && (
                 <span className="badge">Personal</span>
               )}
             {item.category_breakdown && item.category_breakdown.length > 1 ? (
@@ -1062,7 +1069,7 @@ export function LedgerFeed({
     return (
       <article
         key={item.snapshot_id}
-        className={`ledger-card ledger-card-settled${notInvolved ? ' ledger-card-non-participant' : ''}${selectionMode ? ' ledger-card-selectable' : ''}${isSelected ? ' ledger-card-selected' : ''}`}
+        className={`ledger-card ledger-card-settled${notInvolved ? ' ledger-card-non-participant' : ''}${isPersonalDeemphasized ? ' ledger-card-personal' : ''}${selectionMode ? ' ledger-card-selectable' : ''}${isSelected ? ' ledger-card-selected' : ''}`}
       >
         {selectionMode ? (
           <label htmlFor={checkboxId} className="ledger-card-select-row">
