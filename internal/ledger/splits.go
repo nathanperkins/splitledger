@@ -18,12 +18,13 @@ const (
 	SplitPercent  SplitMode = "percent"
 	SplitShares   SplitMode = "shares"
 	SplitItemized SplitMode = "itemized"
+	SplitPersonal SplitMode = "personal"
 )
 
 // Valid reports whether m is a supported split mode.
 func (m SplitMode) Valid() bool {
 	switch m {
-	case SplitEqual, SplitExact, SplitPercent, SplitShares, SplitItemized:
+	case SplitEqual, SplitExact, SplitPercent, SplitShares, SplitItemized, SplitPersonal:
 		return true
 	default:
 		return false
@@ -44,6 +45,7 @@ type ExpenseItem struct {
 type SplitInput struct {
 	Mode           SplitMode
 	AmountMinor    int64
+	PaidByUserID   string
 	Participants   []string
 	ExactMinor     map[string]int64
 	Percents       map[string]float64
@@ -105,12 +107,33 @@ func ComputeSplits(in SplitInput) (SplitResult, error) {
 		totalMinor, owedByUser, shareValues, err = computeShareSplits(in)
 	case SplitItemized:
 		totalMinor, owedByUser, shareValues, err = computeItemizedSplits(in)
+	case SplitPersonal:
+		totalMinor, owedByUser, shareValues, err = computePersonalSplits(in)
 	}
 	if err != nil {
 		return SplitResult{}, err
 	}
 
 	return buildSplitResult(totalMinor, owedByUser, shareValues), nil
+}
+
+func computePersonalSplits(in SplitInput) (int64, map[string]int64, map[string]float64, error) {
+	if in.AmountMinor <= 0 {
+		return 0, nil, nil, fmt.Errorf("amount must be positive, got %d", in.AmountMinor)
+	}
+	if in.PaidByUserID == "" {
+		return 0, nil, nil, errors.New("personal split requires paid_by_user_id")
+	}
+	if err := validateMember(in.PaidByUserID, in.AllowedMembers); err != nil {
+		return 0, nil, nil, fmt.Errorf("personal split payer: %w", err)
+	}
+	if len(in.Participants) > 0 && (len(in.Participants) != 1 || in.Participants[0] != in.PaidByUserID) {
+		return 0, nil, nil, errors.New("personal split cannot include other participants")
+	}
+	if len(in.ExactMinor) > 0 || len(in.Percents) > 0 || len(in.Shares) > 0 || len(in.Items) > 0 {
+		return 0, nil, nil, errors.New("personal split cannot include exact, percent, shares, or itemized split config")
+	}
+	return in.AmountMinor, map[string]int64{in.PaidByUserID: in.AmountMinor}, map[string]float64{in.PaidByUserID: 1}, nil
 }
 
 func computeEqualSplits(in SplitInput) (int64, map[string]int64, map[string]float64, error) {

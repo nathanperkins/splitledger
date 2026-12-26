@@ -135,6 +135,7 @@ const SPLIT_MODE_LABELS: Record<ImportRowSplitMode, string> = {
   percent: 'Percent (%)',
   exact: 'Exact ($)',
   shares: 'Shares',
+  personal: 'Personal',
 };
 
 function parserModeBadgeClass(mode: ImportParserMode): string {
@@ -313,7 +314,7 @@ function compileSplitPreview(
   breakdown?: Record<string, number>;
   error?: string;
 } {
-  if (state.splitMode === 'default') {
+  if (state.splitMode === 'default' || state.splitMode === 'personal') {
     return {};
   }
   const memberIds = members.map((m) => m.id);
@@ -2210,6 +2211,16 @@ export function ImportView({
     if (local.splitMode === 'default') {
       return null;
     }
+    if (local.splitMode === 'personal') {
+      const payerName = draftMemberNames[local.paidByUserId] ?? local.paidByUserId;
+      return (
+        <div className="import-split-panel">
+          <div className="split-summary-box tabular">
+            100% assigned to {payerName} · {formatMinor(0, rowCur)} balance impact
+          </div>
+        </div>
+      );
+    }
 
     const setPercentVal = (memberId: string, val: string) => {
       updateRowField(row.id, (prev) => {
@@ -3568,7 +3579,7 @@ export function ImportView({
                                 }))
                               }
                             >
-                              {(['default', 'equal', 'exact', 'percent', 'shares'] as ImportRowSplitMode[]).map(
+                              {(['default', 'equal', 'exact', 'percent', 'shares', 'personal'] as ImportRowSplitMode[]).map(
                                 (mode) => (
                                   <option key={mode} value={mode}>
                                     {SPLIT_MODE_LABELS[mode]}

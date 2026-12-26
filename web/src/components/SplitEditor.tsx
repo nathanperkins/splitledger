@@ -10,7 +10,7 @@ import {
   parseDecimalToMinor,
 } from '../lib/money';
 
-export type SplitMode = 'equal' | 'percent' | 'exact' | 'shares' | 'itemized';
+export type SplitMode = 'equal' | 'percent' | 'exact' | 'shares' | 'itemized' | 'personal';
 
 export interface SplitDraftItem {
   key: string;
@@ -188,6 +188,7 @@ export function compileSplitDraft(
   members: GroupMemberDTO[],
   amountMinor: number | null,
   currency = 'USD',
+  paidByUserId?: string,
 ): {
   payload?: CompiledSplitPayload;
   totalMinor?: number;
@@ -196,6 +197,22 @@ export function compileSplitDraft(
 } {
   const memberIds = members.map((m) => m.id);
   const zeroStr = formatMinor(0, currency);
+
+  if (draft.mode === 'personal') {
+    if (amountMinor === null || amountMinor <= 0) {
+      return { error: `Enter an amount greater than ${zeroStr}.` };
+    }
+    const payerId =
+      paidByUserId && memberIds.includes(paidByUserId) ? paidByUserId : memberIds[0];
+    return {
+      payload: {
+        split_mode: 'personal',
+        amount_minor: amountMinor,
+      },
+      totalMinor: amountMinor,
+      breakdown: payerId ? { [payerId]: amountMinor } : {},
+    };
+  }
 
   if (draft.mode === 'equal') {
     if (draft.participants.length === 0) {
@@ -387,6 +404,7 @@ interface SplitEditorProps {
   onChange: (next: SplitDraftState) => void;
   amountMinor: number | null;
   currency?: string;
+  paidByUserId?: string;
   allowedModes?: SplitMode[];
   idPrefix: string;
   hideItemizedBody?: boolean;
@@ -401,7 +419,8 @@ export function SplitEditor({
   onChange,
   amountMinor,
   currency = 'USD',
-  allowedModes = ['equal', 'percent', 'exact', 'shares', 'itemized'],
+  paidByUserId,
+  allowedModes = ['equal', 'percent', 'exact', 'shares', 'itemized', 'personal'],
   idPrefix,
   hideItemizedBody = false,
   disableItemized = false,
@@ -422,8 +441,13 @@ export function SplitEditor({
     exact: `Exact (${symbol})`,
     shares: 'Shares',
     itemized: 'Itemized',
+    personal: 'Personal',
   };
-  const compiled = compileSplitDraft(draft, members, amountMinor, currency);
+  const payerName =
+    members.find((m) => m.id === paidByUserId)?.name ??
+    members[0]?.name ??
+    'payer';
+  const compiled = compileSplitDraft(draft, members, amountMinor, currency, paidByUserId);
 
   const switchMode = (mode: SplitMode) => {
     if (disabled || (mode === 'itemized' && disableItemized)) {
@@ -794,7 +818,17 @@ export function SplitEditor({
       )}
 
       {!(hideItemizedBody && draft.mode === 'itemized') && (
-        compiled.breakdown ? (
+        draft.mode === 'personal' ? (
+          compiled.error && amountMinor !== null ? (
+            <div className="alert alert-danger" role="alert">
+              {compiled.error}
+            </div>
+          ) : (
+            <div className="split-summary-box tabular">
+              100% assigned to {payerName} · {formatMinor(0, currency)} balance impact
+            </div>
+          )
+        ) : compiled.breakdown ? (
           <div className="split-summary-box tabular">
             {members
               .filter(

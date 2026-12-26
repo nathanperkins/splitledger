@@ -98,6 +98,8 @@ function summarizeRuleSplit(
         .map(([id, sh]) => `${memberNames.get(id) ?? id} ${formatNum(sh)}`)
         .join(' : ')})`;
     }
+    case 'personal':
+      return `Personal (100% ${memberNames.get(rule.paid_by_user_id) ?? rule.paid_by_name} · ${formatMinor(0, currency)} balance impact)`;
     default:
       return rule.split_mode;
   }
@@ -112,7 +114,8 @@ function createSplitDraftFromRule(
     rule.split_mode === 'equal' ||
     rule.split_mode === 'exact' ||
     rule.split_mode === 'percent' ||
-    rule.split_mode === 'shares'
+    rule.split_mode === 'shares' ||
+    rule.split_mode === 'personal'
       ? rule.split_mode
       : 'equal';
   return createInitialSplitDraft(members, mode, {
@@ -482,7 +485,7 @@ export function RecurringDetailView({
     if (editUseDefaultSplit) {
       body.split_mode = 'default';
     } else {
-      const compiled = compileSplitDraft(editSplitDraft, members, amountMinor, currency);
+      const compiled = compileSplitDraft(editSplitDraft, members, amountMinor, currency, editPaidBy);
       if (compiled.error || !compiled.payload) {
         setSaveError(compiled.error ?? 'Invalid split configuration.');
         return;
@@ -1206,7 +1209,8 @@ export function RecurringDetailView({
                   onChange={setEditSplitDraft}
                   amountMinor={editAmountMinor}
                   currency={currency}
-                  allowedModes={['equal', 'exact', 'percent', 'shares']}
+                  paidByUserId={editPaidBy}
+                  allowedModes={['equal', 'exact', 'percent', 'shares', 'personal']}
                   idPrefix="recurring-edit-split"
                 />
               )}

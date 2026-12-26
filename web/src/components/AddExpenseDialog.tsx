@@ -526,6 +526,7 @@ function AddExpenseForm({
       group.members,
       itemized ? null : canonicalAmountMinor,
       groupCurrency,
+      paidBy,
     );
     if (compiled.error || !compiled.payload) {
       setError(compiled.error ?? 'Invalid split configuration.');
@@ -612,6 +613,7 @@ function AddExpenseForm({
         group.members,
         itemized ? null : canonicalAmountMinor,
         groupCurrency,
+        paidBy,
       );
       if (compiled.error || !compiled.payload) {
         setError(compiled.error ?? 'Invalid split configuration.');
@@ -1082,6 +1084,7 @@ function AddExpenseForm({
           onChange={setSplitDraft}
           amountMinor={canonicalAmountMinor}
           currency={groupCurrency}
+          paidByUserId={paidBy}
           idPrefix="add-exp-split"
           disableItemized={isForeign}
           disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}

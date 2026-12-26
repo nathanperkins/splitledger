@@ -77,7 +77,7 @@ type createExpenseInput struct {
 		FXRate             *string            `json:"fx_rate,omitempty" maxLength:"64" doc:"Optional manual exchange rate override (1 input currency = rate group currency)"`
 		FXRateDate         *string            `json:"fx_rate_date,omitempty" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for manual FX rate"`
 		PaidByUserID       string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the payer"`
-		SplitMode          string             `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized" doc:"Split mode (omit to apply group default)"`
+		SplitMode          string             `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized,personal" doc:"Split mode (omit to apply group default)"`
 		Participants       []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
 		ExactMinor         map[string]int64   `json:"exact_minor,omitempty" doc:"Exact minor-unit amounts per user ID"`
 		Percents           map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
@@ -105,7 +105,7 @@ type expenseEditFieldsBody struct {
 	FXRate       *string            `json:"fx_rate,omitempty" maxLength:"64"`
 	FXRateDate   *string            `json:"fx_rate_date,omitempty" maxLength:"10"`
 	PaidByUserID *string            `json:"paid_by_user_id,omitempty" maxLength:"128"`
-	SplitMode    *string            `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized"`
+	SplitMode    *string            `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized,personal"`
 	Participants []string           `json:"participants,omitempty" maxItems:"50"`
 	ExactMinor   map[string]int64   `json:"exact_minor,omitempty"`
 	Percents     map[string]float64 `json:"percents,omitempty"`
@@ -492,7 +492,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 
 		mode, splitRes, dtoItems, err := computeSplitsForCreate(
 			group, members,
-			canonicalAmount, in.Body.SplitMode,
+			canonicalAmount, in.Body.PaidByUserID, in.Body.SplitMode,
 			in.Body.Participants, exactMinor, in.Body.Percents, in.Body.Shares,
 			in.Body.Items, in.Body.TaxMinor, in.Body.TipMinor,
 		)
@@ -1093,6 +1093,7 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 
 		_, splitRes, _, _, _, _, err := computeSplitsForPatch(existing, existingSplits, existingItems, members, splitPatchParams{
 			AmountMinor:  patchAmountMinor,
+			PaidByUserID: in.Body.PaidByUserID,
 			SplitMode:    in.Body.SplitMode,
 			Participants: in.Body.Participants,
 			ExactMinor:   patchExactMinor,
@@ -1393,6 +1394,7 @@ func (s *server) applyExpenseUpdateTx(
 	mode, splitRes, dtoItems, taxMinor, tipMinor, itemsReplaced, err := computeSplitsForPatch(
 		existing, existingSplits, existingItems, members, splitPatchParams{
 			AmountMinor:  patchAmountMinor,
+			PaidByUserID: fields.PaidByUserID,
 			SplitMode:    fields.SplitMode,
 			Participants: fields.Participants,
 			ExactMinor:   patchExactMinor,

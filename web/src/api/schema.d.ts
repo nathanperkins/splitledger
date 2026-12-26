@@ -1540,7 +1540,7 @@ export interface components {
              * @description Split mode (omit to apply group default)
              * @enum {string}
              */
-            split_mode?: "equal" | "exact" | "percent" | "shares" | "itemized";
+            split_mode?: "equal" | "exact" | "percent" | "shares" | "itemized" | "personal";
             /** @description Optional freeform tags (max 20, <= 64 bytes each) */
             tags?: string[] | null;
             /**
@@ -1635,7 +1635,7 @@ export interface components {
              * @description Split mode (defaults to group default)
              * @enum {string}
              */
-            split_mode?: "default" | "equal" | "exact" | "percent" | "shares";
+            split_mode?: "default" | "equal" | "exact" | "percent" | "shares" | "personal";
             /** @description Optional freeform tags */
             tags?: string[] | null;
         };
@@ -1915,7 +1915,7 @@ export interface components {
             /** @enum {string} */
             settlement_status: "settled" | "partially_settled" | "open";
             /** @enum {string} */
-            split_mode: "equal" | "exact" | "percent" | "shares" | "itemized";
+            split_mode: "equal" | "exact" | "percent" | "shares" | "itemized" | "personal";
             splits: components["schemas"]["ExpenseSplitDTO"][] | null;
             tags: string[] | null;
             /** Format: int64 */
@@ -1960,7 +1960,7 @@ export interface components {
                 [key: string]: number;
             };
             /** @enum {string} */
-            split_mode?: "equal" | "exact" | "percent" | "shares" | "itemized";
+            split_mode?: "equal" | "exact" | "percent" | "shares" | "itemized" | "personal";
             tags?: string[] | null;
             /** Format: int64 */
             tax_minor?: number;
@@ -2246,7 +2246,7 @@ export interface components {
             settlement_to_user_id?: string;
             split_config: components["schemas"]["ImportSplitConfig"];
             /** @enum {string} */
-            split_mode: "default" | "equal" | "exact" | "percent" | "shares";
+            split_mode: "default" | "equal" | "exact" | "percent" | "shares" | "personal";
             suggested_parent_description?: string;
             suggested_parent_expense_id?: string;
             tags: string[] | null;
@@ -2601,7 +2601,7 @@ export interface components {
              * @description Split mode override or 'default' to inherit group default
              * @enum {string}
              */
-            split_mode?: "default" | "equal" | "exact" | "percent" | "shares";
+            split_mode?: "default" | "equal" | "exact" | "percent" | "shares" | "personal";
             /** @description Linked parent expense ID for refund rows (empty string clears) */
             suggested_parent_expense_id?: string;
             /** @description Normalized category tags */
@@ -2797,7 +2797,7 @@ export interface components {
             payee: string;
             split_config: components["schemas"]["RecurringSplitConfigDTO"];
             /** @enum {string} */
-            split_mode: "default" | "equal" | "exact" | "percent" | "shares";
+            split_mode: "default" | "equal" | "exact" | "percent" | "shares" | "personal";
             tags: string[] | null;
             updated_at: string;
         };
@@ -2959,6 +2959,7 @@ export interface components {
             removed_above_line: boolean;
             settled_date: string;
             snapshot_id: string;
+            split_mode?: string;
             splits: {
                 [key: string]: number;
             };
@@ -3369,7 +3370,7 @@ export interface components {
              * @description Optional updated split mode
              * @enum {string}
              */
-            split_mode?: "default" | "equal" | "exact" | "percent" | "shares";
+            split_mode?: "default" | "equal" | "exact" | "percent" | "shares" | "personal";
             /** @description Optional replacement tags list */
             tags?: string[] | null;
         };

@@ -186,7 +186,7 @@ function buildEditPayload(
     }
   }
 
-  const compiled = compileSplitDraft(draft, members, canonicalAmountMinor, groupCurrency);
+  const compiled = compileSplitDraft(draft, members, canonicalAmountMinor, groupCurrency, paidBy);
   if (compiled.error || !compiled.payload) {
     return { error: compiled.error ?? 'Invalid split configuration.' };
   }
@@ -483,7 +483,7 @@ export function ItemDetailView({
       }
     }
     return createInitialSplitDraft(members, mode, {
-      participants,
+      participants: mode === 'equal' && participants.length > 0 ? participants : undefined,
       percents: mode === 'percent' ? percents : undefined,
       shares: mode === 'shares' ? shares : undefined,
       exacts: mode === 'exact' ? exacts : undefined,
@@ -929,7 +929,7 @@ export function ItemDetailView({
     if (editPaidBy !== settledSnapshot.paid_by_user_id) {
       return true;
     }
-    const compiled = compileSplitDraft(editSplit, members, editAmountMinor, groupCurrency);
+    const compiled = compileSplitDraft(editSplit, members, editAmountMinor, groupCurrency, editPaidBy);
     if (compiled.error || !compiled.breakdown) {
       return true;
     }
@@ -1147,6 +1147,9 @@ export function ItemDetailView({
                       {titleParts.primary}
                     </h2>
                     {isDeleted && <span className="badge badge-danger">Deleted</span>}
+                    {detail.split_mode === 'personal' && (
+                      <span className="badge">Personal</span>
+                    )}
                     {detail.category && (
                       <span className="badge badge-category">{detail.category}</span>
                     )}
@@ -1177,7 +1180,7 @@ export function ItemDetailView({
                     : `${detail.paid_by_name} paid`}
                 </span>
               </span>{' '}
-              · {detail.split_mode}
+              · {detail.split_mode === 'personal' ? 'Personal · No balance impact' : detail.split_mode}
               {formatExpenseSettlementStatus(detail)}
             </p>
             {metadataEntries.length > 0 && (
@@ -1393,6 +1396,7 @@ export function ItemDetailView({
                           members,
                           snap.total_minor,
                           groupCurrency,
+                          snap.paid_by_user_id,
                         );
                         if (
                           !compiledSaved.error &&
@@ -1648,6 +1652,7 @@ export function ItemDetailView({
               onChange={setEditSplit}
               amountMinor={editAmountMinor}
               currency={groupCurrency}
+              paidByUserId={editPaidBy}
               idPrefix="edit-split"
               disableItemized={editIsForeign}
               disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
@@ -1806,7 +1811,9 @@ export function ItemDetailView({
                       ? it.assigned_user_ids
                           .map((id) => memberNameById[id] ?? id)
                           .join(', ')
-                      : `Split via group rule (${detail.split_mode})`;
+                      : detail.split_mode === 'personal'
+                        ? `Personal (${formatMinor(0, groupCurrency)} balance impact)`
+                        : `Split via group rule (${detail.split_mode})`;
                   return (
                     <tr key={it.id ?? idx}>
                       <td>

@@ -1076,7 +1076,8 @@
               "exact",
               "percent",
               "shares",
-              "itemized"
+              "itemized",
+              "personal"
             ],
             "type": "string"
           },
@@ -1297,7 +1298,8 @@
               "equal",
               "exact",
               "percent",
-              "shares"
+              "shares",
+              "personal"
             ],
             "type": "string"
           },
@@ -2101,7 +2103,8 @@
               "exact",
               "percent",
               "shares",
-              "itemized"
+              "itemized",
+              "personal"
             ],
             "type": "string"
           },
@@ -2283,7 +2286,8 @@
               "exact",
               "percent",
               "shares",
-              "itemized"
+              "itemized",
+              "personal"
             ],
             "type": "string"
           },
@@ -3179,7 +3183,8 @@
               "equal",
               "exact",
               "percent",
-              "shares"
+              "shares",
+              "personal"
             ],
             "type": "string"
           },
@@ -4328,7 +4333,8 @@
               "equal",
               "exact",
               "percent",
-              "shares"
+              "shares",
+              "personal"
             ],
             "type": "string"
           },
@@ -4840,7 +4846,8 @@
               "equal",
               "exact",
               "percent",
-              "shares"
+              "shares",
+              "personal"
             ],
             "type": "string"
           },
@@ -5369,6 +5376,9 @@
             "type": "string"
           },
           "snapshot_id": {
+            "type": "string"
+          },
+          "split_mode": {
             "type": "string"
           },
           "splits": {
@@ -6649,7 +6659,8 @@
               "equal",
               "exact",
               "percent",
-              "shares"
+              "shares",
+              "personal"
             ],
             "type": "string"
           },

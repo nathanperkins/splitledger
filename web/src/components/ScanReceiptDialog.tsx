@@ -90,6 +90,8 @@ function splitModeLabel(mode: SplitMode): string {
       return 'shares split';
     case 'itemized':
       return 'itemized split';
+    case 'personal':
+      return 'personal';
   }
 }
 
@@ -674,7 +676,7 @@ function ScanReceiptFlow({
 
   const compiledNonItemized =
     scan && !isItemizedMode
-      ? compileSplitDraft(splitDraft, group.members, parsedAmountMinor, groupCurrency)
+      ? compileSplitDraft(splitDraft, group.members, parsedAmountMinor, groupCurrency, paidBy)
       : null;
 
   if (scan && !isItemizedMode && !validationError) {
@@ -753,6 +755,12 @@ function ScanReceiptFlow({
       parsedTipMinor === null
     ) {
       return null;
+    }
+    if (splitDraft.mode === 'personal') {
+      return {
+        ...compiledNonItemized.payload,
+        amount_minor: parsedAmountMinor,
+      };
     }
     return {
       ...compiledNonItemized.payload,
@@ -906,11 +914,12 @@ function ScanReceiptFlow({
         ...splitPayload,
       };
       if (
-        !isItemizedMode &&
-        scan.parser_mode === 'attach_only' &&
-        parsedItems.length === 0 &&
-        parsedTaxMinor === 0 &&
-        parsedTipMinor === 0
+        splitDraft.mode === 'personal' ||
+        (!isItemizedMode &&
+          scan.parser_mode === 'attach_only' &&
+          parsedItems.length === 0 &&
+          parsedTaxMinor === 0 &&
+          parsedTipMinor === 0)
       ) {
         delete patchBody.items;
         delete patchBody.tax_minor;
@@ -1514,6 +1523,7 @@ function ScanReceiptFlow({
             onChange={handleSplitDraftChange}
             amountMinor={parsedAmountMinor}
             currency={groupCurrency}
+            paidByUserId={paidBy}
             idPrefix={`${idPrefix}-split`}
             hideItemizedBody
           />

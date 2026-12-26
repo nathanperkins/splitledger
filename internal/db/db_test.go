@@ -3021,3 +3021,136 @@ func TestMigration019To020ImportSourceTimestamps(t *testing.T) {
 		t.Fatalf("unexpected source_updated_at: %+v", newRow.SourceUpdatedAt)
 	}
 }
+
+func TestMigration021To023PersonalSplitModePreservesRowsAndFKs(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_023.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-023 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "022_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if len(preVersions) == 0 || !slices.Contains(preVersions, "021_activity_logs_created_id_idx.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-022 migrations including 021, got %v", preVersions)
+	}
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_a', 'a@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_s', 's@example.com', 'Sam', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Home', '` + now + `')`,
+		`INSERT INTO group_members (group_id, user_id, joined_at) VALUES ('g_1', 'u_a', '` + now + `')`,
+		`INSERT INTO group_members (group_id, user_id, joined_at) VALUES ('g_1', 'u_s', '` + now + `')`,
+		`INSERT INTO recurring_rules (id, group_id, payee, description, category, amount_minor, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, created_by, created_at, updated_at) VALUES ('rr_1', 'g_1', 'ISP', 'Internet', 'Utilities', 8000, 'u_a', 'equal', '{}', 1, '2027-01-01', 'u_a', '` + now + `', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, payee, description, category, expense_date, amount_minor, paid_by_user_id, split_mode, recurring_rule_id, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Market', 'Dinner', 'Dining', '2026-12-20', 5000, 'u_a', 'itemized', 'rr_1', 'u_a', '` + now + `', '` + now + `')`,
+		`INSERT INTO expense_splits (id, expense_id, user_id, owed_minor, share_value) VALUES ('sp_1', 'e_1', 'u_a', 2500, 1)`,
+		`INSERT INTO expense_splits (id, expense_id, user_id, owed_minor, share_value) VALUES ('sp_2', 'e_1', 'u_s', 2500, 1)`,
+		`INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json) VALUES ('it_1', 'e_1', 'Soup', 5000, 1, '["u_a","u_s"]')`,
+		`INSERT INTO refunds (id, group_id, expense_id, description, refund_date, amount_minor, received_by_user_id, mode, splits_json, created_by, created_at, updated_at) VALUES ('rf_1', 'g_1', 'e_1', 'Partial refund', '2026-12-21', 1000, 'u_a', 'proportional', '{"u_a":500,"u_s":500}', 'u_a', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at) VALUES ('d_1', 'u_a', 'g_1', 'generic', 'local_csv', '` + now + `', '` + now + `')`,
+		`INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, payee, description, amount_minor, paid_by_user_id, split_mode, fingerprint) VALUES ('dr_1', 'd_1', 0, '2026-12-22', 'Cafe', 'Coffee', 600, 'u_a', 'default', 'fp_23')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-023 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-023 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 023 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	assertMigrationApplied(t, ctx, upgraded, "023_personal_split_mode.sql")
+
+	// Confirm table rebuild did NOT cascade-delete child rows.
+	for _, tc := range []struct {
+		table string
+		want  int
+	}{
+		{"recurring_rules", 1},
+		{"expenses", 1},
+		{"expense_splits", 2},
+		{"expense_items", 1},
+		{"refunds", 1},
+		{"import_draft_rows", 1},
+	} {
+		var got int
+		if err := upgraded.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tc.table).Scan(&got); err != nil {
+			t.Fatalf("count %s: %v", tc.table, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%s count = %d, want %d", tc.table, got, tc.want)
+		}
+	}
+
+	// 'personal' is accepted on expenses, recurring_rules, and import_draft_rows.
+	for _, stmt := range []string{
+		`UPDATE recurring_rules SET split_mode = 'personal' WHERE id = 'rr_1'`,
+		`UPDATE expenses SET split_mode = 'personal' WHERE id = 'e_1'`,
+		`UPDATE import_draft_rows SET split_mode = 'personal' WHERE id = 'dr_1'`,
+	} {
+		if _, err := upgraded.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("expected personal split_mode allowed for %q: %v", stmt, err)
+		}
+	}
+
+	// groups.default_split_mode intentionally rejects 'personal'.
+	if _, err := upgraded.ExecContext(ctx, `UPDATE groups SET default_split_mode = 'personal' WHERE id = 'g_1'`); err == nil {
+		t.Fatal("expected CHECK failure for groups.default_split_mode = 'personal'")
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 023")
+	}
+	_ = fkRows.Close()
+}
