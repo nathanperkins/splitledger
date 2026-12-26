@@ -163,3 +163,44 @@ func (m *SessionManager) mac(encoded string) []byte {
 	h.Write([]byte(encoded))
 	return h.Sum(nil)
 }
+
+func (m *SessionManager) purposeMAC(purpose, encoded string) []byte {
+	h := hmac.New(sha256.New, m.secret)
+	h.Write([]byte(purpose))
+	h.Write([]byte{0})
+	h.Write([]byte(encoded))
+	return h.Sum(nil)
+}
+
+func (m *SessionManager) signPurposePayload(purpose string, payload any) (string, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("marshal %s payload: %w", purpose, err)
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(raw)
+	sig := m.purposeMAC(purpose, encoded)
+	return encoded + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+func (m *SessionManager) verifyPurposePayload(purpose, token string, out any) error {
+	encoded, encodedSig, ok := strings.Cut(token, ".")
+	if !ok || encoded == "" || encodedSig == "" || strings.Contains(encodedSig, ".") {
+		return ErrInvalidSession
+	}
+	gotSig, err := base64.RawURLEncoding.DecodeString(encodedSig)
+	if err != nil {
+		return ErrInvalidSession
+	}
+	expectedSig := m.purposeMAC(purpose, encoded)
+	if !hmac.Equal(gotSig, expectedSig) {
+		return ErrInvalidSession
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return ErrInvalidSession
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return ErrInvalidSession
+	}
+	return nil
+}

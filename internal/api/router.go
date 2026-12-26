@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
@@ -27,38 +29,46 @@ import (
 // Deps supplies runtime dependencies for the HTTP API router.
 // All fields may be nil when constructing the router solely to export OpenAPI.
 type Deps struct {
-	DB            *sql.DB
-	Queries       *sqlc.Queries
-	Sessions      *auth.SessionManager
-	OAuth         auth.OAuthConfig
-	AllowedEmails []string
-	AdminEmails   []string
-	Storage       storage.Adapter
-	Receipts      receipt.Extractor
-	StatementPDF  statement.PDFExtractor
-	Push          *push.Service
-	FXService     *fx.Service
-	Env           string
-	DevAuth       bool
-	MCPSmokeTest  bool
+	DB             *sql.DB
+	Queries        *sqlc.Queries
+	Sessions       *auth.SessionManager
+	OAuth          auth.OAuthConfig
+	AllowedEmails  []string
+	AdminEmails    []string
+	Storage        storage.Adapter
+	Receipts       receipt.Extractor
+	StatementPDF   statement.PDFExtractor
+	Push           *push.Service
+	FXService      *fx.Service
+	Env            string
+	DevAuth        bool
+	MCPSmokeTest   bool
+	MCPEnabled     bool
+	PublicURL      string
+	MCPHistoryDays int
 }
 
 type server struct {
-	deps                Deps
-	devAuthEnabled      bool
-	isProd              bool
-	allowedEmails       map[string]struct{}
-	adminEmails         map[string]struct{}
-	receiptSem          chan struct{}
-	receiptLimiter      *receiptRateLimiter
-	importSem           chan struct{}
-	importLimiter       *receiptRateLimiter
-	pushSubLimiter      *receiptRateLimiter
-	pushTestLimiter     *receiptRateLimiter
-	inviteCreateLimiter *receiptRateLimiter
-	inviteAccessLimiter *receiptRateLimiter
-	dupCheckLimiter     *receiptRateLimiter
-	avatarLimiter       *receiptRateLimiter
+	deps                 Deps
+	devAuthEnabled       bool
+	isProd               bool
+	publicURL            string
+	allowedEmails        map[string]struct{}
+	adminEmails          map[string]struct{}
+	receiptSem           chan struct{}
+	receiptLimiter       *receiptRateLimiter
+	importSem            chan struct{}
+	importLimiter        *receiptRateLimiter
+	pushSubLimiter       *receiptRateLimiter
+	pushTestLimiter      *receiptRateLimiter
+	inviteCreateLimiter  *receiptRateLimiter
+	inviteAccessLimiter  *receiptRateLimiter
+	dupCheckLimiter      *receiptRateLimiter
+	avatarLimiter        *receiptRateLimiter
+	oauthRegisterLimiter *receiptRateLimiter
+	oauthTokenLimiter    *receiptRateLimiter
+	oauthCleanupMu       sync.Mutex
+	lastOAuthCleanup     time.Time
 }
 
 // HealthResponse describes the JSON payload returned by GET /api/health.
@@ -102,28 +112,32 @@ func normalizeEmailSet(list []string) map[string]struct{} {
 func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	normEnv := strings.ToLower(strings.TrimSpace(deps.Env))
 	isProd := normEnv == "production"
+	publicURL := strings.TrimRight(strings.TrimSpace(deps.PublicURL), "/")
 	s := &server{
-		deps:                deps,
-		devAuthEnabled:      deps.DevAuth && IsDevEnv(normEnv),
-		isProd:              isProd,
-		allowedEmails:       normalizeEmailSet(deps.AllowedEmails),
-		adminEmails:         normalizeEmailSet(deps.AdminEmails),
-		receiptSem:          make(chan struct{}, maxConcurrentReceiptScans),
-		receiptLimiter:      newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
-		importSem:           make(chan struct{}, maxConcurrentImportParses),
-		importLimiter:       newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
-		pushSubLimiter:      newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
-		pushTestLimiter:     newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
-		inviteCreateLimiter: newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
-		inviteAccessLimiter: newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
-		dupCheckLimiter:     newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
-		avatarLimiter:       newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
+		deps:                 deps,
+		devAuthEnabled:       deps.DevAuth && IsDevEnv(normEnv),
+		isProd:               isProd,
+		publicURL:            publicURL,
+		allowedEmails:        normalizeEmailSet(deps.AllowedEmails),
+		adminEmails:          normalizeEmailSet(deps.AdminEmails),
+		receiptSem:           make(chan struct{}, maxConcurrentReceiptScans),
+		receiptLimiter:       newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
+		importSem:            make(chan struct{}, maxConcurrentImportParses),
+		importLimiter:        newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
+		pushSubLimiter:       newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
+		pushTestLimiter:      newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
+		inviteCreateLimiter:  newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
+		inviteAccessLimiter:  newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
+		dupCheckLimiter:      newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
+		avatarLimiter:        newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
+		oauthRegisterLimiter: newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
+		oauthTokenLimiter:    newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
 	}
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeadersMiddleware(isProd))
-	r.Use(csrfOriginMiddlewareWithOptions(deps.MCPSmokeTest))
+	r.Use(csrfOriginMiddlewareWithOptions(deps.MCPSmokeTest, deps.MCPEnabled))
 	r.Use(authCacheHeadersMiddleware)
 	if deps.Sessions != nil && deps.Queries != nil {
 		authMW := auth.AuthMiddleware(deps.Sessions, deps.Queries)
@@ -131,6 +145,10 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 			wrapped := authMW(next)
 			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if deps.MCPSmokeTest && (req.URL.Path == "/mcp" || req.URL.Path == "/mcp/") {
+					next.ServeHTTP(w, req)
+					return
+				}
+				if deps.MCPEnabled && isOAuthMachinePath(req.URL.Path) {
 					next.ServeHTTP(w, req)
 					return
 				}
@@ -146,6 +164,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerHealthRoutes(humaAPI)
 	s.registerMaintenanceRoutes(humaAPI)
 	s.registerAuthRoutes(r, humaAPI)
+	s.registerOAuthRoutes(r, humaAPI)
 	s.registerAvatarRoutes(r)
 	s.registerGroupRoutes(humaAPI)
 	s.registerInviteRoutes(humaAPI)
@@ -179,7 +198,16 @@ func securityHeadersMiddleware(isProd bool) func(http.Handler) http.Handler {
 	}
 }
 
-func csrfOriginMiddlewareWithOptions(mcpSmokeTest bool) func(http.Handler) http.Handler {
+func isOAuthMachinePath(p string) bool {
+	switch p {
+	case "/oauth/register", "/oauth/token", "/oauth/revoke":
+		return true
+	default:
+		return false
+	}
+}
+
+func csrfOriginMiddlewareWithOptions(mcpSmokeTest, mcpEnabled bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Replaced by real Bearer-auth /mcp Origin check in #173.
@@ -187,6 +215,14 @@ func csrfOriginMiddlewareWithOptions(mcpSmokeTest bool) func(http.Handler) http.
 				next.ServeHTTP(w, r)
 				return
 			}
+			// OAuth machine endpoints do not use cookie authentication; they accept
+			// non-browser and allowlisted cross-origin OAuth client calls.
+			if mcpEnabled && isOAuthMachinePath(r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			// Enforce same-origin cookie CSRF protection on /api/* and POST /oauth/authorize/decision
+			// (and all other non-exempt mutating routes).
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 				if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
