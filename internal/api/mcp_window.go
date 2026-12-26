@@ -381,19 +381,22 @@ func mcpErrorResult(code, message string, extra map[string]any) (*mcp.CallToolRe
 	}, nil, nil
 }
 
-func mcpOutsideWindowResult(publicURL, groupID, expenseID string, win mcpWindowMeta) (*mcp.CallToolResult, any, error) {
-	msg := fmt.Sprintf(
+func mcpOutsideWindowMessage(win mcpWindowMeta) string {
+	return fmt.Sprintf(
 		"This expense is outside your MCP visibility window (settled and older than %d days, before %s). Open it directly in SplitLedger.",
 		win.HistoryDays,
 		win.RollingCutoffDate,
 	)
+}
+
+func mcpOutsideWindowResult(publicURL, groupID, expenseID string, win mcpWindowMeta) (*mcp.CallToolResult, any, error) {
 	extra := map[string]any{
 		"mcp_window": win,
 	}
 	if link := mcpExpenseURL(publicURL, groupID, expenseID); link != "" {
 		extra["url"] = link
 	}
-	return mcpErrorResult("outside_mcp_window", msg, extra)
+	return mcpErrorResult("outside_mcp_window", mcpOutsideWindowMessage(win), extra)
 }
 
 func mcpInsufficientScopeResult(requiredScope string) (*mcp.CallToolResult, any, error) {
@@ -404,7 +407,7 @@ func mcpInsufficientScopeResult(requiredScope string) (*mcp.CallToolResult, any,
 	)
 }
 
-func mcpFromHumaError(err error) (*mcp.CallToolResult, any, error) {
+func mcpHumaErrorCodeAndMessage(err error) (string, string) {
 	var statusErr huma.StatusError
 	if errors.As(err, &statusErr) {
 		code := "error"
@@ -426,9 +429,14 @@ func mcpFromHumaError(err error) (*mcp.CallToolResult, any, error) {
 		default:
 			code = "internal_error"
 		}
-		return mcpErrorResult(code, statusErr.Error(), nil)
+		return code, statusErr.Error()
 	}
-	return mcpErrorResult("internal_error", "request failed", nil)
+	return "internal_error", "request failed"
+}
+
+func mcpFromHumaError(err error) (*mcp.CallToolResult, any, error) {
+	code, msg := mcpHumaErrorCodeAndMessage(err)
+	return mcpErrorResult(code, msg, nil)
 }
 
 // Strict decimal amount parser — accepts JSON string or JSON number, rejects float drift,

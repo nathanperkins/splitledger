@@ -34,10 +34,11 @@ const (
 	mcpServerInstructions = "SplitLedger manages shared household and group expenses, balances, recurring bills, and spending summaries. " +
 		"Call list_groups first when IDs are unknown. " +
 		"Pass human-readable decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply to minor units. " +
-		"Use check_duplicate_expenses before logging; if add_expense returns possible_duplicate, surface matches and only retry with force: true after confirmation. " +
-		"Confirm with the user before calling write tools (add_expense, update_expense, delete_expense, restore_expense, add_refund, record_settlement, confirm_recurring_bill). " +
-		"Reads and writes are bounded by mcp_window (recent history plus open cycle); explain visibility limits and share SplitLedger links for older settled items. " +
-		"Use get_monthly_spending for unrestricted aggregates instead of dumping old line items. " +
+		"Use check_duplicate_expenses before logging; if add_expense or batch_add_expenses returns possible_duplicate, surface matches and only retry with force: true after confirmation. " +
+		"Use batch_add_expenses, batch_update_expenses, and delete_expense/restore_expense (expense_ids) for multi-expense operations (max 25). " +
+		"Confirm with the user before calling write tools (add_expense, batch_add_expenses, update_expense, batch_update_expenses, delete_expense, restore_expense, add_refund, record_settlement, confirm_recurring_bill). " +
+		"Reads and writes are bounded by mcp_window (recent history plus open cycle); share SplitLedger links for older settled items. " +
+		"Use get_monthly_spending for unrestricted aggregates. " +
 		"Include get_venmo_settle_link for USD balances and returned SplitLedger web URLs."
 )
 
@@ -45,7 +46,9 @@ const (
 // structured insufficient_scope error even when invoking a write tool directly.
 var mcpWriteToolNames = map[string]struct{}{
 	"add_expense":            {},
+	"batch_add_expenses":     {},
 	"update_expense":         {},
+	"batch_update_expenses":  {},
 	"delete_expense":         {},
 	"restore_expense":        {},
 	"add_refund":             {},
