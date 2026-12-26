@@ -63,7 +63,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_monthly_spending",
 		Title:       "Get Monthly Spending",
-		Description: "Returns unrestricted aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for either a single YYYY-MM month or an inclusive multi-month range (from_month..to_month, 1 to 12 months). Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
+		Description: "Returns unrestricted aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for either a single YYYY-MM month or an inclusive multi-month range (from_month..to_month, 1 to 12 months). Optionally set involved_only=true to include only expenses (and their linked refunds) involving the signed-in caller. Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
 		Meta:        mcpUIToolMeta(mcpUIMonthlySpendingURI),
 		Annotations: mcpReadOnlyAnnotations("Get Monthly Spending"),
 	}, s.mcpGetMonthlySpending)
@@ -1387,12 +1387,13 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 const maxMCPMonthlySpendingRange = 12
 
 type mcpGetMonthlySpendingInput struct {
-	GroupID   string `json:"group_id" jsonschema:"Group identifier."`
-	Month     string `json:"month,omitempty" jsonschema:"Single calendar month in YYYY-MM format (no history limit; mutually exclusive with from_month/to_month)."`
-	FromMonth string `json:"from_month,omitempty" jsonschema:"Inclusive start month in YYYY-MM format for a multi-month range (1 to 12 months; requires to_month; mutually exclusive with month)."`
-	ToMonth   string `json:"to_month,omitempty" jsonschema:"Inclusive end month in YYYY-MM format for a multi-month range (1 to 12 months; requires from_month; mutually exclusive with month)."`
-	Category  string `json:"category,omitempty" jsonschema:"Optional category filter."`
-	Tag       string `json:"tag,omitempty" jsonschema:"Optional tag filter."`
+	GroupID      string `json:"group_id" jsonschema:"Group identifier."`
+	Month        string `json:"month,omitempty" jsonschema:"Single calendar month in YYYY-MM format (no history limit; mutually exclusive with from_month/to_month)."`
+	FromMonth    string `json:"from_month,omitempty" jsonschema:"Inclusive start month in YYYY-MM format for a multi-month range (1 to 12 months; requires to_month; mutually exclusive with month)."`
+	ToMonth      string `json:"to_month,omitempty" jsonschema:"Inclusive end month in YYYY-MM format for a multi-month range (1 to 12 months; requires from_month; mutually exclusive with month)."`
+	Category     string `json:"category,omitempty" jsonschema:"Optional category filter."`
+	Tag          string `json:"tag,omitempty" jsonschema:"Optional tag filter."`
+	InvolvedOnly bool   `json:"involved_only,omitempty" jsonschema:"Optional filter: when true, includes only expenses (and their linked refunds) where the signed-in caller is the payer or a split participant (default false, all group spending)."`
 }
 
 func formatMCPCategorySpending(rows []CategorySpendingDTO, curr string) []map[string]any {
@@ -1486,10 +1487,11 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 		}
 
 		res, err := s.handleGetSpending(ctx, &spendingInput{
-			GroupID:  group.ID,
-			Month:    in.Month,
-			Category: in.Category,
-			Tag:      in.Tag,
+			GroupID:      group.ID,
+			Month:        in.Month,
+			Category:     in.Category,
+			Tag:          in.Tag,
+			InvolvedOnly: in.InvolvedOnly,
 		})
 		if err != nil {
 			return mcpFromHumaError(err)
@@ -1503,6 +1505,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"currency":                    curr,
 			"active_category":             sum.ActiveCategory,
 			"active_tag":                  sum.ActiveTag,
+			"involved_only":               sum.InvolvedOnly,
 			"available_categories":        sum.AvailableCategories,
 			"available_tags":              sum.AvailableTags,
 			"gross_spend_minor":           sum.GrossSpendMinor,
@@ -1516,7 +1519,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"by_category":                 formatMCPCategorySpending(sum.ByCategory, curr),
 			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
 			"history_limit_applied":       false,
-			"url":                         mcpSpendingURL(s.publicURL, group.ID, sum.Month),
+			"url":                         mcpSpendingURL(s.publicURL, group.ID, sum.Month, sum.InvolvedOnly),
 		})
 	}
 
@@ -1538,7 +1541,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 
 	var payload map[string]any
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		_, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
 		if err != nil {
 			return err
 		}
@@ -1554,12 +1557,23 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 		if err != nil {
 			return err
 		}
+		var involvement *spendingInvolvementFilter
+		if in.InvolvedOnly {
+			splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
+			if err != nil {
+				return err
+			}
+			involvement = &spendingInvolvementFilter{
+				CallerID:  caller.ID,
+				OwedByExp: buildOwedByExpense(splitRows),
+			}
+		}
 
 		allMonthSet := make(map[string]struct{}, len(monthList))
 		monthEntries := make([]map[string]any, 0, len(monthList))
 		for _, ym := range monthList {
 			allMonthSet[ym] = struct{}{}
-			ms := computeSpendingSummaryFromRows(group, exps, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag)
+			ms := computeSpendingSummaryFromRows(group, exps, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag, involvement)
 			monthEntries = append(monthEntries, map[string]any{
 				"month":                   ym,
 				"gross_spend_minor":       ms.GrossSpendMinor,
@@ -1575,7 +1589,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			})
 		}
 
-		totalSum := computeSpendingSummaryFromRows(group, exps, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag)
+		totalSum := computeSpendingSummaryFromRows(group, exps, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag, involvement)
 		payload = map[string]any{
 			"group_id":             group.ID,
 			"group_name":           group.Name,
@@ -1585,6 +1599,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"month_count":          len(monthList),
 			"active_category":      totalSum.ActiveCategory,
 			"active_tag":           totalSum.ActiveTag,
+			"involved_only":        totalSum.InvolvedOnly,
 			"available_categories": totalSum.AvailableCategories,
 			"available_tags":       totalSum.AvailableTags,
 			"months":               monthEntries,
@@ -1601,7 +1616,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 				"by_tag":                  formatMCPTagSpending(totalSum.ByTag, curr),
 			},
 			"history_limit_applied": false,
-			"url":                   mcpSpendingURL(s.publicURL, group.ID, toMonth),
+			"url":                   mcpSpendingURL(s.publicURL, group.ID, toMonth, totalSum.InvolvedOnly),
 		}
 		return nil
 	})

@@ -833,7 +833,7 @@ export interface paths {
         };
         /**
          * Get monthly net spending summary
-         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and tag rollups for the given YYYY-MM month.
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller.
          */
         get: operations["get-group-spending"];
         put?: never;
@@ -3193,6 +3193,7 @@ export interface components {
             /** Format: int64 */
             gross_spend_minor: number;
             group_id: string;
+            involved_only?: boolean;
             month: string;
             /** Format: int64 */
             net_spend_minor: number;
@@ -5207,6 +5208,8 @@ export interface operations {
                 category?: string;
                 /** @description Optional exact tag filter */
                 tag?: string;
+                /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
+                involved_only?: boolean;
             };
             header?: never;
             path: {

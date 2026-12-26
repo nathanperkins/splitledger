@@ -119,6 +119,7 @@ type SpendingSummaryDTO struct {
 	Month                 string                `json:"month"`
 	ActiveCategory        string                `json:"active_category,omitempty"`
 	ActiveTag             string                `json:"active_tag,omitempty"`
+	InvolvedOnly          bool                  `json:"involved_only,omitempty"`
 	AvailableCategories   []string              `json:"available_categories"`
 	AvailableTags         []string              `json:"available_tags"`
 	GrossSpendMinor       int64                 `json:"gross_spend_minor"`
@@ -180,10 +181,11 @@ type refundOutput struct {
 }
 
 type spendingInput struct {
-	GroupID  string `path:"groupId" doc:"Group identifier"`
-	Month    string `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM"`
-	Category string `query:"category" maxLength:"40" doc:"Optional exact category filter (case-insensitive)"`
-	Tag      string `query:"tag" maxLength:"64" doc:"Optional exact tag filter"`
+	GroupID      string `path:"groupId" doc:"Group identifier"`
+	Month        string `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM"`
+	Category     string `query:"category" maxLength:"40" doc:"Optional exact category filter (case-insensitive)"`
+	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter"`
+	InvolvedOnly bool   `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
 }
 
 type spendingOutput struct {
@@ -233,7 +235,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/spending",
 		Summary:     "Get monthly net spending summary",
-		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, and tag rollups for the given YYYY-MM month.",
+		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpending)
 }
@@ -1172,6 +1174,37 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 	return &refundOutput{Body: dto}, nil
 }
 
+type spendingInvolvementFilter struct {
+	CallerID  string
+	OwedByExp map[string]map[string]int64
+}
+
+func buildOwedByExpense(splitRows []sqlc.ExpenseSplit) map[string]map[string]int64 {
+	out := make(map[string]map[string]int64)
+	for _, sp := range splitRows {
+		if sp.OwedMinor == 0 {
+			continue
+		}
+		byUser := out[sp.ExpenseID]
+		if byUser == nil {
+			byUser = make(map[string]int64)
+			out[sp.ExpenseID] = byUser
+		}
+		byUser[sp.UserID] = sp.OwedMinor
+	}
+	return out
+}
+
+func (f *spendingInvolvementFilter) involvesExpense(exp sqlc.Expense) bool {
+	if f == nil {
+		return true
+	}
+	if exp.PaidByUserID == f.CallerID {
+		return true
+	}
+	return f.OwedByExp[exp.ID][f.CallerID] != 0
+}
+
 func computeSpendingSummaryFromRows(
 	group sqlc.Group,
 	exps []sqlc.Expense,
@@ -1180,6 +1213,7 @@ func computeSpendingSummaryFromRows(
 	monthLabel string,
 	filterCategory string,
 	filterTag string,
+	involvement *spendingInvolvementFilter,
 ) SpendingSummaryDTO {
 	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
 	groupCatIndex := make(map[string]int, len(groupCats))
@@ -1241,6 +1275,9 @@ func computeSpendingSummaryFromRows(
 		if !matchesMonth(exp.ExpenseDate) {
 			continue
 		}
+		if involvement != nil && !involvement.involvesExpense(exp) {
+			continue
+		}
 		expCat := canonicalCat(exp.Category)
 		tags := parseTagsJSON(exp.TagsJson)
 
@@ -1270,9 +1307,13 @@ func computeSpendingSummaryFromRows(
 		if !matchesMonth(r.RefundDate) {
 			continue
 		}
+		parent, hasParent := expByID[r.ExpenseID]
+		if involvement != nil && (!hasParent || !involvement.involvesExpense(parent)) {
+			continue
+		}
 		parentCat := ledger.DefaultFallbackCategory
 		var tags []string
-		if parent, ok := expByID[r.ExpenseID]; ok {
+		if hasParent {
 			parentCat = canonicalCat(parent.Category)
 			tags = parseTagsJSON(parent.TagsJson)
 		}
@@ -1376,6 +1417,7 @@ func computeSpendingSummaryFromRows(
 		Month:                 monthLabel,
 		ActiveCategory:        activeCategory,
 		ActiveTag:             filterTag,
+		InvolvedOnly:          involvement != nil,
 		AvailableCategories:   availableCategories,
 		AvailableTags:         availableTags,
 		GrossSpendMinor:       gross,
@@ -1407,7 +1449,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 
 	var summary SpendingSummaryDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		_, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
@@ -1419,6 +1461,17 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 		if err != nil {
 			return err
 		}
+		var involvement *spendingInvolvementFilter
+		if in.InvolvedOnly {
+			splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
+			if err != nil {
+				return err
+			}
+			involvement = &spendingInvolvementFilter{
+				CallerID:  caller.ID,
+				OwedByExp: buildOwedByExpense(splitRows),
+			}
+		}
 		summary = computeSpendingSummaryFromRows(
 			group,
 			exps,
@@ -1427,6 +1480,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			month,
 			filterCategory,
 			filterTag,
+			involvement,
 		)
 		return nil
 	})

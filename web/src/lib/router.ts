@@ -4,7 +4,7 @@ export type AppRoute =
   | { kind: 'root' }
   | { kind: 'invite'; token: string }
   | { kind: 'group-root'; groupId: string }
-  | { kind: 'tab'; groupId: string; tab: AppTab; month?: string }
+  | { kind: 'tab'; groupId: string; tab: AppTab; month?: string; involvedOnly?: boolean }
   | { kind: 'expense'; groupId: string; expenseId: string }
   | { kind: 'settlement'; groupId: string; checkpointId: string }
   | { kind: 'recurring'; groupId: string; ruleId: string }
@@ -33,6 +33,14 @@ export function parseValidYearMonth(raw: string | null | undefined): string | un
   }
   const trimmed = raw.trim();
   return YEAR_MONTH_RE.test(trimmed) ? trimmed : undefined;
+}
+
+export function parseBoolQueryParam(raw: string | null | undefined): boolean {
+  if (!raw) {
+    return false;
+  }
+  const normalized = raw.trim().toLowerCase();
+  return normalized === 'true' || normalized === '1';
 }
 
 function safeDecodeSegment(raw: string): string | null {
@@ -109,9 +117,14 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
       }
       if (sub === 'spending') {
         const month = parseValidYearMonth(params.get('month'));
-        return month
-          ? { kind: 'tab', groupId, tab: 'spending', month }
-          : { kind: 'tab', groupId, tab: 'spending' };
+        const involvedOnly = parseBoolQueryParam(params.get('involved_only'));
+        return {
+          kind: 'tab',
+          groupId,
+          tab: 'spending',
+          ...(month ? { month } : {}),
+          ...(involvedOnly ? { involvedOnly: true } : {}),
+        };
       }
     }
     if (segments.length === 4) {
@@ -149,9 +162,17 @@ export function buildRoutePath(route: AppRoute): string {
     case 'tab': {
       const gid = encodeURIComponent(route.groupId);
       if (route.tab === 'spending') {
+        const qs = new URLSearchParams();
         const validMonth = parseValidYearMonth(route.month);
-        return validMonth
-          ? `/groups/${gid}/spending?month=${encodeURIComponent(validMonth)}`
+        if (validMonth) {
+          qs.set('month', validMonth);
+        }
+        if (route.involvedOnly) {
+          qs.set('involved_only', 'true');
+        }
+        const query = qs.toString();
+        return query
+          ? `/groups/${gid}/spending?${query}`
           : `/groups/${gid}/spending`;
       }
       return `/groups/${gid}/${route.tab}`;

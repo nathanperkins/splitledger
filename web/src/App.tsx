@@ -240,6 +240,11 @@ export function App() {
       ? initialRoute.month
       : currentYearMonth(),
   );
+  const [spendingInvolvedOnly, setSpendingInvolvedOnly] = useState(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'spending' &&
+    Boolean(initialRoute.involvedOnly),
+  );
   const [spendingCategory, setSpendingCategory] = useState('');
   const [spendingTag, setSpendingTag] = useState('');
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
@@ -293,6 +298,8 @@ export function App() {
   tabRef.current = tab;
   const spendingMonthRef = useRef(spendingMonth);
   spendingMonthRef.current = spendingMonth;
+  const spendingInvolvedOnlyRef = useRef(spendingInvolvedOnly);
+  spendingInvolvedOnlyRef.current = spendingInvolvedOnly;
   const inviteTokenRef = useRef(inviteToken);
   inviteTokenRef.current = inviteToken;
   const groupsRef = useRef(groups);
@@ -411,13 +418,16 @@ export function App() {
       if (!targetGroupId) {
         return;
       }
+      const hasNonDefaultMonth = spendingMonthRef.current !== currentYearMonth();
+      const hasInvolvedOnly = spendingInvolvedOnlyRef.current;
       const route: AppRoute =
-        nextTab === 'spending' && spendingMonthRef.current !== currentYearMonth()
+        nextTab === 'spending' && (hasNonDefaultMonth || hasInvolvedOnly)
           ? {
               kind: 'tab',
               groupId: targetGroupId,
               tab: 'spending',
-              month: spendingMonthRef.current,
+              ...(hasNonDefaultMonth ? { month: spendingMonthRef.current } : {}),
+              ...(hasInvolvedOnly ? { involvedOnly: true } : {}),
             }
           : { kind: 'tab', groupId: targetGroupId, tab: nextTab };
       navigate(route, { replace: options?.replace });
@@ -629,6 +639,28 @@ export function App() {
             groupId: activeGroupIdRef.current,
             tab: 'spending',
             month: valid,
+            ...(spendingInvolvedOnlyRef.current ? { involvedOnly: true } : {}),
+          },
+          { replace: true },
+        );
+      }
+    },
+    [navigate],
+  );
+
+  const handleChangeSpendingInvolvedOnly = useCallback(
+    (next: boolean) => {
+      setSpendingInvolvedOnly(next);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        const hasNonDefaultMonth =
+          spendingMonthRef.current !== currentYearMonth();
+        navigate(
+          {
+            kind: 'tab',
+            groupId: activeGroupIdRef.current,
+            tab: 'spending',
+            ...(hasNonDefaultMonth ? { month: spendingMonthRef.current } : {}),
+            ...(next ? { involvedOnly: true } : {}),
           },
           { replace: true },
         );
@@ -724,6 +756,7 @@ export function App() {
     setLedger(null);
     setSpending(null);
     setSpendingMonth(currentYearMonth());
+    setSpendingInvolvedOnly(false);
     setSpendingCategory('');
     setSpendingTag('');
     setRecurringRulesState(null);
@@ -994,6 +1027,7 @@ export function App() {
       let nextCheckpointId: string | null = null;
       let nextRecurringRuleId: string | null = null;
       let nextMonth: string | null = null;
+      let nextInvolvedOnly: boolean | null = null;
       let canonicalRoute: AppRoute | null = null;
 
       if (parsed.kind === 'group-root') {
@@ -1013,6 +1047,7 @@ export function App() {
         nextTab = parsed.tab;
         if (parsed.tab === 'spending') {
           nextMonth = parsed.month ?? currentYearMonth();
+          nextInvolvedOnly = Boolean(parsed.involvedOnly);
         }
         canonicalRoute = parsed;
       } else if (parsed.kind === 'expense') {
@@ -1051,6 +1086,7 @@ export function App() {
           nextCheckpointId = null;
           nextRecurringRuleId = null;
           nextMonth = null;
+          nextInvolvedOnly = null;
           canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
         }
       }
@@ -1096,6 +1132,9 @@ export function App() {
       }
       if (nextMonth) {
         setSpendingMonth(nextMonth);
+      }
+      if (nextInvolvedOnly !== null) {
+        setSpendingInvolvedOnly(nextInvolvedOnly);
       }
       if (nextTab === 'import') {
         bumpImportDrafts();
@@ -1172,6 +1211,7 @@ export function App() {
         let targetCheckpointId: string | null = null;
         let targetRecurringRuleId: string | null = null;
         let targetMonth: string | undefined;
+        let targetInvolvedOnly: boolean | undefined;
         let canonicalRoute: AppRoute = {
           kind: 'tab',
           groupId: targetGroupId,
@@ -1214,6 +1254,10 @@ export function App() {
             targetTab = currentRoute.tab;
             targetMonth =
               currentRoute.tab === 'spending' ? currentRoute.month : undefined;
+            targetInvolvedOnly =
+              currentRoute.tab === 'spending'
+                ? Boolean(currentRoute.involvedOnly)
+                : undefined;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'expense') {
             targetTab = 'ledger';
@@ -1256,6 +1300,9 @@ export function App() {
         }
         if (targetMonth !== undefined) {
           setSpendingMonth(targetMonth);
+        }
+        if (targetInvolvedOnly !== undefined) {
+          setSpendingInvolvedOnly(targetInvolvedOnly);
         }
 
         const canonicalUrl = buildRoutePath(canonicalRoute);
@@ -1554,7 +1601,11 @@ export function App() {
       .getSpending(
         activeGroupId,
         spendingMonth,
-        { category: spendingCategory, tag: spendingTag },
+        {
+          category: spendingCategory,
+          tag: spendingTag,
+          involvedOnly: spendingInvolvedOnly,
+        },
         controller.signal,
       )
       .then((res) => {
@@ -1577,6 +1628,7 @@ export function App() {
     activeGroupId,
     tab,
     spendingMonth,
+    spendingInvolvedOnly,
     spendingCategory,
     spendingTag,
     refreshTick,
@@ -2662,6 +2714,8 @@ export function App() {
                   groupCurrency={activeGroupCurrency}
                   month={spendingMonth}
                   onChangeMonth={handleChangeSpendingMonth}
+                  involvedOnly={spendingInvolvedOnly}
+                  onChangeInvolvedOnly={handleChangeSpendingInvolvedOnly}
                   activeCategory={spendingCategory}
                   activeTag={spendingTag}
                   onSelectCategory={setSpendingCategory}
@@ -2669,11 +2723,13 @@ export function App() {
                   onClearFilters={() => {
                     setSpendingCategory('');
                     setSpendingTag('');
+                    handleChangeSpendingInvolvedOnly(false);
                   }}
                   summary={
                     spending &&
                     spending.group_id === activeGroupId &&
-                    spending.month === spendingMonth
+                    spending.month === spendingMonth &&
+                    Boolean(spending.involved_only) === spendingInvolvedOnly
                       ? spending
                       : null
                   }

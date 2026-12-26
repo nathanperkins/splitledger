@@ -1356,3 +1356,258 @@ func TestRefundUsesPayeeFallbackWhenDescriptionBlank(t *testing.T) {
 		t.Fatalf("expected both new (%v) and legacy (%v) refund_created history entries, got %+v", foundNew, foundLegacy, detail.History)
 	}
 }
+
+func TestSpendingInvolvementFilter(t *testing.T) {
+	ts, sessions, _, alex, sam, eve, _, _ := setupRefundAPITest(t)
+
+	// Create a 3-member group containing Alex, Sam, and Eve.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":           "Roommates 3",
+		"member_ids":     []string{sam.ID, eve.ID},
+		"simplify_debts": false,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create 3-member group status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var grp GroupDetailDTO
+	if err := json.Unmarshal(body, &grp); err != nil {
+		t.Fatalf("decode group: %v", err)
+	}
+	gid := grp.ID
+
+	mustExp := func(actor string, payload map[string]any) ExpenseDetailDTO {
+		t.Helper()
+		r, b := doRefundReq(t, ts, sessions, actor, http.MethodPost, "/api/groups/"+gid+"/expenses", payload)
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create expense status=%d body=%s", r.StatusCode, string(b))
+		}
+		var out ExpenseDetailDTO
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode expense: %v", err)
+		}
+		return out
+	}
+	mustRef := func(actor, expID string, payload map[string]any) RefundDTO {
+		t.Helper()
+		r, b := doRefundReq(t, ts, sessions, actor, http.MethodPost, "/api/groups/"+gid+"/expenses/"+expID+"/refunds", payload)
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create refund status=%d body=%s", r.StatusCode, string(b))
+		}
+		var out RefundDTO
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode refund: %v", err)
+		}
+		return out
+	}
+
+	// 1. Alex's own personal expense ($20.00, Dining, #guitar) -> involves Alex only.
+	_ = mustExp(alex.ID, map[string]any{
+		"payee":           "Alex Strings",
+		"expense_date":    "2026-12-01",
+		"amount_minor":    2000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "personal",
+		"category":        "Dining",
+		"tags":            []string{"guitar"},
+	})
+
+	// 2. Sam's personal expense ($30.00, Shopping, #sam-only) -> does NOT involve Alex.
+	samPersonal := mustExp(sam.ID, map[string]any{
+		"payee":           "Sam Jacket",
+		"expense_date":    "2026-12-02",
+		"amount_minor":    3000,
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "personal",
+		"category":        "Shopping",
+		"tags":            []string{"sam-only"},
+	})
+	// Confirmed refund ($10.00) on Sam's personal expense (even if received_by Alex, follows parent!).
+	_ = mustRef(sam.ID, samPersonal.ID, map[string]any{
+		"refund_date":         "2026-12-03",
+		"mode":                "proportional",
+		"status":              "confirmed",
+		"amount_minor":        1000,
+		"received_by_user_id": alex.ID,
+	})
+	// Pending refund ($5.00) on Sam's personal expense.
+	_ = mustRef(sam.ID, samPersonal.ID, map[string]any{
+		"refund_date":  "2026-12-04",
+		"mode":         "proportional",
+		"status":       "pending",
+		"amount_minor": 500,
+	})
+
+	// 3. Multi-user expense NOT involving Alex: Sam paid, split between Sam and Eve ($40.00, Travel, #sam-eve).
+	samEve := mustExp(sam.ID, map[string]any{
+		"payee":           "Sam Eve Train",
+		"expense_date":    "2026-12-05",
+		"amount_minor":    4000,
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "equal",
+		"participants":    []string{sam.ID, eve.ID},
+		"category":        "Travel",
+		"tags":            []string{"sam-eve"},
+	})
+	// Confirmed refund ($8.00) on Sam+Eve expense.
+	_ = mustRef(sam.ID, samEve.ID, map[string]any{
+		"refund_date":  "2026-12-06",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_minor": 800,
+	})
+
+	// 4. Multi-user expense where Alex is listed in exact_minor with 0 -> NOT involved ($50.00, Entertainment, #zero-alex).
+	_ = mustExp(sam.ID, map[string]any{
+		"payee":           "Concert For Two",
+		"expense_date":    "2026-12-07",
+		"amount_minor":    5000,
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "exact",
+		"exact_minor":     map[string]int64{alex.ID: 0, sam.ID: 2500, eve.ID: 2500},
+		"category":        "Entertainment",
+		"tags":            []string{"zero-alex"},
+	})
+
+	// 5. Alex as payer on a shared expense (paid by Alex, split 100% to Sam: $60.00, Utilities, #alex-paid).
+	alexPaid := mustExp(alex.ID, map[string]any{
+		"payee":           "Electric Deposit",
+		"expense_date":    "2026-12-08",
+		"amount_minor":    6000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "exact",
+		"exact_minor":     map[string]int64{sam.ID: 6000},
+		"category":        "Utilities",
+		"tags":            []string{"alex-paid"},
+	})
+	// Confirmed refund ($15.00) received by Sam on Alex-paid expense -> follows parent (Alex IS involved!).
+	_ = mustRef(alex.ID, alexPaid.ID, map[string]any{
+		"refund_date":         "2026-12-09",
+		"mode":                "proportional",
+		"status":              "confirmed",
+		"amount_minor":        1500,
+		"received_by_user_id": sam.ID,
+	})
+
+	// 6. Alex as participant (Eve paid, split between Eve and Alex: $80.00, Groceries, #shared).
+	eveAlex := mustExp(eve.ID, map[string]any{
+		"payee":           "Whole Foods",
+		"expense_date":    "2026-12-10",
+		"amount_minor":    8000,
+		"paid_by_user_id": eve.ID,
+		"split_mode":      "equal",
+		"participants":    []string{eve.ID, alex.ID},
+		"category":        "Groceries",
+		"tags":            []string{"shared"},
+	})
+	// Pending refund ($12.00) on Eve+Alex expense -> included for Alex!
+	_ = mustRef(eve.ID, eveAlex.ID, map[string]any{
+		"refund_date":  "2026-12-11",
+		"mode":         "proportional",
+		"status":       "pending",
+		"amount_minor": 1200,
+	})
+
+	// 7. Cross-month refund: parent expense in 2026-11 (Sam+Eve only), confirmed refund in 2026-12 -> excluded for Alex in 2026-12!
+	novSamEve := mustExp(sam.ID, map[string]any{
+		"payee":           "Nov Hotel",
+		"expense_date":    "2026-11-20",
+		"amount_minor":    10000,
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "equal",
+		"participants":    []string{sam.ID, eve.ID},
+		"category":        "Housing",
+		"tags":            []string{"nov-only"},
+	})
+	_ = mustRef(sam.ID, novSamEve.ID, map[string]any{
+		"refund_date":  "2026-12-12",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_minor": 2000,
+	})
+
+	// Sanity check: confirm Alex's spending summary with default (all group spending, involved_only omitted).
+	// Gross: 2000 + 3000 + 4000 + 5000 + 6000 + 8000 = 28000
+	// Confirmed refunds: 1000 + 800 + 1500 + 2000 = 5300
+	// Net: 22700
+	// Pending refunds: 500 + 1200 = 1700
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("all spending status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var allSum SpendingSummaryDTO
+	if err := json.Unmarshal(body, &allSum); err != nil {
+		t.Fatalf("decode allSum: %v", err)
+	}
+	if allSum.InvolvedOnly {
+		t.Fatalf("default involved_only should be false, got true")
+	}
+	if allSum.GrossSpendMinor != 28000 || allSum.ConfirmedRefundsMinor != 5300 || allSum.NetSpendMinor != 22700 || allSum.PendingRefundsMinor != 1700 {
+		t.Fatalf("unexpected all-group spending: %+v", allSum)
+	}
+	if len(allSum.AvailableCategories) != 7 || len(allSum.AvailableTags) != 7 {
+		t.Fatalf("expected 7 categories and 7 tags for all-group, got cats=%v tags=%v", allSum.AvailableCategories, allSum.AvailableTags)
+	}
+
+	// Alex with involved_only=true:
+	// Included expenses: Alex Strings (2000), Electric Deposit (6000), Whole Foods (8000) -> Gross 16000
+	// Included confirmed refunds: Electric Deposit (1500) -> Confirmed 1500
+	// Net: 14500
+	// Included pending refunds: Whole Foods (1200) -> Pending 1200
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&involved_only=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("involved spending status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var invSum SpendingSummaryDTO
+	if err := json.Unmarshal(body, &invSum); err != nil {
+		t.Fatalf("decode invSum: %v", err)
+	}
+	if !invSum.InvolvedOnly {
+		t.Fatalf("expected involved_only=true in response")
+	}
+	if invSum.GrossSpendMinor != 16000 || invSum.ConfirmedRefundsMinor != 1500 || invSum.NetSpendMinor != 14500 || invSum.PendingRefundsMinor != 1200 {
+		t.Fatalf("unexpected Alex involved spending: %+v", invSum)
+	}
+	wantCats := map[string]bool{"Groceries": true, "Utilities": true, "Dining": true}
+	if len(invSum.AvailableCategories) != len(wantCats) || len(invSum.ByCategory) != len(wantCats) {
+		t.Fatalf("unexpected Alex involved categories: avail=%v by=%+v", invSum.AvailableCategories, invSum.ByCategory)
+	}
+	for _, c := range invSum.AvailableCategories {
+		if !wantCats[c] {
+			t.Fatalf("unexpected category %q in Alex involved available_categories=%v", c, invSum.AvailableCategories)
+		}
+	}
+	wantTags := map[string]bool{"alex-paid": true, "guitar": true, "shared": true}
+	if len(invSum.AvailableTags) != len(wantTags) || len(invSum.ByTag) != len(wantTags) {
+		t.Fatalf("unexpected Alex involved tags: avail=%v by=%+v", invSum.AvailableTags, invSum.ByTag)
+	}
+	for _, tg := range invSum.AvailableTags {
+		if !wantTags[tg] {
+			t.Fatalf("unexpected tag %q in Alex involved available_tags=%v", tg, invSum.AvailableTags)
+		}
+	}
+
+	// Combining involved_only=true with a non-involved category yields zeros (not Sam's personal spend).
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&involved_only=true&category=Shopping", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("involved+category spending status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var invShop SpendingSummaryDTO
+	_ = json.Unmarshal(body, &invShop)
+	if invShop.GrossSpendMinor != 0 || invShop.ConfirmedRefundsMinor != 0 || invShop.NetSpendMinor != 0 || invShop.PendingRefundsMinor != 0 {
+		t.Fatalf("expected zeros for Alex involved Shopping, got %+v", invShop)
+	}
+
+	// Verify Sam sees his personal + Sam+Eve + zero-Alex + Electric Deposit (Sam owes 6000) + Nov Hotel refund, and NOT Alex's personal or Eve+Alex.
+	// Sam expenses: 3000 + 4000 + 5000 + 6000 = 18000
+	// Sam confirmed refunds: 1000 + 800 + 1500 + 2000 = 5300
+	// Sam net: 12700, Sam pending: 500
+	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&involved_only=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("sam involved spending status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var samSum SpendingSummaryDTO
+	_ = json.Unmarshal(body, &samSum)
+	if samSum.GrossSpendMinor != 18000 || samSum.ConfirmedRefundsMinor != 5300 || samSum.NetSpendMinor != 12700 || samSum.PendingRefundsMinor != 500 {
+		t.Fatalf("unexpected Sam involved spending: %+v", samSum)
+	}
+}

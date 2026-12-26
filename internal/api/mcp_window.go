@@ -307,13 +307,20 @@ func mcpExpenseURL(publicURL, groupID, expenseID string) string {
 	return publicURL + "/groups/" + url.PathEscape(groupID) + "/expenses/" + url.PathEscape(expenseID)
 }
 
-func mcpSpendingURL(publicURL, groupID, month string) string {
+func mcpSpendingURL(publicURL, groupID, month string, involvedOnly bool) string {
 	if publicURL == "" {
 		return ""
 	}
 	base := publicURL + "/groups/" + url.PathEscape(groupID) + "/spending"
+	qs := url.Values{}
 	if month != "" {
-		return base + "?month=" + url.QueryEscape(month)
+		qs.Set("month", month)
+	}
+	if involvedOnly {
+		qs.Set("involved_only", "true")
+	}
+	if encoded := qs.Encode(); encoded != "" {
+		return base + "?" + encoded
 	}
 	return base
 }

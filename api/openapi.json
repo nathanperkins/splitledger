@@ -6232,6 +6232,9 @@
           "group_id": {
             "type": "string"
           },
+          "involved_only": {
+            "type": "boolean"
+          },
           "month": {
             "type": "string"
           },
@@ -9685,7 +9688,7 @@
     },
     "/api/groups/{groupId}/spending": {
       "get": {
-        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, and tag rollups for the given YYYY-MM month.",
+        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller.",
         "operationId": "get-group-spending",
         "parameters": [
           {
@@ -9729,6 +9732,16 @@
               "description": "Optional exact tag filter",
               "maxLength": 64,
               "type": "string"
+            }
+          },
+          {
+            "description": "When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant",
+            "explode": false,
+            "in": "query",
+            "name": "involved_only",
+            "schema": {
+              "description": "When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant",
+              "type": "boolean"
             }
           }
         ],
