@@ -40,6 +40,7 @@ type Deps struct {
 	FXService     *fx.Service
 	Env           string
 	DevAuth       bool
+	MCPSmokeTest  bool
 }
 
 type server struct {
@@ -122,10 +123,20 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeadersMiddleware(isProd))
-	r.Use(csrfOriginMiddleware)
+	r.Use(csrfOriginMiddlewareWithOptions(deps.MCPSmokeTest))
 	r.Use(authCacheHeadersMiddleware)
 	if deps.Sessions != nil && deps.Queries != nil {
-		r.Use(auth.AuthMiddleware(deps.Sessions, deps.Queries))
+		authMW := auth.AuthMiddleware(deps.Sessions, deps.Queries)
+		r.Use(func(next http.Handler) http.Handler {
+			wrapped := authMW(next)
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if deps.MCPSmokeTest && (req.URL.Path == "/mcp" || req.URL.Path == "/mcp/") {
+					next.ServeHTTP(w, req)
+					return
+				}
+				wrapped.ServeHTTP(w, req)
+			})
+		})
 	}
 	r.Use(s.maintenanceModeMiddleware)
 
@@ -148,6 +159,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerReceiptRoutes(r, humaAPI)
 	s.registerImportRoutes(r, humaAPI)
 	s.registerAttachmentRoutes(r)
+	s.registerMCPSmokeRoutes(r)
 
 	return r, humaAPI
 }
@@ -167,24 +179,31 @@ func securityHeadersMiddleware(isProd bool) func(http.Handler) http.Handler {
 	}
 }
 
-func csrfOriginMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
-				http.Error(w, "cross-site request forbidden", http.StatusForbidden)
+func csrfOriginMiddlewareWithOptions(mcpSmokeTest bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Replaced by real Bearer-auth /mcp Origin check in #173.
+			if mcpSmokeTest && (r.URL.Path == "/mcp" || r.URL.Path == "/mcp/") {
+				next.ServeHTTP(w, r)
 				return
 			}
-			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-				u, err := url.Parse(origin)
-				if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
-					http.Error(w, "cross-origin request forbidden", http.StatusForbidden)
+			switch r.Method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+					http.Error(w, "cross-site request forbidden", http.StatusForbidden)
 					return
 				}
+				if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+					u, err := url.Parse(origin)
+					if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+						http.Error(w, "cross-origin request forbidden", http.StatusForbidden)
+						return
+					}
+				}
 			}
-		}
-		next.ServeHTTP(w, r)
-	})
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func authCacheHeadersMiddleware(next http.Handler) http.Handler {

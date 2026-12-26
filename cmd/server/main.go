@@ -130,6 +130,11 @@ func run() error {
 		log.Printf("WARNING: both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are required; Web Push disabled")
 	}
 
+	mcpSmokeTest := strings.EqualFold(strings.TrimSpace(os.Getenv("MCP_SMOKE_TEST")), "true")
+	if mcpSmokeTest {
+		log.Printf("WARNING: MCP_SMOKE_TEST=true — temporary unauthenticated /mcp ping endpoint enabled")
+	}
+
 	r, _ := api.NewRouter(api.Deps{
 		DB:            dbConn,
 		Queries:       queries,
@@ -144,6 +149,7 @@ func run() error {
 		FXService:     fx.NewService(queries),
 		Env:           env,
 		DevAuth:       devAuth,
+		MCPSmokeTest:  mcpSmokeTest,
 	})
 
 	if devAuth {
@@ -356,6 +362,10 @@ func mountSPA(r *chi.Mux, distDir string) {
 			return
 		}
 		if req.URL.Path == "/api" || strings.HasPrefix(req.URL.Path, "/api/") {
+			http.NotFound(w, req)
+			return
+		}
+		if req.URL.Path == "/mcp" || strings.HasPrefix(req.URL.Path, "/mcp/") {
 			http.NotFound(w, req)
 			return
 		}
