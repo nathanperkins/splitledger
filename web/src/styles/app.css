@@ -1260,19 +1260,6 @@ body {
     display: none;
   }
 
-  .recurring-card-footer.card-footer {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.55rem;
-  }
-
-  .recurring-card-footer .recurring-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    inline-size: 100%;
-    gap: 0.45rem;
-  }
-
   .refund-card-footer .btn {
     inline-size: 100%;
   }
@@ -3471,49 +3458,125 @@ dialog::backdrop {
   display: block;
 }
 
-.ledger-card-recurring {
-  border: 1.5px dashed var(--color-accent);
-  background-color: var(--color-surface);
+.ledger-card.ledger-card-recurring {
+  background-color: var(--color-surface-subtle);
+  border: 1px dashed var(--color-border);
 }
 
-.recurring-card-footer {
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .date-badge {
+  opacity: 0.86;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row {
+  font-weight: 550;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row > span:first-child {
+  opacity: 0.72;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row .card-meta {
+  color: var(--color-text);
+  opacity: 0.92;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-left > .card-meta,
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-ledger-verb,
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-ledger-status {
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .badge-accent {
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .badge:where(:not(.badge-accent)) {
+  background-color: transparent;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .user-avatar {
+  opacity: 0.68;
+  filter: grayscale(0.5);
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-amount {
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-recurring:hover,
+.ledger-card.ledger-card-recurring:has(:focus-visible) {
+  background-color: var(--color-surface);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.ledger-card.ledger-card-recurring:is(:hover, :has(:focus-visible)) .card-amount {
+  color: var(--color-text);
+  font-weight: 750;
+}
+
+.recurring-due-panel {
+  border: 1.5px dashed var(--color-accent);
+  background-color: var(--color-bg);
+  border-radius: var(--radius-md);
+  padding: 0.85rem 1rem;
+}
+
+.recurring-due-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.recurring-due-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.recurring-due-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.5rem 0.75rem;
-  padding-top: 0.55rem;
-  border-top: 1px dashed var(--color-border);
+  gap: 0.65rem 1rem;
 }
 
-.recurring-amount-field {
+.recurring-due-amount-field {
   display: inline-flex;
   align-items: flex-start;
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
-.recurring-amount-label {
-  font-size: 0.75rem;
+.recurring-due-amount-label {
+  font-size: 0.8rem;
   font-weight: 650;
   color: var(--color-muted);
   white-space: nowrap;
   padding-top: 0.4rem;
 }
 
-.recurring-amount-control {
+.recurring-due-amount-control {
   display: grid;
-  gap: 0.15rem;
+  gap: 0.2rem;
 }
 
-.recurring-amount-input {
-  inline-size: 6.25rem;
+.recurring-due-amount-input {
+  inline-size: 6.75rem;
 }
 
-.recurring-actions {
+.recurring-due-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
 .spending-header-controls {
@@ -3615,29 +3678,6 @@ dialog::backdrop {
 .recurring-stopped-row:hover {
   opacity: 1;
   border-color: var(--color-accent);
-}
-
-.recurring-card-title-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  margin: 0;
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  text-align: start;
-  cursor: pointer;
-}
-
-.recurring-card-title-btn:hover {
-  text-decoration: underline;
-}
-
-.recurring-card-title-btn:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 4px;
 }
 
 .recurring-edit-schedule-grid {
@@ -4061,6 +4101,16 @@ dialog::backdrop {
 }
 
 @media (max-width: 480px) {
+  .recurring-due-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .recurring-due-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .recurring-instances-batch-bar {
     inline-size: 100%;
     justify-content: space-between;
@@ -5995,7 +6045,16 @@ dialog::backdrop {
   .refund-detail-pending .card-net,
   .refund-detail-pending .badge,
   .refund-detail-pending .badge-warn,
-  .refund-detail-pending .card-amount {
+  .refund-detail-pending .card-amount,
+  .ledger-card.ledger-card-recurring .date-badge,
+  .ledger-card.ledger-card-recurring .card-title-row > span:first-child,
+  .ledger-card.ledger-card-recurring .card-title-row .card-meta,
+  .ledger-card.ledger-card-recurring .card-left > .card-meta,
+  .ledger-card.ledger-card-recurring .card-ledger-verb,
+  .ledger-card.ledger-card-recurring .card-ledger-status,
+  .ledger-card.ledger-card-recurring .badge,
+  .ledger-card.ledger-card-recurring .user-avatar,
+  .ledger-card.ledger-card-recurring .card-amount {
     opacity: 1;
     filter: none;
   }

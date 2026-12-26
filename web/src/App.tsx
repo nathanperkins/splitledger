@@ -268,6 +268,7 @@ export function App() {
   } | null>(null);
   const [recurringLoading, setRecurringLoading] = useState(false);
   const [recurringError, setRecurringError] = useState('');
+  const [recurringStatus, setRecurringStatus] = useState('');
 
   const [importDraftsState, setImportDraftsState] = useState<{
     groupId: string;
@@ -416,6 +417,7 @@ export function App() {
         pendingScrollToRecurringRef.current = false;
         preserveRecurringErrorRef.current = false;
         setRecurringError('');
+        setRecurringStatus('');
       }
       if (nextTab !== 'import') {
         setImportDraftsError('');
@@ -553,6 +555,9 @@ export function App() {
       setSelectedRecurringRuleId(ruleId);
       setRecurringInitialEdit(Boolean(options?.edit));
       setRecurringRuleTitle('');
+      preserveRecurringErrorRef.current = false;
+      setRecurringError('');
+      setRecurringStatus('');
       setRecurringBackLabel(
         origin === 'activity'
           ? 'Back to Activity'
@@ -586,6 +591,7 @@ export function App() {
     setSelectedRecurringRuleId(null);
     setRecurringInitialEdit(false);
     setRecurringRuleTitle('');
+    setRecurringStatus('');
     setRecurringBackLabel('Back to Recurring');
     if (backTo === 'expense' && backExpenseId && gid) {
       setSelectedExpenseId(backExpenseId);
@@ -879,6 +885,7 @@ export function App() {
     setLedgerError('');
     setSpendingError('');
     setRecurringError('');
+    setRecurringStatus('');
   }, []);
 
   // Initial auth + maintenance bootstrap: single 200 OK session probe avoids 401/403 console errors.
@@ -1189,6 +1196,7 @@ export function App() {
         pendingScrollToRecurringRef.current = false;
         preserveRecurringErrorRef.current = false;
         setRecurringError('');
+        setRecurringStatus('');
         setSpendingError('');
         setImportDraftsError('');
       }
@@ -2188,6 +2196,7 @@ export function App() {
     } else {
       preserveRecurringErrorRef.current = false;
       setRecurringError('');
+      setRecurringStatus('');
     }
     try {
       await action(targetGroupId);
@@ -2247,10 +2256,13 @@ export function App() {
     }
   };
 
-  const handleConfirmRecurring = (rule: RecurringRuleDTO, amountMinor: number) => {
-    void runRecurringAction(
+  const handleConfirmRecurring = (
+    rule: RecurringRuleDTO,
+    amountMinor: number,
+  ): Promise<boolean> =>
+    runRecurringAction(
       rule.id,
-      'ledger',
+      'recurring',
       async (gid) => {
         await api.confirmRecurring(gid, rule.id, {
           expected_run_date: rule.next_run_date,
@@ -2259,7 +2271,6 @@ export function App() {
       },
       'Failed to confirm recurring bill.',
     );
-  };
 
   const handleSkipRecurring = (rule: RecurringRuleDTO) => {
     setSkipConfirmError('');
@@ -2274,7 +2285,7 @@ export function App() {
     setSkipConfirmError('');
     const ok = await runRecurringAction(
       rule.id,
-      'ledger',
+      'recurring',
       async (gid) => {
         await api.skipRecurring(gid, rule.id, rule.next_run_date);
       },
@@ -2284,6 +2295,7 @@ export function App() {
     if (ok) {
       setSkipConfirmTarget(null);
       setSkipConfirmError('');
+      setRecurringStatus(`Skipped occurrence due ${formatDateWithYear(rule.next_run_date)}.`);
     }
   };
 
@@ -2788,11 +2800,15 @@ export function App() {
             onOpenExpense={(expenseId) =>
               handleOpenExpense(expenseId, 'recurring', undefined, selectedRecurringRuleId)
             }
+            onConfirmRecurring={handleConfirmRecurring}
+            onSkipRecurring={handleSkipRecurring}
             onStopRecurring={(rule) =>
               setStopConfirmTarget({ rule, source: 'recurring' })
             }
             busyRecurringIds={busyRecurringIds}
             externalError={recurringError}
+            externalStatus={recurringStatus}
+            onClearExternalStatus={() => setRecurringStatus('')}
             onMutated={bumpRefresh}
             onLoadedTitle={setRecurringRuleTitle}
             refreshTick={refreshTick}
@@ -2958,15 +2974,9 @@ export function App() {
                     onToggleReaction={handleToggleFeedReaction}
                     onConfirmRefund={handleConfirmFeedRefund}
                     confirmingRefundIds={confirmingRefundIds}
-                    onConfirmRecurring={handleConfirmRecurring}
-                    onSkipRecurring={handleSkipRecurring}
-                    onStopRecurring={(rule) =>
-                      setStopConfirmTarget({ rule, source: 'ledger' })
-                    }
                     onOpenRecurring={(rid, opts) =>
                       handleOpenRecurring(rid, { ...opts, origin: 'ledger' })
                     }
-                    busyRecurringIds={busyRecurringIds}
                   />
                 ) : (
                   <div className="card">

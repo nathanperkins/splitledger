@@ -85,10 +85,20 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             sign_in_demo_alex(page, base_url)
             expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
 
-            # Verify due recurring suggestion card has Details / Edit button
+            # Verify due recurring suggestion card is a single clickable button opening RecurringDetailView
             sonic_due = page.locator(".ledger-card-recurring").filter(has_text="Fiber Internet")
             expect(sonic_due).to_be_visible()
-            expect(sonic_due.get_by_role("button", name="Details / Edit")).to_be_visible()
+            expect(sonic_due.locator("input, form")).to_have_count(0)
+            expect(sonic_due.locator("button")).to_have_count(1)
+            expect(sonic_due.get_by_role("button", name="Details / Edit")).to_have_count(0)
+            sonic_due.locator("button.card-click").click()
+            expect(page.locator(".recurring-detail-view")).to_be_visible()
+            expect(page.get_by_role("button", name="← Back to Ledger")).to_be_visible()
+            expect(page.locator(".recurring-due-panel")).to_be_visible()
+            expect(page.get_by_role("button", name="Edit Rule")).to_be_visible()
+            expect(page.get_by_role("button", name="Stop repeating")).to_be_visible()
+            page.get_by_role("button", name="← Back to Ledger").click()
+            expect(sonic_due).to_be_visible()
 
             # Navigate to Recurring tab -> Recurring Bills
             page.get_by_role("tab", name="Recurring").click()
@@ -204,6 +214,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             expect(stopped_row).to_be_visible()
             stopped_row.click()
             expect(page.locator("#recurring-detail-title")).to_contain_text("Prime Membership")
+            expect(page.locator(".recurring-due-panel")).to_have_count(0)
             expect(page.get_by_role("button", name="Edit Rule")).to_have_count(0)
             expect(page.get_by_role("button", name="Stop repeating")).to_have_count(0)
 

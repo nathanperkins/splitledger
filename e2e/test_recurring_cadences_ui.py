@@ -162,12 +162,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(trash_due).to_be_visible()
             expect(trash_due).to_contain_text(f"Every {weekly_weekday}")
 
-            water_due.get_by_role("button", name="Stop repeating").click()
+            water_due.locator("button.card-click").click()
+            expect(page.locator(".recurring-detail-view")).to_be_visible()
+            page.get_by_role("button", name="Stop repeating").click()
             stop_dialog = page.locator("dialog[open]")
             expect(stop_dialog.get_by_role("heading", name="Stop repeating quarterly bill?")).to_be_visible()
             expect(stop_dialog).to_contain_text("$120.00/quarter")
             stop_dialog.get_by_role("button", name="Cancel").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
+            page.get_by_role("button", name="← Back to Ledger").click()
 
             # 5. Verify Activity tab displays Frequency + weekday Schedule cleanly on recurring_created entries.
             page.get_by_role("tab", name="Activity").click()
