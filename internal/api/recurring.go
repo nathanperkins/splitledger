@@ -1387,7 +1387,164 @@ func normalizeBulkExpenseIDs(raw []string) ([]string, error) {
 	return out, nil
 }
 
+func attachExpensesToRuleTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	caller *sqlc.User,
+	group sqlc.Group,
+	rule sqlc.RecurringRule,
+	expenseIDs []string,
+	guard expenseWindowGuard,
+	now string,
+) (linkedIDs []string, reassignedCount int, err error) {
+	rules, err := q.ListGroupRecurringRules(ctx, group.ID)
+	if err != nil {
+		return nil, 0, err
+	}
+	ruleTitles := make(map[string]string, len(rules))
+	for _, r := range rules {
+		ruleTitles[r.ID] = expenseDisplayTitle(r.Payee, r.Description)
+	}
+
+	// Validate every requested expense exists in this group, passes any window guard,
+	// and is non-deleted before mutating.
+	type pendingLink struct {
+		exp           sqlc.Expense
+		prevRuleID    string
+		prevRuleTitle string
+	}
+	pending := make([]pendingLink, 0, len(expenseIDs))
+	for _, expID := range expenseIDs {
+		exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      expID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, 0, huma.Error404NotFound("one or more expenses were not found")
+			}
+			return nil, 0, err
+		}
+		if guard != nil {
+			spRows, spErr := q.ListExpenseSplits(ctx, exp.ID)
+			if spErr != nil {
+				return nil, 0, spErr
+			}
+			if err := guard(ctx, q, caller, group, exp, spRows); err != nil {
+				return nil, 0, err
+			}
+		}
+		if exp.DeletedAt.Valid {
+			return nil, 0, huma.Error409Conflict("cannot link a deleted expense to a recurring bill")
+		}
+		if exp.RecurringRuleID.Valid && exp.RecurringRuleID.String == rule.ID {
+			continue
+		}
+		var prevRuleID, prevRuleTitle string
+		if exp.RecurringRuleID.Valid && exp.RecurringRuleID.String != "" {
+			prevRuleID = exp.RecurringRuleID.String
+			prevRuleTitle = ruleTitles[prevRuleID]
+		}
+		pending = append(pending, pendingLink{
+			exp:           exp,
+			prevRuleID:    prevRuleID,
+			prevRuleTitle: prevRuleTitle,
+		})
+	}
+
+	linkedIDs = make([]string, 0, len(pending))
+	bulkItems := make([]recurringBulkLinkItem, 0, len(pending))
+	reassignedCount = 0
+	for _, p := range pending {
+		if _, err := q.SetExpenseRecurringRule(ctx, sqlc.SetExpenseRecurringRuleParams{
+			RecurringRuleID: sql.NullString{String: rule.ID, Valid: true},
+			UpdatedAt:       now,
+			ID:              p.exp.ID,
+			GroupID:         group.ID,
+		}); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, 0, huma.Error409Conflict("cannot link a deleted expense to a recurring bill")
+			}
+			return nil, 0, err
+		}
+		linkedIDs = append(linkedIDs, p.exp.ID)
+		if p.prevRuleID != "" {
+			reassignedCount++
+		}
+		bulkItems = append(bulkItems, recurringBulkLinkItem{
+			ExpenseID:                  p.exp.ID,
+			Title:                      expenseDisplayTitle(p.exp.Payee, p.exp.Description),
+			ExpenseDate:                p.exp.ExpenseDate,
+			AmountMinor:                p.exp.AmountMinor,
+			Currency:                   p.exp.Currency,
+			PreviousRecurringRuleID:    p.prevRuleID,
+			PreviousRecurringRuleTitle: p.prevRuleTitle,
+		})
+	}
+
+	ruleTitle := expenseDisplayTitle(rule.Payee, rule.Description)
+	switch len(pending) {
+	case 0:
+		// Idempotent no-op: do not emit duplicate activity log rows.
+	case 1:
+		p := pending[0]
+		beforeAudit := recurringLinkAuditState{
+			ExpenseID:          p.exp.ID,
+			RecurringRuleID:    p.prevRuleID,
+			RecurringRuleTitle: p.prevRuleTitle,
+		}
+		afterAudit := recurringLinkAuditState{
+			ExpenseID:             p.exp.ID,
+			RecurringRuleID:       rule.ID,
+			RecurringRuleTitle:    ruleTitle,
+			PreviousRecurringRule: p.prevRuleID,
+		}
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "expense",
+			EntityID:    p.exp.ID,
+			Action:      "recurring_linked",
+			ActorUserID: caller.ID,
+			Summary:     fmt.Sprintf("%s linked %s to recurring %s", caller.Name, expenseDisplayTitle(p.exp.Payee, p.exp.Description), ruleTitle),
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return nil, 0, err
+		}
+	default:
+		batchAudit := recurringBulkLinkAuditState{
+			RecurringRuleID:    rule.ID,
+			RecurringRuleTitle: ruleTitle,
+			Count:              len(pending),
+			ReassignedCount:    reassignedCount,
+			Expenses:           bulkItems,
+		}
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "recurring",
+			EntityID:    rule.ID,
+			Action:      "recurring_linked",
+			ActorUserID: caller.ID,
+			Summary:     fmt.Sprintf("%s linked %d expenses to %s", caller.Name, len(pending), ruleTitle),
+			BeforeJson:  sql.NullString{},
+			AfterJson:   sql.NullString{String: marshalJSONString(batchAudit, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return nil, 0, err
+		}
+	}
+
+	return linkedIDs, reassignedCount, nil
+}
+
 func (s *server) handleBulkAttachExpensesToRecurring(ctx context.Context, in *bulkAttachExpensesToRecurringInput) (*bulkAttachExpensesToRecurringOutput, error) {
+	return s.bulkAttachExpensesToRecurringWithGuard(ctx, in, nil)
+}
+
+func (s *server) bulkAttachExpensesToRecurringWithGuard(ctx context.Context, in *bulkAttachExpensesToRecurringInput, guard expenseWindowGuard) (*bulkAttachExpensesToRecurringOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -1421,135 +1578,11 @@ func (s *server) handleBulkAttachExpensesToRecurring(ctx context.Context, in *bu
 		if err != nil {
 			return err
 		}
-		rules, err := q.ListGroupRecurringRules(ctx, group.ID)
-		if err != nil {
-			return err
-		}
-		ruleTitles := make(map[string]string, len(rules))
-		for _, r := range rules {
-			ruleTitles[r.ID] = expenseDisplayTitle(r.Payee, r.Description)
-		}
-
-		// Validate every requested expense exists in this group and is non-deleted before mutating.
-		type pendingLink struct {
-			exp           sqlc.Expense
-			prevRuleID    string
-			prevRuleTitle string
-		}
-		pending := make([]pendingLink, 0, len(expenseIDs))
-		for _, expID := range expenseIDs {
-			exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
-				ID:      expID,
-				GroupID: group.ID,
-			})
-			if err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return huma.Error404NotFound("one or more expenses were not found")
-				}
-				return err
-			}
-			if exp.DeletedAt.Valid {
-				return huma.Error409Conflict("cannot link a deleted expense to a recurring bill")
-			}
-			if exp.RecurringRuleID.Valid && exp.RecurringRuleID.String == rule.ID {
-				continue
-			}
-			var prevRuleID, prevRuleTitle string
-			if exp.RecurringRuleID.Valid && exp.RecurringRuleID.String != "" {
-				prevRuleID = exp.RecurringRuleID.String
-				prevRuleTitle = ruleTitles[prevRuleID]
-			}
-			pending = append(pending, pendingLink{
-				exp:           exp,
-				prevRuleID:    prevRuleID,
-				prevRuleTitle: prevRuleTitle,
-			})
-		}
 
 		now := db.NowRFC3339()
-		linkedIDs = make([]string, 0, len(pending))
-		bulkItems := make([]recurringBulkLinkItem, 0, len(pending))
-		reassignedCount = 0
-		for _, p := range pending {
-			if _, err := q.SetExpenseRecurringRule(ctx, sqlc.SetExpenseRecurringRuleParams{
-				RecurringRuleID: sql.NullString{String: rule.ID, Valid: true},
-				UpdatedAt:       now,
-				ID:              p.exp.ID,
-				GroupID:         group.ID,
-			}); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return huma.Error409Conflict("cannot link a deleted expense to a recurring bill")
-				}
-				return err
-			}
-			linkedIDs = append(linkedIDs, p.exp.ID)
-			if p.prevRuleID != "" {
-				reassignedCount++
-			}
-			bulkItems = append(bulkItems, recurringBulkLinkItem{
-				ExpenseID:                  p.exp.ID,
-				Title:                      expenseDisplayTitle(p.exp.Payee, p.exp.Description),
-				ExpenseDate:                p.exp.ExpenseDate,
-				AmountMinor:                p.exp.AmountMinor,
-				Currency:                   p.exp.Currency,
-				PreviousRecurringRuleID:    p.prevRuleID,
-				PreviousRecurringRuleTitle: p.prevRuleTitle,
-			})
-		}
-
-		ruleTitle := expenseDisplayTitle(rule.Payee, rule.Description)
-		switch len(pending) {
-		case 0:
-			// Idempotent no-op: do not emit duplicate activity log rows.
-		case 1:
-			p := pending[0]
-			beforeAudit := recurringLinkAuditState{
-				ExpenseID:          p.exp.ID,
-				RecurringRuleID:    p.prevRuleID,
-				RecurringRuleTitle: p.prevRuleTitle,
-			}
-			afterAudit := recurringLinkAuditState{
-				ExpenseID:             p.exp.ID,
-				RecurringRuleID:       rule.ID,
-				RecurringRuleTitle:    ruleTitle,
-				PreviousRecurringRule: p.prevRuleID,
-			}
-			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
-				ID:          db.NewID(),
-				GroupID:     group.ID,
-				EntityType:  "expense",
-				EntityID:    p.exp.ID,
-				Action:      "recurring_linked",
-				ActorUserID: caller.ID,
-				Summary:     fmt.Sprintf("%s linked %s to recurring %s", caller.Name, expenseDisplayTitle(p.exp.Payee, p.exp.Description), ruleTitle),
-				BeforeJson:  sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
-				AfterJson:   sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
-				CreatedAt:   now,
-			}); err != nil {
-				return err
-			}
-		default:
-			batchAudit := recurringBulkLinkAuditState{
-				RecurringRuleID:    rule.ID,
-				RecurringRuleTitle: ruleTitle,
-				Count:              len(pending),
-				ReassignedCount:    reassignedCount,
-				Expenses:           bulkItems,
-			}
-			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
-				ID:          db.NewID(),
-				GroupID:     group.ID,
-				EntityType:  "recurring",
-				EntityID:    rule.ID,
-				Action:      "recurring_linked",
-				ActorUserID: caller.ID,
-				Summary:     fmt.Sprintf("%s linked %d expenses to %s", caller.Name, len(pending), ruleTitle),
-				BeforeJson:  sql.NullString{},
-				AfterJson:   sql.NullString{String: marshalJSONString(batchAudit, "{}"), Valid: true},
-				CreatedAt:   now,
-			}); err != nil {
-				return err
-			}
+		linkedIDs, reassignedCount, err = attachExpensesToRuleTx(ctx, q, caller, group, rule, expenseIDs, guard, now)
+		if err != nil {
+			return err
 		}
 
 		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
@@ -1561,6 +1594,9 @@ func (s *server) handleBulkAttachExpensesToRecurring(ctx context.Context, in *bu
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
@@ -1689,6 +1725,10 @@ func (s *server) handleDetachExpenseFromRecurring(ctx context.Context, in *detac
 }
 
 func (s *server) handleBulkDetachExpensesFromRecurring(ctx context.Context, in *bulkDetachExpensesFromRecurringInput) (*bulkDetachExpensesFromRecurringOutput, error) {
+	return s.bulkDetachExpensesFromRecurringWithGuard(ctx, in, nil)
+}
+
+func (s *server) bulkDetachExpensesFromRecurringWithGuard(ctx context.Context, in *bulkDetachExpensesFromRecurringInput, guard expenseWindowGuard) (*bulkDetachExpensesFromRecurringOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -1722,7 +1762,8 @@ func (s *server) handleBulkDetachExpensesFromRecurring(ctx context.Context, in *
 			return err
 		}
 
-		// Validate every requested expense exists in this group and is non-deleted before mutating.
+		// Validate every requested expense exists in this group, passes any window guard,
+		// and is non-deleted before mutating.
 		// Expenses already unlinked or linked to a different rule are ignored as idempotent no-ops.
 		pending := make([]sqlc.Expense, 0, len(expenseIDs))
 		for _, expID := range expenseIDs {
@@ -1735,6 +1776,15 @@ func (s *server) handleBulkDetachExpensesFromRecurring(ctx context.Context, in *
 					return huma.Error404NotFound("one or more expenses were not found")
 				}
 				return err
+			}
+			if guard != nil {
+				spRows, spErr := q.ListExpenseSplits(ctx, exp.ID)
+				if spErr != nil {
+					return spErr
+				}
+				if err := guard(ctx, q, caller, group, exp, spRows); err != nil {
+					return err
+				}
 			}
 			if exp.DeletedAt.Valid {
 				return huma.Error409Conflict("cannot unlink a deleted expense")
@@ -1831,6 +1881,9 @@ func (s *server) handleBulkDetachExpensesFromRecurring(ctx context.Context, in *
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
@@ -1847,17 +1900,29 @@ func (s *server) handleBulkDetachExpensesFromRecurring(ctx context.Context, in *
 }
 
 func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringInput) (*recurringRuleOutput, error) {
+	out, _, _, err := s.createRecurringWithLinks(ctx, in, nil, nil)
+	return out, err
+}
+
+func (s *server) createRecurringWithLinks(ctx context.Context, in *createRecurringInput, linkExpenseIDs []string, guard expenseWindowGuard) (*recurringRuleOutput, []string, int, error) {
 	_, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, err
+	}
+	var normLinkIDs []string
+	if len(linkExpenseIDs) > 0 {
+		normLinkIDs, err = normalizeBulkExpenseIDs(linkExpenseIDs)
+		if err != nil {
+			return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
+		}
 	}
 
 	payee, desc, err := validatePayeeAndDescription(in.Body.Payee, in.Body.Description)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
 	}
 	if in.Body.AmountMinor <= 0 || in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
-		return nil, huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
+		return nil, nil, 0, huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
 	}
 	groupCurrency := strings.TrimSpace(preGroup.Currency)
 	if groupCurrency == "" {
@@ -1865,32 +1930,32 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 	}
 	currency, err := validateCurrencyPtr(in.Body.Currency, groupCurrency)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
 	}
 	if currency != groupCurrency {
-		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("recurring rule currency must match group primary currency (%s)", groupCurrency))
+		return nil, nil, 0, huma.Error422UnprocessableEntity(fmt.Sprintf("recurring rule currency must match group primary currency (%s)", groupCurrency))
 	}
 	normTags, err := validateTags(in.Body.Tags)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
 	}
 	nextRunDate, err := validateISODate(in.Body.NextRunDate)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
 	}
 	frequency, err := ledger.ValidateRecurringFrequency(in.Body.Frequency)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
 	}
 	dayOfMonth := in.Body.DayOfMonth
 	if dayOfMonth == 0 {
 		dayOfMonth, err = dayOfMonthFromISODate(nextRunDate)
 		if err != nil {
-			return nil, huma.Error422UnprocessableEntity(err.Error())
+			return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
 		}
 	}
 	if dayOfMonth < 1 || dayOfMonth > 31 {
-		return nil, huma.Error422UnprocessableEntity("day_of_month must be between 1 and 31")
+		return nil, nil, 0, huma.Error422UnprocessableEntity("day_of_month must be between 1 and 31")
 	}
 
 	reqSplitMode := strings.TrimSpace(in.Body.SplitMode)
@@ -1900,14 +1965,18 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 	switch reqSplitMode {
 	case "default", "equal", "exact", "percent", "shares", "personal":
 	default:
-		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("invalid split_mode %q", reqSplitMode))
+		return nil, nil, 0, huma.Error422UnprocessableEntity(fmt.Sprintf("invalid split_mode %q", reqSplitMode))
 	}
 
 	paidBy := strings.TrimSpace(in.Body.PaidByUserID)
 	icon := strings.TrimSpace(in.Body.Icon)
 	asOf := time.Now().UTC().Format("2006-01-02")
 
-	var dto RecurringRuleDTO
+	var (
+		dto             RecurringRuleDTO
+		linkedIDs       []string
+		reassignedCount int
+	)
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
@@ -2021,18 +2090,32 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 		}
 
 		dto = recurringRuleToDTO(created, members.Names, asOf)
+		if len(normLinkIDs) > 0 {
+			linkedIDs, reassignedCount, err = attachExpensesToRuleTx(ctx, q, caller, group, created, normLinkIDs, guard, now)
+			if err != nil {
+				return err
+			}
+			counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+			if err != nil {
+				return err
+			}
+			dto.InstanceCount = counts[created.ID]
+		}
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, nil, 0, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
-			return nil, err
+			return nil, nil, 0, err
 		}
 		log.Printf("create recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to create recurring bill")
+		return nil, nil, 0, huma.Error500InternalServerError("failed to create recurring bill")
 	}
 
-	return &recurringRuleOutput{Body: dto}, nil
+	return &recurringRuleOutput{Body: dto}, linkedIDs, reassignedCount, nil
 }
 
 func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurringInput) (*confirmRecurringOutput, error) {

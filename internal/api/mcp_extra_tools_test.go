@@ -1424,7 +1424,7 @@ func TestMCPAddCommentsAndReadOnlyScopeMatrix(t *testing.T) {
 	}
 	h.callToolExpectRejected(t, h.alexToken, "add_comments", map[string]any{"group_id": groupID, "comments": tooMany}, "maxItems")
 
-	// 2. Read-only token must be rejected with insufficient_scope for ALL 13 write tools.
+	// 2. Read-only token must be rejected with insufficient_scope for ALL 18 write tools.
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 	writeCases := []struct {
 		name string
@@ -1441,11 +1441,16 @@ func TestMCPAddCommentsAndReadOnlyScopeMatrix(t *testing.T) {
 		{"delete_settlement", map[string]any{"group_id": groupID, "settlement_id": "st_1"}},
 		{"confirm_recurring_bill", map[string]any{"group_id": groupID, "rule_id": "r1", "expected_run_date": "2026-12-15"}},
 		{"skip_recurring_bill", map[string]any{"group_id": groupID, "rule_id": "r1"}},
+		{"create_recurring_bill", map[string]any{"group_id": groupID, "payee": "Fiber", "amount": "70.00", "paid_by": "Alex", "next_run_date": "2027-01-15"}},
+		{"update_recurring_bill", map[string]any{"group_id": groupID, "rule_id": "r1", "amount": "75.00"}},
+		{"stop_recurring_bill", map[string]any{"group_id": groupID, "rule_id": "r1"}},
+		{"link_expenses_to_recurring_bill", map[string]any{"group_id": groupID, "rule_id": "r1", "expense_ids": []string{recentID}}},
+		{"unlink_expenses_from_recurring_bill", map[string]any{"group_id": groupID, "rule_id": "r1", "expense_ids": []string{recentID}}},
 		{"update_group_categories", map[string]any{"group_id": groupID, "add": []string{"Pets"}}},
 		{"add_comments", map[string]any{"group_id": groupID, "comments": []map[string]any{{"expense_id": recentID, "body": "Hi"}}}},
 	}
-	if len(writeCases) != 13 {
-		t.Fatalf("expected 13 write tool cases, got %d", len(writeCases))
+	if len(writeCases) != 18 {
+		t.Fatalf("expected 18 write tool cases, got %d", len(writeCases))
 	}
 	for _, tc := range writeCases {
 		r, b := h.callTool(t, roTok, tc.name, tc.args)

@@ -34,11 +34,16 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		"delete_settlement",
 		"confirm_recurring_bill",
 		"skip_recurring_bill",
+		"create_recurring_bill",
+		"update_recurring_bill",
+		"stop_recurring_bill",
+		"link_expenses_to_recurring_bill",
+		"unlink_expenses_from_recurring_bill",
 		"update_group_categories",
 		"add_comments",
 	}
 
-	// 1. Read-write token exposes all 13 write tools with expected annotations.
+	// 1. Read-write token exposes all 18 write tools with expected annotations.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -94,12 +99,15 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 			if !tool.Annotations.IdempotentHint {
 				t.Fatalf("restore_expenses expected idempotentHint=true")
 			}
-		} else if tool.Name == "update_group_categories" {
+		} else if tool.Name == "update_group_categories" ||
+			tool.Name == "update_recurring_bill" ||
+			tool.Name == "link_expenses_to_recurring_bill" ||
+			tool.Name == "unlink_expenses_from_recurring_bill" {
 			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
-				t.Fatalf("update_group_categories expected destructiveHint=true")
+				t.Fatalf("%s expected destructiveHint=true", tool.Name)
 			}
 			if !tool.Annotations.IdempotentHint {
-				t.Fatalf("update_group_categories expected idempotentHint=true")
+				t.Fatalf("%s expected idempotentHint=true", tool.Name)
 			}
 		} else {
 			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
@@ -114,7 +122,7 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		t.Fatalf("found %d write tools (%v), want %d", len(foundWrite), foundWrite, len(allWriteTools))
 	}
 
-	// 2. Read-only token omits ALL 13 write tools from tools/list (returns 11 read tools).
+	// 2. Read-only token omits ALL 18 write tools from tools/list (returns 13 read tools).
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 	roRec := h.postMCP(t, roTok, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
@@ -136,8 +144,8 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 	if err := json.Unmarshal(roRPC.Result, &roRes); err != nil {
 		t.Fatalf("decode ro tools: %v", err)
 	}
-	if len(roRes.Tools) != 11 {
-		t.Fatalf("read-only tools/list returned %d tools (%+v), want 11 read tools", len(roRes.Tools), roRes.Tools)
+	if len(roRes.Tools) != 13 {
+		t.Fatalf("read-only tools/list returned %d tools (%+v), want 13 read tools", len(roRes.Tools), roRes.Tools)
 	}
 	for _, tool := range roRes.Tools {
 		if _, isWrite := mcpWriteToolNames[tool.Name]; isWrite {

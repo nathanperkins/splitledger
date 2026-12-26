@@ -403,7 +403,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 11 read tools + 13 write tools (24 total) for a read+write token, and NO excluded surfaces.
+	// 2. tools/list lists all 13 read tools + 18 write tools (31 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -432,32 +432,39 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("decode tools list: %v", err)
 	}
 	wantRead := map[string]bool{
-		"list_groups":              true,
-		"get_group_summary":        true,
-		"search_expenses":          true,
-		"get_expense_detail":       true,
-		"get_monthly_spending":     true,
-		"list_recurring_bills":     true,
-		"check_duplicate_expenses": true,
-		"get_venmo_settle_link":    true,
-		"list_activity_events":     true,
-		"list_suggestions":         true,
-		"get_fx_rate":              true,
+		"list_groups":                      true,
+		"get_group_summary":                true,
+		"search_expenses":                  true,
+		"get_expense_detail":               true,
+		"get_monthly_spending":             true,
+		"list_recurring_bills":             true,
+		"get_recurring_bill":               true,
+		"list_linkable_recurring_expenses": true,
+		"check_duplicate_expenses":         true,
+		"get_venmo_settle_link":            true,
+		"list_activity_events":             true,
+		"list_suggestions":                 true,
+		"get_fx_rate":                      true,
 	}
 	wantWrite := map[string]bool{
-		"add_expenses":            true,
-		"update_expenses":         true,
-		"delete_expenses":         true,
-		"restore_expenses":        true,
-		"add_refunds":             true,
-		"update_refunds":          true,
-		"delete_refunds":          true,
-		"record_settlement":       true,
-		"delete_settlement":       true,
-		"confirm_recurring_bill":  true,
-		"skip_recurring_bill":     true,
-		"update_group_categories": true,
-		"add_comments":            true,
+		"add_expenses":                        true,
+		"update_expenses":                     true,
+		"delete_expenses":                     true,
+		"restore_expenses":                    true,
+		"add_refunds":                         true,
+		"update_refunds":                      true,
+		"delete_refunds":                      true,
+		"record_settlement":                   true,
+		"delete_settlement":                   true,
+		"confirm_recurring_bill":              true,
+		"skip_recurring_bill":                 true,
+		"create_recurring_bill":               true,
+		"update_recurring_bill":               true,
+		"stop_recurring_bill":                 true,
+		"link_expenses_to_recurring_bill":     true,
+		"unlink_expenses_from_recurring_bill": true,
+		"update_group_categories":             true,
+		"add_comments":                        true,
 	}
 	if len(listRes.Tools) != len(wantRead)+len(wantWrite) {
 		t.Fatalf("got %d tools (%+v), want %d", len(listRes.Tools), listRes.Tools, len(wantRead)+len(wantWrite))
@@ -490,12 +497,15 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
 				t.Fatalf("restore_expenses expected destructiveHint=false")
 			}
-		} else if tool.Name == "update_group_categories" {
+		} else if tool.Name == "update_group_categories" ||
+			tool.Name == "update_recurring_bill" ||
+			tool.Name == "link_expenses_to_recurring_bill" ||
+			tool.Name == "unlink_expenses_from_recurring_bill" {
 			if tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
-				t.Fatalf("update_group_categories expected readOnlyHint=false & idempotentHint=true, got %+v", tool.Annotations)
+				t.Fatalf("%s expected readOnlyHint=false & idempotentHint=true, got %+v", tool.Name, tool.Annotations)
 			}
 			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
-				t.Fatalf("update_group_categories expected destructiveHint=true")
+				t.Fatalf("%s expected destructiveHint=true", tool.Name)
 			}
 		} else {
 			if tool.Annotations.ReadOnlyHint || tool.Annotations.IdempotentHint {
@@ -1513,9 +1523,21 @@ func TestMCPConnectedAppsPolish(t *testing.T) {
 
 	assertEnum(propOf(byName["search_expenses"].Schema, "sort_by"), "search_expenses.sort_by", []string{"date", "amount"})
 	assertEnum(propOf(byName["list_activity_events"].Schema, "category"), "list_activity_events.category", []string{"expenses", "refunds", "settlements", "comments", "recurring", "group", "other"})
+	wantRecSplitModes := []string{"default", "equal", "exact", "percent", "shares", "personal"}
+	wantRecFreqs := []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"}
+	assertEnum(propOf(byName["create_recurring_bill"].Schema, "currency"), "create_recurring_bill.currency", wantCurr)
+	assertEnum(propOf(byName["update_recurring_bill"].Schema, "currency"), "update_recurring_bill.currency", wantCurr)
+	assertEnum(propOf(byName["create_recurring_bill"].Schema, "split_mode"), "create_recurring_bill.split_mode", wantRecSplitModes)
+	assertEnum(propOf(byName["update_recurring_bill"].Schema, "split_mode"), "update_recurring_bill.split_mode", wantRecSplitModes)
+	assertEnum(propOf(byName["create_recurring_bill"].Schema, "frequency"), "create_recurring_bill.frequency", wantRecFreqs)
+	assertEnum(propOf(byName["update_recurring_bill"].Schema, "frequency"), "update_recurring_bill.frequency", wantRecFreqs)
 	assertLimitBounds("get_group_summary")
 	assertLimitBounds("search_expenses")
 	assertLimitBounds("list_activity_events")
+	linkableLim := propOf(byName["list_linkable_recurring_expenses"].Schema, "limit")
+	if linkableLim["minimum"] != float64(1) || linkableLim["maximum"] != float64(maxLinkableExpenses) {
+		t.Fatalf("list_linkable_recurring_expenses.limit bounds = min:%v max:%v, want 1..%d", linkableLim["minimum"], linkableLim["maximum"], maxLinkableExpenses)
+	}
 
 	// 2. Terminal JSON-RPC error mapping leaves domain errors as nil (CallToolResult IsError).
 	if err := mcpTerminalJSONRPCError("rate_limited", "slow down"); err == nil || err.Code != -32029 {
