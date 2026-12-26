@@ -452,8 +452,19 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 		t.Fatalf("invalid consent CSRF: got %d, want 403", badRec.Code)
 	}
 
-	// Cross-origin POST /oauth/authorize/decision -> 403 (CSRF middleware preserved).
-	xOrigForm := url.Values{"pending_auth_id": {pendingID}, "csrf_token": {csrfToken}, "decision": {"allow"}}
+	// Cross-origin POST /oauth/authorize/decision is temporarily log-only in middleware
+	// while diagnosing live browser/proxy headers; /api/* still strictly returns 403, and
+	// invalid CSRF token on /oauth/authorize/decision still returns 403.
+	xOrigAPIReq := httptest.NewRequest(http.MethodPost, "https://ledger.example.com/api/auth/logout", nil)
+	xOrigAPIReq.Host = "ledger.example.com"
+	xOrigAPIReq.Header.Set("Origin", "https://evil.example.com")
+	xOrigAPIRec := httptest.NewRecorder()
+	h.router.ServeHTTP(xOrigAPIRec, xOrigAPIReq)
+	if xOrigAPIRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin API request: got %d, want 403", xOrigAPIRec.Code)
+	}
+
+	xOrigForm := url.Values{"pending_auth_id": {pendingID}, "csrf_token": {"wrong-csrf"}, "decision": {"allow"}}
 	xOrigReq := httptest.NewRequest(http.MethodPost, "https://ledger.example.com/oauth/authorize/decision", strings.NewReader(xOrigForm.Encode()))
 	xOrigReq.Host = "ledger.example.com"
 	xOrigReq.Header.Set("Origin", "https://evil.example.com")
@@ -463,7 +474,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 	xOrigRec := httptest.NewRecorder()
 	h.router.ServeHTTP(xOrigRec, xOrigReq)
 	if xOrigRec.Code != http.StatusForbidden {
-		t.Fatalf("cross-origin consent decision: got %d, want 403", xOrigRec.Code)
+		t.Fatalf("cross-origin consent decision with invalid CSRF: got %d, want 403", xOrigRec.Code)
 	}
 }
 
