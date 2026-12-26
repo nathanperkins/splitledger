@@ -45,6 +45,7 @@ type importTestEnv struct {
 	store      *storage.LocalStorage
 	pdfSpy     *spyStatementPDFExtractor
 	pushSpy    *spyPushSender
+	pushSvc    *push.Service
 	server     *httptest.Server
 	alex       sqlc.User
 	sam        sqlc.User
@@ -164,6 +165,7 @@ func newImportTestEnv(t *testing.T, enablePush bool) *importTestEnv {
 		store:      store,
 		pdfSpy:     pdfSpy,
 		pushSpy:    pushSpy,
+		pushSvc:    pushSvc,
 		server:     srv,
 		alex:       alex,
 		sam:        sam,
@@ -573,6 +575,8 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 	}); rRelink.StatusCode != http.StatusOK {
 		t.Fatalf("relink refund row failed (%d): %s", rRelink.StatusCode, string(bRelink))
 	}
+	api.FlushPendingPushNotifications(context.Background(), env.sqlDB, env.pushSvc, true)
+	env.pushSpy.reset()
 	commitResp, commitBody := env.doJSON(t, http.MethodPost, "/api/import-drafts/"+draft.ID+"/commit", env.alex.ID, nil)
 	if commitResp.StatusCode != http.StatusOK {
 		t.Fatalf("commit failed (%d): %s", commitResp.StatusCode, string(commitBody))
@@ -645,7 +649,8 @@ func TestImports_PrivacyIsolationEditPartialCommitAndRollback(t *testing.T) {
 		t.Fatalf("expected synthesized imported refund history entry on parent expense detail, got %+v", tjDetail.History)
 	}
 
-	// Exactly ONE partner push notification sent to Sam and ZERO to actor Alex.
+	// Exactly ONE partner push notification sent to Sam and ZERO to actor Alex (after debounce flush).
+	api.FlushPendingPushNotifications(context.Background(), env.sqlDB, env.pushSvc, true)
 	events := env.pushSpy.events()
 	if len(events) != 1 {
 		t.Fatalf("expected 1 push event to partner, got %d", len(events))

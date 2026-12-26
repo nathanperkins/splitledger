@@ -219,8 +219,31 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := runServer(ctx, srv, 10*time.Second); err != nil {
-		return fmt.Errorf("server error: %w", err)
+	var stopPushWorker context.CancelFunc
+	waitPushWorker := func() {}
+	if pushSvc != nil && pushSvc.Enabled() {
+		var pushWorkerCtx context.Context
+		pushWorkerCtx, stopPushWorker = context.WithCancel(context.Background())
+		waitPushWorker = api.StartPushDebounceWorker(pushWorkerCtx, dbConn, pushSvc, api.PushDebounceTickInterval)
+		defer func() {
+			stopPushWorker()
+			waitPushWorker()
+		}()
+	}
+
+	serverErr := runServer(ctx, srv, 10*time.Second)
+	if pushSvc != nil && pushSvc.Enabled() {
+		stopPushWorker()
+		waitPushWorker()
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 8*time.Second)
+		flushed := api.FlushPendingPushNotifications(flushCtx, dbConn, pushSvc, true)
+		flushCancel()
+		if flushed > 0 {
+			log.Printf("flushed %d pending push notification burst(s) during shutdown", flushed)
+		}
+	}
+	if serverErr != nil {
+		return fmt.Errorf("server error: %w", serverErr)
 	}
 	return nil
 }

@@ -148,13 +148,21 @@ func settlementURL(groupID, checkpointID string) string {
 }
 
 func (s *server) notifyGroup(ctx context.Context, groupID, actorUserID string, msg push.Message) {
+	s.enqueueGroupPush(ctx, groupID, actorUserID, msg, nil)
+}
+
+func (s *server) notifyGroupWithURL(ctx context.Context, groupID, actorUserID string, msg push.Message, urlForUser func(userID string) string) {
+	s.enqueueGroupPush(ctx, groupID, actorUserID, msg, urlForUser)
+}
+
+func (s *server) notifyGroupImmediate(ctx context.Context, groupID, actorUserID string, msg push.Message) {
 	if s.deps.Push == nil || !s.deps.Push.Enabled() {
 		return
 	}
 	s.deps.Push.NotifyGroup(ctx, groupID, actorUserID, msg)
 }
 
-func (s *server) notifyGroupWithURL(ctx context.Context, groupID, actorUserID string, msg push.Message, urlForUser func(userID string) string) {
+func (s *server) notifyGroupWithURLImmediate(ctx context.Context, groupID, actorUserID string, msg push.Message, urlForUser func(userID string) string) {
 	if s.deps.Push == nil || !s.deps.Push.Enabled() {
 		return
 	}

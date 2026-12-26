@@ -1821,14 +1821,14 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		for _, cp := range res.NewCheckpoints {
 			cpByUser[cp.UserID] = cp.ID
 		}
-		s.notifyGroupWithURL(ctx, in.GroupID, actorID, settlementMsg, func(userID string) string {
+		s.notifyGroupWithURLImmediate(ctx, in.GroupID, actorID, settlementMsg, func(userID string) string {
 			if cpID, ok := cpByUser[userID]; ok {
 				return settlementURL(in.GroupID, cpID)
 			}
 			return groupLedgerURL(in.GroupID)
 		})
 	} else {
-		s.notifyGroup(ctx, in.GroupID, actorID, settlementMsg)
+		s.notifyGroupImmediate(ctx, in.GroupID, actorID, settlementMsg)
 	}
 
 	out := &createSettlementOutput{}

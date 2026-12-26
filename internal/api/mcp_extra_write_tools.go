@@ -1092,7 +1092,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 	}
 
 	if pushBody != "" {
-		s.notifyGroup(ctx, groupID, actorID, push.Message{
+		s.notifyGroupImmediate(ctx, groupID, actorID, push.Message{
 			Title: groupName,
 			Body:  truncateRunes(pushBody, maxPushBodyRunes),
 			URL:   groupLedgerURL(groupID),
