@@ -303,11 +303,14 @@ function computeSharedHighlight(
     return undefined;
   }
 
-  const firstLines = buildExpenseDiffLines(items[0].before_json, items[0].after_json, {
+  // Intentionally omit `headline` so amount/FX changes already shown in the
+  // headline stay in `lines` and prevent misleading single-field highlights.
+  const diffOptions = {
     members: options.members,
     groupCurrency: options.groupCurrency,
-    headline: items[0].summary,
-  });
+  };
+
+  const firstLines = buildExpenseDiffLines(items[0].before_json, items[0].after_json, diffOptions);
   if (firstLines.length !== 1) {
     return undefined;
   }
@@ -322,11 +325,7 @@ function computeSharedHighlight(
       typeof firstAfter?.category === 'string' ? firstAfter.category.trim() : '';
 
     for (let i = 1; i < items.length; i += 1) {
-      const lines = buildExpenseDiffLines(items[i].before_json, items[i].after_json, {
-        members: options.members,
-        groupCurrency: options.groupCurrency,
-        headline: items[i].summary,
-      });
+      const lines = buildExpenseDiffLines(items[i].before_json, items[i].after_json, diffOptions);
       if (lines.length !== 1 || lines[0].key !== 'category') {
         return undefined;
       }
@@ -341,11 +340,7 @@ function computeSharedHighlight(
   }
 
   for (let i = 1; i < items.length; i += 1) {
-    const lines = buildExpenseDiffLines(items[i].before_json, items[i].after_json, {
-      members: options.members,
-      groupCurrency: options.groupCurrency,
-      headline: items[i].summary,
-    });
+    const lines = buildExpenseDiffLines(items[i].before_json, items[i].after_json, diffOptions);
     if (lines.length !== 1 || lines[0].key !== targetKey || lines[0].value !== firstValue) {
       return undefined;
     }

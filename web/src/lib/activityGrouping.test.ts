@@ -171,13 +171,98 @@ describe('activityGrouping', () => {
     assert.equal(diffBucket.length, 2);
 
     // Calendar month boundary (2 minutes apart, different months)
-    const monthBoundary = groupActivities([
-      makeActivity({ id: 'm1', created_at: '2026-12-01T00:01:00.000Z' }),
-      makeActivity({ id: 'm2', created_at: '2026-11-30T23:59:00.000Z' }),
-    ]);
+    // Pass explicit getYearMonth so this test is deterministic in every timezone.
+    const monthBoundary = groupActivities(
+      [
+        makeActivity({ id: 'm1', created_at: '2026-12-01T00:01:00.000Z' }),
+        makeActivity({ id: 'm2', created_at: '2026-11-30T23:59:00.000Z' }),
+      ],
+      { getYearMonth: (ts) => ts.slice(0, 7) },
+    );
     assert.equal(monthBoundary.length, 2);
     assert.equal(monthBoundary[0].kind, 'single');
     assert.equal(monthBoundary[1].kind, 'single');
+  });
+
+  it('omits shared_highlight when one edit changes both amount (even if shown in headline) and category', () => {
+    const feed = groupActivities(
+      [
+        makeActivity({
+          id: 'amt-cat-0',
+          summary: 'Nathan Perkins edited Streaming Plan ($10.00 → $20.00)',
+          created_at: isoMinutesAgo(0),
+          before_json: JSON.stringify({
+            amount_minor: 1000,
+            currency: 'USD',
+            category: 'Dining',
+          }),
+          after_json: JSON.stringify({
+            amount_minor: 2000,
+            currency: 'USD',
+            category: 'Subscriptions',
+          }),
+        }),
+        makeActivity({
+          id: 'amt-cat-1',
+          summary: 'Nathan Perkins edited Cloud Storage',
+          created_at: isoMinutesAgo(1),
+          before_json: JSON.stringify({
+            amount_minor: 1500,
+            currency: 'USD',
+            category: 'Travel',
+          }),
+          after_json: JSON.stringify({
+            amount_minor: 1500,
+            currency: 'USD',
+            category: 'Subscriptions',
+          }),
+        }),
+      ],
+      { groupCurrency: 'USD' },
+    );
+    assert.equal(feed.length, 1);
+    assert.equal(feed[0].kind, 'group');
+    assert.equal(feed[0].count, 2);
+    assert.equal(feed[0].shared_highlight, undefined);
+    assert.equal('shared_highlight' in feed[0], false);
+  });
+
+  it('groups equal timestamps, splits out-of-order (gapMs < 0), and handles malformed JSON in shared highlight', () => {
+    const equalTs = groupActivities([
+      makeActivity({ id: 'eq-1', created_at: isoMinutesAgo(0) }),
+      makeActivity({ id: 'eq-2', created_at: isoMinutesAgo(0) }),
+    ]);
+    assert.equal(equalTs.length, 1);
+    assert.equal(equalTs[0].kind, 'group');
+    assert.equal(equalTs[0].count, 2);
+
+    // Out-of-order timestamps (older followed by newer) must break the burst.
+    const outOfOrder = groupActivities([
+      makeActivity({ id: 'oo-1', created_at: isoMinutesAgo(2) }),
+      makeActivity({ id: 'oo-2', created_at: isoMinutesAgo(0) }),
+    ]);
+    assert.equal(outOfOrder.length, 2);
+    assert.equal(outOfOrder[0].kind, 'single');
+    assert.equal(outOfOrder[1].kind, 'single');
+
+    // Malformed before_json/after_json safely omits shared_highlight without crashing.
+    const badJson = groupActivities([
+      makeActivity({
+        id: 'json-1',
+        created_at: isoMinutesAgo(0),
+        before_json: '{bad json',
+        after_json: JSON.stringify({ category: 'Subscriptions' }),
+      }),
+      makeActivity({
+        id: 'json-2',
+        created_at: isoMinutesAgo(1),
+        before_json: JSON.stringify({ category: 'Food' }),
+        after_json: 'not-json',
+      }),
+    ]);
+    assert.equal(badJson.length, 1);
+    assert.equal(badJson[0].kind, 'group');
+    assert.equal(badJson[0].shared_highlight, undefined);
   });
 
   it('keeps high-signal one-offs and unknown actions ungrouped', () => {

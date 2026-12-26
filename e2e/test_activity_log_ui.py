@@ -436,6 +436,8 @@ def main() -> None:
     base_url = f"http://127.0.0.1:{port}"
 
     with tempfile.TemporaryDirectory(prefix="splitledger-activity-e2e-") as tmp:
+        tmp_path = pathlib.Path(tmp)
+        log_path = tmp_path / "server.log"
         env = os.environ.copy()
         env.update(
             {
@@ -444,31 +446,38 @@ def main() -> None:
                 "DEV_AUTH": "true",
                 "SEED_DEMO": "true",
                 "SESSION_SECRET": "test-session-secret-32-bytes-minimum-1234",
-                "DATABASE_PATH": str(pathlib.Path(tmp) / "activity_e2e.db"),
-                "ATTACHMENTS_DIR": str(pathlib.Path(tmp) / "attachments"),
+                "DATABASE_PATH": str(tmp_path / "activity_e2e.db"),
+                "ATTACHMENTS_DIR": str(tmp_path / "attachments"),
                 "VAPID_PUBLIC_KEY": "",
                 "VAPID_PRIVATE_KEY": "",
             }
         )
-        proc = subprocess.Popen(
-            [str(BINARY)],
-            cwd=str(ROOT),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_for_health(base_url)
-            run_tests(base_url, shot_dir)
-            print("PASS: test_activity_log_ui.py")
-        finally:
-            proc.terminate()
+        with log_path.open("w", encoding="utf-8") as log_file:
+            proc = subprocess.Popen(
+                [str(BINARY)],
+                cwd=str(ROOT),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+                wait_for_health(base_url)
+                run_tests(base_url, shot_dir)
+                print("PASS: test_activity_log_ui.py")
+            except Exception:
+                log_file.flush()
+                if log_path.exists():
+                    tail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
+                    print(f"--- server.log tail ---\n{tail}\n--- end server.log ---")
+                raise
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 if __name__ == "__main__":
