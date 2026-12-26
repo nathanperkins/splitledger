@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type {
   AdjustmentDTO,
   BulkUpdateExpensesResult,
@@ -13,21 +13,15 @@ import type {
   SettlementDTO,
   UserCheckpointDTO,
 } from '../api/client';
-import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
+import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import {
-  currencyExponent,
-  currencyInputMode,
-  currencySymbol,
   formatForeignBadge,
-  minorToInputValue,
   formatMinor,
   formatNum,
   formatSignedMinor,
   normalizeCurrency,
-  parseDecimalToMinor,
 } from '../lib/money';
 import { formatShortDate, getEventYearMonth } from '../lib/dates';
-import { resetFieldAriaInvalid } from '../lib/formValidation';
 import { formatFrequencyRepeatDetail } from '../lib/recurring';
 import type { LedgerViewMode } from '../lib/router';
 import { BulkEditDialog } from './BulkEditDialog';
@@ -86,18 +80,7 @@ interface LedgerFeedProps {
   onToggleReaction: (expenseId: string, emoji: string, currentlyReacted: boolean) => void;
   onConfirmRefund: (refundId: string) => void;
   confirmingRefundIds: ReadonlySet<string>;
-  onConfirmRecurring: (rule: RecurringRuleDTO, amountMinor: number) => void;
-  onSkipRecurring: (rule: RecurringRuleDTO) => void;
-  onStopRecurring: (rule: RecurringRuleDTO) => void;
   onOpenRecurring: (ruleId: string, options?: { edit?: boolean }) => void;
-  busyRecurringIds: ReadonlySet<string>;
-}
-
-function hasTooManyDecimals(raw: string, currency = 'USD'): boolean {
-  const maxDecimals = currencyExponent(currency);
-  const cleaned = raw.trim().replace(/^[¥￥$]\s*/, '');
-  const dot = cleaned.indexOf('.');
-  return dot >= 0 && cleaned.slice(dot + 1).length > maxDecimals;
 }
 
 function RecurringSuggestionCard({
@@ -105,204 +88,70 @@ function RecurringSuggestionCard({
   currency,
   payerUser,
   payerName,
-  busy,
-  onConfirm,
-  onSkip,
-  onStop,
   onOpen,
 }: {
   rule: RecurringRuleDTO;
   currency: string;
   payerUser: Parameters<typeof UserAvatar>[0]['user'];
   payerName: string;
-  busy: boolean;
-  onConfirm: (rule: RecurringRuleDTO, amountMinor: number) => void;
-  onSkip: (rule: RecurringRuleDTO) => void;
-  onStop: (rule: RecurringRuleDTO) => void;
   onOpen: (ruleId: string, options?: { edit?: boolean }) => void;
 }) {
-  const maxDecimals = currencyExponent(currency);
-  const symbol = currencySymbol(currency);
-  const step = maxDecimals === 0 ? '1' : '0.01';
   const zeroStr = formatMinor(0, currency);
-  const [amountInput, setAmountInput] = useState(() =>
-    minorToInputValue(rule.amount_minor, currency),
-  );
-  const [submitError, setSubmitError] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    setAmountInput(minorToInputValue(rule.amount_minor, currency));
-    setSubmitError('');
-    resetFieldAriaInvalid(inputRef.current);
-  }, [rule.id, rule.next_run_date, rule.amount_minor, currency]);
-
-  const inputId = `recurring-amount-${rule.id}`;
-  const errId = `recurring-amount-err-${rule.id}`;
-  const headingId = `recurring-title-${rule.id}`;
-  const tooManyDecimals = hasTooManyDecimals(amountInput, currency);
-  const decimalErrMsg =
-    maxDecimals === 0
-      ? `Enter a whole ${currency} amount (no decimals).`
-      : `Enter at most ${maxDecimals} decimal places.`;
-  const errorMessage =
-    submitError ||
-    (tooManyDecimals
-      ? decimalErrMsg
-      : `Enter an amount greater than ${zeroStr}.`);
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (hasTooManyDecimals(amountInput, currency)) {
-      setSubmitError(decimalErrMsg);
-      inputRef.current?.setAttribute('aria-invalid', 'true');
-      inputRef.current?.focus();
-      return;
-    }
-    const minor = parseDecimalToMinor(amountInput, currency);
-    if (minor === null || minor <= 0) {
-      setSubmitError(`Enter an amount greater than ${zeroStr}.`);
-      inputRef.current?.setAttribute('aria-invalid', 'true');
-      inputRef.current?.focus();
-      return;
-    }
-    setSubmitError('');
-    resetFieldAriaInvalid(inputRef.current);
-    onConfirm(rule, minor);
-  };
+  const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
 
   return (
-    <article
-      className="ledger-card ledger-card-recurring"
-      aria-labelledby={headingId}
-    >
-      <div className="card-main card-main-expense recurring-card-main">
-        <DateBadge date={rule.next_run_date} />
-        <div className="card-left">
-          <div className="card-title-row">
-            {(() => {
-              const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
-              return (
-                <button
-                  type="button"
-                  id={headingId}
-                  className="recurring-card-title-btn"
-                  onClick={() => onOpen(rule.id)}
-                >
-                  <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
-                  {primary}
-                  {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
-                </button>
-              );
-            })()}
-            <span className="badge badge-accent">Recurring due</span>
-            {rule.category && (
-              <span className="badge badge-category">{rule.category}</span>
-            )}
-          </div>
-          <div className="card-meta">
-            {formatFrequencyRepeatDetail(
-              rule.frequency,
-              rule.day_of_month,
-              rule.next_run_date,
-            )}
-          </div>
-        </div>
-        <div className="card-right card-right-expense recurring-card-right">
-          <div className="card-ledger-row">
-            <UserAvatar size="sm" user={payerUser} className="card-ledger-avatar" />
-            <span className="card-ledger-verb muted" aria-hidden="true">
-              pays
-            </span>
-            <span className="card-amount tabular" aria-hidden="true">
-              {formatMinor(rule.amount_minor, currency)}
-            </span>
-            <span className="visually-hidden">
-              {payerName === 'You' ? 'You pay' : `${payerName} pays`}{' '}
-              {formatMinor(rule.amount_minor, currency)}
-            </span>
-          </div>
-          <div className="card-meta card-ledger-status tabular">
-            {zeroStr} impact until confirmed
-          </div>
-        </div>
-      </div>
-
-      <form
-        className="card-footer recurring-card-footer"
-        aria-label={`Confirm or adjust ${formatExpenseTitle(rule.payee, rule.description)}`}
-        noValidate
-        onSubmit={handleSubmit}
+    <article className="ledger-card ledger-card-recurring">
+      <button
+        type="button"
+        className="card-click"
+        onClick={() => onOpen(rule.id)}
       >
-        <div className="recurring-amount-field">
-          <label htmlFor={inputId} className="recurring-amount-label">
-            Adjust ({symbol})
-          </label>
-          <div className="recurring-amount-control">
-            <input
-              ref={inputRef}
-              id={inputId}
-              name="amount_dollars"
-              type="number"
-              inputMode={currencyInputMode(currency)}
-              step={step}
-              min={step}
-              required
-              disabled={busy}
-              data-error={errId}
-              className="input input-compact mono tabular recurring-amount-input"
-              value={amountInput}
-              onChange={(e) => {
-                setAmountInput(e.target.value);
-                if (submitError) {
-                  setSubmitError('');
-                  resetFieldAriaInvalid(inputRef.current);
-                }
-              }}
-            />
-            <div
-              id={errId}
-              className={submitError ? 'error-msg error-msg-shown' : 'error-msg'}
-              role={submitError ? 'alert' : undefined}
-            >
-              {errorMessage}
+        <div className="card-main card-main-expense">
+          <DateBadge date={rule.next_run_date} />
+          <div className="card-left">
+            <div className="card-title-row">
+              <span>
+                <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
+                {primary}
+                {secondary && (
+                  <span className="card-meta" style={{ fontWeight: 500 }}>
+                    {' '}· {secondary}
+                  </span>
+                )}
+              </span>
+              <span className="badge badge-accent">Recurring due</span>
+              {rule.category && (
+                <span className="badge badge-category">{rule.category}</span>
+              )}
+            </div>
+            <div className="card-meta">
+              {formatFrequencyRepeatDetail(
+                rule.frequency,
+                rule.day_of_month,
+                rule.next_run_date,
+              )}
+            </div>
+          </div>
+          <div className="card-right card-right-expense">
+            <div className="card-ledger-row">
+              <UserAvatar size="sm" user={payerUser} className="card-ledger-avatar" />
+              <span className="card-ledger-verb muted" aria-hidden="true">
+                pays
+              </span>
+              <span className="card-amount tabular" aria-hidden="true">
+                {formatMinor(rule.amount_minor, currency)}
+              </span>
+              <span className="visually-hidden">
+                {payerName === 'You' ? 'You pay' : `${payerName} pays`}{' '}
+                {formatMinor(rule.amount_minor, currency)}
+              </span>
+            </div>
+            <div className="card-meta card-ledger-status tabular">
+              {zeroStr} impact until confirmed
             </div>
           </div>
         </div>
-
-        <div className="recurring-actions">
-          <button
-            type="submit"
-            className="btn btn-primary btn-sm"
-            disabled={busy}
-          >
-            {busy ? 'Saving…' : 'Confirm'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={() => onSkip(rule)}
-          >
-            Skip
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => onOpen(rule.id)}
-          >
-            Details / Edit
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger btn-sm"
-            disabled={busy}
-            onClick={() => onStop(rule)}
-          >
-            Stop repeating
-          </button>
-        </div>
-      </form>
+      </button>
     </article>
   );
 }
@@ -385,11 +234,7 @@ export function LedgerFeed({
   onToggleReaction,
   onConfirmRefund,
   confirmingRefundIds,
-  onConfirmRecurring,
-  onSkipRecurring,
-  onStopRecurring,
   onOpenRecurring,
-  busyRecurringIds,
 }: LedgerFeedProps) {
   const effectiveGroupId = groupId ?? ledger.group_id;
   const isChronological = ledgerView === 'chronological';
@@ -2023,10 +1868,6 @@ export function LedgerFeed({
                         ? 'You'
                         : rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'
                     }
-                    busy={busyRecurringIds.has(rule.id)}
-                    onConfirm={onConfirmRecurring}
-                    onSkip={onSkipRecurring}
-                    onStop={onStopRecurring}
                     onOpen={onOpenRecurring}
                   />
                 ))}
@@ -2111,10 +1952,6 @@ export function LedgerFeed({
                           ? 'You'
                           : rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'
                       }
-                      busy={busyRecurringIds.has(rule.id)}
-                      onConfirm={onConfirmRecurring}
-                      onSkip={onSkipRecurring}
-                      onStop={onStopRecurring}
                       onOpen={onOpenRecurring}
                     />
                   ))}

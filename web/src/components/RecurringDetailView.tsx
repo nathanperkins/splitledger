@@ -56,9 +56,13 @@ interface RecurringDetailViewProps {
   onInitialEditConsumed?: () => void;
   onBack: () => void;
   onOpenExpense: (expenseId: string) => void;
+  onConfirmRecurring: (rule: RecurringRuleDTO, amountMinor: number) => Promise<boolean>;
+  onSkipRecurring: (rule: RecurringRuleDTO) => void;
   onStopRecurring: (rule: RecurringRuleDTO) => void;
   busyRecurringIds: ReadonlySet<string>;
   externalError?: string;
+  externalStatus?: string;
+  onClearExternalStatus?: () => void;
   onMutated: () => void;
   onLoadedTitle?: (title: string) => void;
   refreshTick?: number;
@@ -168,6 +172,13 @@ function scoreLinkCandidateMatch(
   return 0;
 }
 
+function hasTooManyDecimals(raw: string, currency = 'USD'): boolean {
+  const maxDecimals = currencyExponent(currency);
+  const cleaned = raw.trim().replace(/^[¥￥$]\s*/, '');
+  const dot = cleaned.indexOf('.');
+  return dot >= 0 && cleaned.slice(dot + 1).length > maxDecimals;
+}
+
 export function RecurringDetailView({
   groupId,
   groupCurrency = 'USD',
@@ -181,9 +192,13 @@ export function RecurringDetailView({
   onInitialEditConsumed,
   onBack,
   onOpenExpense,
+  onConfirmRecurring,
+  onSkipRecurring,
   onStopRecurring,
   busyRecurringIds,
   externalError = '',
+  externalStatus = '',
+  onClearExternalStatus,
   onMutated,
   onLoadedTitle,
   refreshTick = 0,
@@ -192,6 +207,7 @@ export function RecurringDetailView({
   const symbol = currencySymbol(currency);
   const amountStep = currencyExponent(currency) === 0 ? '1' : '0.01';
   const amountInputMode = currencyInputMode(currency);
+  const zeroStr = formatMinor(0, currency);
   const [detail, setDetail] = useState<RecurringRuleDetailDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -199,6 +215,17 @@ export function RecurringDetailView({
   const [statusMsg, setStatusMsg] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
   const loadSeqRef = useRef(0);
+
+  const clearStatus = () => {
+    setStatusMsg('');
+    onClearExternalStatus?.();
+  };
+
+  // Due-occurrence confirm form state.
+  const [dueAmountInput, setDueAmountInput] = useState('');
+  const [dueError, setDueError] = useState('');
+  const [confirmedRunDate, setConfirmedRunDate] = useState<string | null>(null);
+  const dueInputRef = useRef<HTMLInputElement>(null);
 
   // Intentional Edit Rule panel state.
   const [isEditing, setIsEditing] = useState(false);
@@ -251,6 +278,8 @@ export function RecurringDetailView({
   const selectAllRef = useRef<HTMLInputElement>(null);
   const instanceSelectAllRef = useRef<HTMLInputElement>(null);
 
+  const dueAmountId = useId();
+  const dueErrId = useId();
   const payeeId = useId();
   const descId = useId();
   const iconId = useId();
@@ -420,13 +449,61 @@ export function RecurringDetailView({
     };
   }, [linkModalOpen, groupId, ruleId, linkQuery]);
 
+  useEffect(() => {
+    if (!detail?.rule) {
+      return;
+    }
+    setDueAmountInput(minorToInputValue(detail.rule.amount_minor, currency));
+    setDueError('');
+  }, [detail?.rule.id, detail?.rule.next_run_date, detail?.rule.amount_minor, currency]);
+
+  useEffect(() => {
+    setConfirmedRunDate((prev) =>
+      prev && detail?.rule.is_due && prev === detail.rule.next_run_date ? prev : null,
+    );
+  }, [detail?.rule.id, detail?.rule.next_run_date, detail?.rule.is_due]);
+
+  const handleConfirmDue = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!detail || !detail.rule.active || !detail.rule.is_due || busyRecurringIds.has(detail.rule.id)) {
+      return;
+    }
+    const maxDecimals = currencyExponent(currency);
+    const decimalErrMsg =
+      maxDecimals === 0
+        ? `Enter a whole ${currency} amount (no decimals).`
+        : `Enter at most ${maxDecimals} decimal places.`;
+    if (hasTooManyDecimals(dueAmountInput, currency)) {
+      setDueError(decimalErrMsg);
+      dueInputRef.current?.focus();
+      return;
+    }
+    const minor = parseDecimalToMinor(dueAmountInput, currency);
+    if (minor === null || minor <= 0) {
+      setDueError(`Enter an amount greater than ${zeroStr}.`);
+      dueInputRef.current?.focus();
+      return;
+    }
+    setDueError('');
+    setActionError('');
+    clearStatus();
+    const confirmedDate = detail.rule.next_run_date;
+    const ok = await onConfirmRecurring(detail.rule, minor);
+    if (ok) {
+      setConfirmedRunDate(confirmedDate);
+      setStatusMsg(
+        `Confirmed ${formatMinor(minor, currency)} for ${formatDateWithYear(confirmedDate)}.`,
+      );
+    }
+  };
+
   const handleOpenEdit = () => {
     if (!detail || !detail.rule.active) {
       return;
     }
     initEditForm(detail.rule);
     setActionError('');
-    setStatusMsg('');
+    clearStatus();
     setIsEditing(true);
     window.requestAnimationFrame(() => editPayeeRef.current?.focus());
   };
@@ -437,7 +514,7 @@ export function RecurringDetailView({
       return;
     }
     setSaveError('');
-    setStatusMsg('');
+    clearStatus();
 
     const trimmedPayee = editPayee.trim();
     const trimmedDesc = editDesc.trim();
@@ -630,7 +707,7 @@ export function RecurringDetailView({
     }
     setLinkError('');
     setActionError('');
-    setStatusMsg('');
+    clearStatus();
     setLinking(true);
     const ids = Array.from(selectedLinks.keys());
     try {
@@ -671,7 +748,7 @@ export function RecurringDetailView({
     unlinkingRef.current = true;
     setActionError('');
     setUnlinkError('');
-    setStatusMsg('');
+    clearStatus();
     setUnlinkingId(expenseId);
     try {
       await api.detachExpenseFromRecurring(groupId, ruleId, expenseId);
@@ -795,7 +872,7 @@ export function RecurringDetailView({
     }
     setBulkUnlinkError('');
     setActionError('');
-    setStatusMsg('');
+    clearStatus();
     setBulkUnlinking(true);
     const ids = selectedInstances.map((inst) => inst.id);
     try {
@@ -939,9 +1016,9 @@ export function RecurringDetailView({
         </button>
       </div>
 
-      {statusMsg && (
+      {(statusMsg || externalStatus) && (
         <div className="alert alert-ok" role="status" aria-live="polite">
-          {statusMsg}
+          {statusMsg || externalStatus}
         </div>
       )}
       {(actionError || externalError) && (
@@ -1005,6 +1082,7 @@ export function RecurringDetailView({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  disabled={busy}
                   onClick={handleOpenEdit}
                 >
                   Edit Rule
@@ -1021,6 +1099,80 @@ export function RecurringDetailView({
             )}
           </div>
         </header>
+
+        {rule.active && rule.is_due && !isEditing && confirmedRunDate !== rule.next_run_date && (
+          <form
+            className="recurring-due-panel stack-sm"
+            aria-label={`Confirm or skip ${fullTitle}`}
+            noValidate
+            onSubmit={handleConfirmDue}
+          >
+            <div className="recurring-due-header">
+              <div>
+                <div className="recurring-due-title">
+                  Occurrence due {formatDateWithYear(rule.next_run_date)}
+                </div>
+                <div className="card-meta tabular">
+                  {zeroStr} impact until confirmed
+                </div>
+              </div>
+            </div>
+
+            <div className="recurring-due-controls">
+              <div className="recurring-due-amount-field">
+                <label htmlFor={dueAmountId} className="recurring-due-amount-label">
+                  Adjust ({symbol})
+                </label>
+                <div className="recurring-due-amount-control">
+                  <input
+                    ref={dueInputRef}
+                    id={dueAmountId}
+                    name="amount_dollars"
+                    type="number"
+                    inputMode={amountInputMode}
+                    step={amountStep}
+                    min={amountStep}
+                    required
+                    disabled={busy}
+                    aria-invalid={dueError ? 'true' : undefined}
+                    aria-describedby={dueError ? dueErrId : undefined}
+                    className="input input-compact mono tabular recurring-due-amount-input"
+                    value={dueAmountInput}
+                    onChange={(e) => {
+                      setDueAmountInput(e.target.value);
+                      if (dueError) {
+                        setDueError('');
+                      }
+                    }}
+                  />
+                  {dueError && (
+                    <div id={dueErrId} className="error-msg error-msg-shown" role="alert">
+                      {dueError}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="recurring-due-actions">
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy}
+                >
+                  {busy ? 'Saving…' : 'Confirm'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => onSkipRecurring(rule)}
+                >
+                  Skip
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
 
         {isEditing && rule.active && (
           <form className="edit-panel stack-md" noValidate onSubmit={handleSaveEdit}>
