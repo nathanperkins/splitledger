@@ -6,6 +6,7 @@ import {
   makeHistoryState,
   parseBoolQueryParam,
   parseLocation,
+  parseValidLedgerView,
   readHistoryBackTo,
 } from './router.ts';
 
@@ -186,5 +187,108 @@ describe('router', () => {
 
     const legacySettingsState = makeHistoryState(1, 'settings');
     assert.equal(readHistoryBackTo(legacySettingsState), 'settings');
+  });
+});
+
+describe('router ledger view query persistence', () => {
+  it('parses ?view=chronological on the ledger tab', () => {
+    const parsed = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?view=chronological',
+    });
+    assert.deepEqual(parsed, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+    });
+  });
+
+  it('normalizes case and whitespace for view=chronological', () => {
+    assert.equal(parseValidLedgerView('  Chronological '), 'chronological');
+    assert.equal(parseValidLedgerView('grouped'), undefined);
+    assert.equal(parseValidLedgerView('invalid'), undefined);
+    assert.equal(parseValidLedgerView(''), undefined);
+    assert.equal(parseValidLedgerView(null), undefined);
+
+    const parsed = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?view=Chronological',
+    });
+    assert.deepEqual(parsed, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+    });
+  });
+
+  it('omits ledgerView for default, grouped, or unknown view values', () => {
+    for (const search of ['', '?view=grouped', '?view=unknown', '?foo=bar']) {
+      const parsed = parseLocation({
+        pathname: '/groups/grp-1/ledger',
+        search,
+      });
+      assert.deepEqual(parsed, {
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'ledger',
+      });
+    }
+  });
+
+  it('ignores ?view=chronological on non-ledger tabs', () => {
+    assert.deepEqual(
+      parseLocation({
+        pathname: '/groups/grp-1/activity',
+        search: '?view=chronological',
+      }),
+      {
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'activity',
+      },
+    );
+    assert.deepEqual(
+      parseLocation({
+        pathname: '/groups/grp-1/spending',
+        search: '?month=2026-12&view=chronological',
+      }),
+      {
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'spending',
+        month: '2026-12',
+      },
+    );
+  });
+
+  it('serializes chronological view in buildRoutePath and omits it for grouped', () => {
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp 1',
+        tab: 'ledger',
+        ledgerView: 'chronological',
+      }),
+      '/groups/grp%201/ledger?view=chronological',
+    );
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp 1',
+        tab: 'ledger',
+        ledgerView: 'grouped',
+      }),
+      '/groups/grp%201/ledger',
+    );
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp 1',
+        tab: 'ledger',
+      }),
+      '/groups/grp%201/ledger',
+    );
   });
 });

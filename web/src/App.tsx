@@ -32,6 +32,7 @@ import {
   type AppRoute,
   type AppTab,
   type ExpenseBackOrigin,
+  type LedgerViewMode,
 } from './lib/router';
 import { formatExpenseTitle } from './lib/expenseLabel';
 import {
@@ -216,6 +217,16 @@ export function App() {
     tags: string[];
     metadataKeys: string[];
   } | null>(null);
+  const [ledgerView, setLedgerView] = useState<LedgerViewMode>(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'ledger' &&
+    initialRoute.ledgerView === 'chronological'
+      ? 'chronological'
+      : 'grouped',
+  );
+  const [chronologicalLoading, setChronologicalLoading] = useState(false);
+  const [chronologicalLoadingMore, setChronologicalLoadingMore] = useState(false);
+  const [chronologicalLoadMoreError, setChronologicalLoadMoreError] = useState('');
   const [showSettled, setShowSettled] = useState(false);
   const [settledLoading, setSettledLoading] = useState(false);
   const [settledLoadingMore, setSettledLoadingMore] = useState(false);
@@ -297,6 +308,8 @@ export function App() {
   activeGroupIdRef.current = activeGroupId;
   const tabRef = useRef<ActiveTab>(tab);
   tabRef.current = tab;
+  const ledgerViewRef = useRef<LedgerViewMode>(ledgerView);
+  ledgerViewRef.current = ledgerView;
   const spendingMonthRef = useRef(spendingMonth);
   spendingMonthRef.current = spendingMonth;
   const spendingInvolvedOnlyRef = useRef(spendingInvolvedOnly);
@@ -431,7 +444,14 @@ export function App() {
               ...(hasNonDefaultMonth ? { month: spendingMonthRef.current } : {}),
               ...(hasInvolvedOnly ? { involvedOnly: true } : {}),
             }
-          : { kind: 'tab', groupId: targetGroupId, tab: nextTab };
+          : nextTab === 'ledger' && ledgerViewRef.current === 'chronological'
+            ? {
+                kind: 'tab',
+                groupId: targetGroupId,
+                tab: 'ledger',
+                ledgerView: 'chronological',
+              }
+            : { kind: 'tab', groupId: targetGroupId, tab: nextTab };
       navigate(route, { replace: options?.replace });
     },
     [applyTabState, navigate],
@@ -647,7 +667,11 @@ export function App() {
     setSettlementBackLabel('Back to Ledger');
     applyTabState('ledger');
     if (gid) {
-      navigate({ kind: 'tab', groupId: gid, tab: 'ledger' });
+      navigate(
+        ledgerViewRef.current === 'chronological'
+          ? { kind: 'tab', groupId: gid, tab: 'ledger', ledgerView: 'chronological' }
+          : { kind: 'tab', groupId: gid, tab: 'ledger' },
+      );
     }
   }, [applyTabState, navigate]);
 
@@ -685,6 +709,35 @@ export function App() {
             ...(hasNonDefaultMonth ? { month: spendingMonthRef.current } : {}),
             ...(next ? { involvedOnly: true } : {}),
           },
+          { replace: true },
+        );
+      }
+    },
+    [navigate],
+  );
+
+  const handleChangeLedgerView = useCallback(
+    (nextView: LedgerViewMode) => {
+      if (nextView === ledgerViewRef.current) {
+        return;
+      }
+      preserveLedgerErrorRef.current = false;
+      setLedgerError('');
+      setLedgerView(nextView);
+      if (activeGroupIdRef.current && tabRef.current === 'ledger') {
+        navigate(
+          nextView === 'chronological'
+            ? {
+                kind: 'tab',
+                groupId: activeGroupIdRef.current,
+                tab: 'ledger',
+                ledgerView: 'chronological',
+              }
+            : {
+                kind: 'tab',
+                groupId: activeGroupIdRef.current,
+                tab: 'ledger',
+              },
           { replace: true },
         );
       }
@@ -807,6 +860,10 @@ export function App() {
     setActiveTag('all');
     setKnownTags([]);
     setGroupSuggestions(null);
+    setLedgerView('grouped');
+    setChronologicalLoading(false);
+    setChronologicalLoadingMore(false);
+    setChronologicalLoadMoreError('');
     setShowSettled(false);
     settledLoadMoreAbortRef.current?.abort();
     settledLoadMoreAbortRef.current = null;
@@ -1026,6 +1083,7 @@ export function App() {
             setImportDraftsError('');
           }
           setTab('ledger');
+          setLedgerView('grouped');
           const canonicalUrl = buildRoutePath({
             kind: 'tab',
             groupId: fallbackId,
@@ -1041,6 +1099,7 @@ export function App() {
           }
           setActiveGroupId(null);
           setTab('ledger');
+          setLedgerView('grouped');
         }
         return;
       }
@@ -1052,6 +1111,7 @@ export function App() {
       let nextRecurringRuleId: string | null = null;
       let nextMonth: string | null = null;
       let nextInvolvedOnly: boolean | null = null;
+      let nextLedgerView: LedgerViewMode | null = null;
       let canonicalRoute: AppRoute | null = null;
 
       if (parsed.kind === 'group-root') {
@@ -1072,6 +1132,8 @@ export function App() {
         if (parsed.tab === 'spending') {
           nextMonth = parsed.month ?? currentYearMonth();
           nextInvolvedOnly = Boolean(parsed.involvedOnly);
+        } else if (parsed.tab === 'ledger') {
+          nextLedgerView = parsed.ledgerView ?? 'grouped';
         }
         canonicalRoute = parsed;
       } else if (parsed.kind === 'expense') {
@@ -1111,6 +1173,7 @@ export function App() {
           nextRecurringRuleId = null;
           nextMonth = null;
           nextInvolvedOnly = null;
+          nextLedgerView = 'grouped';
           canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
         }
       }
@@ -1159,6 +1222,9 @@ export function App() {
       }
       if (nextInvolvedOnly !== null) {
         setSpendingInvolvedOnly(nextInvolvedOnly);
+      }
+      if (nextLedgerView !== null) {
+        setLedgerView(nextLedgerView);
       }
       if (nextTab === 'import') {
         bumpImportDrafts();
@@ -1236,6 +1302,7 @@ export function App() {
         let targetRecurringRuleId: string | null = null;
         let targetMonth: string | undefined;
         let targetInvolvedOnly: boolean | undefined;
+        let targetLedgerView: LedgerViewMode | undefined;
         let canonicalRoute: AppRoute = {
           kind: 'tab',
           groupId: targetGroupId,
@@ -1282,6 +1349,8 @@ export function App() {
               currentRoute.tab === 'spending'
                 ? Boolean(currentRoute.involvedOnly)
                 : undefined;
+            targetLedgerView =
+              currentRoute.tab === 'ledger' ? currentRoute.ledgerView : undefined;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'expense') {
             targetTab = 'ledger';
@@ -1327,6 +1396,9 @@ export function App() {
         }
         if (targetInvolvedOnly !== undefined) {
           setSpendingInvolvedOnly(targetInvolvedOnly);
+        }
+        if (targetLedgerView !== undefined) {
+          setLedgerView(targetLedgerView);
         }
 
         const canonicalUrl = buildRoutePath(canonicalRoute);
@@ -1400,7 +1472,7 @@ export function App() {
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, refreshTick]);
 
-  // Load ledger feed (with optional search/category/tag/include_settled).
+  // Load ledger feed (with optional search/category/tag/view/include_settled).
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId) {
       return;
@@ -1409,8 +1481,13 @@ export function App() {
     settledLoadMoreAbortRef.current = null;
     setSettledLoadingMore(false);
     setSettledLoadMoreError('');
+    setChronologicalLoadingMore(false);
+    setChronologicalLoadMoreError('');
     const controller = new AbortController();
-    if (showSettled) {
+    const isChrono = ledgerView === 'chronological';
+    if (isChrono) {
+      setChronologicalLoading(true);
+    } else if (showSettled) {
       setSettledLoading(true);
     }
     const timer = window.setTimeout(() => {
@@ -1423,7 +1500,8 @@ export function App() {
             q: searchQuery,
             category: activeCategory,
             tag: activeTag,
-            includeSettled: showSettled,
+            view: isChrono ? 'chronological' : undefined,
+            includeSettled: isChrono ? true : showSettled,
           },
           controller.signal,
         )
@@ -1438,6 +1516,7 @@ export function App() {
             setLedgerError('');
           }
           setSettledLoading(false);
+          setChronologicalLoading(false);
           setKnownTags((prev) => {
             const set = new Set(prev);
             for (const r of res.due_recurring) {
@@ -1476,6 +1555,7 @@ export function App() {
             err instanceof Error ? err.message : 'Failed to load ledger.',
           );
           setSettledLoading(false);
+          setChronologicalLoading(false);
         });
     }, searchQuery ? 180 : 0);
 
@@ -1489,6 +1569,7 @@ export function App() {
     searchQuery,
     activeCategory,
     activeTag,
+    ledgerView,
     showSettled,
     refreshTick,
   ]);
@@ -1611,6 +1692,146 @@ export function App() {
     activeCategory,
     activeTag,
     settledLoadingMore,
+  ]);
+
+  const handleLoadMoreChronological = useCallback(() => {
+    if (
+      !activeGroupAuthorized ||
+      !activeGroupId ||
+      ledgerView !== 'chronological' ||
+      chronologicalLoading ||
+      !ledger ||
+      ledger.group_id !== activeGroupId ||
+      !ledger.chronological_has_more ||
+      !ledger.chronological_next_cursor ||
+      chronologicalLoadingMore
+    ) {
+      return;
+    }
+    settledLoadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    settledLoadMoreAbortRef.current = controller;
+    setChronologicalLoadingMore(true);
+    setChronologicalLoadMoreError('');
+    const cursor = ledger.chronological_next_cursor;
+    const targetGroupId = activeGroupId;
+    api
+      .getLedger(
+        targetGroupId,
+        {
+          q: searchQuery,
+          category: activeCategory,
+          tag: activeTag,
+          view: 'chronological',
+          cursor,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setLedger((prev) => {
+          if (!prev || prev.group_id !== targetGroupId) {
+            return prev;
+          }
+          const seenOpenExp = new Set(prev.open_expenses.map((e) => e.id));
+          const seenOpenRef = new Set(prev.open_refunds.map((r) => r.id));
+          const seenOpenAdj = new Set(prev.open_adjustments.map((a) => a.id));
+          const seenOpenSt = new Set(prev.open_settlements.map((s) => s.id));
+          const seenItemIds = new Set(prev.settled_items.map((it) => it.snapshot_id));
+          const seenRefundIds = new Set(prev.settled_refunds.map((rf) => rf.snapshot_id));
+          const seenStKeys = new Set(
+            prev.settled_settlements.map((st) => `${st.id}:${st.checkpoint_id || ''}`),
+          );
+          const seenAdjIds = new Set(prev.settled_adjustments.map((adj) => adj.id));
+
+          return {
+            ...prev,
+            chronological_total_count:
+              res.chronological_total_count ?? prev.chronological_total_count,
+            chronological_has_more: res.chronological_has_more,
+            chronological_next_cursor: res.chronological_next_cursor,
+            open_expenses: [
+              ...prev.open_expenses,
+              ...res.open_expenses.filter((e) => !seenOpenExp.has(e.id)),
+            ],
+            open_refunds: [
+              ...prev.open_refunds,
+              ...res.open_refunds.filter((r) => !seenOpenRef.has(r.id)),
+            ],
+            open_adjustments: [
+              ...prev.open_adjustments,
+              ...res.open_adjustments.filter((a) => !seenOpenAdj.has(a.id)),
+            ],
+            open_settlements: [
+              ...prev.open_settlements,
+              ...res.open_settlements.filter((s) => !seenOpenSt.has(s.id)),
+            ],
+            settled_items: [
+              ...prev.settled_items,
+              ...res.settled_items.filter((it) => !seenItemIds.has(it.snapshot_id)),
+            ],
+            settled_refunds: [
+              ...prev.settled_refunds,
+              ...res.settled_refunds.filter((rf) => !seenRefundIds.has(rf.snapshot_id)),
+            ],
+            settled_settlements: [
+              ...prev.settled_settlements,
+              ...res.settled_settlements.filter(
+                (st) => !seenStKeys.has(`${st.id}:${st.checkpoint_id || ''}`),
+              ),
+            ],
+            settled_adjustments: [
+              ...prev.settled_adjustments,
+              ...res.settled_adjustments.filter((adj) => !seenAdjIds.has(adj.id)),
+            ],
+          };
+        });
+        setKnownTags((prev) => {
+          const set = new Set(prev);
+          for (const e of res.open_expenses) {
+            for (const t of e.tags) set.add(t);
+          }
+          for (const s of res.settled_items) {
+            for (const t of s.tags) set.add(t);
+          }
+          return Array.from(set).sort();
+        });
+        setKnownCategories((prev) => {
+          const map = new Map<string, string>();
+          for (const c of prev) {
+            map.set(c.toLowerCase(), c);
+          }
+          for (const e of res.open_expenses) {
+            if (e.category) map.set(e.category.toLowerCase(), e.category);
+          }
+          for (const s of res.settled_items) {
+            if (s.category) map.set(s.category.toLowerCase(), s.category);
+          }
+          return Array.from(map.values());
+        });
+        setChronologicalLoadingMore(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setChronologicalLoadMoreError(
+          err instanceof Error ? err.message : 'Failed to load older items.',
+        );
+        setChronologicalLoadingMore(false);
+      });
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    ledgerView,
+    chronologicalLoading,
+    ledger,
+    searchQuery,
+    activeCategory,
+    activeTag,
+    chronologicalLoadingMore,
   ]);
 
   // Load monthly net spending summary when Spending tab is active.
@@ -1753,8 +1974,7 @@ export function App() {
     if (groupId === activeGroupId) {
       if (selectedExpenseId) {
         setSelectedExpenseId(null);
-        applyTabState('ledger');
-        navigate({ kind: 'tab', groupId, tab: 'ledger' });
+        switchTab('ledger', { groupId });
       }
       return;
     }
@@ -2719,6 +2939,14 @@ export function App() {
                     }
                     recurringRules={syncedRecurringRules}
                     onBulkEdited={() => bumpRefresh()}
+                    ledgerView={ledgerView}
+                    onChangeLedgerView={handleChangeLedgerView}
+                    chronologicalLoading={chronologicalLoading}
+                    chronologicalLoadingMore={chronologicalLoadingMore}
+                    chronologicalLoadMoreError={chronologicalLoadMoreError}
+                    onLoadMoreChronological={handleLoadMoreChronological}
+                    ledgerViewError={ledgerError}
+                    onRetryLedger={bumpRefresh}
                     showSettled={showSettled}
                     settledLoading={settledLoading}
                     settledLoadingMore={settledLoadingMore}

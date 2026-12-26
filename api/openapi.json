@@ -234,6 +234,9 @@
           "description": {
             "type": "string"
           },
+          "expense_date": {
+            "type": "string"
+          },
           "expense_id": {
             "type": "string"
           },
@@ -3440,6 +3443,16 @@
               "null"
             ]
           },
+          "chronological_has_more": {
+            "type": "boolean"
+          },
+          "chronological_next_cursor": {
+            "type": "string"
+          },
+          "chronological_total_count": {
+            "format": "int64",
+            "type": "integer"
+          },
           "currency": {
             "type": "string"
           },
@@ -3564,6 +3577,9 @@
           },
           "simplify_debts": {
             "type": "boolean"
+          },
+          "view": {
+            "type": "string"
           },
           "your_balance_minor": {
             "format": "int64",
@@ -8243,7 +8259,7 @@
     },
     "/api/groups/{groupId}/ledger": {
       "get": {
-        "description": "Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Search and tag filters never alter balance totals.",
+        "description": "Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Pass view=chronological for flat transaction-date DESC ordering and cursor pagination across open and settled items. Search, category, and tag filters never alter balance totals.",
         "operationId": "get-group-ledger",
         "parameters": [
           {
@@ -8290,12 +8306,45 @@
             }
           },
           {
-            "description": "Include settled items beneath checkpoints",
+            "description": "Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items)",
+            "explode": false,
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "description": "Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items)",
+              "maxLength": 32,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max entries per page when view=chronological (default 100, max 300)",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "Max entries per page when view=chronological (default 100, max 300)",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional opaque flat date-based pagination cursor returned as chronological_next_cursor when view=chronological",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "Optional opaque flat date-based pagination cursor returned as chronological_next_cursor when view=chronological",
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Include settled items beneath checkpoints (always included when view=chronological)",
             "explode": false,
             "in": "query",
             "name": "include_settled",
             "schema": {
-              "description": "Include settled items beneath checkpoints",
+              "description": "Include settled items beneath checkpoints (always included when view=chronological)",
               "type": "boolean"
             }
           },

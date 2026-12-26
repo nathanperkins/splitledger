@@ -453,7 +453,7 @@ export interface paths {
         };
         /**
          * Get group ledger feed
-         * @description Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Search and tag filters never alter balance totals.
+         * @description Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Pass view=chronological for flat transaction-date DESC ordering and cursor pagination across open and settled items. Search, category, and tag filters never alter balance totals.
          */
         get: operations["get-group-ledger"];
         put?: never;
@@ -1237,6 +1237,7 @@ export interface components {
             /** Format: int64 */
             delta_minor: number;
             description: string;
+            expense_date?: string;
             expense_id: string;
             group_id: string;
             icon: string;
@@ -2314,6 +2315,10 @@ export interface components {
             readonly $schema?: string;
             balances: components["schemas"]["MemberBalanceDTO"][] | null;
             checkpoints: components["schemas"]["UserCheckpointDTO"][] | null;
+            chronological_has_more?: boolean;
+            chronological_next_cursor?: string;
+            /** Format: int64 */
+            chronological_total_count?: number;
             currency: string;
             due_recurring: components["schemas"]["RecurringRuleDTO"][] | null;
             group_id: string;
@@ -2335,6 +2340,7 @@ export interface components {
             settled_settlements: components["schemas"]["SettledSettlementDTO"][] | null;
             simplified_transfers: components["schemas"]["TransferSuggestionDTO"][] | null;
             simplify_debts: boolean;
+            view?: string;
             /** Format: int64 */
             your_balance_minor: number;
         };
@@ -4355,7 +4361,13 @@ export interface operations {
                 category?: string;
                 /** @description Exact tag filter */
                 tag?: string;
-                /** @description Include settled items beneath checkpoints */
+                /** @description Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items) */
+                view?: string;
+                /** @description Max entries per page when view=chronological (default 100, max 300) */
+                limit?: number;
+                /** @description Optional opaque flat date-based pagination cursor returned as chronological_next_cursor when view=chronological */
+                cursor?: string;
+                /** @description Include settled items beneath checkpoints (always included when view=chronological) */
                 include_settled?: boolean;
                 /** @description Max settled cycles per page when include_settled=true (default 5, max 20) */
                 settled_cycles_limit?: number;

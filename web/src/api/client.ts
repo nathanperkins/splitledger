@@ -514,6 +514,7 @@ const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
   settled_adjustments: raw.settled_adjustments ?? [],
   settled_has_more: Boolean(raw.settled_has_more),
   settled_cycles: raw.settled_cycles ?? [],
+  chronological_has_more: Boolean(raw.chronological_has_more),
 });
 
 const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({
@@ -795,6 +796,9 @@ export const api = {
       q?: string;
       category?: string;
       tag?: string;
+      view?: 'grouped' | 'chronological';
+      limit?: number;
+      cursor?: string;
       includeSettled?: boolean;
       settledCyclesLimit?: number;
       settledItemsLimit?: number;
@@ -813,7 +817,15 @@ export const api = {
     if (params.tag && params.tag.trim() && params.tag !== 'all') {
       qs.set('tag', params.tag.trim());
     }
-    if (params.includeSettled) {
+    if (params.view === 'chronological') {
+      qs.set('view', 'chronological');
+      if (params.limit && params.limit > 0) {
+        qs.set('limit', String(params.limit));
+      }
+      if (params.cursor && params.cursor.trim()) {
+        qs.set('cursor', params.cursor.trim());
+      }
+    } else if (params.includeSettled) {
       qs.set('include_settled', 'true');
       if (params.settledCyclesLimit && params.settledCyclesLimit > 0) {
         qs.set('settled_cycles_limit', String(params.settledCyclesLimit));

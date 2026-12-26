@@ -29,12 +29,27 @@ import {
 import { formatShortDate, getEventYearMonth } from '../lib/dates';
 import { resetFieldAriaInvalid } from '../lib/formValidation';
 import { formatFrequencyRepeatDetail } from '../lib/recurring';
+import type { LedgerViewMode } from '../lib/router';
 import { BulkEditDialog } from './BulkEditDialog';
 import { DateBadge, MonthDivider } from './DateBadge';
 import { EmojiReactions } from './EmojiReactions';
 import { UserAvatar } from './UserAvatar';
 
 const MAX_BULK_SELECT = 200;
+
+function adjustmentSortDate(adj: AdjustmentDTO): string {
+  if (adj.expense_date && adj.expense_date.trim()) {
+    return adj.expense_date.trim();
+  }
+  if (adj.settled_date && adj.settled_date.trim()) {
+    return adj.settled_date.trim();
+  }
+  const created = adj.created_at?.trim() ?? '';
+  if (created.length >= 10 && created[4] === '-' && created[7] === '-') {
+    return created.slice(0, 10);
+  }
+  return '';
+}
 
 interface LedgerFeedProps {
   groupId?: string;
@@ -52,6 +67,14 @@ interface LedgerFeedProps {
   availableMetadataKeys?: string[];
   recurringRules?: RecurringRuleDTO[];
   onBulkEdited?: (result: BulkUpdateExpensesResult) => void;
+  ledgerView?: LedgerViewMode;
+  onChangeLedgerView?: (view: LedgerViewMode) => void;
+  chronologicalLoading?: boolean;
+  chronologicalLoadingMore?: boolean;
+  chronologicalLoadMoreError?: string;
+  onLoadMoreChronological?: () => void;
+  ledgerViewError?: string;
+  onRetryLedger?: () => void;
   showSettled: boolean;
   settledLoading: boolean;
   settledLoadingMore?: boolean;
@@ -343,6 +366,14 @@ export function LedgerFeed({
   availableMetadataKeys = [],
   recurringRules = [],
   onBulkEdited,
+  ledgerView = 'grouped',
+  onChangeLedgerView,
+  chronologicalLoading = false,
+  chronologicalLoadingMore = false,
+  chronologicalLoadMoreError = '',
+  onLoadMoreChronological,
+  ledgerViewError = '',
+  onRetryLedger,
   showSettled,
   settledLoading,
   settledLoadingMore = false,
@@ -361,6 +392,10 @@ export function LedgerFeed({
   busyRecurringIds,
 }: LedgerFeedProps) {
   const effectiveGroupId = groupId ?? ledger.group_id;
+  const isChronological = ledgerView === 'chronological';
+  const loadedView: LedgerViewMode =
+    ledger.view === 'chronological' ? 'chronological' : 'grouped';
+  const viewMismatch = loadedView !== ledgerView;
   const bulkEditEnabled = Boolean(effectiveGroupId && onBulkEdited);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -378,10 +413,17 @@ export function LedgerFeed({
   }, [effectiveGroupId]);
 
   const { visibleSelectableIds, visibleSettledIdSet } = useMemo(() => {
+    if (viewMismatch) {
+      return {
+        visibleSelectableIds: [],
+        visibleSettledIdSet: new Set<string>(),
+      };
+    }
     const openIds = ledger.open_expenses.map((e) => e.id);
-    const settledIds = showSettled
-      ? ledger.settled_items.map((item) => item.expense_id)
-      : [];
+    const settledIds =
+      showSettled || isChronological
+        ? ledger.settled_items.map((item) => item.expense_id)
+        : [];
     const seen = new Set<string>();
     const ordered: string[] = [];
     const settledSet = new Set<string>();
@@ -402,7 +444,7 @@ export function LedgerFeed({
       visibleSelectableIds: ordered,
       visibleSettledIdSet: settledSet,
     };
-  }, [ledger.open_expenses, ledger.settled_items, showSettled]);
+  }, [ledger.open_expenses, ledger.settled_items, showSettled, isChronological, viewMismatch]);
 
   const visibleSelectableSet = useMemo(
     () => new Set(visibleSelectableIds),
@@ -587,6 +629,7 @@ export function LedgerFeed({
     const baselineShare = adj.baseline_splits[currentUserId] ?? 0;
     const updatedShare = adj.updated_splits[currentUserId] ?? 0;
     const isReversal = adj.kind === 'reversal';
+    const badgeDate = isChronological ? adjustmentSortDate(adj) || adj.created_at : adj.created_at;
     return (
       <article key={adj.id} className="ledger-card ledger-card-adj">
         <button
@@ -595,7 +638,7 @@ export function LedgerFeed({
           onClick={() => onOpenExpense(adj.expense_id)}
         >
           <div className="card-main card-main-expense">
-            <DateBadge date={adj.created_at} />
+            <DateBadge date={badgeDate} />
             <div className="card-left">
               <div className="card-title-row">
                 <span>
@@ -603,12 +646,18 @@ export function LedgerFeed({
                   {adj.icon ? `${adj.icon} ` : ''}
                   {adj.description}
                 </span>
-                <span className="badge badge-warn">Above settlement line</span>
+                <span className="badge badge-warn">
+                  {isChronological ? 'Open adjustment' : 'Above settlement line'}
+                </span>
               </div>
               <div className="card-meta">
-                {adj.baseline_settled_date
-                  ? `Settled (${formatShortDate(adj.baseline_settled_date)})`
-                  : 'Settled'}
+                {isChronological
+                  ? adj.baseline_settled_date
+                    ? `Post-settlement change to item settled ${formatShortDate(adj.baseline_settled_date)}`
+                    : 'Post-settlement change'
+                  : adj.baseline_settled_date
+                    ? `Settled (${formatShortDate(adj.baseline_settled_date)})`
+                    : 'Settled'}
               </div>
             </div>
             {renderAdjustmentCardRight(adj)}
@@ -898,6 +947,9 @@ export function LedgerFeed({
                 </span>
               );
             })()}
+            {isChronological && (
+              <span className="badge badge-status-open">Open</span>
+            )}
             {fxBadge && (
               <span
                 className="badge badge-fx tabular"
@@ -1011,6 +1063,9 @@ export function LedgerFeed({
                 <span>
                   <span aria-hidden="true">↩</span> {formatRefundTitle(ref.description, ref.expense_description)}
                 </span>
+                {isChronological && (
+                  <span className="badge badge-status-open">Open</span>
+                )}
                 <span className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}>
                   {isPending ? 'Pending credit' : 'Linked refund'}
                 </span>
@@ -1081,6 +1136,18 @@ export function LedgerFeed({
                 </span>
               );
             })()}
+            {isChronological && (
+              <span
+                className="badge badge-status-settled"
+                title={
+                  item.settled_date
+                    ? `Settled ${formatShortDate(item.settled_date)}`
+                    : undefined
+                }
+              >
+                Settled
+              </span>
+            )}
             {item.split_mode === 'personal' &&
               Object.values(item.splits ?? {}).filter((v) => v > 0).length <= 1 && (
                 <span className="badge">Personal</span>
@@ -1162,6 +1229,9 @@ export function LedgerFeed({
                 <span>
                   <span aria-hidden="true">↩</span> {formatRefundTitle(sr.description)}
                 </span>
+                {isChronological && (
+                  <span className="badge badge-status-settled">Settled</span>
+                )}
                 <span className="badge badge-ok">Refund</span>
               </div>
               {settledMeta && <div className="card-meta">{settledMeta}</div>}
@@ -1177,6 +1247,70 @@ export function LedgerFeed({
             })}
           </div>
         </button>
+      </article>
+    );
+  };
+
+  const renderOpenSettlementCard = (st: SettlementDTO) => {
+    const notInvolved = st.caller_involved === false;
+    const fromLabel =
+      st.from_user_id === currentUserId
+        ? 'You'
+        : st.from_name || memberNames[st.from_user_id] || 'Someone';
+    const toLabel =
+      st.to_user_id === currentUserId
+        ? 'you'
+        : st.to_name || memberNames[st.to_user_id] || 'Someone';
+    const fxBadge = formatForeignBadge(
+      st.original_amount_minor,
+      st.original_currency,
+      st.amount_minor,
+      st.currency || groupCurrency,
+    );
+    return (
+      <article
+        key={st.id}
+        className={`ledger-card ledger-card-settlement${notInvolved ? ' ledger-card-non-participant' : ''}`}
+      >
+        <div className="card-main card-main-expense">
+          <DateBadge date={st.settled_date} />
+          <div className="card-left">
+            <div className="card-title-row">
+              <span>
+                <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
+              </span>
+              {isChronological && (
+                <span className="badge badge-status-open">Open</span>
+              )}
+              <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
+              {fxBadge && (
+                <span
+                  className="badge badge-fx tabular"
+                  title={
+                    st.fx_rate
+                      ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}`
+                      : undefined
+                  }
+                >
+                  {fxBadge}
+                </span>
+              )}
+            </div>
+            <div className="card-meta">
+              {notInvolved
+                ? `Open between ${fromLabel} and ${toLabel}`
+                : `Open until balance hits ${zeroStr}`}
+            </div>
+          </div>
+          {renderPaymentCardRight({
+            fromUserId: st.from_user_id,
+            fromName: st.from_name,
+            toUserId: st.to_user_id,
+            toName: st.to_name,
+            amountMinor: st.amount_minor,
+            notInvolved,
+          })}
+        </div>
       </article>
     );
   };
@@ -1205,6 +1339,9 @@ export function LedgerFeed({
               <span>
                 <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
               </span>
+              {isChronological && (
+                <span className="badge badge-status-settled">Settled</span>
+              )}
               <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
               {fxBadge && (
                 <span
@@ -1237,6 +1374,9 @@ export function LedgerFeed({
     const baselineShare = adj.baseline_splits[currentUserId] ?? 0;
     const updatedShare = adj.updated_splits[currentUserId] ?? 0;
     const isReversal = adj.kind === 'reversal';
+    const badgeDate = isChronological
+      ? adjustmentSortDate(adj) || adj.settled_date || adj.created_at
+      : adj.settled_date || adj.created_at;
     return (
       <article
         key={adj.id}
@@ -1248,7 +1388,7 @@ export function LedgerFeed({
           onClick={() => onOpenExpense(adj.expense_id)}
         >
           <div className="card-main card-main-expense">
-            <DateBadge date={adj.settled_date || adj.created_at} />
+            <DateBadge date={badgeDate} />
             <div className="card-left">
               <div className="card-title-row">
                 <span>
@@ -1256,6 +1396,9 @@ export function LedgerFeed({
                   {adj.icon ? `${adj.icon} ` : ''}
                   {adj.description}
                 </span>
+                {isChronological && (
+                  <span className="badge badge-status-settled">Settled adjustment</span>
+                )}
               </div>
               <div className="card-meta">
                 From {formatShortDate(adj.baseline_settled_date)}
@@ -1520,19 +1663,142 @@ export function LedgerFeed({
   const hideSettledLabel =
     ledger.settled_count > 0 ? 'Hide settled items ▴' : 'Hide settled history ▴';
 
+  // Flat chronological timeline across ALL open and settled items, matching backend sort order:
+  // (transaction date DESC, created_at DESC, kindRank ASC, id DESC).
+  // Adjustments are placed at their parent item's live transaction date.
+  type ChronologicalEntry =
+    | { kind: 'open_adjustment'; kindRank: 0; date: string; createdAt: string; id: string; item: AdjustmentDTO }
+    | { kind: 'settled_adjustment'; kindRank: 1; date: string; createdAt: string; id: string; item: AdjustmentDTO }
+    | { kind: 'open_expense'; kindRank: 2; date: string; createdAt: string; id: string; item: OpenExpenseSummaryDTO }
+    | { kind: 'settled_expense'; kindRank: 3; date: string; createdAt: string; id: string; item: SettledItemDTO }
+    | { kind: 'open_refund'; kindRank: 4; date: string; createdAt: string; id: string; item: RefundDTO }
+    | { kind: 'settled_refund'; kindRank: 5; date: string; createdAt: string; id: string; item: SettledRefundDTO }
+    | { kind: 'open_settlement'; kindRank: 6; date: string; createdAt: string; id: string; item: SettlementDTO }
+    | { kind: 'settled_settlement'; kindRank: 7; date: string; createdAt: string; id: string; item: SettledSettlementDTO };
+
+  const chronologicalTimeline: ChronologicalEntry[] =
+    isChronological && !viewMismatch
+      ? [
+        ...ledger.open_adjustments.map((item) => ({
+          kind: 'open_adjustment' as const,
+          kindRank: 0 as const,
+          date: adjustmentSortDate(item),
+          createdAt: item.created_at,
+          id: item.id,
+          item,
+        })),
+        ...ledger.settled_adjustments.map((item) => ({
+          kind: 'settled_adjustment' as const,
+          kindRank: 1 as const,
+          date: adjustmentSortDate(item),
+          createdAt: item.created_at,
+          id: item.id,
+          item,
+        })),
+        ...ledger.open_expenses.map((item) => ({
+          kind: 'open_expense' as const,
+          kindRank: 2 as const,
+          date: item.expense_date,
+          createdAt: item.created_at,
+          id: item.id,
+          item,
+        })),
+        ...ledger.settled_items.map((item) => ({
+          kind: 'settled_expense' as const,
+          kindRank: 3 as const,
+          date: item.expense_date,
+          createdAt: item.created_at,
+          id: item.snapshot_id,
+          item,
+        })),
+        ...ledger.open_refunds.map((item) => ({
+          kind: 'open_refund' as const,
+          kindRank: 4 as const,
+          date: item.refund_date,
+          createdAt: item.created_at,
+          id: item.id,
+          item,
+        })),
+        ...ledger.settled_refunds.map((item) => ({
+          kind: 'settled_refund' as const,
+          kindRank: 5 as const,
+          date: item.refund_date,
+          createdAt: item.created_at,
+          id: item.snapshot_id,
+          item,
+        })),
+        ...ledger.open_settlements.map((item) => ({
+          kind: 'open_settlement' as const,
+          kindRank: 6 as const,
+          date: item.settled_date,
+          createdAt: item.created_at,
+          id: item.id,
+          item,
+        })),
+        ...ledger.settled_settlements.map((item) => ({
+          kind: 'settled_settlement' as const,
+          kindRank: 7 as const,
+          date: item.settled_date,
+          createdAt: item.created_at,
+          id: `${item.id}:${item.checkpoint_id || ''}`,
+          item,
+        })),
+      ].sort((a, b) => {
+        if (a.date !== b.date) {
+          return a.date < b.date ? 1 : -1;
+        }
+        if (a.createdAt !== b.createdAt) {
+          return a.createdAt < b.createdAt ? 1 : -1;
+        }
+        if (a.kindRank !== b.kindRank) {
+          return a.kindRank - b.kindRank;
+        }
+        if (a.id !== b.id) {
+          return a.id < b.id ? 1 : -1;
+        }
+        return 0;
+      })
+    : [];
+
   // Emit a MonthDivider only when the month actually changes between chronological
-  // entries across the feed (skipping the initial month at the top and avoiding
-  // duplicates across the open/settled and settlement-cycle boundaries).
+  // entries across the feed (skipping the initial month at the top in grouped mode
+  // and showing every month header including the first in chronological mode).
   let lastYearMonth = '';
-  const maybeMonthDivider = (dateStr: string) => {
+  const maybeMonthDivider = (dateStr: string, includeFirst = false) => {
     const ym = getEventYearMonth(dateStr);
     if (!ym) {
       return null;
     }
-    const show = lastYearMonth !== '' && ym !== lastYearMonth;
+    const show = includeFirst
+      ? ym !== lastYearMonth
+      : lastYearMonth !== '' && ym !== lastYearMonth;
     lastYearMonth = ym;
     return show ? <MonthDivider yearMonth={ym} /> : null;
   };
+
+  const renderChronologicalEntry = (entry: ChronologicalEntry) => {
+    switch (entry.kind) {
+      case 'open_adjustment':
+        return renderAdjustmentCard(entry.item);
+      case 'settled_adjustment':
+        return renderSettledAdjustmentCard(entry.item);
+      case 'open_expense':
+        return renderOpenExpenseCard(entry.item);
+      case 'settled_expense':
+        return renderSettledItemCard(entry.item);
+      case 'open_refund':
+        return renderOpenRefundCard(entry.item);
+      case 'settled_refund':
+        return renderSettledRefundCard(entry.item);
+      case 'open_settlement':
+        return renderOpenSettlementCard(entry.item);
+      case 'settled_settlement':
+        return renderSettledSettlementCard(entry.item);
+    }
+  };
+
+  const chronologicalLoadedCount = chronologicalTimeline.length;
+  const chronologicalTotalCount = ledger.chronological_total_count ?? 0;
 
   return (
     <div className="stack-md">
@@ -1566,6 +1832,26 @@ export function LedgerFeed({
               </option>
             ))}
           </select>
+          {onChangeLedgerView && (
+            <div className="ledger-view-toggle" role="group" aria-label="Ledger order">
+              <button
+                type="button"
+                className="ledger-view-toggle-btn"
+                aria-pressed={!isChronological}
+                onClick={() => onChangeLedgerView('grouped')}
+              >
+                By cycle
+              </button>
+              <button
+                type="button"
+                className="ledger-view-toggle-btn"
+                aria-pressed={isChronological}
+                onClick={() => onChangeLedgerView('chronological')}
+              >
+                Chronological
+              </button>
+            </div>
+          )}
         </div>
         <div className="tag-row">
           <div className="tag-chips" role="group" aria-label="Filter by tag">
@@ -1682,232 +1968,286 @@ export function LedgerFeed({
         </div>
       )}
 
-      {showOpenSection && (
-        <>
-          <div className="section-label">
-            <span>
-              Open · Above {latestCP ? 'Your Settlement Line' : 'First Settlement'}
-            </span>
-          </div>
-
-          {hasOpenItems ? (
-            <div className="feed-list">
-              {ledger.due_recurring.map((rule) => (
-                <RecurringSuggestionCard
-                  key={rule.id}
-                  rule={rule}
-                  currency={groupCurrency}
-                  payerUser={resolveAvatarUser(rule.paid_by_user_id, rule.paid_by_name)}
-                  payerName={
-                    rule.paid_by_user_id === currentUserId
-                      ? 'You'
-                      : rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'
-                  }
-                  busy={busyRecurringIds.has(rule.id)}
-                  onConfirm={onConfirmRecurring}
-                  onSkip={onSkipRecurring}
-                  onStop={onStopRecurring}
-                  onOpen={onOpenRecurring}
-                />
-              ))}
-              {ledger.open_adjustments.map(renderAdjustmentCard)}
-              {openTimeline.map((entry) => (
-                <Fragment key={`${entry.kind}:${entry.item.id}`}>
-                  {maybeMonthDivider(entry.date)}
-                  {entry.kind === 'expense'
-                    ? renderOpenExpenseCard(entry.item)
-                    : renderOpenRefundCard(entry.item)}
-                </Fragment>
-              ))}
-              {ledger.open_settlements.map((st) => {
-                const notInvolved = st.caller_involved === false;
-                const fromLabel =
-                  st.from_user_id === currentUserId
-                    ? 'You'
-                    : st.from_name || memberNames[st.from_user_id] || 'Someone';
-                const toLabel =
-                  st.to_user_id === currentUserId
-                    ? 'you'
-                    : st.to_name || memberNames[st.to_user_id] || 'Someone';
-                const fxBadge = formatForeignBadge(
-                  st.original_amount_minor,
-                  st.original_currency,
-                  st.amount_minor,
-                  st.currency || groupCurrency,
-                );
-                return (
-                  <article
-                    key={st.id}
-                    className={`ledger-card ledger-card-settlement${notInvolved ? ' ledger-card-non-participant' : ''}`}
-                  >
-                    <div className="card-main card-main-expense">
-                      <DateBadge date={st.settled_date} />
-                      <div className="card-left">
-                        <div className="card-title-row">
-                          <span>
-                            <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
-                          </span>
-                          <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
-                          {fxBadge && (
-                            <span
-                              className="badge badge-fx tabular"
-                              title={
-                                st.fx_rate
-                                  ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}`
-                                  : undefined
-                              }
-                            >
-                              {fxBadge}
-                            </span>
-                          )}
-                        </div>
-                        <div className="card-meta">
-                          {notInvolved
-                            ? `Open between ${fromLabel} and ${toLabel}`
-                            : `Open until balance hits ${zeroStr}`}
-                        </div>
-                      </div>
-                      {renderPaymentCardRight({
-                        fromUserId: st.from_user_id,
-                        fromName: st.from_name,
-                        toUserId: st.to_user_id,
-                        toName: st.to_name,
-                        amountMinor: st.amount_minor,
-                        notInvolved,
-                      })}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="empty-cycle">
-              {hasFilter
-                ? 'No open items match your current filter.'
-                : hasSettledHistory
-                  ? 'All items in this group are settled. Click Show more below to view settled history.'
-                  : 'No expenses yet — click + Add Expense to record your first shared expense.'}
-            </div>
-          )}
-        </>
-      )}
-
-      {latestCP && renderSettlementLine(latestCP, true)}
-
-      {hasSettledHistory && (
-        <>
-          <div className="settled-toggle-wrap">
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-expanded={showSettled}
-              onClick={onToggleSettled}
-            >
-              {settledLoading
-                ? 'Loading settled items…'
-                : showSettled
-                  ? hideSettledLabel
-                  : showMoreLabel}
-            </button>
-          </div>
-
-          {showSettled && (
-            <div className="settled-history-groups">
-              {checkpointGroups.length > 0 || hasOrphanSettled ? (
-                <>
-                  {checkpointGroups.map(({ cp, index, closingSettlement, adjustments, timeline }) => {
-                    const firstCycleDate =
-                      closingSettlement?.settled_date ||
-                      adjustments[0]?.settled_date ||
-                      adjustments[0]?.created_at ||
-                      timeline[0]?.date ||
-                      '';
-                    const cycleBoundaryDivider = firstCycleDate
-                      ? maybeMonthDivider(firstCycleDate)
-                      : null;
-                    return (
-                      <div
-                        key={cp.id}
-                        className="settled-cycle-group"
-                        data-cycle-label={cp.label}
-                      >
-                        {cycleBoundaryDivider}
-                        {index > 0 && renderSettlementLine(cp, false)}
-                        {closingSettlement && (
-                          <>
-                            {maybeMonthDivider(closingSettlement.settled_date)}
-                            {renderSettledSettlementCard(closingSettlement)}
-                          </>
-                        )}
-                        {adjustments.map((adj) => (
-                          <Fragment key={adj.id}>
-                            {maybeMonthDivider(adj.settled_date || adj.created_at)}
-                            {renderSettledAdjustmentCard(adj)}
-                          </Fragment>
-                        ))}
-                        {timeline.map((entry) => (
-                          <Fragment key={`${entry.kind}:${entry.id}`}>
-                            {maybeMonthDivider(entry.date)}
-                            {entry.kind === 'expense'
-                              ? renderSettledItemCard(entry.item)
-                              : entry.kind === 'refund'
-                                ? renderSettledRefundCard(entry.item)
-                                : renderSettledSettlementCard(entry.item)}
-                          </Fragment>
-                        ))}
-                      </div>
-                    );
-                  })}
-                  {hasOrphanSettled && (
-                    <div className="settled-cycle-group" data-cycle-label="other">
-                      <h3 className="settled-fallback-heading">
-                        {ledger.checkpoints.length > 0
-                          ? 'Other settled history'
-                          : 'Settled by other members'}
-                      </h3>
-                      {orphanAdjustments.map(renderSettledAdjustmentCard)}
-                      {orphanTimeline.map((entry) => (
-                        <Fragment key={`${entry.kind}:${entry.id}`}>
-                          {maybeMonthDivider(entry.date)}
-                          {entry.kind === 'expense'
-                            ? renderSettledItemCard(entry.item)
-                            : entry.kind === 'refund'
-                              ? renderSettledRefundCard(entry.item)
-                              : renderSettledSettlementCard(entry.item)}
-                        </Fragment>
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="empty-cycle">
-                  {hasFilter
-                    ? 'No settled items match your current filter.'
-                    : 'No settled snapshots recorded yet.'}
-                </div>
-              )}
-              {ledger.settled_has_more && onLoadMoreSettled && (
-                <div className="settled-load-more-wrap">
-                  {settledLoadMoreError && (
-                    <div className="alert alert-danger" role="alert">
-                      {settledLoadMoreError}
-                    </div>
-                  )}
+      {viewMismatch ? (
+        <div className="stack-md" data-ledger-view={isChronological ? 'chronological' : 'grouped'}>
+          {ledgerViewError && !chronologicalLoading ? (
+            <div className="empty-cycle stack-sm" role="alert">
+              <div>
+                Failed to load {isChronological ? 'chronological' : 'cycle-grouped'} ledger.
+              </div>
+              {onRetryLedger && (
+                <div>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    disabled={settledLoadingMore || settledLoading}
-                    onClick={onLoadMoreSettled}
+                    onClick={onRetryLedger}
                   >
-                    {settledLoadingMore
-                      ? 'Loading older settled items…'
-                      : partialSettledCycle
-                        ? `Show more settled items (${formatNum(partialSettledCycle.loaded_items)} of ${formatNum(partialSettledCycle.total_items)})`
-                        : 'Load older settled items'}
+                    Retry
                   </button>
                 </div>
               )}
             </div>
+          ) : (
+            <div className="empty-cycle" role="status">
+              {isChronological ? 'Loading chronological ledger…' : 'Loading ledger…'}
+            </div>
+          )}
+        </div>
+      ) : isChronological ? (
+        <div className="stack-md" data-ledger-view="chronological">
+          {ledger.due_recurring.length > 0 && (
+            <>
+              <div className="section-label">
+                <span>Due recurring bills</span>
+              </div>
+              <div className="feed-list">
+                {ledger.due_recurring.map((rule) => (
+                  <RecurringSuggestionCard
+                    key={rule.id}
+                    rule={rule}
+                    currency={groupCurrency}
+                    payerUser={resolveAvatarUser(rule.paid_by_user_id, rule.paid_by_name)}
+                    payerName={
+                      rule.paid_by_user_id === currentUserId
+                        ? 'You'
+                        : rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'
+                    }
+                    busy={busyRecurringIds.has(rule.id)}
+                    onConfirm={onConfirmRecurring}
+                    onSkip={onSkipRecurring}
+                    onStop={onStopRecurring}
+                    onOpen={onOpenRecurring}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+
+          <div className="section-label">
+            <span>Chronological · By transaction date</span>
+            {!chronologicalLoading && chronologicalTotalCount > 0 && (
+              <span className="tabular muted">
+                {formatNum(chronologicalLoadedCount)} of {formatNum(chronologicalTotalCount)}
+              </span>
+            )}
+          </div>
+
+          {chronologicalLoading ? (
+            <div className="empty-cycle" role="status">
+              Loading chronological ledger…
+            </div>
+          ) : chronologicalTimeline.length > 0 ? (
+            <div className="feed-list">
+              {chronologicalTimeline.map((entry) => (
+                <Fragment key={`${entry.kind}:${entry.id}`}>
+                  {maybeMonthDivider(entry.date, true)}
+                  {renderChronologicalEntry(entry)}
+                </Fragment>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-cycle">
+              {hasFilter
+                ? 'No recorded items match your current filter.'
+                : ledger.due_recurring.length > 0
+                  ? 'No recorded expenses yet.'
+                  : 'No expenses yet — click + Add Expense to record your first shared expense.'}
+            </div>
+          )}
+
+          {!chronologicalLoading && ledger.chronological_has_more && onLoadMoreChronological && (
+            <div className="settled-load-more-wrap">
+              {chronologicalLoadMoreError && (
+                <div className="alert alert-danger" role="alert">
+                  {chronologicalLoadMoreError}
+                </div>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={chronologicalLoadingMore || chronologicalLoading}
+                onClick={onLoadMoreChronological}
+              >
+                {chronologicalLoadingMore
+                  ? 'Loading older items…'
+                  : chronologicalTotalCount > 0
+                    ? `Load more (${formatNum(chronologicalLoadedCount)} of ${formatNum(chronologicalTotalCount)})`
+                    : 'Load more'}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {showOpenSection && (
+            <>
+              <div className="section-label">
+                <span>
+                  Open · Above {latestCP ? 'Your Settlement Line' : 'First Settlement'}
+                </span>
+              </div>
+
+              {hasOpenItems ? (
+                <div className="feed-list">
+                  {ledger.due_recurring.map((rule) => (
+                    <RecurringSuggestionCard
+                      key={rule.id}
+                      rule={rule}
+                      currency={groupCurrency}
+                      payerUser={resolveAvatarUser(rule.paid_by_user_id, rule.paid_by_name)}
+                      payerName={
+                        rule.paid_by_user_id === currentUserId
+                          ? 'You'
+                          : rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'
+                      }
+                      busy={busyRecurringIds.has(rule.id)}
+                      onConfirm={onConfirmRecurring}
+                      onSkip={onSkipRecurring}
+                      onStop={onStopRecurring}
+                      onOpen={onOpenRecurring}
+                    />
+                  ))}
+                  {ledger.open_adjustments.map(renderAdjustmentCard)}
+                  {openTimeline.map((entry) => (
+                    <Fragment key={`${entry.kind}:${entry.item.id}`}>
+                      {maybeMonthDivider(entry.date)}
+                      {entry.kind === 'expense'
+                        ? renderOpenExpenseCard(entry.item)
+                        : renderOpenRefundCard(entry.item)}
+                    </Fragment>
+                  ))}
+                  {ledger.open_settlements.map(renderOpenSettlementCard)}
+                </div>
+              ) : (
+                <div className="empty-cycle">
+                  {hasFilter
+                    ? 'No open items match your current filter.'
+                    : hasSettledHistory
+                      ? 'All items in this group are settled. Click Show more below to view settled history.'
+                      : 'No expenses yet — click + Add Expense to record your first shared expense.'}
+                </div>
+              )}
+            </>
+          )}
+
+          {latestCP && renderSettlementLine(latestCP, true)}
+
+          {hasSettledHistory && (
+            <>
+              <div className="settled-toggle-wrap">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-expanded={showSettled}
+                  onClick={onToggleSettled}
+                >
+                  {settledLoading
+                    ? 'Loading settled items…'
+                    : showSettled
+                      ? hideSettledLabel
+                      : showMoreLabel}
+                </button>
+              </div>
+
+              {showSettled && (
+                <div className="settled-history-groups">
+                  {checkpointGroups.length > 0 || hasOrphanSettled ? (
+                    <>
+                      {checkpointGroups.map(({ cp, index, closingSettlement, adjustments, timeline }) => {
+                        const firstCycleDate =
+                          closingSettlement?.settled_date ||
+                          adjustments[0]?.settled_date ||
+                          adjustments[0]?.created_at ||
+                          timeline[0]?.date ||
+                          '';
+                        const cycleBoundaryDivider = firstCycleDate
+                          ? maybeMonthDivider(firstCycleDate)
+                          : null;
+                        return (
+                          <div
+                            key={cp.id}
+                            className="settled-cycle-group"
+                            data-cycle-label={cp.label}
+                          >
+                            {cycleBoundaryDivider}
+                            {index > 0 && renderSettlementLine(cp, false)}
+                            {closingSettlement && (
+                              <>
+                                {maybeMonthDivider(closingSettlement.settled_date)}
+                                {renderSettledSettlementCard(closingSettlement)}
+                              </>
+                            )}
+                            {adjustments.map((adj) => (
+                              <Fragment key={adj.id}>
+                                {maybeMonthDivider(adj.settled_date || adj.created_at)}
+                                {renderSettledAdjustmentCard(adj)}
+                              </Fragment>
+                            ))}
+                            {timeline.map((entry) => (
+                              <Fragment key={`${entry.kind}:${entry.id}`}>
+                                {maybeMonthDivider(entry.date)}
+                                {entry.kind === 'expense'
+                                  ? renderSettledItemCard(entry.item)
+                                  : entry.kind === 'refund'
+                                    ? renderSettledRefundCard(entry.item)
+                                    : renderSettledSettlementCard(entry.item)}
+                              </Fragment>
+                            ))}
+                          </div>
+                        );
+                      })}
+                      {hasOrphanSettled && (
+                        <div className="settled-cycle-group" data-cycle-label="other">
+                          <h3 className="settled-fallback-heading">
+                            {ledger.checkpoints.length > 0
+                              ? 'Other settled history'
+                              : 'Settled by other members'}
+                          </h3>
+                          {orphanAdjustments.map(renderSettledAdjustmentCard)}
+                          {orphanTimeline.map((entry) => (
+                            <Fragment key={`${entry.kind}:${entry.id}`}>
+                              {maybeMonthDivider(entry.date)}
+                              {entry.kind === 'expense'
+                                ? renderSettledItemCard(entry.item)
+                                : entry.kind === 'refund'
+                                  ? renderSettledRefundCard(entry.item)
+                                  : renderSettledSettlementCard(entry.item)}
+                            </Fragment>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="empty-cycle">
+                      {hasFilter
+                        ? 'No settled items match your current filter.'
+                        : 'No settled snapshots recorded yet.'}
+                    </div>
+                  )}
+                  {ledger.settled_has_more && onLoadMoreSettled && (
+                    <div className="settled-load-more-wrap">
+                      {settledLoadMoreError && (
+                        <div className="alert alert-danger" role="alert">
+                          {settledLoadMoreError}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={settledLoadingMore || settledLoading}
+                        onClick={onLoadMoreSettled}
+                      >
+                        {settledLoadingMore
+                          ? 'Loading older settled items…'
+                          : partialSettledCycle
+                            ? `Show more settled items (${formatNum(partialSettledCycle.loaded_items)} of ${formatNum(partialSettledCycle.total_items)})`
+                            : 'Load older settled items'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </>
       )}
