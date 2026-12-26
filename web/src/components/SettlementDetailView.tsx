@@ -8,6 +8,7 @@ import {
   type SettlementDetailRefundDTO,
   type SettlementDTO,
 } from '../api/client';
+import { resolveItemIcon } from '../lib/categories';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatForeignBadge, formatMinor, formatSignedMinor } from '../lib/money';
@@ -16,6 +17,7 @@ import { DateBadge } from './DateBadge';
 interface SettlementDetailViewProps {
   groupId: string;
   groupCurrency?: string;
+  groupCategoryIcons?: Record<string, string>;
   checkpointId: string;
   currentUserId: string;
   backLabel?: string;
@@ -77,6 +79,7 @@ function matchesItemFilter(
 export function SettlementDetailView({
   groupId,
   groupCurrency = 'USD',
+  groupCategoryIcons,
   checkpointId,
   currentUserId,
   backLabel = 'Back to Ledger',
@@ -640,7 +643,9 @@ export function SettlementDetailView({
                         <span>
                           <span aria-hidden="true">⇄</span>{' '}
                           {adj.kind === 'reversal' ? 'Reversal' : 'Adjustment'} ·{' '}
-                          {adj.icon ? `${adj.icon} ` : ''}
+                          <span aria-hidden="true">
+                            {resolveItemIcon(adj.icon, adj.category, groupCategoryIcons)}
+                          </span>{' '}
                           {adj.description}
                         </span>
                         {adj.category && (
@@ -721,7 +726,9 @@ export function SettlementDetailView({
                             const { primary, secondary } = splitExpenseDisplay(exp.payee, exp.description);
                             return (
                               <span>
-                                {exp.icon ? `${exp.icon} ` : ''}
+                                <span aria-hidden="true">
+                                  {resolveItemIcon(exp.icon, exp.category, groupCategoryIcons)}
+                                </span>{' '}
                                 {primary}
                                 {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
                               </span>

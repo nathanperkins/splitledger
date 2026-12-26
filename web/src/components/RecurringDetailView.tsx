@@ -21,6 +21,7 @@ import {
   normalizeCurrency,
   parseDecimalToMinor,
 } from '../lib/money';
+import { resolveCategoryIcon, resolveItemIcon } from '../lib/categories';
 import {
   formatFrequencyBadge,
   formatFrequencyRepeatDetail,
@@ -49,6 +50,7 @@ interface RecurringDetailViewProps {
   ruleId: string;
   members: GroupMemberDTO[];
   groupCategories: string[];
+  groupCategoryIcons?: Record<string, string>;
   suggestedTags?: string[];
   currentUserId: string;
   backLabel?: string;
@@ -185,6 +187,7 @@ export function RecurringDetailView({
   ruleId,
   members,
   groupCategories,
+  groupCategoryIcons,
   suggestedTags = [],
   currentUserId,
   backLabel = 'Back to Recurring',
@@ -1031,7 +1034,10 @@ export function RecurringDetailView({
         <header className="detail-header recurring-detail-header">
           <div className="detail-title-block">
             <h1 id="recurring-detail-title" className="detail-title">
-              <span aria-hidden="true">{rule.icon || '🔁'}</span> {primary}
+              <span aria-hidden="true">
+                {resolveItemIcon(rule.icon, rule.category, groupCategoryIcons)}
+              </span>{' '}
+              {primary}
             </h1>
             {secondary && <p className="detail-subtitle">{secondary}</p>}
             <div className="card-title-row" style={{ marginTop: '0.35rem' }}>
@@ -1217,15 +1223,29 @@ export function RecurringDetailView({
             </div>
 
             <div className="form-row-2">
-              <EmojiField
-                id={iconId}
-                label="Icon (emoji)"
-                value={editIcon}
-                placeholder="🔁"
-                maxLength={32}
-                mode="expense"
-                onChange={setEditIcon}
-              />
+              {(() => {
+                const effectiveCat = editCategory || rule.category || 'Other';
+                const inheritedIcon = resolveCategoryIcon(
+                  effectiveCat,
+                  groupCategoryIcons,
+                );
+                return (
+                  <EmojiField
+                    id={iconId}
+                    label="Icon (optional override)"
+                    value={editIcon}
+                    placeholder={inheritedIcon}
+                    maxLength={128}
+                    mode="expense"
+                    hint={
+                      <span className="hint">
+                        Leave blank to use {effectiveCat} icon ({inheritedIcon}).
+                      </span>
+                    }
+                    onChange={setEditIcon}
+                  />
+                );
+              })()}
               <div className="field">
                 <label htmlFor={amountId}>Amount ({symbol})</label>
                 <input
@@ -1576,7 +1596,7 @@ export function RecurringDetailView({
                       onClick={() => onOpenExpense(inst.id)}
                     >
                       <span className="recurring-instance-icon" aria-hidden="true">
-                        {inst.icon || '🧾'}
+                        {resolveItemIcon(inst.icon, inst.category || rule.category, groupCategoryIcons)}
                       </span>
                       <div className="recurring-instance-main">
                         <div className="recurring-instance-title">
@@ -1718,7 +1738,9 @@ export function RecurringDetailView({
                         <div className="recurring-link-main">
                           <div className="card-title-row">
                             <span>
-                              <span aria-hidden="true">{cand.icon || '🧾'}</span>{' '}
+                              <span aria-hidden="true">
+                                {resolveItemIcon(cand.icon, cand.category, groupCategoryIcons)}
+                              </span>{' '}
                               {candTitle.primary}
                               {candTitle.secondary && (
                                 <span className="card-meta" style={{ fontWeight: 500 }}>

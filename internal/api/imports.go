@@ -1801,10 +1801,7 @@ func (s *server) commitImportExpenseRowTx(
 		rowCategory = resolved
 	}
 	matchKey := expenseMatchKey(row.Payee, row.Description)
-	_, icon := ledger.SuggestTags(matchKey, merchantHistory)
-	if icon == "" || icon == "🧾" {
-		icon = ledger.DefaultCategoryIcon(rowCategory)
-	}
+	icon := ""
 
 	// Preserve row.Fingerprint when non-empty; store NULL when normalized merchant is empty.
 	fp := strings.TrimSpace(row.Fingerprint)

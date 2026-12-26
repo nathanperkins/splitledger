@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/nathanperkins/splitledger/internal/ledger"
 )
 
 //go:embed migrations/*.sql
@@ -140,6 +143,11 @@ func Migrate(ctx context.Context, sqlDB *sql.DB) error {
 			if _, err := conn.ExecContext(ctx, string(sqlBytes)); err != nil {
 				return fmt.Errorf("execute migration %s: %w", version, err)
 			}
+			if version == "026_category_icons.sql" {
+				if err := backfillGroupCategoryIcons(ctx, conn); err != nil {
+					return fmt.Errorf("backfill migration %s: %w", version, err)
+				}
+			}
 			if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, NowRFC3339()); err != nil {
 				return fmt.Errorf("record migration %s: %w", version, err)
 			}
@@ -230,4 +238,80 @@ func appendConnectionPragmas(dsn string) string {
 		sep = "&"
 	}
 	return base + sep + "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+}
+
+func backfillGroupCategoryIcons(ctx context.Context, conn *sql.Conn) error {
+	type groupRow struct {
+		id        string
+		catsJSON  string
+		iconsJSON string
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT id, categories_json, category_icons_json FROM groups`)
+	if err != nil {
+		return fmt.Errorf("query groups for category_icons_json backfill: %w", err)
+	}
+	var groups []groupRow
+	for rows.Next() {
+		var g groupRow
+		if err := rows.Scan(&g.id, &g.catsJSON, &g.iconsJSON); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan group row for category_icons_json backfill: %w", err)
+		}
+		groups = append(groups, g)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate groups for category_icons_json backfill: %w", err)
+	}
+	_ = rows.Close()
+
+	for _, g := range groups {
+		var cats []string
+		if strings.TrimSpace(g.catsJSON) != "" {
+			if err := json.Unmarshal([]byte(g.catsJSON), &cats); err != nil || len(cats) == 0 {
+				cats = ledger.DefaultCategories()
+			}
+		} else {
+			cats = ledger.DefaultCategories()
+		}
+
+		existing := map[string]string{}
+		if strings.TrimSpace(g.iconsJSON) != "" {
+			_ = json.Unmarshal([]byte(g.iconsJSON), &existing)
+		}
+
+		icons := make(map[string]string, len(cats))
+		lowerExisting := make(map[string]string, len(existing))
+		existingKeys := make([]string, 0, len(existing))
+		for k := range existing {
+			existingKeys = append(existingKeys, k)
+		}
+		slices.Sort(existingKeys)
+		for _, k := range existingKeys {
+			if trimmed := strings.TrimSpace(existing[k]); trimmed != "" {
+				lower := strings.ToLower(strings.TrimSpace(k))
+				if _, exists := lowerExisting[lower]; !exists {
+					lowerExisting[lower] = trimmed
+				}
+			}
+		}
+		for _, cat := range cats {
+			if trimmed := strings.TrimSpace(existing[cat]); trimmed != "" {
+				icons[cat] = trimmed
+			} else if v, ok := lowerExisting[strings.ToLower(strings.TrimSpace(cat))]; ok {
+				icons[cat] = v
+			} else {
+				icons[cat] = ledger.DefaultCategoryIcon(cat)
+			}
+		}
+
+		encoded, err := json.Marshal(icons)
+		if err != nil {
+			return fmt.Errorf("marshal category_icons_json for group %s: %w", g.id, err)
+		}
+		if _, err := conn.ExecContext(ctx, `UPDATE groups SET category_icons_json = ? WHERE id = ?`, string(encoded), g.id); err != nil {
+			return fmt.Errorf("update category_icons_json for group %s: %w", g.id, err)
+		}
+	}
+	return nil
 }

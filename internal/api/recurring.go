@@ -886,9 +886,6 @@ func (s *server) handleUpdateRecurringRule(ctx context.Context, in *updateRecurr
 		if in.Body.Icon != nil {
 			icon = strings.TrimSpace(*in.Body.Icon)
 		}
-		if icon == "" {
-			icon = ledger.DefaultCategoryIcon(category)
-		}
 
 		paidBy := rule.PaidByUserID
 		if in.Body.PaidByUserID != nil {
@@ -1978,33 +1975,8 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			if listErr != nil {
 				return listErr
 			}
-			suggestedCat, suggestedIcon := ledger.SuggestCategoryFromFields(payee, desc, normTags, buildCategoryHistory(exps), groupCats)
+			suggestedCat, _ := ledger.SuggestCategoryFromFields(payee, desc, normTags, buildCategoryHistory(exps), groupCats)
 			category = suggestedCat
-			if icon == "" {
-				if suggestedIcon != "" && suggestedIcon != "🧾" {
-					icon = suggestedIcon
-				} else {
-					_, tagIcon := ledger.SuggestTags(expenseMatchKey(payee, desc), buildMerchantHistory(exps))
-					if tagIcon != "" && tagIcon != "🧾" {
-						icon = tagIcon
-					} else {
-						icon = suggestedIcon
-					}
-				}
-			}
-		}
-
-		if icon == "" {
-			exps, listErr := loadActiveExps()
-			if listErr != nil {
-				return listErr
-			}
-			_, tagIcon := ledger.SuggestTags(expenseMatchKey(payee, desc), buildMerchantHistory(exps))
-			if tagIcon != "" && tagIcon != "🧾" {
-				icon = tagIcon
-			} else {
-				icon = ledger.DefaultCategoryIcon(category)
-			}
 		}
 
 		now := db.NowRFC3339()

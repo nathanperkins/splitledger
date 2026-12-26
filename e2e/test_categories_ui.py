@@ -109,26 +109,52 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(cat_list.get_by_role("button", name="Remove Other category")).to_have_count(0)
 
             add_cat_input = settings_panel.get_by_label("Add Category")
+            add_icon_input = settings_panel.get_by_label("Category Emoji")
             add_cat_input.fill("Hobbies")
+            # Submitting without an emoji is rejected client-side.
+            settings_panel.get_by_role("button", name="+ Add Category").click()
+            expect(settings_panel.get_by_role("alert")).to_contain_text("Choose an emoji icon for this category.")
+            expect(add_icon_input).to_have_attribute("aria-invalid", "true")
+            add_icon_input.fill("🎨")
             settings_panel.get_by_role("button", name="+ Add Category").click()
             expect(settings_panel.get_by_role("status").filter(has_text='Added category "Hobbies".')).to_be_visible()
             expect(cat_list.locator(".settings-category-chip")).to_have_count(13)
             expect(cat_list.get_by_role("button", name="Remove Hobbies category")).to_be_visible()
 
+            # Built-in and Other category emojis can be edited and persisted.
+            cat_list.get_by_role("button", name="Edit Groceries emoji").click()
+            edit_form = settings_panel.get_by_role("form", name='Edit emoji for Groceries')
+            expect(edit_form).to_be_visible()
+            edit_form.get_by_label('Emoji for "Groceries"').fill("🥕")
+            edit_form.get_by_role("button", name="Save Emoji").click()
+            expect(settings_panel.get_by_role("status").filter(has_text='Updated "Groceries" icon to 🥕.')).to_be_visible()
+
+            cat_list.get_by_role("button", name="Edit Other emoji").click()
+            other_edit_form = settings_panel.get_by_role("form", name='Edit emoji for Other')
+            expect(other_edit_form).to_be_visible()
+            other_edit_form.get_by_label('Emoji for "Other"').fill("📦")
+            other_edit_form.get_by_role("button", name="Save Emoji").click()
+            expect(settings_panel.get_by_role("status").filter(has_text='Updated "Other" icon to 📦.')).to_be_visible()
+
             # Duplicate category validation rejects case-insensitive match client-side.
             add_cat_input.fill("hobbies")
+            add_icon_input.fill("🎯")
             settings_panel.get_by_role("button", name="+ Add Category").click()
             expect(settings_panel.get_by_role("alert")).to_contain_text('Category "hobbies" already exists')
             expect(add_cat_input).to_have_attribute("aria-invalid", "true")
             expect(add_cat_input).to_be_focused()
             add_cat_input.fill("")
+            add_icon_input.fill("")
 
-            # Reload and verify "Hobbies" persists.
+            # Reload and verify "Hobbies" and edited emojis persist.
             page.reload(wait_until="networkidle")
             settings_panel = page.locator("#panel-settings")
             cat_list = settings_panel.get_by_role("list", name="Group categories")
             expect(cat_list.locator(".settings-category-chip")).to_have_count(13)
             expect(cat_list.locator(".settings-category-name", has_text="Hobbies")).to_be_visible()
+            expect(cat_list.get_by_role("button", name="Edit Groceries emoji")).to_contain_text("🥕")
+            expect(cat_list.get_by_role("button", name="Edit Other emoji")).to_contain_text("📦")
+            expect(cat_list.get_by_role("button", name="Edit Hobbies emoji")).to_contain_text("🎨")
             assert_no_horizontal_overflow(page, "desktop-light-settings-categories")
             page.mouse.move(0, 0)
             maybe_shot(page, shot_dir, "desktop-categories-settings-light.png", full_page=True)
@@ -160,6 +186,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             tj_card = page.locator(".ledger-card").filter(has_text="Trader Joe's Groceries").first
             expect(tj_card).to_be_visible()
             expect(tj_card.locator(".badge-category")).to_have_text("Groceries")
+            expect(tj_card).to_contain_text("🥕")
 
             # 1d. Add an expense with custom category "Hobbies" + freeform tag "#paint".
             page.locator(".balance-card").get_by_role("button", name="+ Add Expense").click()
@@ -176,6 +203,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             hobby_card = page.locator(".ledger-card").filter(has_text="Watercolor Paint Kit").first
             expect(hobby_card).to_be_visible()
             expect(hobby_card.locator(".badge-category")).to_have_text("Hobbies")
+            expect(hobby_card).to_contain_text("🎨")
             expect(hobby_card.locator(".badge").filter(has_text="#paint")).to_have_count(0)
             assert_no_horizontal_overflow(page, "desktop-light-ledger-categories")
             page.mouse.move(0, 0)

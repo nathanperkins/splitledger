@@ -227,6 +227,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "category": {
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
           },
@@ -2564,6 +2567,13 @@
               "null"
             ]
           },
+          "category_icons": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Default emoji icon mapped to each category name in this group",
+            "type": "object"
+          },
           "created_at": {
             "description": "Creation timestamp (RFC3339)",
             "type": "string"
@@ -2625,6 +2635,7 @@
           "simplify_debts",
           "currency",
           "categories",
+          "category_icons",
           "created_at"
         ],
         "type": "object"
@@ -2778,6 +2789,13 @@
               "null"
             ]
           },
+          "category_icons": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Default emoji icon mapped to each category name in this group",
+            "type": "object"
+          },
           "created_at": {
             "description": "Creation timestamp (RFC3339)",
             "type": "string"
@@ -2829,6 +2847,7 @@
           "simplify_debts",
           "currency",
           "categories",
+          "category_icons",
           "created_at"
         ],
         "type": "object"
@@ -6697,6 +6716,13 @@
             },
             "maxItems": 50,
             "type": "array"
+          },
+          "category_icons": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Emoji icon map for group categories (non-empty emoji required for every category)",
+            "type": "object"
           },
           "currency": {
             "description": "Updated primary ledger currency (USD or JPY; allowed only before any financial history exists)",

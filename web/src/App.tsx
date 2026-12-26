@@ -2912,6 +2912,7 @@ export function App() {
             groupCurrency={activeGroupCurrency}
             members={syncedGroup.members}
             groupCategories={syncedGroup.categories}
+            groupCategoryIcons={syncedGroup.category_icons}
             suggestedTags={
               groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
             }
@@ -2939,6 +2940,7 @@ export function App() {
             groupId={syncedGroup.id}
             checkpointId={selectedCheckpointId}
             groupCurrency={activeGroupCurrency}
+            groupCategoryIcons={syncedGroup.category_icons}
             currentUserId={user.id}
             backLabel={settlementBackLabel}
             onBack={handleBackFromSettlement}
@@ -2957,6 +2959,7 @@ export function App() {
             groupCurrency={activeGroupCurrency}
             members={syncedGroup.members}
             groupCategories={syncedGroup.categories}
+            groupCategoryIcons={syncedGroup.category_icons}
             suggestedTags={
               groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
             }
@@ -3097,6 +3100,7 @@ export function App() {
                 {syncedGroup && syncedLedger ? (
                   <LedgerFeed
                     groupId={syncedGroup.id}
+                    groupCategoryIcons={syncedGroup.category_icons}
                     ledger={syncedLedger}
                     members={syncedGroup.members}
                     currentUserId={user.id}
@@ -3159,6 +3163,7 @@ export function App() {
                 <SpendingView
                   groupId={syncedGroup?.id ?? null}
                   groupCurrency={activeGroupCurrency}
+                  groupCategoryIcons={syncedGroup?.category_icons}
                   currentUserId={user.id}
                   month={spendingMonth}
                   onChangeMonth={handleChangeSpendingMonth}

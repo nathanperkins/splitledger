@@ -7,6 +7,7 @@ import {
   type ExpenseEditFields,
   type GroupDetailDTO,
 } from '../api/client';
+import { resolveCategoryIcon } from '../lib/categories';
 import { todayPlainDate } from '../lib/dates';
 import {
   convertMinorWithRate,
@@ -470,9 +471,6 @@ function AddExpenseForm({
             });
             setTagsText(filteredTags.join(', '));
           }
-          if (!iconTouched) {
-            setIcon(res.icon || '');
-          }
         })
         .catch(() => {
           // Non-critical autocomplete hint
@@ -752,7 +750,7 @@ function AddExpenseForm({
       if (category) {
         patchBody.category = category;
       }
-      if (iconTouched && icon.trim()) {
+      if (iconTouched) {
         patchBody.icon = icon.trim();
       }
       if (tagsTouched) {
@@ -1185,19 +1183,33 @@ function AddExpenseForm({
                 </select>
               </div>
 
-              <EmojiField
-                id="add-exp-icon"
-                label="Icon (optional emoji)"
-                value={icon}
-                placeholder="🛒"
-                maxLength={32}
-                disabled={submitting}
-                mode="expense"
-                onChange={(next) => {
-                  setIconTouched(true);
-                  setIcon(next);
-                }}
-              />
+              {(() => {
+                const effectiveCat = category || suggestedCategory || 'Other';
+                const inheritedIcon = resolveCategoryIcon(
+                  effectiveCat,
+                  group.category_icons,
+                );
+                return (
+                  <EmojiField
+                    id="add-exp-icon"
+                    label="Icon (optional override)"
+                    value={icon}
+                    placeholder={inheritedIcon}
+                    maxLength={128}
+                    disabled={submitting}
+                    mode="expense"
+                    hint={
+                      <span className="hint">
+                        Leave blank to use {effectiveCat} icon ({inheritedIcon}).
+                      </span>
+                    }
+                    onChange={(next) => {
+                      setIconTouched(true);
+                      setIcon(next);
+                    }}
+                  />
+                );
+              })()}
             </div>
 
             <div className="field">

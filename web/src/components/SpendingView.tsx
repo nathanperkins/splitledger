@@ -5,6 +5,7 @@ import {
   type SpendingSummaryDTO,
   type SpendingTrendsDTO,
 } from '../api/client';
+import { resolveItemIcon } from '../lib/categories';
 import { formatDateWithYear, formatYearMonth, shiftYearMonth } from '../lib/dates';
 import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatForeignBadge, formatMinor } from '../lib/money';
@@ -27,6 +28,7 @@ import { DateBadge } from './DateBadge';
 interface SpendingViewProps {
   groupId: string | null;
   groupCurrency?: string;
+  groupCategoryIcons?: Record<string, string>;
   currentUserId?: string;
   month: string;
   onChangeMonth: (nextMonth: string) => void;
@@ -51,6 +53,7 @@ interface SpendingViewProps {
 export function SpendingView({
   groupId,
   groupCurrency = 'USD',
+  groupCategoryIcons,
   currentUserId,
   month,
   onChangeMonth,
@@ -285,7 +288,9 @@ export function SpendingView({
                     );
                     return (
                       <span>
-                        {item.icon ? `${item.icon} ` : ''}
+                        <span aria-hidden="true">
+                          {resolveItemIcon(item.icon, item.category, groupCategoryIcons)}
+                        </span>{' '}
                         {primary}
                         {secondary && (
                           <span className="card-meta" style={{ fontWeight: 500 }}>

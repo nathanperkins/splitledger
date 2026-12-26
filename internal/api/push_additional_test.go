@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -562,9 +563,12 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 		t.Fatalf("decode group: %v", err)
 	}
 	withPets := append(slices.Clone(grpDetail.Categories), "Pets")
+	withPetsIcons := maps.Clone(grpDetail.CategoryIcons)
+	withPetsIcons["Pets"] = "🐾"
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s", env.group.ID), map[string]any{
-		"categories": withPets,
+		"categories":     withPets,
+		"category_icons": withPetsIcons,
 	}, env.alex.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("add category failed (%d): %s", resp.StatusCode, string(body))
@@ -602,12 +606,16 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 
 	// 7. Large category list triggers push body truncation (<= 240 runes).
 	manyCats := slices.Clone(grpDetail.Categories)
+	manyIcons := maps.Clone(grpDetail.CategoryIcons)
 	for i := 0; i < 10; i++ {
-		manyCats = append(manyCats, fmt.Sprintf("Cat%02d%s", i, strings.Repeat("z", 28)))
+		cat := fmt.Sprintf("Cat%02d%s", i, strings.Repeat("z", 28))
+		manyCats = append(manyCats, cat)
+		manyIcons[cat] = "🏷️"
 	}
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s", env.group.ID), map[string]any{
-		"categories": manyCats,
+		"categories":     manyCats,
+		"category_icons": manyIcons,
 	}, env.alex.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("large categories update failed (%d): %s", resp.StatusCode, string(body))

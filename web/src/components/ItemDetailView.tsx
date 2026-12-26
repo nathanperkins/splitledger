@@ -27,6 +27,7 @@ import {
   SUPPORTED_CURRENCIES,
   type SupportedCurrency,
 } from '../lib/money';
+import { resolveCategoryIcon, resolveItemIcon } from '../lib/categories';
 import { formatEventDate, formatShortDate } from '../lib/dates';
 import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
@@ -62,6 +63,7 @@ interface ItemDetailViewProps {
   expenseId: string;
   members: GroupMemberDTO[];
   groupCategories: string[];
+  groupCategoryIcons?: Record<string, string>;
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
   recurringRules?: RecurringRuleDTO[];
@@ -294,6 +296,7 @@ export function ItemDetailView({
   expenseId,
   members,
   groupCategories,
+  groupCategoryIcons,
   suggestedTags = [],
   suggestedMetadataKeys = [],
   recurringRules = [],
@@ -1143,7 +1146,9 @@ export function ItemDetailView({
                   )}
                   <div className="flex-wrap">
                     <h2 className="detail-title">
-                      {detail.icon ? `${detail.icon} ` : ''}
+                      <span aria-hidden="true">
+                        {resolveItemIcon(detail.icon, detail.category, groupCategoryIcons)}
+                      </span>{' '}
                       {titleParts.primary}
                     </h2>
                     {isDeleted && <span className="badge badge-danger">Deleted</span>}
@@ -1614,16 +1619,30 @@ export function ItemDetailView({
                 </select>
               </div>
 
-              <EmojiField
-                id="edit-icon"
-                label="Icon (optional emoji)"
-                value={editIcon}
-                placeholder="🛒"
-                maxLength={32}
-                disabled={saving}
-                mode="expense"
-                onChange={setEditIcon}
-              />
+              {(() => {
+                const effectiveCat = editCategory || detail.category || 'Other';
+                const inheritedIcon = resolveCategoryIcon(
+                  effectiveCat,
+                  groupCategoryIcons,
+                );
+                return (
+                  <EmojiField
+                    id="edit-icon"
+                    label="Icon (optional override)"
+                    value={editIcon}
+                    placeholder={inheritedIcon}
+                    maxLength={128}
+                    disabled={saving}
+                    mode="expense"
+                    hint={
+                      <span className="hint">
+                        Leave blank to use {effectiveCat} icon ({inheritedIcon}).
+                      </span>
+                    }
+                    onChange={setEditIcon}
+                  />
+                );
+              })()}
             </div>
 
             <div className="field">
@@ -2163,6 +2182,7 @@ export function ItemDetailView({
         groupCurrency={groupCurrency}
         members={members}
         groupCategories={categoryList}
+        groupCategoryIcons={groupCategoryIcons}
         suggestedTags={suggestedTags}
         currentUserId={currentUserId}
         sourceExpense={detail}

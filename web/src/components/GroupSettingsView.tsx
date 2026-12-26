@@ -14,6 +14,12 @@ import {
   SUPPORTED_CURRENCIES,
   type SupportedCurrency,
 } from '../lib/money';
+import {
+  buildCategoryIconsMap,
+  matchStarterCategoryIcon,
+  resolveCategoryIcon,
+  validateCategoryIcon,
+} from '../lib/categories';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
@@ -664,8 +670,12 @@ function CategoriesSettingsCard({
   onGroupUpdated: (group: GroupDetailDTO) => void;
 }) {
   const inputId = useId();
+  const iconInputId = useId();
+  const editIconInputId = useId();
   const hintId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const iconInputRef = useRef<HTMLInputElement>(null);
+  const editIconInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
   const savingRef = useRef(false);
 
@@ -677,7 +687,13 @@ function CategoriesSettingsCard({
   }, []);
 
   const [newCategory, setNewCategory] = useState('');
+  const [newCategoryIcon, setNewCategoryIcon] = useState('');
+  const [newIconTouched, setNewIconTouched] = useState(false);
   const [inputInvalid, setInputInvalid] = useState(false);
+  const [iconInvalid, setIconInvalid] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<string | null>(null);
+  const [editingIcon, setEditingIcon] = useState('');
+  const [editIconInvalid, setEditIconInvalid] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
@@ -685,9 +701,11 @@ function CategoriesSettingsCard({
   const [removeCategoryError, setRemoveCategoryError] = useState('');
 
   const categories = group.categories.length > 0 ? group.categories : ['Other'];
+  const categoryIcons = buildCategoryIconsMap(categories, group.category_icons);
 
   const persistCategories = async (
     nextList: string[],
+    nextIcons: Record<string, string>,
     successMessage: string,
     reportError: (msg: string) => void = setError,
   ): Promise<boolean> => {
@@ -701,6 +719,7 @@ function CategoriesSettingsCard({
     try {
       const updated = await api.updateGroup(group.id, {
         categories: nextList,
+        category_icons: nextIcons,
       });
       if (!mountedRef.current) {
         return true;
@@ -721,6 +740,46 @@ function CategoriesSettingsCard({
       if (mountedRef.current) {
         setSaving(false);
       }
+    }
+  };
+
+  const handleOpenEditIcon = (cat: string) => {
+    setError('');
+    setSavedMsg('');
+    setEditIconInvalid(false);
+    setEditingCategory(cat);
+    setEditingIcon(resolveCategoryIcon(cat, categoryIcons));
+    window.setTimeout(() => editIconInputRef.current?.focus(), 0);
+  };
+
+  const handleSaveEditIcon = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingCategory || savingRef.current) {
+      return;
+    }
+    setError('');
+    setSavedMsg('');
+    const iconErr = validateCategoryIcon(editingIcon);
+    if (iconErr) {
+      setEditIconInvalid(true);
+      setError(iconErr);
+      editIconInputRef.current?.focus();
+      return;
+    }
+    setEditIconInvalid(false);
+    const trimmedIcon = editingIcon.trim();
+    const nextIcons: Record<string, string> = {
+      ...categoryIcons,
+      [editingCategory]: trimmedIcon,
+    };
+    const ok = await persistCategories(
+      categories,
+      nextIcons,
+      `Updated "${editingCategory}" icon to ${trimmedIcon}.`,
+    );
+    if (ok && mountedRef.current) {
+      setEditingCategory(null);
+      setEditingIcon('');
     }
   };
 
@@ -762,17 +821,32 @@ function CategoriesSettingsCard({
       inputRef.current?.focus();
       return;
     }
+    const iconErr = validateCategoryIcon(newCategoryIcon);
+    if (iconErr) {
+      setIconInvalid(true);
+      setError(iconErr);
+      iconInputRef.current?.focus();
+      return;
+    }
 
     setInputInvalid(false);
+    setIconInvalid(false);
+    const trimmedIcon = newCategoryIcon.trim();
     // Insert custom categories right before "Other" when "Other" is last so "Other" stays at the end.
     const otherIdx = categories.findIndex((c) => c.toLowerCase() === 'other');
     const nextList =
       otherIdx === categories.length - 1
         ? [...categories.slice(0, otherIdx), cleaned, categories[otherIdx]]
         : [...categories, cleaned];
-    const ok = await persistCategories(nextList, `Added category "${cleaned}".`);
+    const nextIcons: Record<string, string> = {
+      ...categoryIcons,
+      [cleaned]: trimmedIcon,
+    };
+    const ok = await persistCategories(nextList, nextIcons, `Added category "${cleaned}".`);
     if (ok && mountedRef.current) {
       setNewCategory('');
+      setNewCategoryIcon('');
+      setNewIconTouched(false);
     }
   };
 
@@ -782,12 +856,18 @@ function CategoriesSettingsCard({
     }
     setRemoveCategoryError('');
     const nextList = categories.filter((c) => c !== target);
+    const nextIcons = buildCategoryIconsMap(nextList, categoryIcons);
     const ok = await persistCategories(
       nextList,
+      nextIcons,
       `Removed category "${target}".`,
       setRemoveCategoryError,
     );
     if (ok && mountedRef.current) {
+      if (editingCategory === target) {
+        setEditingCategory(null);
+        setEditingIcon('');
+      }
       setPendingRemoveCategory(null);
       setRemoveCategoryError('');
     }
@@ -801,7 +881,7 @@ function CategoriesSettingsCard({
             Categories
           </h2>
           <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
-            Every expense belongs to one exclusive category alongside optional freeform #tags. Removing a category preserves it on older expenses.
+            Every category has a default emoji used by items without a custom override. Click any category&apos;s emoji to change it. Removing a category preserves it on older expenses.
           </p>
         </div>
         <span className="hint tabular" style={{ flexShrink: 0 }}>
@@ -818,8 +898,32 @@ function CategoriesSettingsCard({
       <ul className="settings-category-list" role="list" aria-label="Group categories">
         {categories.map((cat) => {
           const isOther = cat.toLowerCase() === 'other';
+          const emoji = resolveCategoryIcon(cat, categoryIcons);
+          const isEditingThis = editingCategory === cat;
           return (
-            <li key={cat} className="settings-category-chip">
+            <li
+              key={cat}
+              className={`settings-category-chip${isEditingThis ? ' settings-category-chip-editing' : ''}`}
+            >
+              <button
+                type="button"
+                className="settings-category-emoji-btn"
+                aria-label={`Edit ${cat} emoji`}
+                aria-pressed={isEditingThis}
+                disabled={saving}
+                title={`Change emoji for ${cat}`}
+                onClick={() => {
+                  if (isEditingThis) {
+                    setEditingCategory(null);
+                    setEditingIcon('');
+                    setEditIconInvalid(false);
+                  } else {
+                    handleOpenEditIcon(cat);
+                  }
+                }}
+              >
+                <span aria-hidden="true">{emoji}</span>
+              </button>
               <span className="settings-category-name">{cat}</span>
               {isOther ? (
                 <span className="settings-category-default">default</span>
@@ -842,6 +946,60 @@ function CategoriesSettingsCard({
         })}
       </ul>
 
+      {editingCategory && (
+        <form
+          className="form-stack settings-category-edit-panel"
+          aria-label={`Edit emoji for ${editingCategory}`}
+          noValidate
+          onSubmit={handleSaveEditIcon}
+        >
+          <div className="settings-category-add-row">
+            <div className="settings-category-add-icon" style={{ flex: '1 1 12rem' }}>
+              <EmojiField
+                id={editIconInputId}
+                inputRef={editIconInputRef}
+                label={`Emoji for "${editingCategory}"`}
+                value={editingIcon}
+                placeholder={resolveCategoryIcon(editingCategory, categoryIcons)}
+                maxLength={128}
+                disabled={saving}
+                invalid={editIconInvalid}
+                showClear={false}
+                mode="expense"
+                onChange={(next) => {
+                  setEditingIcon(next);
+                  setEditIconInvalid(false);
+                  setError('');
+                  setSavedMsg('');
+                }}
+              />
+            </div>
+            <div className="settings-category-edit-actions">
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={saving}
+              >
+                {saving ? 'Saving…' : 'Save Emoji'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={saving}
+                onClick={() => {
+                  setEditingCategory(null);
+                  setEditingIcon('');
+                  setEditIconInvalid(false);
+                  setError('');
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
       <form
         className="form-stack"
         aria-labelledby="settings-categories-heading"
@@ -849,7 +1007,7 @@ function CategoriesSettingsCard({
         onSubmit={handleAdd}
       >
         <div className="settings-category-add-row">
-          <div className="field" style={{ flex: '1 1 14rem' }}>
+          <div className="field" style={{ flex: '1 1 13rem' }}>
             <label htmlFor={inputId}>Add Category</label>
             <input
               ref={inputRef}
@@ -864,15 +1022,41 @@ function CategoriesSettingsCard({
               disabled={saving}
               value={newCategory}
               onChange={(e) => {
-                setNewCategory(e.target.value);
+                const nextVal = e.target.value;
+                setNewCategory(nextVal);
                 setInputInvalid(false);
+                setError('');
+                setSavedMsg('');
+                if (!newIconTouched) {
+                  setNewCategoryIcon(matchStarterCategoryIcon(nextVal));
+                  setIconInvalid(false);
+                }
+              }}
+            />
+            <span id={hintId} className="hint">
+              1–{MAX_CATEGORY_RUNES} characters and a required emoji. &ldquo;Other&rdquo; is always kept as the fallback.
+            </span>
+          </div>
+          <div className="settings-category-add-icon">
+            <EmojiField
+              id={iconInputId}
+              inputRef={iconInputRef}
+              label="Category Emoji"
+              value={newCategoryIcon}
+              placeholder="🐾"
+              maxLength={128}
+              disabled={saving}
+              invalid={iconInvalid}
+              showClear={false}
+              mode="expense"
+              onChange={(next) => {
+                setNewIconTouched(true);
+                setNewCategoryIcon(next);
+                setIconInvalid(false);
                 setError('');
                 setSavedMsg('');
               }}
             />
-            <span id={hintId} className="hint">
-              1–{MAX_CATEGORY_RUNES} characters. &ldquo;Other&rdquo; is always kept as the fallback.
-            </span>
           </div>
           <button
             type="submit"

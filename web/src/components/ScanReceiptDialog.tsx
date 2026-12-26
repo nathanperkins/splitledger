@@ -406,7 +406,7 @@ function ScanReceiptFlow({
       setDescription('');
       setExpenseDate(todayPlainDate());
       setAmountDollars('');
-      setIcon('🧾');
+      setIcon('');
       setCategory('');
       setTagsText('');
       setTaxDollars('0.00');
@@ -418,7 +418,7 @@ function ScanReceiptFlow({
     setPayee(res.suggested_payee || res.merchant || 'Receipt');
     setDescription(res.suggested_description || '');
     setExpenseDate(res.date || todayPlainDate());
-    setIcon(res.icon || '🧾');
+    setIcon(res.icon || '');
     const suggested = res.suggested_category?.trim() ?? '';
     const matchedCat = suggested
       ? group.categories.find((c) => c.toLowerCase() === suggested.toLowerCase()) ?? ''

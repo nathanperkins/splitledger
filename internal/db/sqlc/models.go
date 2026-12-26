@@ -157,6 +157,7 @@ type Group struct {
 	CreatedAt              string `json:"created_at"`
 	CategoriesJson         string `json:"categories_json"`
 	Currency               string `json:"currency"`
+	CategoryIconsJson      string `json:"category_icons_json"`
 }
 
 type GroupInvite struct {

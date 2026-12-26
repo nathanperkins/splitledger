@@ -375,6 +375,9 @@ interface EmojiFieldProps {
   mode?: EmojiPickerMode;
   describedby?: string;
   hint?: ReactNode;
+  invalid?: boolean;
+  inputRef?: React.Ref<HTMLInputElement>;
+  showClear?: boolean;
 }
 
 /**
@@ -394,6 +397,9 @@ export function EmojiField({
   mode = 'expense',
   describedby,
   hint,
+  invalid = false,
+  inputRef,
+  showClear = true,
 }: EmojiFieldProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -421,6 +427,7 @@ export function EmojiField({
           <span aria-hidden="true">{displayEmoji || '😀'}</span>
         </button>
         <input
+          ref={inputRef}
           id={id}
           name={name}
           type="text"
@@ -428,12 +435,12 @@ export function EmojiField({
           placeholder={placeholder}
           maxLength={maxLength}
           disabled={disabled}
-          aria-invalid="false"
+          aria-invalid={invalid}
           aria-describedby={describedby}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
-        {displayEmoji !== '' && (
+        {showClear && displayEmoji !== '' && (
           <button
             type="button"
             className="btn btn-ghost btn-sm emoji-field-clear"
@@ -454,7 +461,7 @@ export function EmojiField({
         selectedEmoji={displayEmoji}
         dialogLabel="Choose icon emoji"
         onSelect={(emoji) => onChange(emoji)}
-        onClear={() => onChange('')}
+        onClear={showClear ? () => onChange('') : undefined}
         onClose={() => setOpen(false)}
       />
     </div>

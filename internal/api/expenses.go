@@ -307,12 +307,13 @@ func (s *server) handleSuggestTags(ctx context.Context, in *tagSuggestInput) (*t
 		tags = []string{}
 	}
 	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+	groupCategoryIcons := parseGroupCategoryIconsJSON(group.CategoryIconsJson, groupCats)
 	category, catIcon := ledger.SuggestCategoryFromFields(payee, desc, tags, buildCategoryHistory(exps), groupCats)
 	tags = ledger.FilterCategoryDuplicateTags(tags, category)
-	if catIcon != "" && catIcon != "🧾" {
+	if catIcon != "" && catIcon != "🧾" && catIcon != ledger.DefaultCategoryIcon(category) {
 		icon = catIcon
-	} else if icon == "" || icon == "🧾" {
-		icon = catIcon
+	} else {
+		icon = ledger.ResolveCategoryIcon("", category, groupCategoryIcons)
 	}
 	out := &tagSuggestOutput{}
 	out.Body.Category = category
@@ -549,33 +550,8 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 			if listErr != nil {
 				return listErr
 			}
-			suggestedCat, suggestedIcon := ledger.SuggestCategoryFromFields(payee, desc, normTags, buildCategoryHistory(exps), groupCats)
+			suggestedCat, _ := ledger.SuggestCategoryFromFields(payee, desc, normTags, buildCategoryHistory(exps), groupCats)
 			category = suggestedCat
-			if icon == "" {
-				if suggestedIcon != "" && suggestedIcon != "🧾" {
-					icon = suggestedIcon
-				} else {
-					_, tagIcon := ledger.SuggestTags(expenseMatchKey(payee, desc), buildMerchantHistory(exps))
-					if tagIcon != "" && tagIcon != "🧾" {
-						icon = tagIcon
-					} else {
-						icon = suggestedIcon
-					}
-				}
-			}
-		}
-
-		if icon == "" {
-			exps, listErr := loadActiveExps()
-			if listErr != nil {
-				return listErr
-			}
-			_, tagIcon := ledger.SuggestTags(expenseMatchKey(payee, desc), buildMerchantHistory(exps))
-			if tagIcon != "" && tagIcon != "🧾" {
-				icon = tagIcon
-			} else {
-				icon = ledger.DefaultCategoryIcon(category)
-			}
 		}
 
 		now := db.NowRFC3339()

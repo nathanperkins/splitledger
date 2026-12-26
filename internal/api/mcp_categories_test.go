@@ -75,7 +75,7 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		return rec
 	}
 
-	// 1. get_group_summary includes default categories.
+	// 1. get_group_summary includes default categories and category_icons.
 	sumRes, sumBody := h.callTool(t, h.alexToken, "get_group_summary", map[string]any{
 		"group_id": groupID,
 	})
@@ -86,12 +86,17 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 	if !slices.Equal(gotSumCats, defaultCats) {
 		t.Fatalf("get_group_summary categories = %v, want %v", gotSumCats, defaultCats)
 	}
+	gotSumIcons, ok := sumBody["category_icons"].(map[string]any)
+	if !ok || gotSumIcons["Groceries"] != "🛒" || gotSumIcons["Other"] != "🧾" {
+		t.Fatalf("get_group_summary category_icons = %+v, want starter defaults", sumBody["category_icons"])
+	}
 
 	// 2. read-only token is rejected with insufficient_scope.
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 	roRes, roBody := h.callTool(t, roTok, "update_group_categories", map[string]any{
-		"group_id": groupID,
-		"add":      []string{"Pets"},
+		"group_id":       groupID,
+		"add":            []string{"Pets"},
+		"category_icons": map[string]string{"Pets": "🐾"},
 	})
 	if !roRes.IsError || roBody["error"] != "insufficient_scope" {
 		t.Fatalf("read-only update_group_categories expected insufficient_scope, got isError=%v body=%+v", roRes.IsError, roBody)
@@ -100,32 +105,43 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 	// 3. non-member group is rejected (forbidden, matching all other MCP tools via requireGroupMemberTx);
 	// nonexistent group is rejected (not_found).
 	nmRes, nmBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
-		"group_id": privateGroupID,
-		"add":      []string{"Pets"},
+		"group_id":       privateGroupID,
+		"add":            []string{"Pets"},
+		"category_icons": map[string]string{"Pets": "🐾"},
 	})
 	if !nmRes.IsError || nmBody["error"] != "forbidden" {
 		t.Fatalf("non-member update_group_categories expected forbidden, got isError=%v body=%+v", nmRes.IsError, nmBody)
 	}
 	missRes, missBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
-		"group_id": "g_does_not_exist",
-		"add":      []string{"Pets"},
+		"group_id":       "g_does_not_exist",
+		"add":            []string{"Pets"},
+		"category_icons": map[string]string{"Pets": "🐾"},
 	})
 	if !missRes.IsError || missBody["error"] != "not_found" {
 		t.Fatalf("missing group update_group_categories expected not_found, got isError=%v body=%+v", missRes.IsError, missBody)
 	}
 
-	// 4. Validation errors: mutually exclusive, missing/empty, control chars, whitespace-only, >40 runes, >50 items.
+	// 4. Validation errors: mutually exclusive, missing/empty, missing emoji on add/replace, invalid emoji, control chars, whitespace-only, >40 runes, >50 items.
 	over40 := strings.Repeat("é", ledger.MaxCategoryRunes+1)
 	badCases := []struct {
 		label string
 		args  map[string]any
 	}{
 		{"neither provided", map[string]any{"group_id": groupID}},
+		{"empty category_icons alone", map[string]any{"group_id": groupID, "category_icons": map[string]string{}}},
 		{"categories + add", map[string]any{"group_id": groupID, "categories": []string{"Food"}, "add": []string{"Pets"}}},
 		{"categories + remove", map[string]any{"group_id": groupID, "categories": []string{"Food"}, "remove": []string{"Dining"}}},
 		{"categories + empty add", map[string]any{"group_id": groupID, "categories": []string{"Food"}, "add": []string{}}},
 		{"empty categories", map[string]any{"group_id": groupID, "categories": []string{}}},
 		{"empty add and remove", map[string]any{"group_id": groupID, "add": []string{}, "remove": []string{}}},
+		{"add new category without icon", map[string]any{"group_id": groupID, "add": []string{"Pets"}}},
+		{"add new category with empty icon", map[string]any{"group_id": groupID, "add": []string{"Pets"}, "category_icons": map[string]string{"Pets": "   "}}},
+		{"replace omitting Other icon", map[string]any{"group_id": groupID, "categories": []string{"Groceries", "Other"}, "category_icons": map[string]string{"Groceries": "🛒"}}},
+		{"replace with new category missing icon", map[string]any{"group_id": groupID, "categories": []string{"Groceries", "Pets", "Other"}}},
+		{"unknown category in category_icons", map[string]any{"group_id": groupID, "category_icons": map[string]string{"Nope": "🐾"}}},
+		{"empty icon update on built-in", map[string]any{"group_id": groupID, "category_icons": map[string]string{"Dining": ""}}},
+		{"control char in icon", map[string]any{"group_id": groupID, "category_icons": map[string]string{"Dining": "🍕\x00"}}},
+		{"overlong icon", map[string]any{"group_id": groupID, "category_icons": map[string]string{"Dining": strings.Repeat("🍕", 33)}}},
 		{"whitespace category", map[string]any{"group_id": groupID, "categories": []string{"   "}}},
 		{"whitespace in add", map[string]any{"group_id": groupID, "add": []string{"   "}}},
 		{"whitespace in remove", map[string]any{"group_id": groupID, "remove": []string{"   "}}},
@@ -175,6 +191,12 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 	repRes, repBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
 		"group_id":   groupID,
 		"categories": []string{"Groceries", "  groceries ", "Utilities", "Pets"},
+		"category_icons": map[string]string{
+			"Groceries": "🛒",
+			"Utilities": "⚡",
+			"Pets":      "🐾",
+			"Other":     "🧾",
+		},
 	})
 	if repRes.IsError {
 		t.Fatalf("full replacement failed: %+v", repBody)
@@ -229,9 +251,10 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 
 	// 7. Incremental add + remove ("Other" always preserved, case-insensitive add dedup).
 	incRes, incBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
-		"group_id": groupID,
-		"add":      []string{"utilities", "Kids"},
-		"remove":   []string{"Pets", "Other"},
+		"group_id":       groupID,
+		"add":            []string{"utilities", "Kids"},
+		"remove":         []string{"Pets", "Other"},
+		"category_icons": map[string]string{"Kids": "👨‍👩‍👧‍👦"},
 	})
 	if incRes.IsError {
 		t.Fatalf("incremental update failed: %+v", incBody)
@@ -252,8 +275,9 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 
 	// 8. Duplicate names inside add preserve first-seen casing.
 	dupAddRes, dupAddBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
-		"group_id": groupID,
-		"add":      []string{"Pets", "pets"},
+		"group_id":       groupID,
+		"add":            []string{"Pets", "pets"},
+		"category_icons": map[string]string{"Pets": "🐶"},
 	})
 	if dupAddRes.IsError {
 		t.Fatalf("duplicate add failed: %+v", dupAddBody)
@@ -267,6 +291,25 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 	}
 	if logs = countGroupUpdates(); len(logs) != 3 {
 		t.Fatalf("expected 3 group_updated activity logs after dup add, got %d", len(logs))
+	}
+
+	// 8b. Icon-only update works on built-in and Other categories.
+	iconOnlyRes, iconOnlyBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
+		"group_id":       groupID,
+		"category_icons": map[string]string{"Groceries": "🥕", "Other": "📦"},
+	})
+	if iconOnlyRes.IsError {
+		t.Fatalf("icon-only update failed: %+v", iconOnlyBody)
+	}
+	if iconOnlyBody["changed"] != true {
+		t.Fatalf("icon-only changed = %v, want true", iconOnlyBody["changed"])
+	}
+	updatedIcons := iconOnlyBody["category_icons"].(map[string]any)
+	if updatedIcons["Groceries"] != "🥕" || updatedIcons["Other"] != "📦" {
+		t.Fatalf("unexpected category_icons after icon-only update: %+v", updatedIcons)
+	}
+	if logs = countGroupUpdates(); len(logs) != 4 {
+		t.Fatalf("expected 4 group_updated activity logs after icon-only update, got %d", len(logs))
 	}
 
 	// 9. No-op updates (redundant add + remove Other, unknown remove, equivalent full replacement)
@@ -290,8 +333,8 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		if got := toStringSlice(t, body["categories"]); !slices.Equal(got, wantAfterDupAdd) {
 			t.Fatalf("%s categories = %v, want %v", tc.label, got, wantAfterDupAdd)
 		}
-		if logs = countGroupUpdates(); len(logs) != 3 {
-			t.Fatalf("%s wrote duplicate activity log: got %d, want 3", tc.label, len(logs))
+		if logs = countGroupUpdates(); len(logs) != 4 {
+			t.Fatalf("%s wrote duplicate activity log: got %d, want 4", tc.label, len(logs))
 		}
 	}
 
@@ -306,6 +349,9 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 	}
 	if !slices.Equal(restGroup.Categories, wantAfterDupAdd) {
 		t.Fatalf("GET /api/groups categories = %v, want %v", restGroup.Categories, wantAfterDupAdd)
+	}
+	if restGroup.CategoryIcons["Groceries"] != "🥕" || restGroup.CategoryIcons["Other"] != "📦" {
+		t.Fatalf("GET /api/groups category_icons = %+v, want Groceries=🥕 Other=📦", restGroup.CategoryIcons)
 	}
 
 	// 11. Full-replacement omitting "Other" when "Other" is already last is a no-op.
@@ -347,12 +393,15 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 
 	// 12. Incremental add pushing total past ledger.MaxGroupCategories (50) returns validation_error.
 	fortyNine := make([]string, ledger.MaxGroupCategories-1)
+	fortyNineIcons := map[string]string{"Other": "📦"}
 	for i := range fortyNine {
 		fortyNine[i] = fmt.Sprintf("LimitCat%d", i)
+		fortyNineIcons[fortyNine[i]] = "🏷️"
 	}
 	fillRes, fillBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
-		"group_id":   groupID,
-		"categories": fortyNine,
+		"group_id":       groupID,
+		"categories":     fortyNine,
+		"category_icons": fortyNineIcons,
 	})
 	if fillRes.IsError {
 		t.Fatalf("filling to 50 categories (49 + Other) failed: %+v", fillBody)
@@ -361,8 +410,9 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		t.Fatalf("expected %d categories after fill, got %d", ledger.MaxGroupCategories, len(got))
 	}
 	overflowRes, overflowBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
-		"group_id": groupID,
-		"add":      []string{"OneTooMany"},
+		"group_id":       groupID,
+		"add":            []string{"OneTooMany"},
+		"category_icons": map[string]string{"OneTooMany": "➕"},
 	})
 	if !overflowRes.IsError || overflowBody["error"] != "validation_error" {
 		t.Fatalf("incremental add past 50: expected validation_error, got isError=%v body=%+v", overflowRes.IsError, overflowBody)

@@ -13,6 +13,7 @@ import type {
   SettlementDTO,
   UserCheckpointDTO,
 } from '../api/client';
+import { resolveItemIcon } from '../lib/categories';
 import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import {
   formatForeignBadge,
@@ -47,6 +48,7 @@ function adjustmentSortDate(adj: AdjustmentDTO): string {
 
 interface LedgerFeedProps {
   groupId?: string;
+  groupCategoryIcons?: Record<string, string>;
   ledger: LedgerResponse;
   members: GroupMemberDTO[];
   currentUserId: string;
@@ -86,12 +88,14 @@ interface LedgerFeedProps {
 function RecurringSuggestionCard({
   rule,
   currency,
+  categoryIcons,
   payerUser,
   payerName,
   onOpen,
 }: {
   rule: RecurringRuleDTO;
   currency: string;
+  categoryIcons?: Record<string, string>;
   payerUser: Parameters<typeof UserAvatar>[0]['user'];
   payerName: string;
   onOpen: (ruleId: string, options?: { edit?: boolean }) => void;
@@ -111,7 +115,9 @@ function RecurringSuggestionCard({
           <div className="card-left">
             <div className="card-title-row">
               <span>
-                <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
+                <span aria-hidden="true">
+                  {resolveItemIcon(rule.icon, rule.category, categoryIcons)}
+                </span>{' '}
                 {primary}
                 {secondary && (
                   <span className="card-meta" style={{ fontWeight: 500 }}>
@@ -201,6 +207,7 @@ function formatSettlementSummary(
 
 export function LedgerFeed({
   groupId,
+  groupCategoryIcons,
   ledger,
   members,
   currentUserId,
@@ -488,7 +495,9 @@ export function LedgerFeed({
               <div className="card-title-row">
                 <span>
                   <span aria-hidden="true">⇄</span> {isReversal ? 'Reversal' : 'Adjustment'} ·{' '}
-                  {adj.icon ? `${adj.icon} ` : ''}
+                  <span aria-hidden="true">
+                    {resolveItemIcon(adj.icon, adj.category, groupCategoryIcons)}
+                  </span>{' '}
                   {adj.description}
                 </span>
                 <span className="badge badge-warn">
@@ -786,7 +795,9 @@ export function LedgerFeed({
               const { primary, secondary } = splitExpenseDisplay(exp.payee, exp.description);
               return (
                 <span>
-                  {exp.icon ? `${exp.icon} ` : ''}
+                  <span aria-hidden="true">
+                    {resolveItemIcon(exp.icon, exp.category, groupCategoryIcons)}
+                  </span>{' '}
                   {primary}
                   {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
                 </span>
@@ -975,7 +986,9 @@ export function LedgerFeed({
               const { primary, secondary } = splitExpenseDisplay(item.payee, item.description);
               return (
                 <span>
-                  {item.icon ? `${item.icon} ` : ''}
+                  <span aria-hidden="true">
+                    {resolveItemIcon(item.icon, item.category, groupCategoryIcons)}
+                  </span>{' '}
                   {primary}
                   {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
                 </span>
@@ -1238,7 +1251,9 @@ export function LedgerFeed({
               <div className="card-title-row">
                 <span>
                   <span aria-hidden="true">⇄</span> {isReversal ? 'Reversal' : 'Adjustment'} ·{' '}
-                  {adj.icon ? `${adj.icon} ` : ''}
+                  <span aria-hidden="true">
+                    {resolveItemIcon(adj.icon, adj.category, groupCategoryIcons)}
+                  </span>{' '}
                   {adj.description}
                 </span>
                 {isChronological && (
@@ -1862,6 +1877,7 @@ export function LedgerFeed({
                     key={rule.id}
                     rule={rule}
                     currency={groupCurrency}
+                    categoryIcons={groupCategoryIcons}
                     payerUser={resolveAvatarUser(rule.paid_by_user_id, rule.paid_by_name)}
                     payerName={
                       rule.paid_by_user_id === currentUserId
@@ -1946,6 +1962,7 @@ export function LedgerFeed({
                       key={rule.id}
                       rule={rule}
                       currency={groupCurrency}
+                      categoryIcons={groupCategoryIcons}
                       payerUser={resolveAvatarUser(rule.paid_by_user_id, rule.paid_by_name)}
                       payerName={
                         rule.paid_by_user_id === currentUserId

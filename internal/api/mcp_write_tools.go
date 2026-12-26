@@ -351,7 +351,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_group_categories",
 		Title:       "Update Group Categories",
-		Description: "Updates a SplitLedger group's allowed category picker list. Provide either categories (full ordered replacement list) OR incremental add/remove lists (not both). \"Other\" is always preserved. Existing expenses retain their current category string.",
+		Description: "Updates a SplitLedger group's allowed category picker list and required default emoji icons. Provide either categories (full ordered replacement list) OR incremental add/remove lists (not both), or category_icons alone to update icons for existing categories. Every category must have a non-empty emoji icon (no silent auto-defaulting on add or replacement). \"Other\" is always preserved. Existing expenses retain their current category string.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -360,13 +360,19 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 					"type":        "array",
 					"maxItems":    ledger.MaxGroupCategories,
 					"items":       map[string]any{"type": "string"},
-					"description": "Full ordered replacement category list (mutually exclusive with add/remove; \"Other\" is always preserved).",
+					"description": "Full ordered replacement category list (mutually exclusive with add/remove; \"Other\" is always preserved). Every category must have a non-empty emoji in category_icons (existing icons are preserved only when category_icons is omitted and no new categories are added).",
+				},
+				"category_icons": map[string]any{
+					"type":                 "object",
+					"maxProperties":        ledger.MaxGroupCategories,
+					"additionalProperties": map[string]any{"type": "string"},
+					"description":          "Mapping of category name to non-empty emoji icon (max 32 characters; supports ZWJ sequences). Required for every category when replacing categories (including Other), required for every newly added category in add, and may be passed alone to update icons on existing categories.",
 				},
 				"add": map[string]any{
 					"type":        "array",
 					"maxItems":    ledger.MaxGroupCategories,
 					"items":       map[string]any{"type": "string"},
-					"description": "Categories to append if not already present (case-insensitive check; mutually exclusive with categories).",
+					"description": "Categories to append if not already present (case-insensitive check; mutually exclusive with categories). Every new category requires a non-empty emoji in category_icons.",
 				},
 				"remove": map[string]any{
 					"type":        "array",
@@ -2200,10 +2206,11 @@ func (s *server) mcpConfirmRecurringBill(ctx context.Context, _ *mcp.CallToolReq
 // ---------------------------------------------------------------------------
 
 type mcpUpdateGroupCategoriesInput struct {
-	GroupID    string    `json:"group_id"`
-	Categories *[]string `json:"categories,omitempty"`
-	Add        *[]string `json:"add,omitempty"`
-	Remove     *[]string `json:"remove,omitempty"`
+	GroupID       string             `json:"group_id"`
+	Categories    *[]string          `json:"categories,omitempty"`
+	CategoryIcons *map[string]string `json:"category_icons,omitempty"`
+	Add           *[]string          `json:"add,omitempty"`
+	Remove        *[]string          `json:"remove,omitempty"`
 }
 
 func computeIncrementalCategories(current, add, remove []string) ([]string, error) {
@@ -2245,14 +2252,30 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 	}
 	hasCategories := in.Categories != nil
 	hasIncremental := in.Add != nil || in.Remove != nil
+	hasIcons := in.CategoryIcons != nil
 	if hasCategories && hasIncremental {
 		return mcpErrorResult("validation_error", "provide either categories (full replacement list) or add/remove, not both", nil)
 	}
-	if !hasCategories && !hasIncremental {
-		return mcpErrorResult("validation_error", "provide either categories or add/remove", nil)
+	if !hasCategories && !hasIncremental && !hasIcons {
+		return mcpErrorResult("validation_error", "provide categories, add/remove, or category_icons", nil)
 	}
 
-	var validatedFull []string
+	var validatedIconInput map[string]string
+	if hasIcons {
+		normIcons, err := ledger.NormalizeCategoryIconMap(*in.CategoryIcons)
+		if err != nil {
+			return mcpErrorResult("validation_error", err.Error(), nil)
+		}
+		if !hasCategories && !hasIncremental && len(normIcons) == 0 {
+			return mcpErrorResult("validation_error", "provide at least one entry in category_icons", nil)
+		}
+		validatedIconInput = normIcons
+	}
+
+	var (
+		validatedFull      []string
+		validatedFullIcons map[string]string
+	)
 	if hasCategories {
 		if len(*in.Categories) == 0 {
 			return mcpErrorResult("validation_error", "categories must not be empty; provide at least one category or use add/remove", nil)
@@ -2260,11 +2283,20 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 		if len(*in.Categories) > ledger.MaxGroupCategories {
 			return mcpErrorResult("validation_error", fmt.Sprintf("at most %d categories are allowed per group", ledger.MaxGroupCategories), nil)
 		}
-		norm, err := ledger.NormalizeGroupCategories(*in.Categories)
-		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+		if hasIcons {
+			normCats, normIcons, err := ledger.NormalizeGroupCategoriesWithIcons(*in.Categories, validatedIconInput)
+			if err != nil {
+				return mcpErrorResult("validation_error", err.Error(), nil)
+			}
+			validatedFull = normCats
+			validatedFullIcons = normIcons
+		} else {
+			normCats, err := ledger.NormalizeGroupCategories(*in.Categories)
+			if err != nil {
+				return mcpErrorResult("validation_error", err.Error(), nil)
+			}
+			validatedFull = normCats
 		}
-		validatedFull = norm
 	}
 
 	var addList, removeList []string
@@ -2281,14 +2313,16 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 			}
 			removeList = *in.Remove
 		}
-		if len(addList) == 0 && len(removeList) == 0 {
+		if len(addList) == 0 && len(removeList) == 0 && !hasIcons {
 			return mcpErrorResult("validation_error", "provide at least one category in add or remove", nil)
 		}
 	}
 
 	var (
 		prevCats  []string
+		prevIcons map[string]string
 		newCats   []string
+		newIcons  map[string]string
 		changed   bool
 		actorID   string
 		groupName string
@@ -2300,14 +2334,64 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 			return err
 		}
 		prevCats = parseGroupCategoriesJSON(group.CategoriesJson)
-		if hasCategories {
+		prevIcons = parseGroupCategoryIconsJSON(group.CategoryIconsJson, prevCats)
+
+		switch {
+		case hasCategories && hasIcons:
 			newCats = validatedFull
-		} else {
+			newIcons = validatedFullIcons
+		case hasCategories:
+			retainedIcons := make(map[string]string, len(validatedFull))
+			for _, c := range validatedFull {
+				if v, ok := prevIcons[c]; ok {
+					retainedIcons[c] = v
+				}
+			}
+			normCats, normIcons, err := ledger.NormalizeGroupCategoriesWithIcons(validatedFull, retainedIcons)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			newCats = normCats
+			newIcons = normIcons
+		case hasIncremental:
 			computed, err := computeIncrementalCategories(prevCats, addList, removeList)
 			if err != nil {
 				return huma.Error422UnprocessableEntity(err.Error())
 			}
-			newCats = computed
+			merged := make(map[string]string, len(computed))
+			for _, c := range computed {
+				if v, ok := prevIcons[c]; ok {
+					merged[c] = v
+				}
+			}
+			for k, v := range validatedIconInput {
+				resolved, err := ledger.ResolveCategory(k, computed)
+				if err != nil {
+					return huma.Error422UnprocessableEntity(err.Error())
+				}
+				merged[resolved] = v
+			}
+			normCats, normIcons, err := ledger.NormalizeGroupCategoriesWithIcons(computed, merged)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			newCats = normCats
+			newIcons = normIcons
+		default:
+			merged := ledger.CloneCategoryIcons(prevIcons)
+			for k, v := range validatedIconInput {
+				resolved, err := ledger.ResolveCategory(k, prevCats)
+				if err != nil {
+					return huma.Error422UnprocessableEntity(err.Error())
+				}
+				merged[resolved] = v
+			}
+			normCats, normIcons, err := ledger.NormalizeGroupCategoriesWithIcons(prevCats, merged)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			newCats = normCats
+			newIcons = normIcons
 		}
 
 		oldSimplify := group.SimplifyDebts == 1
@@ -2318,7 +2402,7 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 
 		updated, didChange, body, err := s.applyGroupDetailsUpdateTx(
 			ctx, conn, q, caller, group,
-			group.Name, group.Icon, oldSimplify, oldCurrency, newCats,
+			group.Name, group.Icon, oldSimplify, oldCurrency, newCats, newIcons,
 		)
 		if err != nil {
 			return err
@@ -2328,6 +2412,7 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 		groupName = updated.Name
 		pushBody = body
 		newCats = parseGroupCategoriesJSON(updated.CategoriesJson)
+		newIcons = parseGroupCategoryIconsJSON(updated.CategoryIconsJson, newCats)
 		return nil
 	})
 	if err != nil {
@@ -2349,10 +2434,12 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 	}
 
 	return mcpJSONResult(map[string]any{
-		"group_id":            groupID,
-		"categories":          newCats,
-		"previous_categories": prevCats,
-		"changed":             changed,
-		"url":                 mcpGroupSettingsURL(s.publicURL, groupID),
+		"group_id":                groupID,
+		"categories":              newCats,
+		"category_icons":          newIcons,
+		"previous_categories":     prevCats,
+		"previous_category_icons": prevIcons,
+		"changed":                 changed,
+		"url":                     mcpGroupSettingsURL(s.publicURL, groupID),
 	})
 }
