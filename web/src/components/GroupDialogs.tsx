@@ -715,9 +715,11 @@ function PushNotificationsSection({ userId }: { userId: string }) {
           {testFeedback.text}
         </div>
       )}
-      <p className="hint" style={{ margin: 0 }}>
-        On iPhone/iPad, tap Share → Add to Home Screen first to enable push notifications.
-      </p>
+      {support.isIOS && !support.isStandalone && !subscribed && (
+        <p className="hint" style={{ margin: 0 }}>
+          On iPhone/iPad, tap Share → Add to Home Screen first to enable push notifications.
+        </p>
+      )}
     </section>
   );
 }

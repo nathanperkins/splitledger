@@ -138,7 +138,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(m_rec).to_be_visible()
             expect(m_rec.get_by_text("Recurring due")).to_be_visible()
             expect(m_rec.get_by_text("$0.00 impact until confirmed")).to_be_visible()
-            expect(m_rec).to_contain_text("Dec 1, 2026")
+            expect(m_rec).to_contain_text("Repeats monthly (day 1)")
 
             # Verify Category badge sits on the same row as Recurring due on 390px mobile, and tag pills are hidden on list cards
             rec_badge = m_rec.locator(".badge", has_text="Recurring due").bounding_box()
@@ -200,7 +200,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(rec_card).to_be_visible()
             expect(rec_card.locator(".card-amount")).to_have_text("$50.00")
             expect(rec_card.get_by_text("$0.00 impact until confirmed")).to_be_visible()
-            expect(rec_card).to_contain_text("Dec 1, 2026")
+            expect(rec_card).to_contain_text("Repeats monthly (day 1)")
             adjust_input = rec_card.get_by_label("Adjust ($)")
             expect(adjust_input).to_have_value("50.00")
 
@@ -277,7 +277,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.reload(wait_until="networkidle")
             water_card = page.locator(".ledger-card-recurring").filter(has_text="Water Bill")
             expect(water_card).to_be_visible()
-            expect(water_card).to_contain_text("Dec 5, 2026")
+            expect(water_card).to_contain_text("Repeats monthly (day 5)")
             expect(page.locator(".balance-amount")).to_have_text("+$185.60")
 
             water_card.get_by_role("button", name="Skip").click()
