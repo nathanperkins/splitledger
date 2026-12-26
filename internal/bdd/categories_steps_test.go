@@ -45,9 +45,17 @@ func (sc *scenarioContext) whenUserAddsCustomCategory(actorName, category, group
 		return fmt.Errorf("GET group failed (%d, %v): %s", code, err, string(body))
 	}
 	next := append(slices.Clone(detail.Categories), category)
+	icons := make(map[string]string, len(detail.CategoryIcons)+1)
+	for k, v := range detail.CategoryIcons {
+		icons[k] = v
+	}
+	if _, exists := icons[category]; !exists {
+		icons[category] = "🐾"
+	}
 	var updated api.GroupDetailDTO
 	code, body, err = sc.doJSON(http.MethodPatch, fmt.Sprintf("/api/groups/%s", gid), map[string]any{
-		"categories": next,
+		"categories":     next,
+		"category_icons": icons,
 	}, actor.ID, &updated)
 	if err != nil || code != http.StatusOK {
 		return fmt.Errorf("PATCH group categories failed (%d, %v): %s", code, err, string(body))
@@ -72,9 +80,16 @@ func (sc *scenarioContext) whenUserRemovesCustomCategory(actorName, category, gr
 			next = append(next, c)
 		}
 	}
+	icons := make(map[string]string, len(detail.CategoryIcons))
+	for k, v := range detail.CategoryIcons {
+		if !strings.EqualFold(k, category) {
+			icons[k] = v
+		}
+	}
 	var updated api.GroupDetailDTO
 	code, body, err = sc.doJSON(http.MethodPatch, fmt.Sprintf("/api/groups/%s", gid), map[string]any{
-		"categories": next,
+		"categories":     next,
+		"category_icons": icons,
 	}, actor.ID, &updated)
 	if err != nil || code != http.StatusOK {
 		return fmt.Errorf("PATCH remove group category failed (%d, %v): %s", code, err, string(body))
