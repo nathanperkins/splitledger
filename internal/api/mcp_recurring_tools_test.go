@@ -36,6 +36,19 @@ func mustAttachRecurringREST(t *testing.T, h *mcpTestHarness, actorID, groupID, 
 	}
 }
 
+func firstBatchResult(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	results, ok := body["results"].([]any)
+	if !ok || len(results) == 0 {
+		t.Fatalf("expected non-empty results array, got %+v", body)
+	}
+	entry, ok := results[0].(map[string]any)
+	if !ok {
+		t.Fatalf("expected object in results[0], got %+v", results[0])
+	}
+	return entry
+}
+
 func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 	ctx := context.Background()
 	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
@@ -73,30 +86,46 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 		"split_mode":      "equal",
 	})
 
-	// 1. create_recurring_bill with default split, empty icon (inherits category default), and atomic link_expense_ids.
-	createRes, createBody := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":         groupID,
-		"payee":            "Sonic Fiber",
-		"description":      "Home fiber internet",
-		"category":         "Utilities",
-		"tags":             []string{"internet", "home"},
-		"amount":           "70.00",
-		"paid_by":          "Alex",
-		"frequency":        "monthly",
-		"next_run_date":    nextDue,
-		"link_expense_ids": []string{exp1, exp1}, // duplicate deduplicated in order
+	// 1. create_recurring_bills (single-item batch) with default split, empty icon (inherits category default), and atomic link_expense_ids.
+	createRes, createBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{
+				"payee":            "Sonic Fiber",
+				"description":      "Home fiber internet",
+				"category":         "Utilities",
+				"tags":             []string{"internet", "home"},
+				"amount":           "70.00",
+				"paid_by":          "Alex",
+				"frequency":        "monthly",
+				"next_run_date":    nextDue,
+				"link_expense_ids": []string{exp1, exp1}, // duplicate within same bill deduplicated in order
+			},
+		},
 	})
 	if createRes.IsError {
-		t.Fatalf("create_recurring_bill failed: %+v", createBody)
+		t.Fatalf("create_recurring_bills failed: %+v", createBody)
 	}
-	if createBody["status"] != "created" {
-		t.Fatalf("expected status=created, got %+v", createBody)
+	wantGroupRecURL := testMCPPublicURL + "/groups/" + groupID + "/recurring"
+	if createBody["url"] != wantGroupRecURL {
+		t.Fatalf("expected top-level url %q, got %+v", wantGroupRecURL, createBody["url"])
 	}
-	if int(createBody["linked_count"].(float64)) != 1 {
-		t.Fatalf("expected linked_count=1, got %+v", createBody["linked_count"])
+	createSum := createBody["summary"].(map[string]any)
+	if int(createSum["total"].(float64)) != 1 || int(createSum["created"].(float64)) != 1 || int(createSum["failed"].(float64)) != 0 {
+		t.Fatalf("unexpected create summary: %+v", createSum)
 	}
-	rule := createBody["rule"].(map[string]any)
+	createdItem := firstBatchResult(t, createBody)
+	if createdItem["status"] != "created" {
+		t.Fatalf("expected status=created, got %+v", createdItem)
+	}
+	if int(createdItem["linked_count"].(float64)) != 1 {
+		t.Fatalf("expected linked_count=1, got %+v", createdItem["linked_count"])
+	}
+	rule := createdItem["rule"].(map[string]any)
 	ruleID := rule["id"].(string)
+	if createdItem["rule_id"] != ruleID {
+		t.Fatalf("expected rule_id=%q, got %+v", ruleID, createdItem["rule_id"])
+	}
 	if rule["amount_minor"] != float64(7000) || rule["amount_formatted"] != "$70.00" {
 		t.Fatalf("unexpected rule amount: %+v", rule)
 	}
@@ -107,8 +136,8 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 		t.Fatalf("unexpected rule metadata: %+v", rule)
 	}
 	wantRuleURL := testMCPPublicURL + "/groups/" + groupID + "/recurring/" + ruleID
-	if createBody["url"] != wantRuleURL || rule["url"] != wantRuleURL {
-		t.Fatalf("expected rule url %q, got body.url=%q rule.url=%q", wantRuleURL, createBody["url"], rule["url"])
+	if createdItem["url"] != wantRuleURL || rule["url"] != wantRuleURL {
+		t.Fatalf("expected rule url %q, got item.url=%q rule.url=%q", wantRuleURL, createdItem["url"], rule["url"])
 	}
 
 	// 2. get_recurring_bill returns rule + linked in-window expense + stats.
@@ -162,25 +191,33 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 		t.Fatalf("expected filtered unrelated expense %s, got %+v", unrelatedExp, fItems)
 	}
 
-	// 4. update_recurring_bill partial update (amount, exact split, icon override, tags, frequency, next_run_date).
-	updRes, updBody := h.callTool(t, h.alexToken, "update_recurring_bill", map[string]any{
-		"group_id":      groupID,
-		"rule_id":       ruleID,
-		"description":   "Gigabit fiber",
-		"icon":          "🌐",
-		"tags":          []string{"utilities", "fiber"},
-		"amount":        "80.00",
-		"paid_by":       "sam@example.com",
-		"split_mode":    "exact",
-		"splits":        []map[string]any{{"member": "Alex", "amount": "50.00"}, {"member": "Sam", "amount": "30.00"}},
-		"frequency":     "quarterly",
-		"day_of_month":  15,
-		"next_run_date": futureDue,
+	// 4. update_recurring_bills partial update (amount, exact split, icon override, tags, frequency, next_run_date).
+	updRes, updBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{
+				"rule_id":       ruleID,
+				"description":   "Gigabit fiber",
+				"icon":          "🌐",
+				"tags":          []string{"utilities", "fiber"},
+				"amount":        "80.00",
+				"paid_by":       "sam@example.com",
+				"split_mode":    "exact",
+				"splits":        []map[string]any{{"member": "Alex", "amount": "50.00"}, {"member": "Sam", "amount": "30.00"}},
+				"frequency":     "quarterly",
+				"day_of_month":  15,
+				"next_run_date": futureDue,
+			},
+		},
 	})
 	if updRes.IsError {
-		t.Fatalf("update_recurring_bill failed: %+v", updBody)
+		t.Fatalf("update_recurring_bills failed: %+v", updBody)
 	}
-	updRule := updBody["rule"].(map[string]any)
+	updItem := firstBatchResult(t, updBody)
+	if updItem["status"] != "updated" {
+		t.Fatalf("expected status=updated, got %+v", updItem)
+	}
+	updRule := updItem["rule"].(map[string]any)
 	if updRule["description"] != "Gigabit fiber" || updRule["icon"] != "🌐" || updRule["resolved_icon"] != "🌐" ||
 		updRule["amount_minor"] != float64(8000) || updRule["paid_by_user_id"] != h.sam.ID ||
 		updRule["split_mode"] != "exact" || updRule["frequency"] != "quarterly" ||
@@ -188,51 +225,57 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 		t.Fatalf("unexpected updated rule: %+v", updRule)
 	}
 
-	// Changing amount on an exact-split rule without updating splits fails with validation_error.
-	mismatchRes, mismatchBody := h.callTool(t, h.alexToken, "update_recurring_bill", map[string]any{
+	// Changing amount on an exact-split rule without updating splits fails per-item with validation_error.
+	mismatchRes, mismatchBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
 		"group_id": groupID,
-		"rule_id":  ruleID,
-		"amount":   "90.00",
+		"updates": []map[string]any{
+			{"rule_id": ruleID, "amount": "90.00"},
+		},
 	})
-	if !mismatchRes.IsError || mismatchBody["error"] != "validation_error" {
-		t.Fatalf("expected validation_error updating exact rule amount without splits, got isError=%v body=%+v", mismatchRes.IsError, mismatchBody)
+	if mismatchRes.IsError {
+		t.Fatalf("expected per-item failure envelope (isError=false), got %+v", mismatchBody)
+	}
+	mismatchItem := firstBatchResult(t, mismatchBody)
+	if mismatchItem["status"] != "failed" || mismatchItem["error"] != "validation_error" {
+		t.Fatalf("expected failed validation_error updating exact rule amount without splits, got %+v", mismatchItem)
 	}
 
 	// Switching frequency to weekly then back to monthly without day_of_month anchors to next_run_date's day.
 	anchorDate := "2027-03-19"
-	weeklyRes, weeklyBody := h.callTool(t, h.alexToken, "update_recurring_bill", map[string]any{
-		"group_id":      groupID,
-		"rule_id":       ruleID,
-		"frequency":     "weekly",
-		"next_run_date": anchorDate,
+	weeklyRes, weeklyBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{"rule_id": ruleID, "frequency": "weekly", "next_run_date": anchorDate},
+		},
 	})
-	if weeklyRes.IsError {
-		t.Fatalf("update_recurring_bill to weekly failed: %+v", weeklyBody)
+	if weeklyRes.IsError || firstBatchResult(t, weeklyBody)["status"] != "updated" {
+		t.Fatalf("update_recurring_bills to weekly failed: %+v", weeklyBody)
 	}
-	monthlyRes, monthlyBody := h.callTool(t, h.alexToken, "update_recurring_bill", map[string]any{
-		"group_id":  groupID,
-		"rule_id":   ruleID,
-		"frequency": "monthly",
+	monthlyRes, monthlyBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{"rule_id": ruleID, "frequency": "monthly"},
+		},
 	})
 	if monthlyRes.IsError {
-		t.Fatalf("update_recurring_bill weekly->monthly failed: %+v", monthlyBody)
+		t.Fatalf("update_recurring_bills weekly->monthly failed: %+v", monthlyBody)
 	}
-	monthlyRule := monthlyBody["rule"].(map[string]any)
+	monthlyRule := firstBatchResult(t, monthlyBody)["rule"].(map[string]any)
 	if monthlyRule["day_of_month"] != float64(19) || monthlyRule["next_run_date"] != anchorDate {
 		t.Fatalf("expected weekly->monthly to anchor day_of_month=19 to %s, got %+v", anchorDate, monthlyRule)
 	}
 
 	// Clear icon override and tags with empty values.
-	clearRes, clearBody := h.callTool(t, h.alexToken, "update_recurring_bill", map[string]any{
+	clearRes, clearBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
 		"group_id": groupID,
-		"rule_id":  ruleID,
-		"icon":     "",
-		"tags":     []string{},
+		"updates": []map[string]any{
+			{"rule_id": ruleID, "icon": "", "tags": []string{}},
+		},
 	})
 	if clearRes.IsError {
-		t.Fatalf("update_recurring_bill clear icon/tags failed: %+v", clearBody)
+		t.Fatalf("update_recurring_bills clear icon/tags failed: %+v", clearBody)
 	}
-	clearedRule := clearBody["rule"].(map[string]any)
+	clearedRule := firstBatchResult(t, clearBody)["rule"].(map[string]any)
 	if clearedRule["icon"] != "" || clearedRule["resolved_icon"] == "" {
 		t.Fatalf("expected cleared icon to inherit category default, got %+v", clearedRule)
 	}
@@ -241,17 +284,16 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 	}
 
 	// 5. link_expenses_to_recurring_bill (new + already-linked idempotency + reassignment from a second rule).
-	r2Res, r2Body := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":      groupID,
-		"payee":         "Second Rule",
-		"amount":        "20.00",
-		"paid_by":       h.alex.ID,
-		"next_run_date": futureDue,
+	r2Res, r2Body := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{"payee": "Second Rule", "amount": "20.00", "paid_by": h.alex.ID, "next_run_date": futureDue},
+		},
 	})
-	if r2Res.IsError {
+	if r2Res.IsError || firstBatchResult(t, r2Body)["status"] != "created" {
 		t.Fatalf("create second rule failed: %+v", r2Body)
 	}
-	rule2ID := r2Body["rule"].(map[string]any)["id"].(string)
+	rule2ID := firstBatchResult(t, r2Body)["rule_id"].(string)
 
 	// Reassign exp1 from ruleID -> rule2ID and also link exp2 (emits batch recurring_linked row).
 	linkRes, linkBody := h.callTool(t, h.alexToken, "link_expenses_to_recurring_bill", map[string]any{
@@ -292,36 +334,44 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 		t.Fatalf("expected unlinked_ids=[%s %s], got %+v", exp1, exp2, unlinkedIDs)
 	}
 
-	// 7. stop_recurring_bill stops the rule; repeat stop and update return conflict.
-	stopRes, stopBody := h.callTool(t, h.alexToken, "stop_recurring_bill", map[string]any{
+	// 7. stop_recurring_bills stops the rule; repeat stop and update return per-item conflict.
+	stopRes, stopBody := h.callTool(t, h.alexToken, "stop_recurring_bills", map[string]any{
 		"group_id": groupID,
-		"rule_id":  ruleID,
+		"rule_ids": []string{ruleID},
 	})
 	if stopRes.IsError {
-		t.Fatalf("stop_recurring_bill failed: %+v", stopBody)
+		t.Fatalf("stop_recurring_bills failed: %+v", stopBody)
 	}
-	stoppedRule := stopBody["rule"].(map[string]any)
-	if stoppedRule["active"] != false || stoppedRule["status"] != "stopped" {
-		t.Fatalf("expected stopped rule, got %+v", stoppedRule)
+	stopItem := firstBatchResult(t, stopBody)
+	stoppedRule := stopItem["rule"].(map[string]any)
+	if stopItem["status"] != "stopped" || stoppedRule["active"] != false || stoppedRule["status"] != "stopped" {
+		t.Fatalf("expected stopped rule, got %+v", stopItem)
 	}
-	stopAgainRes, stopAgainBody := h.callTool(t, h.alexToken, "stop_recurring_bill", map[string]any{
+	stopAgainRes, stopAgainBody := h.callTool(t, h.alexToken, "stop_recurring_bills", map[string]any{
 		"group_id": groupID,
-		"rule_id":  ruleID,
+		"rule_ids": []string{ruleID},
 	})
-	if !stopAgainRes.IsError || stopAgainBody["error"] != "conflict" {
-		t.Fatalf("expected conflict on double stop, got isError=%v body=%+v", stopAgainRes.IsError, stopAgainBody)
+	if stopAgainRes.IsError {
+		t.Fatalf("expected per-item conflict envelope, got %+v", stopAgainBody)
 	}
-	updStoppedRes, updStoppedBody := h.callTool(t, h.alexToken, "update_recurring_bill", map[string]any{
+	if item := firstBatchResult(t, stopAgainBody); item["status"] != "failed" || item["error"] != "conflict" {
+		t.Fatalf("expected conflict on double stop, got %+v", item)
+	}
+	updStoppedRes, updStoppedBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
 		"group_id": groupID,
-		"rule_id":  ruleID,
-		"amount":   "90.00",
+		"updates": []map[string]any{
+			{"rule_id": ruleID, "amount": "90.00"},
+		},
 	})
-	if !updStoppedRes.IsError || updStoppedBody["error"] != "conflict" {
-		t.Fatalf("expected conflict updating stopped rule, got isError=%v body=%+v", updStoppedRes.IsError, updStoppedBody)
+	if updStoppedRes.IsError {
+		t.Fatalf("expected per-item conflict envelope, got %+v", updStoppedBody)
+	}
+	if item := firstBatchResult(t, updStoppedBody); item["status"] != "failed" || item["error"] != "conflict" {
+		t.Fatalf("expected conflict updating stopped rule, got %+v", item)
 	}
 
 	// 8. Verify source='mcp' and sanitized client name snapshot on EVERY recurring activity row,
-	// including both the single recurring_linked emitted inside create_recurring_bill and the batch
+	// including both the single recurring_linked emitted inside create_recurring_bills and the batch
 	// (>=2 items) recurring_linked / recurring_unlinked rows.
 	logs, err := h.queries.ListGroupActivityLogsByCreatedDescIDDesc(ctx, groupID)
 	if err != nil {
@@ -330,7 +380,7 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 	seenKeys := map[string]bool{
 		"recurring_created:recurring":  false,
 		"recurring_updated:recurring":  false,
-		"recurring_linked:expense":     false, // single link inside create_recurring_bill
+		"recurring_linked:expense":     false, // single link inside create_recurring_bills
 		"recurring_linked:recurring":   false, // batch (>=2) link
 		"recurring_unlinked:recurring": false, // batch (>=2) unlink
 		"recurring_stopped:recurring":  false,
@@ -353,6 +403,213 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 			t.Fatalf("expected activity log row %q with source='mcp' and oauth_client_name='Gemini Test'", key)
 		}
 	}
+}
+
+func TestMCPRecurringBatchPartialFailureAndDuplicateGuards(t *testing.T) {
+	ctx := context.Background()
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Household", "USD", []string{h.sam.ID})
+
+	now := time.Now().UTC()
+	oldDate := now.AddDate(0, 0, -90).Format("2006-01-02")
+	settleDate := now.AddDate(0, 0, -60).Format("2006-01-02")
+	recentDate := now.AddDate(0, 0, -5).Format("2006-01-02")
+	nextDue := now.AddDate(0, 0, 12).Format("2006-01-02")
+
+	oldOutID := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Old Secret Rule Charge",
+		"expense_date":    oldDate,
+		"amount_minor":    12346,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 6173, settleDate)
+
+	recent1 := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Water Co",
+		"expense_date":    recentDate,
+		"amount_minor":    4000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	recent2 := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Trash Co",
+		"expense_date":    recentDate,
+		"amount_minor":    2500,
+		"paid_by_user_id": h.sam.ID,
+		"split_mode":      "equal",
+	})
+
+	// 1. Upfront rejection of overlapping link_expense_ids across bills (even with surrounding whitespace) mutates zero rows.
+	beforeRules, err := h.queries.ListGroupRecurringRules(ctx, groupID)
+	if err != nil {
+		t.Fatalf("list rules before overlap check: %v", err)
+	}
+	overlapRes, overlapBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{"payee": "Rule A", "amount": "40.00", "paid_by": "Alex", "next_run_date": nextDue, "link_expense_ids": []string{recent1}},
+			{"payee": "Rule B", "amount": "40.00", "paid_by": "Alex", "next_run_date": nextDue, "link_expense_ids": []string{" " + recent1 + " "}},
+		},
+	})
+	if !overlapRes.IsError || overlapBody["error"] != "validation_error" {
+		t.Fatalf("expected upfront validation_error on overlapping link_expense_ids, got isError=%v body=%+v", overlapRes.IsError, overlapBody)
+	}
+	afterOverlap, err := h.queries.ListGroupRecurringRules(ctx, groupID)
+	if err != nil || len(afterOverlap) != len(beforeRules) {
+		t.Fatalf("expected zero rules created on overlap rejection; before=%d after=%d err=%v", len(beforeRules), len(afterOverlap), err)
+	}
+	r1Check, _ := h.queries.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{ID: recent1, GroupID: groupID})
+	if r1Check.RecurringRuleID.Valid {
+		t.Fatalf("expected recent1 unlinked after overlap rejection, got %+v", r1Check.RecurringRuleID)
+	}
+
+	// 2. Multi-item create_recurring_bills with partial failure independence:
+	// [0] valid rule with linked recent1 -> created
+	// [1] invalid rule (bad date) -> failed validation_error
+	// [2] valid rule with out-of-window link_expense_ids -> outside_mcp_window (rolled back!)
+	// [3] valid rule with linked recent2 -> created
+	batchRes, batchBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{"payee": "Water Co", "amount": "40.00", "paid_by": "Alex", "next_run_date": nextDue, "link_expense_ids": []string{recent1}},
+			{"payee": "Bad Date Rule", "amount": "10.00", "paid_by": "Alex", "next_run_date": "bad-date"},
+			{"payee": "Out Of Window Rule", "amount": "55.00", "paid_by": "Alex", "next_run_date": nextDue, "link_expense_ids": []string{oldOutID}},
+			{"payee": "Trash Co", "amount": "25.00", "paid_by": "Sam", "next_run_date": nextDue, "link_expense_ids": []string{recent2}},
+		},
+	})
+	if batchRes.IsError {
+		t.Fatalf("expected partial-success envelope (isError=false), got %+v", batchBody)
+	}
+	if strings.Contains(batchRes.Content[0].Text, "Old Secret Rule Charge") || strings.Contains(batchRes.Content[0].Text, "12346") {
+		t.Fatalf("batch create leaked out-of-window expense: %s", batchRes.Content[0].Text)
+	}
+	sum := batchBody["summary"].(map[string]any)
+	if int(sum["total"].(float64)) != 4 || int(sum["created"].(float64)) != 2 || int(sum["outside_mcp_window"].(float64)) != 1 || int(sum["failed"].(float64)) != 1 {
+		t.Fatalf("unexpected batch create summary: %+v", sum)
+	}
+	results := batchBody["results"].([]any)
+	res0 := results[0].(map[string]any)
+	res1 := results[1].(map[string]any)
+	res2 := results[2].(map[string]any)
+	res3 := results[3].(map[string]any)
+	if res0["status"] != "created" || res1["status"] != "failed" || res1["error"] != "validation_error" ||
+		res2["status"] != "outside_mcp_window" || res2["url"] == "" || res2["mcp_window"] == nil ||
+		res3["status"] != "created" {
+		t.Fatalf("unexpected per-item create results: %+v", results)
+	}
+	ruleWaterID := res0["rule_id"].(string)
+	ruleTrashID := res3["rule_id"].(string)
+
+	allRules, err := h.queries.ListGroupRecurringRules(ctx, groupID)
+	if err != nil || len(allRules) != 2 {
+		t.Fatalf("expected exactly 2 persisted rules after partial rollback, got %d err=%v", len(allRules), err)
+	}
+
+	// Verify source='mcp' on activity logs for both created rules and zero activity log for rolled-back rule.
+	logs, err := h.queries.ListGroupActivityLogsByCreatedDescIDDesc(ctx, groupID)
+	if err != nil {
+		t.Fatalf("list activity logs: %v", err)
+	}
+	createdLogs := 0
+	for _, l := range logs {
+		if l.Action == "recurring_created" {
+			createdLogs++
+			if !l.Source.Valid || l.Source.String != "mcp" {
+				t.Fatalf("expected source='mcp' on recurring_created, got %+v", l.Source)
+			}
+		}
+		if strings.Contains(l.Summary, "Out Of Window Rule") || strings.Contains(l.Summary, "Bad Date Rule") {
+			t.Fatalf("rolled-back/failed rule leaked into activity log: %+v", l)
+		}
+	}
+	if createdLogs != 2 {
+		t.Fatalf("expected exactly 2 recurring_created logs, got %d", createdLogs)
+	}
+
+	// 3. Upfront duplicate rule_id rejection in update_recurring_bills (with whitespace) mutates zero rows.
+	dupUpdRes, dupUpdBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{"rule_id": ruleWaterID, "amount": "45.00"},
+			{"rule_id": " " + ruleWaterID + " ", "amount": "50.00"},
+		},
+	})
+	if !dupUpdRes.IsError || dupUpdBody["error"] != "validation_error" {
+		t.Fatalf("expected upfront validation_error for duplicate rule_id in update_recurring_bills, got isError=%v body=%+v", dupUpdRes.IsError, dupUpdBody)
+	}
+	waterRow, _ := h.queries.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{ID: ruleWaterID, GroupID: groupID})
+	if waterRow.AmountMinor != 4000 {
+		t.Fatalf("expected ruleWater unchanged after duplicate update rejection, got %d", waterRow.AmountMinor)
+	}
+
+	// 4. Multi-item update_recurring_bills with partial failure (valid update + missing rule).
+	updRes, updBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{"rule_id": ruleWaterID, "amount": "42.00"},
+			{"rule_id": "rec_missing", "amount": "12.00"},
+			{"rule_id": ruleTrashID, "amount": "28.00"},
+		},
+	})
+	if updRes.IsError {
+		t.Fatalf("expected partial-success envelope on update_recurring_bills, got %+v", updBody)
+	}
+	updSum := updBody["summary"].(map[string]any)
+	if int(updSum["total"].(float64)) != 3 || int(updSum["updated"].(float64)) != 2 || int(updSum["failed"].(float64)) != 1 {
+		t.Fatalf("unexpected update summary: %+v", updSum)
+	}
+	updResults := updBody["results"].([]any)
+	if updResults[0].(map[string]any)["status"] != "updated" ||
+		updResults[1].(map[string]any)["status"] != "failed" || updResults[1].(map[string]any)["error"] != "not_found" ||
+		updResults[2].(map[string]any)["status"] != "updated" {
+		t.Fatalf("unexpected update results: %+v", updResults)
+	}
+
+	// 5. Upfront duplicate rule_id rejection in stop_recurring_bills (with whitespace) mutates zero rows.
+	dupStopRes, dupStopBody := h.callTool(t, h.alexToken, "stop_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"rule_ids": []string{ruleWaterID, " " + ruleWaterID + " "},
+	})
+	if !dupStopRes.IsError || dupStopBody["error"] != "validation_error" {
+		t.Fatalf("expected upfront validation_error for duplicate rule_id in stop_recurring_bills, got isError=%v body=%+v", dupStopRes.IsError, dupStopBody)
+	}
+	waterRow, _ = h.queries.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{ID: ruleWaterID, GroupID: groupID})
+	if waterRow.Active != 1 {
+		t.Fatalf("expected ruleWater still active after duplicate stop rejection")
+	}
+
+	// 6. Multi-item stop_recurring_bills with partial failure (2 valid + 1 missing).
+	stopRes, stopBody := h.callTool(t, h.alexToken, "stop_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"rule_ids": []string{ruleWaterID, "rec_missing", ruleTrashID},
+	})
+	if stopRes.IsError {
+		t.Fatalf("expected partial-success envelope on stop_recurring_bills, got %+v", stopBody)
+	}
+	stopSum := stopBody["summary"].(map[string]any)
+	if int(stopSum["total"].(float64)) != 3 || int(stopSum["stopped"].(float64)) != 2 || int(stopSum["failed"].(float64)) != 1 {
+		t.Fatalf("unexpected stop summary: %+v", stopSum)
+	}
+	stopResults := stopBody["results"].([]any)
+	if stopResults[0].(map[string]any)["status"] != "stopped" ||
+		stopResults[1].(map[string]any)["status"] != "failed" || stopResults[1].(map[string]any)["error"] != "not_found" ||
+		stopResults[2].(map[string]any)["status"] != "stopped" {
+		t.Fatalf("unexpected stop results: %+v", stopResults)
+	}
+
+	// 7. maxItems: 25 JSON Schema rejection across all 3 plural tools.
+	tooManyBills := make([]map[string]any, maxMCPBatchSize+1)
+	tooManyUpdates := make([]map[string]any, maxMCPBatchSize+1)
+	tooManyIDs := make([]string, maxMCPBatchSize+1)
+	for i := range maxMCPBatchSize + 1 {
+		tooManyBills[i] = map[string]any{"payee": "R", "amount": "5.00", "paid_by": "Alex", "next_run_date": nextDue}
+		tooManyUpdates[i] = map[string]any{"rule_id": "r_x", "amount": "5.00"}
+		tooManyIDs[i] = "r_x"
+	}
+	h.callToolExpectRejected(t, h.alexToken, "create_recurring_bills", map[string]any{"group_id": groupID, "bills": tooManyBills}, "maxItems")
+	h.callToolExpectRejected(t, h.alexToken, "update_recurring_bills", map[string]any{"group_id": groupID, "updates": tooManyUpdates}, "maxItems")
+	h.callToolExpectRejected(t, h.alexToken, "stop_recurring_bills", map[string]any{"group_id": groupID, "rule_ids": tooManyIDs}, "maxItems")
 }
 
 func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
@@ -479,24 +736,31 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 		t.Fatalf("expected query-independent hidden count=1 and 0 results, got %+v", llBodyQuery)
 	}
 
-	// 2. create_recurring_bill with out-of-window link_expense_ids rolls back atomically (no half-created rule!).
+	// 2. create_recurring_bills with out-of-window link_expense_ids rolls back atomically (no half-created rule!).
 	beforeRules, err := h.queries.ListGroupRecurringRules(ctx, groupID)
 	if err != nil {
 		t.Fatalf("list rules before: %v", err)
 	}
-	atomicRes, atomicBody := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":         groupID,
-		"payee":            "Should Rollback",
-		"amount":           "25.00",
-		"paid_by":          "Alex",
-		"next_run_date":    nextDue,
-		"link_expense_ids": []string{recentID, oldUnlinkedID},
+	atomicRes, atomicBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{
+				"payee":            "Should Rollback",
+				"amount":           "25.00",
+				"paid_by":          "Alex",
+				"next_run_date":    nextDue,
+				"link_expense_ids": []string{recentID, oldUnlinkedID},
+			},
+		},
 	})
-	if !atomicRes.IsError || atomicBody["error"] != "outside_mcp_window" {
-		t.Fatalf("expected outside_mcp_window on create_recurring_bill, got isError=%v body=%+v", atomicRes.IsError, atomicBody)
+	if atomicRes.IsError {
+		t.Fatalf("expected per-item outside_mcp_window envelope, got %+v", atomicBody)
+	}
+	if atomicItem := firstBatchResult(t, atomicBody); atomicItem["status"] != "outside_mcp_window" || atomicItem["error"] != "outside_mcp_window" {
+		t.Fatalf("expected outside_mcp_window on create_recurring_bills item, got %+v", atomicItem)
 	}
 	if strings.Contains(atomicRes.Content[0].Text, "Secret Old Trash") || strings.Contains(atomicRes.Content[0].Text, "22200") {
-		t.Fatalf("create_recurring_bill leaked out-of-window expense: %s", atomicRes.Content[0].Text)
+		t.Fatalf("create_recurring_bills leaked out-of-window expense: %s", atomicRes.Content[0].Text)
 	}
 	afterRules, err := h.queries.ListGroupRecurringRules(ctx, groupID)
 	if err != nil {
@@ -571,9 +835,7 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 		{"get_recurring_bill", map[string]any{"group_id": groupID, "rule_id": privRuleID}, "not_found"},
 		{"list_linkable_recurring_expenses", map[string]any{"group_id": privateGroupID, "rule_id": privRuleID}, "forbidden"},
 		{"list_linkable_recurring_expenses", map[string]any{"group_id": groupID, "rule_id": privRuleID}, "not_found"},
-		{"create_recurring_bill", map[string]any{"group_id": privateGroupID, "payee": "X", "amount": "5.00", "paid_by": "Alex", "next_run_date": nextDue}, "forbidden"},
-		{"update_recurring_bill", map[string]any{"group_id": groupID, "rule_id": privRuleID, "amount": "5.00"}, "not_found"},
-		{"stop_recurring_bill", map[string]any{"group_id": groupID, "rule_id": privRuleID}, "not_found"},
+		{"create_recurring_bills", map[string]any{"group_id": privateGroupID, "bills": []map[string]any{{"payee": "X", "amount": "5.00", "paid_by": "Alex", "next_run_date": nextDue}}}, "forbidden"},
 		{"link_expenses_to_recurring_bill", map[string]any{"group_id": groupID, "rule_id": privRuleID, "expense_ids": []string{recentID}}, "not_found"},
 		{"unlink_expenses_from_recurring_bill", map[string]any{"group_id": groupID, "rule_id": privRuleID, "expense_ids": []string{recentID}}, "not_found"},
 	} {
@@ -585,21 +847,53 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 			t.Fatalf("%s leaked private rule payee: %s", tc.name, r.Content[0].Text)
 		}
 	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"update_recurring_bills", map[string]any{"group_id": groupID, "updates": []map[string]any{{"rule_id": privRuleID, "amount": "5.00"}}}},
+		{"stop_recurring_bills", map[string]any{"group_id": groupID, "rule_ids": []string{privRuleID}}},
+	} {
+		r, b := h.callTool(t, h.alexToken, tc.name, tc.args)
+		if r.IsError {
+			t.Fatalf("%s expected per-item not_found envelope, got %+v", tc.name, b)
+		}
+		if item := firstBatchResult(t, b); item["status"] != "failed" || item["error"] != "not_found" {
+			t.Fatalf("%s expected per-item not_found, got %+v", tc.name, item)
+		}
+		if strings.Contains(r.Content[0].Text, "Private Secret") {
+			t.Fatalf("%s leaked private rule payee: %s", tc.name, r.Content[0].Text)
+		}
+	}
 
 	// 6. Validation errors (bad cadence, precision, currency, payer, splits, deleted link/unlink, control chars, empty link_expense_ids).
+	createValidationCases := []map[string]any{
+		{"amount": "10.00", "paid_by": "Alex", "next_run_date": nextDue},
+		{"payee": "Bad", "amount": "10.123", "paid_by": "Alex", "next_run_date": nextDue},
+		{"payee": "Bad", "amount": "1000", "currency": "JPY", "paid_by": "Alex", "next_run_date": nextDue},
+		{"payee": "Bad", "amount": "10.00", "paid_by": "Ghost", "next_run_date": nextDue},
+		{"payee": "Bad", "amount": "10.00", "paid_by": "Alex", "next_run_date": nextDue, "split_mode": "exact", "splits": []map[string]any{{"member": "Alex", "amount": "4.00"}}},
+		{"payee": "Bad", "amount": "10.00", "paid_by": "Alex", "next_run_date": nextDue, "split_mode": "default", "splits": []map[string]any{{"member": "Alex"}}},
+		{"payee": "Bad", "amount": "10.00", "paid_by": "Alex", "next_run_date": "not-a-date"},
+		{"payee": "Bad", "amount": "10.00", "paid_by": "Alex", "next_run_date": nextDue, "tags": []string{"ok", "bad\x00tag"}},
+	}
+	for _, bill := range createValidationCases {
+		r, b := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+			"group_id": groupID,
+			"bills":    []map[string]any{bill},
+		})
+		if r.IsError {
+			t.Fatalf("create_recurring_bills(%+v) expected per-item envelope, got isError=true body=%+v", bill, b)
+		}
+		if item := firstBatchResult(t, b); item["status"] != "failed" || item["error"] != "validation_error" {
+			t.Fatalf("create_recurring_bills(%+v) expected failed validation_error, got %+v", bill, item)
+		}
+	}
 	validationCases := []struct {
 		name string
 		args map[string]any
 		want string
 	}{
-		{"create_recurring_bill", map[string]any{"group_id": groupID, "amount": "10.00", "paid_by": "Alex", "next_run_date": nextDue}, "validation_error"},
-		{"create_recurring_bill", map[string]any{"group_id": groupID, "payee": "Bad", "amount": "10.123", "paid_by": "Alex", "next_run_date": nextDue}, "validation_error"},
-		{"create_recurring_bill", map[string]any{"group_id": groupID, "payee": "Bad", "amount": "1000", "currency": "JPY", "paid_by": "Alex", "next_run_date": nextDue}, "validation_error"},
-		{"create_recurring_bill", map[string]any{"group_id": groupID, "payee": "Bad", "amount": "10.00", "paid_by": "Ghost", "next_run_date": nextDue}, "validation_error"},
-		{"create_recurring_bill", map[string]any{"group_id": groupID, "payee": "Bad", "amount": "10.00", "paid_by": "Alex", "next_run_date": nextDue, "split_mode": "exact", "splits": []map[string]any{{"member": "Alex", "amount": "4.00"}}}, "validation_error"},
-		{"create_recurring_bill", map[string]any{"group_id": groupID, "payee": "Bad", "amount": "10.00", "paid_by": "Alex", "next_run_date": nextDue, "split_mode": "default", "splits": []map[string]any{{"member": "Alex"}}}, "validation_error"},
-		{"create_recurring_bill", map[string]any{"group_id": groupID, "payee": "Bad", "amount": "10.00", "paid_by": "Alex", "next_run_date": "not-a-date"}, "validation_error"},
-		{"create_recurring_bill", map[string]any{"group_id": groupID, "payee": "Bad", "amount": "10.00", "paid_by": "Alex", "next_run_date": nextDue, "tags": []string{"ok", "bad\x00tag"}}, "validation_error"},
 		{"link_expenses_to_recurring_bill", map[string]any{"group_id": groupID, "rule_id": ruleID, "expense_ids": []string{" "}}, "validation_error"},
 		{"link_expenses_to_recurring_bill", map[string]any{"group_id": groupID, "rule_id": ruleID, "expense_ids": []string{deletedID}}, "conflict"},
 		{"unlink_expenses_from_recurring_bill", map[string]any{"group_id": groupID, "rule_id": ruleID, "expense_ids": []string{deletedID}}, "conflict"},
@@ -612,16 +906,20 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 		}
 	}
 	// Empty link_expense_ids is rejected at JSON Schema validation (minItems: 1).
-	h.callToolExpectRejected(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":         groupID,
-		"payee":            "Bad",
-		"amount":           "10.00",
-		"paid_by":          "Alex",
-		"next_run_date":    nextDue,
-		"link_expense_ids": []string{},
+	h.callToolExpectRejected(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{
+				"payee":            "Bad",
+				"amount":           "10.00",
+				"paid_by":          "Alex",
+				"next_run_date":    nextDue,
+				"link_expense_ids": []string{},
+			},
+		},
 	}, "minItems")
 
-	// 7. create_recurring_bill atomic rollback on missing and deleted link_expense_ids.
+	// 7. create_recurring_bills atomic rollback on missing and deleted link_expense_ids.
 	rulesBeforeRollback, err := h.queries.ListGroupRecurringRules(ctx, groupID)
 	if err != nil {
 		t.Fatalf("list rules before rollback checks: %v", err)
@@ -634,16 +932,23 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 		{"missing expense id", []string{recentID, "exp_nonexistent"}, "not_found"},
 		{"deleted expense id", []string{recentID, deletedID}, "conflict"},
 	} {
-		r, b := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-			"group_id":         groupID,
-			"payee":            "Should Not Persist",
-			"amount":           "15.00",
-			"paid_by":          "Alex",
-			"next_run_date":    nextDue,
-			"link_expense_ids": tc.ids,
+		r, b := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+			"group_id": groupID,
+			"bills": []map[string]any{
+				{
+					"payee":            "Should Not Persist",
+					"amount":           "15.00",
+					"paid_by":          "Alex",
+					"next_run_date":    nextDue,
+					"link_expense_ids": tc.ids,
+				},
+			},
 		})
-		if !r.IsError || b["error"] != tc.want {
-			t.Fatalf("create_recurring_bill %s expected %s, got isError=%v body=%+v", tc.label, tc.want, r.IsError, b)
+		if r.IsError {
+			t.Fatalf("create_recurring_bills %s expected per-item envelope, got %+v", tc.label, b)
+		}
+		if item := firstBatchResult(t, b); item["status"] != "failed" || item["error"] != tc.want {
+			t.Fatalf("create_recurring_bills %s expected %s, got %+v", tc.label, tc.want, item)
 		}
 		rulesNow, listErr := h.queries.ListGroupRecurringRules(ctx, groupID)
 		if listErr != nil || len(rulesNow) != len(rulesBeforeRollback) {
@@ -655,56 +960,59 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 		}
 	}
 
-	// 8. percent and shares split happy paths.
-	pctRes, pctBody := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":      groupID,
-		"payee":         "Percent Utility",
-		"amount":        "100.00",
-		"paid_by":       "Alex",
-		"split_mode":    "percent",
-		"splits":        []map[string]any{{"member": "Alex", "percent": 60}, {"member": "Sam", "percent": 40}},
-		"next_run_date": nextDue,
+	// 8. percent and shares split happy paths (in a single multi-item batch).
+	splitRes, splitBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{
+				"payee":         "Percent Utility",
+				"amount":        "100.00",
+				"paid_by":       "Alex",
+				"split_mode":    "percent",
+				"splits":        []map[string]any{{"member": "Alex", "percent": 60}, {"member": "Sam", "percent": 40}},
+				"next_run_date": nextDue,
+			},
+			{
+				"payee":         "Shares Utility",
+				"amount":        "90.00",
+				"paid_by":       "Sam",
+				"split_mode":    "shares",
+				"splits":        []map[string]any{{"member": "Alex", "shares": 2}, {"member": "Sam", "shares": 1}},
+				"next_run_date": nextDue,
+			},
+		},
 	})
-	if pctRes.IsError || pctBody["rule"].(map[string]any)["split_mode"] != "percent" {
-		t.Fatalf("create_recurring_bill percent split failed: isError=%v body=%+v", pctRes.IsError, pctBody)
+	if splitRes.IsError {
+		t.Fatalf("create_recurring_bills percent+shares failed: %+v", splitBody)
 	}
-	shRes, shBody := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":      groupID,
-		"payee":         "Shares Utility",
-		"amount":        "90.00",
-		"paid_by":       "Sam",
-		"split_mode":    "shares",
-		"splits":        []map[string]any{{"member": "Alex", "shares": 2}, {"member": "Sam", "shares": 1}},
-		"next_run_date": nextDue,
-	})
-	if shRes.IsError || shBody["rule"].(map[string]any)["split_mode"] != "shares" {
-		t.Fatalf("create_recurring_bill shares split failed: isError=%v body=%+v", shRes.IsError, shBody)
+	sResults := splitBody["results"].([]any)
+	if sResults[0].(map[string]any)["rule"].(map[string]any)["split_mode"] != "percent" ||
+		sResults[1].(map[string]any)["rule"].(map[string]any)["split_mode"] != "shares" {
+		t.Fatalf("unexpected split modes in batch create: %+v", sResults)
 	}
 
 	// 9. JPY group rejects decimal amounts (e.g. "1000.5") and accepts whole yen ("1000").
 	jpyGroupID := mustCreateGroup(t, h, h.alex.ID, "Tokyo", "JPY", []string{h.sam.ID})
-	jpyBadRes, jpyBadBody := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":      jpyGroupID,
-		"payee":         "Tokyo Fiber",
-		"amount":        "1000.5",
-		"paid_by":       "Alex",
-		"next_run_date": nextDue,
+	jpyRes, jpyBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": jpyGroupID,
+		"bills": []map[string]any{
+			{"payee": "Tokyo Fiber Bad", "amount": "1000.5", "paid_by": "Alex", "next_run_date": nextDue},
+			{"payee": "Tokyo Fiber", "amount": "1000", "paid_by": "Alex", "next_run_date": nextDue},
+		},
 	})
-	if !jpyBadRes.IsError || jpyBadBody["error"] != "validation_error" {
-		t.Fatalf("expected validation_error for JPY decimal 1000.5, got isError=%v body=%+v", jpyBadRes.IsError, jpyBadBody)
+	if jpyRes.IsError {
+		t.Fatalf("expected partial-success envelope for JPY batch, got %+v", jpyBody)
 	}
-	jpyOkRes, jpyOkBody := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":      jpyGroupID,
-		"payee":         "Tokyo Fiber",
-		"amount":        "1000",
-		"paid_by":       "Alex",
-		"next_run_date": nextDue,
-	})
-	if jpyOkRes.IsError || jpyOkBody["rule"].(map[string]any)["amount_minor"] != float64(1000) || jpyOkBody["rule"].(map[string]any)["currency"] != "JPY" {
-		t.Fatalf("expected valid JPY recurring rule, got isError=%v body=%+v", jpyOkRes.IsError, jpyOkBody)
+	jpyResults := jpyBody["results"].([]any)
+	if jpyResults[0].(map[string]any)["status"] != "failed" || jpyResults[0].(map[string]any)["error"] != "validation_error" {
+		t.Fatalf("expected validation_error for JPY decimal 1000.5, got %+v", jpyResults[0])
+	}
+	jpyRule := jpyResults[1].(map[string]any)["rule"].(map[string]any)
+	if jpyRule["amount_minor"] != float64(1000) || jpyRule["currency"] != "JPY" {
+		t.Fatalf("expected valid JPY recurring rule, got %+v", jpyRule)
 	}
 
-	// 10. Ambiguous member display name on paid_by returns validation_error listing matches.
+	// 10. Ambiguous member display name on paid_by returns per-item validation_error listing matches.
 	dupUser, err := h.queries.CreateUser(ctx, sqlc.CreateUserParams{
 		ID: "u_alex_2", Email: "alex2@example.com", Name: "Alex", CreatedAt: now.Format(time.RFC3339),
 	})
@@ -712,14 +1020,17 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 		t.Fatalf("create duplicate-name user: %v", err)
 	}
 	ambigGroupID := mustCreateGroup(t, h, h.alex.ID, "Ambiguous", "USD", []string{dupUser.ID})
-	ambigRes, ambigBody := h.callTool(t, h.alexToken, "create_recurring_bill", map[string]any{
-		"group_id":      ambigGroupID,
-		"payee":         "Gym",
-		"amount":        "40.00",
-		"paid_by":       "Alex",
-		"next_run_date": nextDue,
+	ambigRes, ambigBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": ambigGroupID,
+		"bills": []map[string]any{
+			{"payee": "Gym", "amount": "40.00", "paid_by": "Alex", "next_run_date": nextDue},
+		},
 	})
-	if !ambigRes.IsError || ambigBody["error"] != "validation_error" || !strings.Contains(ambigRes.Content[0].Text, "ambiguous") {
-		t.Fatalf("expected ambiguous member validation_error, got isError=%v body=%+v", ambigRes.IsError, ambigBody)
+	if ambigRes.IsError {
+		t.Fatalf("expected per-item validation_error envelope, got %+v", ambigBody)
+	}
+	ambigItem := firstBatchResult(t, ambigBody)
+	if ambigItem["status"] != "failed" || ambigItem["error"] != "validation_error" || !strings.Contains(ambigItem["message"].(string), "ambiguous") {
+		t.Fatalf("expected ambiguous member validation_error, got %+v", ambigItem)
 	}
 }

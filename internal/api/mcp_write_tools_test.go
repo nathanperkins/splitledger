@@ -34,9 +34,9 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		"delete_settlement",
 		"confirm_recurring_bill",
 		"skip_recurring_bill",
-		"create_recurring_bill",
-		"update_recurring_bill",
-		"stop_recurring_bill",
+		"create_recurring_bills",
+		"update_recurring_bills",
+		"stop_recurring_bills",
 		"link_expenses_to_recurring_bill",
 		"unlink_expenses_from_recurring_bill",
 		"update_group_categories",
@@ -100,7 +100,7 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 				t.Fatalf("restore_expenses expected idempotentHint=true")
 			}
 		} else if tool.Name == "update_group_categories" ||
-			tool.Name == "update_recurring_bill" ||
+			tool.Name == "update_recurring_bills" ||
 			tool.Name == "link_expenses_to_recurring_bill" ||
 			tool.Name == "unlink_expenses_from_recurring_bill" {
 			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {

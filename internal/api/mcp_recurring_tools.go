@@ -87,84 +87,116 @@ func (s *server) registerMCPRecurringReadTools(srv *mcp.Server) {
 
 func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "create_recurring_bill",
-		Title:       "Create Recurring Bill",
-		Description: "Creates a new SplitLedger recurring bill rule (weekly, biweekly, monthly, quarterly, or yearly). Pass decimal amounts (e.g. \"80.00\" USD, \"9000\" JPY); never pre-multiply to minor units. Leave icon empty to inherit the category's default icon. Optionally pass link_expense_ids to atomically link existing in-window expenses in the same transaction (if any expense is missing, deleted, cross-group, or outside mcp_window, rule creation rolls back completely).",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"group_id":      map[string]any{"type": "string", "description": "Group identifier."},
-				"payee":         map[string]any{"type": "string", "description": "Payee or merchant name (payee or description is required, max 120 characters)."},
-				"description":   map[string]any{"type": "string", "description": "Optional recurring bill description (payee or description is required, max 200 characters)."},
-				"icon":          map[string]any{"type": "string", "description": "Optional emoji icon override (max 32 characters; omit or leave empty to inherit category default)."},
-				"category":      map[string]any{"type": "string", "description": "Optional category matching one of the group's configured categories (auto-suggested if omitted)."},
-				"tags":          map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
-				"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Expected recurring bill decimal amount (e.g. \"80.00\" USD, \"9000\" JPY). Never pre-multiply to minor units."},
-				"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency; defaults to group currency)."},
-				"paid_by":       map[string]any{"type": "string", "description": "Usual payer user_id, email, or unique display name within the group."},
-				"split_mode":    mcpRecurringSplitModeSchema("Optional split mode (defaults to \"default\", applying the group's default split rule)."),
-				"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations for equal, exact, percent, or shares split_mode (for equal, pass [{\"member\": \"...\"}])."},
-				"frequency":     mcpRecurringFrequencySchema("Optional recurrence cadence (defaults to \"monthly\")."),
-				"day_of_month":  map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional anchor day of month (1..31) for monthly/quarterly/yearly rules (defaults to day of next_run_date)."},
-				"next_run_date": map[string]any{"type": "string", "description": "Next due ISO date (YYYY-MM-DD)."},
-				"link_expense_ids": map[string]any{
-					"type":        "array",
-					"minItems":    1,
-					"maxItems":    maxBulkLinkExpenses,
-					"items":       map[string]any{"type": "string"},
-					"description": "Optional existing in-window expense IDs to link atomically when creating the rule (max 200; duplicates deduplicated in order).",
-				},
-			},
-			"required":             []string{"group_id", "amount", "paid_by", "next_run_date"},
-			"additionalProperties": false,
-		},
-		Annotations: mcpWriteDestructiveAnnotations("Create Recurring Bill"),
-	}, s.mcpCreateRecurringBill)
-
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "update_recurring_bill",
-		Title:       "Update Recurring Bill",
-		Description: "Partially updates an active SplitLedger recurring bill rule without retroactively changing previously posted expenses. Pass tags: [] to clear tags, or icon: \"\" to clear an emoji override and inherit the category default. Stopped rules cannot be edited (returns conflict).",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"group_id":      map[string]any{"type": "string", "description": "Group identifier."},
-				"rule_id":       map[string]any{"type": "string", "description": "Recurring bill rule identifier."},
-				"payee":         map[string]any{"type": "string", "description": "Optional updated payee name (max 120 characters)."},
-				"description":   map[string]any{"type": "string", "description": "Optional updated description (max 200 characters)."},
-				"icon":          map[string]any{"type": "string", "description": "Optional updated emoji icon override (max 32 characters; pass \"\" to clear and inherit category default)."},
-				"category":      map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
-				"tags":          map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list (pass [] to clear tags; omit to preserve existing)."},
-				"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal bill amount (never pre-multiply to minor units)."},
-				"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
-				"paid_by":       map[string]any{"type": "string", "description": "Optional updated usual payer user_id, email, or unique display name."},
-				"split_mode":    mcpRecurringSplitModeSchema("Optional updated split mode."),
-				"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations for equal, exact, percent, or shares split_mode."},
-				"frequency":     mcpRecurringFrequencySchema("Optional updated recurrence cadence."),
-				"day_of_month":  map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional updated anchor day of month (1..31)."},
-				"next_run_date": map[string]any{"type": "string", "description": "Optional updated next due ISO date (YYYY-MM-DD)."},
-			},
-			"required":             []string{"group_id", "rule_id"},
-			"additionalProperties": false,
-		},
-		Annotations: mcpWriteIdempotentDestructiveAnnotations("Update Recurring Bill"),
-	}, s.mcpUpdateRecurringBill)
-
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "stop_recurring_bill",
-		Title:       "Stop Recurring Bill",
-		Description: "Stops (deactivates) an active SplitLedger recurring bill rule so it no longer surfaces future due suggestions while preserving linked historical expenses. Returns conflict if the rule is already stopped (matching DELETE /api/groups/{groupId}/recurring/{ruleId}).",
+		Name:        "create_recurring_bills",
+		Title:       "Create Recurring Bills",
+		Description: "Creates 1 to 25 new SplitLedger recurring bill rules (weekly, biweekly, monthly, quarterly, or yearly) in one group, running each rule in its own independent atomic transaction. Pass decimal amounts (e.g. \"80.00\" USD, \"9000\" JPY); never pre-multiply to minor units. Leave icon empty to inherit the category's default icon. Optionally pass link_expense_ids per bill to atomically link existing in-window expenses within that rule's transaction (rolls back only that rule if any expense fails validation or mcp_window). Rejects the entire call upfront if any link_expense_id appears in more than one bill in the batch.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
-				"rule_id":  map[string]any{"type": "string", "description": "Recurring bill rule identifier."},
+				"bills": map[string]any{
+					"type":     "array",
+					"minItems": 1,
+					"maxItems": maxMCPBatchSize,
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"payee":         map[string]any{"type": "string", "description": "Payee or merchant name (payee or description is required, max 120 characters)."},
+							"description":   map[string]any{"type": "string", "description": "Optional recurring bill description (payee or description is required, max 200 characters)."},
+							"icon":          map[string]any{"type": "string", "description": "Optional emoji icon override (max 32 characters; omit or leave empty to inherit category default)."},
+							"category":      map[string]any{"type": "string", "description": "Optional category matching one of the group's configured categories (auto-suggested if omitted)."},
+							"tags":          map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
+							"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Expected recurring bill decimal amount (e.g. \"80.00\" USD, \"9000\" JPY). Never pre-multiply to minor units."},
+							"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency; defaults to group currency)."},
+							"paid_by":       map[string]any{"type": "string", "description": "Usual payer user_id, email, or unique display name within the group."},
+							"split_mode":    mcpRecurringSplitModeSchema("Optional split mode (defaults to \"default\", applying the group's default split rule)."),
+							"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations for equal, exact, percent, or shares split_mode (for equal, pass [{\"member\": \"...\"}])."},
+							"frequency":     mcpRecurringFrequencySchema("Optional recurrence cadence (defaults to \"monthly\")."),
+							"day_of_month":  map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional anchor day of month (1..31) for monthly/quarterly/yearly rules (defaults to day of next_run_date)."},
+							"next_run_date": map[string]any{"type": "string", "description": "Next due ISO date (YYYY-MM-DD)."},
+							"link_expense_ids": map[string]any{
+								"type":        "array",
+								"minItems":    1,
+								"maxItems":    maxBulkLinkExpenses,
+								"items":       map[string]any{"type": "string"},
+								"description": "Optional existing in-window expense IDs to link atomically when creating the rule (max 200; duplicates within one bill are deduplicated in order; overlapping IDs across bills are rejected).",
+							},
+						},
+						"required":             []string{"amount", "paid_by", "next_run_date"},
+						"additionalProperties": false,
+					},
+					"description": "Recurring bill rules to create (1 to 25).",
+				},
 			},
-			"required":             []string{"group_id", "rule_id"},
+			"required":             []string{"group_id", "bills"},
 			"additionalProperties": false,
 		},
-		Annotations: mcpWriteDestructiveAnnotations("Stop Recurring Bill"),
-	}, s.mcpStopRecurringBill)
+		Annotations: mcpWriteDestructiveAnnotations("Create Recurring Bills"),
+	}, s.mcpCreateRecurringBills)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "update_recurring_bills",
+		Title:       "Update Recurring Bills",
+		Description: "Partially updates 1 to 25 active SplitLedger recurring bill rules (unique rule_id values required; independent atomic transaction per rule) without retroactively changing previously posted expenses. Pass tags: [] to clear tags, or icon: \"\" to clear an emoji override and inherit the category default. Stopped rules fail with conflict without affecting sibling updates.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"updates": map[string]any{
+					"type":     "array",
+					"minItems": 1,
+					"maxItems": maxMCPBatchSize,
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"rule_id":       map[string]any{"type": "string", "description": "Recurring bill rule identifier."},
+							"payee":         map[string]any{"type": "string", "description": "Optional updated payee name (max 120 characters)."},
+							"description":   map[string]any{"type": "string", "description": "Optional updated description (max 200 characters)."},
+							"icon":          map[string]any{"type": "string", "description": "Optional updated emoji icon override (max 32 characters; pass \"\" to clear and inherit category default)."},
+							"category":      map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
+							"tags":          map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list (pass [] to clear tags; omit to preserve existing)."},
+							"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal bill amount (never pre-multiply to minor units)."},
+							"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
+							"paid_by":       map[string]any{"type": "string", "description": "Optional updated usual payer user_id, email, or unique display name."},
+							"split_mode":    mcpRecurringSplitModeSchema("Optional updated split mode."),
+							"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations for equal, exact, percent, or shares split_mode."},
+							"frequency":     mcpRecurringFrequencySchema("Optional updated recurrence cadence."),
+							"day_of_month":  map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional updated anchor day of month (1..31)."},
+							"next_run_date": map[string]any{"type": "string", "description": "Optional updated next due ISO date (YYYY-MM-DD)."},
+						},
+						"required":             []string{"rule_id"},
+						"additionalProperties": false,
+					},
+					"description": "Recurring bill updates to apply (1 to 25 unique rule_id values).",
+				},
+			},
+			"required":             []string{"group_id", "updates"},
+			"additionalProperties": false,
+		},
+		Annotations: mcpWriteIdempotentDestructiveAnnotations("Update Recurring Bills"),
+	}, s.mcpUpdateRecurringBills)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "stop_recurring_bills",
+		Title:       "Stop Recurring Bills",
+		Description: "Stops (deactivates) 1 to 25 active SplitLedger recurring bill rules (unique rule_ids required; independent atomic transaction per rule) so they no longer surface future due suggestions while preserving linked historical expenses. Already-stopped rules fail with conflict without affecting sibling rules.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"rule_ids": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "string"},
+					"minItems":    1,
+					"maxItems":    maxMCPBatchSize,
+					"description": "Recurring bill rule identifiers to stop (1 to 25 unique rule_id values).",
+				},
+			},
+			"required":             []string{"group_id", "rule_ids"},
+			"additionalProperties": false,
+		},
+		Annotations: mcpWriteDestructiveAnnotations("Stop Recurring Bills"),
+	}, s.mcpStopRecurringBills)
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "link_expenses_to_recurring_bill",
@@ -637,11 +669,10 @@ func (s *server) mcpListLinkableRecurringExpenses(ctx context.Context, _ *mcp.Ca
 }
 
 // ---------------------------------------------------------------------------
-// Write: create_recurring_bill
+// Write: create_recurring_bills (array-based, 1..25)
 // ---------------------------------------------------------------------------
 
-type mcpCreateRecurringBillInput struct {
-	GroupID        string          `json:"group_id"`
+type mcpCreateRecurringBillItemInput struct {
 	Payee          string          `json:"payee,omitempty"`
 	Description    string          `json:"description,omitempty"`
 	Icon           string          `json:"icon,omitempty"`
@@ -658,88 +689,106 @@ type mcpCreateRecurringBillInput struct {
 	LinkExpenseIDs []string        `json:"link_expense_ids,omitempty"`
 }
 
-func (s *server) mcpCreateRecurringBill(ctx context.Context, _ *mcp.CallToolRequest, in mcpCreateRecurringBillInput) (*mcp.CallToolResult, any, error) {
-	groupID := strings.TrimSpace(in.GroupID)
-	if groupID == "" {
-		return mcpErrorResult("validation_error", "group_id is required", nil)
+type mcpCreateRecurringBillsInput struct {
+	GroupID string                            `json:"group_id"`
+	Bills   []mcpCreateRecurringBillItemInput `json:"bills"`
+}
+
+type mcpCreateRecurringBillOutcome struct {
+	status          string // "created", "outside_mcp_window", "failed"
+	ruleID          string
+	rule            map[string]any
+	webURL          string
+	hasLinks        bool
+	linkedCount     int
+	reassignedCount int
+	linkedIDs       []string
+	outsideWin      *mcpWindowMeta
+	errCode         string
+	errMessage      string
+}
+
+func (s *server) createMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCtx, catIcons map[string]string, in mcpCreateRecurringBillItemInput, now time.Time) mcpCreateRecurringBillOutcome {
+	fail := func(code, msg string) mcpCreateRecurringBillOutcome {
+		return mcpCreateRecurringBillOutcome{
+			status:     "failed",
+			errCode:    code,
+			errMessage: msg,
+		}
 	}
+
 	payee, err := validateMCPTextField("payee", in.Payee, maxPayeeRunes, false)
 	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+		return fail("validation_error", err.Error())
 	}
 	desc, err := validateMCPTextField("description", in.Description, maxDescriptionRunes, false)
 	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+		return fail("validation_error", err.Error())
 	}
 	icon, err := validateMCPTextField("icon", in.Icon, ledger.MaxCategoryIconRunes, false)
 	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+		return fail("validation_error", err.Error())
 	}
 	category, err := validateMCPTextField("category", in.Category, ledger.MaxCategoryRunes, false)
 	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+		return fail("validation_error", err.Error())
 	}
 	for _, tag := range in.Tags {
 		if containsControlChar(tag) {
-			return mcpErrorResult("validation_error", "tags must not contain control characters", nil)
+			return fail("validation_error", "tags must not contain control characters")
 		}
 	}
 	if !isRawJSONSet(in.Amount) {
-		return mcpErrorResult("validation_error", "amount is required", nil)
+		return fail("validation_error", "amount is required")
 	}
 	if strings.TrimSpace(in.PaidBy) == "" {
-		return mcpErrorResult("validation_error", "paid_by is required", nil)
+		return fail("validation_error", "paid_by is required")
 	}
 	nextRunDate, err := validateISODate(in.NextRunDate)
 	if err != nil {
-		return mcpErrorResult("validation_error", "next_run_date: "+err.Error(), nil)
+		return fail("validation_error", "next_run_date: "+err.Error())
 	}
 
 	var linkIDs []string
 	if in.LinkExpenseIDs != nil {
 		linkIDs, err = validateMCPBulkExpenseIDs(in.LinkExpenseIDs)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
-	}
-
-	gctx, err := s.loadMCPGroupContext(ctx, groupID)
-	if err != nil {
-		return mcpFromHumaError(err)
 	}
 
 	curr := gctx.groupCurrency
 	if strings.TrimSpace(in.Currency) != "" {
 		curr, err = ledger.ValidateSupportedCurrency(in.Currency)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		if curr != gctx.groupCurrency {
-			return mcpErrorResult("validation_error", fmt.Sprintf("recurring rule currency must match group primary currency (%s)", gctx.groupCurrency), nil)
+			return fail("validation_error", fmt.Sprintf("recurring rule currency must match group primary currency (%s)", gctx.groupCurrency))
 		}
 	}
 
 	amountMinor, _, err := parseMCPAmountRaw(in.Amount, curr, false)
 	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+		return fail("validation_error", err.Error())
 	}
 
 	paidByMember, err := resolveMCPGroupMember(gctx.members, in.PaidBy)
 	if err != nil {
-		return mcpErrorResult("validation_error", "paid_by: "+err.Error(), nil)
+		return fail("validation_error", "paid_by: "+err.Error())
 	}
 
 	splitMode := strings.TrimSpace(in.SplitMode)
 	var parsedSplits parsedMCPSplits
 	if splitMode == "" || splitMode == "default" {
 		if len(in.Splits) > 0 {
-			return mcpErrorResult("validation_error", "splits cannot be provided when split_mode is omitted or \"default\"", nil)
+			return fail("validation_error", "splits cannot be provided when split_mode is omitted or \"default\"")
 		}
 		splitMode = "default"
 	} else {
 		parsedSplits, err = parseMCPSplits(splitMode, in.Splits, gctx.members, curr)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 	}
 
@@ -761,13 +810,12 @@ func (s *server) mcpCreateRecurringBill(ctx context.Context, _ *mcp.CallToolRequ
 	createIn.Body.Frequency = strings.TrimSpace(in.Frequency)
 	if in.DayOfMonth != nil {
 		if *in.DayOfMonth < 1 || *in.DayOfMonth > 31 {
-			return mcpErrorResult("validation_error", "day_of_month must be between 1 and 31", nil)
+			return fail("validation_error", "day_of_month must be between 1 and 31")
 		}
 		createIn.Body.DayOfMonth = *in.DayOfMonth
 	}
 	createIn.Body.NextRunDate = nextRunDate
 
-	now := time.Now().UTC()
 	var (
 		guard        expenseWindowGuard
 		txOutsideWin *mcpWindowMeta
@@ -778,36 +826,143 @@ func (s *server) mcpCreateRecurringBill(ctx context.Context, _ *mcp.CallToolRequ
 	out, linkedIDs, reassignedCount, err := s.createRecurringWithLinks(ctx, &createIn, linkIDs, guard)
 	if err != nil {
 		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
-			return mcpRecurringOutsideWindowResult(s.publicURL, gctx.group.ID, "link", *txOutsideWin)
+			win := *txOutsideWin
+			return mcpCreateRecurringBillOutcome{
+				status:     "outside_mcp_window",
+				outsideWin: &win,
+				errCode:    "outside_mcp_window",
+				errMessage: fmt.Sprintf(
+					"One or more expenses to link are outside your MCP visibility window (settled and older than %d days, before %s). Open SplitLedger directly to review older expenses.",
+					win.HistoryDays,
+					win.RollingCutoffDate,
+				),
+				webURL: mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+			}
 		}
-		return mcpFromHumaError(err)
+		code, msg := mcpHumaErrorCodeAndMessage(err)
+		return fail(code, msg)
 	}
 
-	catIcons := groupCategoryIconsMap(gctx.group)
 	ruleMap := s.formatMCPRecurringRule(out.Body, catIcons)
 	ruleURL := mcpRecurringRuleURL(s.publicURL, gctx.group.ID, out.Body.ID)
-	resp := map[string]any{
-		"status": "created",
-		"rule":   ruleMap,
-		"url":    ruleURL,
+	outcome := mcpCreateRecurringBillOutcome{
+		status: "created",
+		ruleID: out.Body.ID,
+		rule:   ruleMap,
+		webURL: ruleURL,
 	}
 	if len(linkIDs) > 0 {
 		if linkedIDs == nil {
 			linkedIDs = []string{}
 		}
-		resp["linked_count"] = len(linkedIDs)
-		resp["reassigned_count"] = reassignedCount
-		resp["linked_ids"] = linkedIDs
+		outcome.hasLinks = true
+		outcome.linkedCount = len(linkedIDs)
+		outcome.reassignedCount = reassignedCount
+		outcome.linkedIDs = linkedIDs
 	}
-	return mcpJSONResult(resp)
+	return outcome
+}
+
+func (s *server) mcpCreateRecurringBills(ctx context.Context, _ *mcp.CallToolRequest, in mcpCreateRecurringBillsInput) (*mcp.CallToolResult, any, error) {
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+	if len(in.Bills) == 0 {
+		return mcpErrorResult("validation_error", "bills must contain at least 1 item", nil)
+	}
+	if len(in.Bills) > maxMCPBatchSize {
+		return mcpErrorResult("validation_error", fmt.Sprintf("bills cannot exceed %d items", maxMCPBatchSize), nil)
+	}
+
+	// Reject overlapping link_expense_ids across bills upfront before mutating any row.
+	seenLinkOwner := make(map[string]int)
+	for i, bill := range in.Bills {
+		seenInBill := make(map[string]struct{}, len(bill.LinkExpenseIDs))
+		for _, rawID := range bill.LinkExpenseIDs {
+			if containsControlChar(rawID) {
+				continue
+			}
+			id := strings.TrimSpace(rawID)
+			if id == "" {
+				continue
+			}
+			if _, dupSame := seenInBill[id]; dupSame {
+				continue
+			}
+			if prevIdx, dupOther := seenLinkOwner[id]; dupOther {
+				return mcpErrorResult("validation_error", fmt.Sprintf("duplicate link_expense_id %q across bills[%d] and bills[%d]", id, prevIdx, i), nil)
+			}
+			seenInBill[id] = struct{}{}
+			seenLinkOwner[id] = i
+		}
+	}
+
+	gctx, err := s.loadMCPGroupContext(ctx, groupID)
+	if err != nil {
+		return mcpFromHumaError(err)
+	}
+
+	catIcons := groupCategoryIconsMap(gctx.group)
+	now := time.Now().UTC()
+	results := make([]map[string]any, 0, len(in.Bills))
+	var created, outsideWindow, failed int
+
+	for i, item := range in.Bills {
+		outcome := s.createMCPRecurringBillItem(ctx, gctx, catIcons, item, now)
+		entry := map[string]any{
+			"index":  i,
+			"status": outcome.status,
+		}
+		switch outcome.status {
+		case "created":
+			created++
+			entry["rule_id"] = outcome.ruleID
+			entry["rule"] = outcome.rule
+			if outcome.webURL != "" {
+				entry["url"] = outcome.webURL
+			}
+			if outcome.hasLinks {
+				entry["linked_count"] = outcome.linkedCount
+				entry["reassigned_count"] = outcome.reassignedCount
+				entry["linked_ids"] = outcome.linkedIDs
+			}
+		case "outside_mcp_window":
+			outsideWindow++
+			entry["error"] = "outside_mcp_window"
+			entry["message"] = outcome.errMessage
+			if outcome.webURL != "" {
+				entry["url"] = outcome.webURL
+			}
+			if outcome.outsideWin != nil {
+				entry["mcp_window"] = *outcome.outsideWin
+			}
+		default:
+			failed++
+			entry["error"] = outcome.errCode
+			entry["message"] = outcome.errMessage
+		}
+		results = append(results, entry)
+	}
+
+	return mcpJSONResult(map[string]any{
+		"group_id": gctx.group.ID,
+		"results":  results,
+		"summary": map[string]any{
+			"total":              len(in.Bills),
+			"created":            created,
+			"outside_mcp_window": outsideWindow,
+			"failed":             failed,
+		},
+		"url": mcpRecurringURL(s.publicURL, gctx.group.ID),
+	})
 }
 
 // ---------------------------------------------------------------------------
-// Write: update_recurring_bill
+// Write: update_recurring_bills (array-based, 1..25)
 // ---------------------------------------------------------------------------
 
-type mcpUpdateRecurringBillInput struct {
-	GroupID     string          `json:"group_id"`
+type mcpUpdateRecurringBillItemInput struct {
 	RuleID      string          `json:"rule_id"`
 	Payee       *string         `json:"payee,omitempty"`
 	Description *string         `json:"description,omitempty"`
@@ -824,52 +979,74 @@ type mcpUpdateRecurringBillInput struct {
 	NextRunDate *string         `json:"next_run_date,omitempty"`
 }
 
-func (s *server) mcpUpdateRecurringBill(ctx context.Context, _ *mcp.CallToolRequest, in mcpUpdateRecurringBillInput) (*mcp.CallToolResult, any, error) {
-	groupID := strings.TrimSpace(in.GroupID)
+type mcpUpdateRecurringBillsInput struct {
+	GroupID string                            `json:"group_id"`
+	Updates []mcpUpdateRecurringBillItemInput `json:"updates"`
+}
+
+type mcpUpdateRecurringBillOutcome struct {
+	status     string // "updated", "failed"
+	ruleID     string
+	rule       map[string]any
+	webURL     string
+	errCode    string
+	errMessage string
+}
+
+func (s *server) updateMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCtx, catIcons map[string]string, in mcpUpdateRecurringBillItemInput) mcpUpdateRecurringBillOutcome {
 	ruleID := strings.TrimSpace(in.RuleID)
-	if groupID == "" || ruleID == "" {
-		return mcpErrorResult("validation_error", "group_id and rule_id are required", nil)
+	fail := func(code, msg string) mcpUpdateRecurringBillOutcome {
+		return mcpUpdateRecurringBillOutcome{
+			status:     "failed",
+			ruleID:     ruleID,
+			errCode:    code,
+			errMessage: msg,
+		}
 	}
+
 	if containsControlChar(in.RuleID) {
-		return mcpErrorResult("validation_error", "rule_id must not contain control characters", nil)
+		return fail("validation_error", "rule_id must not contain control characters")
+	}
+	if ruleID == "" {
+		return fail("validation_error", "rule_id is required")
 	}
 
 	var updateIn updateRecurringInput
-	updateIn.GroupID = groupID
+	updateIn.GroupID = gctx.group.ID
 	updateIn.RuleID = ruleID
 
 	if in.Payee != nil {
 		v, err := validateMCPTextField("payee", *in.Payee, maxPayeeRunes, false)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		updateIn.Body.Payee = &v
 	}
 	if in.Description != nil {
 		v, err := validateMCPTextField("description", *in.Description, maxDescriptionRunes, false)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		updateIn.Body.Description = &v
 	}
 	if in.Icon != nil {
 		v, err := validateMCPTextField("icon", *in.Icon, ledger.MaxCategoryIconRunes, false)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		updateIn.Body.Icon = &v
 	}
 	if in.Category != nil {
 		v, err := validateMCPTextField("category", *in.Category, ledger.MaxCategoryRunes, false)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		updateIn.Body.Category = &v
 	}
 	if in.Tags != nil {
 		for _, tag := range *in.Tags {
 			if containsControlChar(tag) {
-				return mcpErrorResult("validation_error", "tags must not contain control characters", nil)
+				return fail("validation_error", "tags must not contain control characters")
 			}
 		}
 		tagsCopy := *in.Tags
@@ -884,46 +1061,41 @@ func (s *server) mcpUpdateRecurringBill(ctx context.Context, _ *mcp.CallToolRequ
 	}
 	if in.DayOfMonth != nil {
 		if *in.DayOfMonth < 1 || *in.DayOfMonth > 31 {
-			return mcpErrorResult("validation_error", "day_of_month must be between 1 and 31", nil)
+			return fail("validation_error", "day_of_month must be between 1 and 31")
 		}
 		updateIn.Body.DayOfMonth = in.DayOfMonth
 	}
 	if in.NextRunDate != nil {
 		d, err := validateISODate(*in.NextRunDate)
 		if err != nil {
-			return mcpErrorResult("validation_error", "next_run_date: "+err.Error(), nil)
+			return fail("validation_error", "next_run_date: "+err.Error())
 		}
 		updateIn.Body.NextRunDate = &d
 	}
 
-	gctx, err := s.loadMCPGroupContext(ctx, groupID)
-	if err != nil {
-		return mcpFromHumaError(err)
-	}
-	updateIn.GroupID = gctx.group.ID
-
 	curr := gctx.groupCurrency
 	if in.Currency != nil {
+		var err error
 		curr, err = ledger.ValidateSupportedCurrency(*in.Currency)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		if curr != gctx.groupCurrency {
-			return mcpErrorResult("validation_error", fmt.Sprintf("recurring rule currency must match group primary currency (%s)", gctx.groupCurrency), nil)
+			return fail("validation_error", fmt.Sprintf("recurring rule currency must match group primary currency (%s)", gctx.groupCurrency))
 		}
 		updateIn.Body.Currency = &curr
 	}
 	if isRawJSONSet(in.Amount) {
 		minor, _, err := parseMCPAmountRaw(in.Amount, curr, false)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		updateIn.Body.AmountMinor = &minor
 	}
 	if in.PaidBy != nil {
 		m, err := resolveMCPGroupMember(gctx.members, *in.PaidBy)
 		if err != nil {
-			return mcpErrorResult("validation_error", "paid_by: "+err.Error(), nil)
+			return fail("validation_error", "paid_by: "+err.Error())
 		}
 		updateIn.Body.PaidByUserID = &m.ID
 	}
@@ -933,12 +1105,12 @@ func (s *server) mcpUpdateRecurringBill(ctx context.Context, _ *mcp.CallToolRequ
 		updateIn.Body.SplitMode = &sm
 		if sm == "default" {
 			if len(in.Splits) > 0 {
-				return mcpErrorResult("validation_error", "splits cannot be provided when split_mode is \"default\"", nil)
+				return fail("validation_error", "splits cannot be provided when split_mode is \"default\"")
 			}
 		} else {
 			parsedSplits, err := parseMCPSplits(sm, in.Splits, gctx.members, curr)
 			if err != nil {
-				return mcpErrorResult("validation_error", err.Error(), nil)
+				return fail("validation_error", err.Error())
 			}
 			updateIn.Body.Participants = parsedSplits.participants
 			updateIn.Body.ExactMinor = parsedSplits.exactMinor
@@ -946,40 +1118,48 @@ func (s *server) mcpUpdateRecurringBill(ctx context.Context, _ *mcp.CallToolRequ
 			updateIn.Body.Shares = parsedSplits.shares
 		}
 	} else if len(in.Splits) > 0 {
-		return mcpErrorResult("validation_error", "split_mode is required when splits are provided", nil)
+		return fail("validation_error", "split_mode is required when splits are provided")
 	}
 
 	out, err := s.handleUpdateRecurringRule(ctx, &updateIn)
 	if err != nil {
-		return mcpFromHumaError(err)
+		code, msg := mcpHumaErrorCodeAndMessage(err)
+		return fail(code, msg)
 	}
 
-	catIcons := groupCategoryIconsMap(gctx.group)
-	ruleURL := mcpRecurringRuleURL(s.publicURL, gctx.group.ID, out.Body.Rule.ID)
-	return mcpJSONResult(map[string]any{
-		"status": "updated",
-		"rule":   s.formatMCPRecurringRule(out.Body.Rule, catIcons),
-		"url":    ruleURL,
-	})
+	return mcpUpdateRecurringBillOutcome{
+		status: "updated",
+		ruleID: out.Body.Rule.ID,
+		rule:   s.formatMCPRecurringRule(out.Body.Rule, catIcons),
+		webURL: mcpRecurringRuleURL(s.publicURL, gctx.group.ID, out.Body.Rule.ID),
+	}
 }
 
-// ---------------------------------------------------------------------------
-// Write: stop_recurring_bill
-// ---------------------------------------------------------------------------
-
-type mcpStopRecurringBillInput struct {
-	GroupID string `json:"group_id"`
-	RuleID  string `json:"rule_id"`
-}
-
-func (s *server) mcpStopRecurringBill(ctx context.Context, _ *mcp.CallToolRequest, in mcpStopRecurringBillInput) (*mcp.CallToolResult, any, error) {
+func (s *server) mcpUpdateRecurringBills(ctx context.Context, _ *mcp.CallToolRequest, in mcpUpdateRecurringBillsInput) (*mcp.CallToolResult, any, error) {
 	groupID := strings.TrimSpace(in.GroupID)
-	ruleID := strings.TrimSpace(in.RuleID)
-	if groupID == "" || ruleID == "" {
-		return mcpErrorResult("validation_error", "group_id and rule_id are required", nil)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
 	}
-	if containsControlChar(in.RuleID) {
-		return mcpErrorResult("validation_error", "rule_id must not contain control characters", nil)
+	if len(in.Updates) == 0 {
+		return mcpErrorResult("validation_error", "updates must contain at least 1 item", nil)
+	}
+	if len(in.Updates) > maxMCPBatchSize {
+		return mcpErrorResult("validation_error", fmt.Sprintf("updates cannot exceed %d items", maxMCPBatchSize), nil)
+	}
+
+	seen := make(map[string]struct{}, len(in.Updates))
+	for i, u := range in.Updates {
+		if containsControlChar(u.RuleID) {
+			return mcpErrorResult("validation_error", fmt.Sprintf("updates[%d].rule_id must not contain control characters", i), nil)
+		}
+		id := strings.TrimSpace(u.RuleID)
+		if id == "" {
+			return mcpErrorResult("validation_error", fmt.Sprintf("updates[%d].rule_id is required", i), nil)
+		}
+		if _, dup := seen[id]; dup {
+			return mcpErrorResult("validation_error", fmt.Sprintf("duplicate rule_id %q in updates", id), nil)
+		}
+		seen[id] = struct{}{}
 	}
 
 	gctx, err := s.loadMCPGroupContext(ctx, groupID)
@@ -987,20 +1167,138 @@ func (s *server) mcpStopRecurringBill(ctx context.Context, _ *mcp.CallToolReques
 		return mcpFromHumaError(err)
 	}
 
-	out, err := s.handleStopRecurring(ctx, &recurringPathInput{
-		GroupID: gctx.group.ID,
-		RuleID:  ruleID,
+	catIcons := groupCategoryIconsMap(gctx.group)
+	results := make([]map[string]any, 0, len(in.Updates))
+	var updated, failed int
+
+	for i, item := range in.Updates {
+		outcome := s.updateMCPRecurringBillItem(ctx, gctx, catIcons, item)
+		entry := map[string]any{
+			"index":   i,
+			"rule_id": outcome.ruleID,
+			"status":  outcome.status,
+		}
+		if outcome.status == "updated" {
+			updated++
+			entry["rule"] = outcome.rule
+			if outcome.webURL != "" {
+				entry["url"] = outcome.webURL
+			}
+		} else {
+			failed++
+			entry["error"] = outcome.errCode
+			entry["message"] = outcome.errMessage
+		}
+		results = append(results, entry)
+	}
+
+	return mcpJSONResult(map[string]any{
+		"group_id": gctx.group.ID,
+		"results":  results,
+		"summary": map[string]any{
+			"total":   len(in.Updates),
+			"updated": updated,
+			"failed":  failed,
+		},
+		"url": mcpRecurringURL(s.publicURL, gctx.group.ID),
 	})
+}
+
+// ---------------------------------------------------------------------------
+// Write: stop_recurring_bills (array-based, 1..25)
+// ---------------------------------------------------------------------------
+
+type mcpStopRecurringBillsInput struct {
+	GroupID string   `json:"group_id"`
+	RuleIDs []string `json:"rule_ids"`
+}
+
+func validateUniqueMCPRecurringRuleIDs(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("rule_ids must contain at least 1 rule ID")
+	}
+	if len(raw) > maxMCPBatchSize {
+		return nil, fmt.Errorf("rule_ids cannot exceed %d items", maxMCPBatchSize)
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if containsControlChar(item) {
+			return nil, errors.New("rule_ids must not contain control characters")
+		}
+		id := strings.TrimSpace(item)
+		if id == "" {
+			return nil, errors.New("rule_ids must not contain blank IDs")
+		}
+		if _, dup := seen[id]; dup {
+			return nil, fmt.Errorf("duplicate rule_id %q in rule_ids", id)
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+func (s *server) mcpStopRecurringBills(ctx context.Context, _ *mcp.CallToolRequest, in mcpStopRecurringBillsInput) (*mcp.CallToolResult, any, error) {
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+	ruleIDs, err := validateUniqueMCPRecurringRuleIDs(in.RuleIDs)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+
+	gctx, err := s.loadMCPGroupContext(ctx, groupID)
 	if err != nil {
 		return mcpFromHumaError(err)
 	}
 
 	catIcons := groupCategoryIconsMap(gctx.group)
-	ruleURL := mcpRecurringRuleURL(s.publicURL, gctx.group.ID, out.Body.Rule.ID)
+	results := make([]map[string]any, 0, len(ruleIDs))
+	var stopped, failed int
+
+	for i, ruleID := range ruleIDs {
+		out, err := s.handleStopRecurring(ctx, &recurringPathInput{
+			GroupID: gctx.group.ID,
+			RuleID:  ruleID,
+		})
+		if err != nil {
+			failed++
+			code, msg := mcpHumaErrorCodeAndMessage(err)
+			results = append(results, map[string]any{
+				"index":   i,
+				"rule_id": ruleID,
+				"status":  "failed",
+				"error":   code,
+				"message": msg,
+			})
+			continue
+		}
+		stopped++
+		ruleMap := s.formatMCPRecurringRule(out.Body.Rule, catIcons)
+		ruleURL := mcpRecurringRuleURL(s.publicURL, gctx.group.ID, out.Body.Rule.ID)
+		entry := map[string]any{
+			"index":   i,
+			"rule_id": out.Body.Rule.ID,
+			"status":  "stopped",
+			"rule":    ruleMap,
+		}
+		if ruleURL != "" {
+			entry["url"] = ruleURL
+		}
+		results = append(results, entry)
+	}
+
 	return mcpJSONResult(map[string]any{
-		"status": "stopped",
-		"rule":   s.formatMCPRecurringRule(out.Body.Rule, catIcons),
-		"url":    ruleURL,
+		"group_id": gctx.group.ID,
+		"results":  results,
+		"summary": map[string]any{
+			"total":   len(ruleIDs),
+			"stopped": stopped,
+			"failed":  failed,
+		},
+		"url": mcpRecurringURL(s.publicURL, gctx.group.ID),
 	})
 }
 
