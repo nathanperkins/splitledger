@@ -3080,13 +3080,23 @@ dialog::backdrop {
   .recurring-card-right {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     inline-size: 100%;
     text-align: left;
     gap: 0.25rem 0.5rem;
-    padding-top: 0.25rem;
+    padding-top: 0.35rem;
     border-top: 1px dashed var(--color-border);
+  }
+
+  .recurring-card-right .card-ledger-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .recurring-card-right .card-ledger-status {
+    text-align: left;
   }
 }
 
