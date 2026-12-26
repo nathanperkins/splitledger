@@ -131,11 +131,6 @@ func run() error {
 		log.Printf("WARNING: both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are required; Web Push disabled")
 	}
 
-	mcpSmokeTest := strings.EqualFold(strings.TrimSpace(os.Getenv("MCP_SMOKE_TEST")), "true")
-	if mcpSmokeTest {
-		log.Printf("WARNING: MCP_SMOKE_TEST=true — temporary unauthenticated /mcp ping endpoint enabled")
-	}
-
 	mcpCfg, err := resolveMCPConfig(
 		env,
 		os.Getenv("MCP_ENABLED"),
@@ -161,7 +156,6 @@ func run() error {
 		FXService:      fx.NewService(queries),
 		Env:            env,
 		DevAuth:        devAuth,
-		MCPSmokeTest:   mcpSmokeTest,
 		MCPEnabled:     mcpCfg.Enabled,
 		PublicURL:      mcpCfg.PublicURL,
 		MCPHistoryDays: mcpCfg.HistoryDays,

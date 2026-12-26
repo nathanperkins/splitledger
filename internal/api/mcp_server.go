@@ -1,0 +1,327 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+)
+
+const (
+	maxMCPReqsPerMin          = 120
+	mcpRateWindow             = time.Minute
+	maxMCPRequestBodyBytes    = 1 << 20 // 1 MiB
+	mcpLastUsedUpdateInterval = time.Minute
+
+	mcpServerVersion = "0.1.0"
+
+	mcpServerInstructions = "SplitLedger manages shared household and group expenses, balances, recurring bills, and spending summaries. " +
+		"Start by discovering group and member IDs when unknown. " +
+		"Always pass human-readable decimal amounts (for example \"42.50\" for USD or \"1500\" for JPY); the server validates precision and converts to minor units. " +
+		"Detailed ledger reads are bounded by each caller's mcp_window (recent history plus open cycle); when older settled items are outside that window, explain the visibility limit and share the SplitLedger link rather than saying nothing exists. " +
+		"Monthly spending totals are unrestricted aggregates. Include the returned SplitLedger web URLs when summarizing items."
+)
+
+// mcpWriteToolNames lists mutating tools registered in PR 4 so read-only callers
+// receive a structured insufficient_scope error even when calling a write tool directly.
+var mcpWriteToolNames = map[string]struct{}{
+	"add_expense":            {},
+	"update_expense":         {},
+	"delete_expense":         {},
+	"restore_expense":        {},
+	"add_refund":             {},
+	"record_settlement":      {},
+	"confirm_recurring_bill": {},
+}
+
+func (s *server) registerMCPRoutes(r *chi.Mux) {
+	if !s.deps.MCPEnabled {
+		return
+	}
+
+	httpHandler := mcp.NewStreamableHTTPHandler(s.newMCPServerForRequest, &mcp.StreamableHTTPOptions{
+		Stateless:    true,
+		JSONResponse: true,
+		// Behind cloudflared, requests arrive from 127.0.0.1 with the public Host header;
+		// mcpMiddleware enforces strict exact Origin validation against PUBLIC_URL.
+		DisableLocalhostProtection: true,
+		MaxRequestBodyBytes:        maxMCPRequestBodyBytes,
+	})
+
+	protected := s.mcpMiddleware(httpHandler)
+	r.Handle("/mcp", protected)
+	r.Handle("/mcp/", protected)
+}
+
+func (s *server) mcpImplementation() *mcp.Implementation {
+	impl := &mcp.Implementation{
+		Name:        "SplitLedger",
+		Title:       "SplitLedger",
+		Description: "Shared household and group expense ledger",
+		Version:     mcpServerVersion,
+	}
+	if s.publicURL != "" {
+		impl.WebsiteURL = s.publicURL
+		impl.Icons = []mcp.Icon{
+			{
+				Source:   s.publicURL + "/icon.svg",
+				MIMEType: "image/svg+xml",
+				Sizes:    []string{"any"},
+			},
+			{
+				Source:   s.publicURL + "/icon-192.png",
+				MIMEType: "image/png",
+				Sizes:    []string{"192x192"},
+			},
+			{
+				Source:   s.publicURL + "/icon-512.png",
+				MIMEType: "image/png",
+				Sizes:    []string{"512x512"},
+			},
+		}
+	}
+	return impl
+}
+
+func (s *server) newMCPServerForRequest(r *http.Request) *mcp.Server {
+	scopes, _ := auth.OAuthScopesFromContext(r.Context())
+	hasRead := slices.Contains(scopes, auth.OAuthScopeRead)
+	hasWrite := slices.Contains(scopes, auth.OAuthScopeWrite)
+
+	srv := mcp.NewServer(s.mcpImplementation(), &mcp.ServerOptions{
+		Instructions: mcpServerInstructions,
+		SchemaCache:  s.mcpSchemaCache,
+		Capabilities: &mcp.ServerCapabilities{
+			Tools: &mcp.ToolCapabilities{ListChanged: false},
+		},
+	})
+
+	srv.AddReceivingMiddleware(s.mcpScopeGuardMiddleware(hasRead, hasWrite))
+
+	if hasRead {
+		s.registerMCPReadTools(srv)
+	}
+	if hasWrite {
+		s.registerMCPWriteTools(srv)
+	}
+	return srv
+}
+
+// registerMCPWriteTools is implemented in PR 4.
+func (s *server) registerMCPWriteTools(_ *mcp.Server) {}
+
+func (s *server) mcpScopeGuardMiddleware(hasRead, hasWrite bool) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/call" && req != nil {
+				if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
+					if _, isWrite := mcpWriteToolNames[params.Name]; isWrite && !hasWrite {
+						res, _, _ := mcpInsufficientScopeResult(auth.OAuthScopeWrite)
+						return res, nil
+					}
+					if _, isWrite := mcpWriteToolNames[params.Name]; !isWrite && !hasRead {
+						res, _, _ := mcpInsufficientScopeResult(auth.OAuthScopeRead)
+						return res, nil
+					}
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+func (s *server) mcpMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+
+		// Never trust any pre-attached cookie user on /mcp.
+		ctx := auth.WithUser(r.Context(), nil)
+
+		// Validate Origin when present (non-browser MCP clients omit Origin).
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			if !matchesExactOrigin(origin, s.publicURL) {
+				writeMCPHTTPJSON(w, http.StatusForbidden, map[string]string{
+					"error": "cross-origin request forbidden",
+				})
+				return
+			}
+		}
+
+		// Maintenance mode always blocks /mcp (including admin accounts).
+		if s.deps.Queries != nil {
+			status, err := s.loadMaintenanceStatus(ctx)
+			if err != nil {
+				log.Printf("mcp maintenance lookup failed: %v", err)
+				w.Header().Set("Retry-After", strconv.Itoa(minRetryAfterSeconds))
+				writeMCPHTTPJSON(w, http.StatusServiceUnavailable, map[string]string{
+					"error": "Service temporarily unavailable.",
+				})
+				return
+			}
+			if status.Enabled {
+				retryAfter := computeRetryAfterSeconds(status.ETA, time.Now().UTC())
+				msg := "Service is currently unavailable due to scheduled maintenance."
+				if status.Message != "" {
+					msg = status.Message
+				}
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				writeMCPHTTPJSON(w, http.StatusServiceUnavailable, maintenanceErrorResponse{
+					Error: msg,
+					Maintenance: MaintenanceBlockDTO{
+						Enabled:                 true,
+						Message:                 status.Message,
+						StartedAt:               status.StartedAt,
+						ExpectedDurationMinutes: status.ExpectedDurationMinutes,
+						ETA:                     status.ETA,
+					},
+				})
+				return
+			}
+		}
+
+		// Strictly authenticate via Authorization: Bearer <access_token>.
+		rawToken, ok := extractBearerToken(r.Header.Get("Authorization"))
+		if !ok {
+			s.writeMCPUnauthorized(w, "Bearer access token required")
+			return
+		}
+
+		now := time.Now().UTC()
+		res, err := auth.ValidateBearerToken(ctx, s.deps.Queries, s.allowedEmails, rawToken, now)
+		if err != nil {
+			s.writeMCPUnauthorized(w, "Invalid or expired access token")
+			return
+		}
+
+		// Per-user rate limit on /mcp (120/min).
+		if s.mcpLimiter != nil {
+			if allowed, retryAfter := s.mcpLimiter.allow(res.User.ID); !allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				writeMCPHTTPJSON(w, http.StatusTooManyRequests, map[string]string{
+					"error": "rate limit exceeded",
+				})
+				return
+			}
+		}
+
+		// Throttle last_used_at writes to at most once per minute per grant.
+		s.maybeTouchOAuthLastUsed(ctx, res, now)
+
+		userCopy := res.User
+		ctx = auth.WithUser(ctx, &userCopy)
+		ctx = auth.WithOAuthScopes(ctx, res.Scopes)
+		ctx = auth.WithOAuthGrantID(ctx, res.GrantID)
+
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (s *server) writeMCPUnauthorized(w http.ResponseWriter, msg string) {
+	metadataURL := s.publicURL + "/.well-known/oauth-protected-resource"
+	w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="splitledger", resource_metadata=%q`, metadataURL))
+	writeMCPHTTPJSON(w, http.StatusUnauthorized, map[string]string{
+		"error":             "invalid_token",
+		"error_description": msg,
+	})
+}
+
+func (s *server) maybeTouchOAuthLastUsed(ctx context.Context, res *auth.BearerAuthResult, now time.Time) {
+	if s.deps.Queries == nil || res == nil {
+		return
+	}
+	if res.LastUsedAt.Valid && strings.TrimSpace(res.LastUsedAt.String) != "" {
+		if prev, err := parseRFC3339Flexible(strings.TrimSpace(res.LastUsedAt.String)); err == nil {
+			if now.Sub(prev) < mcpLastUsedUpdateInterval {
+				return
+			}
+		}
+	}
+	ts := now.Format(db.FixedWidthRFC3339Layout)
+	if err := s.deps.Queries.TouchOAuthTokenLastUsed(ctx, sqlc.TouchOAuthTokenLastUsedParams{
+		LastUsedAt: sql.NullString{String: ts, Valid: true},
+		ID:         res.GrantID,
+	}); err != nil {
+		log.Printf("mcp touch oauth token last_used_at failed: %v", err)
+	}
+	if err := s.deps.Queries.TouchOAuthClientLastUsed(ctx, sqlc.TouchOAuthClientLastUsedParams{
+		LastUsedAt: sql.NullString{String: ts, Valid: true},
+		ID:         res.ClientID,
+	}); err != nil {
+		log.Printf("mcp touch oauth client last_used_at failed: %v", err)
+	}
+}
+
+func extractBearerToken(authHeader string) (string, bool) {
+	trimmed := strings.TrimSpace(authHeader)
+	if trimmed == "" {
+		return "", false
+	}
+	scheme, token, found := strings.Cut(trimmed, " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	tok := strings.TrimSpace(token)
+	if tok == "" || strings.ContainsAny(tok, " \t\r\n") {
+		return "", false
+	}
+	return tok, true
+}
+
+func matchesExactOrigin(origin, expectedBase string) bool {
+	if origin == "" || expectedBase == "" {
+		return false
+	}
+	got, err := url.Parse(origin)
+	if err != nil || got.User != nil || got.Opaque != "" || got.Host == "" {
+		return false
+	}
+	if got.Path != "" || got.RawQuery != "" || got.ForceQuery || got.Fragment != "" || got.RawFragment != "" {
+		return false
+	}
+	exp, err := url.Parse(expectedBase)
+	if err != nil || exp.Host == "" {
+		return false
+	}
+	if !strings.EqualFold(got.Scheme, exp.Scheme) {
+		return false
+	}
+	if !strings.EqualFold(got.Hostname(), exp.Hostname()) {
+		return false
+	}
+	return effectivePort(got.Scheme, got.Port()) == effectivePort(exp.Scheme, exp.Port())
+}
+
+func effectivePort(scheme, port string) string {
+	if port != "" {
+		return port
+	}
+	switch strings.ToLower(scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
+	}
+}
+
+func writeMCPHTTPJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

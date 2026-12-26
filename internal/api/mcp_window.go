@@ -1,0 +1,555 @@
+package api
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+const (
+	defaultMCPHistoryDays = 40
+	defaultMCPListLimit   = 25
+	maxMCPListLimit       = 100
+)
+
+// mcpWindowMeta describes the caller's Section 7.6 MCP data visibility window.
+type mcpWindowMeta struct {
+	HistoryDays       int    `json:"history_days"`
+	RollingCutoffDate string `json:"rolling_cutoff_date"`
+	IncludesOpenCycle bool   `json:"includes_open_cycle"`
+	HasSettlementLine bool   `json:"has_settlement_line"`
+}
+
+// mcpVisibilityWindow enforces the per-(group, caller) Section 7.6 visibility rule
+// for both read tools and write tools (PR 4).
+type mcpVisibilityWindow struct {
+	callerID                string
+	historyDays             int
+	rollingCutoffDate       string
+	hasSettlementLine       bool
+	callerLatestExpSnap     map[string]sqlc.ExpenseUserSnapshot
+	callerLatestRefundSnap  map[string]sqlc.RefundUserSnapshot
+	allExpSnapsByExpUser    map[string]map[string]sqlc.ExpenseUserSnapshot
+	allRefundSnapsByRefUser map[string]map[string]sqlc.RefundUserSnapshot
+	callerOpenAdjExpIDs     map[string]bool
+	allOpenAdjExpIDs        map[string]bool
+	cpByID                  map[string]sqlc.UserCheckpoint
+}
+
+func (w *mcpVisibilityWindow) Meta() mcpWindowMeta {
+	return mcpWindowMeta{
+		HistoryDays:       w.historyDays,
+		RollingCutoffDate: w.rollingCutoffDate,
+		IncludesOpenCycle: true,
+		HasSettlementLine: w.hasSettlementLine,
+	}
+}
+
+func (s *server) loadMCPVisibilityWindowTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	groupID string,
+	callerID string,
+	now time.Time,
+) (*mcpVisibilityWindow, error) {
+	days := s.mcpHistoryDays
+	if days <= 0 {
+		days = defaultMCPHistoryDays
+	}
+	cutoff := now.UTC().AddDate(0, 0, -days).Format("2006-01-02")
+
+	cpRows, err := q.ListUserCheckpoints(ctx, sqlc.ListUserCheckpointsParams{
+		GroupID: groupID,
+		UserID:  callerID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	allGroupCPs, err := q.ListGroupCheckpoints(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	cpByID := make(map[string]sqlc.UserCheckpoint, len(allGroupCPs))
+	for _, cp := range allGroupCPs {
+		cpByID[cp.ID] = cp
+	}
+
+	allGroupExpSnaps, err := q.ListGroupExpenseSnapshots(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	allExpSnapsByExpUser := make(map[string]map[string]sqlc.ExpenseUserSnapshot)
+	callerLatestExpSnap := make(map[string]sqlc.ExpenseUserSnapshot)
+	for _, sn := range allGroupExpSnaps {
+		byUser := allExpSnapsByExpUser[sn.ExpenseID]
+		if byUser == nil {
+			byUser = make(map[string]sqlc.ExpenseUserSnapshot)
+			allExpSnapsByExpUser[sn.ExpenseID] = byUser
+		}
+		// Ordered by uc.seq ASC, created_at ASC, rowid ASC so later rows overwrite earlier ones.
+		byUser[sn.UserID] = sn
+		if sn.UserID == callerID {
+			callerLatestExpSnap[sn.ExpenseID] = sn
+		}
+	}
+
+	allGroupRefundSnaps, err := q.ListGroupRefundSnapshots(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	allRefundSnapsByRefUser := make(map[string]map[string]sqlc.RefundUserSnapshot)
+	callerLatestRefundSnap := make(map[string]sqlc.RefundUserSnapshot)
+	for _, rs := range allGroupRefundSnaps {
+		byUser := allRefundSnapsByRefUser[rs.RefundID]
+		if byUser == nil {
+			byUser = make(map[string]sqlc.RefundUserSnapshot)
+			allRefundSnapsByRefUser[rs.RefundID] = byUser
+		}
+		byUser[rs.UserID] = rs
+		if rs.UserID == callerID {
+			callerLatestRefundSnap[rs.RefundID] = rs
+		}
+	}
+
+	allGroupAdjs, err := q.ListGroupAdjustments(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	callerOpenAdjExpIDs := make(map[string]bool)
+	allOpenAdjExpIDs := make(map[string]bool)
+	for _, adj := range allGroupAdjs {
+		if !adj.SettledCheckpointID.Valid {
+			allOpenAdjExpIDs[adj.ExpenseID] = true
+			if adj.AffectedUserID == callerID {
+				callerOpenAdjExpIDs[adj.ExpenseID] = true
+			}
+		}
+	}
+
+	return &mcpVisibilityWindow{
+		callerID:                callerID,
+		historyDays:             days,
+		rollingCutoffDate:       cutoff,
+		hasSettlementLine:       len(cpRows) > 0,
+		callerLatestExpSnap:     callerLatestExpSnap,
+		callerLatestRefundSnap:  callerLatestRefundSnap,
+		allExpSnapsByExpUser:    allExpSnapsByExpUser,
+		allRefundSnapsByRefUser: allRefundSnapsByRefUser,
+		callerOpenAdjExpIDs:     callerOpenAdjExpIDs,
+		allOpenAdjExpIDs:        allOpenAdjExpIDs,
+		cpByID:                  cpByID,
+	}, nil
+}
+
+// IsExpenseSettledForCaller reports whether exp sits beneath the caller's settlement line
+// (without an open adjustment card).
+func (w *mcpVisibilityWindow) IsExpenseSettledForCaller(exp sqlc.Expense, spRows []sqlc.ExpenseSplit) bool {
+	if !w.hasSettlementLine {
+		return false
+	}
+	if _, settled := w.callerLatestExpSnap[exp.ID]; settled {
+		return !w.callerOpenAdjExpIDs[exp.ID]
+	}
+	dom := expenseModelToDomain(exp, spRows)
+	callerInvolved := dom.PaidByUserID == w.callerID || dom.OwedByUser[w.callerID] != 0
+	if callerInvolved {
+		return false
+	}
+	if w.allOpenAdjExpIDs[exp.ID] {
+		return false
+	}
+	_, _, allSettled := latestSettledExpSnapshot(expenseActualParticipants(dom), w.allExpSnapsByExpUser[exp.ID], w.cpByID)
+	return allSettled
+}
+
+// IsExpenseVisible enforces Section 7.6:
+// visible if date >= rolling_cutoff_date OR item sits above caller's latest settlement line
+// (including post-settlement open adjustment cards, and all items if caller has no settlement line yet).
+func (w *mcpVisibilityWindow) IsExpenseVisible(exp sqlc.Expense, spRows []sqlc.ExpenseSplit) bool {
+	if exp.ExpenseDate != "" && exp.ExpenseDate >= w.rollingCutoffDate {
+		return true
+	}
+	return !w.IsExpenseSettledForCaller(exp, spRows)
+}
+
+// IsRefundSettledForCaller reports whether r sits beneath the caller's settlement line.
+func (w *mcpVisibilityWindow) IsRefundSettledForCaller(r sqlc.Refund, rSplits map[string]int64) bool {
+	if !w.hasSettlementLine {
+		return false
+	}
+	if _, settled := w.callerLatestRefundSnap[r.ID]; settled {
+		return true
+	}
+	dom := refundModelToDomain(r)
+	callerInvolved := dom.ReceivedByUserID == w.callerID || dom.CreditedByUser[w.callerID] != 0
+	if callerInvolved {
+		return false
+	}
+	_, _, allSettled := latestSettledRefundSnapshot(refundActualParticipants(dom), w.allRefundSnapsByRefUser[r.ID], w.cpByID)
+	return allSettled
+}
+
+// IsRefundVisible enforces Section 7.6 for linked refunds.
+func (w *mcpVisibilityWindow) IsRefundVisible(r sqlc.Refund, _ map[string]int64) bool {
+	if r.RefundDate != "" && r.RefundDate >= w.rollingCutoffDate {
+		return true
+	}
+	return !w.IsRefundSettledForCaller(r, nil)
+}
+
+// PWA deep link helpers.
+func mcpGroupLedgerURL(publicURL, groupID string) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + "/groups/" + url.PathEscape(groupID) + "/ledger"
+}
+
+func mcpExpenseURL(publicURL, groupID, expenseID string) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + "/groups/" + url.PathEscape(groupID) + "/expenses/" + url.PathEscape(expenseID)
+}
+
+func mcpSpendingURL(publicURL, groupID, month string) string {
+	if publicURL == "" {
+		return ""
+	}
+	base := publicURL + "/groups/" + url.PathEscape(groupID) + "/spending"
+	if month != "" {
+		return base + "?month=" + url.QueryEscape(month)
+	}
+	return base
+}
+
+func mcpRecurringURL(publicURL, groupID string) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + "/groups/" + url.PathEscape(groupID) + "/recurring"
+}
+
+func mcpRecurringRuleURL(publicURL, groupID, ruleID string) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + "/groups/" + url.PathEscape(groupID) + "/recurring/" + url.PathEscape(ruleID)
+}
+
+// mcpMoneyDTO pairs an integer minor-unit amount with its currency and formatted display string.
+type mcpMoneyDTO struct {
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+	Formatted   string `json:"formatted"`
+}
+
+func makeMCPMoney(minor int64, currency string) mcpMoneyDTO {
+	curr := strings.ToUpper(strings.TrimSpace(currency))
+	if curr == "" {
+		curr = ledger.DefaultCurrency
+	}
+	return mcpMoneyDTO{
+		AmountMinor: minor,
+		Currency:    curr,
+		Formatted:   ledger.FormatMinorCurrencyGrouped(minor, curr),
+	}
+}
+
+func formatMCPMoney(minor int64, currency string) string {
+	curr := strings.ToUpper(strings.TrimSpace(currency))
+	if curr == "" {
+		curr = ledger.DefaultCurrency
+	}
+	return ledger.FormatMinorCurrency(minor, curr)
+}
+
+func formatMCPSignedMoney(minor int64, currency string) string {
+	curr := strings.ToUpper(strings.TrimSpace(currency))
+	if curr == "" {
+		curr = ledger.DefaultCurrency
+	}
+	return ledger.FormatSignedMinorCurrency(minor, curr)
+}
+
+// MCP JSON-in-TextContent result builders.
+// StructuredContent is intentionally left nil because Gemini Connected Apps
+// does not yet support structuredContent responses.
+func mcpJSONResult(payload any) (*mcp.CallToolResult, any, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return mcpErrorResult("internal_error", "failed to serialize tool response", nil)
+	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: string(raw)},
+		},
+	}, nil, nil
+}
+
+func mcpErrorResult(code, message string, extra map[string]any) (*mcp.CallToolResult, any, error) {
+	body := map[string]any{
+		"error":   code,
+		"message": message,
+	}
+	for k, v := range extra {
+		body[k] = v
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		raw = []byte(`{"error":"internal_error","message":"failed to encode error"}`)
+	}
+	return &mcp.CallToolResult{
+		IsError: true,
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: string(raw)},
+		},
+	}, nil, nil
+}
+
+func mcpOutsideWindowResult(publicURL, groupID, expenseID string, win mcpWindowMeta) (*mcp.CallToolResult, any, error) {
+	msg := fmt.Sprintf(
+		"This expense is outside your MCP visibility window (settled and older than %d days, before %s). Open it directly in SplitLedger.",
+		win.HistoryDays,
+		win.RollingCutoffDate,
+	)
+	extra := map[string]any{
+		"mcp_window": win,
+	}
+	if link := mcpExpenseURL(publicURL, groupID, expenseID); link != "" {
+		extra["url"] = link
+	}
+	return mcpErrorResult("outside_mcp_window", msg, extra)
+}
+
+func mcpInsufficientScopeResult(requiredScope string) (*mcp.CallToolResult, any, error) {
+	return mcpErrorResult(
+		"insufficient_scope",
+		fmt.Sprintf("This action requires the %q OAuth scope. Reconnect SplitLedger and allow write access to use it.", requiredScope),
+		map[string]any{"required_scope": requiredScope},
+	)
+}
+
+func mcpFromHumaError(err error) (*mcp.CallToolResult, any, error) {
+	var statusErr huma.StatusError
+	if errors.As(err, &statusErr) {
+		code := "error"
+		switch statusErr.GetStatus() {
+		case http.StatusUnauthorized:
+			code = "unauthorized"
+		case http.StatusForbidden:
+			code = "forbidden"
+		case http.StatusNotFound:
+			code = "not_found"
+		case http.StatusConflict:
+			code = "conflict"
+		case http.StatusUnprocessableEntity, http.StatusBadRequest:
+			code = "validation_error"
+		case http.StatusTooManyRequests:
+			code = "rate_limited"
+		case http.StatusServiceUnavailable:
+			code = "service_unavailable"
+		default:
+			code = "internal_error"
+		}
+		return mcpErrorResult(code, statusErr.Error(), nil)
+	}
+	return mcpErrorResult("internal_error", "request failed", nil)
+}
+
+// Strict decimal amount parser — accepts JSON string or JSON number, rejects float drift,
+// signs, scientific notation, and excess fractional digits for the target currency.
+var mcpDecimalRe = regexp.MustCompile(`^\d+(?:\.\d+)?$`)
+
+func parseMCPAmountRaw(raw any, currency string, allowZero bool) (int64, string, error) {
+	curr, err := ledger.ValidateSupportedCurrency(currency)
+	if err != nil {
+		return 0, "", err
+	}
+	if raw == nil {
+		return 0, "", errors.New("amount is required")
+	}
+
+	var text string
+	switch v := raw.(type) {
+	case string:
+		text = strings.TrimSpace(v)
+	case json.Number:
+		text = strings.TrimSpace(v.String())
+	case json.RawMessage:
+		trimmed := strings.TrimSpace(string(v))
+		if trimmed == "" || trimmed == "null" {
+			return 0, "", errors.New("amount is required")
+		}
+		if strings.HasPrefix(trimmed, "\"") {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return 0, "", errors.New("amount must be a decimal string or number")
+			}
+			text = strings.TrimSpace(s)
+		} else {
+			text = trimmed
+		}
+	case float64:
+		// Guard in case a caller passed a decoded float64 instead of json.Number/string.
+		text = strconv.FormatFloat(v, 'f', -1, 64)
+	case int64:
+		text = strconv.FormatInt(v, 10)
+	case int:
+		text = strconv.Itoa(v)
+	default:
+		return 0, "", errors.New("amount must be a decimal string or number")
+	}
+
+	if text == "" {
+		return 0, "", errors.New("amount must not be empty")
+	}
+	if !mcpDecimalRe.MatchString(text) {
+		return 0, "", fmt.Errorf("invalid amount %q: must be a non-negative decimal without sign, commas, or exponent", text)
+	}
+
+	exp := ledger.CurrencyMinorUnitExponent(curr)
+	intPart, fracPart, hasDot := strings.Cut(text, ".")
+	if hasDot {
+		if exp == 0 {
+			return 0, "", fmt.Errorf("invalid %s amount %q: %s does not support decimal places", curr, text, curr)
+		}
+		if len(fracPart) > exp {
+			return 0, "", fmt.Errorf("invalid %s amount %q: supports at most %d decimal places", curr, text, exp)
+		}
+	}
+
+	// Pad fractional digits strictly to exp without rounding.
+	if exp > 0 {
+		fracPart += strings.Repeat("0", exp-len(fracPart))
+	}
+	scaledStr := intPart + fracPart
+	scaledBig, ok := new(big.Int).SetString(scaledStr, 10)
+	if !ok {
+		return 0, "", fmt.Errorf("invalid amount %q", text)
+	}
+	if !scaledBig.IsInt64() {
+		return 0, "", fmt.Errorf("amount %q overflows allowed range", text)
+	}
+	minor := scaledBig.Int64()
+	if allowZero {
+		if minor < 0 || minor > ledger.MaxLedgerAmountMinor {
+			return 0, "", fmt.Errorf("amount %q is out of ledger bounds", text)
+		}
+	} else {
+		if minor <= 0 || minor > ledger.MaxLedgerAmountMinor {
+			return 0, "", fmt.Errorf("amount %q must be greater than zero and within ledger bounds", text)
+		}
+	}
+	return minor, curr, nil
+}
+
+// resolveMCPGroupMember resolves a member reference by exact user_id,
+// case-insensitive email, or case-insensitive unique display name.
+func resolveMCPGroupMember(members groupMembersData, ref string) (sqlc.ListGroupMembersRow, error) {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" {
+		return sqlc.ListGroupMembersRow{}, errors.New("member identifier must not be empty")
+	}
+	if m, ok := members.ByID[trimmed]; ok {
+		return m, nil
+	}
+
+	lower := strings.ToLower(trimmed)
+	var emailMatches []sqlc.ListGroupMembersRow
+	for _, id := range members.IDs {
+		m := members.ByID[id]
+		if m.Email != "" && strings.ToLower(strings.TrimSpace(m.Email)) == lower {
+			emailMatches = append(emailMatches, m)
+		}
+	}
+	if len(emailMatches) == 1 {
+		return emailMatches[0], nil
+	}
+	if len(emailMatches) > 1 {
+		return sqlc.ListGroupMembersRow{}, formatAmbiguousMemberError(trimmed, emailMatches)
+	}
+
+	var nameMatches []sqlc.ListGroupMembersRow
+	for _, id := range members.IDs {
+		m := members.ByID[id]
+		if strings.ToLower(strings.TrimSpace(m.Name)) == lower {
+			nameMatches = append(nameMatches, m)
+		}
+	}
+	if len(nameMatches) == 1 {
+		return nameMatches[0], nil
+	}
+	if len(nameMatches) > 1 {
+		return sqlc.ListGroupMembersRow{}, formatAmbiguousMemberError(trimmed, nameMatches)
+	}
+
+	avail := make([]string, 0, len(members.IDs))
+	for _, id := range members.IDs {
+		m := members.ByID[id]
+		avail = append(avail, fmt.Sprintf("%s (id=%s)", m.Name, m.ID))
+	}
+	return sqlc.ListGroupMembersRow{}, fmt.Errorf("member %q not found in group; available members: %s", trimmed, strings.Join(avail, ", "))
+}
+
+func formatAmbiguousMemberError(ref string, matches []sqlc.ListGroupMembersRow) error {
+	parts := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if m.Email != "" {
+			parts = append(parts, fmt.Sprintf("%s <%s> (id=%s)", m.Name, m.Email, m.ID))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s (id=%s)", m.Name, m.ID))
+		}
+	}
+	return fmt.Errorf("ambiguous member %q matches multiple group members: %s — please specify the exact user_id or email", ref, strings.Join(parts, ", "))
+}
+
+func normalizeMCPLimit(limit int) int {
+	if limit <= 0 {
+		return defaultMCPListLimit
+	}
+	if limit > maxMCPListLimit {
+		return maxMCPListLimit
+	}
+	return limit
+}
+
+type mcpCursorPayload struct {
+	Offset int `json:"o"`
+}
+
+func encodeMCPCursor(offset int) string {
+	raw, _ := json.Marshal(mcpCursorPayload{Offset: offset})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeMCPCursor(cursor string) (int, error) {
+	trimmed := strings.TrimSpace(cursor)
+	if trimmed == "" {
+		return 0, nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(trimmed)
+	if err != nil {
+		return 0, errors.New("invalid pagination cursor")
+	}
+	var payload mcpCursorPayload
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.Offset < 0 {
+		return 0, errors.New("invalid pagination cursor")
+	}
+	return payload.Offset, nil
+}
