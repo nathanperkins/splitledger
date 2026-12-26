@@ -1181,22 +1181,12 @@ export function LedgerFeed({
     );
   };
 
-  const renderSettledSettlementCard = (
-    st: SettledSettlementDTO,
-    cp: UserCheckpointDTO | null,
-  ) => {
+  const renderSettledSettlementCard = (st: SettledSettlementDTO) => {
     const notInvolved = st.caller_involved === false;
     const fromLabel =
       st.from_user_id === currentUserId ? 'You' : st.from_name || memberNames[st.from_user_id] || 'Someone';
     const toLabel =
       st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
-    const isEarlierPayment =
-      cp !== null && Boolean(cp.settlement_id) && cp.settlement_id !== st.id;
-    const cycleMeta = notInvolved
-      ? `Settled by participants${st.checkpoint_settled_date ? ` (${formatShortDate(st.checkpoint_settled_date)})` : ''}`
-      : isEarlierPayment
-        ? 'Earlier payment'
-        : '';
     const fxBadge = formatForeignBadge(
       st.original_amount_minor,
       st.original_currency,
@@ -1228,9 +1218,6 @@ export function LedgerFeed({
                   {fxBadge}
                 </span>
               )}
-            </div>
-            <div className="card-meta">
-              {[st.note, cycleMeta].filter(Boolean).join(' · ') || 'Payment settled'}
             </div>
           </div>
           {renderPaymentCardRight({
@@ -1775,7 +1762,6 @@ export function LedgerFeed({
                           )}
                         </div>
                         <div className="card-meta">
-                          {st.note ? `${st.note} · ` : ''}
                           {notInvolved
                             ? `Open between ${fromLabel} and ${toLabel}`
                             : `Open until balance hits ${zeroStr}`}
@@ -1850,7 +1836,7 @@ export function LedgerFeed({
                         {closingSettlement && (
                           <>
                             {maybeMonthDivider(closingSettlement.settled_date)}
-                            {renderSettledSettlementCard(closingSettlement, cp)}
+                            {renderSettledSettlementCard(closingSettlement)}
                           </>
                         )}
                         {adjustments.map((adj) => (
@@ -1866,7 +1852,7 @@ export function LedgerFeed({
                               ? renderSettledItemCard(entry.item)
                               : entry.kind === 'refund'
                                 ? renderSettledRefundCard(entry.item)
-                                : renderSettledSettlementCard(entry.item, cp)}
+                                : renderSettledSettlementCard(entry.item)}
                           </Fragment>
                         ))}
                       </div>
@@ -1887,7 +1873,7 @@ export function LedgerFeed({
                             ? renderSettledItemCard(entry.item)
                             : entry.kind === 'refund'
                               ? renderSettledRefundCard(entry.item)
-                              : renderSettledSettlementCard(entry.item, null)}
+                              : renderSettledSettlementCard(entry.item)}
                         </Fragment>
                       ))}
                     </div>

@@ -100,7 +100,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.get_by_role("button", name="Mark as Settled").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
             expect(page.locator(".balance-amount")).to_have_text("-$100.00")
-            expect(page.locator(".ledger-card-settlement").filter(has_text="$58.10")).to_be_visible()
+            open_zelle = page.locator(".ledger-card-settlement").filter(has_text="$58.10")
+            expect(open_zelle).to_be_visible()
+            expect(open_zelle).not_to_contain_text("Partial Zelle transfer")
+            expect(open_zelle).to_contain_text("Open until balance hits $0.00")
 
             # 2. Record final closing payment ($100.00 via Bank) -> stamps C4 closing BOTH payments + settled adjustment.
             page.get_by_role("button", name="Settle Up (Venmo)").click()
@@ -138,14 +141,17 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             c4_section = cycle_sections.nth(0)
             c3_section = cycle_sections.nth(1)
 
-            # C4 section has both closing $100.00 Bank payment (note only, no cycle label) and earlier $58.10 Zelle payment.
+            # C4 section has both closing $100.00 Bank payment and earlier $58.10 Zelle payment (without subtitle rows).
             c4_bank = c4_section.locator(".ledger-card-settlement-closed").filter(has_text="$100.00")
             c4_zelle = c4_section.locator(".ledger-card-settlement-closed").filter(has_text="$58.10")
             expect(c4_bank).not_to_contain_text("Settled in")
             expect(c4_bank).not_to_contain_text("Closed cycle")
             expect(c4_bank).not_to_contain_text("C4")
-            expect(c4_bank).to_contain_text("Final closing payment")
-            expect(c4_zelle).to_contain_text("Partial Zelle transfer · Earlier payment")
+            expect(c4_bank).not_to_contain_text("Final closing payment")
+            expect(c4_bank.locator(".card-left .card-meta")).to_have_count(0)
+            expect(c4_zelle).not_to_contain_text("Partial Zelle transfer")
+            expect(c4_zelle).not_to_contain_text("Earlier payment")
+            expect(c4_zelle.locator(".card-left .card-meta")).to_have_count(0)
             expect(c4_zelle).not_to_contain_text("C4")
 
             # C4 has settled Sushi Dinner adjustment, Target, and confirmed refund.
