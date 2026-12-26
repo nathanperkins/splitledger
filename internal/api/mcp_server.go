@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -124,10 +126,20 @@ func (s *server) newMCPServerForRequest(r *http.Request) *mcp.Server {
 // registerMCPWriteTools is implemented in PR 4.
 func (s *server) registerMCPWriteTools(_ *mcp.Server) {}
 
+type mcpRateLimitCheckedKey struct{}
+
 func (s *server) mcpScopeGuardMiddleware(hasRead, hasWrite bool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if method == "tools/call" && req != nil {
+				if checked, _ := ctx.Value(mcpRateLimitCheckedKey{}).(bool); !checked && s.mcpLimiter != nil {
+					if user, ok := auth.UserFromContext(ctx); ok {
+						if allowed, _ := s.mcpLimiter.allow(user.ID); !allowed {
+							res, _, _ := mcpErrorResult("rate_limited", "rate limit exceeded", nil)
+							return res, nil
+						}
+					}
+				}
 				if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
 					if _, isWrite := mcpWriteToolNames[params.Name]; isWrite && !hasWrite {
 						res, _, _ := mcpInsufficientScopeResult(auth.OAuthScopeWrite)
@@ -152,13 +164,28 @@ func (s *server) mcpMiddleware(next http.Handler) http.Handler {
 		// Never trust any pre-attached cookie user on /mcp.
 		ctx := auth.WithUser(r.Context(), nil)
 
-		// Validate Origin when present (non-browser MCP clients omit Origin).
-		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-			if !matchesExactOrigin(origin, s.publicURL) {
-				writeMCPHTTPJSON(w, http.StatusForbidden, map[string]string{
-					"error": "cross-origin request forbidden",
-				})
-				return
+		// Reject cross-site Fetch Metadata and multi-value or mismatched Origin headers.
+		if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+			writeMCPHTTPJSON(w, http.StatusForbidden, map[string]string{
+				"error": "cross-site request forbidden",
+			})
+			return
+		}
+		originVals := r.Header.Values("Origin")
+		if len(originVals) > 1 {
+			writeMCPHTTPJSON(w, http.StatusForbidden, map[string]string{
+				"error": "cross-origin request forbidden",
+			})
+			return
+		}
+		if len(originVals) == 1 {
+			if origin := strings.TrimSpace(originVals[0]); origin != "" {
+				if !matchesExactOrigin(origin, s.publicURL) {
+					writeMCPHTTPJSON(w, http.StatusForbidden, map[string]string{
+						"error": "cross-origin request forbidden",
+					})
+					return
+				}
 			}
 		}
 
@@ -208,6 +235,31 @@ func (s *server) mcpMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// Reject JSON-RPC array batch requests to prevent rate-limit bypass.
+		if r.Method == http.MethodPost && r.Body != nil {
+			body, readErr := io.ReadAll(io.LimitReader(r.Body, maxMCPRequestBodyBytes+1))
+			_ = r.Body.Close()
+			if readErr != nil {
+				writeMCPHTTPJSON(w, http.StatusBadRequest, map[string]string{
+					"error": "failed to read request body",
+				})
+				return
+			}
+			if int64(len(body)) > maxMCPRequestBodyBytes {
+				writeMCPHTTPJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+					"error": "request body too large",
+				})
+				return
+			}
+			if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
+				writeMCPHTTPJSON(w, http.StatusBadRequest, map[string]string{
+					"error": "JSON-RPC batch requests are not supported",
+				})
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+
 		// Per-user rate limit on /mcp (120/min).
 		if s.mcpLimiter != nil {
 			if allowed, retryAfter := s.mcpLimiter.allow(res.User.ID); !allowed {
@@ -217,10 +269,13 @@ func (s *server) mcpMiddleware(next http.Handler) http.Handler {
 				})
 				return
 			}
+			ctx = context.WithValue(ctx, mcpRateLimitCheckedKey{}, true)
 		}
 
-		// Throttle last_used_at writes to at most once per minute per grant.
-		s.maybeTouchOAuthLastUsed(ctx, res, now)
+		// Throttle last_used_at writes to at most once per minute per grant (POST only).
+		if r.Method == http.MethodPost {
+			s.maybeTouchOAuthLastUsed(ctx, res, now)
+		}
 
 		userCopy := res.User
 		ctx = auth.WithUser(ctx, &userCopy)
@@ -251,18 +306,47 @@ func (s *server) maybeTouchOAuthLastUsed(ctx context.Context, res *auth.BearerAu
 			}
 		}
 	}
+
+	s.mcpLastUsedMu.Lock()
+	if s.mcpLastUsedAt == nil {
+		s.mcpLastUsedAt = make(map[string]time.Time)
+	}
+	if prev, ok := s.mcpLastUsedAt[res.GrantID]; ok && now.Sub(prev) < mcpLastUsedUpdateInterval {
+		s.mcpLastUsedMu.Unlock()
+		return
+	}
+	if len(s.mcpLastUsedAt) > 1000 {
+		for k, v := range s.mcpLastUsedAt {
+			if now.Sub(v) >= mcpLastUsedUpdateInterval {
+				delete(s.mcpLastUsedAt, k)
+			}
+		}
+	}
+	s.mcpLastUsedAt[res.GrantID] = now
+	s.mcpLastUsedMu.Unlock()
+
 	ts := now.Format(db.FixedWidthRFC3339Layout)
+	var failed bool
 	if err := s.deps.Queries.TouchOAuthTokenLastUsed(ctx, sqlc.TouchOAuthTokenLastUsedParams{
 		LastUsedAt: sql.NullString{String: ts, Valid: true},
 		ID:         res.GrantID,
 	}); err != nil {
+		failed = true
 		log.Printf("mcp touch oauth token last_used_at failed: %v", err)
 	}
 	if err := s.deps.Queries.TouchOAuthClientLastUsed(ctx, sqlc.TouchOAuthClientLastUsedParams{
 		LastUsedAt: sql.NullString{String: ts, Valid: true},
 		ID:         res.ClientID,
 	}); err != nil {
+		failed = true
 		log.Printf("mcp touch oauth client last_used_at failed: %v", err)
+	}
+	if failed {
+		s.mcpLastUsedMu.Lock()
+		if cur, ok := s.mcpLastUsedAt[res.GrantID]; ok && cur.Equal(now) {
+			delete(s.mcpLastUsedAt, res.GrantID)
+		}
+		s.mcpLastUsedMu.Unlock()
 	}
 }
 

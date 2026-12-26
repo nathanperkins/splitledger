@@ -46,7 +46,9 @@ type mcpVisibilityWindow struct {
 	callerLatestRefundSnap  map[string]sqlc.RefundUserSnapshot
 	allExpSnapsByExpUser    map[string]map[string]sqlc.ExpenseUserSnapshot
 	allRefundSnapsByRefUser map[string]map[string]sqlc.RefundUserSnapshot
+	settledCPByStUser       map[string]map[string]sqlc.UserCheckpoint
 	callerOpenAdjExpIDs     map[string]bool
+	callerOpenAdjDeltaByExp map[string]int64
 	allOpenAdjExpIDs        map[string]bool
 	cpByID                  map[string]sqlc.UserCheckpoint
 }
@@ -126,17 +128,35 @@ func (s *server) loadMCPVisibilityWindowTx(
 		}
 	}
 
+	allGroupSUCs, err := q.ListGroupSettlementUserCheckpoints(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	settledCPByStUser := make(map[string]map[string]sqlc.UserCheckpoint)
+	for _, suc := range allGroupSUCs {
+		byUser := settledCPByStUser[suc.SettlementID]
+		if byUser == nil {
+			byUser = make(map[string]sqlc.UserCheckpoint)
+			settledCPByStUser[suc.SettlementID] = byUser
+		}
+		if cp, ok := cpByID[suc.UserCheckpointID]; ok {
+			byUser[suc.UserID] = cp
+		}
+	}
+
 	allGroupAdjs, err := q.ListGroupAdjustments(ctx, groupID)
 	if err != nil {
 		return nil, err
 	}
 	callerOpenAdjExpIDs := make(map[string]bool)
+	callerOpenAdjDeltaByExp := make(map[string]int64)
 	allOpenAdjExpIDs := make(map[string]bool)
 	for _, adj := range allGroupAdjs {
 		if !adj.SettledCheckpointID.Valid {
 			allOpenAdjExpIDs[adj.ExpenseID] = true
 			if adj.AffectedUserID == callerID {
 				callerOpenAdjExpIDs[adj.ExpenseID] = true
+				callerOpenAdjDeltaByExp[adj.ExpenseID] += adj.DeltaMinor
 			}
 		}
 	}
@@ -150,7 +170,9 @@ func (s *server) loadMCPVisibilityWindowTx(
 		callerLatestRefundSnap:  callerLatestRefundSnap,
 		allExpSnapsByExpUser:    allExpSnapsByExpUser,
 		allRefundSnapsByRefUser: allRefundSnapsByRefUser,
+		settledCPByStUser:       settledCPByStUser,
 		callerOpenAdjExpIDs:     callerOpenAdjExpIDs,
+		callerOpenAdjDeltaByExp: callerOpenAdjDeltaByExp,
 		allOpenAdjExpIDs:        allOpenAdjExpIDs,
 		cpByID:                  cpByID,
 	}, nil
@@ -168,6 +190,14 @@ func (w *mcpVisibilityWindow) IsExpenseSettledForCaller(exp sqlc.Expense, spRows
 	dom := expenseModelToDomain(exp, spRows)
 	callerInvolved := dom.PaidByUserID == w.callerID || dom.OwedByUser[w.callerID] != 0
 	if callerInvolved {
+		return false
+	}
+	if exp.DeletedAt.Valid {
+		// Mirror loadLedgerTx: a soft-deleted non-caller expense only surfaces as settled when it has an open adjustment.
+		if w.allOpenAdjExpIDs[exp.ID] {
+			_, _, allSettled := latestSettledExpSnapshot(expenseActualParticipants(dom), w.allExpSnapsByExpUser[exp.ID], w.cpByID)
+			return allSettled
+		}
 		return false
 	}
 	if w.allOpenAdjExpIDs[exp.ID] {
@@ -188,7 +218,7 @@ func (w *mcpVisibilityWindow) IsExpenseVisible(exp sqlc.Expense, spRows []sqlc.E
 }
 
 // IsRefundSettledForCaller reports whether r sits beneath the caller's settlement line.
-func (w *mcpVisibilityWindow) IsRefundSettledForCaller(r sqlc.Refund, rSplits map[string]int64) bool {
+func (w *mcpVisibilityWindow) IsRefundSettledForCaller(r sqlc.Refund, _ map[string]int64) bool {
 	if !w.hasSettlementLine {
 		return false
 	}
@@ -198,6 +228,10 @@ func (w *mcpVisibilityWindow) IsRefundSettledForCaller(r sqlc.Refund, rSplits ma
 	dom := refundModelToDomain(r)
 	callerInvolved := dom.ReceivedByUserID == w.callerID || dom.CreditedByUser[w.callerID] != 0
 	if callerInvolved {
+		return false
+	}
+	// Mirror loadLedgerTx: pending non-caller refunds remain open.
+	if r.Status != string(ledger.RefundConfirmed) {
 		return false
 	}
 	_, _, allSettled := latestSettledRefundSnapshot(refundActualParticipants(dom), w.allRefundSnapsByRefUser[r.ID], w.cpByID)
@@ -210,6 +244,31 @@ func (w *mcpVisibilityWindow) IsRefundVisible(r sqlc.Refund, _ map[string]int64)
 		return true
 	}
 	return !w.IsRefundSettledForCaller(r, nil)
+}
+
+// IsSettlementSettledForCaller reports whether st sits beneath the caller's settlement line.
+func (w *mcpVisibilityWindow) IsSettlementSettledForCaller(st sqlc.Settlement) bool {
+	if !w.hasSettlementLine {
+		return false
+	}
+	settledCPs := w.settledCPByStUser[st.ID]
+	callerInvolved := st.FromUserID == w.callerID || st.ToUserID == w.callerID
+	if callerInvolved {
+		_, ok := settledCPs[w.callerID]
+		return ok
+	}
+	_, fromSettled := settledCPs[st.FromUserID]
+	_, toSettled := settledCPs[st.ToUserID]
+	return fromSettled && toSettled
+}
+
+// IsSettlementVisible enforces Section 7.6 for settlements: open/unsettled settlements remain
+// visible regardless of age; settled settlements remain visible within the rolling day floor.
+func (w *mcpVisibilityWindow) IsSettlementVisible(st sqlc.Settlement) bool {
+	if st.SettledDate != "" && st.SettledDate >= w.rollingCutoffDate {
+		return true
+	}
+	return !w.IsSettlementSettledForCaller(st)
 }
 
 // PWA deep link helpers.
@@ -396,6 +455,9 @@ func parseMCPAmountRaw(raw any, currency string, allowZero bool) (int64, string,
 		if trimmed == "" || trimmed == "null" {
 			return 0, "", errors.New("amount is required")
 		}
+		if len(trimmed) > 128 {
+			return 0, "", errors.New("invalid amount: exceeds maximum length of 64 characters")
+		}
 		if strings.HasPrefix(trimmed, "\"") {
 			var s string
 			if err := json.Unmarshal(v, &s); err != nil {
@@ -419,12 +481,18 @@ func parseMCPAmountRaw(raw any, currency string, allowZero bool) (int64, string,
 	if text == "" {
 		return 0, "", errors.New("amount must not be empty")
 	}
+	if len(text) > 64 {
+		return 0, "", errors.New("invalid amount: exceeds maximum length of 64 characters")
+	}
 	if !mcpDecimalRe.MatchString(text) {
 		return 0, "", fmt.Errorf("invalid amount %q: must be a non-negative decimal without sign, commas, or exponent", text)
 	}
 
 	exp := ledger.CurrencyMinorUnitExponent(curr)
 	intPart, fracPart, hasDot := strings.Cut(text, ".")
+	if len(strings.TrimLeft(intPart, "0")) > 18 {
+		return 0, "", fmt.Errorf("invalid amount %q: integer part exceeds maximum of 18 digits", text)
+	}
 	if hasDot {
 		if exp == 0 {
 			return 0, "", fmt.Errorf("invalid %s amount %q: %s does not support decimal places", curr, text, curr)
@@ -530,26 +598,90 @@ func normalizeMCPLimit(limit int) int {
 }
 
 type mcpCursorPayload struct {
-	Offset int `json:"o"`
+	Date      string `json:"d"`
+	CreatedAt string `json:"c"`
+	ID        string `json:"i"`
 }
 
-func encodeMCPCursor(offset int) string {
-	raw, _ := json.Marshal(mcpCursorPayload{Offset: offset})
+func encodeMCPCursor(date, createdAt, id string) string {
+	raw, _ := json.Marshal(mcpCursorPayload{
+		Date:      date,
+		CreatedAt: createdAt,
+		ID:        id,
+	})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-func decodeMCPCursor(cursor string) (int, error) {
+func decodeMCPCursor(cursor string) (*mcpCursorPayload, error) {
 	trimmed := strings.TrimSpace(cursor)
 	if trimmed == "" {
-		return 0, nil
+		return nil, nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(trimmed)
 	if err != nil {
-		return 0, errors.New("invalid pagination cursor")
+		return nil, errors.New("invalid pagination cursor")
 	}
 	var payload mcpCursorPayload
-	if err := json.Unmarshal(raw, &payload); err != nil || payload.Offset < 0 {
-		return 0, errors.New("invalid pagination cursor")
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.Date == "" || payload.CreatedAt == "" || payload.ID == "" {
+		return nil, errors.New("invalid pagination cursor")
 	}
-	return payload.Offset, nil
+	return &payload, nil
+}
+
+// cmpMCPKeyset compares an item's (date, created_at, id) against a cursor key
+// in descending sort order: returns <0 when item comes strictly AFTER cursor.
+func cmpMCPKeyset(date, createdAt, id string, cur *mcpCursorPayload) int {
+	if date != cur.Date {
+		return strings.Compare(date, cur.Date)
+	}
+	if createdAt != cur.CreatedAt {
+		return strings.Compare(createdAt, cur.CreatedAt)
+	}
+	return strings.Compare(id, cur.ID)
+}
+
+// sanitizeMCPHistory strips receipt_uri keys recursively from before_json/after_json
+// so internal storage URIs never leak via expense edit history.
+func sanitizeMCPHistory(entries []HistoryEntryDTO) []HistoryEntryDTO {
+	if len(entries) == 0 {
+		return entries
+	}
+	out := make([]HistoryEntryDTO, len(entries))
+	for i, e := range entries {
+		e.BeforeJSON = stripReceiptURIFromJSON(e.BeforeJSON)
+		e.AfterJSON = stripReceiptURIFromJSON(e.AfterJSON)
+		out[i] = e
+	}
+	return out
+}
+
+func stripReceiptURIFromJSON(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+		return ""
+	}
+	scrubReceiptURIKey(decoded)
+	cleaned, err := json.Marshal(decoded)
+	if err != nil {
+		return ""
+	}
+	return string(cleaned)
+}
+
+func scrubReceiptURIKey(v any) {
+	switch node := v.(type) {
+	case map[string]any:
+		delete(node, "receipt_uri")
+		for _, child := range node {
+			scrubReceiptURIKey(child)
+		}
+	case []any:
+		for _, child := range node {
+			scrubReceiptURIKey(child)
+		}
+	}
 }

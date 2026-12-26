@@ -236,30 +236,33 @@ type mcpTransferItem struct {
 }
 
 type mcpSummaryLedgerItem struct {
-	ItemType         string   `json:"item_type"`
-	ID               string   `json:"id"`
-	ParentExpenseID  string   `json:"parent_expense_id,omitempty"`
-	Date             string   `json:"date"`
-	Title            string   `json:"title"`
-	Payee            string   `json:"payee,omitempty"`
-	Description      string   `json:"description,omitempty"`
-	Category         string   `json:"category,omitempty"`
-	Tags             []string `json:"tags,omitempty"`
-	AmountMinor      int64    `json:"amount_minor"`
-	Currency         string   `json:"currency"`
-	AmountFormatted  string   `json:"amount_formatted"`
-	UserNetMinor     int64    `json:"user_net_minor"`
-	UserNetFormatted string   `json:"user_net_formatted"`
-	PaidByUserID     string   `json:"paid_by_user_id,omitempty"`
-	PaidByName       string   `json:"paid_by_name,omitempty"`
-	FromUserID       string   `json:"from_user_id,omitempty"`
-	FromName         string   `json:"from_name,omitempty"`
-	ToUserID         string   `json:"to_user_id,omitempty"`
-	ToName           string   `json:"to_name,omitempty"`
-	Status           string   `json:"status,omitempty"`
-	Settled          bool     `json:"settled"`
-	CreatedAt        string   `json:"created_at,omitempty"`
-	URL              string   `json:"url,omitempty"`
+	ItemType                     string   `json:"item_type"`
+	ID                           string   `json:"id"`
+	ParentExpenseID              string   `json:"parent_expense_id,omitempty"`
+	Date                         string   `json:"date"`
+	Title                        string   `json:"title"`
+	Payee                        string   `json:"payee,omitempty"`
+	Description                  string   `json:"description,omitempty"`
+	Category                     string   `json:"category,omitempty"`
+	Tags                         []string `json:"tags,omitempty"`
+	AmountMinor                  int64    `json:"amount_minor"`
+	Currency                     string   `json:"currency"`
+	AmountFormatted              string   `json:"amount_formatted"`
+	UserNetMinor                 int64    `json:"user_net_minor"`
+	UserNetFormatted             string   `json:"user_net_formatted"`
+	PaidByUserID                 string   `json:"paid_by_user_id,omitempty"`
+	PaidByName                   string   `json:"paid_by_name,omitempty"`
+	FromUserID                   string   `json:"from_user_id,omitempty"`
+	FromName                     string   `json:"from_name,omitempty"`
+	ToUserID                     string   `json:"to_user_id,omitempty"`
+	ToName                       string   `json:"to_name,omitempty"`
+	Status                       string   `json:"status,omitempty"`
+	Settled                      bool     `json:"settled"`
+	HasOpenAdjustment            bool     `json:"has_open_adjustment,omitempty"`
+	OpenAdjustmentDeltaMinor     int64    `json:"open_adjustment_delta_minor,omitempty"`
+	OpenAdjustmentDeltaFormatted string   `json:"open_adjustment_delta_formatted,omitempty"`
+	CreatedAt                    string   `json:"created_at,omitempty"`
+	URL                          string   `json:"url,omitempty"`
 }
 
 func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest, in mcpGetGroupSummaryInput) (*mcp.CallToolResult, any, error) {
@@ -329,29 +332,36 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 		}
 
 		// Collect open-cycle + rolling-window items for caller (always enforcing Section 7.6).
+		type expVisState struct {
+			visible bool
+			settled bool
+		}
 		recent := make([]mcpSummaryLedgerItem, 0)
 		expByID := make(map[string]sqlc.Expense, len(dd.expRows))
+		expStateByID := make(map[string]expVisState, len(dd.expRows))
 		for _, exp := range dd.expRows {
 			expByID[exp.ID] = exp
 			if exp.DeletedAt.Valid {
+				expStateByID[exp.ID] = expVisState{visible: false, settled: false}
 				continue
 			}
 			spRows := dd.splitsByExp[exp.ID]
-			dom := expenseModelToDomain(exp, spRows)
-			callerInvolved := dom.PaidByUserID == caller.ID || dom.OwedByUser[caller.ID] != 0
-			var userNet int64
-			if callerInvolved {
-				userNet = ledger.ExpenseUserNet(dom, caller.ID)
-			}
 			settled := win.IsExpenseSettledForCaller(exp, spRows)
-			if !win.IsExpenseVisible(exp, spRows) {
+			visible := (exp.ExpenseDate != "" && exp.ExpenseDate >= win.rollingCutoffDate) || !settled
+			expStateByID[exp.ID] = expVisState{visible: visible, settled: settled}
+			if !visible {
 				continue
+			}
+			dom := expenseModelToDomain(exp, spRows)
+			var userNet int64
+			if dom.PaidByUserID == caller.ID || dom.OwedByUser[caller.ID] != 0 {
+				userNet = ledger.ExpenseUserNet(dom, caller.ID)
 			}
 			cat := strings.TrimSpace(exp.Category)
 			if cat == "" {
 				cat = ledger.DefaultFallbackCategory
 			}
-			recent = append(recent, mcpSummaryLedgerItem{
+			item := mcpSummaryLedgerItem{
 				ItemType:         "expense",
 				ID:               exp.ID,
 				Date:             exp.ExpenseDate,
@@ -370,28 +380,42 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 				Settled:          settled,
 				CreatedAt:        exp.CreatedAt,
 				URL:              mcpExpenseURL(s.publicURL, group.ID, exp.ID),
-			})
+			}
+			if win.callerOpenAdjExpIDs[exp.ID] {
+				delta := win.callerOpenAdjDeltaByExp[exp.ID]
+				item.HasOpenAdjustment = true
+				item.OpenAdjustmentDeltaMinor = delta
+				item.OpenAdjustmentDeltaFormatted = formatMCPSignedMoney(delta, curr)
+			}
+			recent = append(recent, item)
 		}
 
 		for _, r := range dd.refundRows {
 			if r.DeletedAt.Valid {
 				continue
 			}
-			rSplits := parseSplitsJSON(r.SplitsJson)
-			domR := refundModelToDomain(r)
-			callerInvolved := domR.ReceivedByUserID == caller.ID || domR.CreditedByUser[caller.ID] != 0
-			var userNet int64
-			if callerInvolved {
-				userNet = ledger.RefundUserNet(domR, caller.ID)
-			}
-			settled := win.IsRefundSettledForCaller(r, rSplits)
-			if !win.IsRefundVisible(r, rSplits) {
+			settled := win.IsRefundSettledForCaller(r, nil)
+			visible := (r.RefundDate != "" && r.RefundDate >= win.rollingCutoffDate) || !settled
+			if !visible {
 				continue
 			}
-			parent := expByID[r.ExpenseID]
-			cat := strings.TrimSpace(parent.Category)
-			if cat == "" {
-				cat = ledger.DefaultFallbackCategory
+			domR := refundModelToDomain(r)
+			var userNet int64
+			if domR.ReceivedByUserID == caller.ID || domR.CreditedByUser[caller.ID] != 0 {
+				userNet = ledger.RefundUserNet(domR, caller.ID)
+			}
+			parent, hasParent := expByID[r.ExpenseID]
+			parentVisible := hasParent && !parent.DeletedAt.Valid && expStateByID[r.ExpenseID].visible
+			var cat, payee, itemURL string
+			var tags []string
+			if parentVisible {
+				payee = parent.Payee
+				cat = strings.TrimSpace(parent.Category)
+				if cat == "" {
+					cat = ledger.DefaultFallbackCategory
+				}
+				tags = parseTagsJSON(parent.TagsJson)
+				itemURL = mcpExpenseURL(s.publicURL, group.ID, r.ExpenseID)
 			}
 			recent = append(recent, mcpSummaryLedgerItem{
 				ItemType:         "refund",
@@ -399,9 +423,10 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 				ParentExpenseID:  r.ExpenseID,
 				Date:             r.RefundDate,
 				Title:            r.Description,
+				Payee:            payee,
 				Description:      r.Description,
 				Category:         cat,
-				Tags:             parseTagsJSON(parent.TagsJson),
+				Tags:             tags,
 				AmountMinor:      r.AmountMinor,
 				Currency:         r.Currency,
 				AmountFormatted:  formatMCPMoney(r.AmountMinor, r.Currency),
@@ -412,7 +437,7 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 				Status:           r.Status,
 				Settled:          settled,
 				CreatedAt:        r.CreatedAt,
-				URL:              mcpExpenseURL(s.publicURL, group.ID, r.ExpenseID),
+				URL:              itemURL,
 			})
 		}
 
@@ -439,9 +464,11 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 			})
 		}
 
-		// Include recent visible settlements.
+		// Include open/unsettled settlements regardless of age and settled ones within the rolling window.
 		for _, st := range dd.stRows {
-			if st.SettledDate != "" && st.SettledDate < win.rollingCutoffDate {
+			settled := win.IsSettlementSettledForCaller(st)
+			visible := (st.SettledDate != "" && st.SettledDate >= win.rollingCutoffDate) || !settled
+			if !visible {
 				continue
 			}
 			recent = append(recent, mcpSummaryLedgerItem{
@@ -458,7 +485,7 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 				ToUserID:        st.ToUserID,
 				ToName:          members.Names[st.ToUserID],
 				Status:          st.Method,
-				Settled:         false,
+				Settled:         settled,
 				CreatedAt:       st.CreatedAt,
 				URL:             mcpGroupLedgerURL(s.publicURL, group.ID),
 			})
@@ -541,33 +568,36 @@ type mcpSearchExpenseFilter struct {
 	Settled        *bool
 	IncludeRefunds bool
 	Limit          int
-	Offset         int
+	Cursor         *mcpCursorPayload
 }
 
 type mcpSearchItem struct {
-	ItemType            string   `json:"item_type"`
-	ID                  string   `json:"id"`
-	ParentExpenseID     string   `json:"parent_expense_id,omitempty"`
-	Date                string   `json:"date"`
-	Payee               string   `json:"payee,omitempty"`
-	Description         string   `json:"description,omitempty"`
-	Title               string   `json:"title"`
-	Category            string   `json:"category"`
-	Tags                []string `json:"tags"`
-	AmountMinor         int64    `json:"amount_minor"`
-	Currency            string   `json:"currency"`
-	AmountFormatted     string   `json:"amount_formatted"`
-	OriginalAmountMinor *int64   `json:"original_amount_minor,omitempty"`
-	OriginalCurrency    string   `json:"original_currency,omitempty"`
-	PaidByUserID        string   `json:"paid_by_user_id"`
-	PaidByName          string   `json:"paid_by_name"`
-	SplitMode           string   `json:"split_mode,omitempty"`
-	Status              string   `json:"status,omitempty"`
-	UserNetMinor        int64    `json:"user_net_minor"`
-	UserNetFormatted    string   `json:"user_net_formatted"`
-	Settled             bool     `json:"settled"`
-	CreatedAt           string   `json:"created_at"`
-	URL                 string   `json:"url,omitempty"`
+	ItemType                     string   `json:"item_type"`
+	ID                           string   `json:"id"`
+	ParentExpenseID              string   `json:"parent_expense_id,omitempty"`
+	Date                         string   `json:"date"`
+	Payee                        string   `json:"payee,omitempty"`
+	Description                  string   `json:"description,omitempty"`
+	Title                        string   `json:"title"`
+	Category                     string   `json:"category"`
+	Tags                         []string `json:"tags"`
+	AmountMinor                  int64    `json:"amount_minor"`
+	Currency                     string   `json:"currency"`
+	AmountFormatted              string   `json:"amount_formatted"`
+	OriginalAmountMinor          *int64   `json:"original_amount_minor,omitempty"`
+	OriginalCurrency             string   `json:"original_currency,omitempty"`
+	PaidByUserID                 string   `json:"paid_by_user_id"`
+	PaidByName                   string   `json:"paid_by_name"`
+	SplitMode                    string   `json:"split_mode,omitempty"`
+	Status                       string   `json:"status,omitempty"`
+	UserNetMinor                 int64    `json:"user_net_minor"`
+	UserNetFormatted             string   `json:"user_net_formatted"`
+	Settled                      bool     `json:"settled"`
+	HasOpenAdjustment            bool     `json:"has_open_adjustment,omitempty"`
+	OpenAdjustmentDeltaMinor     int64    `json:"open_adjustment_delta_minor,omitempty"`
+	OpenAdjustmentDeltaFormatted string   `json:"open_adjustment_delta_formatted,omitempty"`
+	CreatedAt                    string   `json:"created_at"`
+	URL                          string   `json:"url,omitempty"`
 }
 
 func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpSearchExpensesInput) (*mcp.CallToolResult, any, error) {
@@ -593,7 +623,7 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 	if dateFrom != "" && dateTo != "" && dateFrom > dateTo {
 		return mcpErrorResult("validation_error", "date_from must not be after date_to", nil)
 	}
-	offset, err := decodeMCPCursor(in.Cursor)
+	cursor, err := decodeMCPCursor(in.Cursor)
 	if err != nil {
 		return mcpErrorResult("validation_error", err.Error(), nil)
 	}
@@ -611,7 +641,7 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		Settled:        in.Settled,
 		IncludeRefunds: includeRefunds,
 		Limit:          normalizeMCPLimit(in.Limit),
-		Offset:         offset,
+		Cursor:         cursor,
 	}
 	if strings.TrimSpace(in.Tag) != "" {
 		if nt := ledger.NormalizeTags([]string{in.Tag}); len(nt) > 0 {
@@ -659,7 +689,7 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 
 var errMCPValidation = errors.New("validation error")
 
-// searchGroupItemsMCPTx is the dedicated filter + pagination helper enforcing Section 7.6.
+// searchGroupItemsMCPTx is the dedicated filter + keyset pagination helper enforcing Section 7.6.
 func (s *server) searchGroupItemsMCPTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -702,20 +732,33 @@ func (s *server) searchGroupItemsMCPTx(
 		}
 	}
 
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+
+	type expVisState struct {
+		visible bool
+		settled bool
+	}
 	expByID := make(map[string]sqlc.Expense, len(dd.expRows))
+	expStateByID := make(map[string]expVisState, len(dd.expRows))
 	matched := make([]mcpSearchItem, 0)
 
 	for _, exp := range dd.expRows {
 		expByID[exp.ID] = exp
 		if exp.DeletedAt.Valid {
+			expStateByID[exp.ID] = expVisState{visible: false, settled: false}
 			continue
 		}
 		spRows := dd.splitsByExp[exp.ID]
-		// Strictly enforce Section 7.6 visibility window before matching or returning.
-		if !win.IsExpenseVisible(exp, spRows) {
+		// Strictly enforce Section 7.6 visibility window once per expense before matching or returning.
+		settled := win.IsExpenseSettledForCaller(exp, spRows)
+		visible := (exp.ExpenseDate != "" && exp.ExpenseDate >= win.rollingCutoffDate) || !settled
+		expStateByID[exp.ID] = expVisState{visible: visible, settled: settled}
+		if !visible {
 			continue
 		}
-		settled := win.IsExpenseSettledForCaller(exp, spRows)
 		if f.Settled != nil && settled != *f.Settled {
 			continue
 		}
@@ -763,7 +806,7 @@ func (s *server) searchGroupItemsMCPTx(
 			origCurr = exp.OriginalCurrency.String
 		}
 
-		matched = append(matched, mcpSearchItem{
+		item := mcpSearchItem{
 			ItemType:            "expense",
 			ID:                  exp.ID,
 			Date:                exp.ExpenseDate,
@@ -785,7 +828,14 @@ func (s *server) searchGroupItemsMCPTx(
 			Settled:             settled,
 			CreatedAt:           exp.CreatedAt,
 			URL:                 mcpExpenseURL(s.publicURL, group.ID, exp.ID),
-		})
+		}
+		if win.callerOpenAdjExpIDs[exp.ID] {
+			delta := win.callerOpenAdjDeltaByExp[exp.ID]
+			item.HasOpenAdjustment = true
+			item.OpenAdjustmentDeltaMinor = delta
+			item.OpenAdjustmentDeltaFormatted = formatMCPSignedMoney(delta, groupCurr)
+		}
+		matched = append(matched, item)
 	}
 
 	if f.IncludeRefunds {
@@ -793,11 +843,11 @@ func (s *server) searchGroupItemsMCPTx(
 			if r.DeletedAt.Valid {
 				continue
 			}
-			rSplits := parseSplitsJSON(r.SplitsJson)
-			if !win.IsRefundVisible(r, rSplits) {
+			settled := win.IsRefundSettledForCaller(r, nil)
+			visible := (r.RefundDate != "" && r.RefundDate >= win.rollingCutoffDate) || !settled
+			if !visible {
 				continue
 			}
-			settled := win.IsRefundSettledForCaller(r, rSplits)
 			if f.Settled != nil && settled != *f.Settled {
 				continue
 			}
@@ -810,20 +860,33 @@ func (s *server) searchGroupItemsMCPTx(
 			if f.DateTo != "" && r.RefundDate > f.DateTo {
 				continue
 			}
-			parent := expByID[r.ExpenseID]
-			cat := strings.TrimSpace(parent.Category)
-			if cat == "" {
-				cat = ledger.DefaultFallbackCategory
+
+			// Never read, filter, or return fields from an out-of-window or deleted parent expense.
+			parent, hasParent := expByID[r.ExpenseID]
+			parentVisible := hasParent && !parent.DeletedAt.Valid && expStateByID[r.ExpenseID].visible
+			var parentPayee, parentDesc, cat, itemURL string
+			var tags []string
+			if parentVisible {
+				parentPayee = parent.Payee
+				parentDesc = parent.Description
+				cat = strings.TrimSpace(parent.Category)
+				if cat == "" {
+					cat = ledger.DefaultFallbackCategory
+				}
+				tags = parseTagsJSON(parent.TagsJson)
+				itemURL = mcpExpenseURL(s.publicURL, group.ID, r.ExpenseID)
 			}
-			if !matchesCategoryFilter(cat, f.Category) {
+			if f.Category != "" && (!parentVisible || !matchesCategoryFilter(cat, f.Category)) {
 				continue
 			}
-			tags := parseTagsJSON(parent.TagsJson)
-			if !matchesTagFilter(tags, f.Tag) {
+			if f.Tag != "" && (!parentVisible || !matchesTagFilter(tags, f.Tag)) {
 				continue
 			}
 			if f.Query != "" {
-				fields := []string{r.Description, parent.Payee, parent.Description, cat}
+				fields := []string{r.Description}
+				if parentVisible {
+					fields = append(fields, parentPayee, parentDesc, cat)
+				}
 				fields = appendAmountSearchCandidates(fields, r.AmountMinor, r.Currency)
 				if !matchesQueryFilter(f.Query, fields...) {
 					continue
@@ -835,12 +898,15 @@ func (s *server) searchGroupItemsMCPTx(
 			if domR.ReceivedByUserID == callerID || domR.CreditedByUser[callerID] != 0 {
 				userNet = ledger.RefundUserNet(domR, callerID)
 			}
+			if tags == nil {
+				tags = []string{}
+			}
 			matched = append(matched, mcpSearchItem{
 				ItemType:         "refund",
 				ID:               r.ID,
 				ParentExpenseID:  r.ExpenseID,
 				Date:             r.RefundDate,
-				Payee:            parent.Payee,
+				Payee:            parentPayee,
 				Description:      r.Description,
 				Title:            r.Description,
 				Category:         cat,
@@ -855,7 +921,7 @@ func (s *server) searchGroupItemsMCPTx(
 				UserNetFormatted: formatMCPSignedMoney(userNet, r.Currency),
 				Settled:          settled,
 				CreatedAt:        r.CreatedAt,
-				URL:              mcpExpenseURL(s.publicURL, group.ID, r.ExpenseID),
+				URL:              itemURL,
 			})
 		}
 	}
@@ -871,19 +937,30 @@ func (s *server) searchGroupItemsMCPTx(
 	})
 
 	total := len(matched)
-	if f.Offset >= total {
+	start := 0
+	if f.Cursor != nil {
+		start = total
+		for i, item := range matched {
+			if cmpMCPKeyset(item.Date, item.CreatedAt, item.ID, f.Cursor) < 0 {
+				start = i
+				break
+			}
+		}
+	}
+	if start >= total {
 		return []mcpSearchItem{}, total, "", false, win, nil
 	}
-	end := f.Offset + f.Limit
+	end := start + f.Limit
 	hasMore := false
 	nextCursor := ""
 	if end < total {
 		hasMore = true
-		nextCursor = encodeMCPCursor(end)
+		last := matched[end-1]
+		nextCursor = encodeMCPCursor(last.Date, last.CreatedAt, last.ID)
 	} else {
 		end = total
 	}
-	return matched[f.Offset:end], total, nextCursor, hasMore, win, nil
+	return matched[start:end], total, nextCursor, hasMore, win, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1014,7 +1091,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 			"reactions":                 detail.Reactions,
 			"adjustments":               detail.Adjustments,
 			"open_adjustment":           detail.OpenAdjustment,
-			"history":                   detail.History,
+			"history":                   sanitizeMCPHistory(detail.History),
 			"recurring_rule_id":         detail.RecurringRuleID,
 			"created_at":                detail.CreatedAt,
 			"updated_at":                detail.UpdatedAt,
@@ -1186,6 +1263,17 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 		for _, sp := range splitRows {
 			splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], sp)
 		}
+		allExps, err := q.ListGroupExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		expsByRule := make(map[string][]sqlc.Expense)
+		for _, exp := range allExps {
+			if exp.DeletedAt.Valid || !exp.RecurringRuleID.Valid || exp.RecurringRuleID.String == "" {
+				continue
+			}
+			expsByRule[exp.RecurringRuleID.String] = append(expsByRule[exp.RecurringRuleID.String], exp)
+		}
 		win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, caller.ID, now)
 		if err != nil {
 			return err
@@ -1199,21 +1287,13 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 			dto := recurringRuleToDTO(r, members.Names, asOf)
 			dto.InstanceCount = counts[r.ID]
 
-			linkedExps, err := q.ListRecurringRuleExpenses(ctx, sqlc.ListRecurringRuleExpensesParams{
-				GroupID:         group.ID,
-				RecurringRuleID: sql.NullString{String: r.ID, Valid: true},
-			})
-			if err != nil {
-				return err
-			}
 			visibleLinked := make([]map[string]any, 0)
 			hiddenCount := 0
-			for _, exp := range linkedExps {
-				if exp.DeletedAt.Valid {
-					continue
-				}
+			for _, exp := range expsByRule[r.ID] {
 				spRows := splitsByExp[exp.ID]
-				if !win.IsExpenseVisible(exp, spRows) {
+				settled := win.IsExpenseSettledForCaller(exp, spRows)
+				visible := (exp.ExpenseDate != "" && exp.ExpenseDate >= win.rollingCutoffDate) || !settled
+				if !visible {
 					hiddenCount++
 					continue
 				}
@@ -1224,7 +1304,7 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 					"amount_minor":     exp.AmountMinor,
 					"currency":         exp.Currency,
 					"amount_formatted": formatMCPMoney(exp.AmountMinor, exp.Currency),
-					"settled":          win.IsExpenseSettledForCaller(exp, spRows),
+					"settled":          settled,
 					"url":              mcpExpenseURL(s.publicURL, group.ID, exp.ID),
 				})
 			}
@@ -1299,34 +1379,6 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
 	}
-	caller, group, err := s.requireGroupMember(ctx, groupID)
-	if err != nil {
-		return mcpFromHumaError(err)
-	}
-	if err := checkRateLimit(s.dupCheckLimiter, caller.ID, "too many duplicate checks"); err != nil {
-		return mcpFromHumaError(err)
-	}
-
-	groupCurr := strings.TrimSpace(group.Currency)
-	if groupCurr == "" {
-		groupCurr = ledger.DefaultCurrency
-	}
-	curr := groupCurr
-	if strings.TrimSpace(in.Currency) != "" {
-		c, err := ledger.ValidateSupportedCurrency(in.Currency)
-		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
-		}
-		curr = c
-	}
-	if curr != groupCurr {
-		return mcpErrorResult("validation_error", fmt.Sprintf("duplicate checks require the group's primary currency (%s), got %s", groupCurr, curr), nil)
-	}
-
-	amountMinor, _, err := parseMCPAmountRaw(in.Amount, curr, false)
-	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
-	}
 	payee, desc, err := validatePayeeAndDescription(in.Payee, in.Description)
 	if err != nil {
 		return mcpErrorResult("validation_error", err.Error(), nil)
@@ -1342,6 +1394,28 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
 		if err != nil {
 			return err
+		}
+		if err := checkRateLimit(s.dupCheckLimiter, caller.ID, "too many duplicate checks"); err != nil {
+			return err
+		}
+		groupCurr := strings.TrimSpace(group.Currency)
+		if groupCurr == "" {
+			groupCurr = ledger.DefaultCurrency
+		}
+		curr := groupCurr
+		if strings.TrimSpace(in.Currency) != "" {
+			c, err := ledger.ValidateSupportedCurrency(in.Currency)
+			if err != nil {
+				return fmt.Errorf("%w: %s", errMCPValidation, err.Error())
+			}
+			curr = c
+		}
+		if curr != groupCurr {
+			return fmt.Errorf("%w: duplicate checks require the group's primary currency (%s), got %s", errMCPValidation, groupCurr, curr)
+		}
+		amountMinor, _, err := parseMCPAmountRaw(in.Amount, curr, false)
+		if err != nil {
+			return fmt.Errorf("%w: %s", errMCPValidation, err.Error())
 		}
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
@@ -1368,6 +1442,9 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPValidation) {
+			return mcpErrorResult("validation_error", strings.TrimPrefix(err.Error(), errMCPValidation.Error()+": "), nil)
+		}
 		var statusErr interface{ GetStatus() int }
 		if errors.As(err, &statusErr) {
 			return mcpFromHumaError(err)
@@ -1381,6 +1458,8 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 
 // findDuplicateMatchesMCPTx runs SplitLedger's duplicate detector and redacts
 // any match outside the caller's Section 7.6 visibility window to { outside_mcp_window: true }.
+// excludeID is applied only to visible in-window matches so callers cannot probe
+// out-of-window expense existence via exclusion.
 // Reused by PR 4's add_expense duplicate guard.
 func (s *server) findDuplicateMatchesMCPTx(
 	ctx context.Context,
@@ -1435,12 +1514,11 @@ func (s *server) findDuplicateMatchesMCPTx(
 	}
 
 	rawMatches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
-		Payee:            payee,
-		Description:      desc,
-		ExpenseDate:      expDate,
-		AmountMinor:      amountMinor,
-		Fingerprint:      fingerprint,
-		ExcludeExpenseID: excludeID,
+		Payee:       payee,
+		Description: desc,
+		ExpenseDate: expDate,
+		AmountMinor: amountMinor,
+		Fingerprint: fingerprint,
 	}, existing)
 	if len(rawMatches) > maxDuplicateMatches {
 		rawMatches = rawMatches[:maxDuplicateMatches]
@@ -1457,6 +1535,9 @@ func (s *server) findDuplicateMatchesMCPTx(
 			out = append(out, map[string]any{
 				"outside_mcp_window": true,
 			})
+			continue
+		}
+		if excludeID != "" && m.ExpenseID == excludeID {
 			continue
 		}
 		out = append(out, map[string]any{
