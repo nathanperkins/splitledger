@@ -18,6 +18,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates \
   curl \
+  sqlite3 \
   unattended-upgrades \
   apt-listchanges
 
@@ -106,5 +107,53 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
+# Daily tiered (GFS) SQLite snapshot backup to GCS, sandboxed as UID/GID 10001.
+# Uses SQLite's online .backup API against the live WAL database (read/write access to
+# /var/lib/splitledger is required only for WAL-index -shm coordination; attachments stay read-only).
+cat > /usr/local/bin/splitledger-snapshot.sh <<'SNAPSHOT_SCRIPT_EOF'
+${snapshot_script}
+SNAPSHOT_SCRIPT_EOF
+chown root:root /usr/local/bin/splitledger-snapshot.sh
+chmod 0755 /usr/local/bin/splitledger-snapshot.sh
+
+cat > /etc/systemd/system/splitledger-snapshot.service <<EOF
+[Unit]
+Description=Create and upload tiered SplitLedger SQLite snapshot to GCS
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=10001
+Group=10001
+RuntimeDirectory=splitledger-snapshot
+RuntimeDirectoryMode=0700
+Environment=CLOUDSDK_CONFIG=/tmp/gcloud
+Environment=BACKUP_BUCKET=${backup_bucket}
+Environment=DATABASE_PATH=/var/lib/splitledger/splitledger.db
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/splitledger
+ReadOnlyPaths=/var/lib/splitledger/attachments
+InaccessiblePaths=/opt/splitledger
+ExecStart=/usr/local/bin/splitledger-snapshot.sh
+EOF
+
+cat > /etc/systemd/system/splitledger-snapshot.timer <<'EOF'
+[Unit]
+Description=Run SplitLedger tiered SQLite snapshot daily
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
 systemctl enable --now splitledger-sync-attachments.timer
+systemctl enable --now splitledger-snapshot.timer
