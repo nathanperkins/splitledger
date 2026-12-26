@@ -35,6 +35,7 @@ import {
   type LedgerViewMode,
 } from './lib/router';
 import { formatExpenseTitle } from './lib/expenseLabel';
+import { normalizeSpendingCategory, normalizeSpendingTag } from './lib/spending';
 import {
   formatFrequencyAdjective,
   formatFrequencyPerUnit,
@@ -133,6 +134,9 @@ function computeBackLabel(state: unknown, fallbackLabel = 'Back to Ledger'): str
     return fallbackLabel;
   }
   const backTo = readHistoryBackTo(state);
+  if (backTo === 'spending') {
+    return 'Back to Spending';
+  }
   if (backTo === 'activity') {
     return 'Back to Activity';
   }
@@ -257,8 +261,20 @@ export function App() {
     initialRoute.tab === 'spending' &&
     Boolean(initialRoute.involvedOnly),
   );
-  const [spendingCategory, setSpendingCategory] = useState('');
-  const [spendingTag, setSpendingTag] = useState('');
+  const [spendingCategory, setSpendingCategory] = useState(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'spending' &&
+    initialRoute.category
+      ? initialRoute.category
+      : '',
+  );
+  const [spendingTag, setSpendingTag] = useState(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'spending' &&
+    initialRoute.tag
+      ? initialRoute.tag
+      : '',
+  );
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
   const [spendingLoading, setSpendingLoading] = useState(false);
   const [spendingError, setSpendingError] = useState('');
@@ -315,6 +331,10 @@ export function App() {
   spendingMonthRef.current = spendingMonth;
   const spendingInvolvedOnlyRef = useRef(spendingInvolvedOnly);
   spendingInvolvedOnlyRef.current = spendingInvolvedOnly;
+  const spendingCategoryRef = useRef(spendingCategory);
+  spendingCategoryRef.current = spendingCategory;
+  const spendingTagRef = useRef(spendingTag);
+  spendingTagRef.current = spendingTag;
   const inviteTokenRef = useRef(inviteToken);
   inviteTokenRef.current = inviteToken;
   const groupsRef = useRef(groups);
@@ -428,6 +448,39 @@ export function App() {
     [bumpImportDrafts],
   );
 
+  const buildSpendingRoute = useCallback(
+    (
+      groupId: string,
+      overrides?: {
+        month?: string;
+        category?: string;
+        tag?: string;
+        involvedOnly?: boolean;
+      },
+    ): AppRoute => {
+      const month = overrides?.month ?? spendingMonthRef.current;
+      const category = normalizeSpendingCategory(
+        overrides?.category ?? spendingCategoryRef.current,
+      );
+      const tag = normalizeSpendingTag(
+        overrides?.tag ?? spendingTagRef.current,
+      );
+      const involvedOnly =
+        overrides?.involvedOnly ?? spendingInvolvedOnlyRef.current;
+      const hasNonDefaultMonth = month !== currentYearMonth();
+      return {
+        kind: 'tab',
+        groupId,
+        tab: 'spending',
+        ...(hasNonDefaultMonth ? { month } : {}),
+        ...(category ? { category } : {}),
+        ...(tag ? { tag } : {}),
+        ...(involvedOnly ? { involvedOnly: true } : {}),
+      };
+    },
+    [],
+  );
+
   const switchTab = useCallback(
     (nextTab: ActiveTab, options?: { groupId?: string; replace?: boolean }) => {
       applyTabState(nextTab);
@@ -435,17 +488,9 @@ export function App() {
       if (!targetGroupId) {
         return;
       }
-      const hasNonDefaultMonth = spendingMonthRef.current !== currentYearMonth();
-      const hasInvolvedOnly = spendingInvolvedOnlyRef.current;
       const route: AppRoute =
-        nextTab === 'spending' && (hasNonDefaultMonth || hasInvolvedOnly)
-          ? {
-              kind: 'tab',
-              groupId: targetGroupId,
-              tab: 'spending',
-              ...(hasNonDefaultMonth ? { month: spendingMonthRef.current } : {}),
-              ...(hasInvolvedOnly ? { involvedOnly: true } : {}),
-            }
+        nextTab === 'spending'
+          ? buildSpendingRoute(targetGroupId)
           : nextTab === 'ledger' && ledgerViewRef.current === 'chronological'
             ? {
                 kind: 'tab',
@@ -456,7 +501,7 @@ export function App() {
             : { kind: 'tab', groupId: targetGroupId, tab: nextTab };
       navigate(route, { replace: options?.replace });
     },
-    [applyTabState, navigate],
+    [applyTabState, buildSpendingRoute, navigate],
   );
 
   const handleOpenExpense = useCallback(
@@ -472,15 +517,17 @@ export function App() {
       setSelectedRecurringRuleId(null);
       setRecurringInitialEdit(false);
       setExpenseBackLabel(
-        origin === 'activity'
-          ? 'Back to Activity'
-          : origin === 'settlement'
-            ? 'Back to Settlement'
-            : origin === 'recurring'
-              ? 'Back to Recurring Bill'
-              : origin === 'settings'
-                ? 'Back to Settings'
-                : 'Back to Ledger',
+        origin === 'spending'
+          ? 'Back to Spending'
+          : origin === 'activity'
+            ? 'Back to Activity'
+            : origin === 'settlement'
+              ? 'Back to Settlement'
+              : origin === 'recurring'
+                ? 'Back to Recurring Bill'
+                : origin === 'settings'
+                  ? 'Back to Settings'
+                  : 'Back to Ledger',
       );
       if (gid) {
         navigate(
@@ -517,22 +564,28 @@ export function App() {
       return;
     }
     const fallbackTab: ActiveTab =
-      backTo === 'activity'
-        ? 'activity'
-        : backTo === 'recurring'
-          ? 'recurring'
-          : backTo === 'settings'
-            ? 'settings'
-            : 'ledger';
+      backTo === 'spending'
+        ? 'spending'
+        : backTo === 'activity'
+          ? 'activity'
+          : backTo === 'recurring'
+            ? 'recurring'
+            : backTo === 'settings'
+              ? 'settings'
+              : 'ledger';
     applyTabState(fallbackTab);
     if (gid) {
-      navigate({
-        kind: 'tab',
-        groupId: gid,
-        tab: fallbackTab,
-      });
+      navigate(
+        fallbackTab === 'spending'
+          ? buildSpendingRoute(gid)
+          : {
+              kind: 'tab',
+              groupId: gid,
+              tab: fallbackTab,
+            },
+      );
     }
-  }, [applyTabState, navigate]);
+  }, [applyTabState, buildSpendingRoute, navigate]);
 
   const handleOpenRecurring = useCallback(
     (
@@ -686,41 +739,70 @@ export function App() {
       const valid = parseValidYearMonth(nextMonth) ?? currentYearMonth();
       setSpendingMonth(valid);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          {
-            kind: 'tab',
-            groupId: activeGroupIdRef.current,
-            tab: 'spending',
-            month: valid,
-            ...(spendingInvolvedOnlyRef.current ? { involvedOnly: true } : {}),
-          },
-          { replace: true },
-        );
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { month: valid }), {
+          replace: true,
+        });
       }
     },
-    [navigate],
+    [buildSpendingRoute, navigate],
   );
 
   const handleChangeSpendingInvolvedOnly = useCallback(
     (next: boolean) => {
       setSpendingInvolvedOnly(next);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        const hasNonDefaultMonth =
-          spendingMonthRef.current !== currentYearMonth();
         navigate(
-          {
-            kind: 'tab',
-            groupId: activeGroupIdRef.current,
-            tab: 'spending',
-            ...(hasNonDefaultMonth ? { month: spendingMonthRef.current } : {}),
-            ...(next ? { involvedOnly: true } : {}),
-          },
+          buildSpendingRoute(activeGroupIdRef.current, { involvedOnly: next }),
           { replace: true },
         );
       }
     },
-    [navigate],
+    [buildSpendingRoute, navigate],
   );
+
+  const handleSelectSpendingCategory = useCallback(
+    (nextCategory: string) => {
+      const normalized = normalizeSpendingCategory(nextCategory);
+      setSpendingCategory(normalized);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(
+          buildSpendingRoute(activeGroupIdRef.current, { category: normalized }),
+          { replace: true },
+        );
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
+
+  const handleSelectSpendingTag = useCallback(
+    (nextTag: string) => {
+      const normalized = normalizeSpendingTag(nextTag);
+      setSpendingTag(normalized);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(
+          buildSpendingRoute(activeGroupIdRef.current, { tag: normalized }),
+          { replace: true },
+        );
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
+
+  const handleClearSpendingFilters = useCallback(() => {
+    setSpendingCategory('');
+    setSpendingTag('');
+    setSpendingInvolvedOnly(false);
+    if (activeGroupIdRef.current && tabRef.current === 'spending') {
+      navigate(
+        buildSpendingRoute(activeGroupIdRef.current, {
+          category: '',
+          tag: '',
+          involvedOnly: false,
+        }),
+        { replace: true },
+      );
+    }
+  }, [buildSpendingRoute, navigate]);
 
   const handleChangeLedgerView = useCallback(
     (nextView: LedgerViewMode) => {
@@ -1117,6 +1199,8 @@ export function App() {
       let nextCheckpointId: string | null = null;
       let nextRecurringRuleId: string | null = null;
       let nextMonth: string | null = null;
+      let nextSpendingCategory: string | null = null;
+      let nextSpendingTag: string | null = null;
       let nextInvolvedOnly: boolean | null = null;
       let nextLedgerView: LedgerViewMode | null = null;
       let canonicalRoute: AppRoute | null = null;
@@ -1138,6 +1222,8 @@ export function App() {
         nextTab = parsed.tab;
         if (parsed.tab === 'spending') {
           nextMonth = parsed.month ?? currentYearMonth();
+          nextSpendingCategory = parsed.category ?? '';
+          nextSpendingTag = parsed.tag ?? '';
           nextInvolvedOnly = Boolean(parsed.involvedOnly);
         } else if (parsed.tab === 'ledger') {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
@@ -1179,6 +1265,8 @@ export function App() {
           nextCheckpointId = null;
           nextRecurringRuleId = null;
           nextMonth = null;
+          nextSpendingCategory = null;
+          nextSpendingTag = null;
           nextInvolvedOnly = null;
           nextLedgerView = 'grouped';
           canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
@@ -1227,6 +1315,12 @@ export function App() {
       }
       if (nextMonth) {
         setSpendingMonth(nextMonth);
+      }
+      if (nextSpendingCategory !== null) {
+        setSpendingCategory(nextSpendingCategory);
+      }
+      if (nextSpendingTag !== null) {
+        setSpendingTag(nextSpendingTag);
       }
       if (nextInvolvedOnly !== null) {
         setSpendingInvolvedOnly(nextInvolvedOnly);
@@ -1309,6 +1403,8 @@ export function App() {
         let targetCheckpointId: string | null = null;
         let targetRecurringRuleId: string | null = null;
         let targetMonth: string | undefined;
+        let targetSpendingCategory: string | undefined;
+        let targetSpendingTag: string | undefined;
         let targetInvolvedOnly: boolean | undefined;
         let targetLedgerView: LedgerViewMode | undefined;
         let canonicalRoute: AppRoute = {
@@ -1353,6 +1449,14 @@ export function App() {
             targetTab = currentRoute.tab;
             targetMonth =
               currentRoute.tab === 'spending' ? currentRoute.month : undefined;
+            targetSpendingCategory =
+              currentRoute.tab === 'spending'
+                ? (currentRoute.category ?? '')
+                : undefined;
+            targetSpendingTag =
+              currentRoute.tab === 'spending'
+                ? (currentRoute.tag ?? '')
+                : undefined;
             targetInvolvedOnly =
               currentRoute.tab === 'spending'
                 ? Boolean(currentRoute.involvedOnly)
@@ -1401,6 +1505,12 @@ export function App() {
         }
         if (targetMonth !== undefined) {
           setSpendingMonth(targetMonth);
+        }
+        if (targetSpendingCategory !== undefined) {
+          setSpendingCategory(targetSpendingCategory);
+        }
+        if (targetSpendingTag !== undefined) {
+          setSpendingTag(targetSpendingTag);
         }
         if (targetInvolvedOnly !== undefined) {
           setSpendingInvolvedOnly(targetInvolvedOnly);
@@ -1858,6 +1968,7 @@ export function App() {
           category: spendingCategory,
           tag: spendingTag,
           involvedOnly: spendingInvolvedOnly,
+          includeItems: Boolean(spendingCategory || spendingTag),
         },
         controller.signal,
       )
@@ -2991,19 +3102,17 @@ export function App() {
                 <SpendingView
                   groupId={syncedGroup?.id ?? null}
                   groupCurrency={activeGroupCurrency}
+                  currentUserId={user.id}
                   month={spendingMonth}
                   onChangeMonth={handleChangeSpendingMonth}
                   involvedOnly={spendingInvolvedOnly}
                   onChangeInvolvedOnly={handleChangeSpendingInvolvedOnly}
                   activeCategory={spendingCategory}
                   activeTag={spendingTag}
-                  onSelectCategory={setSpendingCategory}
-                  onSelectTag={setSpendingTag}
-                  onClearFilters={() => {
-                    setSpendingCategory('');
-                    setSpendingTag('');
-                    handleChangeSpendingInvolvedOnly(false);
-                  }}
+                  onSelectCategory={handleSelectSpendingCategory}
+                  onSelectTag={handleSelectSpendingTag}
+                  onClearFilters={handleClearSpendingFilters}
+                  onOpenExpense={(id) => handleOpenExpense(id, 'spending')}
                   summary={
                     spending &&
                     spending.group_id === activeGroupId &&

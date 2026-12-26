@@ -1,11 +1,19 @@
-import { useEffect, useState } from 'react';
-import { api, type SpendingSummaryDTO } from '../api/client';
-import { formatYearMonth, shiftYearMonth } from '../lib/dates';
-import { formatMinor } from '../lib/money';
+import { useEffect, useRef, useState } from 'react';
+import { api, type SpendingItemDTO, type SpendingSummaryDTO } from '../api/client';
+import { formatDateWithYear, formatYearMonth, shiftYearMonth } from '../lib/dates';
+import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
+import { formatForeignBadge, formatMinor } from '../lib/money';
+import {
+  doesSpendingSummaryMatchFilters,
+  formatSpendingItemsCount,
+  isDateOutsideMonth,
+} from '../lib/spending';
+import { DateBadge } from './DateBadge';
 
 interface SpendingViewProps {
   groupId: string | null;
   groupCurrency?: string;
+  currentUserId?: string;
   month: string;
   onChangeMonth: (nextMonth: string) => void;
   involvedOnly: boolean;
@@ -15,6 +23,7 @@ interface SpendingViewProps {
   onSelectCategory: (category: string) => void;
   onSelectTag: (tag: string) => void;
   onClearFilters: () => void;
+  onOpenExpense: (expenseId: string) => void;
   summary: SpendingSummaryDTO | null;
   loading: boolean;
   error: string;
@@ -23,6 +32,7 @@ interface SpendingViewProps {
 export function SpendingView({
   groupId,
   groupCurrency = 'USD',
+  currentUserId,
   month,
   onChangeMonth,
   involvedOnly,
@@ -32,12 +42,15 @@ export function SpendingView({
   onSelectCategory,
   onSelectTag,
   onClearFilters,
+  onOpenExpense,
   summary,
   loading,
   error,
 }: SpendingViewProps) {
   const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
   const [exportError, setExportError] = useState('');
+  const matchingSectionRef = useRef<HTMLElement | null>(null);
+  const pendingScrollToMatchingRef = useRef(false);
 
   useEffect(() => {
     setExportError('');
@@ -107,8 +120,20 @@ export function SpendingView({
     activeTag && !availableTags.includes(activeTag)
       ? [activeTag, ...availableTags]
       : availableTags;
+  const summaryMatchesFilters = doesSpendingSummaryMatchFilters(
+    summary,
+    month,
+    activeCategory,
+    activeTag,
+    involvedOnly,
+  );
+  const matchingItems =
+    summaryMatchesFilters && Array.isArray(summary?.items)
+      ? summary.items
+      : null;
   const isEmptyMonth =
     summary !== null &&
+    summaryMatchesFilters &&
     summary.gross_spend_minor === 0 &&
     summary.confirmed_refunds_minor === 0 &&
     summary.pending_refunds_minor === 0;
@@ -121,6 +146,225 @@ export function SpendingView({
     hasActiveFilter ||
     Boolean(error) ||
     loading;
+
+  useEffect(() => {
+    if (!hasBreakdownFilter || !pendingScrollToMatchingRef.current) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const el = matchingSectionRef.current;
+      if (!el) {
+        if (summaryMatchesFilters) {
+          pendingScrollToMatchingRef.current = false;
+        }
+        return;
+      }
+      pendingScrollToMatchingRef.current = false;
+      const rect = el.getBoundingClientRect();
+      const inView = rect.top >= 0 && rect.top <= window.innerHeight * 0.7;
+      if (!inView) {
+        const reduced =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [hasBreakdownFilter, activeCategory, activeTag, isEmptyMonth, summaryMatchesFilters]);
+
+  const handleBarSelectCategory = (category: string) => {
+    const isSelected = activeCategory.toLowerCase() === category.toLowerCase();
+    if (!isSelected) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    onSelectCategory(isSelected ? '' : category);
+  };
+
+  const handleBarSelectTag = (tag: string) => {
+    const isSelected = activeTag === tag;
+    if (!isSelected) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    onSelectTag(isSelected ? '' : tag);
+  };
+
+  const activeFilterParts: string[] = [];
+  if (activeCategory) {
+    activeFilterParts.push(summaryMatchesFilters && summary?.active_category ? summary.active_category : activeCategory);
+  }
+  if (activeTag) {
+    activeFilterParts.push(`#${summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag}`);
+  }
+  if (involvedOnly) {
+    activeFilterParts.push('Involving you');
+  }
+  const activeFilterLabel = activeFilterParts.join(' · ');
+
+  const renderMatchingItemRow = (item: SpendingItemDTO) => {
+    const itemCurrency = item.currency || groupCurrency;
+    const isRefund = item.kind === 'refund';
+    const isConfirmedRefund = isRefund && item.refund_status === 'confirmed';
+    const isPendingRefund = isRefund && item.refund_status === 'pending';
+
+    const actorLabel = isRefund
+      ? item.paid_by_user_id && item.paid_by_user_id === currentUserId
+        ? 'Received by you'
+        : `Received by ${item.paid_by_name || 'Someone'}`
+      : item.paid_by_user_id && item.paid_by_user_id === currentUserId
+        ? 'Paid by you'
+        : `Paid by ${item.paid_by_name || 'Someone'}`;
+
+    const fxBadge = !isRefund
+      ? formatForeignBadge(
+          item.original_amount_minor,
+          item.original_currency,
+          item.amount_minor,
+          itemCurrency,
+        )
+      : null;
+
+    const parentOutsideMonth =
+      isRefund && isDateOutsideMonth(item.parent_date, month);
+    const hasExpenseConfirmedRefund = !isRefund && (item.confirmed_refunds_minor ?? 0) > 0;
+    const hasExpensePendingRefund = !isRefund && (item.pending_refunds_minor ?? 0) > 0;
+
+    return (
+      <article
+        key={`${item.kind}-${item.id}`}
+        className={`ledger-card spending-match-card${
+          isConfirmedRefund
+            ? ' ledger-card-refund-confirmed'
+            : isPendingRefund
+              ? ' ledger-card-refund-pending'
+              : ''
+        }`}
+      >
+        <button
+          type="button"
+          className="card-click"
+          onClick={() => onOpenExpense(item.expense_id)}
+        >
+          <div className="card-main card-main-expense">
+            <DateBadge date={item.date} />
+            <div className="card-left">
+              <div className="card-title-row">
+                {isRefund ? (
+                  <span>
+                    <span aria-hidden="true">↩</span>{' '}
+                    {formatRefundTitle(item.description, item.parent_description)}
+                  </span>
+                ) : (
+                  (() => {
+                    const { primary, secondary } = splitExpenseDisplay(
+                      item.payee,
+                      item.description,
+                    );
+                    return (
+                      <span>
+                        {item.icon ? `${item.icon} ` : ''}
+                        {primary}
+                        {secondary && (
+                          <span className="card-meta" style={{ fontWeight: 500 }}>
+                            {' '}· {secondary}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })()
+                )}
+                {isConfirmedRefund && (
+                  <span className="badge badge-ok">Confirmed refund</span>
+                )}
+                {isPendingRefund && (
+                  <span className="badge badge-warn">Pending return</span>
+                )}
+                {isRefund && item.parent_deleted && (
+                  <span className="badge badge-danger">Parent deleted</span>
+                )}
+                {fxBadge && (
+                  <span
+                    className="badge badge-fx tabular"
+                    title={
+                      item.fx_rate
+                        ? `Rate: 1 ${item.original_currency} = ${item.fx_rate} ${itemCurrency}`
+                        : undefined
+                    }
+                  >
+                    {fxBadge}
+                  </span>
+                )}
+                {item.category && (
+                  <span className="badge badge-category">{item.category}</span>
+                )}
+              </div>
+
+              <div className="card-meta spending-match-meta">
+                <span>{actorLabel}</span>
+                {isRefund && item.parent_description && (
+                  <>
+                    {' · '}
+                    <span>
+                      Linked to {item.parent_description}
+                      {parentOutsideMonth && item.parent_date
+                        ? ` (${formatDateWithYear(item.parent_date)})`
+                        : ''}
+                    </span>
+                  </>
+                )}
+                {hasExpenseConfirmedRefund && (
+                  <>
+                    {' · '}
+                    <span className="tone-pos tabular spending-match-inline-note">
+                      -{formatMinor(item.confirmed_refunds_minor ?? 0, itemCurrency)} refunded
+                    </span>
+                  </>
+                )}
+                {hasExpensePendingRefund && (
+                  <>
+                    {' · '}
+                    <span className="tone-warn tabular spending-match-inline-note">
+                      {formatMinor(item.pending_refunds_minor ?? 0, itemCurrency)} pending
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {item.tags.length > 0 && (
+                <div className="spending-match-tags" aria-label="Tags">
+                  {item.tags.map((tg) => (
+                    <span key={tg} className="badge spending-match-tag">
+                      #{tg}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="card-right card-right-expense">
+              <div
+                className={`card-amount tabular${
+                  isConfirmedRefund
+                    ? ' tone-pos'
+                    : isPendingRefund
+                      ? ' tone-warn'
+                      : ''
+                }`}
+              >
+                {isConfirmedRefund
+                  ? `-${formatMinor(item.amount_minor, itemCurrency)}`
+                  : formatMinor(item.amount_minor, itemCurrency)}
+              </div>
+              {isPendingRefund ? (
+                <div className="card-meta">Excluded from net</div>
+              ) : isConfirmedRefund ? (
+                <div className="card-meta">Refund</div>
+              ) : null}
+            </div>
+          </div>
+        </button>
+      </article>
+    );
+  };
 
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
@@ -297,8 +541,11 @@ export function SpendingView({
             Loading monthly spending…
           </p>
         </div>
-      ) : summary ? (
-        <>
+      ) : summary && (summaryMatchesFilters || !error) ? (
+        <div
+          className={`stack-md spending-stale-region${!summaryMatchesFilters && loading ? ' is-loading' : ''}`}
+          aria-busy={!summaryMatchesFilters && loading ? true : undefined}
+        >
           <div className="spending-stat-grid">
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Gross Spend</div>
@@ -349,6 +596,60 @@ export function SpendingView({
             </div>
           ) : (
             <>
+              {hasBreakdownFilter && (
+                <article
+                  id="spending-matching-section"
+                  ref={matchingSectionRef}
+                  className="card stack-md spending-matching-card"
+                  aria-labelledby="spending-matching-heading"
+                >
+                  <div className="spending-matching-header">
+                    <div>
+                      <h3 id="spending-matching-heading" className="history-heading">
+                        Matching Expenses
+                      </h3>
+                      <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+                        {activeFilterLabel} in {monthLabel}
+                      </p>
+                    </div>
+                    {matchingItems && (
+                      <div className="spending-matching-summary mono tabular">
+                        <span className="hint">
+                          {formatSpendingItemsCount(matchingItems)}
+                        </span>
+                        <strong>
+                          Net {formatMinor(summary.net_spend_minor, groupCurrency)}
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+
+                  {!matchingItems ? (
+                    loading ? (
+                      <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                        Loading matching expenses…
+                      </p>
+                    ) : error ? (
+                      <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                        Unable to load matching expenses for the selected filter.
+                      </p>
+                    ) : (
+                      <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                        No matching expenses available.
+                      </p>
+                    )
+                  ) : matchingItems.length === 0 ? (
+                    <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                      No expenses or refunds match {activeFilterLabel} in {monthLabel}.
+                    </p>
+                  ) : (
+                    <div className={`feed-list spending-match-list${loading ? ' is-refreshing' : ''}`}>
+                      {matchingItems.map(renderMatchingItemRow)}
+                    </div>
+                  )}
+                </article>
+              )}
+
               <article className="card stack-md">
                 <div className="flex-between">
                   <h3 className="history-heading">Category Breakdown</h3>
@@ -382,9 +683,7 @@ export function SpendingView({
                           type="button"
                           className={`spending-tag-row spending-bar-btn${isSelected ? ' is-selected' : ''}`}
                           aria-pressed={isSelected}
-                          onClick={() =>
-                            onSelectCategory(isSelected ? '' : item.category)
-                          }
+                          onClick={() => handleBarSelectCategory(item.category)}
                         >
                           <div className="spending-tag-head">
                             <span className="spending-tag-name">
@@ -450,7 +749,7 @@ export function SpendingView({
                           type="button"
                           className={`spending-tag-row spending-bar-btn${isSelected ? ' is-selected' : ''}`}
                           aria-pressed={isSelected}
-                          onClick={() => onSelectTag(isSelected ? '' : item.tag)}
+                          onClick={() => handleBarSelectTag(item.tag)}
                         >
                           <div className="spending-tag-head">
                             <span className="spending-tag-name">#{item.tag}</span>
@@ -486,7 +785,7 @@ export function SpendingView({
               </article>
             </>
           )}
-        </>
+        </div>
       ) : null}
     </section>
   );

@@ -1,3 +1,5 @@
+import { normalizeSpendingCategory, normalizeSpendingTag } from './spending.ts';
+
 export type AppTab = 'ledger' | 'spending' | 'activity' | 'import' | 'recurring' | 'settings';
 export type LedgerViewMode = 'grouped' | 'chronological';
 
@@ -5,13 +7,22 @@ export type AppRoute =
   | { kind: 'root' }
   | { kind: 'invite'; token: string }
   | { kind: 'group-root'; groupId: string }
-  | { kind: 'tab'; groupId: string; tab: AppTab; month?: string; involvedOnly?: boolean; ledgerView?: LedgerViewMode }
+  | {
+      kind: 'tab';
+      groupId: string;
+      tab: AppTab;
+      month?: string;
+      category?: string;
+      tag?: string;
+      involvedOnly?: boolean;
+      ledgerView?: LedgerViewMode;
+    }
   | { kind: 'expense'; groupId: string; expenseId: string }
   | { kind: 'settlement'; groupId: string; checkpointId: string }
   | { kind: 'recurring'; groupId: string; ruleId: string }
   | { kind: 'legacy-deep-link'; groupId: string | null; expenseId: string | null };
 
-export type ExpenseBackOrigin = 'ledger' | 'activity' | 'settlement' | 'recurring' | 'settings' | 'expense';
+export type ExpenseBackOrigin = 'ledger' | 'spending' | 'activity' | 'settlement' | 'recurring' | 'settings' | 'expense';
 
 export interface AppHistoryState {
   appNav: true;
@@ -131,12 +142,16 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
       }
       if (sub === 'spending') {
         const month = parseValidYearMonth(params.get('month'));
+        const category = normalizeSpendingCategory(params.get('category')) || undefined;
+        const tag = normalizeSpendingTag(params.get('tag')) || undefined;
         const involvedOnly = parseBoolQueryParam(params.get('involved_only'));
         return {
           kind: 'tab',
           groupId,
           tab: 'spending',
           ...(month ? { month } : {}),
+          ...(category ? { category } : {}),
+          ...(tag ? { tag } : {}),
           ...(involvedOnly ? { involvedOnly: true } : {}),
         };
       }
@@ -183,6 +198,14 @@ export function buildRoutePath(route: AppRoute): string {
         const validMonth = parseValidYearMonth(route.month);
         if (validMonth) {
           qs.set('month', validMonth);
+        }
+        const category = normalizeSpendingCategory(route.category);
+        if (category) {
+          qs.set('category', category);
+        }
+        const tag = normalizeSpendingTag(route.tag);
+        if (tag) {
+          qs.set('tag', tag);
         }
         if (route.involvedOnly) {
           qs.set('involved_only', 'true');
@@ -234,6 +257,7 @@ export function readHistoryBackTo(state: unknown): ExpenseBackOrigin | undefined
     return undefined;
   }
   return state.backTo === 'ledger' ||
+    state.backTo === 'spending' ||
     state.backTo === 'activity' ||
     state.backTo === 'settlement' ||
     state.backTo === 'recurring' ||
