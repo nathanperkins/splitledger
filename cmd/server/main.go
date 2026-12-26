@@ -120,6 +120,11 @@ func run() error {
 			log.Printf("WARNING: disabling Web Push due to invalid VAPID config: %v", err)
 		} else {
 			pushSvc = push.NewService(push.NewSQLCStore(queries), sender, vapidPub)
+			subj := vapidSubj
+			if subj == "" {
+				subj = "notifications@splitledger.app"
+			}
+			log.Printf("Web Push enabled (subject=%s)", subj)
 		}
 	} else if vapidPub != "" || vapidPriv != "" {
 		log.Printf("WARNING: both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are required; Web Push disabled")

@@ -14,6 +14,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import open_profile, select_group
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -107,9 +109,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         assert_no_horizontal_overflow(alex_page, "desktop-alex-ledger")
 
         # Open Profile dialog & verify Notifications section + iOS Home Screen hint.
-        alex_page.get_by_role("button", name="Alex (@alex-demo)").click()
-        profile_dialog = alex_page.locator("dialog[open]")
-        expect(profile_dialog).to_be_visible()
+        profile_dialog = open_profile(alex_page, "Alex (@alex-demo)")
         expect(profile_dialog.get_by_role("heading", name="Notifications")).to_be_visible()
         expect(profile_dialog.get_by_text("Server push not configured")).to_be_visible()
         expect(profile_dialog.get_by_role("button", name="Enable Notifications")).to_be_disabled()
@@ -121,7 +121,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(profile_dialog).to_be_hidden()
 
         # Ensure Household group is selected, open Invite dialog from Settings tab, verify Copy & Rotate.
-        alex_page.get_by_role("group", name="Groups").get_by_role("button", name="Household", exact=False).click()
+        select_group(alex_page, "Household")
         expect(alex_page.locator("#your-balance-heading")).to_contain_text("Household")
         alex_page.get_by_role("tab", name="Settings").click()
         expect(alex_page.locator("#panel-settings")).to_be_visible()
@@ -199,10 +199,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         attach_error_listeners(mobile_page, console_errors, page_errors)
         mobile_page.goto(base_url, wait_until="networkidle")
         mobile_page.get_by_role("button", name="Alex", exact=False).first.click()
-        mobile_page.get_by_role("button", name="Alex (@alex-demo)").click()
-        expect(mobile_page.locator("dialog[open]").get_by_role("heading", name="Notifications")).to_be_visible()
+        mobile_profile_dialog = open_profile(mobile_page, "Alex (@alex-demo)")
+        expect(mobile_profile_dialog.get_by_role("heading", name="Notifications")).to_be_visible()
         assert_no_horizontal_overflow(mobile_page, "mobile-profile-notifications")
-        mobile_page.locator("dialog[open]").get_by_role("button", name="Close").click()
+        mobile_profile_dialog.get_by_role("button", name="Close").click()
         mobile_page.get_by_role("tab", name="Settings").click()
         expect(mobile_page.locator("#panel-settings")).to_be_visible()
         mobile_page.get_by_role("button", name="Invite", exact=True).click()
@@ -218,8 +218,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         mobile_page.locator("dialog[open]").get_by_role("button", name="Done").click()
 
         # Sign out so Jordan can preview the valid invite at 390x844.
-        mobile_page.get_by_role("button", name="Alex (@alex-demo)").click()
-        mobile_page.locator("dialog[open]").get_by_role("button", name="Sign Out").click()
+        open_profile(mobile_page, "Alex (@alex-demo)").get_by_role("button", name="Sign Out").click()
         mobile_page.goto(invite_url, wait_until="networkidle")
         mobile_page.get_by_role("button", name="Jordan", exact=False).click()
         expect(mobile_page.get_by_role("heading", name="Group Invite")).to_be_visible()

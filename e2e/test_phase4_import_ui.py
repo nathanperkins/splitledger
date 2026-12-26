@@ -13,6 +13,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import close_app_menu, open_app_menu, open_profile, switch_demo_user
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -368,8 +370,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(resumed_bb.get_by_label("Sam shares")).to_have_value("0")
 
         # 6. Strict privacy: switch to Sam -> sees zero drafts + direct GET /api/import-drafts/{draftId} returns 403.
-        page.get_by_role("button", name="Sam", exact=False).first.click()
-        expect(page.get_by_role("button", name="Sam (You)")).to_be_visible()
+        switch_demo_user(page, "Sam")
+        menu_panel = open_app_menu(page)
+        expect(menu_panel.get_by_role("button", name="Sam (You)")).to_be_visible()
+        close_app_menu(page)
         page.get_by_role("tab", name="Import").click()
         expect(page.get_by_text("No open private drafts")).to_be_visible()
         expect(page.get_by_role("tab", name="Import")).not_to_contain_text("1")
@@ -384,8 +388,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         console_errors[before_403:] = [m for m in console_errors[before_403:] if m not in new_403]
 
         # Switch back to Alex.
-        page.get_by_role("button", name="Alex", exact=False).first.click()
-        expect(page.get_by_role("button", name="Alex (You)")).to_be_visible()
+        switch_demo_user(page, "Alex")
+        menu_panel = open_app_menu(page)
+        expect(menu_panel.get_by_role("button", name="Alex (You)")).to_be_visible()
+        close_app_menu(page)
         page.get_by_role("tab", name="Import").click()
         panel.get_by_role("button", name="Open Draft citi-december.csv").click()
         expect(review_card).to_be_visible()
@@ -431,9 +437,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(bb_card.locator(".badge-category")).to_have_text("Dining")
         expect(bb_card).not_to_contain_text("#coffee")
         expect(bb_card).not_to_contain_text("#dining")
-        expect(bb_card).to_contain_text("Shares (Alex 2)")
-        expect(bb_card).to_contain_text("Alex $14.75")
-        expect(bb_card).to_contain_text("$0.00")
+        expect(bb_card).not_to_contain_text("Shares (Alex 2)")
+        expect(bb_card).to_contain_text("You paid $14.75")
+        expect(bb_card).to_contain_text("No balance impact")
 
         refund_card = page.locator(".ledger-card-refund-confirmed").filter(has_text="TRADER JOE'S #122").filter(has_text="$18.00")
         expect(refund_card).to_be_visible()
@@ -506,8 +512,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(review_card).to_be_hidden()
 
         # 10. Logout clears Import tab draft state cleanly (re-signing in as Sam shows no badge).
-        page.get_by_role("button", name="Alex (@alex-demo)").click()
-        expect(dialog).to_be_visible()
+        open_profile(page, "Alex (@alex-demo)")
         dialog.get_by_role("button", name="Sign Out").click()
         expect(page.get_by_text("Local Dev Sign-In")).to_be_visible()
         page.get_by_role("button", name="Sam", exact=False).first.click()

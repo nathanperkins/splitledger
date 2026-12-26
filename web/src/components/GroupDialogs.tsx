@@ -121,7 +121,9 @@ function CreateGroupForm({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [extraEmails, setExtraEmails] = useState('');
   const [error, setError] = useState('');
+  const [emailLookupError, setEmailLookupError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const emailsInputRef = useRef<HTMLInputElement>(null);
 
   const isDirty =
     name !== '' ||
@@ -144,6 +146,7 @@ function CreateGroupForm({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    setEmailLookupError(false);
     if (!name.trim()) {
       setError('Group name is required.');
       return;
@@ -164,7 +167,12 @@ function CreateGroupForm({
       });
       onCreated(created);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create group.');
+      const message = err instanceof Error ? err.message : 'Failed to create group.';
+      setError(message);
+      if (isMemberEmailLookupError(message)) {
+        setEmailLookupError(true);
+        emailsInputRef.current?.focus();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -256,16 +264,26 @@ function CreateGroupForm({
       )}
 
       <div className="field">
-        <label htmlFor="new-group-emails">Additional member emails (comma-separated)</label>
+        <label htmlFor="new-group-emails">Additional member emails (optional, comma-separated)</label>
         <input
+          ref={emailsInputRef}
           id="new-group-emails"
           type="text"
           className="input"
           placeholder="friend@example.com"
-          aria-invalid="false"
+          aria-invalid={emailLookupError ? 'true' : 'false'}
+          aria-describedby="new-group-emails-hint"
           value={extraEmails}
-          onChange={(e) => setExtraEmails(e.target.value)}
+          onChange={(e) => {
+            setExtraEmails(e.target.value);
+            if (emailLookupError) {
+              setEmailLookupError(false);
+            }
+          }}
         />
+        <span id="new-group-emails-hint" className="hint">
+          Only for people who already have a SplitLedger account. To add someone new, create the group first and invite them from Settings → Members → Invite.
+        </span>
       </div>
 
       <label className="checkbox-pill">
@@ -289,6 +307,10 @@ function CreateGroupForm({
   );
 }
 
+function isMemberEmailLookupError(message: string): boolean {
+  return !/selected members/i.test(message) && /No SplitLedger account found|member_emails|not found/i.test(message);
+}
+
 export function AddMemberDialog({
   open,
   onClose,
@@ -305,7 +327,7 @@ export function AddMemberDialog({
       open={open}
       onClose={onClose}
       title="Add Member"
-      subtitle={`Invite an existing SplitLedger user to ${group.name}.`}
+      subtitle={`Add an existing SplitLedger user to ${group.name}.`}
     >
       <AddMemberForm group={group} onCancel={onClose} onUpdated={onUpdated} />
     </ModalDialog>
@@ -323,17 +345,25 @@ function AddMemberForm({
 }) {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
+  const [emailLookupError, setEmailLookupError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    setEmailLookupError(false);
     setSaving(true);
     try {
       const updated = await api.addGroupMember(group.id, { email: email.trim() });
       onUpdated(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add member.');
+      const message = err instanceof Error ? err.message : 'Failed to add member.';
+      setError(message);
+      if (isMemberEmailLookupError(message)) {
+        setEmailLookupError(true);
+        emailInputRef.current?.focus();
+      }
     } finally {
       setSaving(false);
     }
@@ -349,19 +379,25 @@ function AddMemberForm({
       <div className="field">
         <label htmlFor="add-member-email">Member email</label>
         <span id="add-member-email-hint" className="hint">
-          Format: you@example.com
+          Format: you@example.com. Only for people who already have a SplitLedger account. To add someone new, invite them from Settings → Members → Invite.
         </span>
         <input
+          ref={emailInputRef}
           id="add-member-email"
           type="email"
           className="input"
           required
           data-initial-focus="true"
-          aria-invalid="false"
+          aria-invalid={emailLookupError ? 'true' : 'false'}
           aria-describedby="add-member-email-hint"
           data-error="add-member-email-err"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            if (emailLookupError) {
+              setEmailLookupError(false);
+            }
+          }}
         />
         <div id="add-member-email-err" className="error-msg">
           Enter an email address in the format you@example.com.
@@ -472,7 +508,9 @@ function PushNotificationsSection({ userId }: { userId: string }) {
   const [configError, setConfigError] = useState('');
   const [subscribed, setSubscribed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [toggleError, setToggleError] = useState('');
+  const [testFeedback, setTestFeedback] = useState<{ text: string; isError: boolean } | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
     () => getPushSupportInfo().permission,
   );
@@ -491,8 +529,13 @@ function PushNotificationsSection({ userId }: { userId: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
+    busyRef.current = false;
+    setBusy(false);
+    setTesting(false);
+    setSubscribed(false);
     setConfigError('');
     setToggleError('');
+    setTestFeedback(null);
     api
       .getPushConfig(controller.signal)
       .then((cfg) => {
@@ -532,6 +575,7 @@ function PushNotificationsSection({ userId }: { userId: string }) {
     busyRef.current = true;
     setBusy(true);
     setToggleError('');
+    setTestFeedback(null);
     try {
       const nextPermission = await Notification.requestPermission();
       if (!mountedRef.current || userIdRef.current !== startUserId) {
@@ -579,9 +623,11 @@ function PushNotificationsSection({ userId }: { userId: string }) {
         );
       }
     } finally {
-      busyRef.current = false;
-      if (mountedRef.current && userIdRef.current === startUserId) {
-        setBusy(false);
+      if (userIdRef.current === startUserId) {
+        busyRef.current = false;
+        if (mountedRef.current) {
+          setBusy(false);
+        }
       }
     }
   };
@@ -594,6 +640,7 @@ function PushNotificationsSection({ userId }: { userId: string }) {
     busyRef.current = true;
     setBusy(true);
     setToggleError('');
+    setTestFeedback(null);
     try {
       const sub = await getExistingPushSubscription();
       if (sub) {
@@ -610,9 +657,61 @@ function PushNotificationsSection({ userId }: { userId: string }) {
         );
       }
     } finally {
-      busyRef.current = false;
+      if (userIdRef.current === startUserId) {
+        busyRef.current = false;
+        if (mountedRef.current) {
+          setBusy(false);
+        }
+      }
+    }
+  };
+
+  const handleSendTest = async () => {
+    if (busyRef.current || !pushConfig?.enabled) {
+      return;
+    }
+    const startUserId = userId;
+    busyRef.current = true;
+    setTesting(true);
+    setToggleError('');
+    setTestFeedback(null);
+    try {
+      const res = await api.testPush();
+      if (!mountedRef.current || userIdRef.current !== startUserId) {
+        return;
+      }
+      if (res.targets === 0) {
+        setTestFeedback({
+          text: 'No active push subscriptions found for your account.',
+          isError: true,
+        });
+      } else if (res.sent > 0 && res.failed === 0) {
+        const expiredNote = res.gone > 0 ? ` (removed ${res.gone} expired)` : '';
+        setTestFeedback({
+          text: `Test notification sent to ${res.sent} device(s).${expiredNote}`,
+          isError: false,
+        });
+      } else {
+        const expiredNote = res.gone > 0 ? ` (removed ${res.gone} expired)` : '';
+        const errNote = res.last_error ? ` ${res.last_error}` : '';
+        setTestFeedback({
+          text: `Delivered to ${res.sent} of ${res.targets} device(s).${expiredNote}${errNote}`,
+          isError: true,
+        });
+      }
+    } catch (err) {
       if (mountedRef.current && userIdRef.current === startUserId) {
-        setBusy(false);
+        setTestFeedback({
+          text: err instanceof Error ? err.message : 'Failed to send test notification.',
+          isError: true,
+        });
+      }
+    } finally {
+      if (userIdRef.current === startUserId) {
+        busyRef.current = false;
+        if (mountedRef.current) {
+          setTesting(false);
+        }
       }
     }
   };
@@ -648,14 +747,26 @@ function PushNotificationsSection({ userId }: { userId: string }) {
           </p>
         </div>
         {subscribed ? (
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={() => void handleDisable()}
-          >
-            {busy ? 'Disabling…' : 'Disable Notifications'}
-          </button>
+          <div className="flex-wrap">
+            {pushConfig?.enabled && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy || testing}
+                onClick={() => void handleSendTest()}
+              >
+                {testing ? 'Sending…' : 'Send test notification'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy || testing}
+              onClick={() => void handleDisable()}
+            >
+              {busy ? 'Disabling…' : 'Disable Notifications'}
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -675,6 +786,14 @@ function PushNotificationsSection({ userId }: { userId: string }) {
       {toggleError && (
         <div className="alert alert-danger" role="alert">
           {toggleError}
+        </div>
+      )}
+      {testFeedback && (
+        <div
+          className={testFeedback.isError ? 'alert alert-danger' : 'alert alert-ok'}
+          role={testFeedback.isError ? 'alert' : 'status'}
+        >
+          {testFeedback.text}
         </div>
       )}
       <p className="hint" style={{ margin: 0 }}>

@@ -10,7 +10,6 @@ import (
 	"maps"
 	"math/big"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -805,7 +804,7 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
 		Body:  pushBody,
-		URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(detail.ID),
+		URL:   expenseURL(in.GroupID, detail.ID),
 		Tag:   "expense-" + detail.ID,
 	})
 
@@ -1782,7 +1781,7 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  res.PushBody,
-			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(res.Detail.ID),
+			URL:   expenseURL(in.GroupID, res.Detail.ID),
 			Tag:   "expense-" + res.Detail.ID,
 		})
 	}
@@ -1942,7 +1941,7 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  pushBody,
-			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(detail.ID),
+			URL:   expenseURL(in.GroupID, detail.ID),
 			Tag:   "expense-" + detail.ID,
 		})
 	}
@@ -1955,12 +1954,19 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 		return nil, err
 	}
 
-	var detail ExpenseDetailDTO
+	var (
+		detail    ExpenseDetailDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		existing, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      in.ExpenseID,
 			GroupID: group.ID,
@@ -2008,6 +2014,12 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			return err
 		}
 
+		summary := fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatMinorCurrency(restored.AmountMinor, restored.Currency))
+		pushBody = summary
+		if adjDelta != 0 || adjDetail != "" {
+			pushBody = fmt.Sprintf("%s — post-settlement adjustment above the settlement line", summary)
+		}
+
 		resOrigAmt, resOrigCurr, resFXRate, resFXDate, resFXSrc := fxFieldsFromSQL(
 			restored.OriginalAmountMinor, restored.OriginalCurrency, restored.FxRate, restored.FxRateDate, restored.FxSource,
 		)
@@ -2038,7 +2050,7 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 			EntityID:    restored.ID,
 			Action:      "restored",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s restored %s (%s)", caller.Name, expenseDisplayTitle(restored.Payee, restored.Description), ledger.FormatMinorCurrency(restored.AmountMinor, restored.Currency)),
+			Summary:     summary,
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -2056,6 +2068,15 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 		}
 		log.Printf("restore expense failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to restore expense")
+	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   expenseURL(in.GroupID, detail.ID),
+			Tag:   "expense-" + detail.ID,
+		})
 	}
 
 	return &expenseDetailOutput{Body: detail}, nil
@@ -2141,7 +2162,7 @@ func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput
 	s.notifyGroup(ctx, in.GroupID, callerID, push.Message{
 		Title: groupName,
 		Body:  fmt.Sprintf("%s commented on %s: %s", callerName, expDesc, truncateRunes(body, 120)),
-		URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(created.ExpenseID),
+		URL:   expenseURL(in.GroupID, created.ExpenseID),
 		Tag:   "comment-" + created.ExpenseID,
 	})
 
@@ -2264,7 +2285,7 @@ func (s *server) handleAddReaction(ctx context.Context, in *reactionInput) (*rea
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  fmt.Sprintf("%s reacted %s to %s", actorName, emoji, targetLabel),
-			URL:   "/?group=" + url.QueryEscape(in.GroupID) + "&expense=" + url.QueryEscape(expenseID),
+			URL:   expenseURL(in.GroupID, expenseID),
 			Tag:   "reaction-" + expenseID,
 		})
 	}

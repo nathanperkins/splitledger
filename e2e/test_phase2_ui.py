@@ -14,6 +14,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import switch_demo_user
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -337,7 +339,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # --- 7. Settle up as Sam with confirmed refunds -> verify settled_refunds snapshots below line ---
             page.get_by_role("tab", name="Ledger").click()
-            page.get_by_role("group", name="Switch demo user").get_by_role("button", name="Sam").click()
+            switch_demo_user(page, "Sam")
             expect(page.locator(".balance-amount")).to_have_text("-$103.10")
             page.get_by_role("button", name="Settle Up (Venmo)").click()
             settle_dialog = page.locator("dialog[open]")
@@ -347,7 +349,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("dialog[open]")).to_have_count(0)
 
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
-            expect(page.get_by_text("✓ Settled up · Dec 23 (C4)")).to_be_visible()
+            expect(page.get_by_text("✓ Settled up · Dec 23")).to_be_visible()
             show_more_btn = page.get_by_role("button", name=re.compile(r"Show more \(\d+ settled items\)"))
             expect(show_more_btn).to_be_visible()
             show_more_btn.click()
@@ -359,9 +361,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 has_text="Returned spoiled avocados & olive oil"
             )
             expect(settled_yoga).to_be_visible()
-            expect(settled_yoga.get_by_text("Settled refund")).to_be_visible()
+            expect(settled_yoga.get_by_text("Refund", exact=True)).to_be_visible()
+            expect(settled_yoga.get_by_text("Settled refund")).to_have_count(0)
             expect(settled_tj).to_be_visible()
-            expect(settled_tj.get_by_text("Settled refund")).to_be_visible()
+            expect(settled_tj.get_by_text("Refund", exact=True)).to_be_visible()
+            expect(settled_tj.get_by_text("Settled refund")).to_have_count(0)
             ctx.close()
         finally:
             browser.close()

@@ -21,6 +21,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 // DefaultSplitConfigDTO is the JSON representation of a group's non-retroactive default split rule.
@@ -331,7 +332,7 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		member, err := s.deps.Queries.GetUserByID(ctx, id)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil, huma.Error404NotFound("member user not found")
+				return nil, huma.Error404NotFound("One or more selected members were not found.")
 			}
 			log.Printf("lookup member by id failed: %v", err)
 			return nil, huma.Error500InternalServerError("failed to look up member")
@@ -345,15 +346,22 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		}
 	}
 
+	var missingEmails []string
+	seenCheckedEmails := make(map[string]struct{})
 	for _, rawEmail := range in.Body.MemberEmails {
 		email := strings.ToLower(strings.TrimSpace(rawEmail))
 		if email == "" {
 			return nil, huma.Error400BadRequest("member_emails must not contain empty values")
 		}
+		if _, checked := seenCheckedEmails[email]; checked {
+			continue
+		}
+		seenCheckedEmails[email] = struct{}{}
 		member, err := s.deps.Queries.GetUserByEmail(ctx, email)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil, huma.Error404NotFound("member user not found")
+				missingEmails = append(missingEmails, email)
+				continue
 			}
 			log.Printf("lookup member by email failed: %v", err)
 			return nil, huma.Error500InternalServerError("failed to look up member")
@@ -365,6 +373,9 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 			seen[member.ID] = struct{}{}
 			memberIDs = append(memberIDs, member.ID)
 		}
+	}
+	if len(missingEmails) > 0 {
+		return nil, huma.Error404NotFound(formatMissingMemberEmailsError(missingEmails))
 	}
 
 	mode := strings.TrimSpace(in.Body.DefaultSplitMode)
@@ -443,6 +454,23 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		return nil, huma.Error500InternalServerError("failed to load created group")
 	}
 	return &groupDetailOutput{Body: detail}, nil
+}
+
+const maxMissingEmailsListed = 5
+
+func formatMissingMemberEmailsError(missing []string) string {
+	var listed string
+	if len(missing) <= maxMissingEmailsListed {
+		listed = strings.Join(missing, ", ")
+	} else {
+		remaining := len(missing) - maxMissingEmailsListed
+		listed = fmt.Sprintf("%s, and %d more", strings.Join(missing[:maxMissingEmailsListed], ", "), remaining)
+	}
+	return fmt.Sprintf("No SplitLedger account found for %s. Leave this field blank to create the group, then invite them from Settings → Members → Invite.", listed)
+}
+
+func formatMissingAddMemberEmailError(email string) string {
+	return fmt.Sprintf("No SplitLedger account found for %s. To add someone new, invite them from Settings → Members → Invite.", email)
 }
 
 func (s *server) handleGetGroup(ctx context.Context, in *groupPathInput) (*groupDetailOutput, error) {
@@ -555,7 +583,12 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		validatedCategories = norm
 	}
 
-	var detail GroupDetailDTO
+	var (
+		detail    GroupDetailDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
@@ -665,6 +698,22 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		}
 		summary := fmt.Sprintf("%s updated group settings (%s)", caller.Name, strings.Join(changedFields, ", "))
 
+		actorID = caller.ID
+		groupName = updated.Name
+		pushBody = formatGroupUpdatedPushBody(
+			caller.Name,
+			group.Name,
+			updated.Name,
+			group.Icon,
+			updated.Icon,
+			oldSimplify,
+			afterState.SimplifyDebts,
+			oldCurrency,
+			afterState.Currency,
+			oldCategories,
+			afterState.Categories,
+		)
+
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -691,7 +740,123 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		log.Printf("update group failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to update group settings")
 	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   groupSettingsURL(in.GroupID),
+			Tag:   "group-" + in.GroupID,
+		})
+	}
+
 	return &groupDetailOutput{Body: detail}, nil
+}
+
+const maxPushBodyRunes = 240
+
+func diffStringSlices(before, after []string) (added, removed []string) {
+	beforeSet := make(map[string]struct{}, len(before))
+	for _, s := range before {
+		beforeSet[s] = struct{}{}
+	}
+	afterSet := make(map[string]struct{}, len(after))
+	for _, s := range after {
+		afterSet[s] = struct{}{}
+	}
+	seenAdded := make(map[string]struct{})
+	for _, s := range after {
+		if _, ok := beforeSet[s]; !ok {
+			if _, dup := seenAdded[s]; !dup {
+				seenAdded[s] = struct{}{}
+				added = append(added, s)
+			}
+		}
+	}
+	seenRemoved := make(map[string]struct{})
+	for _, s := range before {
+		if _, ok := afterSet[s]; !ok {
+			if _, dup := seenRemoved[s]; !dup {
+				seenRemoved[s] = struct{}{}
+				removed = append(removed, s)
+			}
+		}
+	}
+	return added, removed
+}
+
+func formatCategoryDiff(oldCats, newCats []string) string {
+	added, removed := diffStringSlices(oldCats, newCats)
+	parts := make([]string, 0, len(added)+len(removed))
+	for _, c := range added {
+		parts = append(parts, "+"+c)
+	}
+	for _, c := range removed {
+		parts = append(parts, "-"+c)
+	}
+	if len(parts) == 0 {
+		return "reordered"
+	}
+	return strings.Join(parts, ", ")
+}
+
+func formatGroupUpdatedPushBody(
+	actorName, oldName, newName, oldIcon, newIcon string,
+	oldSimplify, newSimplify bool,
+	oldCurrency, newCurrency string,
+	oldCategories, newCategories []string,
+) string {
+	nameChanged := newName != oldName
+	iconChanged := newIcon != oldIcon
+	simplifyChanged := newSimplify != oldSimplify
+	currencyChanged := newCurrency != oldCurrency
+	catsChanged := !slices.Equal(oldCategories, newCategories)
+
+	parts := make([]string, 0, 5)
+	if nameChanged {
+		parts = append(parts, "renamed")
+	}
+	if iconChanged {
+		parts = append(parts, "icon")
+	}
+	if simplifyChanged {
+		if newSimplify {
+			parts = append(parts, "simplify debts on")
+		} else {
+			parts = append(parts, "simplify debts off")
+		}
+	}
+	if currencyChanged {
+		parts = append(parts, fmt.Sprintf("currency → %s", newCurrency))
+	}
+	if catsChanged {
+		parts = append(parts, fmt.Sprintf("categories (%s)", formatCategoryDiff(oldCategories, newCategories)))
+	}
+
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		switch {
+		case nameChanged:
+			return fmt.Sprintf("%s renamed group to %s", actorName, newName)
+		case iconChanged:
+			if newIcon != "" {
+				return fmt.Sprintf("%s changed %s icon to %s", actorName, newName, newIcon)
+			}
+			return fmt.Sprintf("%s cleared %s icon", actorName, newName)
+		case simplifyChanged:
+			if newSimplify {
+				return fmt.Sprintf("%s turned on Simplify Debts for %s", actorName, newName)
+			}
+			return fmt.Sprintf("%s turned off Simplify Debts for %s", actorName, newName)
+		case currencyChanged:
+			return fmt.Sprintf("%s changed %s currency from %s to %s", actorName, newName, oldCurrency, newCurrency)
+		case catsChanged:
+			return fmt.Sprintf("%s updated %s categories (%s)", actorName, newName, formatCategoryDiff(oldCategories, newCategories))
+		}
+	}
+	return fmt.Sprintf("%s updated %s: %s", actorName, newName, strings.Join(parts, ", "))
 }
 
 type groupDefaultSplitAuditState struct {
@@ -705,7 +870,12 @@ func (s *server) handleUpdateGroupDefaultSplit(ctx context.Context, in *updateDe
 	}
 
 	mode := strings.TrimSpace(in.Body.DefaultSplitMode)
-	var detail GroupDetailDTO
+	var (
+		detail    GroupDetailDTO
+		actorID   string
+		groupName string
+		pushBody  string
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
@@ -755,6 +925,10 @@ func (s *server) handleUpdateGroupDefaultSplit(ctx context.Context, in *updateDe
 		newDesc := formatDefaultSplitSummary(afterState.DefaultSplitMode, afterState.DefaultSplitConfig, members.Names, members.IDs)
 		summary := fmt.Sprintf("%s changed default split from %s to %s", caller.Name, oldDesc, newDesc)
 
+		actorID = caller.ID
+		groupName = updated.Name
+		pushBody = fmt.Sprintf("%s changed %s default split to %s", caller.Name, updated.Name, newDesc)
+
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -781,6 +955,16 @@ func (s *server) handleUpdateGroupDefaultSplit(ctx context.Context, in *updateDe
 		log.Printf("update group default split failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to update default split")
 	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   groupSettingsURL(in.GroupID),
+			Tag:   "group-" + in.GroupID,
+		})
+	}
+
 	return &groupDetailOutput{Body: detail}, nil
 }
 
@@ -901,7 +1085,7 @@ func memberDisplayName(memberNames map[string]string, userID string) string {
 	if name := strings.TrimSpace(memberNames[userID]); name != "" {
 		return name
 	}
-	return userID
+	return "member"
 }
 
 func (s *server) handleAddGroupMember(ctx context.Context, in *addGroupMemberInput) (*groupDetailOutput, error) {
@@ -924,7 +1108,10 @@ func (s *server) handleAddGroupMember(ctx context.Context, in *addGroupMemberInp
 	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, huma.Error404NotFound("user not found")
+			if userID != "" {
+				return nil, huma.Error404NotFound("member user not found")
+			}
+			return nil, huma.Error404NotFound(formatMissingAddMemberEmailError(email))
 		}
 		log.Printf("lookup user to add to group failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to look up user")

@@ -40,6 +40,7 @@ import {
 } from './lib/recurring';
 import { ActivityView } from './components/ActivityView';
 import { AddExpenseDialog } from './components/AddExpenseDialog';
+import { AppMenu } from './components/AppMenu';
 import { BalanceCard } from './components/BalanceCard';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import {
@@ -265,6 +266,8 @@ export function App() {
   const [invitePartnerOpen, setInvitePartnerOpen] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const [maintenance, setMaintenance] = useState<MaintenanceState | null>(null);
   const [maintenanceDialogOpen, setMaintenanceDialogOpen] = useState(false);
   const [maintenanceChecking, setMaintenanceChecking] = useState(false);
@@ -838,6 +841,7 @@ export function App() {
         setInvitePartnerOpen(false);
         setAddMemberOpen(false);
         setProfileOpen(false);
+        setMenuOpen(false);
         setMaintenanceDialogOpen(false);
         setStopConfirmTarget(null);
         setSkipConfirmTarget(null);
@@ -903,6 +907,7 @@ export function App() {
       setInvitePartnerOpen(false);
       setAddMemberOpen(false);
       setProfileOpen(false);
+      setMenuOpen(false);
       setMaintenanceDialogOpen(false);
       setStopConfirmTarget(null);
       setSkipConfirmTarget(null);
@@ -1756,6 +1761,7 @@ export function App() {
       return;
     }
     switchSeqRef.current += 1;
+    setMenuOpen(false);
     setProfileOpen(false);
     setMaintenanceDialogOpen(false);
     setAddExpenseOpen(false);
@@ -2347,76 +2353,23 @@ export function App() {
       <header className="top-header">
         <div className="brand-link">
           <img className="brand-mark" src="/icon.svg" alt="" width={32} height={32} />
-          <div>
-            <h1 className="brand-title">SplitLedger</h1>
-            <p className="brand-subtitle">
-              Shared expenses &amp; settle-up
-            </p>
-          </div>
+          <h1 className="brand-title">SplitLedger</h1>
         </div>
-        <div className="header-actions">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setNewGroupOpen(true)}
-          >
-            + Group
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm avatar-inline-btn"
-            onClick={() => setProfileOpen(true)}
-          >
-            <UserAvatar user={user} size="sm" />
-            <span>
-              {user.name}
-              {user.venmo_handle ? ` (@${user.venmo_handle})` : ''}
-            </span>
-          </button>
-        </div>
+        <AppMenu
+          open={menuOpen}
+          onToggle={() => setMenuOpen((prev) => !prev)}
+          onClose={closeMenu}
+          groups={groups}
+          activeGroupId={activeGroupId}
+          onSelectGroup={handleSelectGroup}
+          onNewGroup={() => setNewGroupOpen(true)}
+          devUsers={visibleDevUsers}
+          user={user}
+          onDevSwitch={handleDevSwitch}
+          onOpenProfile={() => setProfileOpen(true)}
+          onLogout={() => void handleLogout()}
+        />
       </header>
-
-      {(groups.length > 0 || visibleDevUsers.length > 0) && (
-        <nav className="switcher-bar" aria-label="Groups and active user">
-          {groups.length > 0 && (
-            <div className="group-pills" role="group" aria-label="Groups">
-              {groups.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  className="chip"
-                  aria-pressed={g.id === activeGroupId}
-                  onClick={() => handleSelectGroup(g.id)}
-                >
-                  {g.icon ? `${g.icon} ` : ''}
-                  {g.name}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {visibleDevUsers.length > 0 && (
-            <div className="viewer-pills" role="group" aria-label="Switch demo user">
-              <span className="viewer-label">Signed in as:</span>
-              {visibleDevUsers.map((u) => (
-                <button
-                  key={u.id}
-                  type="button"
-                  className="viewer-pill avatar-inline-btn"
-                  aria-pressed={u.id === user.id}
-                  onClick={() => handleDevSwitch(u.id)}
-                >
-                  <UserAvatar user={u} size="sm" />
-                  <span>
-                    {u.name}
-                    {u.id === user.id ? ' (You)' : ''}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </nav>
-      )}
 
       {authError && (
         <div className="alert alert-danger" role="alert">

@@ -14,6 +14,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import switch_demo_user
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -149,14 +151,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(page.get_by_role("button", name="Add Expense")).to_be_visible()
 
         # 3. Switch to Sam to settle up completely so the expense sits below a settlement line.
-        page.get_by_role("button", name="Sam", exact=True).click()
+        switch_demo_user(page, "Sam", exact=True)
         expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
         page.get_by_role("button", name="Settle Up (Venmo)").click()
         settle_dialog = page.locator("dialog[open]")
         settle_dialog.get_by_role("button", name="Mark as Settled", exact=False).click()
         expect(settle_dialog).to_be_hidden()
         expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
-        page.get_by_role("button", name="Alex", exact=True).click()
+        switch_demo_user(page, "Alex", exact=True)
         expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
 
         # 4. Trigger duplicate warning on settled expense (same amount, change paid by to Sam to create adjustment delta!).

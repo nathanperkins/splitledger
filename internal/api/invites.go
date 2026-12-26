@@ -20,6 +20,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 const (
@@ -294,7 +295,13 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 		return nil, termErr
 	}
 
-	var detail GroupDetailDTO
+	var (
+		detail    GroupDetailDTO
+		groupID   string
+		groupName string
+		actorID   string
+		pushBody  string
+	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		callerTx, ok := auth.UserFromContext(ctx)
 		if !ok {
@@ -349,6 +356,12 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 			return err
 		}
 
+		joinSummary := fmt.Sprintf("%s joined %s via invite link", callerTx.Name, row.GroupName)
+		groupID = row.GroupID
+		groupName = row.GroupName
+		actorID = callerTx.ID
+		pushBody = joinSummary
+
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     row.GroupID,
@@ -356,7 +369,7 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 			EntityID:    row.GroupID,
 			Action:      "member_joined",
 			ActorUserID: callerTx.ID,
-			Summary:     fmt.Sprintf("%s joined %s via invite link", callerTx.Name, row.GroupName),
+			Summary:     joinSummary,
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{},
 			CreatedAt:   now,
@@ -378,6 +391,15 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 		}
 		log.Printf("accept invite failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to accept invite link")
+	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, groupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   groupSettingsURL(groupID),
+			Tag:   "group-" + groupID,
+		})
 	}
 
 	out := &acceptInviteOutput{}

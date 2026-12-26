@@ -13,6 +13,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 // MergeStubSummaryDTO summarizes the records reassigned during a placeholder user merge.
@@ -177,12 +178,17 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 	var (
 		outDetail GroupDetailDTO
 		summary   MergeStubSummaryDTO
+		actorID   string
+		groupName string
+		pushBody  string
 	)
 	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupOwnerTx(ctx, conn, q, in.GroupID)
 		if err != nil {
 			return err
 		}
+		actorID = caller.ID
+		groupName = group.Name
 		stubUser, err := q.GetUserByID(ctx, stubID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -389,6 +395,8 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 			"target_name":    targetUser.Name,
 			"summary":        summary,
 		}
+		mergeSummary := fmt.Sprintf("%s merged placeholder %s into %s", caller.Name, stubUser.Name, targetUser.Name)
+		pushBody = mergeSummary
 		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -396,7 +404,7 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 			EntityID:    group.ID,
 			Action:      "member_merged",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s merged placeholder %s into %s", caller.Name, stubUser.Name, targetUser.Name),
+			Summary:     mergeSummary,
 			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
 			CreatedAt:   db.NowRFC3339(),
@@ -436,6 +444,15 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 		}
 		log.Printf("merge stub member failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to merge placeholder member")
+	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   groupSettingsURL(in.GroupID),
+			Tag:   "group-" + in.GroupID,
+		})
 	}
 
 	out := &mergeStubOutput{}

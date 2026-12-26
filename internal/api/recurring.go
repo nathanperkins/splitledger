@@ -2297,7 +2297,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
 		Body:  pushBody,
-		URL:   "/",
+		URL:   expenseURL(in.GroupID, expenseDetail.ID),
 		Tag:   "recurring-" + updatedRule.ID,
 	})
 

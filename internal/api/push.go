@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -23,6 +24,8 @@ const (
 	maxPushSubscriptionsPerUser = 20
 	maxPushSubscribesPerMin     = 20
 	pushSubRateWindow           = time.Minute
+	maxPushTestsPerMin          = 5
+	pushTestRateWindow          = time.Minute
 )
 
 // PushConfigDTO reports whether Web Push notifications are configured and exposes the VAPID public key.
@@ -45,6 +48,15 @@ type PushSubscriptionDTO struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
+// PushTestResultDTO summarizes the delivery outcome of a test Web Push notification.
+type PushTestResultDTO struct {
+	Targets   int    `json:"targets" doc:"Number of active push subscriptions targeted"`
+	Sent      int    `json:"sent" doc:"Number of subscriptions that accepted the notification"`
+	Gone      int    `json:"gone" doc:"Number of expired subscriptions pruned"`
+	Failed    int    `json:"failed" doc:"Number of subscriptions where delivery failed"`
+	LastError string `json:"last_error,omitempty" doc:"Truncated error message from the first failed delivery, if any"`
+}
+
 type pushConfigOutput struct {
 	Body PushConfigDTO
 }
@@ -65,6 +77,10 @@ type unsubscribePushInput struct {
 	Body struct {
 		Endpoint string `json:"endpoint" minLength:"1" maxLength:"2048" doc:"HTTPS Web Push endpoint URL to remove"`
 	}
+}
+
+type testPushOutput struct {
+	Body PushTestResultDTO
 }
 
 type okOutput struct {
@@ -100,6 +116,35 @@ func (s *server) registerPushRoutes(humaAPI huma.API) {
 		Description: "Removes a Web Push subscription owned by the authenticated user.",
 		Tags:        []string{"Push"},
 	}, s.handleUnsubscribePush)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "test-push",
+		Method:      http.MethodPost,
+		Path:        "/api/push/test",
+		Summary:     "Send test Web Push notification",
+		Description: "Sends a test Web Push notification to all subscriptions owned by the authenticated user.",
+		Tags:        []string{"Push"},
+	}, s.handleTestPush)
+}
+
+func groupLedgerURL(groupID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/ledger"
+}
+
+func groupActivityURL(groupID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/activity"
+}
+
+func groupSettingsURL(groupID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/settings"
+}
+
+func expenseURL(groupID, expenseID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/expenses/" + url.PathEscape(expenseID)
+}
+
+func settlementURL(groupID, checkpointID string) string {
+	return "/groups/" + url.PathEscape(groupID) + "/settlements/" + url.PathEscape(checkpointID)
 }
 
 func (s *server) notifyGroup(ctx context.Context, groupID, actorUserID string, msg push.Message) {
@@ -107,6 +152,13 @@ func (s *server) notifyGroup(ctx context.Context, groupID, actorUserID string, m
 		return
 	}
 	s.deps.Push.NotifyGroup(ctx, groupID, actorUserID, msg)
+}
+
+func (s *server) notifyGroupWithURL(ctx context.Context, groupID, actorUserID string, msg push.Message, urlForUser func(userID string) string) {
+	if s.deps.Push == nil || !s.deps.Push.Enabled() {
+		return
+	}
+	s.deps.Push.NotifyGroupWithURL(ctx, groupID, actorUserID, msg, urlForUser)
 }
 
 func checkRateLimit(limiter *receiptRateLimiter, userID, msg string) error {
@@ -248,4 +300,33 @@ func (s *server) handleUnsubscribePush(ctx context.Context, in *unsubscribePushI
 	out := &okOutput{}
 	out.Body.OK = true
 	return out, nil
+}
+
+func (s *server) handleTestPush(ctx context.Context, _ *struct{}) (*testPushOutput, error) {
+	caller, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return nil, huma.Error401Unauthorized("authentication required")
+	}
+	if s.deps.Push == nil || !s.deps.Push.Enabled() {
+		return nil, huma.Error503ServiceUnavailable("Web Push is not configured on this server.")
+	}
+	if err := checkRateLimit(s.pushTestLimiter, caller.ID, "too many test push notification requests"); err != nil {
+		return nil, err
+	}
+
+	res := s.deps.Push.NotifyUser(ctx, caller.ID, push.Message{
+		Title: "SplitLedger",
+		Body:  "Test notification — push delivery is working.",
+		URL:   "/",
+		Tag:   "push-test",
+	})
+	return &testPushOutput{
+		Body: PushTestResultDTO{
+			Targets:   res.Targets,
+			Sent:      res.Sent,
+			Gone:      res.Gone,
+			Failed:    res.Failed,
+			LastError: res.LastError,
+		},
+	}, nil
 }

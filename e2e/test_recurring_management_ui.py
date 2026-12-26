@@ -13,6 +13,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import select_group
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 DEFAULT_SHOT_DIR = pathlib.Path(
@@ -249,7 +251,7 @@ def run_create_recurring_flows_test(
         assert grp_resp.status == 201, f"create group failed: {grp_resp.status} {grp_resp.text()}"
 
         page.goto(base_url, wait_until="networkidle")
-        page.get_by_role("button", name="Fresh Recurring Group").click()
+        select_group(page, "Fresh Recurring Group")
         expect(page.locator(".balance-amount")).to_be_visible()
 
         # Verify validation alert/aria-invalid/focus on empty submit from Settings
@@ -285,7 +287,7 @@ def run_create_recurring_flows_test(
         expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
 
         # 2. Switch back to demo group and convert "Blue Bottle" via "Make recurring"
-        page.get_by_role("button", name="Household").click()
+        select_group(page, "Household")
         expect(page.locator(".balance-amount")).to_have_text("+$158.10")
 
         bb_card = page.locator(".ledger-card").filter(has_text="Blue Bottle")

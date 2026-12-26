@@ -13,6 +13,8 @@ import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+from nav_helpers import close_app_menu, open_app_menu, select_group, switch_demo_user
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
 
@@ -74,8 +76,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             attach_error_listeners(mpage, console_errors, page_errors)
             mpage.goto(base_url, wait_until="networkidle")
             mpage.get_by_role("button", name="Sam").click()
-            mgroups_nav = mpage.get_by_role("group", name="Groups")
-            expect(mgroups_nav.get_by_role("button", name="Household")).to_be_visible()
+            mmenu = open_app_menu(mpage)
+            expect(mmenu.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            close_app_menu(mpage)
             expect(mpage.get_by_text("Your Balance ·")).to_be_visible()
             expect(mpage.locator(".balance-amount")).to_have_text("-$158.10")
             expect(mpage.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
@@ -105,26 +108,41 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Sign in as Alex via local dev auth switcher
             page.get_by_role("button", name="Alex").click()
-            groups_nav = page.get_by_role("group", name="Groups")
-            expect(groups_nav.get_by_role("button", name="Household")).to_be_visible()
+            dmenu = open_app_menu(page)
+            expect(dmenu.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
+            close_app_menu(page)
             expect(page.get_by_text("Your Balance ·")).to_be_visible()
             expect(page.locator(".balance-amount")).to_have_text("+$158.10")
             expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
             expect(page.get_by_role("button", name="Record Payment")).to_be_visible()
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_have_count(0)
-            expect(page.get_by_text("Percent (Alex 60% / Sam 40%)")).to_be_visible()
+            target_card = page.locator(".ledger-card").filter(has_text="Target").first
+            expect(target_card).to_contain_text("You paid $85.00")
+            expect(target_card).to_contain_text("You lent $34.00")
+            expect(page.get_by_text("Percent (Alex 60% / Sam 40%)")).to_have_count(0)
+            coffee_card = page.locator(".ledger-card").filter(has_text="Coffee & Pastries").first
+            expect(coffee_card).to_contain_text("Sam paid $24.00")
+            expect(coffee_card).to_contain_text("You borrowed $12.00")
+            pharmacy_card = page.locator(".ledger-card").filter(has_text="Pharmacy & First Aid").first
+            expect(pharmacy_card.locator(".badge-comment")).to_contain_text("1 comment")
             assert_no_horizontal_overflow(page, "desktop-household-alex")
 
             # Settled items hidden behind "Show more (N settled items)" by default
             show_more_btn = page.get_by_role("button", name="Show more (13 settled items)")
             expect(show_more_btn).to_be_visible()
-            expect(page.get_by_text("Settled snapshot")).to_have_count(0)
+            expect(page.locator(".ledger-card-settled")).to_have_count(0)
             maybe_shot(page, shot_dir, "desktop-ledger-light.png", full_page=True)
 
-            # Expand settled items and verify locked snapshot cards render
+            # Expand settled items and verify locked snapshot cards render without redundant pill
             show_more_btn.click()
-            expect(page.get_by_text("Settled snapshot").first).to_be_visible()
+            expect(page.locator(".ledger-card-settled").first).to_be_visible()
+            expect(page.get_by_text("Settled snapshot")).to_have_count(0)
+            expect(page.get_by_text("Your settled share")).to_have_count(0)
             expect(page.get_by_text("Adjusted +$16.00 above line")).to_be_visible()
+            settled_sushi = page.locator(".ledger-card-settled").filter(has_text="Sushi Dinner").first
+            expect(settled_sushi).to_contain_text("You paid $100.00")
+            expect(settled_sushi).to_contain_text("You lent $50.00")
+            expect(settled_sushi).not_to_contain_text("View history")
 
             # Dark mode screenshot with settled items expanded (wait for computed dark bg)
             page.emulate_media(color_scheme="dark")
@@ -351,15 +369,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator(".balance-amount")).to_have_text("+$150.10")
 
             # Scenario 2: Switch to Tahoe Trip -> Sam -> All settled up & personal settlement line
-            groups_nav.get_by_role("button", name="Tahoe Trip").click()
-            page.get_by_role("button", name="Sam", exact=True).click()
+            select_group(page, "Tahoe Trip")
+            switch_demo_user(page, "Sam", exact=True)
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
             expect(page.get_by_text("✓ All settled up")).to_be_visible()
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_have_count(0)
             maybe_shot(page, shot_dir, "desktop-tahoe-sam-settled.png", full_page=True)
 
             # Switch back to Household as Sam for Settle Up Venmo check
-            groups_nav.get_by_role("button", name="Household").click()
+            select_group(page, "Household")
             expect(page.locator(".balance-amount")).to_have_text("-$150.10")
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
 

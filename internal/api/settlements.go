@@ -1805,12 +1805,28 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		return nil, huma.Error500InternalServerError("failed to record settlement")
 	}
 
-	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+	settlementMsg := push.Message{
 		Title: groupName,
 		Body:  res.PushBody,
-		URL:   "/",
+		URL:   groupLedgerURL(in.GroupID),
 		Tag:   "settlement-" + res.Settlement.ID,
-	})
+	}
+	if len(res.NewCheckpoints) > 0 {
+		// Checkpoint detail endpoints are strictly owner-only (403 for other members),
+		// so resolve each recipient's URL to their own newly closed checkpoint or the ledger.
+		cpByUser := make(map[string]string, len(res.NewCheckpoints))
+		for _, cp := range res.NewCheckpoints {
+			cpByUser[cp.UserID] = cp.ID
+		}
+		s.notifyGroupWithURL(ctx, in.GroupID, actorID, settlementMsg, func(userID string) string {
+			if cpID, ok := cpByUser[userID]; ok {
+				return settlementURL(in.GroupID, cpID)
+			}
+			return groupLedgerURL(in.GroupID)
+		})
+	} else {
+		s.notifyGroup(ctx, in.GroupID, actorID, settlementMsg)
+	}
 
 	out := &createSettlementOutput{}
 	out.Body.Settlement = res.Settlement
