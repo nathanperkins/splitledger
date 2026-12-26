@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,17 +14,12 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/fx"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 func openFXTestQueries(t *testing.T) *sqlc.Queries {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "fx_test.db")
-	sqlDB, err := db.Open(context.Background(), dsn)
-	if err != nil {
-		t.Fatalf("open test db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	return sqlc.New(sqlDB)
+	return sqlc.New(testdb.Open(t))
 }
 
 func TestGetRateCacheMissThenHitAndExactPrecision(t *testing.T) {
