@@ -37,8 +37,6 @@ import { UserAvatar } from './UserAvatar';
 
 type MergeStubSummaryDTO = components['schemas']['MergeStubSummaryDTO'];
 
-const ICON_PRESETS = ['🏡', '🏠', '🏔️', '✈️', '🍽️', '🛒', '🎉', '🚗'];
-
 interface GroupSettingsViewProps {
   group: GroupDetailDTO;
   currentUserId: string;
@@ -599,36 +597,6 @@ function GeneralSettingsCard({
               setSavedMsg('');
             }}
           />
-        </div>
-
-        <div className="emoji-preset-row" role="group" aria-label="Quick icon presets">
-          {ICON_PRESETS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="chip emoji-preset-btn"
-              aria-label={`Use icon ${preset}`}
-              aria-pressed={icon.trim() === preset}
-              onClick={() => {
-                setIcon(preset);
-                setSavedMsg('');
-              }}
-            >
-              <span aria-hidden="true">{preset}</span>
-            </button>
-          ))}
-          {icon.trim() !== '' && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                setIcon('');
-                setSavedMsg('');
-              }}
-            >
-              Clear
-            </button>
-          )}
         </div>
 
         <div className="field">
