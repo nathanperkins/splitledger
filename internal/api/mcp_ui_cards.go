@@ -13,6 +13,9 @@ const (
 	mcpUIBalanceSummaryURI      = "ui://splitledger/balance-summary.html"
 	mcpUIExpenseConfirmationURI = "ui://splitledger/expense-confirmation.html"
 	mcpUIMonthlySpendingURI     = "ui://splitledger/monthly-spending.html"
+	mcpUISearchExpensesURI      = "ui://splitledger/search-expenses.html"
+	mcpUIRecurringBillsURI      = "ui://splitledger/recurring-bills.html"
+	mcpUIDuplicateCheckURI      = "ui://splitledger/duplicate-check.html"
 )
 
 //go:embed mcp_ui/balance-summary.html
@@ -23,6 +26,15 @@ var mcpUIExpenseConfirmationHTML string
 
 //go:embed mcp_ui/monthly-spending.html
 var mcpUIMonthlySpendingHTML string
+
+//go:embed mcp_ui/search-expenses.html
+var mcpUISearchExpensesHTML string
+
+//go:embed mcp_ui/recurring-bills.html
+var mcpUIRecurringBillsHTML string
+
+//go:embed mcp_ui/duplicate-check.html
+var mcpUIDuplicateCheckHTML string
 
 type mcpUICardSpec struct {
 	URI         string
@@ -54,6 +66,27 @@ func mcpUICardSpecs() []mcpUICardSpec {
 			Title:       "SplitLedger Monthly Spending",
 			Description: "Self-contained monthly spending category and tag chart card for get_monthly_spending results.",
 			HTML:        mcpUIMonthlySpendingHTML,
+		},
+		{
+			URI:         mcpUISearchExpensesURI,
+			Name:        "search-expenses",
+			Title:       "SplitLedger Expense Search",
+			Description: "Self-contained audit and ledger card for search_expenses results with server-computed summary rollups.",
+			HTML:        mcpUISearchExpensesHTML,
+		},
+		{
+			URI:         mcpUIRecurringBillsURI,
+			Name:        "recurring-bills",
+			Title:       "SplitLedger Recurring Bills",
+			Description: "Self-contained due, upcoming, and stopped schedule card for list_recurring_bills results.",
+			HTML:        mcpUIRecurringBillsHTML,
+		},
+		{
+			URI:         mcpUIDuplicateCheckURI,
+			Name:        "duplicate-check",
+			Title:       "SplitLedger Duplicate Check",
+			Description: "Self-contained statement reconciliation and duplicate comparison card for check_duplicate_expenses results.",
+			HTML:        mcpUIDuplicateCheckHTML,
 		},
 	}
 }

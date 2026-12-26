@@ -51,7 +51,7 @@ func TestMCPUICardsToolMetaAndResources(t *testing.T) {
 		t.Fatalf("expected capabilities.resources.listChanged=false")
 	}
 
-	// 2. tools/list exposes _meta.ui.resourceUri on exactly the 5 bound tools.
+	// 2. tools/list exposes _meta.ui.resourceUri on exactly the 8 bound tools.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -75,11 +75,14 @@ func TestMCPUICardsToolMetaAndResources(t *testing.T) {
 	}
 
 	wantBindings := map[string]string{
-		"get_group_summary":    "ui://splitledger/balance-summary.html",
-		"get_monthly_spending": "ui://splitledger/monthly-spending.html",
-		"add_expenses":         "ui://splitledger/expense-confirmation.html",
-		"update_expenses":      "ui://splitledger/expense-confirmation.html",
-		"add_refunds":          "ui://splitledger/expense-confirmation.html",
+		"get_group_summary":        "ui://splitledger/balance-summary.html",
+		"get_monthly_spending":     "ui://splitledger/monthly-spending.html",
+		"add_expenses":             "ui://splitledger/expense-confirmation.html",
+		"update_expenses":          "ui://splitledger/expense-confirmation.html",
+		"add_refunds":              "ui://splitledger/expense-confirmation.html",
+		"search_expenses":          "ui://splitledger/search-expenses.html",
+		"list_recurring_bills":     "ui://splitledger/recurring-bills.html",
+		"check_duplicate_expenses": "ui://splitledger/duplicate-check.html",
 	}
 	seenBound := map[string]bool{}
 	for _, tool := range toolsRes.Tools {
@@ -108,7 +111,7 @@ func TestMCPUICardsToolMetaAndResources(t *testing.T) {
 		}
 	}
 
-	// 3. resources/list returns all 3 ui://splitledger/*.html resources with MCP Apps MIME type.
+	// 3. resources/list returns all 6 ui://splitledger/*.html resources with MCP Apps MIME type.
 	resListRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      3,
@@ -142,6 +145,9 @@ func TestMCPUICardsToolMetaAndResources(t *testing.T) {
 		"ui://splitledger/balance-summary.html":      true,
 		"ui://splitledger/expense-confirmation.html": true,
 		"ui://splitledger/monthly-spending.html":     true,
+		"ui://splitledger/search-expenses.html":      true,
+		"ui://splitledger/recurring-bills.html":      true,
+		"ui://splitledger/duplicate-check.html":      true,
 	}
 	if len(resList.Resources) != len(wantURIs) {
 		t.Fatalf("expected %d resources, got %d: %+v", len(wantURIs), len(resList.Resources), resList.Resources)
@@ -172,6 +178,7 @@ func TestMCPUICardsToolMetaAndResources(t *testing.T) {
 		"<link href=",
 		"innerHTML",
 		"outerHTML",
+		"insertAdjacentHTML",
 		"document.write",
 		"eval(",
 		"new Function(",
@@ -186,6 +193,20 @@ func TestMCPUICardsToolMetaAndResources(t *testing.T) {
 		"ui/notifications/size-changed",
 		"document.createElement",
 		"textContent",
+	}
+	newCardURIs := map[string]bool{
+		"ui://splitledger/search-expenses.html": true,
+		"ui://splitledger/recurring-bills.html": true,
+		"ui://splitledger/duplicate-check.html": true,
+	}
+	newCardRequired := []string{
+		"var hostOrigin = null",
+		"expectedOrigin",
+		"document.referrer",
+		"if (hostOrigin === null) return;",
+		"event.origin !== hostOrigin",
+		"u.protocol !== 'https:' && u.protocol !== 'http:'",
+		"data-theme",
 	}
 	for uri := range wantURIs {
 		readRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
@@ -236,6 +257,21 @@ func TestMCPUICardsToolMetaAndResources(t *testing.T) {
 		for _, req := range required {
 			if !strings.Contains(lower, strings.ToLower(req)) {
 				t.Errorf("resource %s missing expected pattern %q", uri, req)
+			}
+		}
+		if newCardURIs[uri] {
+			if strings.Contains(c.Text, "postMessage(msg, '*')") || strings.Contains(c.Text, "postMessage(msg, \"*\")") {
+				t.Errorf("resource %s must not call postMessage with literal wildcard origin '*'", uri)
+			}
+			// Reject external http(s) URLs other than the inline SVG XML namespace.
+			sanitized := strings.ReplaceAll(c.Text, "http://www.w3.org/2000/svg", "")
+			if strings.Contains(sanitized, "http://") || strings.Contains(sanitized, "https://") {
+				t.Errorf("resource %s contains unexpected external URL literal", uri)
+			}
+			for _, req := range newCardRequired {
+				if !strings.Contains(c.Text, req) {
+					t.Errorf("resource %s missing expected security/theme pattern %q", uri, req)
+				}
 			}
 		}
 	}
@@ -299,6 +335,28 @@ func TestMCPUICardsAuthMaintenanceAndScope(t *testing.T) {
 		_ = json.Unmarshal(woRPC.Result, &res)
 		if len(res.Resources) != 0 {
 			t.Fatalf("write-only caller should see 0 resources, got %d", len(res.Resources))
+		}
+	}
+	for _, uri := range []string{
+		"ui://splitledger/search-expenses.html",
+		"ui://splitledger/recurring-bills.html",
+		"ui://splitledger/duplicate-check.html",
+	} {
+		woReadRec := h.postMCP(t, writeOnlyTok, "2025-11-25", map[string]any{
+			"jsonrpc": "2.0",
+			"id":      20,
+			"method":  "resources/read",
+			"params":  map[string]any{"uri": uri},
+		}, nil)
+		if woReadRec.Code != http.StatusOK {
+			t.Fatalf("write-only resources/read %s: HTTP %d body=%s", uri, woReadRec.Code, woReadRec.Body.String())
+		}
+		var woReadRPC jsonRPCResp
+		if err := json.Unmarshal(woReadRec.Body.Bytes(), &woReadRPC); err != nil {
+			t.Fatalf("decode write-only resources/read rpc for %s: %v", uri, err)
+		}
+		if woReadRPC.Error == nil {
+			t.Fatalf("write-only caller must not read %s, got result=%s", uri, string(woReadRPC.Result))
 		}
 	}
 	woToolsRec := h.postMCP(t, writeOnlyTok, "2025-11-25", map[string]any{
@@ -443,5 +501,39 @@ func TestMCPUIBoundToolsPreserveJSONTextContent(t *testing.T) {
 	})
 	if spending["month"] != month || spending["net_spend_formatted"] != "$18.00" {
 		t.Fatalf("get_monthly_spending unexpected payload: %+v", spending)
+	}
+
+	// 6. search_expenses
+	_, searched := h.callTool(t, h.alexToken, "search_expenses", map[string]any{
+		"group_id": groupResp.ID,
+	})
+	searchItems, _ := searched["items"].([]any)
+	if len(searchItems) != 2 || searched["summary"] == nil {
+		t.Fatalf("search_expenses unexpected payload: %+v", searched)
+	}
+
+	// 7. list_recurring_bills
+	_, recurring := h.callTool(t, h.alexToken, "list_recurring_bills", map[string]any{
+		"group_id": groupResp.ID,
+	})
+	if _, ok := recurring["rules"].([]any); !ok {
+		t.Fatalf("list_recurring_bills unexpected payload: %+v", recurring)
+	}
+
+	// 8. check_duplicate_expenses
+	_, dupCheck := h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
+		"group_id": groupResp.ID,
+		"candidates": []map[string]any{{
+			"date":   today,
+			"amount": "24.00",
+			"payee":  "Corner Bakery",
+		}},
+	})
+	dupResults, _ := dupCheck["results"].([]any)
+	if len(dupResults) != 1 || dupResults[0].(map[string]any)["has_matches"] != true {
+		t.Fatalf("check_duplicate_expenses unexpected payload: %+v", dupCheck)
+	}
+	if u, _ := dupCheck["url"].(string); !strings.Contains(u, groupResp.ID) {
+		t.Fatalf("check_duplicate_expenses missing group ledger url, got %+v", dupCheck["url"])
 	}
 }

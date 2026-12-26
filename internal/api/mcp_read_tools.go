@@ -78,6 +78,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 			"required":             []string{"group_id"},
 			"additionalProperties": false,
 		},
+		Meta:        mcpUIToolMeta(mcpUISearchExpensesURI),
 		Annotations: mcpReadOnlyAnnotations("Search Expenses"),
 	}, s.mcpSearchExpenses)
 
@@ -100,6 +101,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 		Name:        "list_recurring_bills",
 		Title:       "List Recurring Bills",
 		Description: "Lists active SplitLedger recurring bill rules for a group with due/upcoming status, schedule, usual payer, and linked historical expense details filtered by the caller's MCP visibility window.",
+		Meta:        mcpUIToolMeta(mcpUIRecurringBillsURI),
 		Annotations: mcpReadOnlyAnnotations("List Recurring Bills"),
 	}, s.mcpListRecurringBills)
 
@@ -107,6 +109,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 		Name:        "check_duplicate_expenses",
 		Title:       "Check Duplicate Expenses",
 		Description: "Checks 1 to 25 candidate expenses against existing SplitLedger expenses in one snapshot (ideal for receipts or statement reconciliation). Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
+		Meta:        mcpUIToolMeta(mcpUIDuplicateCheckURI),
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -2033,6 +2036,7 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 				"without_matches": withoutMatches,
 				"failed":          failed,
 			},
+			"url": mcpGroupLedgerURL(s.publicURL, group.ID),
 		}
 		return nil
 	})
