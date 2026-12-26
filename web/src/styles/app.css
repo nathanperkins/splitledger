@@ -3063,42 +3063,42 @@ dialog::backdrop {
   background-color: var(--color-surface);
 }
 
-.ledger-card.ledger-card-non-participant {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) {
   background-color: var(--color-surface-subtle);
   border-width: 1px;
   border-color: var(--color-border);
   border-style: dashed;
 }
 
-.ledger-card.ledger-card-settled.ledger-card-non-participant {
+.ledger-card.ledger-card-settled:is(.ledger-card-non-participant, .ledger-card-personal) {
   opacity: 1;
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .date-badge {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .date-badge {
   opacity: 0.86;
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row {
   font-weight: 550;
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row > span:first-child {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row > span:first-child {
   opacity: 0.72;
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row .card-meta {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row .card-meta {
   color: var(--color-text);
   opacity: 0.92;
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-left > .card-meta,
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-ledger-verb,
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-payment-arrow,
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .refund-card-footer .card-meta {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-left > .card-meta,
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-ledger-verb,
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-payment-arrow,
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .refund-card-footer .card-meta {
   opacity: 0.9;
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .badge {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .badge {
   background-color: transparent;
   border-color: var(--color-border);
   color: var(--color-muted);
@@ -3106,37 +3106,38 @@ dialog::backdrop {
   opacity: 0.88;
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .user-avatar {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .user-avatar {
   opacity: 0.68;
   filter: grayscale(0.5);
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-amount {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-amount {
+  color: var(--color-muted);
   font-weight: 600;
   opacity: 0.9;
 }
 
-.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .reaction-pill:where(:not([aria-pressed='true'])) {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .reaction-pill:where(:not([aria-pressed='true'])) {
   background-color: transparent;
   border-color: var(--color-border);
   color: var(--color-muted);
   opacity: 0.88;
 }
 
-.ledger-card.ledger-card-non-participant:hover,
-.ledger-card.ledger-card-non-participant:has(:focus-visible) {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):hover,
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):has(:focus-visible) {
   background-color: var(--color-surface);
   border-color: var(--color-accent);
   border-style: solid;
 }
 
-.ledger-card.ledger-card-non-participant.ledger-card-selected {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal).ledger-card-selected {
   background-color: var(--color-accent-soft);
   border-color: var(--color-accent);
   border-style: solid;
 }
 
-.ledger-card.ledger-card-non-participant:is(:hover, :has(:focus-visible), .ledger-card-selected) .card-amount {
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):is(:hover, :has(:focus-visible), .ledger-card-selected) .card-amount {
   color: var(--color-text);
   font-weight: 750;
 }
@@ -6491,6 +6492,7 @@ dialog::backdrop {
   .card,
   .ledger-card,
   .ledger-card.ledger-card-non-participant,
+  .ledger-card.ledger-card-personal,
   .ledger-card.ledger-card-refund-pending,
   .refund-detail-card,
   .refund-detail-pending,
@@ -6525,6 +6527,7 @@ dialog::backdrop {
     border-color: CanvasText;
   }
   .ledger-card.ledger-card-non-participant:is(:hover, :has(:focus-visible)),
+  .ledger-card.ledger-card-personal:is(:hover, :has(:focus-visible)),
   .ledger-card.ledger-card-refund-pending:is(:hover, :has(:focus-visible)),
   .refund-detail-pending:is(:hover, :has(:focus-visible)) {
     border-color: Highlight;
@@ -6594,17 +6597,17 @@ dialog::backdrop {
   .spending-trend-col.is-selected .spending-trend-month {
     text-decoration-color: Highlight;
   }
-  .ledger-card.ledger-card-non-participant .date-badge,
-  .ledger-card.ledger-card-non-participant .card-title-row > span:first-child,
-  .ledger-card.ledger-card-non-participant .card-title-row .card-meta,
-  .ledger-card.ledger-card-non-participant .card-left > .card-meta,
-  .ledger-card.ledger-card-non-participant .card-ledger-verb,
-  .ledger-card.ledger-card-non-participant .card-payment-arrow,
-  .ledger-card.ledger-card-non-participant .refund-card-footer .card-meta,
-  .ledger-card.ledger-card-non-participant .badge,
-  .ledger-card.ledger-card-non-participant .user-avatar,
-  .ledger-card.ledger-card-non-participant .card-amount,
-  .ledger-card.ledger-card-non-participant .reaction-pill,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .date-badge,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-title-row > span:first-child,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-title-row .card-meta,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-left > .card-meta,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-ledger-verb,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-payment-arrow,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .refund-card-footer .card-meta,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .badge,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .user-avatar,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-amount,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .reaction-pill,
   .ledger-card.ledger-card-refund-pending .date-badge,
   .ledger-card.ledger-card-refund-pending .card-title-row > span:first-child,
   .ledger-card.ledger-card-refund-pending .card-left > .card-meta,
@@ -7104,6 +7107,7 @@ dialog::backdrop {
   .bulk-action-bar,
   .ledger-card-selected,
   .ledger-card.ledger-card-non-participant.ledger-card-selected,
+  .ledger-card.ledger-card-personal.ledger-card-selected,
   .ledger-card.ledger-card-refund-pending.ledger-card-selected {
     border-color: Highlight;
   }
