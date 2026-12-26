@@ -41,6 +41,17 @@ variable "instance_name" {
   }
 }
 
+variable "public_assets_bucket_name" {
+  description = "Globally unique public-read GCS bucket name for non-sensitive brand assets (e.g. MCP icon-512.png). Defaults to <project_id>-splitledger-public-assets."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.public_assets_bucket_name == "" || (can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", var.public_assets_bucket_name)) && !can(regex("\\.\\.", var.public_assets_bucket_name)))
+    error_message = "public_assets_bucket_name must be empty or a valid lowercase GCS bucket name."
+  }
+}
+
 variable "backup_bucket_name" {
   description = "Globally unique GCS bucket name for SQLite (Litestream) and receipt backups. Defaults to <project_id>-splitledger-backups."
   type        = string
@@ -114,5 +125,6 @@ variable "monthly_budget_usd" {
 }
 
 locals {
-  backup_bucket_name = var.backup_bucket_name != "" ? var.backup_bucket_name : "${var.project_id}-splitledger-backups"
+  backup_bucket_name        = var.backup_bucket_name != "" ? var.backup_bucket_name : "${var.project_id}-splitledger-backups"
+  public_assets_bucket_name = var.public_assets_bucket_name != "" ? var.public_assets_bucket_name : "${var.project_id}-splitledger-public-assets"
 }
