@@ -81,10 +81,10 @@ func (q *Queries) CreateOAuthAuthCode(ctx context.Context, arg CreateOAuthAuthCo
 
 const createOAuthClient = `-- name: CreateOAuthClient :one
 INSERT INTO oauth_clients (
-    id, client_name, client_secret_hash, redirect_uris_json, token_endpoint_auth_method, created_at
+    id, client_name, client_secret_hash, redirect_uris_json, grant_types_json, scope, token_endpoint_auth_method, created_at
 )
-VALUES (?, ?, ?, ?, ?, ?)
-RETURNING id, client_name, client_secret_hash, redirect_uris_json, token_endpoint_auth_method, created_at, last_used_at
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, client_name, client_secret_hash, redirect_uris_json, grant_types_json, scope, token_endpoint_auth_method, created_at, last_used_at
 `
 
 type CreateOAuthClientParams struct {
@@ -92,6 +92,8 @@ type CreateOAuthClientParams struct {
 	ClientName              string         `json:"client_name"`
 	ClientSecretHash        sql.NullString `json:"client_secret_hash"`
 	RedirectUrisJson        string         `json:"redirect_uris_json"`
+	GrantTypesJson          string         `json:"grant_types_json"`
+	Scope                   string         `json:"scope"`
 	TokenEndpointAuthMethod string         `json:"token_endpoint_auth_method"`
 	CreatedAt               string         `json:"created_at"`
 }
@@ -102,6 +104,8 @@ func (q *Queries) CreateOAuthClient(ctx context.Context, arg CreateOAuthClientPa
 		arg.ClientName,
 		arg.ClientSecretHash,
 		arg.RedirectUrisJson,
+		arg.GrantTypesJson,
+		arg.Scope,
 		arg.TokenEndpointAuthMethod,
 		arg.CreatedAt,
 	)
@@ -111,6 +115,8 @@ func (q *Queries) CreateOAuthClient(ctx context.Context, arg CreateOAuthClientPa
 		&i.ClientName,
 		&i.ClientSecretHash,
 		&i.RedirectUrisJson,
+		&i.GrantTypesJson,
+		&i.Scope,
 		&i.TokenEndpointAuthMethod,
 		&i.CreatedAt,
 		&i.LastUsedAt,
@@ -183,7 +189,7 @@ type CreateOAuthTokenParams struct {
 	SourceCodeHash   sql.NullString `json:"source_code_hash"`
 	Scope            string         `json:"scope"`
 	AccessTokenHash  string         `json:"access_token_hash"`
-	RefreshTokenHash string         `json:"refresh_token_hash"`
+	RefreshTokenHash sql.NullString `json:"refresh_token_hash"`
 	AccessExpiresAt  string         `json:"access_expires_at"`
 	RefreshExpiresAt string         `json:"refresh_expires_at"`
 	CreatedAt        string         `json:"created_at"`
@@ -276,13 +282,21 @@ const deleteUnusedOAuthClients = `-- name: DeleteUnusedOAuthClients :execrows
 DELETE FROM oauth_clients
 WHERE last_used_at IS NULL
   AND created_at <= ?
-  AND NOT EXISTS (SELECT 1 FROM oauth_pending_auths p WHERE p.client_id = oauth_clients.id)
+  AND NOT EXISTS (
+      SELECT 1 FROM oauth_pending_auths p
+      WHERE p.client_id = oauth_clients.id AND p.expires_at > ?
+  )
   AND NOT EXISTS (SELECT 1 FROM oauth_auth_codes c WHERE c.client_id = oauth_clients.id)
   AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.client_id = oauth_clients.id)
 `
 
-func (q *Queries) DeleteUnusedOAuthClients(ctx context.Context, createdAt string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteUnusedOAuthClients, createdAt)
+type DeleteUnusedOAuthClientsParams struct {
+	CreatedAt string `json:"created_at"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+func (q *Queries) DeleteUnusedOAuthClients(ctx context.Context, arg DeleteUnusedOAuthClientsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteUnusedOAuthClients, arg.CreatedAt, arg.ExpiresAt)
 	if err != nil {
 		return 0, err
 	}
@@ -312,7 +326,7 @@ func (q *Queries) GetOAuthAuthCode(ctx context.Context, codeHash string) (OauthA
 }
 
 const getOAuthClient = `-- name: GetOAuthClient :one
-SELECT id, client_name, client_secret_hash, redirect_uris_json, token_endpoint_auth_method, created_at, last_used_at FROM oauth_clients WHERE id = ?
+SELECT id, client_name, client_secret_hash, redirect_uris_json, grant_types_json, scope, token_endpoint_auth_method, created_at, last_used_at FROM oauth_clients WHERE id = ?
 `
 
 func (q *Queries) GetOAuthClient(ctx context.Context, id string) (OauthClient, error) {
@@ -323,6 +337,8 @@ func (q *Queries) GetOAuthClient(ctx context.Context, id string) (OauthClient, e
 		&i.ClientName,
 		&i.ClientSecretHash,
 		&i.RedirectUrisJson,
+		&i.GrantTypesJson,
+		&i.Scope,
 		&i.TokenEndpointAuthMethod,
 		&i.CreatedAt,
 		&i.LastUsedAt,
@@ -403,7 +419,7 @@ const getOAuthTokenByRefreshHash = `-- name: GetOAuthTokenByRefreshHash :one
 SELECT id, client_id, user_id, source_code_hash, scope, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at, revoked_at, created_at, last_used_at FROM oauth_tokens WHERE refresh_token_hash = ?
 `
 
-func (q *Queries) GetOAuthTokenByRefreshHash(ctx context.Context, refreshTokenHash string) (OauthToken, error) {
+func (q *Queries) GetOAuthTokenByRefreshHash(ctx context.Context, refreshTokenHash sql.NullString) (OauthToken, error) {
 	row := q.db.QueryRowContext(ctx, getOAuthTokenByRefreshHash, refreshTokenHash)
 	var i OauthToken
 	err := row.Scan(
@@ -508,32 +524,37 @@ func (q *Queries) MarkOAuthAuthCodeUsed(ctx context.Context, arg MarkOAuthAuthCo
 const refreshOAuthToken = `-- name: RefreshOAuthToken :execrows
 UPDATE oauth_tokens
 SET access_token_hash = ?,
+    refresh_token_hash = ?,
     access_expires_at = ?,
     refresh_expires_at = ?,
     scope = ?,
     last_used_at = ?
-WHERE id = ? AND revoked_at IS NULL AND refresh_expires_at > ?
+WHERE id = ? AND revoked_at IS NULL AND refresh_expires_at > ? AND scope = ?
 `
 
 type RefreshOAuthTokenParams struct {
 	AccessTokenHash    string         `json:"access_token_hash"`
+	RefreshTokenHash   sql.NullString `json:"refresh_token_hash"`
 	AccessExpiresAt    string         `json:"access_expires_at"`
 	RefreshExpiresAt   string         `json:"refresh_expires_at"`
 	Scope              string         `json:"scope"`
 	LastUsedAt         sql.NullString `json:"last_used_at"`
 	ID                 string         `json:"id"`
 	RefreshExpiresAt_2 string         `json:"refresh_expires_at_2"`
+	Scope_2            string         `json:"scope_2"`
 }
 
 func (q *Queries) RefreshOAuthToken(ctx context.Context, arg RefreshOAuthTokenParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, refreshOAuthToken,
 		arg.AccessTokenHash,
+		arg.RefreshTokenHash,
 		arg.AccessExpiresAt,
 		arg.RefreshExpiresAt,
 		arg.Scope,
 		arg.LastUsedAt,
 		arg.ID,
 		arg.RefreshExpiresAt_2,
+		arg.Scope_2,
 	)
 	if err != nil {
 		return 0, err

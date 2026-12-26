@@ -30,6 +30,8 @@ const (
 	OAuthAccessTokenTTL = time.Hour
 	// OAuthRefreshTokenTTL is the sliding lifetime of issued OAuth 2.1 refresh tokens (90 days).
 	OAuthRefreshTokenTTL = 90 * 24 * time.Hour
+	// OAuthMaxGrantLifetime caps the absolute lifetime of an OAuth grant from created_at (365 days).
+	OAuthMaxGrantLifetime = 365 * 24 * time.Hour
 	// OAuthAuthCodeTTL is the lifetime of authorization codes (5 minutes).
 	OAuthAuthCodeTTL = 5 * time.Minute
 	// OAuthPendingAuthTTL is the lifetime of server-side pending login/consent records (10 minutes).

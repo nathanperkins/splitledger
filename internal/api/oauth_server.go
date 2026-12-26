@@ -27,10 +27,12 @@ import (
 )
 
 const (
-	maxOAuthRegistersPerHour = 10
-	oauthRegisterRateWindow  = time.Hour
-	maxOAuthTokenReqsPerMin  = 60
-	oauthTokenRateWindow     = time.Minute
+	maxOAuthRegistersPerHour    = 10
+	oauthRegisterRateWindow     = time.Hour
+	maxOAuthAuthorizeReqsPerMin = 60
+	oauthAuthorizeRateWindow    = time.Minute
+	maxOAuthTokenReqsPerMin     = 60
+	oauthTokenRateWindow        = time.Minute
 
 	maxOAuthRegisterBodyBytes = 64 << 10 // 64 KiB
 	maxOAuthFormBodyBytes     = 64 << 10 // 64 KiB
@@ -39,6 +41,7 @@ const (
 	maxOAuthStateLen          = 512
 
 	oauthCleanupInterval      = 5 * time.Minute
+	oauthCleanupTimeout       = 5 * time.Second
 	oauthUsedCodeRetention    = 24 * time.Hour
 	oauthRevokedTokenRetain   = 30 * 24 * time.Hour
 	oauthUnusedClientRetain   = 24 * time.Hour
@@ -97,7 +100,7 @@ type oauthTokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int    `json:"expires_in"`
-	RefreshToken string `json:"refresh_token"`
+	RefreshToken string `json:"refresh_token,omitempty"`
 	Scope        string `json:"scope"`
 }
 
@@ -701,6 +704,11 @@ func (s *server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to encode redirect_uris")
 		return
 	}
+	grantTypesJSON, err := json.Marshal(grantTypes)
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to encode grant_types")
+		return
+	}
 
 	now := time.Now().UTC()
 	nowStr := now.Format(db.FixedWidthRFC3339Layout)
@@ -709,6 +717,8 @@ func (s *server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		ClientName:              clientName,
 		ClientSecretHash:        secretHash,
 		RedirectUrisJson:        string(urisJSON),
+		GrantTypesJson:          string(grantTypesJSON),
+		Scope:                   scope,
 		TokenEndpointAuthMethod: authMethod,
 		CreatedAt:               nowStr,
 	})
@@ -718,7 +728,7 @@ func (s *server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.maybeCleanupOAuth(r.Context(), now)
+	s.maybeCleanupOAuth(now)
 
 	writeOAuthJSON(w, http.StatusCreated, oauthRegisterResponse{
 		ClientID:                clientID,
@@ -743,6 +753,19 @@ func clientAllowsRedirectURI(client sqlc.OauthClient, redirectURI string, isProd
 	}
 	for _, u := range uris {
 		if u == redirectURI {
+			return true
+		}
+	}
+	return false
+}
+
+func clientAllowsGrantType(client sqlc.OauthClient, grantType string) bool {
+	var grants []string
+	if err := json.Unmarshal([]byte(client.GrantTypesJson), &grants); err != nil {
+		return false
+	}
+	for _, g := range grants {
+		if g == grantType {
 			return true
 		}
 	}
@@ -782,6 +805,14 @@ func (s *server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		pending = row
 		client = c
 	} else {
+		if s.oauthAuthorizeLimiter != nil {
+			if ok, retryAfter := s.oauthAuthorizeLimiter.allow(extractClientIPKey(r)); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				s.renderOAuthErrorPage(w, http.StatusTooManyRequests, "Too many requests", "Please wait a moment before starting another authorization request.")
+				return
+			}
+		}
+
 		clientID := strings.TrimSpace(q.Get("client_id"))
 		redirectURI := q.Get("redirect_uri")
 		responseType := q.Get("response_type")
@@ -816,9 +847,18 @@ func (s *server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			s.renderOAuthErrorPage(w, http.StatusBadRequest, "Invalid resource", "The requested resource target is not supported.")
 			return
 		}
-		scope, err := auth.ParseAndValidateScopes(rawScope, true)
-		if err != nil {
-			s.renderOAuthErrorPage(w, http.StatusBadRequest, "Invalid scope", "The requested scope is not supported.")
+		var scope string
+		if strings.TrimSpace(rawScope) == "" && strings.TrimSpace(c.Scope) != "" {
+			scope = c.Scope
+		} else {
+			scope, err = auth.ParseAndValidateScopes(rawScope, true)
+			if err != nil {
+				s.renderOAuthErrorPage(w, http.StatusBadRequest, "Invalid scope", "The requested scope is not supported.")
+				return
+			}
+		}
+		if strings.TrimSpace(c.Scope) != "" && !auth.IsScopeSubset(scope, c.Scope) {
+			s.renderOAuthErrorPage(w, http.StatusBadRequest, "Invalid scope", "The requested scope exceeds the scope registered for this client.")
 			return
 		}
 		if len(state) > maxOAuthStateLen {
@@ -852,6 +892,7 @@ func (s *server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			s.renderOAuthErrorPage(w, http.StatusInternalServerError, "Server error", "Failed to start authorization.")
 			return
 		}
+		s.maybeCleanupOAuth(now)
 		pending = row
 		client = c
 	}
@@ -1210,7 +1251,7 @@ func (s *server) handleOAuthAuthorizationCodeGrant(w http.ResponseWriter, r *htt
 		}); revErr != nil {
 			log.Printf("oauth replay revocation failed: %v", revErr)
 		}
-		log.Printf("oauth authorization code replay detected for client_id=%q; revoked associated grant", client.ID)
+		log.Printf("oauth authorization code replay detected for client_id=%q; revoked associated grant", authCode.ClientID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "authorization code already used")
 		return
 	}
@@ -1240,11 +1281,22 @@ func (s *server) handleOAuthAuthorizationCodeGrant(w http.ResponseWriter, r *htt
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to issue tokens")
 		return
 	}
-	refreshToken, err := auth.GenerateOpaqueToken()
-	if err != nil {
-		log.Printf("oauth token generate refresh token failed: %v", err)
-		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to issue tokens")
-		return
+	issueRefresh := clientAllowsGrantType(client, "refresh_token")
+	var (
+		refreshToken     string
+		refreshTokenHash sql.NullString
+	)
+	accessExpiresAt := now.Add(auth.OAuthAccessTokenTTL)
+	refreshExpiresAt := accessExpiresAt
+	if issueRefresh {
+		refreshToken, err = auth.GenerateOpaqueToken()
+		if err != nil {
+			log.Printf("oauth token generate refresh token failed: %v", err)
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to issue tokens")
+			return
+		}
+		refreshTokenHash = sql.NullString{String: auth.HashTokenSHA256(refreshToken), Valid: true}
+		refreshExpiresAt = now.Add(auth.OAuthRefreshTokenTTL)
 	}
 	grantID, err := auth.GenerateOpaqueToken()
 	if err != nil {
@@ -1280,9 +1332,9 @@ func (s *server) handleOAuthAuthorizationCodeGrant(w http.ResponseWriter, r *htt
 			SourceCodeHash:   sql.NullString{String: codeHash, Valid: true},
 			Scope:            authCode.Scope,
 			AccessTokenHash:  auth.HashTokenSHA256(accessToken),
-			RefreshTokenHash: auth.HashTokenSHA256(refreshToken),
-			AccessExpiresAt:  now.Add(auth.OAuthAccessTokenTTL).Format(db.FixedWidthRFC3339Layout),
-			RefreshExpiresAt: now.Add(auth.OAuthRefreshTokenTTL).Format(db.FixedWidthRFC3339Layout),
+			RefreshTokenHash: refreshTokenHash,
+			AccessExpiresAt:  accessExpiresAt.Format(db.FixedWidthRFC3339Layout),
+			RefreshExpiresAt: refreshExpiresAt.Format(db.FixedWidthRFC3339Layout),
 			CreatedAt:        nowStr,
 			LastUsedAt:       sql.NullString{String: nowStr, Valid: true},
 		})
@@ -1300,12 +1352,12 @@ func (s *server) handleOAuthAuthorizationCodeGrant(w http.ResponseWriter, r *htt
 		return
 	}
 	if replayed {
-		log.Printf("oauth authorization code concurrent replay detected for client_id=%q; revoked associated grant", client.ID)
+		log.Printf("oauth authorization code concurrent replay detected for client_id=%q; revoked associated grant", authCode.ClientID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "authorization code already used")
 		return
 	}
 
-	s.maybeCleanupOAuth(r.Context(), now)
+	s.maybeCleanupOAuth(now)
 
 	writeOAuthJSON(w, http.StatusOK, oauthTokenResponse{
 		AccessToken:  accessToken,
@@ -1316,43 +1368,35 @@ func (s *server) handleOAuthAuthorizationCodeGrant(w http.ResponseWriter, r *htt
 	})
 }
 
+type oauthGrantTxError struct {
+	status int
+	code   string
+	desc   string
+}
+
+func (e oauthGrantTxError) Error() string { return e.code + ": " + e.desc }
+
 func (s *server) handleOAuthRefreshTokenGrant(w http.ResponseWriter, r *http.Request, client sqlc.OauthClient) {
+	if !clientAllowsGrantType(client, "refresh_token") {
+		writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", "client is not authorized for refresh_token grant")
+		return
+	}
+
 	plainRefresh := r.PostForm.Get("refresh_token")
 	if plainRefresh == "" {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "refresh_token is required")
 		return
 	}
 
-	now := time.Now().UTC()
-	nowStr := now.Format(db.FixedWidthRFC3339Layout)
-	grant, err := s.deps.Queries.GetOAuthTokenByRefreshHash(r.Context(), auth.HashTokenSHA256(plainRefresh))
-	if err != nil || grant.ClientID != client.ID {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid refresh token")
-		return
-	}
-	if grant.RevokedAt.Valid && strings.TrimSpace(grant.RevokedAt.String) != "" {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh token revoked")
-		return
-	}
-	if grant.RefreshExpiresAt <= nowStr {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh token expired")
-		return
-	}
-
-	effectiveScope := grant.Scope
-	if rawScope := strings.TrimSpace(r.PostForm.Get("scope")); rawScope != "" {
-		reqScope, serr := auth.ParseAndValidateScopes(rawScope, false)
-		if serr != nil || !auth.IsScopeSubset(reqScope, grant.Scope) {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "requested scope exceeds original grant")
+	rawScope := strings.TrimSpace(r.PostForm.Get("scope"))
+	var parsedReqScope string
+	if rawScope != "" {
+		var serr error
+		parsedReqScope, serr = auth.ParseAndValidateScopes(rawScope, false)
+		if serr != nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "requested scope is invalid")
 			return
 		}
-		effectiveScope = reqScope
-	}
-
-	user, err := s.deps.Queries.GetUserByID(r.Context(), grant.UserID)
-	if err != nil || user.IsStub == 1 || !s.isEmailAllowed(user.Email) {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user is not permitted")
-		return
 	}
 
 	newAccessToken, err := auth.GenerateOpaqueToken()
@@ -1362,45 +1406,102 @@ func (s *server) handleOAuthRefreshTokenGrant(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	var refreshed bool
+	// Confidential clients keep non-rotating refresh tokens (required for Gemini persistent linking);
+	// public ("none") clients rotate refresh tokens on every refresh per OAuth 2.1 §4.3.1.
+	rotateRefresh := client.TokenEndpointAuthMethod == auth.OAuthAuthMethodNone
+	returnedRefresh := plainRefresh
+	if rotateRefresh {
+		rotated, gerr := auth.GenerateOpaqueToken()
+		if gerr != nil {
+			log.Printf("oauth refresh generate rotated refresh token failed: %v", gerr)
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to refresh token")
+			return
+		}
+		returnedRefresh = rotated
+	}
+	returnedRefreshHash := sql.NullString{String: auth.HashTokenSHA256(returnedRefresh), Valid: true}
+	lookupHash := sql.NullString{String: auth.HashTokenSHA256(plainRefresh), Valid: true}
+
+	now := time.Now().UTC()
+	nowStr := now.Format(db.FixedWidthRFC3339Layout)
+
+	var effectiveScope string
 	err = s.runWriteTx(r.Context(), func(txCtx context.Context, q *sqlc.Queries) error {
-		affected, uerr := q.RefreshOAuthToken(txCtx, sqlc.RefreshOAuthTokenParams{
+		grant, gerr := q.GetOAuthTokenByRefreshHash(txCtx, lookupHash)
+		if gerr != nil || grant.ClientID != client.ID {
+			return oauthGrantTxError{http.StatusBadRequest, "invalid_grant", "invalid refresh token"}
+		}
+		if grant.RevokedAt.Valid && strings.TrimSpace(grant.RevokedAt.String) != "" {
+			return oauthGrantTxError{http.StatusBadRequest, "invalid_grant", "refresh token revoked"}
+		}
+		if grant.RefreshExpiresAt <= nowStr {
+			return oauthGrantTxError{http.StatusBadRequest, "invalid_grant", "refresh token expired"}
+		}
+
+		createdAt, perr := parseRFC3339Flexible(grant.CreatedAt)
+		if perr != nil {
+			return oauthGrantTxError{http.StatusBadRequest, "invalid_grant", "invalid grant timestamp"}
+		}
+		maxGrantExpiry := createdAt.UTC().Add(auth.OAuthMaxGrantLifetime)
+		if !maxGrantExpiry.After(now) {
+			return oauthGrantTxError{http.StatusBadRequest, "invalid_grant", "grant reached maximum lifetime"}
+		}
+		nextRefreshExpiry := now.Add(auth.OAuthRefreshTokenTTL)
+		if nextRefreshExpiry.After(maxGrantExpiry) {
+			nextRefreshExpiry = maxGrantExpiry
+		}
+
+		effectiveScope = grant.Scope
+		if parsedReqScope != "" {
+			if !auth.IsScopeSubset(parsedReqScope, grant.Scope) {
+				return oauthGrantTxError{http.StatusBadRequest, "invalid_scope", "requested scope exceeds original grant"}
+			}
+			effectiveScope = parsedReqScope
+		}
+
+		user, uerr := q.GetUserByID(txCtx, grant.UserID)
+		if uerr != nil || user.IsStub == 1 || !s.isEmailAllowed(user.Email) {
+			return oauthGrantTxError{http.StatusBadRequest, "invalid_grant", "user is not permitted"}
+		}
+
+		affected, rerr := q.RefreshOAuthToken(txCtx, sqlc.RefreshOAuthTokenParams{
 			AccessTokenHash:    auth.HashTokenSHA256(newAccessToken),
+			RefreshTokenHash:   returnedRefreshHash,
 			AccessExpiresAt:    now.Add(auth.OAuthAccessTokenTTL).Format(db.FixedWidthRFC3339Layout),
-			RefreshExpiresAt:   now.Add(auth.OAuthRefreshTokenTTL).Format(db.FixedWidthRFC3339Layout),
+			RefreshExpiresAt:   nextRefreshExpiry.Format(db.FixedWidthRFC3339Layout),
 			Scope:              effectiveScope,
 			LastUsedAt:         sql.NullString{String: nowStr, Valid: true},
 			ID:                 grant.ID,
 			RefreshExpiresAt_2: nowStr,
+			Scope_2:            grant.Scope,
 		})
-		if uerr != nil {
-			return uerr
+		if rerr != nil {
+			return rerr
 		}
 		if affected == 0 {
-			return nil
+			return oauthGrantTxError{http.StatusBadRequest, "invalid_grant", "refresh token is no longer active"}
 		}
-		refreshed = true
 		return q.TouchOAuthClientLastUsed(txCtx, sqlc.TouchOAuthClientLastUsedParams{
 			LastUsedAt: sql.NullString{String: nowStr, Valid: true},
 			ID:         client.ID,
 		})
 	})
 	if err != nil {
+		var txErr oauthGrantTxError
+		if errors.As(err, &txErr) {
+			writeOAuthError(w, txErr.status, txErr.code, txErr.desc)
+			return
+		}
 		log.Printf("oauth refresh tx failed: %v", err)
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to refresh token")
 		return
 	}
-	if !refreshed {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh token is no longer active")
-		return
-	}
 
-	// Non-rotating refresh token: return the exact same refresh_token with extended 90-day sliding expiry.
 	writeOAuthJSON(w, http.StatusOK, oauthTokenResponse{
 		AccessToken:  newAccessToken,
 		TokenType:    "Bearer",
 		ExpiresIn:    int(auth.OAuthAccessTokenTTL.Seconds()),
-		RefreshToken: plainRefresh,
+		RefreshToken: returnedRefresh,
 		Scope:        effectiveScope,
 	})
 }
@@ -1449,8 +1550,9 @@ func (s *server) handleOAuthRevoke(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) lookupGrantForRevocation(ctx context.Context, hash, hint string) (sqlc.OauthToken, error) {
+	nullHash := sql.NullString{String: hash, Valid: true}
 	if hint == "refresh_token" {
-		if g, err := s.deps.Queries.GetOAuthTokenByRefreshHash(ctx, hash); err == nil {
+		if g, err := s.deps.Queries.GetOAuthTokenByRefreshHash(ctx, nullHash); err == nil {
 			return g, nil
 		}
 		return s.deps.Queries.GetOAuthTokenByAccessHash(ctx, hash)
@@ -1458,7 +1560,7 @@ func (s *server) lookupGrantForRevocation(ctx context.Context, hash, hint string
 	if g, err := s.deps.Queries.GetOAuthTokenByAccessHash(ctx, hash); err == nil {
 		return g, nil
 	}
-	return s.deps.Queries.GetOAuthTokenByRefreshHash(ctx, hash)
+	return s.deps.Queries.GetOAuthTokenByRefreshHash(ctx, nullHash)
 }
 
 func (s *server) handleListOAuthApps(ctx context.Context, _ *struct{}) (*oauthAppsOutput, error) {
@@ -1529,16 +1631,28 @@ func (s *server) handleRevokeOAuthApp(ctx context.Context, in *revokeOAuthAppInp
 	return out, nil
 }
 
-func (s *server) maybeCleanupOAuth(ctx context.Context, now time.Time) {
+func (s *server) maybeCleanupOAuth(now time.Time) {
 	s.oauthCleanupMu.Lock()
-	if !s.lastOAuthCleanup.IsZero() && now.Sub(s.lastOAuthCleanup) < oauthCleanupInterval {
+	if s.oauthCleanupRunning || (!s.lastOAuthCleanup.IsZero() && now.Sub(s.lastOAuthCleanup) < oauthCleanupInterval) {
 		s.oauthCleanupMu.Unlock()
 		return
 	}
-	s.lastOAuthCleanup = now
+	s.oauthCleanupRunning = true
 	s.oauthCleanupMu.Unlock()
 
-	if err := s.cleanupExpiredOAuthData(ctx, now); err != nil {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), oauthCleanupTimeout)
+	defer cancel()
+
+	err := s.cleanupExpiredOAuthData(cleanupCtx, now)
+
+	s.oauthCleanupMu.Lock()
+	s.oauthCleanupRunning = false
+	if err == nil {
+		s.lastOAuthCleanup = now
+	}
+	s.oauthCleanupMu.Unlock()
+
+	if err != nil {
 		log.Printf("oauth opportunistic cleanup failed: %v", err)
 	}
 }
@@ -1568,7 +1682,10 @@ func (s *server) cleanupExpiredOAuthData(ctx context.Context, now time.Time) err
 	}); err != nil {
 		return err
 	}
-	if _, err := s.deps.Queries.DeleteUnusedOAuthClients(ctx, unusedClientCutoff); err != nil {
+	if _, err := s.deps.Queries.DeleteUnusedOAuthClients(ctx, sqlc.DeleteUnusedOAuthClientsParams{
+		CreatedAt: unusedClientCutoff,
+		ExpiresAt: nowStr,
+	}); err != nil {
 		return err
 	}
 	return nil

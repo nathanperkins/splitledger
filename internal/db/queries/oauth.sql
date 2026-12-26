@@ -1,8 +1,8 @@
 -- name: CreateOAuthClient :one
 INSERT INTO oauth_clients (
-    id, client_name, client_secret_hash, redirect_uris_json, token_endpoint_auth_method, created_at
+    id, client_name, client_secret_hash, redirect_uris_json, grant_types_json, scope, token_endpoint_auth_method, created_at
 )
-VALUES (?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetOAuthClient :one
@@ -76,11 +76,12 @@ WHERE id = ? AND user_id = ? AND revoked_at IS NULL;
 -- name: RefreshOAuthToken :execrows
 UPDATE oauth_tokens
 SET access_token_hash = ?,
+    refresh_token_hash = ?,
     access_expires_at = ?,
     refresh_expires_at = ?,
     scope = ?,
     last_used_at = ?
-WHERE id = ? AND revoked_at IS NULL AND refresh_expires_at > ?;
+WHERE id = ? AND revoked_at IS NULL AND refresh_expires_at > ? AND scope = ?;
 
 -- name: TouchOAuthTokenLastUsed :exec
 UPDATE oauth_tokens
@@ -120,6 +121,9 @@ WHERE (revoked_at IS NOT NULL AND revoked_at <= ?)
 DELETE FROM oauth_clients
 WHERE last_used_at IS NULL
   AND created_at <= ?
-  AND NOT EXISTS (SELECT 1 FROM oauth_pending_auths p WHERE p.client_id = oauth_clients.id)
+  AND NOT EXISTS (
+      SELECT 1 FROM oauth_pending_auths p
+      WHERE p.client_id = oauth_clients.id AND p.expires_at > ?
+  )
   AND NOT EXISTS (SELECT 1 FROM oauth_auth_codes c WHERE c.client_id = oauth_clients.id)
   AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.client_id = oauth_clients.id);

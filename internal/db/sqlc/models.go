@@ -246,6 +246,8 @@ type OauthClient struct {
 	ClientName              string         `json:"client_name"`
 	ClientSecretHash        sql.NullString `json:"client_secret_hash"`
 	RedirectUrisJson        string         `json:"redirect_uris_json"`
+	GrantTypesJson          string         `json:"grant_types_json"`
+	Scope                   string         `json:"scope"`
 	TokenEndpointAuthMethod string         `json:"token_endpoint_auth_method"`
 	CreatedAt               string         `json:"created_at"`
 	LastUsedAt              sql.NullString `json:"last_used_at"`
@@ -270,7 +272,7 @@ type OauthToken struct {
 	SourceCodeHash   sql.NullString `json:"source_code_hash"`
 	Scope            string         `json:"scope"`
 	AccessTokenHash  string         `json:"access_token_hash"`
-	RefreshTokenHash string         `json:"refresh_token_hash"`
+	RefreshTokenHash sql.NullString `json:"refresh_token_hash"`
 	AccessExpiresAt  string         `json:"access_expires_at"`
 	RefreshExpiresAt string         `json:"refresh_expires_at"`
 	RevokedAt        sql.NullString `json:"revoked_at"`

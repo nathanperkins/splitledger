@@ -222,6 +222,7 @@ func TestValidateBearerToken(t *testing.T) {
 	}
 	_, err = q.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
 		ID: "c1", ClientName: "Gemini", RedirectUrisJson: `["https://oauth-redirect.googleusercontent.com/r/app"]`,
+		GrantTypesJson: `["authorization_code","refresh_token"]`, Scope: "",
 		TokenEndpointAuthMethod: OAuthAuthMethodNone, CreatedAt: nowStr,
 	})
 	if err != nil {
@@ -232,7 +233,8 @@ func TestValidateBearerToken(t *testing.T) {
 	rawRefresh, _ := GenerateOpaqueToken()
 	_, err = q.CreateOAuthToken(ctx, sqlc.CreateOAuthTokenParams{
 		ID: "g1", ClientID: "c1", UserID: "u_alex", Scope: "ledger:read ledger:write",
-		AccessTokenHash: HashTokenSHA256(rawAccess), RefreshTokenHash: HashTokenSHA256(rawRefresh),
+		AccessTokenHash:  HashTokenSHA256(rawAccess),
+		RefreshTokenHash: sql.NullString{String: HashTokenSHA256(rawRefresh), Valid: true},
 		AccessExpiresAt:  now.Add(time.Hour).Format(db.FixedWidthRFC3339Layout),
 		RefreshExpiresAt: now.Add(90 * 24 * time.Hour).Format(db.FixedWidthRFC3339Layout),
 		CreatedAt:        nowStr,
@@ -272,7 +274,8 @@ func TestValidateBearerToken(t *testing.T) {
 	stubRefresh, _ := GenerateOpaqueToken()
 	_, err = q.CreateOAuthToken(ctx, sqlc.CreateOAuthTokenParams{
 		ID: "g_stub", ClientID: "c1", UserID: "u_stub", Scope: "ledger:read",
-		AccessTokenHash: HashTokenSHA256(stubAccess), RefreshTokenHash: HashTokenSHA256(stubRefresh),
+		AccessTokenHash:  HashTokenSHA256(stubAccess),
+		RefreshTokenHash: sql.NullString{String: HashTokenSHA256(stubRefresh), Valid: true},
 		AccessExpiresAt:  now.Add(time.Hour).Format(db.FixedWidthRFC3339Layout),
 		RefreshExpiresAt: now.Add(90 * 24 * time.Hour).Format(db.FixedWidthRFC3339Layout),
 		CreatedAt:        nowStr,
