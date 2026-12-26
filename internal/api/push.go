@@ -151,6 +151,9 @@ func (s *server) notifyGroup(ctx context.Context, groupID, actorUserID string, m
 	s.enqueueGroupPush(ctx, groupID, actorUserID, msg, nil)
 }
 
+// notifyGroupWithURL enqueues a debounced group push notification.
+// When non-nil, urlForUser runs inside a BEGIN IMMEDIATE transaction on first
+// enqueue and must not query s.deps.DB.
 func (s *server) notifyGroupWithURL(ctx context.Context, groupID, actorUserID string, msg push.Message, urlForUser func(userID string) string) {
 	s.enqueueGroupPush(ctx, groupID, actorUserID, msg, urlForUser)
 }

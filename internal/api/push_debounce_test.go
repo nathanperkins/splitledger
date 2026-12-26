@@ -732,6 +732,9 @@ func TestDebouncedPushWorkerFlushesOverdueOnStartupAndStopsCleanly(t *testing.T)
 	if len(got) != 2 || got[0].msg.Body != "Crash recovery" {
 		t.Fatalf("expected overdue burst flushed on worker startup, got %+v", got)
 	}
+	if n := f.countPending(t); n != 0 {
+		t.Fatalf("expected pending_push_notifications empty after startup flush, got %d", n)
+	}
 }
 
 func TestDebouncedPushBlankActorNameFallsBackToSomeone(t *testing.T) {
@@ -748,5 +751,172 @@ func TestDebouncedPushBlankActorNameFallsBackToSomeone(t *testing.T) {
 	}
 	if msg.Title != "Fallback Group" || msg.Body != "Someone made 4 updates" || msg.URL != "/groups/g_a/activity" || msg.Tag != "group-activity-g_a-u_blank" {
 		t.Fatalf("unexpected fallback summary message: %+v", msg)
+	}
+}
+
+func TestDebouncedPushFlushCancelRequeuesRemaining(t *testing.T) {
+	f := newDebounceFixture(t, true)
+	t0 := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	if err := enqueueGroupPushAt(context.Background(), f.sqlDB, f.groupA.ID, f.alex.ID, push.Message{
+		Title: "Household", Body: "First burst", URL: groupLedgerURL(f.groupA.ID), Tag: "b1",
+	}, nil, t0, PushDebounceIdle, PushDebounceMaxWait); err != nil {
+		t.Fatalf("enqueue first burst: %v", err)
+	}
+	if err := enqueueGroupPushAt(context.Background(), f.sqlDB, f.groupB.ID, f.sam.ID, push.Message{
+		Title: "Tahoe Trip", Body: "Second burst", URL: groupLedgerURL(f.groupB.ID), Tag: "b2",
+	}, nil, t0.Add(time.Second), PushDebounceIdle, PushDebounceMaxWait); err != nil {
+		t.Fatalf("enqueue second burst: %v", err)
+	}
+
+	flushCtx, cancel := context.WithCancel(context.Background())
+	var once sync.Once
+	f.sender.onSend = func(_ context.Context, _ push.Subscription, _ push.Message) error {
+		once.Do(cancel)
+		return nil
+	}
+
+	delivered := flushPendingPushNotificationsAt(flushCtx, f.sqlDB, f.pushSvc, t0.Add(2*time.Minute), true)
+	if delivered != 1 {
+		t.Fatalf("delivered = %d, want 1 before ctx cancel stopped loop", delivered)
+	}
+	if n := f.countPending(t); n != 1 {
+		t.Fatalf("expected 1 remaining burst re-queued, got %d", n)
+	}
+
+	var remGroup, remActor, remBody, remSendAfter string
+	if err := f.sqlDB.QueryRowContext(
+		context.Background(),
+		`SELECT group_id, actor_user_id, body, send_after FROM pending_push_notifications`,
+	).Scan(&remGroup, &remActor, &remBody, &remSendAfter); err != nil {
+		t.Fatalf("query requeued row: %v", err)
+	}
+	if remGroup != f.groupB.ID || remActor != f.sam.ID || remBody != "Second burst" {
+		t.Fatalf("unexpected requeued row: group=%q actor=%q body=%q", remGroup, remActor, remBody)
+	}
+	wantSendAfter := t0.Add(2 * time.Minute).Format(db.FixedWidthRFC3339Layout)
+	if remSendAfter != wantSendAfter {
+		t.Fatalf("requeued send_after = %q, want %q", remSendAfter, wantSendAfter)
+	}
+
+	// Next healthy flush delivers the re-queued burst and drains the queue.
+	f.sender.onSend = nil
+	f.sender.reset()
+	if n := flushPendingPushNotificationsAt(context.Background(), f.sqlDB, f.pushSvc, t0.Add(2*time.Minute), false); n != 1 {
+		t.Fatalf("second flush delivered = %d, want 1", n)
+	}
+	got := f.sender.events()
+	if len(got) != 2 || got[0].msg.Body != "Second burst" {
+		t.Fatalf("expected second burst delivered after requeue, got %+v", got)
+	}
+	if n := f.countPending(t); n != 0 {
+		t.Fatalf("expected empty queue after second flush, got %d", n)
+	}
+}
+
+func TestDebouncedPushLongActorNamePreservesUpdateCount(t *testing.T) {
+	longName := strings.Repeat("A", 300)
+	msg, _ := buildPendingPushPayload(pendingPushNotification{
+		groupID:     "g_a",
+		actorUserID: "u_long",
+		eventCount:  7,
+		actorName:   longName,
+		groupName:   "Household",
+	})
+	if !strings.HasSuffix(msg.Body, " made 7 updates") {
+		t.Fatalf("summary body clipped update count: %q", msg.Body)
+	}
+	wantPrefix := strings.Repeat("A", maxPushActorNameRunes) + " made 7 updates"
+	if msg.Body != wantPrefix {
+		t.Fatalf("got body %q (len=%d), want %q (len=%d)", msg.Body, len(msg.Body), wantPrefix, len(wantPrefix))
+	}
+}
+
+func TestDebouncedPushEmptyActorFallbackAndNewMemberURLFallback(t *testing.T) {
+	f := newDebounceFixture(t, true)
+	ctx := context.Background()
+
+	// 1. Empty actorUserID bypasses debounce and delivers immediately.
+	s := &server{deps: Deps{DB: f.sqlDB, Queries: f.q, Push: f.pushSvc}}
+	s.notifyGroup(ctx, f.groupA.ID, "", push.Message{
+		Title: "Household", Body: "System alert", URL: "/groups/g_a/ledger", Tag: "sys-1",
+	})
+	if got := f.sender.events(); len(got) != 3 || got[0].msg.Body != "System alert" {
+		t.Fatalf("expected immediate delivery to all 3 members for empty actor, got %+v", got)
+	}
+	if n := f.countPending(t); n != 0 {
+		t.Fatalf("expected 0 pending rows after empty-actor fallback, got %d", n)
+	}
+
+	// 2. Single-event user_urls_json falls back to msg.URL for a member who joins after enqueue.
+	f.sender.reset()
+	t0 := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	err := enqueueGroupPushAt(ctx, f.sqlDB, f.groupA.ID, f.alex.ID, push.Message{
+		Title: "Household", Body: "Single event", URL: "/groups/g_a/ledger", Tag: "single-1",
+	}, func(userID string) string {
+		if userID == f.sam.ID {
+			return "/groups/g_a/settlements/cp_sam"
+		}
+		return "/groups/g_a/ledger"
+	}, t0, PushDebounceIdle, PushDebounceMaxWait)
+	if err != nil {
+		t.Fatalf("enqueue single event: %v", err)
+	}
+
+	now := db.NowRFC3339()
+	newMember, err := f.q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID: "u_late", Email: "late@example.com", Name: "Late", CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create late member: %v", err)
+	}
+	if err := f.q.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
+		GroupID: f.groupA.ID, UserID: newMember.ID, Role: "member", JoinedAt: now,
+	}); err != nil {
+		t.Fatalf("add late member: %v", err)
+	}
+	if _, err := f.q.UpsertPushSubscription(ctx, sqlc.UpsertPushSubscriptionParams{
+		ID: "ps_late", UserID: newMember.ID, Endpoint: "https://push.example.com/late",
+		P256dh: "p256dh-late", Auth: "auth-late", UserAgent: "test", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("subscribe late member: %v", err)
+	}
+
+	if n := flushPendingPushNotificationsAt(ctx, f.sqlDB, f.pushSvc, t0.Add(2*time.Minute), false); n != 1 {
+		t.Fatalf("flushed = %d, want 1", n)
+	}
+	urlByUser := make(map[string]string)
+	for _, ev := range f.sender.events() {
+		urlByUser[ev.sub.UserID] = ev.msg.URL
+	}
+	if urlByUser[f.sam.ID] != "/groups/g_a/settlements/cp_sam" {
+		t.Fatalf("expected sam per-user url preserved, got %+v", urlByUser)
+	}
+	if urlByUser[newMember.ID] != "/groups/g_a/ledger" {
+		t.Fatalf("expected newly joined member to fall back to msg.URL, got %+v", urlByUser)
+	}
+}
+
+func TestDebouncedPushFirstEventClampsMaxWait(t *testing.T) {
+	f := newDebounceFixture(t, true)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	if err := enqueueGroupPushAt(ctx, f.sqlDB, f.groupA.ID, f.alex.ID, push.Message{
+		Title: "Household", Body: "Clamped", URL: "/groups/g_a/ledger", Tag: "clamp-1",
+	}, nil, t0, 5*time.Minute, 90*time.Second); err != nil {
+		t.Fatalf("enqueue clamped: %v", err)
+	}
+	var sendAfter string
+	if err := f.sqlDB.QueryRowContext(
+		ctx,
+		`SELECT send_after FROM pending_push_notifications WHERE group_id = ? AND actor_user_id = ?`,
+		f.groupA.ID, f.alex.ID,
+	).Scan(&sendAfter); err != nil {
+		t.Fatalf("query send_after: %v", err)
+	}
+	want := t0.Add(90 * time.Second).Format(db.FixedWidthRFC3339Layout)
+	if sendAfter != want {
+		t.Fatalf("first-event send_after = %q, want clamped maxWait %q", sendAfter, want)
 	}
 }

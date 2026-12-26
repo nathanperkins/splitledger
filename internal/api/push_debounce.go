@@ -23,9 +23,12 @@ const (
 	// PushDebounceTickInterval is the default background worker poll interval.
 	PushDebounceTickInterval = 10 * time.Second
 
-	pushEnqueueTimeout = 3 * time.Second
-	pushClaimTimeout   = 3 * time.Second
-	pushTickTimeout    = 15 * time.Second
+	pushEnqueueTimeout    = 3 * time.Second
+	pushClaimTimeout      = 3 * time.Second
+	pushRequeueTimeout    = 2 * time.Second
+	pushTickTimeout       = 15 * time.Second
+	maxPushActorNameRunes = 80
+	maxUserURLsJSONBytes  = 64 << 10
 )
 
 type pendingPushNotification struct {
@@ -135,11 +138,17 @@ func enqueueGroupPushAt(
 				if marshalErr != nil {
 					return fmt.Errorf("marshal per-user push urls: %w", marshalErr)
 				}
-				userURLsJSON = sql.NullString{String: string(encoded), Valid: true}
+				if len(encoded) <= maxUserURLsJSONBytes {
+					userURLsJSON = sql.NullString{String: string(encoded), Valid: true}
+				}
 			}
 		}
 
-		sendAfter := nowUTC.Add(idle).Format(db.FixedWidthRFC3339Layout)
+		delay := idle
+		if maxWait < delay {
+			delay = maxWait
+		}
+		sendAfter := nowUTC.Add(delay).Format(db.FixedWidthRFC3339Layout)
 		if _, err := conn.ExecContext(
 			ctx,
 			`INSERT INTO pending_push_notifications (
@@ -315,6 +324,8 @@ func buildPendingPushPayload(item pendingPushNotification) (push.Message, func(u
 	actorName := strings.TrimSpace(item.actorName)
 	if actorName == "" {
 		actorName = "Someone"
+	} else {
+		actorName = truncateRunes(actorName, maxPushActorNameRunes)
 	}
 	groupName := strings.TrimSpace(item.groupName)
 	if groupName == "" {
@@ -330,6 +341,53 @@ func buildPendingPushPayload(item pendingPushNotification) (push.Message, func(u
 		Tag:   "group-activity-" + item.groupID + "-" + item.actorUserID,
 	}
 	return msg, nil
+}
+
+func requeuePendingPushNotifications(sqlDB *sql.DB, items []pendingPushNotification, now time.Time) {
+	if sqlDB == nil || len(items) == 0 {
+		return
+	}
+	requeueCtx, cancel := context.WithTimeout(context.Background(), pushRequeueTimeout)
+	defer cancel()
+
+	conn, err := sqlDB.Conn(requeueCtx)
+	if err != nil {
+		log.Printf("push: requeue acquire connection failed for %d burst(s): %v", len(items), err)
+		return
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(requeueCtx, "BEGIN IMMEDIATE"); err != nil {
+		log.Printf("push: requeue begin tx failed for %d burst(s): %v", len(items), err)
+		return
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	nowStr := now.UTC().Format(db.FixedWidthRFC3339Layout)
+	for _, item := range items {
+		if _, err := conn.ExecContext(
+			requeueCtx,
+			`INSERT OR IGNORE INTO pending_push_notifications (
+				group_id, actor_user_id, first_at, send_after, event_count,
+				actor_name, group_name, title, body, url, tag, user_urls_json
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			item.groupID, item.actorUserID, item.firstAt, nowStr, item.eventCount,
+			item.actorName, item.groupName, item.title, item.body, item.url, item.tag, item.userURLsJSON,
+		); err != nil {
+			log.Printf("push: requeue insert failed for group=%s actor=%s: %v", item.groupID, item.actorUserID, err)
+		}
+	}
+
+	if _, err := conn.ExecContext(requeueCtx, "COMMIT"); err != nil {
+		log.Printf("push: requeue commit failed for %d burst(s): %v", len(items), err)
+		return
+	}
+	committed = true
 }
 
 func flushPendingPushNotificationsAt(ctx context.Context, sqlDB *sql.DB, pushSvc *push.Service, now time.Time, flushAll bool) int {
@@ -350,9 +408,13 @@ func flushPendingPushNotificationsAt(ctx context.Context, sqlDB *sql.DB, pushSvc
 	}
 
 	// SQLite connection and write lock are released before any Web Push HTTP calls run.
-	for _, item := range claimed {
+	for i, item := range claimed {
+		if ctx.Err() != nil {
+			requeuePendingPushNotifications(sqlDB, claimed[i:], now)
+			return i
+		}
 		msg, urlForUser := buildPendingPushPayload(item)
-		pushSvc.NotifyGroupWithURL(ctx, item.groupID, item.actorUserID, msg, urlForUser)
+		pushSvc.NotifyGroupWithURLContext(ctx, item.groupID, item.actorUserID, msg, urlForUser)
 	}
 	return len(claimed)
 }
