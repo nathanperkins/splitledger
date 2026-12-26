@@ -242,6 +242,13 @@ func csrfOriginMiddlewareWithOptions(mcpEnabled bool) func(http.Handler) http.Ha
 					return
 				}
 				if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+					// Privacy-hardened browsers/popups may send Origin: null on the same-origin
+					// consent form POST; handleOAuthAuthorizeDecision enforces a double-submit
+					// HMAC CSRF cookie bound to user_id and pending_auth_id.
+					if mcpEnabled && r.URL.Path == "/oauth/authorize/decision" && origin == "null" {
+						next.ServeHTTP(w, r)
+						return
+					}
 					u, err := url.Parse(origin)
 					if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
 						http.Error(w, "cross-origin request forbidden", http.StatusForbidden)
