@@ -265,7 +265,7 @@ Shipped in v1 alongside OAuth (with a small "Connected AI Apps" + "Copy MCP URL"
 
 ## 7. Curated MCP Tool Surface
 
-Rather than dumping all 50+ REST endpoints from `api/openapi.json`, `/mcp` exposes a curated set of **24 semantic tools** (**11 read + 13 write**) focused strictly on evaluating and managing expenses, implemented as thin wrappers inside `internal/api` calling existing `*server` handler methods with `auth.WithUser(ctx, user)`.
+Rather than dumping all 50+ REST endpoints from `api/openapi.json`, `/mcp` exposes a curated set of **31 semantic tools** (**13 read + 18 write**) focused strictly on evaluating and managing expenses and recurring bills, implemented as thin wrappers inside `internal/api` calling existing `*server` handler methods with `auth.WithUser(ctx, user)`.
 
 ### 7.1 Server Instructions
 At initialization, the MCP server advertises explicit `Instructions` guiding models to:
@@ -273,8 +273,9 @@ At initialization, the MCP server advertises explicit `Instructions` guiding mod
 - Pass human-readable decimal amounts (never pre-multiply into cents/minor units); the server handles exact conversion for `USD` (2 decimals) and `JPY` (0 decimals).
 - Use `get_monthly_spending` (`month` or 1–12 month `from_month`/`to_month`) for unrestricted trend analysis and `search_expenses` (`sort_by`, server-computed `summary`, metadata-audit fields) for in-window item evaluation.
 - For statement reconciliation, follow `list_recurring_bills` → `search_expenses` → `check_duplicate_expenses` (batch `candidates`, 1–25) → `confirm_recurring_bill` / `add_refunds` / `add_expenses`.
+- To recognize and set up recurring bills, inspect repeated charges via `search_expenses`, check `list_recurring_bills` to avoid duplicates, create the rule with `create_recurring_bill` (optionally passing `link_expense_ids` atomically), and link past matching in-window charges with `list_linkable_recurring_expenses` / `link_expenses_to_recurring_bill`.
 - Treat `possible_duplicate` responses from `add_expenses` seriously — surface the matching expense(s) to the user and only retry with `force: true` after confirmation.
-- Confirm before calling destructive or settlement tools (`add_expenses`, `update_expenses`, `delete_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `record_settlement`, `delete_settlement`, `confirm_recurring_bill`, `skip_recurring_bill`, `update_group_categories`, `add_comments`).
+- Confirm before calling destructive or settlement tools (`add_expenses`, `update_expenses`, `delete_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `record_settlement`, `delete_settlement`, `confirm_recurring_bill`, `skip_recurring_bill`, `create_recurring_bill`, `update_recurring_bill`, `stop_recurring_bill`, `link_expenses_to_recurring_bill`, `unlink_expenses_from_recurring_bill`, `update_group_categories`, `add_comments`).
 - Respect `mcp_window` metadata when summarizing results — if a user asks for older line-item details outside the window, explain the MCP history limit and link them to the PWA rather than claiming no expenses exist.
 - Include clickable SplitLedger web URLs returned in tool results when summarizing items.
 
@@ -294,6 +295,8 @@ At initialization, the MCP server advertises explicit `Instructions` guiding mod
 | `get_expense_detail` | Full detail for one expense **within the [Section 7.6](#76-data-visibility-window) window** (returns `outside_mcp_window` + PWA deep link if outside) including splits, optional `items[]`/`tax`/`tip`, linked refunds, comments, reactions, FX metadata, and chronological edit history. Excludes raw receipt image bytes. |
 | `get_monthly_spending` | **Unrestricted aggregated trends:** tag- and category-based net spending totals for either a single `month` (`YYYY-MM`) or an inclusive 1–12 month range (`from_month` + `to_month`). Returns aggregate totals only — never individual line-item payees, descriptions, notes, or merchants. |
 | `list_recurring_bills` | Lists active recurring rules and current due/upcoming/linked status for a group (any linked historical expense details respect [Section 7.6](#76-data-visibility-window)). |
+| `get_recurring_bill` | Full detail for one active or stopped recurring bill rule plus linked in-window expenses and stats computed strictly over visible instances. Out-of-window linked expenses are never leaked and are counted in `hidden_out_of_window_count`. |
+| `list_linkable_recurring_expenses` | Lists up to 50 non-deleted in-window expenses not currently linked to a recurring bill rule, ranked by payee/description similarity (optional `query`/`limit`). Reports query-independent `hidden_out_of_window_count`. |
 | `check_duplicate_expenses` | Batch-checks 1–25 candidate charges (`candidates[]`: `{ date, amount, currency?, payee?, description?, exclude_expense_id? }`) against a single group snapshot. Matches outside the [Section 7.6](#76-data-visibility-window) window return `{ outside_mcp_window: true }` without exposing item details. |
 | `get_venmo_settle_link` | Generates a Venmo settle-up link for a `USD` group (returns a clear error explaining Venmo is `USD`-only for non-`USD` groups, matching [multi-currency-fx.md](./multi-currency-fx.md)). |
 | `list_activity_events` | Lists recent group activity events with cursor pagination, strictly filtered by [Section 7.6](#76-data-visibility-window) (excludes out-of-window expense/refund events and excluded surfaces like `import_batch`/`invite_created`, and recursively scrubs `receipt_uri` from `before_json`/`after_json`). |
@@ -302,7 +305,7 @@ At initialization, the MCP server advertises explicit `Instructions` guiding mod
 
 ### 7.4 Write Tools (`scope: ledger:write`, `readOnlyHint: false`)
 
-All write tools record standard `activity_logs` entries attributed to the authenticated user, preserve all settlement-line and zero-sum invariants, and run batch items (1–25 per call) independently in atomic transactions so one invalid or out-of-window item never poisons valid entries.
+All write tools record standard `activity_logs` entries attributed to the authenticated user (with `source = 'mcp'` and sanitized `oauth_client_name` snapshot) and preserve all settlement-line and zero-sum invariants. Per-item batch tools (1–25 per call) run each item independently in its own atomic transaction so one invalid or out-of-window item never poisons valid entries, whereas `link_expenses_to_recurring_bill` and `unlink_expenses_from_recurring_bill` accept 1–200 expense IDs and run all-or-nothing atomically in a single transaction.
 
 | Tool | Annotations | Purpose & Notes |
 |---|---|---|
@@ -317,6 +320,11 @@ All write tools record standard `activity_logs` entries attributed to the authen
 | `delete_settlement` | `destructiveHint: true` | Undoes a recent or open-cycle settlement (and any latest settlement checkpoints it stamped), restoring member balances and reconciling post-settlement adjustments. Rejects older historical checkpoints outside [Section 7.6](#76-data-visibility-window) with `outside_mcp_window`. |
 | `confirm_recurring_bill` | `destructiveHint: true` | Confirms a due recurring bill instance. Inputs: `group_id`, `rule_id`, `expected_run_date` (`YYYY-MM-DD` idempotency guard), and optional overrides (`amount`, `date`, `paid_by`, `note`). |
 | `skip_recurring_bill` | `destructiveHint: true` | Skips the current occurrence of an active recurring bill rule and advances `next_run_date` (optional `expected_run_date` idempotency guard). |
+| `create_recurring_bill` | `destructiveHint: true` | Creates a recurring bill schedule (`weekly`, `biweekly`, `monthly`, `quarterly`, `yearly`) with decimal `amount`, `paid_by`, optional `icon` (empty inherits category default), `category` (auto-suggested if omitted), `tags`, `split_mode`/`splits`, `day_of_month`, `next_run_date`, and optional atomic `link_expense_ids` (rolls back rule creation if any ID is invalid or outside [Section 7.6](#76-data-visibility-window)). |
+| `update_recurring_bill` | `destructiveHint: true`, `idempotentHint: true` | Partially updates an active recurring rule (payee, description, icon override, category, tags, decimal amount, currency, payer, split config, cadence, `day_of_month`, `next_run_date`). Returns `conflict` for stopped rules. |
+| `stop_recurring_bill` | `destructiveHint: true` | Deactivates an active recurring bill rule so it no longer surfaces future due suggestions while preserving linked historical expenses. Returns `conflict` if already stopped. |
+| `link_expenses_to_recurring_bill` | `destructiveHint: true`, `idempotentHint: true` | Atomically links 1–200 existing non-deleted **in-window** expenses to a recurring rule without affecting balances or checkpoints; rejects the entire batch with `outside_mcp_window` before mutating if any ID is out of window. |
+| `unlink_expenses_from_recurring_bill` | `destructiveHint: true`, `idempotentHint: true` | Atomically unlinks 1–200 **in-window** expenses from a recurring rule without deleting them or affecting balances; rejects the entire batch with `outside_mcp_window` before mutating if any ID is out of window. Already-unlinked or other-rule expenses are idempotent no-ops. |
 | `update_group_categories` | `destructiveHint: true`, `idempotentHint: true` | Updates a group's allowed category picker list. Accepts either `categories` (full ordered replacement) or incremental `add`/`remove` lists (mutually exclusive; `"Other"` is always preserved). |
 | `add_comments` | `destructiveHint: true` | Adds 1–25 comments (`comments[]`: `{ expense_id, body }`) onto active expenses **within the [Section 7.6](#76-data-visibility-window) window**. |
 
@@ -329,7 +337,7 @@ To minimize data exposure and prompt-injection blast radius, the following never
 - User profile avatar uploads/management.
 - Web Push subscriptions and VAPID config.
 - Group creation, deletion, settings updates, member merge, or invite token creation/acceptance.
-- Niche recurring rule CRUD/linking, emoji reactions, and refund restore.
+- Emoji reactions and refund restore.
 - Admin/maintenance endpoints (`/api/admin/*`).
 - Any hard-delete operation.
 

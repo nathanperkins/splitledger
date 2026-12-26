@@ -31,32 +31,38 @@ const (
 
 	mcpServerVersion = "0.1.0"
 
-	mcpServerInstructions = "SplitLedger tracks shared household and group expenses, balances, recurring bills, and spending summaries. " +
-		"Fetch group IDs, members, categories, and default split rules when unknown. " +
-		"Pass decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply to minor units. " +
-		"Omit split_mode and splits unless overriding the group default (or existing split on update). " +
-		"Check duplicates before logging; on possible_duplicate, show matches and only retry with force: true after confirmation. " +
-		"Before calling write tools, present a concise human-readable breakdown (member names, decimal amounts, split) and confirm with the user. " +
-		"Detailed access is bounded by mcp_window (recent history plus open cycle); share SplitLedger links for older settled items and use monthly aggregates for full history. " +
-		"Include Venmo links for USD balances and share returned SplitLedger URLs."
+	mcpServerInstructions = "SplitLedger tracks shared expenses, balances, recurring bills, and spending summaries. " +
+		"Fetch group IDs, members, categories, and default splits when unknown. " +
+		"Pass decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply. " +
+		"Omit split_mode and splits unless overriding the default (or existing split on update). " +
+		"Check duplicates first; on possible_duplicate, show matches and retry with force: true only after confirmation. " +
+		"For recurring bills: spot repeats with search_expenses, check list_recurring_bills, create with create_recurring_bill, and link past charges via link_expenses_to_recurring_bill. " +
+		"Confirm writes with a concise human-readable breakdown (names, decimal amounts, split). " +
+		"Detail is bounded by mcp_window; share SplitLedger links for older settled items and monthly aggregates for full history. " +
+		"Include Venmo links for USD balances and share returned URLs."
 )
 
 // mcpWriteToolNames lists all mutating MCP tools so read-only callers receive a
 // structured insufficient_scope error even when invoking a write tool directly.
 var mcpWriteToolNames = map[string]struct{}{
-	"add_expenses":            {},
-	"update_expenses":         {},
-	"delete_expenses":         {},
-	"restore_expenses":        {},
-	"add_refunds":             {},
-	"update_refunds":          {},
-	"delete_refunds":          {},
-	"record_settlement":       {},
-	"delete_settlement":       {},
-	"confirm_recurring_bill":  {},
-	"skip_recurring_bill":     {},
-	"update_group_categories": {},
-	"add_comments":            {},
+	"add_expenses":                        {},
+	"update_expenses":                     {},
+	"delete_expenses":                     {},
+	"restore_expenses":                    {},
+	"add_refunds":                         {},
+	"update_refunds":                      {},
+	"delete_refunds":                      {},
+	"record_settlement":                   {},
+	"delete_settlement":                   {},
+	"confirm_recurring_bill":              {},
+	"skip_recurring_bill":                 {},
+	"create_recurring_bill":               {},
+	"update_recurring_bill":               {},
+	"stop_recurring_bill":                 {},
+	"link_expenses_to_recurring_bill":     {},
+	"unlink_expenses_from_recurring_bill": {},
+	"update_group_categories":             {},
+	"add_comments":                        {},
 }
 
 func (s *server) registerMCPRoutes(r *chi.Mux) {
@@ -180,11 +186,13 @@ func (s *server) newMCPServerForRequest(r *http.Request) *mcp.Server {
 	if hasRead {
 		s.registerMCPReadTools(srv)
 		s.registerMCPExtraReadTools(srv)
+		s.registerMCPRecurringReadTools(srv)
 		s.registerMCPUICards(srv)
 	}
 	if hasWrite {
 		s.registerMCPWriteTools(srv, hasRead)
 		s.registerMCPExtraWriteTools(srv)
+		s.registerMCPRecurringWriteTools(srv)
 	}
 	return srv
 }
