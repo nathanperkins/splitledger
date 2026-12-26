@@ -107,18 +107,24 @@ func (s *server) newMCPServerForRequest(r *http.Request) *mcp.Server {
 	hasRead := slices.Contains(scopes, auth.OAuthScopeRead)
 	hasWrite := slices.Contains(scopes, auth.OAuthScopeWrite)
 
+	caps := &mcp.ServerCapabilities{
+		Tools: &mcp.ToolCapabilities{ListChanged: false},
+	}
+	if hasRead {
+		caps.Resources = &mcp.ResourceCapabilities{ListChanged: false}
+	}
+
 	srv := mcp.NewServer(s.mcpImplementation(), &mcp.ServerOptions{
 		Instructions: mcpServerInstructions,
 		SchemaCache:  s.mcpSchemaCache,
-		Capabilities: &mcp.ServerCapabilities{
-			Tools: &mcp.ToolCapabilities{ListChanged: false},
-		},
+		Capabilities: caps,
 	})
 
 	srv.AddReceivingMiddleware(s.mcpScopeGuardMiddleware(hasRead, hasWrite))
 
 	if hasRead {
 		s.registerMCPReadTools(srv)
+		s.registerMCPUICards(srv)
 	}
 	if hasWrite {
 		s.registerMCPWriteTools(srv)

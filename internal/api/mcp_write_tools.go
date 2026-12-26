@@ -115,6 +115,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 			"additionalProperties": false,
 		},
 		Annotations: mcpWriteDestructiveAnnotations("Add Expense"),
+		Meta:        mcpUIToolMeta(mcpUIExpenseConfirmationURI),
 	}, s.mcpAddExpense)
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -146,6 +147,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 			"additionalProperties": false,
 		},
 		Annotations: mcpWriteDestructiveAnnotations("Update Expense"),
+		Meta:        mcpUIToolMeta(mcpUIExpenseConfirmationURI),
 	}, s.mcpUpdateExpense)
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -228,6 +230,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 			"additionalProperties": false,
 		},
 		Annotations: mcpWriteDestructiveAnnotations("Add Refund"),
+		Meta:        mcpUIToolMeta(mcpUIExpenseConfirmationURI),
 	}, s.mcpAddRefund)
 
 	mcp.AddTool(srv, &mcp.Tool{
