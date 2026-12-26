@@ -857,7 +857,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		}
 	}
 
-	// Non-itemized receipt with stored line items summing to $90.00 + $8.00 tax - $10.00 coupon = $88.00 paid.
+	// Non-itemized receipt with stored line items summing to $80.00 + $8.00 tax = $88.00 paid.
 	if err := c.do(ctx, alex.ID, http.MethodPost, base+"/expenses", map[string]any{
 		"payee":           "Costco",
 		"description":     "Household & Pantry Stock-Up",
@@ -872,25 +872,25 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 		"items": []map[string]any{
 			{
 				"name":              "Paper Towels (12-pack)",
-				"amount_minor":      2400,
+				"amount_minor":      2200,
 				"quantity":          1,
 				"assigned_user_ids": []string{alex.ID, sam.ID},
 			},
 			{
 				"name":              "Olive Oil (2L)",
-				"amount_minor":      2600,
+				"amount_minor":      2400,
 				"quantity":          1,
 				"assigned_user_ids": []string{alex.ID, sam.ID},
 			},
 			{
 				"name":              "Dishwasher Pods",
-				"amount_minor":      2000,
+				"amount_minor":      1800,
 				"quantity":          1,
 				"assigned_user_ids": []string{alex.ID, sam.ID},
 			},
 			{
 				"name":              "Cold Brew Multi-Pack",
-				"amount_minor":      2000,
+				"amount_minor":      1600,
 				"quantity":          1,
 				"assigned_user_ids": []string{alex.ID, sam.ID},
 			},
@@ -900,7 +900,7 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 			"order_id": "COST-4410",
 			"card":     "Visa *4242",
 		},
-		"comment": "$10.00 Costco instant coupon applied at checkout.",
+		"comment": "$10.00 Costco instant coupon applied across item prices at checkout.",
 	}, http.StatusCreated, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Costco stock-up: %w", err)
 	}

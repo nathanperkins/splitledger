@@ -383,8 +383,8 @@ func (q *Queries) GetExpenseInGroup(ctx context.Context, arg GetExpenseInGroupPa
 }
 
 const insertExpenseItem = `-- name: InsertExpenseItem :exec
-INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertExpenseItemParams struct {
@@ -394,6 +394,7 @@ type InsertExpenseItemParams struct {
 	AmountMinor         int64  `json:"amount_minor"`
 	Quantity            int64  `json:"quantity"`
 	AssignedUserIdsJson string `json:"assigned_user_ids_json"`
+	Category            string `json:"category"`
 }
 
 func (q *Queries) InsertExpenseItem(ctx context.Context, arg InsertExpenseItemParams) error {
@@ -404,6 +405,7 @@ func (q *Queries) InsertExpenseItem(ctx context.Context, arg InsertExpenseItemPa
 		arg.AmountMinor,
 		arg.Quantity,
 		arg.AssignedUserIdsJson,
+		arg.Category,
 	)
 	return err
 }
@@ -534,7 +536,7 @@ func (q *Queries) ListExpenseComments(ctx context.Context, expenseID string) ([]
 }
 
 const listExpenseItems = `-- name: ListExpenseItems :many
-SELECT id, expense_id, name, amount_minor, quantity, assigned_user_ids_json FROM expense_items
+SELECT id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category FROM expense_items
 WHERE expense_id = ?
 ORDER BY rowid ASC
 `
@@ -555,6 +557,7 @@ func (q *Queries) ListExpenseItems(ctx context.Context, expenseID string) ([]Exp
 			&i.AmountMinor,
 			&i.Quantity,
 			&i.AssignedUserIdsJson,
+			&i.Category,
 		); err != nil {
 			return nil, err
 		}
@@ -735,7 +738,7 @@ func (q *Queries) ListGroupComments(ctx context.Context, groupID string) ([]Expe
 }
 
 const listGroupExpenseItems = `-- name: ListGroupExpenseItems :many
-SELECT ei.id, ei.expense_id, ei.name, ei.amount_minor, ei.quantity, ei.assigned_user_ids_json
+SELECT ei.id, ei.expense_id, ei.name, ei.amount_minor, ei.quantity, ei.assigned_user_ids_json, ei.category
 FROM expense_items ei
 INNER JOIN expenses e ON e.id = ei.expense_id
 WHERE e.group_id = ?
@@ -758,6 +761,7 @@ func (q *Queries) ListGroupExpenseItems(ctx context.Context, groupID string) ([]
 			&i.AmountMinor,
 			&i.Quantity,
 			&i.AssignedUserIdsJson,
+			&i.Category,
 		); err != nil {
 			return nil, err
 		}

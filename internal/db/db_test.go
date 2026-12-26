@@ -3495,3 +3495,133 @@ func TestMigration026CategoryIconsUpgrade(t *testing.T) {
 		t.Fatalf("reopened category_icons_json = %q, want %q", gotIconsReopen, rawIcons)
 	}
 }
+
+func TestMigration027ExpenseItemCategories(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "m027.db")
+
+	conn, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	assertMigrationApplied(t, ctx, conn, "027_expense_item_categories.sql")
+
+	// Seed a minimal user/group/expense and two expense_items (one defaulting to '', one overridden).
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO users (id, email, name, created_at) VALUES ('u1', 'u1@example.com', 'Alex', '2026-12-01T00:00:00Z');
+		INSERT INTO groups (id, name, created_at) VALUES ('g1', 'Home', '2026-12-01T00:00:00Z');
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, category, created_by, created_at, updated_at)
+		VALUES ('e1', 'g1', 'Costco', '2026-12-01', 10500, 'u1', 'itemized', 'Groceries', 'u1', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)
+		VALUES ('i_def', 'e1', 'Apples', 8000, 1, '["u1"]');
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category)
+		VALUES ('i_ovr', 'e1', 'Game Pass', 2500, 1, '["u1"]', 'Gaming');
+	`); err != nil {
+		_ = conn.Close()
+		t.Fatalf("seed m027 rows: %v", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+
+	reopened, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("reopen db: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+
+	var defCat, ovrCat string
+	if err := reopened.QueryRowContext(ctx, `SELECT category FROM expense_items WHERE id = 'i_def'`).Scan(&defCat); err != nil {
+		t.Fatalf("query default item category: %v", err)
+	}
+	if err := reopened.QueryRowContext(ctx, `SELECT category FROM expense_items WHERE id = 'i_ovr'`).Scan(&ovrCat); err != nil {
+		t.Fatalf("query override item category: %v", err)
+	}
+	if defCat != "" {
+		t.Fatalf("default item category = %q, want empty string", defCat)
+	}
+	if ovrCat != "Gaming" {
+		t.Fatalf("override item category = %q, want %q", ovrCat, "Gaming")
+	}
+}
+
+func TestMigration027ExpenseItemCategoriesUpgrade(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_027.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-027 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "027_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO group_members (group_id, user_id, joined_at) VALUES ('g_1', 'u_alex', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, currency, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Costco', '2026-12-20', 8000, 'USD', 'u_alex', 'itemized', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json) VALUES ('i_legacy', 'e_1', 'Kirkland Milk', 8000, 1, '["u_alex"]')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-027 db (%s): %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-027 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db through 027: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var name, cat string
+	var amt int64
+	if err := upgraded.QueryRowContext(ctx, `SELECT name, amount_minor, category FROM expense_items WHERE id = 'i_legacy'`).Scan(&name, &amt, &cat); err != nil {
+		t.Fatalf("query upgraded legacy item: %v", err)
+	}
+	if name != "Kirkland Milk" || amt != 8000 || cat != "" {
+		t.Fatalf("upgraded legacy item = (%q, %d, %q), want (Kirkland Milk, 8000, empty)", name, amt, cat)
+	}
+}

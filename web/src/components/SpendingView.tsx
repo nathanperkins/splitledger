@@ -322,9 +322,23 @@ export function SpendingView({
                     {fxBadge}
                   </span>
                 )}
-                {item.category && (
+                {item.category_breakdown && item.category_breakdown.length > 1 ? (
+                  <span
+                    className="badge badge-category badge-category-mixed tabular"
+                    title={item.category_breakdown
+                      .map((sl) => `${sl.category} ${formatMinor(sl.amount_minor, itemCurrency)}`)
+                      .join(' · ')}
+                  >
+                    {item.category_breakdown
+                      .map(
+                        (sl) =>
+                          `${resolveItemIcon('', sl.category, groupCategoryIcons)} ${sl.category} ${formatMinor(sl.amount_minor, itemCurrency)}`,
+                      )
+                      .join(' · ')}
+                  </span>
+                ) : item.category ? (
                   <span className="badge badge-category">{item.category}</span>
-                )}
+                ) : null}
               </div>
 
               <div className="card-meta spending-match-meta">
@@ -370,24 +384,43 @@ export function SpendingView({
             </div>
 
             <div className="card-right card-right-expense">
-              <div
-                className={`card-amount tabular${
-                  isConfirmedRefund
-                    ? ' tone-pos'
-                    : isPendingRefund
-                      ? ' tone-warn'
-                      : ''
-                }`}
-              >
-                {isConfirmedRefund
-                  ? `-${formatMinor(item.amount_minor, itemCurrency)}`
-                  : formatMinor(item.amount_minor, itemCurrency)}
-              </div>
-              {isPendingRefund ? (
-                <div className="card-meta">Excluded from net</div>
-              ) : isConfirmedRefund ? (
-                <div className="card-meta">Refund</div>
-              ) : null}
+              {(() => {
+                const sliceMinor =
+                  item.filtered_category_minor && item.filtered_category_minor > 0
+                    ? item.filtered_category_minor
+                    : null;
+                const displayMinor = sliceMinor ?? item.amount_minor;
+                return (
+                  <>
+                    <div
+                      className={`card-amount tabular${
+                        isConfirmedRefund
+                          ? ' tone-pos'
+                          : isPendingRefund
+                            ? ' tone-warn'
+                            : ''
+                      }`}
+                    >
+                      {isConfirmedRefund
+                        ? `-${formatMinor(displayMinor, itemCurrency)}`
+                        : formatMinor(displayMinor, itemCurrency)}
+                    </div>
+                    {sliceMinor !== null ? (
+                      <div className="card-meta tabular">
+                        {isPendingRefund
+                          ? `Excluded from net · of ${formatMinor(item.amount_minor, itemCurrency)}`
+                          : isConfirmedRefund
+                            ? `Refund · of ${formatMinor(item.amount_minor, itemCurrency)}`
+                            : `of ${formatMinor(item.amount_minor, itemCurrency)}`}
+                      </div>
+                    ) : isPendingRefund ? (
+                      <div className="card-meta">Excluded from net</div>
+                    ) : isConfirmedRefund ? (
+                      <div className="card-meta">Refund</div>
+                    ) : null}
+                  </>
+                );
+              })()}
             </div>
           </div>
         </button>
@@ -767,7 +800,7 @@ export function SpendingView({
                 )}
 
                 <p className="hint" style={{ margin: 0 }}>
-                  Every expense belongs to exactly one category, so Category Breakdown sums directly to Net Spend. Click any bar to filter.
+                  Line items on mixed receipts are allocated proportionally with tax and tip, so Category Breakdown sums directly to Net Spend. Click any bar to filter.
                 </p>
               </article>
 

@@ -116,29 +116,31 @@ type TagSpendingDTO struct {
 
 // SpendingItemDTO describes an expense or linked refund contributing to a monthly spending summary.
 type SpendingItemDTO struct {
-	Kind                  string   `json:"kind" enum:"expense,refund"`
-	ID                    string   `json:"id"`
-	ExpenseID             string   `json:"expense_id"`
-	Date                  string   `json:"date"`
-	Payee                 string   `json:"payee,omitempty"`
-	Description           string   `json:"description"`
-	ParentDescription     string   `json:"parent_description,omitempty"`
-	ParentDate            string   `json:"parent_date,omitempty"`
-	ParentDeleted         bool     `json:"parent_deleted,omitempty"`
-	Icon                  string   `json:"icon,omitempty"`
-	Category              string   `json:"category"`
-	Tags                  []string `json:"tags"`
-	AmountMinor           int64    `json:"amount_minor"`
-	Currency              string   `json:"currency"`
-	OriginalAmountMinor   *int64   `json:"original_amount_minor,omitempty"`
-	OriginalCurrency      string   `json:"original_currency,omitempty"`
-	FXRate                string   `json:"fx_rate,omitempty"`
-	PaidByUserID          string   `json:"paid_by_user_id"`
-	PaidByName            string   `json:"paid_by_name"`
-	RefundStatus          string   `json:"refund_status,omitempty" enum:"pending,confirmed"`
-	ConfirmedRefundsMinor int64    `json:"confirmed_refunds_minor,omitempty"`
-	PendingRefundsMinor   int64    `json:"pending_refunds_minor,omitempty"`
-	CreatedAt             string   `json:"created_at"`
+	Kind                  string                    `json:"kind" enum:"expense,refund"`
+	ID                    string                    `json:"id"`
+	ExpenseID             string                    `json:"expense_id"`
+	Date                  string                    `json:"date"`
+	Payee                 string                    `json:"payee,omitempty"`
+	Description           string                    `json:"description"`
+	ParentDescription     string                    `json:"parent_description,omitempty"`
+	ParentDate            string                    `json:"parent_date,omitempty"`
+	ParentDeleted         bool                      `json:"parent_deleted,omitempty"`
+	Icon                  string                    `json:"icon,omitempty"`
+	Category              string                    `json:"category"`
+	CategoryBreakdown     []ExpenseCategorySliceDTO `json:"category_breakdown,omitempty" doc:"Exact per-category allocation when an expense or refund spans multiple categories"`
+	FilteredCategoryMinor int64                     `json:"filtered_category_minor,omitempty" doc:"Exact minor-unit slice matching active_category when this item spans multiple categories"`
+	Tags                  []string                  `json:"tags"`
+	AmountMinor           int64                     `json:"amount_minor"`
+	Currency              string                    `json:"currency"`
+	OriginalAmountMinor   *int64                    `json:"original_amount_minor,omitempty"`
+	OriginalCurrency      string                    `json:"original_currency,omitempty"`
+	FXRate                string                    `json:"fx_rate,omitempty"`
+	PaidByUserID          string                    `json:"paid_by_user_id"`
+	PaidByName            string                    `json:"paid_by_name"`
+	RefundStatus          string                    `json:"refund_status,omitempty" enum:"pending,confirmed"`
+	ConfirmedRefundsMinor int64                     `json:"confirmed_refunds_minor,omitempty"`
+	PendingRefundsMinor   int64                     `json:"pending_refunds_minor,omitempty"`
+	CreatedAt             string                    `json:"created_at"`
 }
 
 // SpendingSummaryDTO summarizes monthly gross spend, confirmed/pending refunds, net spend, and category/tag rollups.
@@ -1285,6 +1287,7 @@ func (f *spendingInvolvementFilter) involvesExpense(exp sqlc.Expense) bool {
 func computeSpendingSummaryFromRows(
 	group sqlc.Group,
 	exps []sqlc.Expense,
+	itemsByExp map[string][]sqlc.ExpenseItem,
 	refunds []sqlc.Refund,
 	monthSet map[string]struct{},
 	monthLabel string,
@@ -1295,6 +1298,7 @@ func computeSpendingSummaryFromRows(
 	return computeSpendingSummaryWithItemsFromRows(
 		group,
 		exps,
+		itemsByExp,
 		refunds,
 		monthSet,
 		monthLabel,
@@ -1309,6 +1313,7 @@ func computeSpendingSummaryFromRows(
 func computeSpendingSummaryWithItemsFromRows(
 	group sqlc.Group,
 	exps []sqlc.Expense,
+	itemsByExp map[string][]sqlc.ExpenseItem,
 	refunds []sqlc.Refund,
 	monthSet map[string]struct{},
 	monthLabel string,
@@ -1396,23 +1401,41 @@ func computeSpendingSummaryWithItemsFromRows(
 		}
 		expCat := canonicalCat(exp.Category)
 		tags := parseTagsJSON(exp.TagsJson)
+		alloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
 
-		lowCat := strings.ToLower(expCat)
-		if _, exists := availCatMap[lowCat]; !exists {
-			availCatMap[lowCat] = expCat
+		for sliceCat, sliceMinor := range alloc {
+			if sliceMinor == 0 {
+				continue
+			}
+			lowCat := strings.ToLower(sliceCat)
+			if _, exists := availCatMap[lowCat]; !exists {
+				availCatMap[lowCat] = sliceCat
+			}
 		}
 		for _, tag := range tags {
 			availTagSet[tag] = struct{}{}
 		}
 
-		if !matchesCategoryFilter(expCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesTagFilter(tags, filterTag) {
 			continue
 		}
 
-		gross += exp.AmountMinor
-		ensureCat(expCat).GrossSpendMinor += exp.AmountMinor
+		matchedMinor := exp.AmountMinor
+		if filterCategory != "" {
+			matchedMinor = matchedCategorySliceAmount(alloc, filterCategory)
+		}
+		gross += matchedMinor
+		for sliceCat, sliceMinor := range alloc {
+			if sliceMinor == 0 {
+				continue
+			}
+			if filterCategory != "" && !matchesCategoryFilter(sliceCat, filterCategory) {
+				continue
+			}
+			ensureCat(sliceCat).GrossSpendMinor += sliceMinor
+		}
 		for _, tag := range tags {
-			ensureTag(tag).GrossSpendMinor += exp.AmountMinor
+			ensureTag(tag).GrossSpendMinor += matchedMinor
 		}
 
 		if includeItems {
@@ -1427,24 +1450,30 @@ func computeSpendingSummaryWithItemsFromRows(
 			if itemTags == nil {
 				itemTags = []string{}
 			}
+			var filteredMinor int64
+			if filterCategory != "" && matchedMinor != exp.AmountMinor {
+				filteredMinor = matchedMinor
+			}
 			items = append(items, SpendingItemDTO{
-				Kind:                "expense",
-				ID:                  exp.ID,
-				ExpenseID:           exp.ID,
-				Date:                exp.ExpenseDate,
-				Payee:               exp.Payee,
-				Description:         exp.Description,
-				Icon:                exp.Icon,
-				Category:            expCat,
-				Tags:                itemTags,
-				AmountMinor:         exp.AmountMinor,
-				Currency:            curr,
-				OriginalAmountMinor: origAmt,
-				OriginalCurrency:    origCurr,
-				FXRate:              fxRate,
-				PaidByUserID:        exp.PaidByUserID,
-				PaidByName:          memberNames[exp.PaidByUserID],
-				CreatedAt:           exp.CreatedAt,
+				Kind:                  "expense",
+				ID:                    exp.ID,
+				ExpenseID:             exp.ID,
+				Date:                  exp.ExpenseDate,
+				Payee:                 exp.Payee,
+				Description:           exp.Description,
+				Icon:                  exp.Icon,
+				Category:              expCat,
+				CategoryBreakdown:     categorySlicesToDTO(alloc, expCat),
+				FilteredCategoryMinor: filteredMinor,
+				Tags:                  itemTags,
+				AmountMinor:           exp.AmountMinor,
+				Currency:              curr,
+				OriginalAmountMinor:   origAmt,
+				OriginalCurrency:      origCurr,
+				FXRate:                fxRate,
+				PaidByUserID:          exp.PaidByUserID,
+				PaidByName:            memberNames[exp.PaidByUserID],
+				CreatedAt:             exp.CreatedAt,
 			})
 		}
 	}
@@ -1462,40 +1491,81 @@ func computeSpendingSummaryWithItemsFromRows(
 		}
 		parentCat := ledger.DefaultFallbackCategory
 		var tags []string
+		var parentItems []ledger.ExpenseItem
+		var parentAmount, parentTax, parentTip int64
 		if hasParent {
 			parentCat = canonicalCat(parent.Category)
 			tags = parseTagsJSON(parent.TagsJson)
+			parentItems = expenseItemsSQLToDomain(itemsByExp[r.ExpenseID])
+			parentAmount = parent.AmountMinor
+			parentTax = parent.TaxMinor
+			parentTip = parent.TipMinor
 		}
+		rAlloc := ledger.AllocateRefundCategories(
+			parentCat,
+			parentAmount,
+			parentItems,
+			parentTax,
+			parentTip,
+			refundModelToDomain(r),
+			canonicalCat,
+		)
 
-		lowCat := strings.ToLower(parentCat)
-		if _, exists := availCatMap[lowCat]; !exists {
-			availCatMap[lowCat] = parentCat
+		for sliceCat, sliceMinor := range rAlloc {
+			if sliceMinor == 0 {
+				continue
+			}
+			lowCat := strings.ToLower(sliceCat)
+			if _, exists := availCatMap[lowCat]; !exists {
+				availCatMap[lowCat] = sliceCat
+			}
 		}
 		for _, tag := range tags {
 			availTagSet[tag] = struct{}{}
 		}
 
-		if !matchesCategoryFilter(parentCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesTagFilter(tags, filterTag) {
 			continue
 		}
 
+		matchedMinor := r.AmountMinor
+		if filterCategory != "" {
+			matchedMinor = matchedCategorySliceAmount(rAlloc, filterCategory)
+		}
+
 		if r.Status == string(ledger.RefundConfirmed) {
-			confirmed += r.AmountMinor
-			ensureCat(parentCat).ConfirmedRefundsMinor += r.AmountMinor
+			confirmed += matchedMinor
+			for sliceCat, sliceMinor := range rAlloc {
+				if sliceMinor == 0 {
+					continue
+				}
+				if filterCategory != "" && !matchesCategoryFilter(sliceCat, filterCategory) {
+					continue
+				}
+				ensureCat(sliceCat).ConfirmedRefundsMinor += sliceMinor
+			}
 			for _, tag := range tags {
-				ensureTag(tag).ConfirmedRefundsMinor += r.AmountMinor
+				ensureTag(tag).ConfirmedRefundsMinor += matchedMinor
 			}
 			if includeItems {
-				confirmedByExp[r.ExpenseID] += r.AmountMinor
+				confirmedByExp[r.ExpenseID] += matchedMinor
 			}
 		} else if r.Status == string(ledger.RefundPending) {
-			pending += r.AmountMinor
-			ensureCat(parentCat).PendingRefundsMinor += r.AmountMinor
+			pending += matchedMinor
+			for sliceCat, sliceMinor := range rAlloc {
+				if sliceMinor == 0 {
+					continue
+				}
+				if filterCategory != "" && !matchesCategoryFilter(sliceCat, filterCategory) {
+					continue
+				}
+				ensureCat(sliceCat).PendingRefundsMinor += sliceMinor
+			}
 			for _, tag := range tags {
-				ensureTag(tag).PendingRefundsMinor += r.AmountMinor
+				ensureTag(tag).PendingRefundsMinor += matchedMinor
 			}
 			if includeItems {
-				pendingByExp[r.ExpenseID] += r.AmountMinor
+				pendingByExp[r.ExpenseID] += matchedMinor
 			}
 		}
 
@@ -1516,24 +1586,30 @@ func computeSpendingSummaryWithItemsFromRows(
 				parentIcon = parent.Icon
 				parentDeleted = parent.DeletedAt.Valid
 			}
+			var filteredMinor int64
+			if filterCategory != "" && matchedMinor != r.AmountMinor {
+				filteredMinor = matchedMinor
+			}
 			items = append(items, SpendingItemDTO{
-				Kind:              "refund",
-				ID:                r.ID,
-				ExpenseID:         r.ExpenseID,
-				Date:              r.RefundDate,
-				Description:       r.Description,
-				ParentDescription: parentDesc,
-				ParentDate:        parentDate,
-				ParentDeleted:     parentDeleted,
-				Icon:              parentIcon,
-				Category:          parentCat,
-				Tags:              itemTags,
-				AmountMinor:       r.AmountMinor,
-				Currency:          curr,
-				PaidByUserID:      r.ReceivedByUserID,
-				PaidByName:        memberNames[r.ReceivedByUserID],
-				RefundStatus:      r.Status,
-				CreatedAt:         r.CreatedAt,
+				Kind:                  "refund",
+				ID:                    r.ID,
+				ExpenseID:             r.ExpenseID,
+				Date:                  r.RefundDate,
+				Description:           r.Description,
+				ParentDescription:     parentDesc,
+				ParentDate:            parentDate,
+				ParentDeleted:         parentDeleted,
+				Icon:                  parentIcon,
+				Category:              parentCat,
+				CategoryBreakdown:     categorySlicesToDTO(rAlloc, parentCat),
+				FilteredCategoryMinor: filteredMinor,
+				Tags:                  itemTags,
+				AmountMinor:           r.AmountMinor,
+				Currency:              curr,
+				PaidByUserID:          r.ReceivedByUserID,
+				PaidByName:            memberNames[r.ReceivedByUserID],
+				RefundStatus:          r.Status,
+				CreatedAt:             r.CreatedAt,
 			})
 		}
 	}
@@ -1670,31 +1746,36 @@ func (s *server) loadSpendingRowsTx(
 	q *sqlc.Queries,
 	groupID string,
 	involvedOnly bool,
-) (sqlc.Group, []sqlc.Expense, []sqlc.Refund, *spendingInvolvementFilter, error) {
+) (sqlc.Group, []sqlc.Expense, map[string][]sqlc.ExpenseItem, []sqlc.Refund, *spendingInvolvementFilter, error) {
 	caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
 	if err != nil {
-		return sqlc.Group{}, nil, nil, nil, err
+		return sqlc.Group{}, nil, nil, nil, nil, err
 	}
 	exps, err := q.ListGroupExpenses(ctx, group.ID)
 	if err != nil {
-		return sqlc.Group{}, nil, nil, nil, err
+		return sqlc.Group{}, nil, nil, nil, nil, err
 	}
+	itemRows, err := q.ListGroupExpenseItems(ctx, group.ID)
+	if err != nil {
+		return sqlc.Group{}, nil, nil, nil, nil, err
+	}
+	itemsByExp := groupItemsByExpense(itemRows)
 	refunds, err := q.ListGroupRefunds(ctx, group.ID)
 	if err != nil {
-		return sqlc.Group{}, nil, nil, nil, err
+		return sqlc.Group{}, nil, nil, nil, nil, err
 	}
 	var involvement *spendingInvolvementFilter
 	if involvedOnly {
 		splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
 		if err != nil {
-			return sqlc.Group{}, nil, nil, nil, err
+			return sqlc.Group{}, nil, nil, nil, nil, err
 		}
 		involvement = &spendingInvolvementFilter{
 			CallerID:  caller.ID,
 			OwedByExp: buildOwedByExpense(splitRows),
 		}
 	}
-	return group, exps, refunds, involvement, nil
+	return group, exps, itemsByExp, refunds, involvement, nil
 }
 
 func extractYearMonth(isoDate string) (string, bool) {
@@ -1707,6 +1788,7 @@ func extractYearMonth(isoDate string) (string, bool) {
 func computeSpendingTrendsFromRows(
 	group sqlc.Group,
 	exps []sqlc.Expense,
+	itemsByExp map[string][]sqlc.ExpenseItem,
 	refunds []sqlc.Refund,
 	endMonth string,
 	months int,
@@ -1764,16 +1846,25 @@ func computeSpendingTrendsFromRows(
 		if involvement != nil && !involvement.involvesExpense(exp) {
 			continue
 		}
-		expCat := canonicalCat(exp.Category)
-		if filterCategory != "" && !matchedCanonical && strings.ToLower(expCat) == lowFilterCat {
-			activeCategory = expCat
-			matchedCanonical = true
+		alloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
+		if filterCategory != "" && !matchedCanonical {
+			for sliceCat := range alloc {
+				if strings.ToLower(sliceCat) == lowFilterCat {
+					activeCategory = sliceCat
+					matchedCanonical = true
+					break
+				}
+			}
 		}
 		tags := parseTagsJSON(exp.TagsJson)
-		if !matchesCategoryFilter(expCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesTagFilter(tags, filterTag) {
 			continue
 		}
-		pt.GrossSpendMinor += exp.AmountMinor
+		if filterCategory != "" {
+			pt.GrossSpendMinor += matchedCategorySliceAmount(alloc, filterCategory)
+		} else {
+			pt.GrossSpendMinor += exp.AmountMinor
+		}
 	}
 
 	for _, r := range refunds {
@@ -1794,21 +1885,45 @@ func computeSpendingTrendsFromRows(
 		}
 		parentCat := ledger.DefaultFallbackCategory
 		var tags []string
+		var parentItems []ledger.ExpenseItem
+		var parentAmount, parentTax, parentTip int64
 		if hasParent {
 			parentCat = canonicalCat(parent.Category)
 			tags = parseTagsJSON(parent.TagsJson)
+			parentItems = expenseItemsSQLToDomain(itemsByExp[r.ExpenseID])
+			parentAmount = parent.AmountMinor
+			parentTax = parent.TaxMinor
+			parentTip = parent.TipMinor
 		}
-		if filterCategory != "" && !matchedCanonical && strings.ToLower(parentCat) == lowFilterCat {
-			activeCategory = parentCat
-			matchedCanonical = true
+		rAlloc := ledger.AllocateRefundCategories(
+			parentCat,
+			parentAmount,
+			parentItems,
+			parentTax,
+			parentTip,
+			refundModelToDomain(r),
+			canonicalCat,
+		)
+		if filterCategory != "" && !matchedCanonical {
+			for sliceCat := range rAlloc {
+				if strings.ToLower(sliceCat) == lowFilterCat {
+					activeCategory = sliceCat
+					matchedCanonical = true
+					break
+				}
+			}
 		}
-		if !matchesCategoryFilter(parentCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesTagFilter(tags, filterTag) {
 			continue
 		}
+		matchedMinor := r.AmountMinor
+		if filterCategory != "" {
+			matchedMinor = matchedCategorySliceAmount(rAlloc, filterCategory)
+		}
 		if r.Status == string(ledger.RefundConfirmed) {
-			pt.ConfirmedRefundsMinor += r.AmountMinor
+			pt.ConfirmedRefundsMinor += matchedMinor
 		} else if r.Status == string(ledger.RefundPending) {
-			pt.PendingRefundsMinor += r.AmountMinor
+			pt.PendingRefundsMinor += matchedMinor
 		}
 	}
 
@@ -1875,7 +1990,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 
 	var summary SpendingSummaryDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		group, exps, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
+		group, exps, itemsByExp, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
 		if err != nil {
 			return err
 		}
@@ -1890,6 +2005,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 		summary = computeSpendingSummaryWithItemsFromRows(
 			group,
 			exps,
+			itemsByExp,
 			refunds,
 			map[string]struct{}{month: {}},
 			month,
@@ -1930,13 +2046,14 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 
 	var trends SpendingTrendsDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		group, exps, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
+		group, exps, itemsByExp, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
 		if err != nil {
 			return err
 		}
 		trends = computeSpendingTrendsFromRows(
 			group,
 			exps,
+			itemsByExp,
 			refunds,
 			month,
 			months,

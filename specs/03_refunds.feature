@@ -94,8 +94,8 @@ Feature: First-Class Linked Refunds
     Then "Alex" now owes "Sam" "$11.00"
     And monthly confirmed refunds update to "$22.00"
 
-  Scenario: Cumulative refund cap blocks over-refunding across modes and caps discounted item defaults
-    Given "Alex" adds "Target Coupon Run" for "$38.00" split equally with "Sam" and tax "$4.00" with items:
+  Scenario: Cumulative refund cap blocks over-refunding across modes and caps item defaults
+    Given "Alex" adds "Target Coupon Run" for "$44.00" split equally with "Sam" and tax "$4.00" with items:
       | item        | qty | unit_price |
       | Dish Soap   | 1   | $10.00     |
       | Running Hat | 1   | $30.00     |
@@ -103,7 +103,7 @@ Feature: First-Class Linked Refunds
       | item        | qty |
       | Dish Soap   | 1   |
       | Running Hat | 1   |
-    Then the default refund amount is "$38.00" (capped at remaining refundable dollars)
+    Then the default refund amount is "$44.00" (capped at remaining refundable dollars)
     And group balances are all "$0.00"
     When "Alex" attempts a "proportional" refund of "$1.00" linked to "Target Coupon Run"
     Then the refund request is rejected with status "422" mentioning "remaining refundable balance"

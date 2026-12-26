@@ -58,7 +58,10 @@ export function doesSpendingSummaryMatchFilters(
 }
 
 export function computeSpendingItemsTotals(
-  items: readonly Pick<SpendingItemDTO, 'kind' | 'amount_minor' | 'refund_status'>[],
+  items: readonly Pick<
+    SpendingItemDTO,
+    'kind' | 'amount_minor' | 'refund_status' | 'filtered_category_minor'
+  >[],
 ): SpendingItemsTotals {
   let expenseCount = 0;
   let refundCount = 0;
@@ -67,15 +70,19 @@ export function computeSpendingItemsTotals(
   let pendingMinor = 0;
 
   for (const item of items) {
+    const effectiveMinor =
+      item.filtered_category_minor && item.filtered_category_minor > 0
+        ? item.filtered_category_minor
+        : item.amount_minor;
     if (item.kind === 'expense') {
       expenseCount += 1;
-      grossMinor += item.amount_minor;
+      grossMinor += effectiveMinor;
     } else if (item.kind === 'refund') {
       refundCount += 1;
       if (item.refund_status === 'confirmed') {
-        confirmedMinor += item.amount_minor;
+        confirmedMinor += effectiveMinor;
       } else if (item.refund_status === 'pending') {
-        pendingMinor += item.amount_minor;
+        pendingMinor += effectiveMinor;
       }
     }
   }

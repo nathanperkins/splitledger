@@ -554,6 +554,11 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 			category = suggestedCat
 		}
 
+		dtoItems, err = normalizeExpenseItemCategories(dtoItems, nil, category, groupCats)
+		if err != nil {
+			return huma.Error422UnprocessableEntity(err.Error())
+		}
+
 		now := db.NowRFC3339()
 		expID := db.NewID()
 		taxMinor := in.Body.TaxMinor
@@ -675,6 +680,7 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 				AmountMinor:         it.AmountMinor,
 				Quantity:            int64(it.Quantity),
 				AssignedUserIdsJson: marshalJSONString(it.AssignedUserIDs, "[]"),
+				Category:            it.Category,
 			}); err != nil {
 				return err
 			}
@@ -1089,7 +1095,7 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 			patchExactMinor = convertedExact
 		}
 
-		_, splitRes, _, _, _, _, err := computeSplitsForPatch(existing, existingSplits, existingItems, members, splitPatchParams{
+		_, splitRes, dtoItems, _, _, itemsReplaced, err := computeSplitsForPatch(existing, existingSplits, existingItems, members, splitPatchParams{
 			AmountMinor:  patchAmountMinor,
 			PaidByUserID: in.Body.PaidByUserID,
 			SplitMode:    in.Body.SplitMode,
@@ -1103,6 +1109,20 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 		})
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
+		}
+		if itemsReplaced && len(dtoItems) > 0 {
+			groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+			parentCat, err := resolvePatchedCategory(in.Body.Category, existing.Category, groupCats)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			existingItemsByID := make(map[string]sqlc.ExpenseItem, len(existingItems))
+			for _, it := range existingItems {
+				existingItemsByID[it.ID] = it
+			}
+			if _, err := normalizeExpenseItemCategories(dtoItems, existingItemsByID, parentCat, groupCats); err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
 		}
 
 		updatedSplitsDTO := make([]ExpenseSplitDTO, 0, len(splitRes.Shares))
@@ -1252,6 +1272,7 @@ func expenseItemsEqual(existing []sqlc.ExpenseItem, next []ExpenseItemDTO) bool 
 			oldIt.Name != newIt.Name ||
 			oldIt.AmountMinor != newIt.AmountMinor ||
 			int(oldIt.Quantity) != newIt.Quantity ||
+			strings.TrimSpace(oldIt.Category) != strings.TrimSpace(newIt.Category) ||
 			!stringSetsEqual(parseStringSliceJSON(oldIt.AssignedUserIdsJson), newIt.AssignedUserIDs) {
 			return false
 		}
@@ -1405,6 +1426,17 @@ func (s *server) applyExpenseUpdateTx(
 	)
 	if err != nil {
 		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	if itemsReplaced && len(dtoItems) > 0 {
+		existingItemsByID := make(map[string]sqlc.ExpenseItem, len(existingItems))
+		for _, it := range existingItems {
+			existingItemsByID[it.ID] = it
+		}
+		dtoItems, err = normalizeExpenseItemCategories(dtoItems, existingItemsByID, category, parseGroupCategoriesJSON(group.CategoriesJson))
+		if err != nil {
+			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		}
 	}
 
 	existingTags := parseTagsJSON(existing.TagsJson)
@@ -1620,6 +1652,7 @@ func (s *server) applyExpenseUpdateTx(
 				AmountMinor:         it.AmountMinor,
 				Quantity:            int64(it.Quantity),
 				AssignedUserIdsJson: marshalJSONString(it.AssignedUserIDs, "[]"),
+				Category:            it.Category,
 			}); err != nil {
 				return expenseUpdateResult{}, err
 			}

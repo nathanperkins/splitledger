@@ -802,12 +802,12 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
 
 	// 1. Equal split expense with stored items[] (empty/omitted assigned_user_ids)
-	//    AND discounted total ($38.00) differing from items ($40.00) + tax ($4.00) = $44.00.
+	//    summing to items ($40.00) + tax ($4.00) = $44.00.
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"payee":           "Target",
 		"description":     "Household run with coupon",
 		"expense_date":    "2026-12-05",
-		"amount_minor":    3800,
+		"amount_minor":    4400,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
@@ -825,7 +825,7 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 	if err := json.Unmarshal(body, &eqExp); err != nil {
 		t.Fatalf("unmarshal equal expense: %v", err)
 	}
-	if len(eqExp.Items) != 2 || eqExp.TaxMinor != 400 || eqExp.AmountMinor != 3800 {
+	if len(eqExp.Items) != 2 || eqExp.TaxMinor != 400 || eqExp.AmountMinor != 4400 {
 		t.Fatalf("unexpected equal expense items/tax/amount: items=%d tax=%d amount=%d", len(eqExp.Items), eqExp.TaxMinor, eqExp.AmountMinor)
 	}
 	if eqExp.Items[0].AssignedUserIDs == nil || len(eqExp.Items[0].AssignedUserIDs) != 0 {
@@ -857,11 +857,11 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 		t.Fatalf("clearing refunded items on equal status=%d want 409", resp.StatusCode)
 	}
 
-	// 3b. Lowering refunded item's amount_minor below already-refunded cents (1100) -> 409.
+	// 3b. Lowering refunded item's amount_minor below already-refunded cents (1100) -> 409 (while keeping items + tax == 4400).
 	resp, _ = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/expenses/"+eqExp.ID, map[string]any{
 		"items": []map[string]any{
 			{"id": soapID, "name": "Dish Soap", "amount_minor": 500, "quantity": 1},
-			{"id": eqExp.Items[1].ID, "name": "Running Hat", "amount_minor": 3000, "quantity": 1},
+			{"id": eqExp.Items[1].ID, "name": "Running Hat", "amount_minor": 3500, "quantity": 1},
 		},
 	})
 	if resp.StatusCode != http.StatusConflict {
@@ -970,12 +970,12 @@ func TestExpenseItemsDecoupledAndNonItemizedItemRefunds(t *testing.T) {
 func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
 
-	// 1. Discounted non-itemized expense: $40 items + $4 tax - $6 coupon = $38.00 paid.
+	// 1. Non-itemized expense with items summing to total: $40 items + $4 tax = $44.00 paid.
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"payee":           "Target",
 		"description":     "Coupon Order",
 		"expense_date":    "2026-12-05",
-		"amount_minor":    3800,
+		"amount_minor":    4400,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
@@ -986,12 +986,12 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create discounted expense status=%d body=%s", resp.StatusCode, string(body))
+		t.Fatalf("create equal expense with items status=%d body=%s", resp.StatusCode, string(body))
 	}
 	var discExp ExpenseDetailDTO
 	_ = json.Unmarshal(body, &discExp)
 
-	// 1a. Full set of items (raw $44.00) caps default cleanly at $38.00.
+	// 1a. Full set of items refunds cleanly at $44.00.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+discExp.ID+"/refunds", map[string]any{
 		"refund_date": "2026-12-06",
 		"mode":        "items",
@@ -1002,12 +1002,12 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create capped full-items refund status=%d body=%s", resp.StatusCode, string(body))
+		t.Fatalf("create full-items refund status=%d body=%s", resp.StatusCode, string(body))
 	}
 	var cappedRef RefundDTO
 	_ = json.Unmarshal(body, &cappedRef)
-	if cappedRef.AmountMinor != 3800 || cappedRef.CreditedByUser[alex.ID] != 1900 || cappedRef.CreditedByUser[sam.ID] != 1900 {
-		t.Fatalf("expected capped refund $38.00 (1900/1900), got amount=%d credited=%v", cappedRef.AmountMinor, cappedRef.CreditedByUser)
+	if cappedRef.AmountMinor != 4400 || cappedRef.CreditedByUser[alex.ID] != 2200 || cappedRef.CreditedByUser[sam.ID] != 2200 {
+		t.Fatalf("expected full refund $44.00 (2200/2200), got amount=%d credited=%v", cappedRef.AmountMinor, cappedRef.CreditedByUser)
 	}
 
 	// 1b. Any additional refund when $0.00 remains is rejected with 422.
@@ -1021,13 +1021,13 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		t.Fatalf("proportional over-refund status=%d want 422, body=%s", resp.StatusCode, string(body))
 	}
 
-	// 2. Sequential item refunds on a second discounted $38.00 expense:
-	//    first item ($11.00) uncapped, second item ($33.00 raw) capped to $27.00.
+	// 2. Sequential item refunds on a second $44.00 expense:
+	//    first item ($11.00), second item ($33.00 remaining; explicit override above $33.00 rejected with 422).
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"payee":           "Target",
 		"description":     "Sequential Coupon Order",
 		"expense_date":    "2026-12-05",
-		"amount_minor":    3800,
+		"amount_minor":    4400,
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "equal",
 		"participants":    []string{alex.ID, sam.ID},
@@ -1038,7 +1038,7 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		},
 	})
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create sequential discounted expense status=%d body=%s", resp.StatusCode, string(body))
+		t.Fatalf("create sequential expense status=%d body=%s", resp.StatusCode, string(body))
 	}
 	var seqExp ExpenseDetailDTO
 	_ = json.Unmarshal(body, &seqExp)
@@ -1059,19 +1059,19 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 		t.Fatalf("soap refund = %d, want 1100", soapRef.AmountMinor)
 	}
 
-	// Explicit override on Running Hat exceeding remaining $27.00 -> 422.
+	// Explicit override on Running Hat exceeding remaining $33.00 -> 422.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+seqExp.ID+"/refunds", map[string]any{
 		"refund_date":  "2026-12-06",
 		"mode":         "items",
 		"status":       "confirmed",
-		"amount_minor": 3000,
+		"amount_minor": 3400,
 		"items":        []map[string]any{{"expense_item_id": seqExp.Items[1].ID, "quantity": 1}},
 	})
-	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "remaining refundable balance ($27.00)") {
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "remaining refundable balance ($33.00)") {
 		t.Fatalf("override exceeding cap status=%d want 422, body=%s", resp.StatusCode, string(body))
 	}
 
-	// Default Running Hat refund caps at remaining $27.00.
+	// Default Running Hat refund uses remaining $33.00.
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+seqExp.ID+"/refunds", map[string]any{
 		"refund_date": "2026-12-06",
 		"mode":        "items",
@@ -1083,8 +1083,8 @@ func TestRefundCumulativeCapAcrossModesRestoreAndPatch(t *testing.T) {
 	}
 	var hatRef RefundDTO
 	_ = json.Unmarshal(body, &hatRef)
-	if hatRef.AmountMinor != 2700 {
-		t.Fatalf("hat refund = %d, want 2700", hatRef.AmountMinor)
+	if hatRef.AmountMinor != 3300 {
+		t.Fatalf("hat refund = %d, want 3300", hatRef.AmountMinor)
 	}
 
 	// 3. Cumulative cap across proportional, custom, pending, and restore + parent PATCH.

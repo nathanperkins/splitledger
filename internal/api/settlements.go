@@ -47,63 +47,65 @@ type TransferSuggestionDTO struct {
 
 // OpenExpenseSummaryDTO describes an unsettled expense above the caller's settlement line.
 type OpenExpenseSummaryDTO struct {
-	ID                  string             `json:"id"`
-	Payee               string             `json:"payee"`
-	Description         string             `json:"description"`
-	Icon                string             `json:"icon"`
-	Category            string             `json:"category"`
-	Tags                []string           `json:"tags"`
-	Metadata            map[string]string  `json:"metadata"`
-	ExpenseDate         string             `json:"expense_date"`
-	AmountMinor         int64              `json:"amount_minor"`
-	Currency            string             `json:"currency"`
-	OriginalAmountMinor *int64             `json:"original_amount_minor,omitempty"`
-	OriginalCurrency    string             `json:"original_currency,omitempty"`
-	FXRate              string             `json:"fx_rate,omitempty"`
-	FXRateDate          string             `json:"fx_rate_date,omitempty"`
-	FXSource            string             `json:"fx_source,omitempty"`
-	PaidByUserID        string             `json:"paid_by_user_id"`
-	PaidByName          string             `json:"paid_by_name"`
-	SplitMode           string             `json:"split_mode"`
-	CallerInvolved      bool               `json:"caller_involved"`
-	UserNetMinor        int64              `json:"user_net_minor"`
-	IsBackdated         bool               `json:"is_backdated"`
-	CommentCount        int64              `json:"comment_count"`
-	Reactions           []ReactionGroupDTO `json:"reactions"`
-	Splits              []ExpenseSplitDTO  `json:"splits"`
-	CreatedAt           string             `json:"created_at"`
-	UpdatedAt           string             `json:"updated_at"`
+	ID                  string                    `json:"id"`
+	Payee               string                    `json:"payee"`
+	Description         string                    `json:"description"`
+	Icon                string                    `json:"icon"`
+	Category            string                    `json:"category"`
+	CategoryBreakdown   []ExpenseCategorySliceDTO `json:"category_breakdown,omitempty"`
+	Tags                []string                  `json:"tags"`
+	Metadata            map[string]string         `json:"metadata"`
+	ExpenseDate         string                    `json:"expense_date"`
+	AmountMinor         int64                     `json:"amount_minor"`
+	Currency            string                    `json:"currency"`
+	OriginalAmountMinor *int64                    `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string                    `json:"original_currency,omitempty"`
+	FXRate              string                    `json:"fx_rate,omitempty"`
+	FXRateDate          string                    `json:"fx_rate_date,omitempty"`
+	FXSource            string                    `json:"fx_source,omitempty"`
+	PaidByUserID        string                    `json:"paid_by_user_id"`
+	PaidByName          string                    `json:"paid_by_name"`
+	SplitMode           string                    `json:"split_mode"`
+	CallerInvolved      bool                      `json:"caller_involved"`
+	UserNetMinor        int64                     `json:"user_net_minor"`
+	IsBackdated         bool                      `json:"is_backdated"`
+	CommentCount        int64                     `json:"comment_count"`
+	Reactions           []ReactionGroupDTO        `json:"reactions"`
+	Splits              []ExpenseSplitDTO         `json:"splits"`
+	CreatedAt           string                    `json:"created_at"`
+	UpdatedAt           string                    `json:"updated_at"`
 }
 
 // SettledItemDTO describes a locked expense snapshot beneath the caller's settlement line.
 type SettledItemDTO struct {
-	SnapshotID         string             `json:"snapshot_id"`
-	ExpenseID          string             `json:"expense_id"`
-	CheckpointID       string             `json:"checkpoint_id"`
-	CheckpointSeq      int                `json:"checkpoint_seq"`
-	CheckpointLabel    string             `json:"checkpoint_label"`
-	SettledDate        string             `json:"settled_date"`
-	Payee              string             `json:"payee"`
-	Description        string             `json:"description"`
-	Icon               string             `json:"icon"`
-	Category           string             `json:"category"`
-	Tags               []string           `json:"tags"`
-	ExpenseDate        string             `json:"expense_date"`
-	TotalMinor         int64              `json:"total_minor"`
-	PaidByUserID       string             `json:"paid_by_user_id"`
-	PaidByName         string             `json:"paid_by_name"`
-	SplitMode          string             `json:"split_mode,omitempty"`
-	OwedMinor          int64              `json:"owed_minor"`
-	CallerInvolved     bool               `json:"caller_involved"`
-	UserNetMinor       int64              `json:"user_net_minor"`
-	AdjustedDeltaMinor int64              `json:"adjusted_delta_minor"`
-	AdjustedTotalMinor int64              `json:"adjusted_total_minor"`
-	RemovedAboveLine   bool               `json:"removed_above_line"`
-	OpenAdjustmentID   string             `json:"open_adjustment_id,omitempty"`
-	CommentCount       int64              `json:"comment_count"`
-	Reactions          []ReactionGroupDTO `json:"reactions"`
-	Splits             map[string]int64   `json:"splits"`
-	CreatedAt          string             `json:"created_at"`
+	SnapshotID         string                    `json:"snapshot_id"`
+	ExpenseID          string                    `json:"expense_id"`
+	CheckpointID       string                    `json:"checkpoint_id"`
+	CheckpointSeq      int                       `json:"checkpoint_seq"`
+	CheckpointLabel    string                    `json:"checkpoint_label"`
+	SettledDate        string                    `json:"settled_date"`
+	Payee              string                    `json:"payee"`
+	Description        string                    `json:"description"`
+	Icon               string                    `json:"icon"`
+	Category           string                    `json:"category"`
+	CategoryBreakdown  []ExpenseCategorySliceDTO `json:"category_breakdown,omitempty"`
+	Tags               []string                  `json:"tags"`
+	ExpenseDate        string                    `json:"expense_date"`
+	TotalMinor         int64                     `json:"total_minor"`
+	PaidByUserID       string                    `json:"paid_by_user_id"`
+	PaidByName         string                    `json:"paid_by_name"`
+	SplitMode          string                    `json:"split_mode,omitempty"`
+	OwedMinor          int64                     `json:"owed_minor"`
+	CallerInvolved     bool                      `json:"caller_involved"`
+	UserNetMinor       int64                     `json:"user_net_minor"`
+	AdjustedDeltaMinor int64                     `json:"adjusted_delta_minor"`
+	AdjustedTotalMinor int64                     `json:"adjusted_total_minor"`
+	RemovedAboveLine   bool                      `json:"removed_above_line"`
+	OpenAdjustmentID   string                    `json:"open_adjustment_id,omitempty"`
+	CommentCount       int64                     `json:"comment_count"`
+	Reactions          []ReactionGroupDTO        `json:"reactions"`
+	Splits             map[string]int64          `json:"splits"`
+	CreatedAt          string                    `json:"created_at"`
 }
 
 // SettlementDTO describes a recorded payment between two group members.
@@ -855,6 +857,35 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	for _, exp := range expRows {
 		expByID[exp.ID] = exp
 	}
+	allItemRows, err := q.ListGroupExpenseItems(ctx, group.ID)
+	if err != nil {
+		log.Printf("ledger load expense items failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load expense items")
+	}
+	itemsByExp := groupItemsByExpense(allItemRows)
+	itemNamesByExp := make(map[string]map[string]string)
+	for _, it := range allItemRows {
+		m := itemNamesByExp[it.ExpenseID]
+		if m == nil {
+			m = make(map[string]string)
+			itemNamesByExp[it.ExpenseID] = m
+		}
+		m[it.ID] = it.Name
+	}
+	groupCatCanonical := make(map[string]string)
+	for _, c := range parseGroupCategoriesJSON(group.CategoriesJson) {
+		groupCatCanonical[strings.ToLower(c)] = c
+	}
+	canonicalCat := func(raw string) string {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			c = ledger.DefaultFallbackCategory
+		}
+		if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
+			return canon
+		}
+		return c
+	}
 	refundByID := make(map[string]sqlc.Refund, len(dd.refundRows))
 	for _, r := range dd.refundRows {
 		refundByID[r.ID] = r
@@ -914,11 +945,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			cycleNet.Add(cycleNet, big.NewInt(userNet))
 		}
 
-		expCategory := strings.TrimSpace(exp.Category)
-		if expCategory == "" {
-			expCategory = ledger.DefaultFallbackCategory
-		}
-		if !matchesCategoryFilter(expCategory, filterCategory) {
+		expCategory := canonicalCat(exp.Category)
+		expAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
+		if !matchesAnyCategorySlice(expAlloc, filterCategory) {
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
@@ -927,6 +956,11 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 		if qLower != "" {
 			fields := append([]string{exp.Payee, exp.Description, expCategory}, commentsByExp[exp.ID]...)
+			for sliceCat := range expAlloc {
+				if !strings.EqualFold(sliceCat, expCategory) {
+					fields = append(fields, sliceCat)
+				}
+			}
 			fields = appendAmountSearchCandidates(fields, exp.AmountMinor, exp.Currency)
 			fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 			if !matchesQueryFilter(qLower, fields...) {
@@ -959,6 +993,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			Description:         exp.Description,
 			Icon:                exp.Icon,
 			Category:            expCategory,
+			CategoryBreakdown:   categorySlicesToDTO(expAlloc, expCategory),
 			Tags:                tags,
 			Metadata:            parseMetadataJSON(exp.MetadataJson),
 			ExpenseDate:         exp.ExpenseDate,
@@ -985,7 +1020,6 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 
 	openRefunds := []RefundDTO{}
 	var settledNonCallerRefunds []settledNonCallerRefund
-	itemNamesByExp := make(map[string]map[string]string)
 	for _, r := range dd.refundRows {
 		if r.DeletedAt.Valid {
 			continue
@@ -1011,7 +1045,16 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 
 		parent := expByID[r.ExpenseID]
-		if !matchesCategoryFilter(parent.Category, filterCategory) {
+		rAlloc := ledger.AllocateRefundCategories(
+			parent.Category,
+			parent.AmountMinor,
+			expenseItemsSQLToDomain(itemsByExp[r.ExpenseID]),
+			parent.TaxMinor,
+			parent.TipMinor,
+			domR,
+			canonicalCat,
+		)
+		if !matchesAnyCategorySlice(rAlloc, filterCategory) {
 			continue
 		}
 		tags := parseTagsJSON(parent.TagsJson)
@@ -1030,21 +1073,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			}
 		}
 
-		itemNames := itemNamesByExp[r.ExpenseID]
-		if itemNames == nil && r.Mode == string(ledger.RefundItems) {
-			itRows, err := q.ListExpenseItems(ctx, r.ExpenseID)
-			if err != nil {
-				log.Printf("ledger load expense items for refund failed: %v", err)
-				return nil, huma.Error500InternalServerError("failed to load refund items")
-			}
-			itemNames = make(map[string]string, len(itRows))
-			for _, it := range itRows {
-				itemNames[it.ID] = it.Name
-			}
-			itemNamesByExp[r.ExpenseID] = itemNames
-		}
 		openRefunds = append(openRefunds, refundToDTO(
-			r, expenseDisplayTitle(parent.Payee, parent.Description), itemNames, members.Names, caller.ID, latestCP, settledRefundIDs[r.ID],
+			r, expenseDisplayTitle(parent.Payee, parent.Description), itemNamesByExp[r.ExpenseID], members.Names, caller.ID, latestCP, settledRefundIDs[r.ID],
 		))
 	}
 
@@ -1056,7 +1086,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		cycleNet.Add(cycleNet, big.NewInt(adj.DeltaMinor))
 
 		exp := expByID[adj.ExpenseID]
-		if !matchesCategoryFilter(exp.Category, filterCategory) {
+		expAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
+		if !matchesAnyCategorySlice(expAlloc, filterCategory) {
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
@@ -1252,7 +1283,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 		for _, adj := range settledAdjRows {
 			exp := expByID[adj.ExpenseID]
-			if !matchesCategoryFilter(exp.Category, filterCategory) {
+			expAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
+			if !matchesAnyCategorySlice(expAlloc, filterCategory) {
 				continue
 			}
 			tags := parseTagsJSON(exp.TagsJson)
@@ -1279,10 +1311,21 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			if snapCat == "" {
 				snapCat = strings.TrimSpace(sn.Category)
 			}
-			if snapCat == "" {
-				snapCat = ledger.DefaultFallbackCategory
+			snapCat = canonicalCat(snapCat)
+			expAlloc := map[string]int64{snapCat: sn.TotalMinor}
+			if hasLive && len(itemsByExp[sn.ExpenseID]) > 0 {
+				if exp.AmountMinor == sn.TotalMinor {
+					expAlloc = allocateExpenseCategoriesWithLog(exp, itemsByExp[sn.ExpenseID], canonicalCat)
+				} else if sn.TotalMinor > 0 {
+					liveAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[sn.ExpenseID], canonicalCat)
+					if len(liveAlloc) > 1 {
+						if scaled, allocErr := ledger.AllocateExactWeights(sn.TotalMinor, liveAlloc); allocErr == nil {
+							expAlloc = scaled
+						}
+					}
+				}
 			}
-			if !matchesCategoryFilter(snapCat, filterCategory) {
+			if !matchesAnyCategorySlice(expAlloc, filterCategory) {
 				continue
 			}
 			tags := parseTagsJSON(exp.TagsJson)
@@ -1291,6 +1334,11 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			}
 			if qLower != "" {
 				fields := append([]string{payee, description, snapCat}, commentsByExp[sn.ExpenseID]...)
+				for sliceCat := range expAlloc {
+					if !strings.EqualFold(sliceCat, snapCat) {
+						fields = append(fields, sliceCat)
+					}
+				}
 				fields = appendAmountSearchCandidates(fields, sn.TotalMinor, exp.Currency)
 				fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 				if !matchesQueryFilter(qLower, fields...) {
@@ -1321,6 +1369,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				Description:        description,
 				Icon:               icon,
 				Category:           snapCat,
+				CategoryBreakdown:  categorySlicesToDTO(expAlloc, snapCat),
 				Tags:               tags,
 				ExpenseDate:        expenseDate,
 				TotalMinor:         sn.TotalMinor,
@@ -1349,10 +1398,21 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			if snapCat == "" {
 				snapCat = strings.TrimSpace(sn.Category)
 			}
-			if snapCat == "" {
-				snapCat = ledger.DefaultFallbackCategory
+			snapCat = canonicalCat(snapCat)
+			expAlloc := map[string]int64{snapCat: sn.TotalMinor}
+			if len(itemsByExp[sn.ExpenseID]) > 0 {
+				if exp.AmountMinor == sn.TotalMinor {
+					expAlloc = allocateExpenseCategoriesWithLog(exp, itemsByExp[sn.ExpenseID], canonicalCat)
+				} else if sn.TotalMinor > 0 {
+					liveAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[sn.ExpenseID], canonicalCat)
+					if len(liveAlloc) > 1 {
+						if scaled, allocErr := ledger.AllocateExactWeights(sn.TotalMinor, liveAlloc); allocErr == nil {
+							expAlloc = scaled
+						}
+					}
+				}
 			}
-			if !matchesCategoryFilter(snapCat, filterCategory) {
+			if !matchesAnyCategorySlice(expAlloc, filterCategory) {
 				continue
 			}
 			tags := parseTagsJSON(exp.TagsJson)
@@ -1361,6 +1421,11 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			}
 			if qLower != "" {
 				fields := append([]string{payee, description, snapCat}, commentsByExp[sn.ExpenseID]...)
+				for sliceCat := range expAlloc {
+					if !strings.EqualFold(sliceCat, snapCat) {
+						fields = append(fields, sliceCat)
+					}
+				}
 				fields = appendAmountSearchCandidates(fields, sn.TotalMinor, exp.Currency)
 				fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 				if !matchesQueryFilter(qLower, fields...) {
@@ -1390,6 +1455,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				Description:        description,
 				Icon:               icon,
 				Category:           snapCat,
+				CategoryBreakdown:  categorySlicesToDTO(expAlloc, snapCat),
 				Tags:               tags,
 				ExpenseDate:        expenseDate,
 				TotalMinor:         sn.TotalMinor,
@@ -1411,14 +1477,30 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 
 		for _, rs := range latestRefundSnaps {
 			parent := expByID[rs.ExpenseID]
-			if !matchesCategoryFilter(parent.Category, filterCategory) {
+			ref, hasLive := refundByID[rs.RefundID]
+			var domR ledger.Refund
+			if hasLive {
+				domR = refundModelToDomain(ref)
+				domR.AmountMinor = rs.AmountMinor
+			} else {
+				domR = ledger.Refund{ID: rs.RefundID, ExpenseID: rs.ExpenseID, AmountMinor: rs.AmountMinor}
+			}
+			rAlloc := ledger.AllocateRefundCategories(
+				parent.Category,
+				parent.AmountMinor,
+				expenseItemsSQLToDomain(itemsByExp[rs.ExpenseID]),
+				parent.TaxMinor,
+				parent.TipMinor,
+				domR,
+				canonicalCat,
+			)
+			if !matchesAnyCategorySlice(rAlloc, filterCategory) {
 				continue
 			}
 			tags := parseTagsJSON(parent.TagsJson)
 			if !matchesTagFilter(tags, normTag) {
 				continue
 			}
-			ref, hasLive := refundByID[rs.RefundID]
 			description, refundDate := resolveSettledRefundMeta(rs, ref, hasLive)
 			if qLower != "" {
 				refCurr := strings.TrimSpace(ref.Currency)
@@ -1456,7 +1538,18 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		for _, sc := range settledNonCallerRefunds {
 			rs := sc.rs
 			parent := expByID[rs.ExpenseID]
-			if !matchesCategoryFilter(parent.Category, filterCategory) {
+			domR := refundModelToDomain(sc.r)
+			domR.AmountMinor = rs.AmountMinor
+			rAlloc := ledger.AllocateRefundCategories(
+				parent.Category,
+				parent.AmountMinor,
+				expenseItemsSQLToDomain(itemsByExp[rs.ExpenseID]),
+				parent.TaxMinor,
+				parent.TipMinor,
+				domR,
+				canonicalCat,
+			)
+			if !matchesAnyCategorySlice(rAlloc, filterCategory) {
 				continue
 			}
 			tags := parseTagsJSON(parent.TagsJson)

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   buildCategoryIconsMap,
+  computeDraftCategoryBreakdown,
   defaultCategoryIcon,
   matchStarterCategoryIcon,
   resolveCategoryIcon,
@@ -64,4 +65,67 @@ describe('category icon helpers', () => {
       { Groceries: '🥕', Pets: '🐶', Other: '🧾' },
     );
   });
+
+  it('computes exact proportional mixed-category breakdown and hides single-category receipts', () => {
+    assert.deepEqual(
+      computeDraftCategoryBreakdown(
+        [
+          { amountMinor: 1000, category: '' },
+          { amountMinor: 2000, category: 'groceries' },
+        ],
+        300,
+        0,
+        'Groceries',
+      ),
+      [],
+    );
+
+    const mixed = computeDraftCategoryBreakdown(
+      [
+        { amountMinor: 1000, category: '' },
+        { amountMinor: 1000, category: 'Gaming' },
+        { amountMinor: 1000, category: 'Household' },
+      ],
+      100,
+      1,
+      'Groceries',
+    );
+    assert.equal(mixed.length, 3);
+    assert.equal(mixed.reduce((acc, s) => acc + s.amount_minor, 0), 3101);
+    assert.deepEqual(mixed[0], { category: 'Gaming', amount_minor: 1035 });
+
+    // Zero-subtotal items with positive tax/tip still allocate deterministically without NaN.
+    const zeroSub = computeDraftCategoryBreakdown(
+      [
+        { amountMinor: 0, category: '' },
+        { amountMinor: 0, category: 'Gaming' },
+      ],
+      101,
+      0,
+      'Groceries',
+    );
+    assert.equal(zeroSub.length, 2);
+    assert.equal(zeroSub.reduce((acc, s) => acc + s.amount_minor, 0), 101);
+
+    // Case-insensitive duplicate categories collapse cleanly into one slice.
+    const dupMerged = computeDraftCategoryBreakdown(
+      [
+        { amountMinor: 1000, category: 'gaming' },
+        { amountMinor: 500, category: 'Gaming' },
+        { amountMinor: 500, category: 'Groceries' },
+      ],
+      0,
+      0,
+      'Groceries',
+    );
+    assert.equal(dupMerged.length, 2);
+    assert.deepEqual(dupMerged, [
+      { category: 'gaming', amount_minor: 1500 },
+      { category: 'Groceries', amount_minor: 500 },
+    ]);
+
+    assert.deepEqual(computeDraftCategoryBreakdown([], 100, 0, 'Groceries'), []);
+  });
 });
+
+

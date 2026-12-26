@@ -1813,6 +1813,7 @@ export interface ScanReceiptLineItem {
   name: string;
   amount_minor: number;
   quantity: number;
+  category?: string;
 }
 
 export interface ScanReceiptResponse {

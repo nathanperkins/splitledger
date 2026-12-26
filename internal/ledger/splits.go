@@ -39,6 +39,7 @@ type ExpenseItem struct {
 	AmountMinor     int64
 	Quantity        int
 	AssignedUserIDs []string
+	Category        string
 }
 
 // SplitInput holds the parameters for computing expense splits.

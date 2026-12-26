@@ -258,7 +258,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         cpage.get_by_role("button", name="Alex", exact=False).first.click()
         expect(cpage.get_by_role("button", name="Scan Receipt")).to_be_visible()
 
-        # Seed a discounted $38.00 equal-split expense ($40 items + $4 tax - $6 coupon) via authenticated API.
+        # Seed a $44.00 equal-split expense ($40 items + $4 tax) with a $6.00 prior refund -> $38.00 refundable.
         created = cpage.evaluate(
             """async () => {
                 const gResp = await fetch('/api/groups');
@@ -276,7 +276,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
                         payee: 'Target',
                         description: 'Coupon Receipt Cap Test',
                         expense_date: '2026-12-20',
-                        amount_minor: 3800,
+                        amount_minor: 4400,
                         paid_by_user_id: alex.id,
                         split_mode: 'equal',
                         participants: memberIds,
@@ -287,10 +287,28 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
                         ],
                     }),
                 });
-                return {status: resp.status, body: await resp.json()};
+                const body = await resp.json();
+                if (resp.status !== 201) {
+                    return {status: resp.status, body};
+                }
+                const rResp = await fetch(`/api/groups/${g.id}/expenses/${body.id}/refunds`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        description: 'Store coupon adjustment',
+                        refund_date: '2026-12-20',
+                        mode: 'proportional',
+                        status: 'confirmed',
+                        amount_minor: 600,
+                    }),
+                });
+                if (rResp.status !== 201) {
+                    return {status: rResp.status, body: await rResp.json()};
+                }
+                return {status: resp.status, body};
             }"""
         )
-        assert created["status"] == 201, f"Failed to seed discounted expense: {created}"
+        assert created["status"] == 201, f"Failed to seed capped expense fixture: {created}"
 
         cpage.reload(wait_until="networkidle")
         cap_card = cpage.locator(".ledger-card").filter(has_text="Coupon Receipt Cap Test").first
@@ -332,7 +350,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(cdialog.locator("#refund-items-amount")).to_have_value("38.00")
         cdialog.get_by_role("button", name="Add Refund", exact=True).click()
         expect(cdialog).to_be_hidden()
-        expect(cpage.get_by_text("Linked Refunds (1)")).to_be_visible()
+        expect(cpage.get_by_text("Linked Refunds (2)")).to_be_visible()
         expect(cpage.locator(".detail-card")).to_contain_text("$38.00")
 
         cap_ctx.close()

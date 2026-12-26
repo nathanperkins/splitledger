@@ -1880,6 +1880,11 @@ export interface components {
              */
             type: string;
         };
+        ExpenseCategorySliceDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            category: string;
+        };
         ExpenseCommentDTO: {
             /**
              * Format: uri
@@ -1907,6 +1912,8 @@ export interface components {
             amount_minor: number;
             caller_is_participant: boolean;
             category: string;
+            /** @description Exact per-category allocation when an expense spans multiple categories */
+            category_breakdown?: components["schemas"]["ExpenseCategorySliceDTO"][] | null;
             comments: components["schemas"]["ExpenseCommentDTO"][] | null;
             created_at: string;
             created_by: string;
@@ -1999,6 +2006,8 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             assigned_user_ids?: string[] | null;
+            /** @description Optional category override matching the group's categories (empty inherits parent expense category) */
+            category?: string;
             id?: string;
             name: string;
             /** Format: int64 */
@@ -2562,6 +2571,7 @@ export interface components {
             amount_minor: number;
             caller_involved: boolean;
             category: string;
+            category_breakdown?: components["schemas"]["ExpenseCategorySliceDTO"][] | null;
             /** Format: int64 */
             comment_count: number;
             created_at: string;
@@ -2979,6 +2989,7 @@ export interface components {
             adjusted_total_minor: number;
             caller_involved: boolean;
             category: string;
+            category_breakdown?: components["schemas"]["ExpenseCategorySliceDTO"][] | null;
             checkpoint_id: string;
             checkpoint_label: string;
             /** Format: int64 */
@@ -3166,6 +3177,7 @@ export interface components {
         };
         SettlementDetailExpenseDTO: {
             category: string;
+            category_breakdown?: components["schemas"]["ExpenseCategorySliceDTO"][] | null;
             description: string;
             expense_date: string;
             expense_id: string;
@@ -3187,6 +3199,7 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             category: string;
+            category_breakdown?: components["schemas"]["ExpenseCategorySliceDTO"][] | null;
             /** Format: int64 */
             credited_minor: number;
             description: string;
@@ -3216,6 +3229,8 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             category: string;
+            /** @description Exact per-category allocation when an expense or refund spans multiple categories */
+            category_breakdown?: components["schemas"]["ExpenseCategorySliceDTO"][] | null;
             /** Format: int64 */
             confirmed_refunds_minor?: number;
             created_at: string;
@@ -3223,6 +3238,11 @@ export interface components {
             date: string;
             description: string;
             expense_id: string;
+            /**
+             * Format: int64
+             * @description Exact minor-unit slice matching active_category when this item spans multiple categories
+             */
+            filtered_category_minor?: number;
             fx_rate?: string;
             icon?: string;
             id: string;
