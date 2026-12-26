@@ -294,11 +294,7 @@ func TestMCPGetFXRateOutsideDBLock(t *testing.T) {
 	today := time.Now().UTC().Format("2006-01-02")
 
 	var fxHits atomic.Int32
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := openTestDB(t)
 	queries := sqlc.New(sqlDB)
 	now := db.NowRFC3339()
 	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})

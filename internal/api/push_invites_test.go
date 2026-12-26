@@ -79,11 +79,7 @@ func (e *pushInviteEnv) flushPush(t *testing.T) int {
 func newPushInviteEnv(t *testing.T, enablePush bool) *pushInviteEnv {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := api.OpenTestDB(t)
 
 	q := sqlc.New(sqlDB)
 	sessions, err := auth.NewSessionManager([]byte("test-secret-key-32-bytes-minimum!"), false)
