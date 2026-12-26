@@ -1,0 +1,999 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SplitLedger — Expense Search</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg-light: #faf7f2;
+  --bg-dark: #161412;
+  --surface-light: #ffffff;
+  --surface-dark: #211e1a;
+  --subtle-light: #f3ede3;
+  --subtle-dark: #2b2621;
+  --text-light: #1e1b18;
+  --text-dark: #f5efe8;
+  --muted-light: #5c534a;
+  --muted-dark: #c4b9ad;
+  --border-light: #d7cec2;
+  --border-dark: #433c34;
+  --emerald-light: #155e4d;
+  --emerald-dark: #5eead4;
+  --emerald-soft-light: #e7f3ef;
+  --emerald-soft-dark: #16302a;
+  --on-emerald-light: #ffffff;
+  --on-emerald-dark: #0f2922;
+  --gold-accent: #e8b86d;
+  --gold-soft-light: #fdf6e7;
+  --gold-soft-dark: #302412;
+  --gold-text-light: #7c470b;
+  --gold-text-dark: #fcd34d;
+  --warn-border-light: #d97706;
+  --warn-border-dark: #b45309;
+  --terra-light: #a63d2b;
+  --terra-dark: #f29d8b;
+  --terra-soft-light: #fcf0ed;
+  --terra-soft-dark: #331f1b;
+
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --subtle: var(--subtle-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --border: var(--border-light);
+  --emerald: var(--emerald-light);
+  --emerald-soft: var(--emerald-soft-light);
+  --on-emerald: var(--on-emerald-light);
+  --gold-soft: var(--gold-soft-light);
+  --gold-text: var(--gold-text-light);
+  --warn-border: var(--warn-border-light);
+  --terra: var(--terra-light);
+  --terra-soft: var(--terra-soft-light);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--bg-dark);
+    --surface: var(--surface-dark);
+    --subtle: var(--subtle-dark);
+    --text: var(--text-dark);
+    --muted: var(--muted-dark);
+    --border: var(--border-dark);
+    --emerald: var(--emerald-dark);
+    --emerald-soft: var(--emerald-soft-dark);
+    --on-emerald: var(--on-emerald-dark);
+    --gold-soft: var(--gold-soft-dark);
+    --gold-text: var(--gold-text-dark);
+    --warn-border: var(--warn-border-dark);
+    --terra: var(--terra-dark);
+    --terra-soft: var(--terra-soft-dark);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --subtle: var(--subtle-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --border: var(--border-light);
+  --emerald: var(--emerald-light);
+  --emerald-soft: var(--emerald-soft-light);
+  --on-emerald: var(--on-emerald-light);
+  --gold-soft: var(--gold-soft-light);
+  --gold-text: var(--gold-text-light);
+  --warn-border: var(--warn-border-light);
+  --terra: var(--terra-light);
+  --terra-soft: var(--terra-soft-light);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--bg-dark);
+  --surface: var(--surface-dark);
+  --subtle: var(--subtle-dark);
+  --text: var(--text-dark);
+  --muted: var(--muted-dark);
+  --border: var(--border-dark);
+  --emerald: var(--emerald-dark);
+  --emerald-soft: var(--emerald-soft-dark);
+  --on-emerald: var(--on-emerald-dark);
+  --gold-soft: var(--gold-soft-dark);
+  --gold-text: var(--gold-text-dark);
+  --warn-border: var(--warn-border-dark);
+  --terra: var(--terra-dark);
+  --terra-soft: var(--terra-soft-dark);
+}
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg: light-dark(var(--bg-light), var(--bg-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --subtle: light-dark(var(--subtle-light), var(--subtle-dark));
+    --text: light-dark(var(--text-light), var(--text-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --emerald: light-dark(var(--emerald-light), var(--emerald-dark));
+    --emerald-soft: light-dark(var(--emerald-soft-light), var(--emerald-soft-dark));
+    --on-emerald: light-dark(var(--on-emerald-light), var(--on-emerald-dark));
+    --gold-soft: light-dark(var(--gold-soft-light), var(--gold-soft-dark));
+    --gold-text: light-dark(var(--gold-text-light), var(--gold-text-dark));
+    --warn-border: light-dark(var(--warn-border-light), var(--warn-border-dark));
+    --terra: light-dark(var(--terra-light), var(--terra-dark));
+    --terra-soft: light-dark(var(--terra-soft-light), var(--terra-soft-dark));
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  line-height: 1.45;
+}
+body { padding: 8px; }
+.card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  max-width: 560px;
+  margin: 0 auto;
+  container-type: inline-size;
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 7px;
+}
+.title-wrap { min-width: 0; }
+.eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.count-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.summary-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.summary-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.summary-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.summary-net {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--emerald);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stat-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.stat-pill.pending {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border-color: var(--warn-border);
+}
+.rollup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+}
+.rollup-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rollup-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.mini-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.table-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+.table-wrap:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+table.ledger {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+table.ledger thead th {
+  text-align: left;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  background: var(--subtle);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+table.ledger thead th.col-amt,
+table.ledger tbody td.col-amt {
+  text-align: right;
+  white-space: nowrap;
+}
+table.ledger tbody tr:not(:last-child) td,
+table.ledger tbody tr:not(:last-child) th {
+  border-bottom: 1px solid var(--border);
+}
+table.ledger tbody td,
+table.ledger tbody th {
+  padding: 9px 10px;
+  vertical-align: top;
+  font-weight: 400;
+  text-align: left;
+}
+table.ledger tbody td.col-date {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+table.ledger tbody th.col-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.item-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.item-link {
+  color: var(--emerald);
+  text-decoration: none;
+}
+.item-link:hover { text-decoration: underline; }
+.item-link:focus-visible, .cta-link:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.item-desc {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 1px;
+  overflow-wrap: anywhere;
+}
+.item-meta {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.pill-cat {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: var(--emerald);
+}
+.pill-refund {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border-color: var(--warn-border);
+}
+.pill-adj {
+  background: var(--terra-soft);
+  color: var(--terra);
+  border-color: var(--terra);
+}
+.pill-flag {
+  background: var(--bg);
+  color: var(--text);
+  border-color: var(--border);
+}
+.amt-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.amt-val.is-refund { color: var(--gold-text); }
+.amt-sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.empty-state {
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  padding: 22px 16px;
+  text-align: center;
+}
+.empty-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 4px 0;
+}
+.empty-hint {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+}
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.footer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.window-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-variant-numeric: tabular-nums;
+}
+.cta-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--on-emerald);
+  background: var(--emerald);
+  text-decoration: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+.cta-link:hover { opacity: 0.92; }
+.placeholder, .error-box {
+  padding: 20px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+.error-box {
+  color: var(--terra);
+  background: var(--terra-soft);
+  border-radius: 10px;
+  border: 1px solid var(--terra);
+  text-align: left;
+  padding: 12px;
+}
+@container (width < 430px) {
+  table.ledger,
+  table.ledger tbody,
+  table.ledger tr,
+  table.ledger th,
+  table.ledger td {
+    display: block;
+    width: 100%;
+  }
+  table.ledger thead { display: none; }
+  table.ledger tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "date amt"
+      "item item";
+    gap: 2px 10px;
+    padding: 9px 11px;
+  }
+  table.ledger tbody td,
+  table.ledger tbody th {
+    padding: 0;
+    border-bottom: none;
+  }
+  table.ledger tbody tr:not(:last-child) {
+    border-bottom: 1px solid var(--border);
+  }
+  table.ledger tbody tr:not(:last-child) td,
+  table.ledger tbody tr:not(:last-child) th {
+    border-bottom: none;
+  }
+  table.ledger tbody td.col-date { grid-area: date; align-self: center; }
+  table.ledger tbody td.col-amt { grid-area: amt; text-align: right; }
+  table.ledger tbody th.col-item { grid-area: item; margin-top: 2px; }
+}
+@media (forced-colors: active) {
+  .card, .summary-box, .table-wrap, .empty-state, .pill, .mini-chip, .window-badge, .cta-link {
+    border: 1px solid CanvasText;
+  }
+}
+@media (max-width: 380px) {
+  .header, .body, .footer { padding-left: 12px; padding-right: 12px; }
+  .summary-net { font-size: 21px; }
+}
+</style>
+</head>
+<body>
+<main class="card" id="app" aria-live="polite">
+  <header class="header">
+    <div class="brand">
+      <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SplitLedger">
+        <rect width="512" height="512" rx="128" fill="#155e4d"/>
+        <rect x="104" y="120" width="128" height="272" rx="32" fill="#faf7f2"/>
+        <rect x="280" y="120" width="128" height="272" rx="32" fill="#e8b86d"/>
+        <path d="M256 96v320" stroke="#155e4d" stroke-width="16" stroke-dasharray="24 24"/>
+      </svg>
+      <div class="title-wrap">
+        <div class="eyebrow" id="eyebrow">SplitLedger &middot; Search</div>
+        <h1 class="card-title" id="card-title">Expense Search</h1>
+      </div>
+    </div>
+    <span class="count-chip" id="count-chip" hidden></span>
+  </header>
+  <section class="body" id="content">
+    <p class="placeholder">Waiting for SplitLedger search results&hellip;</p>
+  </section>
+  <footer class="footer" id="footer" hidden></footer>
+</main>
+<script>
+(function () {
+  'use strict';
+
+  var appEl = document.getElementById('app');
+  var eyebrowEl = document.getElementById('eyebrow');
+  var titleEl = document.getElementById('card-title');
+  var chipEl = document.getElementById('count-chip');
+  var contentEl = document.getElementById('content');
+  var footerEl = document.getElementById('footer');
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    var trimmed = raw.trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+    try {
+      var u = new URL(trimmed);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      return u.href;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function makeLink(href, label, cls) {
+    var valid = safeHttpUrl(href);
+    if (!valid) return null;
+    var a = el('a', cls || 'cta-link', label);
+    a.setAttribute('href', valid);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+    return a;
+  }
+
+  function parsePayload(params) {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) return null;
+    if (params.structuredContent && typeof params.structuredContent === 'object' && !Array.isArray(params.structuredContent)) {
+      return params.structuredContent;
+    }
+    if (Array.isArray(params.content)) {
+      for (var i = 0; i < params.content.length; i++) {
+        var part = params.content[i];
+        if (part && part.type === 'text' && typeof part.text === 'string') {
+          try {
+            var parsed = JSON.parse(part.text);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              return { error: 'invalid_payload', message: 'Expected a JSON object.' };
+            }
+            return parsed;
+          } catch (_) {
+            return { error: 'invalid_json', message: part.text };
+          }
+        }
+      }
+    }
+    if (Array.isArray(params.items) || params.summary || params.error) {
+      return params;
+    }
+    return null;
+  }
+
+  function renderError(msg) {
+    clear(contentEl);
+    clear(footerEl);
+    footerEl.hidden = true;
+    chipEl.hidden = true;
+    contentEl.appendChild(el('div', 'error-box', msg || 'Unable to load search results.'));
+    notifySize();
+  }
+
+  function buildSummaryBox(sum) {
+    var box = el('div', 'summary-box');
+    var top = el('div', 'summary-top');
+
+    var left = el('div');
+    var expCnt = Number(sum.expense_count) || 0;
+    var refCnt = Number(sum.refund_count) || 0;
+    var labelParts = ['Net total'];
+    if (expCnt > 0 || refCnt > 0) {
+      var counts = [];
+      if (expCnt > 0) counts.push(expCnt + (expCnt === 1 ? ' expense' : ' expenses'));
+      if (refCnt > 0) counts.push(refCnt + (refCnt === 1 ? ' refund' : ' refunds'));
+      labelParts.push(counts.join(', '));
+    }
+    left.appendChild(el('div', 'summary-label', labelParts.join(' \u00b7 ')));
+    left.appendChild(el('div', 'summary-net', sum.net_total || sum.gross_total || '0'));
+    top.appendChild(left);
+
+    var stats = el('div', 'stat-row');
+    if (sum.gross_total && Number(sum.refunds_total_minor) > 0) {
+      stats.appendChild(el('span', 'stat-pill', 'Gross: ' + sum.gross_total));
+    }
+    if (Number(sum.refunds_total_minor) > 0 && sum.refunds_total) {
+      stats.appendChild(el('span', 'stat-pill', 'Refunds: \u2212' + sum.refunds_total));
+    }
+    if (Number(sum.pending_refunds_total_minor) > 0 && sum.pending_refunds_total) {
+      stats.appendChild(el('span', 'stat-pill pending', 'Pending: ' + sum.pending_refunds_total));
+    }
+    if (sum.currency) {
+      stats.appendChild(el('span', 'stat-pill', String(sum.currency).toUpperCase()));
+    }
+    if (stats.childNodes.length > 0) top.appendChild(stats);
+    box.appendChild(top);
+
+    var byPayer = Array.isArray(sum.by_payer) ? sum.by_payer : [];
+    var byCat = Array.isArray(sum.by_category) ? sum.by_category : [];
+    if (byPayer.length > 0 || byCat.length > 0) {
+      var grid = el('div', 'rollup-grid');
+      if (byPayer.length > 0) {
+        var pCol = el('div', 'rollup-col');
+        pCol.appendChild(el('div', 'summary-label', 'By payer (gross)'));
+        var pList = el('div', 'rollup-list');
+        for (var i = 0; i < byPayer.length; i++) {
+          var p = byPayer[i] || {};
+          var pText = (p.name || 'Member') + ': ' + (p.total || '');
+          pList.appendChild(el('span', 'mini-chip', pText));
+        }
+        pCol.appendChild(pList);
+        grid.appendChild(pCol);
+      }
+      if (byCat.length > 0) {
+        var cCol = el('div', 'rollup-col');
+        cCol.appendChild(el('div', 'summary-label', 'By category'));
+        var cList = el('div', 'rollup-list');
+        for (var j = 0; j < byCat.length; j++) {
+          var c = byCat[j] || {};
+          var cText = (c.category || 'Other') + ': ' + (c.total || '');
+          cList.appendChild(el('span', 'mini-chip', cText));
+        }
+        cCol.appendChild(cList);
+        grid.appendChild(cCol);
+      }
+      box.appendChild(grid);
+    }
+
+    return box;
+  }
+
+  function renderRow(item) {
+    var isRefund = item.item_type === 'refund';
+    var tr = el('tr');
+
+    var dateTd = el('td', 'col-date', item.date || '\u2014');
+    tr.appendChild(dateTd);
+
+    var itemTh = el('th', 'col-item');
+    itemTh.setAttribute('scope', 'row');
+    var primary = isRefund
+      ? (item.title || item.description || item.payee || 'Refund')
+      : (item.payee || item.title || item.description || 'Expense');
+    var titleWrap = el('div', 'item-title');
+    var link = makeLink(item.url, primary, 'item-link');
+    titleWrap.appendChild(link || document.createTextNode(String(primary)));
+    itemTh.appendChild(titleWrap);
+
+    var desc = '';
+    if (isRefund) {
+      if (item.payee && item.payee !== primary) {
+        desc = 'For ' + item.payee + (item.note ? ' \u00b7 ' + item.note : '');
+      } else if (item.note) {
+        desc = item.note;
+      }
+    } else if (item.payee && item.description && item.description !== item.payee) {
+      desc = item.description;
+    }
+    if (desc) itemTh.appendChild(el('div', 'item-desc', desc));
+
+    var metaParts = [];
+    if (item.paid_by_name) {
+      metaParts.push((isRefund ? 'Received by ' : 'Paid by ') + item.paid_by_name);
+    }
+    if (item.original_currency && typeof item.original_amount_minor === 'number') {
+      metaParts.push('FX ' + item.original_currency);
+    }
+    if (metaParts.length > 0) itemTh.appendChild(el('div', 'item-meta', metaParts.join(' \u00b7 ')));
+
+    var pills = el('div', 'pills');
+    if (isRefund) {
+      var refLabel = item.status === 'pending' || item.refund_status === 'pending'
+        ? 'Pending refund'
+        : 'Refund';
+      pills.appendChild(el('span', 'pill pill-refund', refLabel));
+    }
+    if (item.category) {
+      pills.appendChild(el('span', 'pill pill-cat', item.category));
+    }
+    var tags = Array.isArray(item.tags) ? item.tags : [];
+    for (var t = 0; t < tags.length; t++) {
+      if (typeof tags[t] === 'string' && tags[t].trim()) {
+        pills.appendChild(el('span', 'pill', '#' + tags[t].trim()));
+      }
+    }
+    if (item.has_receipt === true) {
+      pills.appendChild(el('span', 'pill pill-flag', 'Receipt'));
+    }
+    var commentCnt = Number(item.comment_count) || 0;
+    if (commentCnt > 0) {
+      pills.appendChild(el('span', 'pill pill-flag', commentCnt + (commentCnt === 1 ? ' comment' : ' comments')));
+    }
+    var refundCnt = Number(item.refund_count) || 0;
+    if (!isRefund && refundCnt > 0) {
+      pills.appendChild(el('span', 'pill pill-refund', refundCnt + (refundCnt === 1 ? ' refund' : ' refunds')));
+    }
+    if (typeof item.recurring_rule_id === 'string' && item.recurring_rule_id.trim()) {
+      pills.appendChild(el('span', 'pill pill-flag', 'Recurring'));
+    }
+    if (item.has_open_adjustment === true) {
+      var adjLbl = item.open_adjustment_delta_formatted
+        ? 'Adj ' + item.open_adjustment_delta_formatted
+        : 'Adjusted';
+      pills.appendChild(el('span', 'pill pill-adj', adjLbl));
+    }
+    if (item.settled === true) {
+      pills.appendChild(el('span', 'pill', 'Settled'));
+    }
+    if (pills.childNodes.length > 0) itemTh.appendChild(pills);
+    tr.appendChild(itemTh);
+
+    var amtTd = el('td', 'col-amt');
+    var amtText = item.amount_formatted || '';
+    if (isRefund && amtText && amtText.charAt(0) !== '\u2212' && amtText.charAt(0) !== '-') {
+      amtText = '\u2212' + amtText;
+    }
+    amtTd.appendChild(el('div', 'amt-val' + (isRefund ? ' is-refund' : ''), amtText));
+    if (item.user_net_formatted && Number(item.user_net_minor) !== 0) {
+      amtTd.appendChild(el('div', 'amt-sub', 'Net ' + item.user_net_formatted));
+    }
+    tr.appendChild(amtTd);
+
+    return tr;
+  }
+
+  function render(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      renderError('Received empty search payload.');
+      return;
+    }
+    if (data.error) {
+      var errMsg = (typeof data.message === 'string' && data.message.trim())
+        ? data.message
+        : (typeof data.error === 'string' ? data.error : 'Unable to display result.');
+      renderError(errMsg);
+      return;
+    }
+
+    var groupName = typeof data.group_name === 'string' && data.group_name.trim() ? data.group_name.trim() : '';
+    eyebrowEl.textContent = groupName ? 'SplitLedger \u00b7 ' + groupName : 'SplitLedger \u00b7 Search';
+    titleEl.textContent = 'Expense Search';
+
+    var items = Array.isArray(data.items) ? data.items : [];
+    var sum = (data.summary && typeof data.summary === 'object') ? data.summary : null;
+    var totalCount = typeof data.total_count === 'number'
+      ? data.total_count
+      : (sum && typeof sum.matched_count === 'number' ? sum.matched_count : items.length);
+
+    chipEl.textContent = totalCount + (totalCount === 1 ? ' match' : ' matches');
+    chipEl.hidden = false;
+
+    clear(contentEl);
+
+    if (items.length === 0) {
+      var empty = el('div', 'empty-state');
+      empty.appendChild(el('p', 'empty-title', 'No matching expenses found'));
+      empty.appendChild(el('p', 'empty-hint', 'Try broadening your search text, date range, category, tag, or payer filter.'));
+      contentEl.appendChild(empty);
+    } else {
+      if (sum) {
+        contentEl.appendChild(buildSummaryBox(sum));
+      }
+      var wrap = el('div', 'table-wrap');
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', 'Matching expenses and refunds');
+      wrap.setAttribute('tabindex', '0');
+
+      var table = el('table', 'ledger');
+      var thead = el('thead');
+      var hRow = el('tr');
+      var thDate = el('th', '', 'Date');
+      thDate.setAttribute('scope', 'col');
+      var thItem = el('th', '', 'Entry');
+      thItem.setAttribute('scope', 'col');
+      var thAmt = el('th', 'col-amt', 'Amount');
+      thAmt.setAttribute('scope', 'col');
+      hRow.appendChild(thDate);
+      hRow.appendChild(thItem);
+      hRow.appendChild(thAmt);
+      thead.appendChild(hRow);
+      table.appendChild(thead);
+
+      var tbody = el('tbody');
+      for (var i = 0; i < items.length; i++) {
+        tbody.appendChild(renderRow(items[i] || {}));
+      }
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      contentEl.appendChild(wrap);
+    }
+
+    clear(footerEl);
+    var fMeta = el('div', 'footer-meta');
+    if (data.has_more === true) {
+      fMeta.appendChild(el('span', 'window-badge', 'Showing ' + items.length + ' of ' + totalCount));
+    }
+    if (data.sort_by === 'amount') {
+      fMeta.appendChild(el('span', 'window-badge', 'Sorted: amount'));
+    }
+    var win = data.mcp_window && typeof data.mcp_window === 'object' ? data.mcp_window : null;
+    if (win) {
+      var days = Number(win.history_days);
+      fMeta.appendChild(el('span', 'window-badge', days > 0 ? 'Window: ' + days + 'd + open cycle' : 'Window: open cycle'));
+    }
+    if (fMeta.childNodes.length > 0) footerEl.appendChild(fMeta);
+
+    var cta = makeLink(data.url, 'Open Ledger \u2197');
+    if (cta) footerEl.appendChild(cta);
+    footerEl.hidden = footerEl.childNodes.length === 0;
+    notifySize();
+  }
+
+  var isEmbedded = false;
+  try { isEmbedded = window.parent && window.parent !== window; } catch (_) {}
+  var expectedOrigin = null;
+  var referrerInvalid = false;
+  if (document.referrer !== '') {
+    try {
+      var refUrl = new URL(document.referrer);
+      if (refUrl.protocol === 'https:' || refUrl.protocol === 'http:') {
+        expectedOrigin = refUrl.origin;
+      } else {
+        referrerInvalid = true;
+      }
+    } catch (_) {
+      referrerInvalid = true;
+    }
+  }
+  var hostOrigin = null;
+
+  function postHost(msg) {
+    if (!isEmbedded || referrerInvalid) return;
+    if (hostOrigin && hostOrigin !== 'null') {
+      try { window.parent.postMessage(msg, hostOrigin); } catch (_) {}
+      return;
+    }
+    var isInit = msg && msg.method === 'ui/initialize';
+    if (isInit && expectedOrigin !== null) {
+      try { window.parent.postMessage(msg, expectedOrigin); } catch (_) {}
+      return;
+    }
+    if (hostOrigin === 'null' || (isInit && expectedOrigin === null)) {
+      var target = '*';
+      try { window.parent.postMessage(msg, target); } catch (_) {}
+    }
+  }
+
+  var lastHeight = 0;
+  function notifySize() {
+    if (!isEmbedded || hostOrigin === null) return;
+    var rect = appEl.getBoundingClientRect();
+    var h = Math.ceil(rect.height + 16);
+    var w = Math.ceil(rect.width + 16);
+    if (h > 0 && h !== lastHeight) {
+      lastHeight = h;
+      postHost({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/size-changed',
+        params: { width: w, height: h }
+      });
+    }
+  }
+
+  function applyTheme(theme) {
+    if (theme === 'dark' || theme === 'light') {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+  }
+
+  window.addEventListener('message', function (event) {
+    if (!isEmbedded || referrerInvalid || event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.id === 1 && msg.result && !msg.method) {
+      if (hostOrigin === null) {
+        if (expectedOrigin !== null) {
+          if (event.origin !== expectedOrigin) return;
+          hostOrigin = expectedOrigin;
+        } else if (event.origin === 'null') {
+          if (document.referrer !== '') return;
+          hostOrigin = 'null';
+        } else if (typeof event.origin === 'string' && /^https?:\/\//i.test(event.origin)) {
+          hostOrigin = event.origin;
+        } else {
+          return;
+        }
+      } else if (event.origin !== hostOrigin) {
+        return;
+      }
+      if (msg.result.hostContext && typeof msg.result.hostContext.theme === 'string') {
+        applyTheme(msg.result.hostContext.theme);
+      }
+      postHost({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} });
+      lastHeight = 0;
+      notifySize();
+      return;
+    }
+    if (hostOrigin === null) return;
+    if (event.origin !== hostOrigin) return;
+    if (msg.method === 'ui/notifications/tool-result') {
+      var payload = parsePayload(msg.params);
+      if (payload) render(payload);
+      return;
+    }
+    if (msg.method === 'ui/notifications/host-context-changed' && msg.params && typeof msg.params.theme === 'string') {
+      applyTheme(msg.params.theme);
+    }
+  });
+
+  if (typeof ResizeObserver === 'function') {
+    var ro = new ResizeObserver(notifySize);
+    ro.observe(appEl);
+  }
+
+  if (isEmbedded) {
+    postHost({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'ui/initialize',
+      params: {
+        protocolVersion: '2026-01-26',
+        appInfo: { name: 'SplitLedger Expense Search', version: '0.1.0' },
+        appCapabilities: {}
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>
