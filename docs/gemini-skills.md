@@ -1,0 +1,110 @@
+# Gemini Skills for `@SplitLedger`
+
+> Tracking issue: [#198](https://github.com/nathanperkins/splitledger/issues/198) · Connector spec: [Remote MCP Server & Gemini Connected Apps](./specs/mcp-integration.md)
+
+Reusable **Gemini Skill** templates paired with SplitLedger's `@SplitLedger` Custom Connected App (`/mcp`) so household members get consistent, repeatable workflows in Gemini chat and scheduled Tasks.
+
+---
+
+## 1. Prerequisites (`@SplitLedger` Connector)
+
+1. Your SplitLedger instance has `MCP_ENABLED=true` and `PUBLIC_URL=https://<your-domain>` configured (see [mcp-integration.md](./specs/mcp-integration.md)).
+2. Your personal Google Account email is in SplitLedger's `ALLOWED_EMAILS` allowlist (Gemini Custom Connected Apps also requires a personal Google Account, 18+, with Gemini History enabled).
+3. Link SplitLedger once in Gemini:
+   - Open `gemini.google.com` → **Connectors** (Connected Apps) → **+ Custom**
+   - Enter `https://<your-domain>/mcp` and complete the SplitLedger OAuth 2.1 consent flow.
+
+### Current MCP Tool Availability (Read + Write Tools)
+
+SplitLedger's `/mcp` server exposes **15 tools** across two OAuth scopes:
+
+| Scope | Tools |
+|---|---|
+| **`ledger:read` (8 tools)** | `list_groups`, `get_group_summary`, `search_expenses`, `get_expense_detail`, `get_monthly_spending`, `list_recurring_bills`, `check_duplicate_expenses`, `get_venmo_settle_link` |
+| **`ledger:write` (7 tools)** | `add_expense`, `update_expense`, `delete_expense`, `restore_expense`, `add_refund`, `record_settlement`, `confirm_recurring_bill` *(requires `ledger:write` scope granted during OAuth consent; `add_expense` supports `equal`, `exact`, `percent`, `shares`, `itemized`, and `personal` split modes, optional group-currency `items[]`/`tax`/`tip`, and atomic `possible_duplicate` detection)* |
+
+**What this means for the Skills below:**
+- **Weekly settle-up check** and **Monthly spending snapshot** run end-to-end with `ledger:read` (and can optionally confirm due bills or record settlements after explicit confirmation when `ledger:write` is granted).
+- **Log a receipt photo** extracts items/tax/tip, asks for split assignments, runs `check_duplicate_expenses`, and logs directly via `add_expense` after confirmation when `ledger:write` is granted (or outputs a copy-ready breakdown and SplitLedger group link for read-only connections).
+
+---
+
+## 2. Why `SKILL.md` Files Instead of `/mcp` Auto-Discovery?
+
+Gemini Custom Connected Apps ingests the MCP server's `Instructions` string automatically on connection, which handles cross-cutting guardrails (like checking `mcp_window`, using decimal amounts, and checking duplicates). However, Gemini Custom Connected Apps does not currently auto-discover multi-step workflow templates via MCP Prompts (`prompts/list`) or the SEP-2640 Skills-over-MCP extension.
+
+Publishing these workflows as standard [Agent Skills](https://agentskills.io/) (`SKILL.md` with YAML `name`/`description` frontmatter) lets you upload or paste them once into Gemini's **Skills** tab and reuse them in any chat or Task.
+
+---
+
+## 3. Setup in Gemini's Skills Tab
+
+Open [`gemini.google.com/customize/skills`](https://gemini.google.com/customize/skills) and add any of the canonical Skills below using either option:
+
+- **Option A — Upload a `SKILL.md` file (or folder zip):**
+  Download or zip the canonical Skill folder (e.g. `splitledger-weekly-settle-up/SKILL.md`) and upload it in Gemini's **Skills** tab.
+- **Option B — Create a Skill by pasting:**
+  Click **New skill**, copy the `name` and `description` from the linked `SKILL.md` frontmatter, and paste the corresponding prompt from [Section 4](#4-copy-pasteable-skill-prompts).
+
+| Skill | Canonical `SKILL.md` | Suggested Chat Trigger |
+|---|---|---|
+| **Weekly settle-up check** | [`splitledger-weekly-settle-up/SKILL.md`](./gemini-skills/splitledger-weekly-settle-up/SKILL.md) | `Run my @SplitLedger weekly settle-up check` |
+| **Log a receipt photo** | [`splitledger-log-receipt/SKILL.md`](./gemini-skills/splitledger-log-receipt/SKILL.md) | *(Attach receipt photo)* `Log this receipt to @SplitLedger` |
+| **Monthly spending snapshot** | [`splitledger-monthly-spending/SKILL.md`](./gemini-skills/splitledger-monthly-spending/SKILL.md) | `Show my @SplitLedger monthly spending snapshot` |
+
+> **Tip:** Both **Weekly settle-up check** and **Monthly spending snapshot** work great as recurring **Gemini Tasks** (for example, Sunday evenings or the 1st of each month) — mention `@SplitLedger` in your Task prompt so Gemini invokes the connector automatically.
+
+---
+
+## 4. Copy-Pasteable Skill Prompts
+
+### 4.1 Weekly Settle-Up Check
+
+Canonical file: [`docs/gemini-skills/splitledger-weekly-settle-up/SKILL.md`](./gemini-skills/splitledger-weekly-settle-up/SKILL.md)
+
+```markdown
+Run a weekly settle-up check using @SplitLedger:
+
+1. Call `list_groups` to discover all groups, currencies, members, and web URLs.
+2. For each group (or the requested group), call:
+   - `get_group_summary` for exact net balances (`your_balance_formatted`), `suggested_transfers`, `open_adjustments`, and `mcp_window`.
+   - `list_recurring_bills` to spot any due/unconfirmed recurring bills (`is_due: true` or `status: "due"`).
+3. For USD groups where you owe a member (`to_member` is the payment recipient; omitting `amount` defaults to what you owe them), call `get_venmo_settle_link` (`group_id`, `to_member`, optional decimal `amount` like `"25.50"`, optional `note`) and include the returned Venmo link. Never call `get_venmo_settle_link` for non-USD groups (e.g. JPY).
+4. Summarize concisely by group:
+   - Net balance, suggested transfers, open adjustments, and group URL (keep `$0.00` settled groups to one line).
+   - Venmo settle links for USD groups.
+   - Any due/unconfirmed recurring bills with amount, due date, usual payer, and rule URL (or confirm via `confirm_recurring_bill` / record via `record_settlement` only after explicit approval when `ledger:write` is granted).
+```
+
+### 4.2 Log a Receipt Photo
+
+Canonical file: [`docs/gemini-skills/splitledger-log-receipt/SKILL.md`](./gemini-skills/splitledger-log-receipt/SKILL.md)
+
+```markdown
+Help me log a pasted receipt photo to @SplitLedger:
+
+1. Extract from the receipt image: merchant (`payee`), date (`YYYY-MM-DD`), `currency`, line `items[]` (`name`, `quantity`, decimal `amount` as line total), `tax`, `tip`, and total `amount` as a human-readable decimal string (e.g. `"42.50"` USD, `"1500"` JPY — never pre-multiply to cents). Flag any blurry or unreadable values.
+2. Call `list_groups` to fetch my groups, `primary_currency`, `default_split`, `categories`, `members`, and `url`.
+3. Ask me in one concise prompt to confirm:
+   - Which group, who paid, and how to split (default split, `equal`, `exact`, `percent`, `shares`, `personal`, or `itemized` line-item assignments with group-currency `items[]`/proportional tax/tip).
+   - Optional category and tags.
+4. Once `group_id`, `date`, `amount`, and `payee` are known, call `check_duplicate_expenses` (when the receipt currency matches the group's `primary_currency`) and surface any matches—including `{ "outside_mcp_window": true }` redacted matches.
+5. If `add_expense` is available (`ledger:write` granted), ask for final confirmation before calling `add_expense` (and only pass `force: true` after confirmation if `possible_duplicate` is returned). For read-only connections, state that clearly and output a copy-ready expense + split breakdown along with the group's SplitLedger `url` so I can enter it in one tap.
+```
+
+### 4.3 Monthly Spending Snapshot
+
+Canonical file: [`docs/gemini-skills/splitledger-monthly-spending/SKILL.md`](./gemini-skills/splitledger-monthly-spending/SKILL.md)
+
+```markdown
+Generate a monthly spending snapshot using @SplitLedger:
+
+1. Call `list_groups` to identify the target group(s), `primary_currency`, and web URLs.
+2. Determine the target month and prior month in `YYYY-MM` format (default: current month vs. previous month).
+3. Call `get_monthly_spending` for both months (`group_id`, `month`, optional `category`/`tag`). `get_monthly_spending` has no history limit and returns aggregated category/tag totals only—do NOT call `search_expenses` to dump old individual line items.
+4. Present a crisp comparison:
+   - Headline `net_spend_formatted`, `gross_spend_formatted`, `confirmed_refunds_formatted`, and `pending_refunds_formatted` (if non-zero), plus month-over-month delta and percentage change.
+   - Top categories (`by_category`) ranked by `net_spend_minor` with month-over-month changes.
+   - Top tags (`by_tag`) ranked by `net_spend_minor` (noting that multi-tag expenses appear under each tag).
+   - Include the SplitLedger spending `url` returned by `get_monthly_spending`.
+```
