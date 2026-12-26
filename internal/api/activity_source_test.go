@@ -375,3 +375,128 @@ func TestActivityLogClientNameSanitization(t *testing.T) {
 		t.Fatalf("Sanitized Latte activity not found in %+v", actOut.Activities)
 	}
 }
+
+func TestActivityLogAgentSourceHTTPMutations(t *testing.T) {
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 0)
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "MCP Recurring HTTP", "USD", []string{h.sam.ID})
+
+	now := time.Now().UTC()
+	recentDate := now.AddDate(0, 0, -5).Format("2006-01-02")
+	nextDue := now.AddDate(0, 0, 14).Format("2006-01-02")
+
+	exp1 := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Streaming Service",
+		"expense_date":    recentDate,
+		"amount_minor":    1599,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	exp2 := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Cloud Backup",
+		"expense_date":    recentDate,
+		"amount_minor":    999,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	exp3 := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Cloud Backup",
+		"expense_date":    now.AddDate(0, 0, -3).Format("2006-01-02"),
+		"amount_minor":    999,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+
+	// 1. update_expenses via MCP
+	updRes, updBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{"expense_id": exp1, "category": "Dining"},
+		},
+	})
+	if updRes.IsError {
+		t.Fatalf("update_expenses failed: %+v", updBody)
+	}
+	if updItem := firstBatchResult(t, updBody); updItem["status"] != "updated" {
+		t.Fatalf("update_expenses item status = %+v, want updated", updItem)
+	}
+
+	// 2. create_recurring_bills with link_expense_ids via MCP (emits recurring_created + single recurring_linked:expense)
+	createRes, createBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{
+				"payee":            "Streaming Service",
+				"amount":           "15.99",
+				"paid_by":          "Alex",
+				"next_run_date":    nextDue,
+				"link_expense_ids": []string{exp1},
+			},
+			{
+				"payee":         "Cloud Backup",
+				"amount":        "9.99",
+				"paid_by":       "Alex",
+				"next_run_date": nextDue,
+			},
+		},
+	})
+	if createRes.IsError {
+		t.Fatalf("create_recurring_bills failed: %+v", createBody)
+	}
+	results := createBody["results"].([]any)
+	cloudRuleID := results[1].(map[string]any)["rule_id"].(string)
+
+	// 3. link_expenses_to_recurring_bill with 2 expenses via MCP (emits batch recurring_linked:recurring)
+	linkRes, linkBody := h.callTool(t, h.alexToken, "link_expenses_to_recurring_bill", map[string]any{
+		"group_id":    groupID,
+		"rule_id":     cloudRuleID,
+		"expense_ids": []string{exp2, exp3},
+	})
+	if linkRes.IsError {
+		t.Fatalf("link_expenses_to_recurring_bill failed: %+v", linkBody)
+	}
+
+	// Fetch via HTTP GET /api/groups/{id}/activity (not raw DB).
+	req := httptest.NewRequest(http.MethodGet, "/api/groups/"+groupID+"/activity", nil)
+	req.AddCookie(alexCookie)
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/groups/%s/activity = %d, want 200 (body=%s)", groupID, rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Activities []ActivityLogDTO `json:"activities"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatalf("decode activity response: %v", err)
+	}
+
+	wantKeys := map[string]int{
+		"edited:expense":              0, // update_expenses
+		"recurring_created:recurring": 0, // create_recurring_bills
+		"recurring_linked:expense":    0, // create_recurring_bills link_expense_ids (1)
+		"recurring_linked:recurring":  0, // link_expenses_to_recurring_bill (2)
+	}
+	for _, a := range out.Activities {
+		key := a.Action + ":" + a.EntityType
+		if _, tracked := wantKeys[key]; !tracked {
+			continue
+		}
+		if a.Source != "mcp" || a.OAuthClientName != "Gemini Test" {
+			t.Fatalf("activity %s (%s) got source=%q oauth_client_name=%q, want mcp / %q", key, a.Summary, a.Source, a.OAuthClientName, "Gemini Test")
+		}
+		wantKeys[key]++
+	}
+	if wantKeys["edited:expense"] != 1 {
+		t.Fatalf("expected 1 edited:expense MCP row via HTTP, got %d", wantKeys["edited:expense"])
+	}
+	if wantKeys["recurring_created:recurring"] != 2 {
+		t.Fatalf("expected 2 recurring_created:recurring MCP rows via HTTP, got %d", wantKeys["recurring_created:recurring"])
+	}
+	if wantKeys["recurring_linked:expense"] != 1 {
+		t.Fatalf("expected 1 recurring_linked:expense MCP row via HTTP, got %d", wantKeys["recurring_linked:expense"])
+	}
+	if wantKeys["recurring_linked:recurring"] != 1 {
+		t.Fatalf("expected 1 recurring_linked:recurring MCP row via HTTP, got %d", wantKeys["recurring_linked:recurring"])
+	}
+}
