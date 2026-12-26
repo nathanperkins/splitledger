@@ -796,6 +796,7 @@ body {
 }
 
 .ledger-card {
+  min-inline-size: 0;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -882,6 +883,116 @@ body {
   font-family: var(--font-mono);
   font-size: 0.76rem;
   font-weight: 650;
+}
+
+.card-main-expense {
+  align-items: center;
+}
+
+.card-right-expense {
+  grid-template-columns: 1.25rem minmax(4.1rem, auto) minmax(5.2rem, auto);
+  column-gap: 0.35rem;
+  row-gap: 0.25rem;
+  align-items: center;
+  text-align: left;
+}
+
+.card-ledger-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.card-ledger-avatar {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  justify-self: center;
+}
+
+.card-ledger-verb {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.1;
+  justify-self: start;
+}
+
+.card-right-expense .card-amount {
+  font-size: 0.9rem;
+  font-weight: 750;
+  line-height: 1.15;
+  justify-self: end;
+  text-align: right;
+}
+
+.card-ledger-amount {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1.15;
+  justify-self: end;
+  text-align: right;
+}
+
+.card-ledger-status {
+  grid-column: 1 / -1;
+  justify-self: end;
+  text-align: right;
+  line-height: 1.15;
+}
+
+@media (max-width: 480px) {
+  .ledger-card:has(.card-main-expense) {
+    padding: 0.75rem;
+  }
+
+  .card-main-expense {
+    gap: 0.5rem;
+  }
+
+  .card-main-expense .date-badge {
+    inline-size: 2.05rem;
+  }
+
+  .card-main-expense .card-title-row {
+    font-size: 0.875rem;
+  }
+
+  .card-main-expense .badge {
+    max-inline-size: 100%;
+    white-space: normal;
+    line-height: 1.2;
+    text-align: left;
+  }
+
+  .card-right-expense {
+    grid-template-columns: 1.1rem minmax(3.55rem, auto) minmax(4.35rem, auto);
+    column-gap: 0.25rem;
+    row-gap: 0.2rem;
+  }
+
+  .card-right-expense .card-ledger-avatar {
+    inline-size: 1.1rem;
+    block-size: 1.1rem;
+  }
+
+  .card-right-expense .card-ledger-avatar .user-avatar-emoji {
+    font-size: 0.68rem;
+  }
+
+  .card-ledger-verb {
+    font-size: 0.6875rem;
+  }
+
+  .card-right-expense .card-amount {
+    font-size: 0.82rem;
+  }
+
+  .card-ledger-amount {
+    font-size: 0.74rem;
+  }
 }
 
 .card-footer {
@@ -2516,10 +2627,16 @@ dialog::backdrop {
   .ledger-card-non-participant .card-right {
     flex: 1 0 100%;
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
     text-align: left;
+  }
+
+  .ledger-card-non-participant .card-right-expense .card-ledger-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
   }
 }
 
