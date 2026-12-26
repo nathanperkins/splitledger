@@ -626,108 +626,14 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 			newCategories = validatedCategories
 		}
 
-		var changedFields []string
-		if newName != group.Name {
-			changedFields = append(changedFields, "name")
-		}
-		if newIcon != group.Icon {
-			changedFields = append(changedFields, "icon")
-		}
-		if newSimplify != oldSimplify {
-			changedFields = append(changedFields, "simplify debts")
-		}
-		if newCurrency != oldCurrency {
-			changedFields = append(changedFields, "currency")
-		}
-		if !slices.Equal(oldCategories, newCategories) {
-			changedFields = append(changedFields, "categories")
-		}
-
-		if len(changedFields) == 0 {
-			detail, err = loadGroupDetailTx(ctx, q, group)
-			return err
-		}
-
-		if newCurrency != oldCurrency {
-			hasHistory, err := groupHasFinancialHistoryTx(ctx, conn, group.ID)
-			if err != nil {
-				return err
-			}
-			if hasHistory {
-				return huma.Error409Conflict("cannot change group currency after expenses, settlements, refunds, recurring rules, or import drafts exist")
-			}
-		}
-
-		simplifyInt := int64(0)
-		if newSimplify {
-			simplifyInt = 1
-		}
-		updated, err := q.UpdateGroupDetails(ctx, sqlc.UpdateGroupDetailsParams{
-			Name:           newName,
-			Icon:           newIcon,
-			SimplifyDebts:  simplifyInt,
-			CategoriesJson: marshalJSONString(newCategories, "[]"),
-			ID:             group.ID,
-		})
+		updated, _, body, err := s.applyGroupDetailsUpdateTx(ctx, conn, q, caller, group, newName, newIcon, newSimplify, newCurrency, newCategories)
 		if err != nil {
 			return err
 		}
-		if newCurrency != oldCurrency {
-			updated, err = q.UpdateGroupCurrency(ctx, sqlc.UpdateGroupCurrencyParams{
-				Currency: newCurrency,
-				ID:       group.ID,
-			})
-			if err != nil {
-				return err
-			}
-		}
-
-		beforeState := groupDetailsAuditState{
-			Name:          group.Name,
-			Icon:          group.Icon,
-			SimplifyDebts: oldSimplify,
-			Currency:      oldCurrency,
-			Categories:    oldCategories,
-		}
-		afterState := groupDetailsAuditState{
-			Name:          updated.Name,
-			Icon:          updated.Icon,
-			SimplifyDebts: updated.SimplifyDebts == 1,
-			Currency:      updated.Currency,
-			Categories:    parseGroupCategoriesJSON(updated.CategoriesJson),
-		}
-		summary := fmt.Sprintf("%s updated group settings (%s)", caller.Name, strings.Join(changedFields, ", "))
 
 		actorID = caller.ID
 		groupName = updated.Name
-		pushBody = formatGroupUpdatedPushBody(
-			caller.Name,
-			group.Name,
-			updated.Name,
-			group.Icon,
-			updated.Icon,
-			oldSimplify,
-			afterState.SimplifyDebts,
-			oldCurrency,
-			afterState.Currency,
-			oldCategories,
-			afterState.Categories,
-		)
-
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
-			ID:          db.NewID(),
-			GroupID:     group.ID,
-			EntityType:  "group",
-			EntityID:    group.ID,
-			Action:      "group_updated",
-			ActorUserID: caller.ID,
-			Summary:     summary,
-			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
-			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
-			CreatedAt:   db.NowRFC3339(),
-		}); err != nil {
-			return err
-		}
+		pushBody = body
 
 		detail, err = loadGroupDetailTx(ctx, q, updated)
 		return err
@@ -751,6 +657,127 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 	}
 
 	return &groupDetailOutput{Body: detail}, nil
+}
+
+func (s *server) applyGroupDetailsUpdateTx(
+	ctx context.Context,
+	conn *sql.Conn,
+	q *sqlc.Queries,
+	caller *sqlc.User,
+	group sqlc.Group,
+	newName, newIcon string,
+	newSimplify bool,
+	newCurrency string,
+	newCategories []string,
+) (sqlc.Group, bool, string, error) {
+	oldSimplify := group.SimplifyDebts == 1
+	oldCurrency := strings.TrimSpace(group.Currency)
+	if oldCurrency == "" {
+		oldCurrency = ledger.DefaultCurrency
+	}
+	oldCategories := parseGroupCategoriesJSON(group.CategoriesJson)
+
+	var changedFields []string
+	if newName != group.Name {
+		changedFields = append(changedFields, "name")
+	}
+	if newIcon != group.Icon {
+		changedFields = append(changedFields, "icon")
+	}
+	if newSimplify != oldSimplify {
+		changedFields = append(changedFields, "simplify debts")
+	}
+	if newCurrency != oldCurrency {
+		changedFields = append(changedFields, "currency")
+	}
+	if !slices.Equal(oldCategories, newCategories) {
+		changedFields = append(changedFields, "categories")
+	}
+
+	if len(changedFields) == 0 {
+		return group, false, "", nil
+	}
+
+	if newCurrency != oldCurrency {
+		hasHistory, err := groupHasFinancialHistoryTx(ctx, conn, group.ID)
+		if err != nil {
+			return sqlc.Group{}, false, "", err
+		}
+		if hasHistory {
+			return sqlc.Group{}, false, "", huma.Error409Conflict("cannot change group currency after expenses, settlements, refunds, recurring rules, or import drafts exist")
+		}
+	}
+
+	simplifyInt := int64(0)
+	if newSimplify {
+		simplifyInt = 1
+	}
+	updated, err := q.UpdateGroupDetails(ctx, sqlc.UpdateGroupDetailsParams{
+		Name:           newName,
+		Icon:           newIcon,
+		SimplifyDebts:  simplifyInt,
+		CategoriesJson: marshalJSONString(newCategories, "[]"),
+		ID:             group.ID,
+	})
+	if err != nil {
+		return sqlc.Group{}, false, "", err
+	}
+	if newCurrency != oldCurrency {
+		updated, err = q.UpdateGroupCurrency(ctx, sqlc.UpdateGroupCurrencyParams{
+			Currency: newCurrency,
+			ID:       group.ID,
+		})
+		if err != nil {
+			return sqlc.Group{}, false, "", err
+		}
+	}
+
+	beforeState := groupDetailsAuditState{
+		Name:          group.Name,
+		Icon:          group.Icon,
+		SimplifyDebts: oldSimplify,
+		Currency:      oldCurrency,
+		Categories:    oldCategories,
+	}
+	afterState := groupDetailsAuditState{
+		Name:          updated.Name,
+		Icon:          updated.Icon,
+		SimplifyDebts: updated.SimplifyDebts == 1,
+		Currency:      updated.Currency,
+		Categories:    parseGroupCategoriesJSON(updated.CategoriesJson),
+	}
+	summary := fmt.Sprintf("%s updated group settings (%s)", caller.Name, strings.Join(changedFields, ", "))
+
+	pushBody := formatGroupUpdatedPushBody(
+		caller.Name,
+		group.Name,
+		updated.Name,
+		group.Icon,
+		updated.Icon,
+		oldSimplify,
+		afterState.SimplifyDebts,
+		oldCurrency,
+		afterState.Currency,
+		oldCategories,
+		afterState.Categories,
+	)
+
+	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		ID:          db.NewID(),
+		GroupID:     group.ID,
+		EntityType:  "group",
+		EntityID:    group.ID,
+		Action:      "group_updated",
+		ActorUserID: caller.ID,
+		Summary:     summary,
+		BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+		AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+		CreatedAt:   db.NowRFC3339(),
+	}); err != nil {
+		return sqlc.Group{}, false, "", err
+	}
+
+	return updated, true, pushBody, nil
 }
 
 const maxPushBodyRunes = 240

@@ -18,6 +18,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/push"
 )
 
 const (
@@ -360,6 +361,39 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 		},
 		Annotations: mcpWriteDestructiveAnnotations("Confirm Recurring Bill"),
 	}, s.mcpConfirmRecurringBill)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "update_group_categories",
+		Title:       "Update Group Categories",
+		Description: "Updates a group's allowed category picker list. Provide either categories (full ordered replacement list) OR incremental add/remove lists (not both). \"Other\" is always preserved. Existing expenses retain their current category string.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"categories": map[string]any{
+					"type":        "array",
+					"maxItems":    ledger.MaxGroupCategories,
+					"items":       map[string]any{"type": "string"},
+					"description": "Full ordered replacement category list (mutually exclusive with add/remove; \"Other\" is always preserved).",
+				},
+				"add": map[string]any{
+					"type":        "array",
+					"maxItems":    ledger.MaxGroupCategories,
+					"items":       map[string]any{"type": "string"},
+					"description": "Categories to append if not already present (case-insensitive check; mutually exclusive with categories).",
+				},
+				"remove": map[string]any{
+					"type":        "array",
+					"maxItems":    ledger.MaxGroupCategories,
+					"items":       map[string]any{"type": "string"},
+					"description": "Categories to remove (case-insensitive; \"Other\" is always preserved; mutually exclusive with categories).",
+				},
+			},
+			"required":             []string{"group_id"},
+			"additionalProperties": false,
+		},
+		Annotations: mcpWriteDestructiveAnnotations("Update Group Categories"),
+	}, s.mcpUpdateGroupCategories)
 }
 
 // ---------------------------------------------------------------------------
@@ -2120,5 +2154,167 @@ func (s *server) mcpConfirmRecurringBill(ctx context.Context, _ *mcp.CallToolReq
 			"url":              mcpRecurringRuleURL(s.publicURL, gctx.group.ID, rule.ID),
 		},
 		"url": mcpExpenseURL(s.publicURL, gctx.group.ID, out.Body.Expense.ID),
+	})
+}
+
+// ---------------------------------------------------------------------------
+// 8. update_group_categories
+// ---------------------------------------------------------------------------
+
+type mcpUpdateGroupCategoriesInput struct {
+	GroupID    string    `json:"group_id"`
+	Categories *[]string `json:"categories,omitempty"`
+	Add        *[]string `json:"add,omitempty"`
+	Remove     *[]string `json:"remove,omitempty"`
+}
+
+func computeIncrementalCategories(current, add, remove []string) ([]string, error) {
+	removeSet := make(map[string]struct{}, len(remove))
+	for _, raw := range remove {
+		if containsControlChar(raw) {
+			return nil, errors.New("category name must not contain control characters")
+		}
+		cleaned := strings.Join(strings.Fields(raw), " ")
+		if cleaned == "" {
+			return nil, errors.New("category name must not be empty")
+		}
+		lower := strings.ToLower(cleaned)
+		if lower == strings.ToLower(ledger.DefaultFallbackCategory) {
+			continue
+		}
+		removeSet[lower] = struct{}{}
+	}
+	next := make([]string, 0, len(current)+len(add))
+	for _, c := range current {
+		if _, drop := removeSet[strings.ToLower(c)]; drop {
+			continue
+		}
+		next = append(next, c)
+	}
+	for _, raw := range add {
+		if containsControlChar(raw) {
+			return nil, errors.New("category name must not contain control characters")
+		}
+		next = append(next, raw)
+	}
+	return ledger.NormalizeGroupCategories(next)
+}
+
+func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRequest, in mcpUpdateGroupCategoriesInput) (*mcp.CallToolResult, any, error) {
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+	hasCategories := in.Categories != nil
+	hasIncremental := in.Add != nil || in.Remove != nil
+	if hasCategories && hasIncremental {
+		return mcpErrorResult("validation_error", "provide either categories (full replacement list) or add/remove, not both", nil)
+	}
+	if !hasCategories && !hasIncremental {
+		return mcpErrorResult("validation_error", "provide either categories or add/remove", nil)
+	}
+
+	var validatedFull []string
+	if hasCategories {
+		if len(*in.Categories) == 0 {
+			return mcpErrorResult("validation_error", "categories must not be empty; provide at least one category or use add/remove", nil)
+		}
+		if len(*in.Categories) > ledger.MaxGroupCategories {
+			return mcpErrorResult("validation_error", fmt.Sprintf("at most %d categories are allowed per group", ledger.MaxGroupCategories), nil)
+		}
+		norm, err := ledger.NormalizeGroupCategories(*in.Categories)
+		if err != nil {
+			return mcpErrorResult("validation_error", err.Error(), nil)
+		}
+		validatedFull = norm
+	}
+
+	var addList, removeList []string
+	if hasIncremental {
+		if in.Add != nil {
+			if len(*in.Add) > ledger.MaxGroupCategories {
+				return mcpErrorResult("validation_error", fmt.Sprintf("at most %d categories may be added per call", ledger.MaxGroupCategories), nil)
+			}
+			addList = *in.Add
+		}
+		if in.Remove != nil {
+			if len(*in.Remove) > ledger.MaxGroupCategories {
+				return mcpErrorResult("validation_error", fmt.Sprintf("at most %d categories may be removed per call", ledger.MaxGroupCategories), nil)
+			}
+			removeList = *in.Remove
+		}
+		if len(addList) == 0 && len(removeList) == 0 {
+			return mcpErrorResult("validation_error", "provide at least one category in add or remove", nil)
+		}
+	}
+
+	var (
+		prevCats  []string
+		newCats   []string
+		changed   bool
+		actorID   string
+		groupName string
+		pushBody  string
+	)
+	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+		if err != nil {
+			return err
+		}
+		prevCats = parseGroupCategoriesJSON(group.CategoriesJson)
+		if hasCategories {
+			newCats = validatedFull
+		} else {
+			computed, err := computeIncrementalCategories(prevCats, addList, removeList)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+			newCats = computed
+		}
+
+		oldSimplify := group.SimplifyDebts == 1
+		oldCurrency := strings.TrimSpace(group.Currency)
+		if oldCurrency == "" {
+			oldCurrency = ledger.DefaultCurrency
+		}
+
+		updated, didChange, body, err := s.applyGroupDetailsUpdateTx(
+			ctx, conn, q, caller, group,
+			group.Name, group.Icon, oldSimplify, oldCurrency, newCats,
+		)
+		if err != nil {
+			return err
+		}
+		changed = didChange
+		actorID = caller.ID
+		groupName = updated.Name
+		pushBody = body
+		newCats = parseGroupCategoriesJSON(updated.CategoriesJson)
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return mcpFromHumaError(err)
+		}
+		log.Printf("mcp update_group_categories failed: %v", err)
+		return mcpErrorResult("internal_error", "failed to update group categories", nil)
+	}
+
+	if pushBody != "" {
+		s.notifyGroup(ctx, groupID, actorID, push.Message{
+			Title: groupName,
+			Body:  truncateRunes(pushBody, maxPushBodyRunes),
+			URL:   groupSettingsURL(groupID),
+			Tag:   "group-" + groupID,
+		})
+	}
+
+	return mcpJSONResult(map[string]any{
+		"group_id":            groupID,
+		"categories":          newCats,
+		"previous_categories": prevCats,
+		"changed":             changed,
+		"web_url":             mcpGroupSettingsURL(s.publicURL, groupID),
 	})
 }

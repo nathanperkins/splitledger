@@ -394,7 +394,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 8 read tools + 9 write tools (17 total) for a read+write token, and NO excluded surfaces.
+	// 2. tools/list lists all 8 read tools + 10 write tools (18 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -433,15 +433,16 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"get_venmo_settle_link":    true,
 	}
 	wantWrite := map[string]bool{
-		"add_expense":            true,
-		"batch_add_expenses":     true,
-		"update_expense":         true,
-		"batch_update_expenses":  true,
-		"delete_expense":         true,
-		"restore_expense":        true,
-		"add_refund":             true,
-		"record_settlement":      true,
-		"confirm_recurring_bill": true,
+		"add_expense":             true,
+		"batch_add_expenses":      true,
+		"update_expense":          true,
+		"batch_update_expenses":   true,
+		"delete_expense":          true,
+		"restore_expense":         true,
+		"add_refund":              true,
+		"record_settlement":       true,
+		"confirm_recurring_bill":  true,
+		"update_group_categories": true,
 	}
 	if len(listRes.Tools) != len(wantRead)+len(wantWrite) {
 		t.Fatalf("got %d tools (%+v), want %d", len(listRes.Tools), listRes.Tools, len(wantRead)+len(wantWrite))

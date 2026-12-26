@@ -36,7 +36,7 @@ const (
 		"Pass human-readable decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply to minor units. " +
 		"Use check_duplicate_expenses before logging; if add_expense or batch_add_expenses returns possible_duplicate, surface matches and only retry with force: true after confirmation. " +
 		"Use batch_add_expenses, batch_update_expenses, and delete_expense/restore_expense (expense_ids) for multi-expense operations (max 25). " +
-		"Confirm with the user before calling write tools (add_expense, batch_add_expenses, update_expense, batch_update_expenses, delete_expense, restore_expense, add_refund, record_settlement, confirm_recurring_bill). " +
+		"Confirm with the user before calling write tools (add_expense, batch_add_expenses, update_expense, batch_update_expenses, delete_expense, restore_expense, add_refund, record_settlement, confirm_recurring_bill, update_group_categories). " +
 		"Reads and writes are bounded by mcp_window (recent history plus open cycle); share SplitLedger links for older settled items. " +
 		"Use get_monthly_spending for unrestricted aggregates. " +
 		"Include get_venmo_settle_link for USD balances and returned SplitLedger web URLs."
@@ -45,15 +45,16 @@ const (
 // mcpWriteToolNames lists all mutating MCP tools so read-only callers receive a
 // structured insufficient_scope error even when invoking a write tool directly.
 var mcpWriteToolNames = map[string]struct{}{
-	"add_expense":            {},
-	"batch_add_expenses":     {},
-	"update_expense":         {},
-	"batch_update_expenses":  {},
-	"delete_expense":         {},
-	"restore_expense":        {},
-	"add_refund":             {},
-	"record_settlement":      {},
-	"confirm_recurring_bill": {},
+	"add_expense":             {},
+	"batch_add_expenses":      {},
+	"update_expense":          {},
+	"batch_update_expenses":   {},
+	"delete_expense":          {},
+	"restore_expense":         {},
+	"add_refund":              {},
+	"record_settlement":       {},
+	"confirm_recurring_bill":  {},
+	"update_group_categories": {},
 }
 
 func (s *server) registerMCPRoutes(r *chi.Mux) {

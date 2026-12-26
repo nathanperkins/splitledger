@@ -41,7 +41,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_group_summary",
 		Title:       "Get Group Summary",
-		Description: "Returns exact per-member net balances, suggested debt-simplifying transfers, mcp_window metadata, and recent open-cycle ledger items visible within the caller's MCP visibility window (default limit 25, max 100).",
+		Description: "Returns exact per-member net balances, suggested debt-simplifying transfers, group categories, mcp_window metadata, and recent open-cycle ledger items visible within the caller's MCP visibility window (default limit 25, max 100).",
 		Meta:        mcpUIToolMeta(mcpUIBalanceSummaryURI),
 		Annotations: mcpReadOnlyAnnotations("Get Group Summary"),
 	}, s.mcpGetGroupSummary)
@@ -515,6 +515,7 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 			"group_name":               group.Name,
 			"primary_currency":         curr,
 			"simplify_debts":           group.SimplifyDebts == 1,
+			"categories":               parseGroupCategoriesJSON(group.CategoriesJson),
 			"your_balance_minor":       yourBalance,
 			"your_balance_formatted":   formatMCPSignedMoney(yourBalance, curr),
 			"open_cycle_net_minor":     yourBalance,
