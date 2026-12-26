@@ -43,6 +43,7 @@ import { AddExpenseDialog } from './components/AddExpenseDialog';
 import { AppMenu } from './components/AppMenu';
 import { BalanceCard } from './components/BalanceCard';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { ConnectedAppsDialog } from './components/ConnectedAppsDialog';
 import {
   AddMemberDialog,
   CreateGroupDialog,
@@ -266,6 +267,11 @@ export function App() {
   const [invitePartnerOpen, setInvitePartnerOpen] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [connectedAppsOpen, setConnectedAppsOpen] = useState(false);
+  const [mcpConfig, setMcpConfig] = useState<{ enabled: boolean; url: string }>({
+    enabled: false,
+    url: '',
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const [maintenance, setMaintenance] = useState<MaintenanceState | null>(null);
@@ -786,6 +792,10 @@ export function App() {
         if (maintStatus) {
           setMaintenance(maintStatus);
         }
+        setMcpConfig({
+          enabled: Boolean(session.mcp_enabled),
+          url: session.mcp_url ?? '',
+        });
         if (session.authenticated && session.user) {
           setAuth({
             kind: 'signed_in',
@@ -1687,6 +1697,7 @@ export function App() {
         return;
       }
       resetGroupViewState();
+      setConnectedAppsOpen(false);
       setGroups([]);
       setActiveGroupId(null);
       setGroupsError('');
@@ -1763,6 +1774,7 @@ export function App() {
     switchSeqRef.current += 1;
     setMenuOpen(false);
     setProfileOpen(false);
+    setConnectedAppsOpen(false);
     setMaintenanceDialogOpen(false);
     setAddExpenseOpen(false);
     setScanReceiptOpen(false);
@@ -2367,6 +2379,8 @@ export function App() {
           user={user}
           onDevSwitch={handleDevSwitch}
           onOpenProfile={() => setProfileOpen(true)}
+          mcpEnabled={mcpConfig.enabled}
+          onOpenConnectedApps={() => setConnectedAppsOpen(true)}
           onLogout={() => void handleLogout()}
         />
       </header>
@@ -3015,6 +3029,13 @@ export function App() {
           setMaintenanceDialogOpen(true);
         }}
       />
+      {mcpConfig.enabled && (
+        <ConnectedAppsDialog
+          open={connectedAppsOpen}
+          onClose={() => setConnectedAppsOpen(false)}
+          mcpUrl={mcpConfig.url}
+        />
+      )}
       {adminMaintenanceDialog}
     </div>
   );
