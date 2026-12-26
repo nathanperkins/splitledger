@@ -632,7 +632,7 @@ export function LedgerFeed({
                 </span>
               </div>
             </div>
-            <div>
+            <div className="adj-col-delta">
               <div className="adj-col-label">Will settle next</div>
               <div
                 className={`adj-col-val tabular ${
@@ -722,12 +722,14 @@ export function LedgerFeed({
     fromUserId,
     fromName,
     toUserId,
+    toName,
     amountMinor,
     notInvolved,
   }: {
     fromUserId: string;
     fromName: string;
     toUserId: string;
+    toName: string;
     amountMinor: number;
     notInvolved: boolean;
   }) => {
@@ -736,43 +738,58 @@ export function LedgerFeed({
       fromUserId === currentUserId
         ? 'You'
         : fromName || memberNames[fromUserId] || 'Someone';
+    const receiverName =
+      toUserId === currentUserId
+        ? 'you'
+        : toName || memberNames[toUserId] || 'Someone';
     const payerAvatarUser = resolveAvatarUser(fromUserId, fromName);
+    const receiverAvatarUser = resolveAvatarUser(toUserId, toName);
     const currentAvatarUser = resolveAvatarUser(currentUserId, 'You');
     const callerReceived = !notInvolved && toUserId === currentUserId;
 
     return (
-      <div className="card-right card-right-expense">
-        <div className="card-ledger-row">
+      <div className="card-right card-right-expense card-right-payment">
+        <span className="visually-hidden">
+          {payerName} paid {receiverName} {amountLabel}
+          {notInvolved ? ', not involving you' : ''}
+        </span>
+        {/* Narrow container compact strip: [A] → [B]   $XX.XX */}
+        <div className="card-payment-compact-strip" aria-hidden="true">
+          <span className="card-payment-avatars">
+            <UserAvatar size="sm" user={payerAvatarUser} className="card-ledger-avatar" />
+            <span className="card-payment-arrow muted">→</span>
+            <UserAvatar size="sm" user={receiverAvatarUser} className="card-ledger-avatar" />
+          </span>
+          {notInvolved ? (
+            <span className="card-net card-non-participant-label muted">
+              Not involving you
+            </span>
+          ) : (
+            <span className={`card-amount tabular${callerReceived ? ' tone-pos' : ''}`}>
+              {amountLabel}
+            </span>
+          )}
+        </div>
+        {/* Wide container rows matching expense subgrid */}
+        <div className="card-ledger-row card-payment-wide-row" aria-hidden="true">
           <UserAvatar size="sm" user={payerAvatarUser} className="card-ledger-avatar" />
-          <span className="card-ledger-verb muted" aria-hidden="true">
-            paid
-          </span>
-          <span
-            className={`card-amount tabular${notInvolved ? ' muted' : ''}`}
-            aria-hidden="true"
-          >
+          <span className="card-ledger-verb muted">paid</span>
+          <span className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
             {amountLabel}
-          </span>
-          <span className="visually-hidden">
-            {payerName} paid {amountLabel}
           </span>
         </div>
         {notInvolved ? (
-          <div className="card-net card-non-participant-label card-ledger-status muted">
+          <div
+            className="card-net card-non-participant-label card-ledger-status card-payment-wide-row muted"
+            aria-hidden="true"
+          >
             Not involving you
           </div>
         ) : callerReceived ? (
-          <div className="card-ledger-row card-net tone-pos">
+          <div className="card-ledger-row card-net tone-pos card-payment-wide-row" aria-hidden="true">
             <UserAvatar size="sm" user={currentAvatarUser} className="card-ledger-avatar" />
-            <span className="card-ledger-verb" aria-hidden="true">
-              received
-            </span>
-            <span className="card-ledger-amount tabular" aria-hidden="true">
-              {amountLabel}
-            </span>
-            <span className="visually-hidden">
-              You received {amountLabel}
-            </span>
+            <span className="card-ledger-verb">received</span>
+            <span className="card-ledger-amount tabular">{amountLabel}</span>
           </div>
         ) : null}
       </div>
@@ -829,11 +846,7 @@ export function LedgerFeed({
           <div className="card-net card-non-participant-label card-ledger-status muted">
             Not involving you
           </div>
-        ) : isPending ? (
-          <div className="card-net card-ledger-status muted tabular">
-            {zeroStr} impact
-          </div>
-        ) : userNetMinor === 0 ? (
+        ) : isPending ? null : userNetMinor === 0 ? (
           <div className="card-net card-non-participant-label card-ledger-status muted">
             No balance impact
           </div>
@@ -1213,6 +1226,7 @@ export function LedgerFeed({
             fromUserId: st.from_user_id,
             fromName: st.from_name,
             toUserId: st.to_user_id,
+            toName: st.to_name,
             amountMinor: st.amount_minor,
             notInvolved,
           })}
@@ -1272,7 +1286,7 @@ export function LedgerFeed({
                 </span>
               </div>
             </div>
-            <div>
+            <div className="adj-col-delta">
               <div className="adj-col-label">Settled delta</div>
               <div
                 className={`adj-col-val tabular ${
@@ -1760,6 +1774,7 @@ export function LedgerFeed({
                         fromUserId: st.from_user_id,
                         fromName: st.from_name,
                         toUserId: st.to_user_id,
+                        toName: st.to_name,
                         amountMinor: st.amount_minor,
                         notInvolved,
                       })}

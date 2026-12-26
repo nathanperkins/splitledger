@@ -117,7 +117,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(pending_card).to_be_visible()
             expect(pending_card.get_by_text("Pending credit")).to_be_visible()
             expect(pending_card.get_by_text("You received $44.00")).to_be_attached()
-            expect(pending_card.get_by_text("$0.00 impact")).to_be_visible()
+            expect(pending_card.get_by_text("$0.00 balance impact until confirmed")).to_be_visible()
             expect(pending_card.get_by_role("button", name="Confirm credit")).to_be_visible()
 
             expect(confirmed_card).to_be_visible()

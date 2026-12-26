@@ -672,7 +672,7 @@ export function SettlementDetailView({
                         {formatMinor(adj.updated_total_minor, groupCurrency)}
                       </div>
                     </div>
-                    <div>
+                    <div className="adj-col-delta">
                       <div className="adj-col-label">Settled delta</div>
                       <div
                         className={`adj-col-val tabular ${
