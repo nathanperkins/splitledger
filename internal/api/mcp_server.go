@@ -32,12 +32,13 @@ const (
 	mcpServerVersion = "0.1.0"
 
 	mcpServerInstructions = "SplitLedger manages shared household and group expenses, balances, recurring bills, and spending summaries. " +
-		"Start by discovering group and member IDs when unknown. " +
-		"Always pass human-readable decimal amounts (for example \"42.50\" for USD or \"1500\" for JPY); the server validates precision and converts to minor units. " +
-		"Treat possible_duplicate responses from add_expense seriously: surface the matching expense(s) to the user and only retry with force: true after explicit confirmation. " +
-		"Confirm with the user before calling destructive or settlement tools (add_expense, update_expense, delete_expense, add_refund, record_settlement, confirm_recurring_bill). " +
-		"Detailed ledger reads and writes are bounded by each caller's mcp_window (recent history plus open cycle); when older settled items are outside that window, explain the visibility limit and share the SplitLedger link rather than saying nothing exists. " +
-		"Monthly spending totals are unrestricted aggregates. Include the returned SplitLedger web URLs when summarizing items."
+		"Call list_groups first when IDs are unknown. " +
+		"Pass human-readable decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply to minor units. " +
+		"Use check_duplicate_expenses before logging; if add_expense returns possible_duplicate, surface matches and only retry with force: true after confirmation. " +
+		"Confirm with the user before calling write tools (add_expense, update_expense, delete_expense, restore_expense, add_refund, record_settlement, confirm_recurring_bill). " +
+		"Reads and writes are bounded by mcp_window (recent history plus open cycle); explain visibility limits and share SplitLedger links for older settled items. " +
+		"Use get_monthly_spending for unrestricted aggregates instead of dumping old line items. " +
+		"Include get_venmo_settle_link for USD balances and returned SplitLedger web URLs."
 )
 
 // mcpWriteToolNames lists all mutating MCP tools so read-only callers receive a

@@ -38,3 +38,6 @@ This repository uses [go-task](https://taskfile.dev/) via [`Taskfile.yml`](./Tas
 
 See the [Deployment Guide](./docs/deployment.md) for running SplitLedger on a **$0/month Always Free GCP `e2-micro` VM** with Terraform (GCS remote state), IPv6-only networking behind Cloudflare Tunnel, `ALLOWED_EMAILS` sign-in allowlisting, and continuous GCS backups via Litestream.
 
+## Gemini Integration (MCP & Skills)
+
+See [Gemini Skills for `@SplitLedger`](./docs/gemini-skills.md) for reusable workflow templates and setup steps paired with the [Remote MCP Server & Gemini Connected Apps](./docs/specs/mcp-integration.md) integration.
