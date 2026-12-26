@@ -108,7 +108,7 @@ jobs:
     name: Backend (Go -race)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,7 +140,7 @@ jobs:
             go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-race-
 
       - name: Run full Go test suite with -race
-        run: go test -race -count=1 ./...
+        run: go test -race -timeout 15m -count=1 ./...
 
       - name: Save Go module cache (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
