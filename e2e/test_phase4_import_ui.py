@@ -431,9 +431,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(bb_card.locator(".badge-category")).to_have_text("Dining")
         expect(bb_card).not_to_contain_text("#coffee")
         expect(bb_card).not_to_contain_text("#dining")
-        expect(bb_card).to_contain_text("Shares (Alex 2)")
-        expect(bb_card).to_contain_text("Alex $14.75")
-        expect(bb_card).to_contain_text("$0.00")
+        expect(bb_card).not_to_contain_text("Shares (Alex 2)")
+        expect(bb_card).to_contain_text("You paid $14.75")
+        expect(bb_card).to_contain_text("No balance impact")
 
         refund_card = page.locator(".ledger-card-refund-confirmed").filter(has_text="TRADER JOE'S #122").filter(has_text="$18.00")
         expect(refund_card).to_be_visible()

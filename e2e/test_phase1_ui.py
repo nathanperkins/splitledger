@@ -112,7 +112,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
             expect(page.get_by_role("button", name="Record Payment")).to_be_visible()
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_have_count(0)
-            expect(page.get_by_text("Percent (Alex 60% / Sam 40%)")).to_be_visible()
+            target_card = page.locator(".ledger-card").filter(has_text="Target").first
+            expect(target_card).to_contain_text("You paid $85.00")
+            expect(target_card).to_contain_text("You lent $34.00")
+            expect(page.get_by_text("Percent (Alex 60% / Sam 40%)")).to_have_count(0)
+            coffee_card = page.locator(".ledger-card").filter(has_text="Coffee & Pastries").first
+            expect(coffee_card).to_contain_text("Sam paid $24.00")
+            expect(coffee_card).to_contain_text("You borrowed $12.00")
+            pharmacy_card = page.locator(".ledger-card").filter(has_text="Pharmacy & First Aid").first
+            expect(pharmacy_card.locator(".badge-comment")).to_contain_text("1 comment")
             assert_no_horizontal_overflow(page, "desktop-household-alex")
 
             # Settled items hidden behind "Show more (N settled items)" by default
@@ -125,7 +133,12 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             show_more_btn.click()
             expect(page.locator(".ledger-card-settled").first).to_be_visible()
             expect(page.get_by_text("Settled snapshot")).to_have_count(0)
+            expect(page.get_by_text("Your settled share")).to_have_count(0)
             expect(page.get_by_text("Adjusted +$16.00 above line")).to_be_visible()
+            settled_sushi = page.locator(".ledger-card-settled").filter(has_text="Sushi Dinner").first
+            expect(settled_sushi).to_contain_text("You paid $100.00")
+            expect(settled_sushi).to_contain_text("You lent $50.00")
+            expect(settled_sushi).not_to_contain_text("View history")
 
             # Dark mode screenshot with settled items expanded (wait for computed dark bg)
             page.emulate_media(color_scheme="dark")

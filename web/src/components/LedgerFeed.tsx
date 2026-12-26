@@ -271,27 +271,6 @@ function RecurringSuggestionCard({
   );
 }
 
-function splitModeCaption(exp: OpenExpenseSummaryDTO): string {
-  switch (exp.split_mode) {
-    case 'equal':
-      return exp.splits.length === 2 ? 'Equal 50/50' : `Equal (${exp.splits.length} ways)`;
-    case 'percent': {
-      const sorted = [...exp.splits].sort((a, b) =>
-        a.user_id === exp.paid_by_user_id ? -1 : b.user_id === exp.paid_by_user_id ? 1 : a.user_name.localeCompare(b.user_name),
-      );
-      return `Percent (${sorted.map((s) => `${s.user_name} ${formatNum(s.share_value)}%`).join(' / ')})`;
-    }
-    case 'exact':
-      return 'Exact split';
-    case 'shares':
-      return `Shares (${exp.splits.map((s) => `${s.user_name} ${formatNum(s.share_value)}`).join(' : ')})`;
-    case 'itemized':
-      return 'Itemized';
-    default:
-      return exp.split_mode;
-  }
-}
-
 function refundModeCaption(mode: RefundDTO['mode']): string {
   switch (mode) {
     case 'items':
@@ -639,13 +618,85 @@ export function LedgerFeed({
     );
   };
 
+  const renderExpenseCardRight = ({
+    paidByUserId,
+    paidByName,
+    totalMinor,
+    userNetMinor,
+    notInvolved,
+  }: {
+    paidByUserId: string;
+    paidByName: string;
+    totalMinor: number;
+    userNetMinor: number;
+    notInvolved: boolean;
+  }) => {
+    const totalLabel = formatMinor(totalMinor, groupCurrency);
+    const payerName =
+      paidByUserId === currentUserId
+        ? 'You'
+        : paidByName || memberNames[paidByUserId] || 'Someone';
+    const payerAvatarUser = membersById[paidByUserId] ?? {
+      id: paidByUserId,
+      name: paidByName || memberNames[paidByUserId] || 'Member',
+    };
+    const currentAvatarUser = membersById[currentUserId] ?? {
+      id: currentUserId,
+      name: memberNames[currentUserId] || 'You',
+    };
+    const netAbsLabel = formatMinor(Math.abs(userNetMinor), groupCurrency);
+    const netVerb = userNetMinor > 0 ? 'lent' : 'borrowed';
+
+    return (
+      <div className="card-right card-right-expense">
+        <div className="card-ledger-row">
+          <UserAvatar size="sm" user={payerAvatarUser} className="card-ledger-avatar" />
+          <span className="card-ledger-verb muted" aria-hidden="true">
+            paid
+          </span>
+          <span
+            className={`card-amount tabular${notInvolved ? ' muted' : ''}`}
+            aria-hidden="true"
+          >
+            {totalLabel}
+          </span>
+          <span className="visually-hidden">
+            {payerName} paid {totalLabel}
+          </span>
+        </div>
+        {notInvolved ? (
+          <div className="card-net card-non-participant-label card-ledger-status muted">
+            Not involving you
+          </div>
+        ) : userNetMinor === 0 ? (
+          <div className="card-net card-non-participant-label card-ledger-status muted">
+            No balance impact
+          </div>
+        ) : (
+          <div
+            className={`card-ledger-row card-net ${
+              userNetMinor > 0 ? 'tone-pos' : 'tone-neg'
+            }`}
+          >
+            <UserAvatar size="sm" user={currentAvatarUser} className="card-ledger-avatar" />
+            <span className="card-ledger-verb" aria-hidden="true">
+              {netVerb}
+            </span>
+            <span className="card-ledger-amount tabular" aria-hidden="true">
+              {netAbsLabel}
+            </span>
+            <span className="visually-hidden">
+              You {netVerb} {netAbsLabel}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderOpenExpenseCard = (exp: OpenExpenseSummaryDTO) => {
     const notInvolved = exp.caller_involved === false;
     const isSelected = selectionMode && selectedIds.has(exp.id);
-    const amountLabel = formatMinor(exp.amount_minor, groupCurrency);
-    const shareSummary = exp.splits
-      .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, groupCurrency)}`)
-      .join(' · ');
     const fxBadge = formatForeignBadge(
       exp.original_amount_minor,
       exp.original_currency,
@@ -654,7 +705,7 @@ export function LedgerFeed({
     );
     const checkboxId = `select-open-exp-${exp.id}`;
     const cardMain = (
-      <div className="card-main">
+      <div className="card-main card-main-expense">
         <DateBadge date={exp.expense_date} />
         <div className="card-left">
           <div className="card-title-row">
@@ -689,41 +740,24 @@ export function LedgerFeed({
             {exp.category && (
               <span className="badge badge-category">{exp.category}</span>
             )}
+            {exp.comment_count > 0 && (() => {
+              const commentLabel = `${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`;
+              return (
+                <span className="badge badge-comment tabular" title={commentLabel}>
+                  <span aria-hidden="true">💬 {exp.comment_count}</span>
+                  <span className="visually-hidden">{commentLabel}</span>
+                </span>
+              );
+            })()}
           </div>
-          <div className="card-meta">
-            {renderInlinePayer(
-              exp.paid_by_user_id,
-              exp.paid_by_name,
-              `${paidByLabel(exp.paid_by_user_id, exp.paid_by_name)} ${amountLabel}`,
-            )}{' '} · {splitModeCaption(exp)}
-            {exp.comment_count > 0
-              ? ` · ${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`
-              : ''}
-          </div>
-          {(exp.split_mode !== 'equal' || notInvolved) && shareSummary && (
-            <div className="card-meta tabular">{shareSummary}</div>
-          )}
         </div>
-        <div className="card-right">
-          <div className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
-            {amountLabel}
-          </div>
-          {notInvolved ? (
-            <div className="card-net card-non-participant-label muted">Not involving you</div>
-          ) : (
-            <div
-              className={`card-net tabular ${
-                exp.user_net_minor > 0
-                  ? 'tone-pos'
-                  : exp.user_net_minor < 0
-                    ? 'tone-neg'
-                    : 'muted'
-              }`}
-            >
-              {formatSignedMinor(exp.user_net_minor, groupCurrency)}
-            </div>
-          )}
-        </div>
+        {renderExpenseCardRight({
+          paidByUserId: exp.paid_by_user_id,
+          paidByName: exp.paid_by_name,
+          totalMinor: exp.amount_minor,
+          userNetMinor: exp.user_net_minor,
+          notInvolved,
+        })}
       </div>
     );
     return (
@@ -871,10 +905,9 @@ export function LedgerFeed({
     const hasAdj = item.adjusted_delta_minor !== 0;
     const notInvolved = item.caller_involved === false;
     const isSelected = selectionMode && selectedIds.has(item.expense_id);
-    const amountLabel = formatMinor(item.total_minor, groupCurrency);
     const checkboxId = `select-settled-exp-${item.snapshot_id}`;
     const cardMain = (
-      <div className="card-main">
+      <div className="card-main card-main-expense">
         <DateBadge date={item.expense_date} />
         <div className="card-left">
           <div className="card-title-row">
@@ -899,33 +932,14 @@ export function LedgerFeed({
               </span>
             ) : null}
           </div>
-          <div className="card-meta">
-            {renderInlinePayer(
-              item.paid_by_user_id,
-              item.paid_by_name,
-              `${paidByLabel(item.paid_by_user_id, item.paid_by_name)} ${amountLabel}`,
-            )}{' '}
-            {notInvolved ? (
-              <>
-                · Settled by participants
-                {item.settled_date ? ` (${formatShortDate(item.settled_date)})` : ''}
-              </>
-            ) : (
-              <>
-                · Your settled share: {formatMinor(item.owed_minor, groupCurrency)}
-                {item.settled_date ? ` (Settled ${formatShortDate(item.settled_date)})` : ''}
-              </>
-            )}
-          </div>
         </div>
-        <div className="card-right">
-          <div className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
-            {amountLabel}
-          </div>
-          <div className={`card-meta${notInvolved ? ' card-non-participant-label' : ''}`}>
-            {notInvolved ? 'Not involving you' : selectionMode ? 'Settled' : 'View history'}
-          </div>
-        </div>
+        {renderExpenseCardRight({
+          paidByUserId: item.paid_by_user_id,
+          paidByName: item.paid_by_name,
+          totalMinor: item.total_minor,
+          userNetMinor: item.user_net_minor,
+          notInvolved,
+        })}
       </div>
     );
     return (
