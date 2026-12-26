@@ -372,7 +372,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should mention mcp_window, got: %q", initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 8 read tools, readOnlyHint=true, and NO excluded surfaces.
+	// 2. tools/list lists all 8 read tools + 7 write tools (15 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -410,24 +410,49 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"check_duplicate_expenses": true,
 		"get_venmo_settle_link":    true,
 	}
-	if len(listRes.Tools) != len(wantRead) {
-		t.Fatalf("got %d tools (%+v), want %d", len(listRes.Tools), listRes.Tools, len(wantRead))
+	wantWrite := map[string]bool{
+		"add_expense":            true,
+		"update_expense":         true,
+		"delete_expense":         true,
+		"restore_expense":        true,
+		"add_refund":             true,
+		"record_settlement":      true,
+		"confirm_recurring_bill": true,
+	}
+	if len(listRes.Tools) != len(wantRead)+len(wantWrite) {
+		t.Fatalf("got %d tools (%+v), want %d", len(listRes.Tools), listRes.Tools, len(wantRead)+len(wantWrite))
 	}
 	for _, tool := range listRes.Tools {
-		if !wantRead[tool.Name] {
+		if !wantRead[tool.Name] && !wantWrite[tool.Name] {
 			t.Fatalf("unexpected tool exposed: %q", tool.Name)
 		}
 		if tool.Title == "" {
 			t.Fatalf("tool %q missing human-readable title", tool.Name)
 		}
-		if !tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
-			t.Fatalf("tool %q expected readOnlyHint=true & idempotentHint=true, got %+v", tool.Name, tool.Annotations)
-		}
-		if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
-			t.Fatalf("tool %q expected destructiveHint=false", tool.Name)
-		}
 		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
 			t.Fatalf("tool %q expected openWorldHint=false", tool.Name)
+		}
+		if wantRead[tool.Name] {
+			if !tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
+				t.Fatalf("read tool %q expected readOnlyHint=true & idempotentHint=true, got %+v", tool.Name, tool.Annotations)
+			}
+			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
+				t.Fatalf("read tool %q expected destructiveHint=false", tool.Name)
+			}
+		} else if tool.Name == "restore_expense" {
+			if tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
+				t.Fatalf("restore_expense expected readOnlyHint=false & idempotentHint=true, got %+v", tool.Annotations)
+			}
+			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
+				t.Fatalf("restore_expense expected destructiveHint=false")
+			}
+		} else {
+			if tool.Annotations.ReadOnlyHint || tool.Annotations.IdempotentHint {
+				t.Fatalf("write tool %q expected readOnlyHint=false & idempotentHint=false, got %+v", tool.Name, tool.Annotations)
+			}
+			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Fatalf("write tool %q expected destructiveHint=true", tool.Name)
+			}
 		}
 		for _, forbidden := range []string{"import", "attachment", "avatar", "push", "invite", "admin", "maintenance", "hard_delete"} {
 			if strings.Contains(tool.Name, forbidden) {
