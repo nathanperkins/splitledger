@@ -797,7 +797,7 @@ type mcpAddExpenseOutcome struct {
 }
 
 func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcpAddExpenseItemInput, force bool, now time.Time) mcpAddExpenseOutcome {
-	payeeLabel := strings.TrimSpace(in.Payee)
+	payeeLabel := ""
 	fail := func(code, msg string) mcpAddExpenseOutcome {
 		return mcpAddExpenseOutcome{
 			status:     "failed",
@@ -1151,6 +1151,9 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 		}
 	}
 
+	if containsControlChar(in.ExpenseID) {
+		return fail("validation_error", "expense_id must not contain control characters")
+	}
 	if expenseID == "" {
 		return fail("validation_error", "expense_id is required")
 	}
@@ -1190,6 +1193,31 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 		}
 	}
 
+	effectiveCurr := amountCurr
+	if in.Currency == nil && existing.OriginalCurrency.Valid && strings.TrimSpace(existing.OriginalCurrency.String) != "" {
+		effectiveCurr = strings.ToUpper(strings.TrimSpace(existing.OriginalCurrency.String))
+	}
+
+	effectiveSplitMode := existing.SplitMode
+	if in.SplitMode != nil {
+		sm := strings.TrimSpace(*in.SplitMode)
+		patchIn.Body.SplitMode = &sm
+		effectiveSplitMode = sm
+	}
+
+	hasTax := isRawJSONSet(in.Tax)
+	hasTip := isRawJSONSet(in.Tip)
+	hasItems := len(in.Items) > 0
+	// Reject foreign-currency itemized/tax/tip/items BEFORE any FX lookup.
+	if effectiveCurr != gctx.groupCurrency {
+		if effectiveSplitMode == string(ledger.SplitItemized) || hasItems || hasTax || hasTip {
+			return fail(
+				"validation_error",
+				fmt.Sprintf("foreign-currency itemized expenses, items, tax, and tip are not supported; enter them in %s", gctx.groupCurrency),
+			)
+		}
+	}
+
 	if in.PaidBy != nil {
 		m, err := resolveMCPGroupMember(gctx.members, *in.PaidBy)
 		if err != nil {
@@ -1214,14 +1242,14 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 		}
 		patchIn.Body.Items = items
 	}
-	if isRawJSONSet(in.Tax) {
+	if hasTax {
 		minor, _, err := parseMCPAmountRaw(in.Tax, gctx.groupCurrency, true)
 		if err != nil {
 			return fail("validation_error", "tax: "+err.Error())
 		}
 		patchIn.Body.TaxMinor = &minor
 	}
-	if isRawJSONSet(in.Tip) {
+	if hasTip {
 		minor, _, err := parseMCPAmountRaw(in.Tip, gctx.groupCurrency, true)
 		if err != nil {
 			return fail("validation_error", "tip: "+err.Error())
@@ -1229,12 +1257,6 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 		patchIn.Body.TipMinor = &minor
 	}
 
-	effectiveSplitMode := existing.SplitMode
-	if in.SplitMode != nil {
-		sm := strings.TrimSpace(*in.SplitMode)
-		patchIn.Body.SplitMode = &sm
-		effectiveSplitMode = sm
-	}
 	if len(in.Splits) > 0 {
 		parsedSplits, err := parseMCPSplits(effectiveSplitMode, in.Splits, gctx.members, amountCurr)
 		if err != nil {
@@ -1268,6 +1290,9 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 
 func (s *server) mcpUpdateExpense(ctx context.Context, _ *mcp.CallToolRequest, in mcpUpdateExpenseInput) (*mcp.CallToolResult, any, error) {
 	groupID := strings.TrimSpace(in.GroupID)
+	if containsControlChar(in.ExpenseID) {
+		return mcpErrorResult("validation_error", "expense_id must not contain control characters", nil)
+	}
 	expenseID := strings.TrimSpace(in.ExpenseID)
 	if groupID == "" || expenseID == "" {
 		return mcpErrorResult("validation_error", "group_id and expense_id are required", nil)
@@ -1318,7 +1343,7 @@ func (s *server) mcpBatchUpdateExpenses(ctx context.Context, _ *mcp.CallToolRequ
 
 	now := time.Now().UTC()
 	results := make([]map[string]any, 0, len(in.Updates))
-	var updated, failed int
+	var updated, outsideWindow, failed int
 
 	for i, item := range in.Updates {
 		outcome := s.updateMCPExpenseItem(ctx, gctx.group.ID, item, now)
@@ -1335,7 +1360,7 @@ func (s *server) mcpBatchUpdateExpenses(ctx context.Context, _ *mcp.CallToolRequ
 				entry["web_url"] = outcome.webURL
 			}
 		case "outside_mcp_window":
-			failed++
+			outsideWindow++
 			entry["error"] = "outside_mcp_window"
 			entry["message"] = outcome.errMessage
 			if outcome.webURL != "" {
@@ -1356,9 +1381,10 @@ func (s *server) mcpBatchUpdateExpenses(ctx context.Context, _ *mcp.CallToolRequ
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
-			"total":   len(in.Updates),
-			"updated": updated,
-			"failed":  failed,
+			"total":              len(in.Updates),
+			"updated":            updated,
+			"outside_mcp_window": outsideWindow,
+			"failed":             failed,
 		},
 	})
 }
