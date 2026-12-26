@@ -49,26 +49,28 @@ type Deps struct {
 }
 
 type server struct {
-	deps                 Deps
-	devAuthEnabled       bool
-	isProd               bool
-	publicURL            string
-	allowedEmails        map[string]struct{}
-	adminEmails          map[string]struct{}
-	receiptSem           chan struct{}
-	receiptLimiter       *receiptRateLimiter
-	importSem            chan struct{}
-	importLimiter        *receiptRateLimiter
-	pushSubLimiter       *receiptRateLimiter
-	pushTestLimiter      *receiptRateLimiter
-	inviteCreateLimiter  *receiptRateLimiter
-	inviteAccessLimiter  *receiptRateLimiter
-	dupCheckLimiter      *receiptRateLimiter
-	avatarLimiter        *receiptRateLimiter
-	oauthRegisterLimiter *receiptRateLimiter
-	oauthTokenLimiter    *receiptRateLimiter
-	oauthCleanupMu       sync.Mutex
-	lastOAuthCleanup     time.Time
+	deps                  Deps
+	devAuthEnabled        bool
+	isProd                bool
+	publicURL             string
+	allowedEmails         map[string]struct{}
+	adminEmails           map[string]struct{}
+	receiptSem            chan struct{}
+	receiptLimiter        *receiptRateLimiter
+	importSem             chan struct{}
+	importLimiter         *receiptRateLimiter
+	pushSubLimiter        *receiptRateLimiter
+	pushTestLimiter       *receiptRateLimiter
+	inviteCreateLimiter   *receiptRateLimiter
+	inviteAccessLimiter   *receiptRateLimiter
+	dupCheckLimiter       *receiptRateLimiter
+	avatarLimiter         *receiptRateLimiter
+	oauthRegisterLimiter  *receiptRateLimiter
+	oauthAuthorizeLimiter *receiptRateLimiter
+	oauthTokenLimiter     *receiptRateLimiter
+	oauthCleanupMu        sync.Mutex
+	oauthCleanupRunning   bool
+	lastOAuthCleanup      time.Time
 }
 
 // HealthResponse describes the JSON payload returned by GET /api/health.
@@ -114,24 +116,25 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	isProd := normEnv == "production"
 	publicURL := strings.TrimRight(strings.TrimSpace(deps.PublicURL), "/")
 	s := &server{
-		deps:                 deps,
-		devAuthEnabled:       deps.DevAuth && IsDevEnv(normEnv),
-		isProd:               isProd,
-		publicURL:            publicURL,
-		allowedEmails:        normalizeEmailSet(deps.AllowedEmails),
-		adminEmails:          normalizeEmailSet(deps.AdminEmails),
-		receiptSem:           make(chan struct{}, maxConcurrentReceiptScans),
-		receiptLimiter:       newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
-		importSem:            make(chan struct{}, maxConcurrentImportParses),
-		importLimiter:        newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
-		pushSubLimiter:       newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
-		pushTestLimiter:      newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
-		inviteCreateLimiter:  newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
-		inviteAccessLimiter:  newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
-		dupCheckLimiter:      newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
-		avatarLimiter:        newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
-		oauthRegisterLimiter: newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
-		oauthTokenLimiter:    newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
+		deps:                  deps,
+		devAuthEnabled:        deps.DevAuth && IsDevEnv(normEnv),
+		isProd:                isProd,
+		publicURL:             publicURL,
+		allowedEmails:         normalizeEmailSet(deps.AllowedEmails),
+		adminEmails:           normalizeEmailSet(deps.AdminEmails),
+		receiptSem:            make(chan struct{}, maxConcurrentReceiptScans),
+		receiptLimiter:        newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
+		importSem:             make(chan struct{}, maxConcurrentImportParses),
+		importLimiter:         newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
+		pushSubLimiter:        newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
+		pushTestLimiter:       newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
+		inviteCreateLimiter:   newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
+		inviteAccessLimiter:   newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
+		dupCheckLimiter:       newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
+		avatarLimiter:         newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
+		oauthRegisterLimiter:  newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
+		oauthAuthorizeLimiter: newReceiptRateLimiter(maxOAuthAuthorizeReqsPerMin, oauthAuthorizeRateWindow),
+		oauthTokenLimiter:     newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
 	}
 
 	r := chi.NewRouter()

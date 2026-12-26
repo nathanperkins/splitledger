@@ -600,7 +600,8 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		t.Fatalf("invalid refresh scope: got %d body=%s", escRec.Code, escRec.Body.String())
 	}
 
-	// Refresh with downscope to ledger:read -> returns NEW access_token, SAME refresh_token, extended 90d expiry.
+	// Refresh with downscope to ledger:read on public ("none") client ->
+	// returns NEW access_token, ROTATED refresh_token, extended 90d expiry.
 	refForm := url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {reg.ClientID},
@@ -616,14 +617,22 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 	}
 	var refResp oauthTokenResponse
 	_ = json.Unmarshal(refRec.Body.Bytes(), &refResp)
-	if refResp.RefreshToken != tokResp.RefreshToken {
-		t.Fatal("refresh_token rotated; expected exact same non-rotating refresh token")
+	if refResp.RefreshToken == "" || refResp.RefreshToken == tokResp.RefreshToken {
+		t.Fatal("expected public client refresh_token to rotate per OAuth 2.1 §4.3.1")
 	}
 	if refResp.AccessToken == tokResp.AccessToken {
 		t.Fatal("expected new access_token on refresh")
 	}
 	if refResp.Scope != "ledger:read" {
 		t.Fatalf("expected downscoped ledger:read, got %q", refResp.Scope)
+	}
+	// Prior refresh token from public client is immediately invalid after rotation.
+	oldRefReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(refForm.Encode()))
+	oldRefReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	oldRefRec := httptest.NewRecorder()
+	h.router.ServeHTTP(oldRefRec, oldRefReq)
+	if oldRefRec.Code != http.StatusBadRequest || !strings.Contains(oldRefRec.Body.String(), "invalid_grant") {
+		t.Fatalf("rotated-away refresh token: got %d body=%s", oldRefRec.Code, oldRefRec.Body.String())
 	}
 	// Old access token is immediately invalid.
 	if _, err := auth.ValidateBearerToken(context.Background(), h.queries, nil, tokResp.AccessToken, time.Now().UTC()); err == nil {
@@ -642,7 +651,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 	reEscForm := url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {reg.ClientID},
-		"refresh_token": {tokResp.RefreshToken},
+		"refresh_token": {refResp.RefreshToken},
 		"scope":         {"ledger:read ledger:write"},
 	}
 	reEscReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(reEscForm.Encode()))
@@ -722,6 +731,37 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 	var tok oauthTokenResponse
 	_ = json.Unmarshal(tokRec.Body.Bytes(), &tok)
 
+	// Confidential client refresh keeps the EXACT SAME non-rotating refresh_token and caps expiry at created_at + 365d.
+	nearCapCreatedAt := time.Now().UTC().Add(-(auth.OAuthMaxGrantLifetime - 10*24*time.Hour)).Format(db.FixedWidthRFC3339Layout)
+	if _, err := h.srvDB.Exec(`UPDATE oauth_tokens SET created_at = ? WHERE client_id = ?`, nearCapCreatedAt, clientA.ClientID); err != nil {
+		t.Fatalf("backdate created_at near cap: %v", err)
+	}
+	confRefReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken},
+	}.Encode()))
+	confRefReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	confRefReq.Header.Set("Authorization", basicAuth)
+	confRefRec := httptest.NewRecorder()
+	h.router.ServeHTTP(confRefRec, confRefReq)
+	if confRefRec.Code != http.StatusOK {
+		t.Fatalf("confidential refresh: got %d body=%s", confRefRec.Code, confRefRec.Body.String())
+	}
+	var confRef oauthTokenResponse
+	_ = json.Unmarshal(confRefRec.Body.Bytes(), &confRef)
+	if confRef.RefreshToken != tok.RefreshToken {
+		t.Fatal("confidential client refresh rotated; expected non-rotating refresh token")
+	}
+	var cappedExp string
+	if err := h.srvDB.QueryRow(`SELECT refresh_expires_at FROM oauth_tokens WHERE client_id = ?`, clientA.ClientID).Scan(&cappedExp); err != nil {
+		t.Fatalf("query capped refresh_expires_at: %v", err)
+	}
+	createdParsed, _ := time.Parse(time.RFC3339Nano, nearCapCreatedAt)
+	wantCap := createdParsed.Add(auth.OAuthMaxGrantLifetime).Format(db.FixedWidthRFC3339Layout)
+	if cappedExp != wantCap {
+		t.Fatalf("expected refresh_expires_at capped at %s, got %s", wantCap, cappedExp)
+	}
+	tok.AccessToken = confRef.AccessToken
+
 	// Client B attempting to revoke Client A's token -> 200 OK no-op.
 	revBReq := httptest.NewRequest(http.MethodPost, "/oauth/revoke", strings.NewReader(url.Values{
 		"client_id": {clientB.ClientID}, "client_secret": {clientB.ClientSecret}, "token": {tok.AccessToken},
@@ -749,6 +789,22 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 		t.Fatalf("wrong secret refresh: got %d body=%s", badRefRec.Code, badRefRec.Body.String())
 	}
 
+	// Past absolute max grant lifetime (created_at + 365d <= now) -> refresh rejected with invalid_grant.
+	pastCapCreatedAt := time.Now().UTC().Add(-(auth.OAuthMaxGrantLifetime + time.Hour)).Format(db.FixedWidthRFC3339Layout)
+	if _, err := h.srvDB.Exec(`UPDATE oauth_tokens SET created_at = ? WHERE client_id = ?`, pastCapCreatedAt, clientA.ClientID); err != nil {
+		t.Fatalf("backdate created_at past cap: %v", err)
+	}
+	capRefReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken},
+	}.Encode()))
+	capRefReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	capRefReq.Header.Set("Authorization", basicAuth)
+	capRefRec := httptest.NewRecorder()
+	h.router.ServeHTTP(capRefRec, capRefReq)
+	if capRefRec.Code != http.StatusBadRequest || !strings.Contains(capRefRec.Body.String(), "invalid_grant") {
+		t.Fatalf("past max lifetime refresh: got %d body=%s", capRefRec.Code, capRefRec.Body.String())
+	}
+
 	// Client A revokes its own token via refresh_token -> 200 and grant is revoked.
 	revAReq := httptest.NewRequest(http.MethodPost, "/oauth/revoke", strings.NewReader(url.Values{
 		"token": {tok.RefreshToken}, "token_type_hint": {"refresh_token"},
@@ -765,6 +821,94 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 	}
 }
 
+func TestOAuthDCRGrantTypesAndScopeEnforcement(t *testing.T) {
+	h := newOAuthTestHarness(t, "production", true, "https://ledger.example.com", nil, auth.OAuthConfig{})
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+
+	regRec := h.registerClient(t, map[string]any{
+		"client_name":                "ReadOnly CodeOnly",
+		"redirect_uris":              []string{"https://oauth-redirect.googleusercontent.com/r/ro-only"},
+		"grant_types":                []string{"authorization_code"},
+		"scope":                      "ledger:read",
+		"token_endpoint_auth_method": "none",
+	})
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("register: got %d body=%s", regRec.Code, regRec.Body.String())
+	}
+	var reg oauthRegisterResponse
+	_ = json.Unmarshal(regRec.Body.Bytes(), &reg)
+
+	verifier, _ := auth.GenerateOpaqueToken()
+	challenge := auth.ComputePKCES256Challenge(verifier)
+
+	// Requesting ledger:write exceeds client's registered ledger:read scope -> local 400.
+	escAuthReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+		"client_id": {reg.ClientID}, "redirect_uri": {reg.RedirectURIs[0]},
+		"response_type": {"code"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
+		"scope": {"ledger:read ledger:write"},
+	}.Encode(), nil)
+	escAuthReq.AddCookie(alexCookie)
+	escAuthRec := httptest.NewRecorder()
+	h.router.ServeHTTP(escAuthRec, escAuthReq)
+	if escAuthRec.Code != http.StatusBadRequest || escAuthRec.Header().Get("Location") != "" {
+		t.Fatalf("authorize exceeding client scope: got %d Location=%q", escAuthRec.Code, escAuthRec.Header().Get("Location"))
+	}
+
+	// Omitting scope defaults to client's registered ledger:read (no write checkbox).
+	authReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+		"client_id": {reg.ClientID}, "redirect_uri": {reg.RedirectURIs[0]},
+		"response_type": {"code"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
+	}.Encode(), nil)
+	authReq.AddCookie(alexCookie)
+	authRec := httptest.NewRecorder()
+	h.router.ServeHTTP(authRec, authReq)
+	if authRec.Code != http.StatusOK || strings.Contains(authRec.Body.String(), `name="scope_write"`) {
+		t.Fatalf("expected consent page limited to ledger:read, status=%d", authRec.Code)
+	}
+	pendingID, csrfToken, csrfCookie := extractConsentForm(t, authRec.Body.String(), authRec.Result().Cookies())
+	decReq := httptest.NewRequest(http.MethodPost, "/oauth/authorize/decision", strings.NewReader(url.Values{
+		"pending_auth_id": {pendingID}, "csrf_token": {csrfToken}, "decision": {"allow"}, "scope_write": {"ledger:write"},
+	}.Encode()))
+	decReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	decReq.AddCookie(alexCookie)
+	decReq.AddCookie(csrfCookie)
+	decRec := httptest.NewRecorder()
+	h.router.ServeHTTP(decRec, decReq)
+	u, _ := url.Parse(decRec.Header().Get("Location"))
+	code := u.Query().Get("code")
+
+	// Token exchange omits refresh_token because refresh_token is not in grant_types_json.
+	tokReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+		"grant_type": {"authorization_code"}, "client_id": {reg.ClientID},
+		"code": {code}, "redirect_uri": {reg.RedirectURIs[0]}, "code_verifier": {verifier},
+	}.Encode()))
+	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tokRec := httptest.NewRecorder()
+	h.router.ServeHTTP(tokRec, tokReq)
+	if tokRec.Code != http.StatusOK {
+		t.Fatalf("code-only exchange: got %d body=%s", tokRec.Code, tokRec.Body.String())
+	}
+	if strings.Contains(tokRec.Body.String(), "refresh_token") {
+		t.Fatalf("expected refresh_token omitted for authorization_code-only client: %s", tokRec.Body.String())
+	}
+	var tokResp oauthTokenResponse
+	_ = json.Unmarshal(tokRec.Body.Bytes(), &tokResp)
+	if tokResp.Scope != "ledger:read" {
+		t.Fatalf("expected scope ledger:read, got %q", tokResp.Scope)
+	}
+
+	// grant_type=refresh_token rejected with unauthorized_client.
+	refReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+		"grant_type": {"refresh_token"}, "client_id": {reg.ClientID}, "refresh_token": {"dummy"},
+	}.Encode()))
+	refReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	refRec := httptest.NewRecorder()
+	h.router.ServeHTTP(refRec, refReq)
+	if refRec.Code != http.StatusBadRequest || !strings.Contains(refRec.Body.String(), "unauthorized_client") {
+		t.Fatalf("refresh for code-only client: got %d body=%s", refRec.Code, refRec.Body.String())
+	}
+}
+
 func TestOAuthAppsManagementOwnershipAndRevoke(t *testing.T) {
 	h := newOAuthTestHarness(t, "production", true, "https://ledger.example.com", nil, auth.OAuthConfig{})
 	alexCookie := h.sessionCookie(t, h.alex.ID)
@@ -774,6 +918,7 @@ func TestOAuthAppsManagementOwnershipAndRevoke(t *testing.T) {
 	nowStr := now.Format(db.FixedWidthRFC3339Layout)
 	_, err := h.queries.CreateOAuthClient(context.Background(), sqlc.CreateOAuthClientParams{
 		ID: "c1", ClientName: "Gemini", RedirectUrisJson: `["https://oauth-redirect.googleusercontent.com/r/app"]`,
+		GrantTypesJson: `["authorization_code","refresh_token"]`, Scope: "",
 		TokenEndpointAuthMethod: auth.OAuthAuthMethodNone, CreatedAt: nowStr,
 	})
 	if err != nil {
@@ -783,7 +928,8 @@ func TestOAuthAppsManagementOwnershipAndRevoke(t *testing.T) {
 	rawRefresh, _ := auth.GenerateOpaqueToken()
 	_, err = h.queries.CreateOAuthToken(context.Background(), sqlc.CreateOAuthTokenParams{
 		ID: "grant-1", ClientID: "c1", UserID: h.alex.ID, Scope: "ledger:read ledger:write",
-		AccessTokenHash: auth.HashTokenSHA256(rawAccess), RefreshTokenHash: auth.HashTokenSHA256(rawRefresh),
+		AccessTokenHash:  auth.HashTokenSHA256(rawAccess),
+		RefreshTokenHash: sql.NullString{String: auth.HashTokenSHA256(rawRefresh), Valid: true},
 		AccessExpiresAt:  now.Add(time.Hour).Format(db.FixedWidthRFC3339Layout),
 		RefreshExpiresAt: now.Add(90 * 24 * time.Hour).Format(db.FixedWidthRFC3339Layout),
 		CreatedAt:        nowStr,
@@ -906,6 +1052,26 @@ func TestOAuthTrustedProxyRateLimitAndNonProdCORS(t *testing.T) {
 		t.Fatalf("different IP should not be rate-limited: got %d", otherRec.Code)
 	}
 
+	// Rate limit 60/min on GET /oauth/authorize for new pending auth requests.
+	for i := 0; i < maxOAuthAuthorizeReqsPerMin; i++ {
+		areq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?client_id=missing&redirect_uri=http://localhost:6274/oauth/callback", nil)
+		areq.RemoteAddr = "127.0.0.1:12345"
+		areq.Header.Set("CF-Connecting-IP", "198.51.100.77")
+		arec := httptest.NewRecorder()
+		hDev.router.ServeHTTP(arec, areq)
+		if arec.Code != http.StatusBadRequest {
+			t.Fatalf("authorize attempt %d: got %d, want 400", i+1, arec.Code)
+		}
+	}
+	areqLim := httptest.NewRequest(http.MethodGet, "/oauth/authorize?client_id=missing&redirect_uri=http://localhost:6274/oauth/callback", nil)
+	areqLim.RemoteAddr = "127.0.0.1:12345"
+	areqLim.Header.Set("CF-Connecting-IP", "198.51.100.77")
+	arecLim := httptest.NewRecorder()
+	hDev.router.ServeHTTP(arecLim, areqLim)
+	if arecLim.Code != http.StatusTooManyRequests || arecLim.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 on GET /oauth/authorize, got %d Retry-After=%q", arecLim.Code, arecLim.Header().Get("Retry-After"))
+	}
+
 	// Non-prod CORS preflight rejects evil origins, allows localhost, never emits *.
 	optBad := httptest.NewRequest(http.MethodOptions, "/oauth/token", nil)
 	optBad.Header.Set("Origin", "https://evil.example.com")
@@ -933,7 +1099,7 @@ func TestOAuthTrustedProxyRateLimitAndNonProdCORS(t *testing.T) {
 	}
 }
 
-func TestOAuthOpportunisticCleanup(t *testing.T) {
+func TestOAuthOpportunisticCleanupAndCheckConstraints(t *testing.T) {
 	h := newOAuthTestHarness(t, "production", true, "https://ledger.example.com", nil, auth.OAuthConfig{})
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -942,20 +1108,55 @@ func TestOAuthOpportunisticCleanup(t *testing.T) {
 	recent := now.Add(-1 * time.Hour).Format(db.FixedWidthRFC3339Layout)
 	future := now.Add(1 * time.Hour).Format(db.FixedWidthRFC3339Layout)
 
+	// CHECK constraint forbids public client with secret hash or confidential client without secret hash.
+	if _, err := h.srvDB.Exec(
+		`INSERT INTO oauth_clients (id, client_name, client_secret_hash, redirect_uris_json, grant_types_json, scope, token_endpoint_auth_method, created_at) VALUES ('bad1','Bad','hash','[]','["authorization_code"]','','none',?)`,
+		now.Format(db.FixedWidthRFC3339Layout),
+	); err == nil {
+		t.Fatal("expected CHECK constraint failure for public client with client_secret_hash")
+	}
+	if _, err := h.srvDB.Exec(
+		`INSERT INTO oauth_clients (id, client_name, client_secret_hash, redirect_uris_json, grant_types_json, scope, token_endpoint_auth_method, created_at) VALUES ('bad2','Bad',NULL,'[]','["authorization_code"]','','client_secret_basic',?)`,
+		now.Format(db.FixedWidthRFC3339Layout),
+	); err == nil {
+		t.Fatal("expected CHECK constraint failure for confidential client with NULL client_secret_hash")
+	}
+
 	_, err := h.queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
-		ID: "unused-old", ClientName: "Old", RedirectUrisJson: `[]`, TokenEndpointAuthMethod: "none", CreatedAt: old25h,
+		ID: "unused-old", ClientName: "Old", RedirectUrisJson: `[]`, GrantTypesJson: `["authorization_code"]`, Scope: "", TokenEndpointAuthMethod: "none", CreatedAt: old25h,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Expired pending auth on unused-old must NOT prevent pruning unused-old.
+	_, err = h.queries.CreateOAuthPendingAuth(ctx, sqlc.CreateOAuthPendingAuthParams{
+		ID: "pend-unused-exp", ClientID: "unused-old", RedirectUri: "https://oauth-redirect.googleusercontent.com/r/a",
+		Scope: "ledger:read", CodeChallenge: strings.Repeat("a", 43), ExpiresAt: recent, CreatedAt: old25h,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = h.queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
-		ID: "unused-new", ClientName: "New", RedirectUrisJson: `[]`, TokenEndpointAuthMethod: "none", CreatedAt: recent,
+		ID: "unused-with-live-pending", ClientName: "Pending", RedirectUrisJson: `[]`, GrantTypesJson: `["authorization_code"]`, Scope: "", TokenEndpointAuthMethod: "none", CreatedAt: old25h,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.queries.CreateOAuthPendingAuth(ctx, sqlc.CreateOAuthPendingAuthParams{
+		ID: "pend-live", ClientID: "unused-with-live-pending", RedirectUri: "https://oauth-redirect.googleusercontent.com/r/a",
+		Scope: "ledger:read", CodeChallenge: strings.Repeat("a", 43), ExpiresAt: future, CreatedAt: old25h,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = h.queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
-		ID: "active-client", ClientName: "Active", RedirectUrisJson: `[]`, TokenEndpointAuthMethod: "none", CreatedAt: old31d,
+		ID: "unused-new", ClientName: "New", RedirectUrisJson: `[]`, GrantTypesJson: `["authorization_code"]`, Scope: "", TokenEndpointAuthMethod: "none", CreatedAt: recent,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
+		ID: "active-client", ClientName: "Active", RedirectUrisJson: `[]`, GrantTypesJson: `["authorization_code"]`, Scope: "", TokenEndpointAuthMethod: "none", CreatedAt: old31d,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -977,7 +1178,8 @@ func TestOAuthOpportunisticCleanup(t *testing.T) {
 	}
 	_, err = h.queries.CreateOAuthToken(ctx, sqlc.CreateOAuthTokenParams{
 		ID: "tok-rev-old", ClientID: "active-client", UserID: h.alex.ID, Scope: "ledger:read",
-		AccessTokenHash: "ah1", RefreshTokenHash: "rh1", AccessExpiresAt: old31d, RefreshExpiresAt: future, CreatedAt: old31d,
+		AccessTokenHash: "ah1", RefreshTokenHash: sql.NullString{String: "rh1", Valid: true},
+		AccessExpiresAt: old31d, RefreshExpiresAt: future, CreatedAt: old31d,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -985,7 +1187,8 @@ func TestOAuthOpportunisticCleanup(t *testing.T) {
 	_, _ = h.srvDB.Exec(`UPDATE oauth_tokens SET revoked_at = ? WHERE id = 'tok-rev-old'`, old31d)
 	_, err = h.queries.CreateOAuthToken(ctx, sqlc.CreateOAuthTokenParams{
 		ID: "tok-keep", ClientID: "active-client", UserID: h.alex.ID, Scope: "ledger:read",
-		AccessTokenHash: "ah2", RefreshTokenHash: "rh2", AccessExpiresAt: future, RefreshExpiresAt: future, CreatedAt: old31d,
+		AccessTokenHash: "ah2", RefreshTokenHash: sql.NullString{String: "rh2", Valid: true},
+		AccessExpiresAt: future, RefreshExpiresAt: future, CreatedAt: old31d,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -997,7 +1200,10 @@ func TestOAuthOpportunisticCleanup(t *testing.T) {
 	}
 
 	if _, err := h.queries.GetOAuthClient(ctx, "unused-old"); err != sql.ErrNoRows {
-		t.Fatalf("expected unused-old client pruned, err=%v", err)
+		t.Fatalf("expected unused-old client pruned even with expired pending auth, err=%v", err)
+	}
+	if _, err := h.queries.GetOAuthClient(ctx, "unused-with-live-pending"); err != nil {
+		t.Fatalf("expected unused client with live pending auth kept, err=%v", err)
 	}
 	if _, err := h.queries.GetOAuthClient(ctx, "unused-new"); err != nil {
 		t.Fatalf("expected unused-new client kept, err=%v", err)
