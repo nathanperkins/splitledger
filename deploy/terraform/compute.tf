@@ -39,8 +39,9 @@ resource "google_compute_instance" "vm" {
     enable-oslogin         = var.enable_oslogin ? "TRUE" : "FALSE"
     block-project-ssh-keys = "TRUE"
     startup-script = templatefile("${path.module}/startup.sh.tftpl", {
-      region        = var.region
-      backup_bucket = google_storage_bucket.backups.name
+      region          = var.region
+      backup_bucket   = google_storage_bucket.backups.name
+      snapshot_script = chomp(file("${path.module}/../scripts/snapshot.sh"))
     })
   }
 

@@ -4,7 +4,7 @@ Deploy SplitLedger on a **$0/month Always Free** Google Cloud `e2-micro` VM with
 
 - **Terraform** managing GCP infrastructure (IPv6-only VPC, IAP-only SSH, GCS backup bucket, Artifact Registry, least-privilege VM service account, and the VM) with remote state in GCS.
 - **Cloudflare Tunnel (`cloudflared`)** connecting outbound over IPv6 to serve HTTPS on your custom domain to both IPv4 and IPv6 clients — **zero open inbound ports**.
-- **Continuous GCS backups:** Litestream v0.5 replicates SQLite WAL changes to Cloud Storage, and a systemd timer `rsync`s receipt attachments every 15 minutes.
+- **Continuous GCS backups:** Litestream v0.5 replicates SQLite WAL changes to Cloud Storage, a daily systemd timer uploads tiered (GFS) `.db.gz` snapshots, and a 15-minute systemd timer `rsync`s receipt attachments.
 - **Auth:** Google OAuth consent screen in **Testing** mode **plus** `ALLOWED_EMAILS` enforced directly inside SplitLedger.
 
 All repeatable commands live in `Taskfile.yml` and delegate to scripts under [`deploy/scripts/`](../deploy/scripts/).
@@ -20,6 +20,7 @@ Phones / Desktop (IPv4 or IPv6, HTTPS)
               └── GCP e2-micro VM (Debian 12, 30 GB pd-standard, IPv6 only)
                     ├── SplitLedger (127.0.0.1:8080, non-root, read_only, API + PWA)
                     ├── Litestream v0.5 ──► gs://<backup-bucket>/db/splitledger.db
+                    ├── systemd timer (daily) ──► gs://<backup-bucket>/snapshots/{daily,weekly,monthly}/
                     └── systemd timer (15m) ──► gs://<backup-bucket>/attachments/
 ```
 
@@ -153,19 +154,105 @@ Also verify in a browser: sign in with an allowed Gmail account, confirm an unli
 | Status & disk/RAM | `task deploy:status` | Runs `docker compose ps`, `df -h`, and `free -h` on the VM |
 | Logs | `task deploy:logs` *(or `SERVICE=cloudflared TAIL=100`)* | Tails container logs |
 | Restart a service | `task deploy:restart` *(or `SERVICE=cloudflared`)* | Restarts a single service |
-| Full health & backup check | `task deploy:verify PUBLIC_URL=https://...` | Checks containers, health, tunnel logs, backup timer, disk, and GCS objects |
+| Full health & backup check | `task deploy:verify PUBLIC_URL=https://...` | Checks containers, health, tunnel logs, backup timers, disk, Litestream objects, and tiered snapshots |
 | Non-destructive DB restore test | `task deploy:verify-restore` | Restores SQLite from GCS to `/tmp/verify.db` in-container and deletes it |
 | Interactive SSH | `task deploy:ssh` | Opens an IAP SSH session |
 
 *(SplitLedger handles `SIGTERM` gracefully with `stop_grace_period: 30s`, letting Litestream flush final WAL segments before exiting. Artifact Registry keeps the 3 most recent image versions under the 0.5 GB free tier; deploy with distinct tags such as `TAG=v1.0.0` or `TAG=sha-$(git rev-parse --short HEAD)` when you want fast `.previous_image` rollbacks.)*
 
+### Database Backups & Tiered Snapshots (GFS)
+
+SplitLedger combines three complementary layers inside the same versioned GCS backup bucket (`prevent_destroy = true`, 7-day soft delete):
+
+| Prefix | Producer & Schedule | Retention | Versioning / Noncurrent Behavior |
+|---|---|---|---|
+| `db/` | Litestream v0.5 (every `10s` WAL sync, `24h` snapshot) | ~24h live PITR | Noncurrent versions deleted `30` days after Litestream removes them (`backup_retention_days`) + 7d soft delete |
+| `snapshots/daily/` | `splitledger-snapshot.timer` (`03:15 UTC` daily, + up to `5m` jitter) | **30 days** | `age = 30` (applies to live + noncurrent) + ~24h async lifecycle pass + 7d soft delete |
+| `snapshots/weekly/` | Server-side copy from `daily/` on **Sundays** | **90 days (~3 mo)** | `age = 90` (applies to live + noncurrent) + ~24h async lifecycle pass + 7d soft delete |
+| `snapshots/monthly/` | Server-side copy from `daily/` on **1st of month** | **365 days (1 yr)** | `age = 365` (applies to live + noncurrent) + ~24h async lifecycle pass + 7d soft delete |
+| `attachments/` | `splitledger-sync-attachments.timer` (every `15m`, append-only `rsync`) | Indefinite | Noncurrent versions deleted `30` days after deletion/overwrite + 7d soft delete |
+
+Each snapshot is created by [`deploy/scripts/snapshot.sh`](../deploy/scripts/snapshot.sh) (installed at `/usr/local/bin/splitledger-snapshot.sh` and run sandboxed as UID/GID `10001`). It uses SQLite's online `.backup` API against the live WAL database with a 30s busy timeout, verifies `PRAGMA integrity_check; == ok`, compresses with `gzip -9`, and uploads atomically to GCS with `--content-type=application/gzip`. Sunday and 1st-of-month copies are promoted server-side from the daily object (so if the 1st falls on a Sunday, both `weekly/` and `monthly/` are written). Receipt files under `attachments/` are already append-only with immutable IDs and are **not** duplicated into snapshot prefixes.
+
+**Versioning & noncurrent interaction:** The bucket has Object Versioning enabled with an unscoped `days_since_noncurrent_time = var.backup_retention_days` (`30` days) rule. The prefix-scoped `age` rules omit `with_state` (defaulting to both live and noncurrent versions). In GCS, when multiple `Delete` rules exist, any matching rule triggers deletion:
+- When a snapshot reaches its tier age (30 / 90 / 365 days), GCS archives it to noncurrent and immediately makes that noncurrent version eligible for permanent deletion on the next lifecycle pass (~24h asynchronously), followed by the 7-day soft-delete window — it does **not** sit for an extra 30 days as noncurrent.
+- If a snapshot is deleted or overwritten early (e.g., compromised VM credentials), the unscoped `days_since_noncurrent_time` rule keeps that noncurrent version recoverable until `30` days (or the tier's `age`, whichever comes first), plus the 7-day soft-delete window.
+- Keeping the noncurrent rule unscoped also ensures any custom `LITESTREAM_GCS_PATH` prefix continues to expire old versions automatically.
+
+**Storage impact vs. 5 GB GCS Always Free tier:** At steady state there are at most **30 daily + 13 weekly + 12 monthly = 55** live `.db.gz` objects (~56 during async lifecycle overlap), plus roughly 9–10 objects in the 7-day soft-delete window (**~64–66 objects** total including soft delete). Typical SQLite finance databases compress 3–5× with `gzip -9`:
+- **1 MB compressed** DB → ~55 MB live / **~65 MB** with soft delete (~1.3% of the 5 GB free tier)
+- **10 MB compressed** DB → ~550 MB live / **~650 MB** with soft delete (~13% of the 5 GB free tier)
+- **50 MB compressed** DB → ~2.75 GB live / **~3.25 GB** with soft delete (~65% of the 5 GB free tier)
+
+Daily uploads plus weekly/monthly server-side copies total ~33–37 Class A write operations per month (well under the 5,000/month free tier) and incur zero egress for same-region VM↔bucket transfers (downloading snapshots locally counts against the 1 GB/month free-tier internet egress allowance).
+
+> **Rolling out to an existing VM:** Updating `metadata.startup-script` via `task tf:apply` does not automatically re-run the startup script on an already-running VM. After `task tf:apply`, open `task deploy:ssh` and either reboot (`sudo reboot`) or run `sudo google_metadata_script_runner startup`. Trigger an immediate first snapshot with `sudo systemctl start splitledger-snapshot.service` and confirm with `task deploy:verify`.
+
+#### Restoring from a Standalone Snapshot
+
+To inspect or roll back to a specific daily, weekly, or monthly snapshot:
+
+```bash
+BUCKET="$(terraform -chdir=deploy/terraform output -raw backup_bucket)"
+
+# 1. List available snapshots and pick one (e.g. monthly/2026-12-01.db.gz)
+gcloud storage ls -l "gs://${BUCKET}/snapshots/daily/"
+gcloud storage ls -l "gs://${BUCKET}/snapshots/weekly/"
+gcloud storage ls -l "gs://${BUCKET}/snapshots/monthly/"
+
+# 2. Download, decompress, and verify integrity locally (or on the VM)
+gcloud storage cp "gs://${BUCKET}/snapshots/daily/YYYY-MM-DD.db.gz" ./restore.db.gz
+gunzip ./restore.db.gz
+sqlite3 -readonly ./restore.db "PRAGMA integrity_check;"   # must print: ok
+# (Inside a read-only directory, use: sqlite3 "file:./restore.db?immutable=1" "PRAGMA integrity_check;")
+```
+
+To replace the live production database on the VM with the verified `restore.db` (run via `task deploy:ssh` after placing the verified file at `/root/restore.db` with mode `0600`):
+
+```bash
+COMPOSE="sudo docker compose -f /opt/splitledger/docker-compose.yml --env-file /opt/splitledger/splitledger.env"
+BUCKET="$(sudo grep '^LITESTREAM_GCS_BUCKET=' /opt/splitledger/splitledger.env | cut -d= -f2-)"
+# Adjust if you overrode LITESTREAM_GCS_PATH in /opt/splitledger/splitledger.env (default: db/splitledger.db).
+LITESTREAM_PATH="$(sudo grep '^LITESTREAM_GCS_PATH=' /opt/splitledger/splitledger.env | cut -d= -f2- || true)"
+LITESTREAM_PATH="${LITESTREAM_PATH:-db/splitledger.db}"
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+
+# 1. Stop SplitLedger so SQLite and Litestream release the database cleanly
+${COMPOSE} stop splitledger
+
+# 2. Move aside the existing DB, WAL/SHM sidecars, and Litestream metadata dir as root
+#    (expand inside root shell so -wal/-shm are not missed inside 0750 /var/lib/splitledger)
+sudo mkdir -m 0700 "/var/lib/splitledger-pre-restore-${TS}"
+sudo sh -c "for f in /var/lib/splitledger/splitledger.db /var/lib/splitledger/splitledger.db-wal /var/lib/splitledger/splitledger.db-shm /var/lib/splitledger/.splitledger.db-litestream; do [ ! -e \"\$f\" ] || mv \"\$f\" '/var/lib/splitledger-pre-restore-${TS}/'; done"
+
+# 3. Archive the old live Litestream replica so Litestream starts a clean generation
+#    from the restored snapshot instead of hitting a TXID mismatch
+gcloud storage mv "gs://${BUCKET}/${LITESTREAM_PATH}" "gs://${BUCKET}/db/pre-restore-${TS}/"
+
+# 4. Install the restored database with app ownership and permissions
+sudo install -o 10001 -g 10001 -m 0640 /root/restore.db /var/lib/splitledger/splitledger.db
+
+# 5. Start SplitLedger and verify health + replication
+${COMPOSE} up -d splitledger
+curl -sf http://127.0.0.1:8080/api/health && echo ""
+```
+
+Once verified, remove the local staging files and the archived GCS replica (live objects under `db/pre-restore-${TS}/` are not expired by the noncurrent lifecycle rule):
+
+```bash
+sudo rm -rf "/var/lib/splitledger-pre-restore-${TS}" /root/restore.db
+gcloud storage rm -r "gs://${BUCKET}/db/pre-restore-${TS}/"
+```
+
+Receipt attachments under `/var/lib/splitledger/attachments/` are unaffected.
+
 ### Disaster Recovery (Full VM Rebuild)
 
-Both SQLite (`Litestream`) and receipt attachments (`systemd` rsync timer) live in the protected GCS bucket (`prevent_destroy = true`, 7-day soft delete):
+Both SQLite (`Litestream` plus daily/weekly/monthly snapshots) and receipt attachments (`systemd` rsync timer) live in the protected GCS bucket (`prevent_destroy = true`, 7-day soft delete):
 
 1. Restore your saved `deploy/splitledger.env` and `deploy/cloudflared.env` locally (from your password manager).
 2. Run:
    ```bash
    task deploy PUBLIC_URL=https://ledger.yourdomain.com
    ```
-   Terraform recreates the VM (`startup.sh.tftpl` automatically restores `/var/lib/splitledger/attachments/` from GCS), builds & pushes the image locally (pass `SKIP_BUILD=true` if the tag is already in Artifact Registry), uploads Compose and env files, starts `splitledger` and `cloudflared`, and verifies health. On startup, `deploy/entrypoint.sh` sees `/data/splitledger.db` is missing and automatically restores it from GCS via Litestream before starting SplitLedger.
+   Terraform recreates the VM (`startup.sh.tftpl` automatically restores `/var/lib/splitledger/attachments/` from GCS and installs both backup timers), builds & pushes the image locally (pass `SKIP_BUILD=true` if the tag is already in Artifact Registry), uploads Compose and env files, starts `splitledger` and `cloudflared`, and verifies health. On startup, `deploy/entrypoint.sh` sees `/data/splitledger.db` is missing and automatically restores it from GCS via Litestream before starting SplitLedger. (If the live Litestream replica is ever unavailable, fall back to the standalone snapshot restore procedure above.)
