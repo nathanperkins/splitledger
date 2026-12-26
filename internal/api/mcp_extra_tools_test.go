@@ -381,13 +381,29 @@ func TestMCPGetFXRateOutsideDBLock(t *testing.T) {
 		t.Fatalf("cached get_fx_rate unexpected: isError=%v body=%+v hits=%d", cachedRes.IsError, cachedBody, fxHits.Load())
 	}
 
-	// 3. Invalid currency / date rejected.
-	badCurrRes, badCurrBody := h.callTool(t, roTok, "get_fx_rate", map[string]any{
-		"from": "EUR",
-		"to":   "USD",
-	})
-	if !badCurrRes.IsError || badCurrBody["error"] != "validation_error" {
-		t.Fatalf("unsupported currency expected validation_error, got isError=%v body=%+v", badCurrRes.IsError, badCurrBody)
+	// 3. Invalid currency (rejected by JSON Schema enum) / date (rejected by handler) rejected.
+	badCurrRec := h.postMCP(t, roTok, "2025-11-25", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "get_fx_rate",
+			"arguments": map[string]any{"from": "EUR", "to": "USD"},
+		},
+	}, nil)
+	if badCurrRec.Code != http.StatusOK {
+		t.Fatalf("unsupported currency HTTP %d body=%s", badCurrRec.Code, badCurrRec.Body.String())
+	}
+	var badCurrRPC jsonRPCResp
+	if err := json.Unmarshal(badCurrRec.Body.Bytes(), &badCurrRPC); err != nil {
+		t.Fatalf("decode unsupported currency rpc: %v", err)
+	}
+	var badCurrRes mcpToolCallResp
+	if err := json.Unmarshal(badCurrRPC.Result, &badCurrRes); err != nil {
+		t.Fatalf("decode unsupported currency result: %v", err)
+	}
+	if !badCurrRes.IsError || len(badCurrRes.Content) == 0 || !strings.Contains(badCurrRes.Content[0].Text, "enum") {
+		t.Fatalf("unsupported currency expected schema enum error, got %+v", badCurrRes)
 	}
 	badDateRes, badDateBody := h.callTool(t, roTok, "get_fx_rate", map[string]any{
 		"from": "JPY",

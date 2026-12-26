@@ -41,7 +41,16 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_group_summary",
 		Title:       "Get Group Summary",
-		Description: "Returns exact per-member net balances, suggested debt-simplifying transfers, group categories, mcp_window metadata, and recent open-cycle ledger items visible within the caller's MCP visibility window (default limit 25, max 100).",
+		Description: "Returns exact SplitLedger per-member net balances, suggested debt-simplifying transfers, group categories, mcp_window metadata, and recent open-cycle ledger items visible within the caller's MCP visibility window.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Optional max recent ledger items to return (default 25)."},
+			},
+			"required":             []string{"group_id"},
+			"additionalProperties": false,
+		},
 		Meta:        mcpUIToolMeta(mcpUIBalanceSummaryURI),
 		Annotations: mcpReadOnlyAnnotations("Get Group Summary"),
 	}, s.mcpGetGroupSummary)
@@ -49,21 +58,40 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "search_expenses",
 		Title:       "Search Expenses",
-		Description: "Searches and filters a group's expenses and linked refunds strictly within the caller's MCP visibility window (rolling history days or open cycle). Supports query text or amount, tag, category, date_from/date_to (YYYY-MM-DD), payer (user_id, name, or email), settled status, sort_by (\"date\" or \"amount\"), and cursor pagination. Returns matching items (including recurring_rule_id when linked) plus an exact server-computed summary over all matched visible items (with by_payer reflecting gross expense amounts paid by each member).",
+		Description: "Searches and filters a SplitLedger group's expenses and linked refunds within the caller's MCP visibility window. Returns matching items (including recurring_rule_id when linked) and an exact server-computed summary over all matched visible items (with by_payer reflecting gross expense amounts paid by each member).",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id":        map[string]any{"type": "string", "description": "Group identifier."},
+				"query":           map[string]any{"type": "string", "description": "Optional search text matching payee, description, category, comments, or amount."},
+				"tag":             map[string]any{"type": "string", "description": "Optional tag filter."},
+				"category":        map[string]any{"type": "string", "description": "Optional category filter."},
+				"date_from":       map[string]any{"type": "string", "description": "Optional inclusive start date (YYYY-MM-DD)."},
+				"date_to":         map[string]any{"type": "string", "description": "Optional inclusive end date (YYYY-MM-DD)."},
+				"payer":           map[string]any{"type": "string", "description": "Optional payer user_id, email, or unique display name."},
+				"settled":         map[string]any{"type": "boolean", "description": "Optional filter: true for settled items only, false for open-cycle items only."},
+				"include_refunds": map[string]any{"type": "boolean", "description": "Whether to include linked refunds (default true)."},
+				"sort_by":         map[string]any{"type": "string", "enum": []string{"date", "amount"}, "description": "Optional sort order (default \"date\", newest first; \"amount\" sorts highest group-currency amount first)."},
+				"limit":           map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Max items to return (default 25)."},
+				"cursor":          map[string]any{"type": "string", "description": "Opaque pagination cursor from a previous call."},
+			},
+			"required":             []string{"group_id"},
+			"additionalProperties": false,
+		},
 		Annotations: mcpReadOnlyAnnotations("Search Expenses"),
 	}, s.mcpSearchExpenses)
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_expense_detail",
 		Title:       "Get Expense Detail",
-		Description: "Returns full detail for one expense within the caller's MCP visibility window, including splits, optional itemized line items/tax/tip, linked refunds, comments, reactions, FX metadata, settlement status, adjustments, and chronological edit history. Excludes raw receipt image bytes. Returns outside_mcp_window with a web link if outside the visibility window.",
+		Description: "Returns full detail for one SplitLedger expense within the caller's MCP visibility window, including splits, optional itemized line items/tax/tip, linked refunds, comments, reactions, FX metadata, settlement status, adjustments, and edit history. Excludes raw receipt image bytes. Returns outside_mcp_window with a SplitLedger url if outside the visibility window.",
 		Annotations: mcpReadOnlyAnnotations("Get Expense Detail"),
 	}, s.mcpGetExpenseDetail)
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_monthly_spending",
 		Title:       "Get Monthly Spending",
-		Description: "Returns unrestricted aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for either a single YYYY-MM month or an inclusive multi-month range (from_month..to_month, 1 to 12 months). Optionally set involved_only=true to include only expenses (and their linked refunds) involving the signed-in caller. Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
+		Description: "Returns unrestricted SplitLedger aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for a single YYYY-MM month or an inclusive 1–12 month range (from_month..to_month). Optionally set involved_only=true to include only expenses involving the caller. Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
 		Meta:        mcpUIToolMeta(mcpUIMonthlySpendingURI),
 		Annotations: mcpReadOnlyAnnotations("Get Monthly Spending"),
 	}, s.mcpGetMonthlySpending)
@@ -71,14 +99,14 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_recurring_bills",
 		Title:       "List Recurring Bills",
-		Description: "Lists active recurring bill rules for a group with due/upcoming status, schedule, usual payer, and linked historical expense details filtered by the caller's MCP visibility window.",
+		Description: "Lists active SplitLedger recurring bill rules for a group with due/upcoming status, schedule, usual payer, and linked historical expense details filtered by the caller's MCP visibility window.",
 		Annotations: mcpReadOnlyAnnotations("List Recurring Bills"),
 	}, s.mcpListRecurringBills)
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "check_duplicate_expenses",
 		Title:       "Check Duplicate Expenses",
-		Description: "Checks 1 to 25 candidate expenses in a single group against existing expenses in one snapshot (ideal for receipts or statement reconciliation). Each candidate specifies date (YYYY-MM-DD), decimal amount, optional currency (must match group primary currency), payee, description, and optional exclude_expense_id. Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
+		Description: "Checks 1 to 25 candidate expenses against existing SplitLedger expenses in one snapshot (ideal for receipts or statement reconciliation). Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -92,7 +120,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 						"properties": map[string]any{
 							"date":               map[string]any{"type": "string", "description": "Candidate expense date (YYYY-MM-DD)."},
 							"amount":             map[string]any{"type": []string{"string", "number"}, "description": "Candidate decimal amount (e.g. \"42.50\" for USD, \"1500\" for JPY). Never pre-multiply into cents."},
-							"currency":           map[string]any{"type": "string", "description": "Optional ISO currency code (USD or JPY). Defaults to the group's primary currency."},
+							"currency":           map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match the group's primary currency)."},
 							"payee":              map[string]any{"type": "string", "description": "Candidate payee or merchant name."},
 							"description":        map[string]any{"type": "string", "description": "Optional candidate description or note."},
 							"exclude_expense_id": map[string]any{"type": "string", "description": "Optional expense ID to exclude from duplicate matches."},
@@ -112,7 +140,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_venmo_settle_link",
 		Title:       "Get Venmo Settle Link",
-		Description: "Generates a Venmo settle-up deep link for a USD group. Returns an error for non-USD groups (Venmo is USD-only). If amount is omitted, uses the caller's current balance owed to the recipient.",
+		Description: "Generates a Venmo settle-up deep link for a USD SplitLedger group. Returns an error for non-USD groups (Venmo is USD-only). If amount is omitted, uses the caller's current balance owed to the recipient.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -166,7 +194,7 @@ func (s *server) mcpListGroups(ctx context.Context, _ *mcp.CallToolRequest, _ mc
 		return mcpErrorResult("unauthorized", "authentication required", nil)
 	}
 	if s.deps.Queries == nil {
-		return mcpErrorResult("service_unavailable", "database unavailable", nil)
+		return nil, nil, mcpTerminalJSONRPCError("service_unavailable", "database unavailable")
 	}
 
 	var items []mcpGroupItem
@@ -212,7 +240,7 @@ func (s *server) mcpListGroups(ctx context.Context, _ *mcp.CallToolRequest, _ mc
 	})
 	if err != nil {
 		log.Printf("mcp list_groups failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to list groups", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list groups")
 	}
 
 	return mcpJSONResult(map[string]any{
@@ -551,7 +579,7 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp get_group_summary failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to load group summary", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load group summary")
 	}
 
 	return mcpJSONResult(payload)
@@ -883,7 +911,7 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp search_expenses failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to search expenses", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to search expenses")
 	}
 
 	return mcpJSONResult(payload)
@@ -1264,6 +1292,10 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 			return nil
 		}
 
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
 		detail, err := s.loadExpenseDetailTx(ctx, q, group.ID, exp.ID, caller.ID)
 		if err != nil {
 			return err
@@ -1283,12 +1315,13 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 		items := make([]map[string]any, 0, len(detail.Items))
 		for _, it := range detail.Items {
 			items = append(items, map[string]any{
-				"id":               it.ID,
-				"name":             it.Name,
-				"amount_minor":     it.AmountMinor,
-				"amount_formatted": formatMCPMoney(it.AmountMinor, detail.Currency),
-				"quantity":         it.Quantity,
-				"assigned_to":      it.AssignedUserIDs,
+				"id":                it.ID,
+				"name":              it.Name,
+				"amount_minor":      it.AmountMinor,
+				"amount_formatted":  formatMCPMoney(it.AmountMinor, detail.Currency),
+				"quantity":          it.Quantity,
+				"assigned_to":       it.AssignedUserIDs,
+				"assigned_to_names": mcpAssignedUserNames(it.AssignedUserIDs, members.Names),
 			})
 		}
 
@@ -1308,6 +1341,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 				"user_net_minor":      rf.UserNetMinor,
 				"user_net_formatted":  formatMCPSignedMoney(rf.UserNetMinor, rf.Currency),
 				"credited_by_user":    rf.CreditedByUser,
+				"credits":             mcpRefundCreditsList(rf.CreditedByUser, rf.Currency, members),
 			})
 		}
 
@@ -1371,7 +1405,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp get_expense_detail failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to load expense detail", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load expense detail")
 	}
 	if outsideWin != nil {
 		return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *outsideWin)
@@ -1575,17 +1609,21 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			allMonthSet[ym] = struct{}{}
 			ms := computeSpendingSummaryFromRows(group, exps, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag, involvement)
 			monthEntries = append(monthEntries, map[string]any{
-				"month":                   ym,
-				"gross_spend_minor":       ms.GrossSpendMinor,
-				"gross_total":             formatMCPMoney(ms.GrossSpendMinor, curr),
-				"confirmed_refunds_minor": ms.ConfirmedRefundsMinor,
-				"confirmed_refunds_total": formatMCPMoney(ms.ConfirmedRefundsMinor, curr),
-				"net_spend_minor":         ms.NetSpendMinor,
-				"net_total":               formatMCPMoney(ms.NetSpendMinor, curr),
-				"pending_refunds_minor":   ms.PendingRefundsMinor,
-				"pending_refunds_total":   formatMCPMoney(ms.PendingRefundsMinor, curr),
-				"by_category":             formatMCPCategorySpending(ms.ByCategory, curr),
-				"by_tag":                  formatMCPTagSpending(ms.ByTag, curr),
+				"month":                       ym,
+				"gross_spend_minor":           ms.GrossSpendMinor,
+				"gross_spend_formatted":       formatMCPMoney(ms.GrossSpendMinor, curr),
+				"gross_total":                 formatMCPMoney(ms.GrossSpendMinor, curr),
+				"confirmed_refunds_minor":     ms.ConfirmedRefundsMinor,
+				"confirmed_refunds_formatted": formatMCPMoney(ms.ConfirmedRefundsMinor, curr),
+				"confirmed_refunds_total":     formatMCPMoney(ms.ConfirmedRefundsMinor, curr),
+				"net_spend_minor":             ms.NetSpendMinor,
+				"net_spend_formatted":         formatMCPMoney(ms.NetSpendMinor, curr),
+				"net_total":                   formatMCPMoney(ms.NetSpendMinor, curr),
+				"pending_refunds_minor":       ms.PendingRefundsMinor,
+				"pending_refunds_formatted":   formatMCPMoney(ms.PendingRefundsMinor, curr),
+				"pending_refunds_total":       formatMCPMoney(ms.PendingRefundsMinor, curr),
+				"by_category":                 formatMCPCategorySpending(ms.ByCategory, curr),
+				"by_tag":                      formatMCPTagSpending(ms.ByTag, curr),
 			})
 		}
 
@@ -1604,16 +1642,20 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"available_tags":       totalSum.AvailableTags,
 			"months":               monthEntries,
 			"totals": map[string]any{
-				"gross_spend_minor":       totalSum.GrossSpendMinor,
-				"gross_total":             formatMCPMoney(totalSum.GrossSpendMinor, curr),
-				"confirmed_refunds_minor": totalSum.ConfirmedRefundsMinor,
-				"confirmed_refunds_total": formatMCPMoney(totalSum.ConfirmedRefundsMinor, curr),
-				"net_spend_minor":         totalSum.NetSpendMinor,
-				"net_total":               formatMCPMoney(totalSum.NetSpendMinor, curr),
-				"pending_refunds_minor":   totalSum.PendingRefundsMinor,
-				"pending_refunds_total":   formatMCPMoney(totalSum.PendingRefundsMinor, curr),
-				"by_category":             formatMCPCategorySpending(totalSum.ByCategory, curr),
-				"by_tag":                  formatMCPTagSpending(totalSum.ByTag, curr),
+				"gross_spend_minor":           totalSum.GrossSpendMinor,
+				"gross_spend_formatted":       formatMCPMoney(totalSum.GrossSpendMinor, curr),
+				"gross_total":                 formatMCPMoney(totalSum.GrossSpendMinor, curr),
+				"confirmed_refunds_minor":     totalSum.ConfirmedRefundsMinor,
+				"confirmed_refunds_formatted": formatMCPMoney(totalSum.ConfirmedRefundsMinor, curr),
+				"confirmed_refunds_total":     formatMCPMoney(totalSum.ConfirmedRefundsMinor, curr),
+				"net_spend_minor":             totalSum.NetSpendMinor,
+				"net_spend_formatted":         formatMCPMoney(totalSum.NetSpendMinor, curr),
+				"net_total":                   formatMCPMoney(totalSum.NetSpendMinor, curr),
+				"pending_refunds_minor":       totalSum.PendingRefundsMinor,
+				"pending_refunds_formatted":   formatMCPMoney(totalSum.PendingRefundsMinor, curr),
+				"pending_refunds_total":       formatMCPMoney(totalSum.PendingRefundsMinor, curr),
+				"by_category":                 formatMCPCategorySpending(totalSum.ByCategory, curr),
+				"by_tag":                      formatMCPTagSpending(totalSum.ByTag, curr),
 			},
 			"history_limit_applied": false,
 			"url":                   mcpSpendingURL(s.publicURL, group.ID, toMonth, totalSum.InvolvedOnly),
@@ -1626,7 +1668,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp get_monthly_spending range failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to load spending summary", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load spending summary")
 	}
 
 	return mcpJSONResult(payload)
@@ -1769,7 +1811,7 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp list_recurring_bills failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to list recurring bills", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list recurring bills")
 	}
 
 	return mcpJSONResult(payload)
@@ -2000,7 +2042,7 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp check_duplicate_expenses failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to check duplicate expenses", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to check duplicate expenses")
 	}
 
 	return mcpJSONResult(payload)

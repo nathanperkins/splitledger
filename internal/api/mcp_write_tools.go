@@ -60,7 +60,8 @@ func mcpRestoreAnnotations(title string) *mcp.ToolAnnotations {
 
 func mcpSplitItemSchema() map[string]any {
 	return map[string]any{
-		"type": "object",
+		"type":        "object",
+		"description": "Split entry. For equal mode, pass {\"member\": \"...\"} only. For exact/percent/shares modes, include amount/percent/shares respectively.",
 		"properties": map[string]any{
 			"member":  map[string]any{"type": "string", "description": "Group member user_id, email, or unique display name."},
 			"amount":  map[string]any{"type": []string{"string", "number"}, "description": "Decimal amount for exact split mode (e.g. \"12.50\")."},
@@ -91,14 +92,14 @@ func mcpAddExpenseItemProperties() map[string]any {
 	return map[string]any{
 		"payee":        map[string]any{"type": "string", "description": "Merchant or payee name."},
 		"amount":       map[string]any{"type": []string{"string", "number"}, "description": "Total decimal amount (e.g. \"42.50\" for USD, \"1500\" for JPY). Optional only for itemized mode when items[] are provided."},
-		"currency":     map[string]any{"type": "string", "description": "Optional ISO currency code (USD or JPY). Defaults to the group's primary currency."},
+		"currency":     map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code. Defaults to the group's primary currency."},
 		"paid_by":      map[string]any{"type": "string", "description": "Payer user_id, email, or unique display name within the group."},
 		"description":  map[string]any{"type": "string", "description": "Optional expense description or note."},
 		"date":         map[string]any{"type": "string", "description": "Optional ISO calendar date (YYYY-MM-DD). Defaults to server UTC today."},
-		"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional split mode. Omit to apply the group's default split rule. Use \"personal\" for an unsplit expense owed 100% by the payer."},
-		"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit splits matching split_mode."},
+		"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional split mode. Omit BOTH split_mode and splits to apply the group's default split rule. Passing \"equal\", \"exact\", \"percent\", or \"shares\" requires splits[] (for equal, pass [{\"member\": \"...\"}]). Use \"personal\" for an unsplit expense owed 100% by paid_by."},
+		"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations. Requires split_mode; omit both split_mode and splits to use the group's default split rule. For equal mode, pass [{\"member\": \"...\"}]."},
 		"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
-		"category":     map[string]any{"type": "string", "description": "Optional exclusive category."},
+		"category":     map[string]any{"type": "string", "description": "Optional category matching one of the group's configured categories. When omitted, auto-suggests from group history or falls back to \"Other\"."},
 		"fx_rate":      map[string]any{"type": "string", "description": "Optional manual FX rate override (1 input currency = rate group currency)."},
 		"fx_rate_date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
 		"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional itemized line items (group currency only; amount is line total, not unit price)."},
@@ -115,12 +116,12 @@ func mcpUpdateExpenseItemProperties() map[string]any {
 		"description":  map[string]any{"type": "string", "description": "Optional updated description."},
 		"date":         map[string]any{"type": "string", "description": "Optional updated ISO date (YYYY-MM-DD)."},
 		"amount":       map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal amount."},
-		"currency":     map[string]any{"type": "string", "description": "Optional ISO currency code (USD or JPY)."},
+		"currency":     map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code."},
 		"paid_by":      map[string]any{"type": "string", "description": "Optional updated payer user_id, email, or unique display name."},
-		"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional updated split mode."},
-		"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations."},
-		"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list."},
-		"category":     map[string]any{"type": "string", "description": "Optional updated category."},
+		"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional updated split mode. Omit BOTH split_mode and splits to preserve the existing split. Switching to equal, exact, percent, or shares requires splits[] (for equal, pass [{\"member\": \"...\"}])."},
+		"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations. Omit both split_mode and splits to preserve the existing split; required when switching split_mode to equal, exact, percent, or shares."},
+		"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list. Pass [] to clear all tags (omit to preserve existing tags)."},
+		"category":     map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
 		"fx_rate":      map[string]any{"type": "string", "description": "Optional manual FX rate override."},
 		"fx_rate_date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
 		"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional replacement line items (pass [] to clear optional items; preserve id on existing items when active items-mode refunds exist)."},
@@ -138,7 +139,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "add_expenses",
 		Title:       "Add Expenses",
-		Description: "Creates 1 to 25 shared expenses in a single group using decimal amounts (never pre-multiply to cents). Each expense runs independently in its own atomic transaction with duplicate detection; if found and force is not true, that item returns status \"possible_duplicate\" without discarding valid items. Optional top-level force applies unless overridden per item. Supports group default split, equal/exact/percent/shares/itemized/personal splits, manual FX rate override, and optional line items/tax/tip (group currency only).",
+		Description: "Creates 1 to 25 shared SplitLedger expenses in one group atomically per item with built-in duplicate detection (returns status \"possible_duplicate\" unless force is true). Omit both split_mode and splits to apply the group's default split rule; pass both together when overriding (equal mode requires splits[]). Items/tax/tip require group currency.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -167,7 +168,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_expenses",
 		Title:       "Update Expenses",
-		Description: "Updates 1 to 25 existing expenses in a single group within the caller's MCP visibility window. Rejects duplicate expense_id entries in the same call. Each update runs independently in its own transaction, supporting partial field updates, item ID preservation, clearing optional items with items: [], FX rates, outside_mcp_window enforcement with a SplitLedger link, and post-settlement adjustment cards.",
+		Description: "Updates 1 to 25 SplitLedger expenses within the caller's MCP visibility window (atomic per item; unique expense_id values required). Omit both split_mode and splits to preserve each expense's existing split; switching split_mode to equal/exact/percent/shares requires splits[]. Supports tags: [] and items: [] to clear, preserving item.id when active items-mode refunds exist, and post-settlement adjustments. Out-of-window items return outside_mcp_window with a SplitLedger web_url.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -195,7 +196,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "delete_expenses",
 		Title:       "Delete Expenses",
-		Description: "Soft-deletes 1 to 25 expenses within the caller's MCP visibility window (recoverable via restore_expenses; hard delete is never performed). Duplicate IDs are deduplicated in order. Returns per-item status including outside_mcp_window with a SplitLedger web_url for any out-of-window expense.",
+		Description: "Soft-deletes 1 to 25 SplitLedger expenses within the caller's MCP visibility window (recoverable via restore_expenses; hard delete is never performed). Duplicate IDs are deduplicated in order. Returns per-item status including outside_mcp_window with a SplitLedger web_url for any out-of-window expense.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -217,7 +218,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "restore_expenses",
 		Title:       "Restore Expenses",
-		Description: "Restores 1 to 25 soft-deleted expenses within the caller's MCP visibility window. Duplicate IDs are deduplicated in order. Idempotent: already-active expenses return status \"already_active\" without error.",
+		Description: "Restores 1 to 25 soft-deleted SplitLedger expenses within the caller's MCP visibility window. Duplicate IDs are deduplicated in order. Idempotent: already-active expenses return status \"already_active\" without error. Returns per-item web_url (and url on expense).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -239,7 +240,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "add_refunds",
 		Title:       "Add Refunds",
-		Description: "Creates 1 to 25 linked refunds (full, proportional, custom, or items mode) against existing expenses in a single group within the caller's MCP visibility window. Each refund runs independently in its own atomic transaction. Supports pending or confirmed status and non-payer recipient resolution.",
+		Description: "Creates 1 to 25 linked SplitLedger refunds (full, proportional, custom, or items mode) against existing expenses within the caller's MCP visibility window. Each refund runs independently in its own atomic transaction. Supports pending or confirmed status and non-payer recipient resolution.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -254,7 +255,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 							"expense_id":  map[string]any{"type": "string", "description": "Parent expense identifier."},
 							"mode":        map[string]any{"type": "string", "enum": []string{"full", "items", "proportional", "custom"}, "description": "Refund split mode."},
 							"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal refund amount (required for proportional/custom modes; optional for full/items modes)."},
-							"currency":    map[string]any{"type": "string", "description": "Optional ISO currency code (must match group primary currency)."},
+							"currency":    map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
 							"date":        map[string]any{"type": "string", "description": "Optional ISO refund date (YYYY-MM-DD). Defaults to server UTC today."},
 							"description": map[string]any{"type": "string", "description": "Optional refund description (max 200 characters)."},
 							"received_by": map[string]any{"type": "string", "description": "Optional member (user_id, email, or unique display name) receiving the refund. Defaults to parent expense payer."},
@@ -303,7 +304,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "record_settlement",
 		Title:       "Record Settlement",
-		Description: "Records a partial or full settlement payment between two group members, advancing settlement checkpoints cleanly when balances reach zero.",
+		Description: "Records a partial or full SplitLedger settlement payment between two group members, advancing settlement checkpoints cleanly when balances reach zero.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -311,7 +312,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 				"from_member":  map[string]any{"type": "string", "description": "Sender user_id, email, or unique display name."},
 				"to_member":    map[string]any{"type": "string", "description": "Recipient user_id, email, or unique display name."},
 				"amount":       map[string]any{"type": []string{"string", "number"}, "description": "Decimal settlement amount (e.g. \"25.00\" for USD, \"3000\" for JPY)."},
-				"currency":     map[string]any{"type": "string", "description": "Optional ISO currency code (USD or JPY). Defaults to the group's primary currency."},
+				"currency":     map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code. Defaults to the group's primary currency."},
 				"method":       map[string]any{"type": "string", "enum": []string{"venmo", "zelle", "cash", "bank"}, "description": "Payment method (defaults to \"venmo\" for USD groups, \"bank\" otherwise)."},
 				"date":         map[string]any{"type": "string", "description": "Optional ISO settlement date (YYYY-MM-DD). Defaults to server UTC today."},
 				"note":         map[string]any{"type": "string", "description": "Optional settlement note (max 500 characters)."},
@@ -327,7 +328,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "confirm_recurring_bill",
 		Title:       "Confirm Recurring Bill",
-		Description: "Confirms a due recurring bill occurrence and creates the linked expense. Requires expected_run_date (YYYY-MM-DD) matching the rule's current next_run_date to prevent double-confirming a cycle.",
+		Description: "Confirms a due SplitLedger recurring bill occurrence and creates the linked expense, inheriting the rule's split, category, and tags. Requires expected_run_date (YYYY-MM-DD) matching next_run_date to prevent double-confirming a cycle.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -345,10 +346,12 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 		Annotations: mcpWriteDestructiveAnnotations("Confirm Recurring Bill"),
 	}, s.mcpConfirmRecurringBill)
 
+	catAnnotations := mcpWriteDestructiveAnnotations("Update Group Categories")
+	catAnnotations.IdempotentHint = true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_group_categories",
 		Title:       "Update Group Categories",
-		Description: "Updates a group's allowed category picker list. Provide either categories (full ordered replacement list) OR incremental add/remove lists (not both). \"Other\" is always preserved. Existing expenses retain their current category string.",
+		Description: "Updates a SplitLedger group's allowed category picker list. Provide either categories (full ordered replacement list) OR incremental add/remove lists (not both). \"Other\" is always preserved. Existing expenses retain their current category string.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -375,7 +378,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 			"required":             []string{"group_id"},
 			"additionalProperties": false,
 		},
-		Annotations: mcpWriteDestructiveAnnotations("Update Group Categories"),
+		Annotations: catAnnotations,
 	}, s.mcpUpdateGroupCategories)
 }
 
@@ -693,7 +696,7 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 	return out, nil
 }
 
-func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, status string) map[string]any {
+func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, status string, memberNames map[string]string) map[string]any {
 	splits := make([]map[string]any, 0, len(detail.Splits))
 	for _, sp := range detail.Splits {
 		splits = append(splits, map[string]any{
@@ -708,12 +711,13 @@ func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, 
 	items := make([]map[string]any, 0, len(detail.Items))
 	for _, it := range detail.Items {
 		items = append(items, map[string]any{
-			"id":               it.ID,
-			"name":             it.Name,
-			"amount_minor":     it.AmountMinor,
-			"amount_formatted": formatMCPMoney(it.AmountMinor, detail.Currency),
-			"quantity":         it.Quantity,
-			"assigned_to":      it.AssignedUserIDs,
+			"id":                it.ID,
+			"name":              it.Name,
+			"amount_minor":      it.AmountMinor,
+			"amount_formatted":  formatMCPMoney(it.AmountMinor, detail.Currency),
+			"quantity":          it.Quantity,
+			"assigned_to":       it.AssignedUserIDs,
+			"assigned_to_names": mcpAssignedUserNames(it.AssignedUserIDs, memberNames),
 		})
 	}
 
@@ -992,7 +996,7 @@ func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcp
 		return fail(code, msg)
 	}
 
-	payload := s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "created")
+	payload := s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "created", gctx.members.Names)
 	webURL, _ := payload["url"].(string)
 	return mcpAddExpenseOutcome{
 		status:    "created",
@@ -1257,7 +1261,7 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 		return fail(code, msg)
 	}
 
-	payload := s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "updated")
+	payload := s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "updated", gctx.members.Names)
 	webURL, _ := payload["url"].(string)
 	return mcpUpdateExpenseOutcome{
 		status:    "updated",
@@ -1435,7 +1439,7 @@ func (s *server) mcpDeleteExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 			continue
 		}
 		deleted++
-		payload := s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "deleted")
+		payload := s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "deleted", gctx.members.Names)
 		entry := map[string]any{
 			"expense_id": expenseID,
 			"status":     "deleted",
@@ -1579,7 +1583,7 @@ func (s *server) mcpRestoreExpenses(ctx context.Context, _ *mcp.CallToolRequest,
 					continue
 				}
 				alreadyActive++
-				payload := s.buildMCPExpenseWriteResponse(detail, detail.GroupID, "already_active")
+				payload := s.buildMCPExpenseWriteResponse(detail, detail.GroupID, "already_active", gctx.members.Names)
 				entry := map[string]any{
 					"expense_id": expenseID,
 					"status":     "already_active",
@@ -1602,7 +1606,7 @@ func (s *server) mcpRestoreExpenses(ctx context.Context, _ *mcp.CallToolRequest,
 			continue
 		}
 		restored++
-		payload := s.buildMCPExpenseWriteResponse(out.Body, out.Body.GroupID, "restored")
+		payload := s.buildMCPExpenseWriteResponse(out.Body, out.Body.GroupID, "restored", gctx.members.Names)
 		entry := map[string]any{
 			"expense_id": expenseID,
 			"status":     "restored",
@@ -1662,19 +1666,7 @@ type mcpAddRefundsInput struct {
 }
 
 func (s *server) buildMCPRefundWriteResponse(rf RefundDTO, groupID string, members groupMembersData, status string) map[string]any {
-	credits := make([]map[string]any, 0, len(rf.CreditedByUser))
-	for _, uid := range members.IDs {
-		amt, ok := rf.CreditedByUser[uid]
-		if !ok {
-			continue
-		}
-		credits = append(credits, map[string]any{
-			"user_id":            uid,
-			"user_name":          members.Names[uid],
-			"credited_minor":     amt,
-			"credited_formatted": formatMCPMoney(amt, rf.Currency),
-		})
-	}
+	credits := mcpRefundCreditsList(rf.CreditedByUser, rf.Currency, members)
 	payload := map[string]any{
 		"status":              status,
 		"id":                  rf.ID,
@@ -2187,7 +2179,7 @@ func (s *server) mcpConfirmRecurringBill(ctx context.Context, _ *mcp.CallToolReq
 	rule := out.Body.Rule
 	return mcpJSONResult(map[string]any{
 		"status":  "confirmed",
-		"expense": s.buildMCPExpenseWriteResponse(out.Body.Expense, gctx.group.ID, "created"),
+		"expense": s.buildMCPExpenseWriteResponse(out.Body.Expense, gctx.group.ID, "created", gctx.members.Names),
 		"rule": map[string]any{
 			"id":               rule.ID,
 			"payee":            rule.Payee,
@@ -2344,7 +2336,7 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 			return mcpFromHumaError(err)
 		}
 		log.Printf("mcp update_group_categories failed: %v", err)
-		return mcpErrorResult("internal_error", "failed to update group categories", nil)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to update group categories")
 	}
 
 	if pushBody != "" {

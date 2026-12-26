@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
@@ -345,10 +346,11 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 	var initRes struct {
 		ProtocolVersion string `json:"protocolVersion"`
 		ServerInfo      struct {
-			Name       string `json:"name"`
-			Title      string `json:"title"`
-			WebsiteURL string `json:"websiteUrl"`
-			Icons      []struct {
+			Name        string `json:"name"`
+			Title       string `json:"title"`
+			Description string `json:"description"`
+			WebsiteURL  string `json:"websiteUrl"`
+			Icons       []struct {
 				Src      string   `json:"src"`
 				MIMEType string   `json:"mimeType"`
 				Sizes    []string `json:"sizes"`
@@ -365,6 +367,9 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 	if initRes.ServerInfo.Name != "SplitLedger" || initRes.ServerInfo.Title != "SplitLedger" {
 		t.Fatalf("serverInfo name/title = %q/%q, want SplitLedger/SplitLedger", initRes.ServerInfo.Name, initRes.ServerInfo.Title)
 	}
+	if !strings.Contains(initRes.ServerInfo.Description, "splitting bills") || !strings.Contains(initRes.ServerInfo.Description, "monthly spending") {
+		t.Fatalf("serverInfo description should reflect core intents, got: %q", initRes.ServerInfo.Description)
+	}
 	if initRes.ServerInfo.WebsiteURL != testMCPPublicURL {
 		t.Fatalf("websiteUrl = %q, want %q", initRes.ServerInfo.WebsiteURL, testMCPPublicURL)
 	}
@@ -380,18 +385,21 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("svg fallback icon = %+v, want src=%q mimeType=image/svg+xml sizes=[any]", svgIcon, testMCPPublicURL+"/logo.svg")
 	}
 	for _, wantHint := range []string{
-		"list_groups",
 		"mcp_window",
-		"get_monthly_spending",
-		"get_venmo_settle_link",
-		"check_duplicate_expenses",
+		"decimal amounts",
+		"split_mode",
 		"possible_duplicate",
+		"human-readable breakdown",
+		"Venmo",
 	} {
 		if !strings.Contains(initRes.Instructions, wantHint) {
 			t.Fatalf("instructions should mention %s, got: %q", wantHint, initRes.Instructions)
 		}
 	}
-	if len(initRes.Instructions) > 1200 {
+	if strings.Contains(strings.ToLower(initRes.Instructions), "splitwise") {
+		t.Fatalf("instructions must not reference competing apps: %q", initRes.Instructions)
+	}
+	if len(initRes.Instructions) > 1000 {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
@@ -461,7 +469,11 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		if tool.Title == "" {
 			t.Fatalf("tool %q missing human-readable title", tool.Name)
 		}
-		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
+		if tool.Name == "get_fx_rate" {
+			if tool.Annotations.OpenWorldHint == nil || !*tool.Annotations.OpenWorldHint {
+				t.Fatalf("get_fx_rate expected openWorldHint=true")
+			}
+		} else if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
 			t.Fatalf("tool %q expected openWorldHint=false", tool.Name)
 		}
 		if wantRead[tool.Name] {
@@ -477,6 +489,13 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 			}
 			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
 				t.Fatalf("restore_expenses expected destructiveHint=false")
+			}
+		} else if tool.Name == "update_group_categories" {
+			if tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
+				t.Fatalf("update_group_categories expected readOnlyHint=false & idempotentHint=true, got %+v", tool.Annotations)
+			}
+			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Fatalf("update_group_categories expected destructiveHint=true")
 			}
 		} else {
 			if tool.Annotations.ReadOnlyHint || tool.Annotations.IdempotentHint {
@@ -1408,5 +1427,270 @@ func TestMCPIconURLAndOAuthLogoURI(t *testing.T) {
 	}
 	if icons[1].Src != testMCPPublicURL+"/icon-512.png" || icons[2].Src != testMCPPublicURL+"/icon-192.png" || icons[3].Src != testMCPPublicURL+"/logo.svg" {
 		t.Fatalf("unexpected fallback icon order: %+v", icons)
+	}
+}
+
+func TestMCPConnectedAppsPolish(t *testing.T) {
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, []string{"alex@example.com"}, 40)
+
+	// 1. Inspect tools/list input schemas for enums, bounds, and key descriptions.
+	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/list",
+	}, nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("tools/list: HTTP %d body=%s", listRec.Code, listRec.Body.String())
+	}
+	var listRPC jsonRPCResp
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listRPC); err != nil {
+		t.Fatalf("decode tools/list rpc: %v", err)
+	}
+	var listRes struct {
+		Tools []struct {
+			Name        string         `json:"name"`
+			Description string         `json:"description"`
+			InputSchema map[string]any `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(listRPC.Result, &listRes); err != nil {
+		t.Fatalf("decode tools/list result: %v", err)
+	}
+	byName := make(map[string]struct {
+		Description string
+		Schema      map[string]any
+	}, len(listRes.Tools))
+	for _, tool := range listRes.Tools {
+		byName[tool.Name] = struct {
+			Description string
+			Schema      map[string]any
+		}{Description: tool.Description, Schema: tool.InputSchema}
+	}
+
+	assertEnum := func(prop map[string]any, label string, want []string) {
+		t.Helper()
+		raw, ok := prop["enum"].([]any)
+		if !ok || len(raw) != len(want) {
+			t.Fatalf("%s enum = %#v, want %v", label, prop["enum"], want)
+		}
+		for i, w := range want {
+			if raw[i] != w {
+				t.Fatalf("%s enum[%d] = %v, want %q", label, i, raw[i], w)
+			}
+		}
+	}
+	propOf := func(obj map[string]any, key string) map[string]any {
+		t.Helper()
+		props, _ := obj["properties"].(map[string]any)
+		p, ok := props[key].(map[string]any)
+		if !ok {
+			t.Fatalf("missing property %q in %#v", key, props)
+		}
+		return p
+	}
+	itemPropsOf := func(toolName, arrKey string) map[string]any {
+		t.Helper()
+		arr := propOf(byName[toolName].Schema, arrKey)
+		items, _ := arr["items"].(map[string]any)
+		return items
+	}
+	assertLimitBounds := func(toolName string) {
+		t.Helper()
+		lim := propOf(byName[toolName].Schema, "limit")
+		if lim["minimum"] != float64(1) || lim["maximum"] != float64(100) {
+			t.Fatalf("%s.limit bounds = min:%v max:%v, want 1..100", toolName, lim["minimum"], lim["maximum"])
+		}
+	}
+
+	wantCurr := []string{"USD", "JPY"}
+	assertEnum(propOf(itemPropsOf("check_duplicate_expenses", "candidates"), "currency"), "check_duplicate_expenses.candidates[].currency", wantCurr)
+	assertEnum(propOf(byName["get_fx_rate"].Schema, "from"), "get_fx_rate.from", wantCurr)
+	assertEnum(propOf(byName["get_fx_rate"].Schema, "to"), "get_fx_rate.to", wantCurr)
+	assertEnum(propOf(itemPropsOf("add_expenses", "expenses"), "currency"), "add_expenses.expenses[].currency", wantCurr)
+	assertEnum(propOf(itemPropsOf("update_expenses", "updates"), "currency"), "update_expenses.updates[].currency", wantCurr)
+	assertEnum(propOf(itemPropsOf("add_refunds", "refunds"), "currency"), "add_refunds.refunds[].currency", wantCurr)
+	assertEnum(propOf(byName["record_settlement"].Schema, "currency"), "record_settlement.currency", wantCurr)
+
+	assertEnum(propOf(byName["search_expenses"].Schema, "sort_by"), "search_expenses.sort_by", []string{"date", "amount"})
+	assertEnum(propOf(byName["list_activity_events"].Schema, "category"), "list_activity_events.category", []string{"expenses", "refunds", "settlements", "comments", "recurring", "group", "other"})
+	assertLimitBounds("get_group_summary")
+	assertLimitBounds("search_expenses")
+	assertLimitBounds("list_activity_events")
+
+	// 2. Terminal JSON-RPC error mapping leaves domain errors as nil (CallToolResult IsError).
+	if err := mcpTerminalJSONRPCError("rate_limited", "slow down"); err == nil || err.Code != -32029 {
+		t.Fatalf("rate_limited error = %+v, want code -32029", err)
+	}
+	if err := mcpTerminalJSONRPCError("service_unavailable", "down"); err == nil || err.Code != -32003 {
+		t.Fatalf("service_unavailable error = %+v, want code -32003", err)
+	}
+	if err := mcpTerminalJSONRPCError("internal_error", "boom"); err == nil || err.Code != -32603 {
+		t.Fatalf("internal_error error = %+v, want code -32603", err)
+	}
+	for _, domainCode := range []string{"validation_error", "not_found", "conflict", "forbidden", "outside_mcp_window"} {
+		if err := mcpTerminalJSONRPCError(domainCode, "msg"); err != nil {
+			t.Fatalf("domain error %q should stay CallToolResult IsError, got %+v", domainCode, err)
+		}
+	}
+
+	// Real HTTP POST /mcp tools/call wire test verifying terminal JSON-RPC error (-32029 rate_limited).
+	limiter := newReceiptRateLimiter(1, time.Minute)
+	limiter.allow(h.alex.ID) // exhaust the single allowed call
+	rlSrv := &server{
+		deps:       Deps{MCPEnabled: true, Queries: h.queries},
+		publicURL:  testMCPPublicURL,
+		mcpLimiter: limiter,
+	}
+	rlHandler := mcp.NewStreamableHTTPHandler(rlSrv.newMCPServerForRequest, &mcp.StreamableHTTPOptions{
+		Stateless:                  true,
+		JSONResponse:               true,
+		DisableLocalhostProtection: true,
+	})
+	rlReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{
+		"jsonrpc":"2.0",
+		"id":99,
+		"method":"tools/call",
+		"params":{"name":"list_groups","arguments":{}}
+	}`))
+	rlReq.Host = "ledger.example.com"
+	rlReq.Header.Set("Content-Type", "application/json")
+	rlReq.Header.Set("Accept", "application/json, text/event-stream")
+	rlReq.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+	rlCtx := auth.WithUser(rlReq.Context(), &h.alex)
+	rlCtx = auth.WithOAuthScopes(rlCtx, []string{auth.OAuthScopeRead})
+	rlRec := httptest.NewRecorder()
+	rlHandler.ServeHTTP(rlRec, rlReq.WithContext(rlCtx))
+	if rlRec.Code != http.StatusOK {
+		t.Fatalf("wire rate_limited tools/call HTTP %d body=%s", rlRec.Code, rlRec.Body.String())
+	}
+	var rlWire struct {
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Code    int64           `json:"code"`
+			Message string          `json:"message"`
+			Data    json.RawMessage `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rlRec.Body.Bytes(), &rlWire); err != nil {
+		t.Fatalf("decode wire rate_limited response: %v body=%s", err, rlRec.Body.String())
+	}
+	if len(rlWire.Result) != 0 {
+		t.Fatalf("wire rate_limited response must not include result, got %s", string(rlWire.Result))
+	}
+	if rlWire.Error == nil || rlWire.Error.Code != -32029 || rlWire.Error.Message != "rate limit exceeded" {
+		t.Fatalf("wire rate_limited error = %+v, want code=-32029 message=%q", rlWire.Error, "rate limit exceeded")
+	}
+	var rlData map[string]any
+	if err := json.Unmarshal(rlWire.Error.Data, &rlData); err != nil {
+		t.Fatalf("decode wire rate_limited error.data: %v raw=%s", err, string(rlWire.Error.Data))
+	}
+	if rlData["error"] != "rate_limited" || rlData["message"] != "rate limit exceeded" {
+		t.Fatalf("wire rate_limited error.data = %#v, want error=rate_limited message=%q", rlData, "rate limit exceeded")
+	}
+
+	// 3. Anti-hallucination enrichment on add_expenses, get_expense_detail, and get_monthly_spending range mode.
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Polish House", "USD", []string{h.sam.ID})
+	today := time.Now().UTC().Format("2006-01-02")
+	month := today[:7]
+
+	addRes, addBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Market",
+			"paid_by":    "Alex",
+			"date":       today,
+			"split_mode": "itemized",
+			"items": []map[string]any{{
+				"name":        "Milk",
+				"amount":      "10.00",
+				"assigned_to": []string{"Alex", "Sam"},
+			}},
+		}},
+	})
+	if addRes.IsError {
+		t.Fatalf("add_expenses failed: %+v", addBody)
+	}
+	addR0 := addBody["results"].([]any)[0].(map[string]any)
+	expID := addR0["expense_id"].(string)
+	addItems := addR0["expense"].(map[string]any)["items"].([]any)
+	addItem0 := addItems[0].(map[string]any)
+	if names, _ := addItem0["assigned_to_names"].([]any); len(names) != 2 || names[0] != "Alex" || names[1] != "Sam" {
+		t.Fatalf("add_expenses items[0].assigned_to_names = %#v, want [Alex Sam]", addItem0["assigned_to_names"])
+	}
+	if ids, _ := addItem0["assigned_to"].([]any); len(ids) != 2 {
+		t.Fatalf("add_expenses items[0].assigned_to should be preserved, got %#v", addItem0["assigned_to"])
+	}
+
+	refRes, refBody := h.callTool(t, h.alexToken, "add_refunds", map[string]any{
+		"group_id": groupID,
+		"refunds": []map[string]any{{
+			"expense_id": expID,
+			"mode":       "proportional",
+			"amount":     "4.00",
+			"date":       today,
+		}},
+	})
+	if refRes.IsError {
+		t.Fatalf("add_refunds failed: %+v", refBody)
+	}
+
+	detRes, detBody := h.callTool(t, h.alexToken, "get_expense_detail", map[string]any{
+		"group_id":   groupID,
+		"expense_id": expID,
+	})
+	if detRes.IsError {
+		t.Fatalf("get_expense_detail failed: %+v", detBody)
+	}
+	detItem0 := detBody["items"].([]any)[0].(map[string]any)
+	if names, _ := detItem0["assigned_to_names"].([]any); len(names) != 2 || names[0] != "Alex" || names[1] != "Sam" {
+		t.Fatalf("get_expense_detail items[0].assigned_to_names = %#v, want [Alex Sam]", detItem0["assigned_to_names"])
+	}
+	detRef0 := detBody["refunds"].([]any)[0].(map[string]any)
+	if _, ok := detRef0["credited_by_user"].(map[string]any); !ok {
+		t.Fatalf("get_expense_detail refunds[0].credited_by_user should be preserved, got %#v", detRef0)
+	}
+	credits, ok := detRef0["credits"].([]any)
+	if !ok || len(credits) != 2 {
+		t.Fatalf("get_expense_detail refunds[0].credits = %#v, want 2 entries", detRef0["credits"])
+	}
+	c0 := credits[0].(map[string]any)
+	if c0["user_name"] == "" || c0["credited_formatted"] == "" {
+		t.Fatalf("get_expense_detail refunds[0].credits[0] missing display fields: %#v", c0)
+	}
+
+	spRes, spBody := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id":   groupID,
+		"from_month": month,
+		"to_month":   month,
+	})
+	if spRes.IsError {
+		t.Fatalf("get_monthly_spending range failed: %+v", spBody)
+	}
+	totals := spBody["totals"].(map[string]any)
+	if totals["net_spend_formatted"] != totals["net_total"] || totals["gross_spend_formatted"] != totals["gross_total"] {
+		t.Fatalf("range totals formatted keys mismatch: %#v", totals)
+	}
+	m0 := spBody["months"].([]any)[0].(map[string]any)
+	if m0["net_spend_formatted"] != m0["net_total"] || m0["gross_spend_formatted"] != m0["gross_total"] {
+		t.Fatalf("range months[0] formatted keys mismatch: %#v", m0)
+	}
+
+	// 4. All embedded UI cards pin hostOrigin and stay self-contained; balance-summary enforces fail-closed expectedOrigin.
+	for _, card := range mcpUICardSpecs() {
+		if !strings.Contains(card.HTML, "var hostOrigin = null;") {
+			t.Fatalf("UI card %s missing hostOrigin pinning", card.Name)
+		}
+		if strings.Contains(card.HTML, "postMessage(msg, '*')") {
+			t.Fatalf("UI card %s must not postMessage with wildcard '*'", card.Name)
+		}
+		if strings.Contains(card.HTML, "innerHTML") || strings.Contains(strings.ToLower(card.HTML), "<script src=") {
+			t.Fatalf("UI card %s violates self-contained safety check", card.Name)
+		}
+		if card.Name == "balance-summary" {
+			if !strings.Contains(card.HTML, "var expectedOrigin = null;") ||
+				!strings.Contains(card.HTML, "if (hostOrigin === null || event.origin !== hostOrigin) return;") {
+				t.Fatalf("balance-summary missing fail-closed expectedOrigin / pre-init notification guard")
+			}
+		}
 	}
 }

@@ -14,6 +14,11 @@ Reusable **Gemini Skill** templates paired with SplitLedger's `@SplitLedger` Cus
    - Open `gemini.google.com` → **Connectors** (Connected Apps) → **+ Custom**
    - Enter `https://<your-domain>/mcp` and complete the SplitLedger OAuth 2.1 consent flow.
 
+> **After server updates:** Whenever SplitLedger updates its MCP server metadata, tool descriptions/schemas, or `ui://` cards, **reconnect (re-sync) `@SplitLedger`** in Gemini (`Connectors` → `@SplitLedger` → disconnect/reconnect) so Gemini picks up the latest snapshot.
+>
+> **Tip — Instructions for Gemini:** To get reliable routing without typing `@SplitLedger` every time, add a short note in Gemini's **Instructions for Gemini** settings, for example:
+> `For shared household or group expenses, balances, recurring bills, settling up, and monthly spending summaries, use @SplitLedger. Present a concise breakdown with member names and decimal amounts before calling write tools.`
+
 ### Current MCP Tool Availability (Read + Write Tools)
 
 SplitLedger's `/mcp` server exposes **24 tools** across two OAuth scopes:
