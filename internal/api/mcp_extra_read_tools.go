@@ -103,6 +103,9 @@ func extractExpenseIDsFromActivityJSON(raw string) ([]string, bool) {
 	if s, ok := parsed["expense_id"].(string); ok {
 		addID(s)
 	}
+	if s, ok := parsed["source_expense_id"].(string); ok {
+		addID(s)
+	}
 	if arr, ok := parsed["expense_ids"].([]any); ok {
 		for _, item := range arr {
 			if s, ok := item.(string); ok {
@@ -271,10 +274,8 @@ func (s *server) mcpListActivityEvents(ctx context.Context, _ *mcp.CallToolReque
 					if refID == "" {
 						refID = extractRefundIDFromActivityJSON(l.BeforeJson.String)
 					}
-					if refID != "" {
-						if !refundVisibleByID[refID] {
-							return false
-						}
+					if refID == "" || !refundVisibleByID[refID] {
+						return false
 					}
 				}
 				return true
@@ -292,7 +293,16 @@ func (s *server) mcpListActivityEvents(ctx context.Context, _ *mcp.CallToolReque
 			case "recurring":
 				if act == "recurring_linked" || act == "recurring_unlinked" {
 					ids, ok := extractExpenseIDsFromActivityJSON(l.AfterJson.String)
-					if ok {
+					if !ok {
+						return false
+					}
+					for _, eid := range ids {
+						if !expVisibleByID[eid] {
+							return false
+						}
+					}
+				} else if act == "recurring_created" {
+					if ids, ok := extractExpenseIDsFromActivityJSON(l.AfterJson.String); ok {
 						for _, eid := range ids {
 							if !expVisibleByID[eid] {
 								return false
