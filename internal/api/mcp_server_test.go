@@ -458,9 +458,9 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"delete_settlement":                   true,
 		"confirm_recurring_bill":              true,
 		"skip_recurring_bill":                 true,
-		"create_recurring_bill":               true,
-		"update_recurring_bill":               true,
-		"stop_recurring_bill":                 true,
+		"create_recurring_bills":              true,
+		"update_recurring_bills":              true,
+		"stop_recurring_bills":                true,
 		"link_expenses_to_recurring_bill":     true,
 		"unlink_expenses_from_recurring_bill": true,
 		"update_group_categories":             true,
@@ -498,7 +498,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 				t.Fatalf("restore_expenses expected destructiveHint=false")
 			}
 		} else if tool.Name == "update_group_categories" ||
-			tool.Name == "update_recurring_bill" ||
+			tool.Name == "update_recurring_bills" ||
 			tool.Name == "link_expenses_to_recurring_bill" ||
 			tool.Name == "unlink_expenses_from_recurring_bill" {
 			if tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
@@ -1525,12 +1525,12 @@ func TestMCPConnectedAppsPolish(t *testing.T) {
 	assertEnum(propOf(byName["list_activity_events"].Schema, "category"), "list_activity_events.category", []string{"expenses", "refunds", "settlements", "comments", "recurring", "group", "other"})
 	wantRecSplitModes := []string{"default", "equal", "exact", "percent", "shares", "personal"}
 	wantRecFreqs := []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"}
-	assertEnum(propOf(byName["create_recurring_bill"].Schema, "currency"), "create_recurring_bill.currency", wantCurr)
-	assertEnum(propOf(byName["update_recurring_bill"].Schema, "currency"), "update_recurring_bill.currency", wantCurr)
-	assertEnum(propOf(byName["create_recurring_bill"].Schema, "split_mode"), "create_recurring_bill.split_mode", wantRecSplitModes)
-	assertEnum(propOf(byName["update_recurring_bill"].Schema, "split_mode"), "update_recurring_bill.split_mode", wantRecSplitModes)
-	assertEnum(propOf(byName["create_recurring_bill"].Schema, "frequency"), "create_recurring_bill.frequency", wantRecFreqs)
-	assertEnum(propOf(byName["update_recurring_bill"].Schema, "frequency"), "update_recurring_bill.frequency", wantRecFreqs)
+	assertEnum(propOf(itemPropsOf("create_recurring_bills", "bills"), "currency"), "create_recurring_bills.bills[].currency", wantCurr)
+	assertEnum(propOf(itemPropsOf("update_recurring_bills", "updates"), "currency"), "update_recurring_bills.updates[].currency", wantCurr)
+	assertEnum(propOf(itemPropsOf("create_recurring_bills", "bills"), "split_mode"), "create_recurring_bills.bills[].split_mode", wantRecSplitModes)
+	assertEnum(propOf(itemPropsOf("update_recurring_bills", "updates"), "split_mode"), "update_recurring_bills.updates[].split_mode", wantRecSplitModes)
+	assertEnum(propOf(itemPropsOf("create_recurring_bills", "bills"), "frequency"), "create_recurring_bills.bills[].frequency", wantRecFreqs)
+	assertEnum(propOf(itemPropsOf("update_recurring_bills", "updates"), "frequency"), "update_recurring_bills.updates[].frequency", wantRecFreqs)
 	assertLimitBounds("get_group_summary")
 	assertLimitBounds("search_expenses")
 	assertLimitBounds("list_activity_events")

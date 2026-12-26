@@ -36,7 +36,7 @@ const (
 		"Pass decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply. " +
 		"Omit split_mode and splits unless overriding the default (or existing split on update). " +
 		"Check duplicates first; on possible_duplicate, show matches and retry with force: true only after confirmation. " +
-		"For recurring bills: spot repeats with search_expenses, check list_recurring_bills, create with create_recurring_bill, and link past charges via link_expenses_to_recurring_bill. " +
+		"For recurring bills: spot repeats with search_expenses, check list_recurring_bills, create with create_recurring_bills, and link past charges via link_expenses_to_recurring_bill. " +
 		"Confirm writes with a concise human-readable breakdown (names, decimal amounts, split). " +
 		"Detail is bounded by mcp_window; share SplitLedger links for older settled items and monthly aggregates for full history. " +
 		"Include Venmo links for USD balances and share returned URLs."
@@ -56,9 +56,9 @@ var mcpWriteToolNames = map[string]struct{}{
 	"delete_settlement":                   {},
 	"confirm_recurring_bill":              {},
 	"skip_recurring_bill":                 {},
-	"create_recurring_bill":               {},
-	"update_recurring_bill":               {},
-	"stop_recurring_bill":                 {},
+	"create_recurring_bills":              {},
+	"update_recurring_bills":              {},
+	"stop_recurring_bills":                {},
 	"link_expenses_to_recurring_bill":     {},
 	"unlink_expenses_from_recurring_bill": {},
 	"update_group_categories":             {},
