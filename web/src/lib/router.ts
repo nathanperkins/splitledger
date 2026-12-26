@@ -1,4 +1,4 @@
-export type AppTab = 'ledger' | 'spending' | 'activity' | 'import' | 'settings';
+export type AppTab = 'ledger' | 'spending' | 'activity' | 'import' | 'recurring' | 'settings';
 
 export type AppRoute =
   | { kind: 'root' }
@@ -112,7 +112,13 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
     }
     if (segments.length === 3) {
       const sub = segments[2];
-      if (sub === 'ledger' || sub === 'activity' || sub === 'import' || sub === 'settings') {
+      if (
+        sub === 'ledger' ||
+        sub === 'activity' ||
+        sub === 'import' ||
+        sub === 'recurring' ||
+        sub === 'settings'
+      ) {
         return { kind: 'tab', groupId, tab: sub };
       }
       if (sub === 'spending') {

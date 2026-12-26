@@ -62,6 +62,7 @@ import {
 } from './components/MaintenanceMode';
 import { ModalDialog } from './components/ModalDialog';
 import { RecurringDetailView } from './components/RecurringDetailView';
+import { RecurringView } from './components/RecurringView';
 import { SettlementDetailView } from './components/SettlementDetailView';
 import { ScanReceiptDialog } from './components/ScanReceiptDialog';
 import { SettleUpDialog } from './components/SettleUpDialog';
@@ -138,7 +139,7 @@ function computeBackLabel(state: unknown, fallbackLabel = 'Back to Ledger'): str
     return 'Back to Settlement';
   }
   if (backTo === 'recurring') {
-    return 'Back to Recurring Bill';
+    return readHistoryBackRuleId(state) ? 'Back to Recurring Bill' : 'Back to Recurring';
   }
   if (backTo === 'settings') {
     return 'Back to Settings';
@@ -195,8 +196,8 @@ export function App() {
   const [recurringRuleTitle, setRecurringRuleTitle] = useState('');
   const [recurringBackLabel, setRecurringBackLabel] = useState<string>(() =>
     typeof window !== 'undefined'
-      ? computeBackLabel(window.history.state, 'Back to Settings')
-      : 'Back to Settings',
+      ? computeBackLabel(window.history.state, 'Back to Recurring')
+      : 'Back to Recurring',
   );
   const [settlementLabel, setSettlementLabel] = useState<string>('');
   const [expenseBackLabel, setExpenseBackLabel] = useState<string>(() =>
@@ -230,7 +231,7 @@ export function App() {
   const busyRecurringIdsRef = useRef<Set<string>>(new Set());
   const [stopConfirmTarget, setStopConfirmTarget] = useState<{
     rule: RecurringRuleDTO;
-    source: 'ledger' | 'settings' | 'recurring';
+    source: 'ledger' | 'recurring';
   } | null>(null);
   const [skipConfirmTarget, setSkipConfirmTarget] = useState<RecurringRuleDTO | null>(null);
   const [skipConfirmError, setSkipConfirmError] = useState('');
@@ -314,6 +315,7 @@ export function App() {
   const spendingTabRef = useRef<HTMLButtonElement>(null);
   const activityTabRef = useRef<HTMLButtonElement>(null);
   const importTabRef = useRef<HTMLButtonElement>(null);
+  const recurringTabRef = useRef<HTMLButtonElement>(null);
   const settingsTabRef = useRef<HTMLButtonElement>(null);
 
   const bumpRefresh = useCallback(() => {
@@ -397,7 +399,7 @@ export function App() {
         preserveLedgerErrorRef.current = false;
         setLedgerError('');
       }
-      if (nextTab !== 'settings') {
+      if (nextTab !== 'recurring') {
         pendingScrollToRecurringRef.current = false;
         preserveRecurringErrorRef.current = false;
         setRecurringError('');
@@ -488,12 +490,18 @@ export function App() {
     }
     if (backTo === 'recurring' && backRuleId && gid) {
       setSelectedRecurringRuleId(backRuleId);
-      setRecurringBackLabel('Back to Settings');
+      setRecurringBackLabel('Back to Recurring');
       navigate({ kind: 'recurring', groupId: gid, ruleId: backRuleId });
       return;
     }
     const fallbackTab: ActiveTab =
-      backTo === 'activity' ? 'activity' : backTo === 'settings' ? 'settings' : 'ledger';
+      backTo === 'activity'
+        ? 'activity'
+        : backTo === 'recurring'
+          ? 'recurring'
+          : backTo === 'settings'
+            ? 'settings'
+            : 'ledger';
     applyTabState(fallbackTab);
     if (gid) {
       navigate({
@@ -511,7 +519,14 @@ export function App() {
     ) => {
       const gid = activeGroupIdRef.current;
       const origin: ExpenseBackOrigin =
-        options?.origin ?? (tabRef.current === 'activity' ? 'activity' : tabRef.current === 'settings' ? 'settings' : 'ledger');
+        options?.origin ??
+        (tabRef.current === 'activity'
+          ? 'activity'
+          : tabRef.current === 'recurring'
+            ? 'recurring'
+            : tabRef.current === 'settings'
+              ? 'settings'
+              : 'ledger');
       setSelectedExpenseId(null);
       setSelectedCheckpointId(null);
       setSettlementLabel('');
@@ -521,11 +536,13 @@ export function App() {
       setRecurringBackLabel(
         origin === 'activity'
           ? 'Back to Activity'
-          : origin === 'settings'
-            ? 'Back to Settings'
-            : origin === 'expense'
-              ? 'Back to Expense'
-              : 'Back to Ledger',
+          : origin === 'recurring'
+            ? 'Back to Recurring'
+            : origin === 'settings'
+              ? 'Back to Settings'
+              : origin === 'expense'
+                ? 'Back to Expense'
+                : 'Back to Ledger',
       );
       if (gid) {
         navigate(
@@ -549,7 +566,7 @@ export function App() {
     setSelectedRecurringRuleId(null);
     setRecurringInitialEdit(false);
     setRecurringRuleTitle('');
-    setRecurringBackLabel('Back to Settings');
+    setRecurringBackLabel('Back to Recurring');
     if (backTo === 'expense' && backExpenseId && gid) {
       setSelectedExpenseId(backExpenseId);
       setExpenseBackLabel('Back to Ledger');
@@ -557,7 +574,13 @@ export function App() {
       return;
     }
     const fallbackTab: ActiveTab =
-      backTo === 'activity' ? 'activity' : backTo === 'ledger' ? 'ledger' : 'settings';
+      backTo === 'activity'
+        ? 'activity'
+        : backTo === 'ledger'
+          ? 'ledger'
+          : backTo === 'settings'
+            ? 'settings'
+            : 'recurring';
     applyTabState(fallbackTab);
     if (gid) {
       navigate({ kind: 'tab', groupId: gid, tab: fallbackTab });
@@ -690,7 +713,7 @@ export function App() {
     setRecurringRuleTitle('');
     setSettlementLabel('');
     pendingScrollToRecurringRef.current = true;
-    switchTab('settings');
+    switchTab('recurring');
     window.requestAnimationFrame(() => {
       scrollAndFocusRecurringSection();
     });
@@ -701,7 +724,7 @@ export function App() {
     const hasCurrentRecurring =
       recurringRulesState !== null && recurringRulesState.groupId === activeGroupId;
     if (
-      tab !== 'settings' ||
+      tab !== 'recurring' ||
       !hasCurrentGroup ||
       recurringLoading ||
       (!hasCurrentRecurring && !recurringError) ||
@@ -742,6 +765,7 @@ export function App() {
       spending: spendingTabRef,
       activity: activityTabRef,
       import: importTabRef,
+      recurring: recurringTabRef,
       settings: settingsTabRef,
     };
     const activeTabEl = refs[tab].current;
@@ -771,7 +795,7 @@ export function App() {
     setSettlementLabel('');
     setExpenseBackLabel('Back to Ledger');
     setSettlementBackLabel('Back to Ledger');
-    setRecurringBackLabel('Back to Settings');
+    setRecurringBackLabel('Back to Recurring');
     setStopConfirmTarget(null);
     setSkipConfirmTarget(null);
     setSkipConfirmError('');
@@ -1040,7 +1064,7 @@ export function App() {
         nextCheckpointId = parsed.checkpointId;
         canonicalRoute = parsed;
       } else if (parsed.kind === 'recurring') {
-        nextTab = 'settings';
+        nextTab = 'recurring';
         nextRecurringRuleId = parsed.ruleId;
         canonicalRoute = parsed;
       } else if (parsed.kind === 'tab') {
@@ -1124,11 +1148,11 @@ export function App() {
       }
       if (nextRecurringRuleId) {
         setRecurringBackLabel(
-          computeBackLabel(event.state ?? window.history.state, 'Back to Settings'),
+          computeBackLabel(event.state ?? window.history.state, 'Back to Recurring'),
         );
       } else {
         setRecurringRuleTitle('');
-        setRecurringBackLabel('Back to Settings');
+        setRecurringBackLabel('Back to Recurring');
       }
       if (nextMonth) {
         setSpendingMonth(nextMonth);
@@ -1247,7 +1271,7 @@ export function App() {
             targetCheckpointId = currentRoute.checkpointId;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'recurring') {
-            targetTab = 'settings';
+            targetTab = 'recurring';
             targetRecurringRuleId = currentRoute.ruleId;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'tab') {
@@ -1292,11 +1316,11 @@ export function App() {
         }
         if (targetRecurringRuleId) {
           setRecurringBackLabel(
-            computeBackLabel(window.history.state, 'Back to Settings'),
+            computeBackLabel(window.history.state, 'Back to Recurring'),
           );
         } else {
           setRecurringRuleTitle('');
-          setRecurringBackLabel('Back to Settings');
+          setRecurringBackLabel('Back to Recurring');
         }
         if (targetMonth !== undefined) {
           setSpendingMonth(targetMonth);
@@ -1634,9 +1658,10 @@ export function App() {
     refreshTick,
   ]);
 
-  // Load recurring bills when Settings tab, expense detail, or recurring detail is active.
+  // Load recurring bills when Recurring tab, Settings tab (for currency lock), expense detail, or recurring detail is active.
   useEffect(() => {
     const needsRecurring =
+      tab === 'recurring' ||
       tab === 'settings' ||
       selectedExpenseId !== null ||
       selectedRecurringRuleId !== null;
@@ -1925,7 +1950,7 @@ export function App() {
 
   const runRecurringAction = async (
     ruleId: string,
-    source: 'ledger' | 'settings' | 'recurring',
+    source: 'ledger' | 'recurring',
     action: (groupId: string) => Promise<void>,
     fallbackMsg: string,
     options?: { onError?: (msg: string) => void },
@@ -1963,9 +1988,9 @@ export function App() {
         if (options?.onError) {
           options.onError(msg);
           if (err instanceof ApiError && err.status === 409) {
-            const routeToSettings =
-              source === 'settings' || source === 'recurring' || tabRef.current === 'settings';
-            if (routeToSettings) {
+            const routeToRecurring =
+              source === 'recurring' || tabRef.current === 'recurring';
+            if (routeToRecurring) {
               preserveRecurringErrorRef.current = true;
             } else {
               preserveLedgerErrorRef.current = true;
@@ -1973,9 +1998,9 @@ export function App() {
             bumpRefresh();
           }
         } else {
-          const routeToSettings =
-            source === 'settings' || source === 'recurring' || tabRef.current === 'settings';
-          if (routeToSettings) {
+          const routeToRecurring =
+            source === 'recurring' || tabRef.current === 'recurring';
+          if (routeToRecurring) {
             setRecurringError(msg);
             if (err instanceof ApiError && err.status === 409) {
               preserveRecurringErrorRef.current = true;
@@ -2083,12 +2108,13 @@ export function App() {
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const order: ActiveTab[] = ['ledger', 'spending', 'activity', 'import', 'settings'];
+    const order: ActiveTab[] = ['ledger', 'spending', 'activity', 'import', 'recurring', 'settings'];
     const refs: Record<ActiveTab, RefObject<HTMLButtonElement | null>> = {
       ledger: ledgerTabRef,
       spending: spendingTabRef,
       activity: activityTabRef,
       import: importTabRef,
+      recurring: recurringTabRef,
       settings: settingsTabRef,
     };
     const idx = order.indexOf(tab);
@@ -2184,7 +2210,9 @@ export function App() {
                 ? 'Activity'
                 : tab === 'import'
                   ? 'Import'
-                  : 'Settings';
+                  : tab === 'recurring'
+                    ? 'Recurring'
+                    : 'Settings';
     document.title = groupName
       ? `${viewLabel} · ${groupName} · SplitLedger`
       : `${viewLabel} · SplitLedger`;
@@ -2633,6 +2661,19 @@ export function App() {
                 )}
               </button>
               <button
+                ref={recurringTabRef}
+                id="tab-recurring"
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={tab === 'recurring'}
+                aria-controls="panel-recurring"
+                tabIndex={tab === 'recurring' ? 0 : -1}
+                onClick={() => switchTab('recurring')}
+              >
+                Recurring
+              </button>
+              <button
                 ref={settingsTabRef}
                 id="tab-settings"
                 type="button"
@@ -2789,18 +2830,45 @@ export function App() {
                   </div>
                 )}
               </div>
-            ) : (
-              <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+            ) : tab === 'recurring' ? (
+              <div id="panel-recurring" role="tabpanel" aria-labelledby="tab-recurring">
                 {syncedGroup ? (
-                  <GroupSettingsView
+                  <RecurringView
                     group={syncedGroup}
-                    hasFinancialHistory={hasFinancialHistory}
                     currentUserId={user.id}
                     suggestedTags={
                       groupSuggestions?.groupId === syncedGroup.id
                         ? groupSuggestions.tags
                         : knownTags
                     }
+                    recurringRules={syncedRecurringRules}
+                    recurringLoading={recurringLoading}
+                    recurringError={recurringError}
+                    onOpenRecurring={(rid, opts) =>
+                      handleOpenRecurring(rid, { ...opts, origin: 'recurring' })
+                    }
+                    onStopRecurring={(rule) =>
+                      setStopConfirmTarget({ rule, source: 'recurring' })
+                    }
+                    onRecurringCreated={bumpRefresh}
+                    busyRecurringIds={busyRecurringIds}
+                  />
+                ) : (
+                  <div className="card">
+                    <p className="muted" style={{ margin: 0 }}>
+                      Loading recurring bills…
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+                {syncedGroup ? (
+                  <GroupSettingsView
+                    group={syncedGroup}
+                    hasFinancialHistory={hasFinancialHistory}
+                    recurringRules={syncedRecurringRules}
+                    currentUserId={user.id}
                     onGroupUpdated={(updated) => {
                       setGroups((prev) =>
                         prev.map((g) => (g.id === updated.id ? updated : g)),
@@ -2812,17 +2880,6 @@ export function App() {
                     }}
                     onOpenInvite={() => setInvitePartnerOpen(true)}
                     onOpenAddMember={() => setAddMemberOpen(true)}
-                    recurringRules={syncedRecurringRules}
-                    recurringLoading={recurringLoading}
-                    recurringError={recurringError}
-                    onOpenRecurring={(rid, opts) =>
-                      handleOpenRecurring(rid, { ...opts, origin: 'settings' })
-                    }
-                    onStopRecurring={(rule) =>
-                      setStopConfirmTarget({ rule, source: 'settings' })
-                    }
-                    onRecurringCreated={bumpRefresh}
-                    busyRecurringIds={busyRecurringIds}
                   />
                 ) : (
                   <div className="card">
@@ -2974,8 +3031,8 @@ export function App() {
               </strong>{' '}
               ({formatMinor(skipConfirmTarget.amount_minor, activeGroupCurrency)}) due{' '}
               <strong>{formatDateWithYear(skipConfirmTarget.next_run_date)}</strong>? This will
-              advance the next due date without recording an expense. You can adjust it in
-              recurring bill settings.
+              advance the next due date without recording an expense. You can adjust it in the
+              Recurring tab.
             </>
           ) : null
         }

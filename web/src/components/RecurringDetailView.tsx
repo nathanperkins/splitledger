@@ -176,7 +176,7 @@ export function RecurringDetailView({
   groupCategories,
   suggestedTags = [],
   currentUserId,
-  backLabel = 'Back to Settings',
+  backLabel = 'Back to Recurring',
   initialEdit = false,
   onInitialEditConsumed,
   onBack,

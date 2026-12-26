@@ -90,15 +90,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             expect(sonic_due).to_be_visible()
             expect(sonic_due.get_by_role("button", name="Details / Edit")).to_be_visible()
 
-            # Navigate to Settings -> Recurring Bills
-            page.get_by_role("tab", name="Settings").click()
+            # Navigate to Recurring tab -> Recurring Bills
+            page.get_by_role("tab", name="Recurring").click()
+            expect(page.locator("#panel-recurring")).to_be_visible()
             rec_section = page.locator("#recurring-bills-section")
             expect(rec_section).to_be_visible()
 
             pge_row = rec_section.locator(".recurring-row").filter(has_text="PG&E")
             expect(pge_row).to_be_visible()
             expect(pge_row.locator(".badge", has_text="3 linked")).to_be_visible()
-            assert_no_horizontal_overflow(page, "desktop-settings-light")
+            assert_no_horizontal_overflow(page, "desktop-recurring-light")
 
             # Open PG&E Recurring Detail View
             pge_row.locator(".recurring-row-trigger").click()
@@ -191,8 +192,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             assert_no_horizontal_overflow(page, "desktop-recurring-detail-dark")
             save_shot(page, shot_dir, "desktop-recurring-detail-dark.png", full_page=True)
 
-            # Back to Settings, stop Amazon Prime, confirm it appears under Stopped Recurring Bills
-            page.get_by_role("button", name="← Back to Settings").click()
+            # Back to Recurring tab, stop Amazon Prime, confirm it appears under Stopped Recurring Bills
+            page.get_by_role("button", name="← Back to Recurring").click()
             prime_row = page.locator(".recurring-row").filter(has_text="Prime Membership")
             expect(prime_row).to_be_visible()
             prime_row.get_by_role("button", name="Stop repeating").click()
@@ -213,7 +214,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             mpage = mctx.new_page()
             attach_error_listeners(mpage, console_errors, page_errors)
             sign_in_demo_alex(mpage, base_url)
-            mpage.get_by_role("tab", name="Settings").click()
+            mpage.get_by_role("tab", name="Recurring").click()
+            expect(mpage.locator("#panel-recurring")).to_be_visible()
             mpage.locator(".recurring-row").filter(has_text="PG&E").locator(".recurring-row-trigger").click()
             expect(mpage.locator("#recurring-detail-title")).to_contain_text("Electric & Gas")
             expect(mpage.locator(".detail-subtitle")).to_contain_text("PG&E")
@@ -225,7 +227,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             assert not console_errors, f"Unexpected console errors: {console_errors}"
             assert not page_errors, f"Unexpected page errors: {page_errors}"
 
-            # --- Issue #157: Create recurring from Settings & convert existing expenses ---
+            # --- Issue #157: Create recurring from Recurring tab & convert existing expenses ---
             run_create_recurring_flows_test(browser, base_url, page_errors)
         finally:
             browser.close()
@@ -254,8 +256,9 @@ def run_create_recurring_flows_test(
         select_group(page, "Fresh Recurring Group")
         expect(page.locator(".balance-amount")).to_be_visible()
 
-        # Verify validation alert/aria-invalid/focus on empty submit from Settings
-        page.get_by_role("tab", name="Settings").click()
+        # Verify validation alert/aria-invalid/focus on empty submit from Recurring tab
+        page.get_by_role("tab", name="Recurring").click()
+        expect(page.locator("#panel-recurring")).to_be_visible()
         rec_section = page.locator("#recurring-bills-section")
         expect(rec_section).to_be_visible()
         expect(rec_section.get_by_text("No active recurring bills yet.")).to_be_visible()

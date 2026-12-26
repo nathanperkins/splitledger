@@ -219,7 +219,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("main")).to_contain_text("$45.00")
             page.get_by_role("button", name="← Back to Activity").click()
 
-            # Re-open Activity tab and click "View Recurring Bills" -> jumps to Settings and focuses Recurring Bills in viewport
+            # Re-open Activity tab and click "View Recurring Bills" -> jumps to Recurring tab and focuses Recurring Bills in viewport
             page.get_by_role("tab", name="Activity").click()
             expect(page.locator("#panel-activity")).to_be_visible()
             rec_row = page.locator(".activity-row").filter(
@@ -229,7 +229,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             rec_row.locator(".activity-detail-panel").get_by_role(
                 "button", name=re.compile(r"^View Recurring Bills for ")
             ).click()
-            expect(page.locator("#panel-settings")).to_be_visible()
+            expect(page.locator("#panel-recurring")).to_be_visible()
             recurring_sec = page.locator("#recurring-bills-section")
             expect(recurring_sec).to_be_visible()
             expect(recurring_sec).to_contain_text("Trash Service")
