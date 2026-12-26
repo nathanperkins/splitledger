@@ -526,29 +526,61 @@ export function LedgerFeed({
     ledger.open_settlements.length > 0;
   const latestCP = ledger.latest_checkpoint;
 
-  const paidByLabel = (paidById: string, fallbackName: string) =>
-    paidById === currentUserId ? 'You paid' : `${fallbackName || memberNames[paidById] || 'Someone'} paid`;
-
-  const renderInlinePayer = (userId: string, fallbackName: string, label: string) => (
-    <span className="avatar-inline-meta">
-      <UserAvatar
-        size="sm"
-        user={
-          membersById[userId] ?? {
-            id: userId,
-            name: fallbackName || memberNames[userId] || 'Member',
-          }
-        }
-      />
-      <span>{label}</span>
-    </span>
-  );
-
   const resolveAvatarUser = (userId: string, fallbackName: string) =>
     membersById[userId] ?? {
       id: userId,
       name: fallbackName || memberNames[userId] || 'Member',
     };
+
+  const renderAdjustmentCardRight = (adj: AdjustmentDTO) => {
+    const totalLabel = formatMinor(adj.updated_total_minor, groupCurrency);
+    const deltaLabel = formatSignedMinor(adj.delta_minor, groupCurrency);
+    const payerName =
+      adj.paid_by_user_id === currentUserId
+        ? 'You'
+        : adj.paid_by_name || memberNames[adj.paid_by_user_id] || 'Someone';
+    const payerAvatarUser = resolveAvatarUser(adj.paid_by_user_id, adj.paid_by_name);
+    const currentAvatarUser = resolveAvatarUser(currentUserId, 'You');
+
+    return (
+      <div className="card-right card-right-expense">
+        <div className="card-ledger-row">
+          <UserAvatar size="sm" user={payerAvatarUser} className="card-ledger-avatar" />
+          <span className="card-ledger-verb muted" aria-hidden="true">
+            paid
+          </span>
+          <span className="card-amount tabular" aria-hidden="true">
+            {totalLabel}
+          </span>
+          <span className="visually-hidden">
+            {payerName} paid {totalLabel}
+          </span>
+        </div>
+        {adj.delta_minor === 0 ? (
+          <div className="card-net card-non-participant-label card-ledger-status muted">
+            No balance impact
+          </div>
+        ) : (
+          <div
+            className={`card-ledger-row card-net ${
+              adj.delta_minor > 0 ? 'tone-pos' : 'tone-neg'
+            }`}
+          >
+            <UserAvatar size="sm" user={currentAvatarUser} className="card-ledger-avatar" />
+            <span className="card-ledger-verb" aria-hidden="true">
+              change
+            </span>
+            <span className="card-ledger-amount tabular" aria-hidden="true">
+              {deltaLabel}
+            </span>
+            <span className="visually-hidden">
+              Your net change {deltaLabel}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const renderAdjustmentCard = (adj: AdjustmentDTO) => {
     const baselineShare = adj.baseline_splits[currentUserId] ?? 0;
@@ -561,7 +593,7 @@ export function LedgerFeed({
           className="card-click"
           onClick={() => onOpenExpense(adj.expense_id)}
         >
-          <div className="card-main">
+          <div className="card-main card-main-expense">
             <DateBadge date={adj.created_at} />
             <div className="card-left">
               <div className="card-title-row">
@@ -575,25 +607,10 @@ export function LedgerFeed({
               <div className="card-meta">
                 {adj.baseline_settled_date
                   ? `Settled (${formatShortDate(adj.baseline_settled_date)})`
-                  : 'Settled'}{' '}
-                ·{' '}
-                {renderInlinePayer(
-                  adj.paid_by_user_id,
-                  adj.paid_by_name,
-                  paidByLabel(adj.paid_by_user_id, adj.paid_by_name),
-                )}
+                  : 'Settled'}
               </div>
             </div>
-            <div className="card-right">
-              <div
-                className={`card-amount tabular ${
-                  adj.delta_minor > 0 ? 'tone-pos' : adj.delta_minor < 0 ? 'tone-neg' : ''
-                }`}
-              >
-                {formatSignedMinor(adj.delta_minor, groupCurrency)}
-              </div>
-              <div className="card-meta">Will settle next</div>
-            </div>
+            {renderAdjustmentCardRight(adj)}
           </div>
 
           <div className="adj-grid">
@@ -1218,7 +1235,7 @@ export function LedgerFeed({
           className="card-click"
           onClick={() => onOpenExpense(adj.expense_id)}
         >
-          <div className="card-main">
+          <div className="card-main card-main-expense">
             <DateBadge date={adj.settled_date || adj.created_at} />
             <div className="card-left">
               <div className="card-title-row">
@@ -1231,24 +1248,9 @@ export function LedgerFeed({
               <div className="card-meta">
                 From {formatShortDate(adj.baseline_settled_date)}
                 {adj.settled_date ? ` → settled ${formatShortDate(adj.settled_date)}` : ''}
-                {' · '}
-                {renderInlinePayer(
-                  adj.paid_by_user_id,
-                  adj.paid_by_name,
-                  paidByLabel(adj.paid_by_user_id, adj.paid_by_name),
-                )}
               </div>
             </div>
-            <div className="card-right">
-              <div
-                className={`card-amount tabular ${
-                  adj.delta_minor > 0 ? 'tone-pos' : adj.delta_minor < 0 ? 'tone-neg' : ''
-                }`}
-              >
-                {formatSignedMinor(adj.delta_minor, groupCurrency)}
-              </div>
-              <div className="card-meta">View history</div>
-            </div>
+            {renderAdjustmentCardRight(adj)}
           </div>
 
           <div className="adj-grid">
