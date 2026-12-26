@@ -64,6 +64,12 @@ func TestGroupCategoriesCRUDAndActivityLog(t *testing.T) {
 	// Adding custom categories normalizes whitespace, dedupes case-insensitively, and ensures "Other".
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA, map[string]any{
 		"categories": []string{"  Groceries ", "Pets", "pets", "Date   Night"},
+		"category_icons": map[string]string{
+			"Groceries":  "🛒",
+			"Pets":       "🐾",
+			"Date Night": "🍷",
+			"Other":      "📝",
+		},
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PATCH valid categories = %d body=%s", resp.StatusCode, string(body))
@@ -116,8 +122,11 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 
 	// Add custom category "Pets" to Group A.
 	withPets := append(ledger.DefaultCategories(), "Pets")
+	withPetsIcons := ledger.DefaultCategoryIcons(withPets)
+	withPetsIcons["Pets"] = "🐾"
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA, map[string]any{
-		"categories": withPets,
+		"categories":     withPets,
+		"category_icons": withPetsIcons,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("add Pets category status=%d body=%s", resp.StatusCode, string(body))
@@ -356,8 +365,11 @@ func TestSettledExpenseCategoryEditDisplayAndRollups(t *testing.T) {
 
 	// Add custom category "Racing".
 	withRacing := append(ledger.DefaultCategories(), "Racing")
+	withRacingIcons := ledger.DefaultCategoryIcons(withRacing)
+	withRacingIcons["Racing"] = "🏎️"
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+grp.ID, map[string]any{
-		"categories": withRacing,
+		"categories":     withRacing,
+		"category_icons": withRacingIcons,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("add Racing category = %d body=%s", resp.StatusCode, string(body))
@@ -548,8 +560,11 @@ func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 
 	// Add custom category "Pets".
 	withPets := append(ledger.DefaultCategories(), "Pets")
+	withPetsIcons := ledger.DefaultCategoryIcons(withPets)
+	withPetsIcons["Pets"] = "🐾"
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA, map[string]any{
-		"categories": withPets,
+		"categories":     withPets,
+		"category_icons": withPetsIcons,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("add Pets status=%d body=%s", resp.StatusCode, string(body))
@@ -671,8 +686,11 @@ func TestRecurringAndImportDraftCategories(t *testing.T) {
 
 	// Add custom category "Pets".
 	withPets := append(ledger.DefaultCategories(), "Pets")
+	withPetsIcons := ledger.DefaultCategoryIcons(withPets)
+	withPetsIcons["Pets"] = "🐾"
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA, map[string]any{
-		"categories": withPets,
+		"categories":     withPets,
+		"category_icons": withPetsIcons,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("add Pets status=%d body=%s", resp.StatusCode, string(body))
