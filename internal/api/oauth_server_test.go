@@ -438,7 +438,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 		t.Fatalf("CSP missing allowlisted form-action: %q", csp)
 	}
 
-	pendingID, csrfToken, csrfCookie := extractConsentForm(t, body, consentRec.Result().Cookies())
+	pendingID, _, csrfCookie := extractConsentForm(t, body, consentRec.Result().Cookies())
 
 	// Invalid CSRF token -> 403.
 	badForm := url.Values{"pending_auth_id": {pendingID}, "csrf_token": {"wrong"}, "decision": {"allow"}}
