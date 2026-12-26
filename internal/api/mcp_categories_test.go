@@ -1,8 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +52,29 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		"participants":    []string{h.alex.ID, h.sam.ID},
 	})
 
+	apiDo := func(method, path string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		var buf *bytes.Reader
+		if body != nil {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatalf("marshal %s %s body: %v", method, path, err)
+			}
+			buf = bytes.NewReader(raw)
+		} else {
+			buf = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, buf)
+		req.Host = "ledger.example.com"
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.AddCookie(h.sessionCookie(t, h.alex.ID))
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		return rec
+	}
+
 	// 1. get_group_summary includes default categories.
 	sumRes, sumBody := h.callTool(t, h.alexToken, "get_group_summary", map[string]any{
 		"group_id": groupID,
@@ -87,7 +114,8 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		t.Fatalf("missing group update_group_categories expected not_found, got isError=%v body=%+v", missRes.IsError, missBody)
 	}
 
-	// 4. Validation errors: mutually exclusive, missing/empty, control chars, whitespace-only.
+	// 4. Validation errors: mutually exclusive, missing/empty, control chars, whitespace-only, >40 runes, >50 items.
+	over40 := strings.Repeat("é", ledger.MaxCategoryRunes+1)
 	badCases := []struct {
 		label string
 		args  map[string]any
@@ -99,9 +127,13 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		{"empty categories", map[string]any{"group_id": groupID, "categories": []string{}}},
 		{"empty add and remove", map[string]any{"group_id": groupID, "add": []string{}, "remove": []string{}}},
 		{"whitespace category", map[string]any{"group_id": groupID, "categories": []string{"   "}}},
+		{"whitespace in add", map[string]any{"group_id": groupID, "add": []string{"   "}}},
+		{"whitespace in remove", map[string]any{"group_id": groupID, "remove": []string{"   "}}},
 		{"control char in categories", map[string]any{"group_id": groupID, "categories": []string{"Bad\nCat"}}},
 		{"control char in add", map[string]any{"group_id": groupID, "add": []string{"Pets\x00"}}},
 		{"control char in remove", map[string]any{"group_id": groupID, "remove": []string{"Dining\t"}}},
+		{"41-rune category in categories", map[string]any{"group_id": groupID, "categories": []string{over40}}},
+		{"41-rune category in add", map[string]any{"group_id": groupID, "add": []string{over40}}},
 	}
 	for _, tc := range badCases {
 		res, body := h.callTool(t, h.alexToken, "update_group_categories", tc.args)
@@ -109,6 +141,16 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 			t.Fatalf("%s: expected validation_error, got isError=%v body=%+v", tc.label, res.IsError, body)
 		}
 	}
+
+	// Full replacement categories with 51 items is rejected by schema maxItems.
+	fiftyOne := make([]string, ledger.MaxGroupCategories+1)
+	for i := range fiftyOne {
+		fiftyOne[i] = fmt.Sprintf("Cat%d", i)
+	}
+	h.callToolExpectRejected(t, h.alexToken, "update_group_categories", map[string]any{
+		"group_id":   groupID,
+		"categories": fiftyOne,
+	}, "maxItems")
 
 	// Confirm zero group_updated activity logs were written before the first real update.
 	countGroupUpdates := func() []sqlc.ActivityLog {
@@ -151,8 +193,11 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		t.Fatalf("previous_categories = %v, want %v", prev, defaultCats)
 	}
 	wantURL := testMCPPublicURL + "/groups/" + groupID + "/settings"
-	if repBody["web_url"] != wantURL {
-		t.Fatalf("web_url = %v, want %v", repBody["web_url"], wantURL)
+	if repBody["url"] != wantURL {
+		t.Fatalf("url = %v, want %v", repBody["url"], wantURL)
+	}
+	if _, hasWebURL := repBody["web_url"]; hasWebURL {
+		t.Fatalf("expected url instead of web_url, got payload: %+v", repBody)
 	}
 
 	logs := countGroupUpdates()
@@ -205,34 +250,121 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		t.Fatalf("expected 2 group_updated activity logs after incremental change, got %d", len(logs))
 	}
 
-	// 8. No-op update (adding existing case-insensitively and removing "Other") returns changed=false
-	// and writes NO duplicate activity log entry.
-	noopRes, noopBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
+	// 8. Duplicate names inside add preserve first-seen casing.
+	dupAddRes, dupAddBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
 		"group_id": groupID,
-		"add":      []string{"GROCERIES"},
-		"remove":   []string{"other"},
+		"add":      []string{"Pets", "pets"},
 	})
-	if noopRes.IsError {
-		t.Fatalf("noop update failed: %+v", noopBody)
+	if dupAddRes.IsError {
+		t.Fatalf("duplicate add failed: %+v", dupAddBody)
 	}
-	if noopBody["changed"] != false {
-		t.Fatalf("noop changed = %v, want false", noopBody["changed"])
+	wantAfterDupAdd := []string{"Groceries", "Utilities", "Other", "Kids", "Pets"}
+	if dupAddBody["changed"] != true {
+		t.Fatalf("duplicate add changed = %v, want true", dupAddBody["changed"])
 	}
-	if got := toStringSlice(t, noopBody["categories"]); !slices.Equal(got, wantAfterInc) {
-		t.Fatalf("noop categories = %v, want %v", got, wantAfterInc)
+	if got := toStringSlice(t, dupAddBody["categories"]); !slices.Equal(got, wantAfterDupAdd) {
+		t.Fatalf("duplicate add categories = %v, want %v", got, wantAfterDupAdd)
 	}
-	if logs = countGroupUpdates(); len(logs) != 2 {
-		t.Fatalf("expected no duplicate activity log for changed=false, got %d", len(logs))
+	if logs = countGroupUpdates(); len(logs) != 3 {
+		t.Fatalf("expected 3 group_updated activity logs after dup add, got %d", len(logs))
 	}
 
-	// 9. get_group_summary reflects the updated categories.
+	// 9. No-op updates (redundant add + remove Other, unknown remove, equivalent full replacement)
+	// return changed=false and write NO duplicate activity log entries.
+	noopCases := []struct {
+		label string
+		args  map[string]any
+	}{
+		{"redundant add + remove Other", map[string]any{"group_id": groupID, "add": []string{"GROCERIES"}, "remove": []string{"other"}}},
+		{"remove nonexistent category", map[string]any{"group_id": groupID, "remove": []string{"DoesNotExist"}}},
+		{"equivalent full replacement", map[string]any{"group_id": groupID, "categories": wantAfterDupAdd}},
+	}
+	for _, tc := range noopCases {
+		res, body := h.callTool(t, h.alexToken, "update_group_categories", tc.args)
+		if res.IsError {
+			t.Fatalf("%s failed: %+v", tc.label, body)
+		}
+		if body["changed"] != false {
+			t.Fatalf("%s changed = %v, want false", tc.label, body["changed"])
+		}
+		if got := toStringSlice(t, body["categories"]); !slices.Equal(got, wantAfterDupAdd) {
+			t.Fatalf("%s categories = %v, want %v", tc.label, got, wantAfterDupAdd)
+		}
+		if logs = countGroupUpdates(); len(logs) != 3 {
+			t.Fatalf("%s wrote duplicate activity log: got %d, want 3", tc.label, len(logs))
+		}
+	}
+
+	// 10. REST parity check: update via MCP reflected in GET /api/groups/{groupId}.
+	getRec := apiDo(http.MethodGet, "/api/groups/"+groupID, nil)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/groups/%s = %d, body=%s", groupID, getRec.Code, getRec.Body.String())
+	}
+	var restGroup GroupDetailDTO
+	if err := json.Unmarshal(getRec.Body.Bytes(), &restGroup); err != nil {
+		t.Fatalf("decode GET group: %v", err)
+	}
+	if !slices.Equal(restGroup.Categories, wantAfterDupAdd) {
+		t.Fatalf("GET /api/groups categories = %v, want %v", restGroup.Categories, wantAfterDupAdd)
+	}
+
+	// 11. Full-replacement omitting "Other" when "Other" is already last is a no-op.
+	restCatsNoOther := []string{"Groceries", "Utilities", "Kids"}
+	patchRec := apiDo(http.MethodPatch, "/api/groups/"+groupID, map[string]any{
+		"categories": restCatsNoOther,
+	})
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/groups/%s = %d, body=%s", groupID, patchRec.Code, patchRec.Body.String())
+	}
+	wantAfterREST := []string{"Groceries", "Utilities", "Kids", "Other"}
+	// Reverse REST parity check: PATCH via REST reflected in get_group_summary.
 	sumRes2, sumBody2 := h.callTool(t, h.alexToken, "get_group_summary", map[string]any{
 		"group_id": groupID,
 	})
 	if sumRes2.IsError {
-		t.Fatalf("get_group_summary (after update) failed: %+v", sumBody2)
+		t.Fatalf("get_group_summary (after REST patch) failed: %+v", sumBody2)
 	}
-	if got := toStringSlice(t, sumBody2["categories"]); !slices.Equal(got, wantAfterInc) {
-		t.Fatalf("get_group_summary updated categories = %v, want %v", got, wantAfterInc)
+	if got := toStringSlice(t, sumBody2["categories"]); !slices.Equal(got, wantAfterREST) {
+		t.Fatalf("get_group_summary updated categories = %v, want %v", got, wantAfterREST)
+	}
+	logsBeforeNoopOther := len(countGroupUpdates())
+	noopOtherRes, noopOtherBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
+		"group_id":   groupID,
+		"categories": restCatsNoOther,
+	})
+	if noopOtherRes.IsError {
+		t.Fatalf("full-replacement omitting trailing Other failed: %+v", noopOtherBody)
+	}
+	if noopOtherBody["changed"] != false {
+		t.Fatalf("full-replacement omitting trailing Other changed = %v, want false", noopOtherBody["changed"])
+	}
+	if got := toStringSlice(t, noopOtherBody["categories"]); !slices.Equal(got, wantAfterREST) {
+		t.Fatalf("full-replacement omitting trailing Other categories = %v, want %v", got, wantAfterREST)
+	}
+	if gotLogs := len(countGroupUpdates()); gotLogs != logsBeforeNoopOther {
+		t.Fatalf("full-replacement omitting trailing Other wrote activity log: got %d, want %d", gotLogs, logsBeforeNoopOther)
+	}
+
+	// 12. Incremental add pushing total past ledger.MaxGroupCategories (50) returns validation_error.
+	fortyNine := make([]string, ledger.MaxGroupCategories-1)
+	for i := range fortyNine {
+		fortyNine[i] = fmt.Sprintf("LimitCat%d", i)
+	}
+	fillRes, fillBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
+		"group_id":   groupID,
+		"categories": fortyNine,
+	})
+	if fillRes.IsError {
+		t.Fatalf("filling to 50 categories (49 + Other) failed: %+v", fillBody)
+	}
+	if got := toStringSlice(t, fillBody["categories"]); len(got) != ledger.MaxGroupCategories {
+		t.Fatalf("expected %d categories after fill, got %d", ledger.MaxGroupCategories, len(got))
+	}
+	overflowRes, overflowBody := h.callTool(t, h.alexToken, "update_group_categories", map[string]any{
+		"group_id": groupID,
+		"add":      []string{"OneTooMany"},
+	})
+	if !overflowRes.IsError || overflowBody["error"] != "validation_error" {
+		t.Fatalf("incremental add past 50: expected validation_error, got isError=%v body=%+v", overflowRes.IsError, overflowBody)
 	}
 }

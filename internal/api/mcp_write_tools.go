@@ -2315,6 +2315,6 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 		"categories":          newCats,
 		"previous_categories": prevCats,
 		"changed":             changed,
-		"web_url":             mcpGroupSettingsURL(s.publicURL, groupID),
+		"url":                 mcpGroupSettingsURL(s.publicURL, groupID),
 	})
 }
