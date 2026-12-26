@@ -268,11 +268,20 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             search_input = page.locator("#activity-search")
             member_select = page.locator("#activity-member-filter")
             month_select = page.locator("#activity-month-filter")
-            all_rows = page.locator(".activity-row")
+            def count_activity_events() -> int:
+                return int(
+                    page.evaluate(
+                        """() => Array.from(document.querySelectorAll('#panel-activity .activity-row:not(.activity-row-nested)'))
+                          .reduce((sum, el) => sum + Number(el.getAttribute('data-activity-count') || '1'), 0)"""
+                    )
+                )
+
+            all_rows = page.locator(".activity-row:not(.activity-row-nested)")
             expect(live_region).to_have_text(re.compile(r"^Showing all \d+ activities$"))
             total_rows = all_rows.count()
+            total_events = count_activity_events()
             assert total_rows >= 4, f"Expected seeded + created activity rows, got {total_rows}"
-            expect(live_region).to_have_text(f"Showing all {total_rows} activities")
+            expect(live_region).to_have_text(f"Showing all {total_events} activities")
             expect(filter_bar.get_by_role("button", name="Clear filters")).to_have_count(0)
 
             # Category pills
@@ -280,12 +289,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(filter_bar.get_by_role("button", name="Refunds", exact=True)).to_have_attribute("aria-pressed", "true")
             expect(live_region).to_have_text(re.compile(r"^Showing [1-9]\d* of [1-9]\d* activit(y|ies)$"))
             refund_count = all_rows.count()
-            assert 0 < refund_count < total_rows, f"Expected filtered refund subset, got {refund_count}/{total_rows}"
+            refund_events = count_activity_events()
+            assert 0 < refund_events < total_events, f"Expected filtered refund subset, got {refund_events}/{total_events}"
             expect(live_region).to_have_text(
-                f"Showing {refund_count} of {refund_count} {'activity' if refund_count == 1 else 'activities'}"
+                f"Showing {refund_events} of {refund_events} {'activity' if refund_events == 1 else 'activities'}"
             )
             for idx in range(refund_count):
                 badge_text = all_rows.nth(idx).locator(".badge").first.inner_text().strip().lower()
+                badge_text = re.sub(r"^\d+×\s+", "", badge_text)
                 assert badge_text.startswith("refund "), f"Unexpected non-refund badge under Refunds pill: {badge_text!r}"
 
             filter_bar.get_by_role("button", name="Settlements", exact=True).click()
@@ -310,16 +321,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(all_rows).to_have_count(total_rows)
             expect(search_input).to_be_focused()
             expect(clear_btn).to_have_count(0)
-            expect(live_region).to_have_text(f"Showing all {total_rows} activities")
+            expect(live_region).to_have_text(f"Showing all {total_events} activities")
 
             # Search: case-insensitive match on summary & no raw JSON key/syntax leakage (past 200ms debounce)
             search_input.fill("trash service")
             expect(all_rows.filter(has_text="changed default split")).to_have_count(0)
             expect(all_rows.filter(has_text="Trash Service").first).to_be_visible()
-            trash_count = all_rows.count()
-            assert 0 < trash_count < total_rows
+            trash_events = count_activity_events()
+            assert 0 < trash_events < total_events
             expect(live_region).to_have_text(
-                f"Showing {trash_count} of {trash_count} {'activity' if trash_count == 1 else 'activities'}"
+                f"Showing {trash_events} of {trash_events} {'activity' if trash_events == 1 else 'activities'}"
             )
 
             search_input.fill("amount_minor")

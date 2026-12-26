@@ -2505,6 +2505,62 @@ dialog::backdrop {
   overflow-wrap: anywhere;
 }
 
+.activity-group-card {
+  border-inline-start: 3px solid var(--color-accent);
+  min-inline-size: 0;
+}
+
+.activity-group-highlight {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  max-inline-size: 100%;
+  margin-top: 0.15rem;
+  padding: 0.12rem 0.48rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
+  font-size: 0.75rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.activity-group-toggle {
+  white-space: nowrap;
+}
+
+.activity-group-children {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.6rem;
+  padding-inline-start: 0.75rem;
+  border-top: 1px solid var(--color-border);
+  border-inline-start: 2px solid var(--color-border);
+  margin-inline-start: 0.25rem;
+  min-inline-size: 0;
+}
+
+.activity-group-child {
+  min-inline-size: 0;
+}
+
+.activity-row-nested {
+  padding: 0.65rem 0.75rem;
+  background-color: var(--color-surface-subtle);
+}
+
+@media (max-width: 480px) {
+  .activity-group-children {
+    padding-inline-start: 0.5rem;
+    margin-inline-start: 0.1rem;
+  }
+
+  .activity-row-nested {
+    padding: 0.6rem 0.65rem;
+  }
+}
+
 #recurring-bills-section:focus {
   outline: none;
 }
