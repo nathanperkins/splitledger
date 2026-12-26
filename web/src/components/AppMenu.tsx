@@ -210,10 +210,7 @@ export function AppMenu({
             >
               <UserAvatar user={user} size="sm" />
               <span className="app-menu-profile-text">
-                <span className="app-menu-item-label">
-                  {user.name}
-                  {user.venmo_handle ? ` (@${user.venmo_handle})` : ''}
-                </span>
+                <span className="app-menu-item-label">{user.name}</span>
                 <span className="app-menu-item-sub" aria-hidden="true">
                   Profile &amp; avatar
                 </span>
