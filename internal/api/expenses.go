@@ -400,7 +400,15 @@ func (s *server) handleGetGroupSuggestions(ctx context.Context, in *groupSuggest
 	return out, nil
 }
 
+type createExpenseHook func(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, members groupMembersData, canonicalTotal int64) error
+
+type expenseWindowGuard func(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, existing sqlc.Expense, spRows []sqlc.ExpenseSplit) error
+
 func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput) (*expenseDetailOutput, error) {
+	return s.createExpenseWithFX(ctx, in, nil, nil)
+}
+
+func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput, preResolvedFX *resolvedFX, beforeInsert createExpenseHook) (*expenseDetailOutput, error) {
 	_, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
 	if err != nil {
 		return nil, err
@@ -441,9 +449,14 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 	}
 
 	// Fetch/validate FX rate strictly BEFORE acquiring the SQLite write lock.
-	fxRes, err := s.resolveFXInput(ctx, inputCurrency, groupCurrency, expDate, in.Body.AmountMinor, in.Body.FXRate, in.Body.FXRateDate)
-	if err != nil {
-		return nil, err
+	var fxRes resolvedFX
+	if preResolvedFX != nil {
+		fxRes = *preResolvedFX
+	} else {
+		fxRes, err = s.resolveFXInput(ctx, inputCurrency, groupCurrency, expDate, in.Body.AmountMinor, in.Body.FXRate, in.Body.FXRateDate)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if fxRes.isForeign && strings.TrimSpace(in.Body.SplitMode) == string(ledger.SplitItemized) {
 		return nil, huma.Error422UnprocessableEntity("foreign-currency itemized expenses are not supported; enter line items in " + groupCurrency)
@@ -498,6 +511,12 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		)
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
+		}
+
+		if beforeInsert != nil {
+			if err := beforeInsert(ctx, q, caller, group, members, splitRes.TotalMinor); err != nil {
+				return err
+			}
 		}
 
 		if in.Body.RepeatMonthly && mode == string(ledger.SplitItemized) {
@@ -793,6 +812,9 @@ func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPPossibleDuplicate) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
@@ -1720,6 +1742,10 @@ func (s *server) applyExpenseUpdateTx(
 }
 
 func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput) (*expenseDetailOutput, error) {
+	return s.updateExpenseWithGuard(ctx, in, nil)
+}
+
+func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInput, guard expenseWindowGuard) (*expenseDetailOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -1760,6 +1786,15 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 			}
 			return err
 		}
+		if guard != nil {
+			spRows, err := q.ListExpenseSplits(ctx, existing.ID)
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, q, caller, group, existing, spRows); err != nil {
+				return err
+			}
+		}
 		if fxPrep.usedExistingOrigAmt &&
 			(existing.OriginalAmountMinor.Int64 != fxPrep.existingOrigAmt || existing.OriginalCurrency.String != fxPrep.existingOrigCurr) {
 			return huma.Error409Conflict("expense original amount changed while updating; please retry")
@@ -1771,6 +1806,9 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
@@ -1792,6 +1830,10 @@ func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput)
 }
 
 func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) (*expenseDetailOutput, error) {
+	return s.deleteExpenseWithGuard(ctx, in, nil)
+}
+
+func (s *server) deleteExpenseWithGuard(ctx context.Context, in *expensePathInput, guard expenseWindowGuard) (*expenseDetailOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -1818,6 +1860,15 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 				return huma.Error404NotFound("expense not found")
 			}
 			return err
+		}
+		if guard != nil {
+			spRows, err := q.ListExpenseSplits(ctx, existing.ID)
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, q, caller, group, existing, spRows); err != nil {
+				return err
+			}
 		}
 		if existing.DeletedAt.Valid {
 			return huma.Error409Conflict("expense is already deleted")
@@ -1931,6 +1982,9 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
@@ -1952,6 +2006,10 @@ func (s *server) handleDeleteExpense(ctx context.Context, in *expensePathInput) 
 }
 
 func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput) (*expenseDetailOutput, error) {
+	return s.restoreExpenseWithGuard(ctx, in, nil)
+}
+
+func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInput, guard expenseWindowGuard) (*expenseDetailOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -1978,6 +2036,15 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 				return huma.Error404NotFound("expense not found")
 			}
 			return err
+		}
+		if guard != nil {
+			spRows, err := q.ListExpenseSplits(ctx, existing.ID)
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, q, caller, group, existing, spRows); err != nil {
+				return err
+			}
 		}
 		if !existing.DeletedAt.Valid {
 			return huma.Error409Conflict("expense is not deleted")
@@ -2064,6 +2131,9 @@ func (s *server) handleRestoreExpense(ctx context.Context, in *expensePathInput)
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err

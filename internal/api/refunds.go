@@ -439,6 +439,10 @@ func (s *server) loadLatestCheckpointDTO(ctx context.Context, q *sqlc.Queries, g
 }
 
 func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) (*refundOutput, error) {
+	return s.createRefundWithGuard(ctx, in, nil)
+}
+
+func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInput, guard expenseWindowGuard) (*refundOutput, error) {
 	_, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
 	if err != nil {
 		return nil, err
@@ -501,6 +505,16 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			}
 			return err
 		}
+		var splitRows []sqlc.ExpenseSplit
+		if guard != nil {
+			splitRows, err = q.ListExpenseSplits(ctx, parent.ID)
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, q, caller, group, parent, splitRows); err != nil {
+				return err
+			}
+		}
 		if parent.DeletedAt.Valid {
 			return huma.Error409Conflict("cannot refund a deleted expense")
 		}
@@ -517,9 +531,11 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 			return huma.Error422UnprocessableEntity("received_by_user_id must be a group member")
 		}
 
-		splitRows, err := q.ListExpenseSplits(ctx, parent.ID)
-		if err != nil {
-			return err
+		if splitRows == nil {
+			splitRows, err = q.ListExpenseSplits(ctx, parent.ID)
+			if err != nil {
+				return err
+			}
 		}
 		parentOwed := make(map[string]int64, len(splitRows))
 		for _, sp := range splitRows {
@@ -663,6 +679,9 @@ func (s *server) handleCreateRefund(ctx context.Context, in *createRefundInput) 
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
