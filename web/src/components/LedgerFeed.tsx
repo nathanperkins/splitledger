@@ -1879,7 +1879,18 @@ export function LedgerFeed({
             <div className="tag-row-right">
               {showOpenSumBadge && (
                 <span className="open-sum-badge tabular">
-                  Open sum: {formatSignedMinor(ledger.open_cycle_net_minor, groupCurrency)}{' '}
+                  Open sum:{' '}
+                  <span
+                    className={
+                      ledger.open_cycle_net_minor > 0
+                        ? 'tone-pos'
+                        : ledger.open_cycle_net_minor < 0
+                          ? 'tone-neg'
+                          : undefined
+                    }
+                  >
+                    {formatSignedMinor(ledger.open_cycle_net_minor, groupCurrency)}
+                  </span>{' '}
                   {sumMatches ? '✓ matches balance' : '≠ check balance'}
                 </span>
               )}

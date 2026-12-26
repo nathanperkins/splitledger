@@ -1,5 +1,5 @@
 import type { GroupDetailDTO, LedgerResponse } from '../api/client';
-import { formatMinor, formatNum, formatSignedMinor, normalizeCurrency } from '../lib/money';
+import { formatMinor, formatNum, normalizeCurrency } from '../lib/money';
 import { formatShortDate } from '../lib/dates';
 
 interface BalanceCardProps {
@@ -107,9 +107,16 @@ export function BalanceCard({
               bal > 0 ? 'tone-pos' : bal < 0 ? 'tone-neg' : ''
             }`}
           >
-            {bal === 0
-              ? `Settled up (${zeroFormatted})`
-              : formatSignedMinor(bal, groupCurrency)}
+            {bal === 0 ? (
+              `Settled up (${zeroFormatted})`
+            ) : (
+              <>
+                {formatMinor(Math.abs(bal), groupCurrency)}
+                <span className="visually-hidden">
+                  {bal > 0 ? ' owed to you' : ' you owe'}
+                </span>
+              </>
+            )}
           </div>
           {subtitle && <p className="balance-note">{subtitle}</p>}
         </div>

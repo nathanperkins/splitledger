@@ -83,7 +83,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             attach_error_listeners(page, console_errors, page_errors)
 
             sign_in_demo_alex(page, base_url)
-            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+            expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
 
             # Verify due recurring suggestion card has Details / Edit button
             sonic_due = page.locator(".ledger-card-recurring").filter(has_text="Fiber Internet")
@@ -291,7 +291,7 @@ def run_create_recurring_flows_test(
 
         # 2. Switch back to demo group and convert "Blue Bottle" via "Make recurring"
         select_group(page, "Household")
-        expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+        expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
 
         bb_card = page.locator(".ledger-card").filter(has_text="Blue Bottle")
         expect(bb_card).to_have_count(1)
@@ -320,7 +320,7 @@ def run_create_recurring_flows_test(
         # Return to ledger: no duplicate Blue Bottle row, balance unchanged
         page.get_by_role("button", name="← Back to Ledger").click()
         expect(page.locator(".ledger-card").filter(has_text="Blue Bottle")).to_have_count(1)
-        expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+        expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
 
         # 3. Partial-failure Retry Linking flow on "Target" (percent 60/40 so SplitEditor is open)
         create_rule_calls = 0

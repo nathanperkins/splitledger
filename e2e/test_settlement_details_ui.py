@@ -98,7 +98,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 )
             ).to_be_visible()
             close_app_menu(page)
-            expect(page.locator(".balance-amount")).to_have_text("-$158.10")
+            expect(page.locator(".balance-amount")).to_have_text("$158.10 you owe")
 
             # Click the C3 settlement line on Ledger -> opens Settlement Details page.
             top_line_btn = page.locator(".settlement-line button.settlement-pill-btn").first
@@ -111,6 +111,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_role("heading", name="Settlement C3")).to_be_visible()
             expect(page).to_have_url(re.compile(r"/groups/[^/]+/settlements/[^/]+$"))
             expect(page).to_have_title(re.compile(r"^Settlement C3 · Household · SplitLedger$"))
+            expect(page.locator(".settlement-hero-amount.tone-neg")).to_have_text("$90.00 you paid")
+            expect(page.locator(".settlement-hero-net .spending-stat-sub")).to_have_text("You paid")
             expect(page.get_by_text("You paid Alex")).to_be_visible()
             expect(page.get_by_role("heading", name="Category Breakdown")).to_be_visible()
             expect(page.get_by_role("heading", name="Tag Breakdown")).to_be_visible()
