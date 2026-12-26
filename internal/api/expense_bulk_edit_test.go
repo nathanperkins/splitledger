@@ -401,9 +401,13 @@ func TestBulkUpdateExpensesMultiFieldSettledNoOpAndHistory(t *testing.T) {
 
 	// Create a settled expense, settle it, then create an open expense and an untouched expense.
 	expSettled := createExpense("Track Bistro", "Settled Lunch", "2026-10-01", 6000, map[string]any{
+		"category": "Other",
 		"tags":     []string{"lunch", strings.ToLower(targetCategory)},
 		"metadata": map[string]string{"old_key": "drop", "keep": "ok"},
 	})
+	if expSettled.Category == targetCategory {
+		t.Fatalf("pre-edit expSettled.Category=%q must differ from targetCategory=%q", expSettled.Category, targetCategory)
+	}
 	if r, b := doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+gA+"/settlements", map[string]any{
 		"from_user_id": sam.ID,
 		"to_user_id":   alex.ID,
@@ -474,6 +478,9 @@ func TestBulkUpdateExpensesMultiFieldSettledNoOpAndHistory(t *testing.T) {
 	}
 
 	ledgerBefore := getLedger()
+	if len(ledgerBefore.SettledItems) != 1 || ledgerBefore.SettledItems[0].ExpenseID != expSettled.ID || ledgerBefore.SettledItems[0].Category != "Other" {
+		t.Fatalf("pre-edit settled ledger items = %+v, want [%s with Other]", ledgerBefore.SettledItems, expSettled.ID)
+	}
 	bulkPath := "/api/groups/" + gA + "/expenses/bulk"
 
 	// Multi-field bulk edit across settled + open expenses (incl. duplicate IDs and category-duplicate tag).
@@ -515,6 +522,18 @@ func TestBulkUpdateExpensesMultiFieldSettledNoOpAndHistory(t *testing.T) {
 	}
 	if len(ledgerAfter.OpenAdjustments) != len(ledgerBefore.OpenAdjustments) {
 		t.Fatalf("open adjustments changed: before=%d after=%d", len(ledgerBefore.OpenAdjustments), len(ledgerAfter.OpenAdjustments))
+	}
+	foundSettledItem := false
+	for _, item := range ledgerAfter.SettledItems {
+		if item.ExpenseID == expSettled.ID {
+			foundSettledItem = true
+			if item.Category != targetCategory {
+				t.Fatalf("settled ledger item category=%q, want %q", item.Category, targetCategory)
+			}
+		}
+	}
+	if !foundSettledItem {
+		t.Fatalf("expected settled expense %s in ledgerAfter.SettledItems, got %+v", expSettled.ID, ledgerAfter.SettledItems)
 	}
 
 	// Verify updated fields & unchanged financial/core fields on settled & open expenses.

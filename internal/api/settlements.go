@@ -1254,9 +1254,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 
 		for _, sn := range latestSnaps {
 			exp := expByID[sn.ExpenseID]
-			snapCat := strings.TrimSpace(sn.Category)
+			snapCat := strings.TrimSpace(exp.Category)
 			if snapCat == "" {
-				snapCat = strings.TrimSpace(exp.Category)
+				snapCat = strings.TrimSpace(sn.Category)
 			}
 			if snapCat == "" {
 				snapCat = ledger.DefaultFallbackCategory
@@ -1323,9 +1323,9 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		for _, sc := range settledNonCallerExps {
 			exp := sc.exp
 			sn := sc.sn
-			snapCat := strings.TrimSpace(sn.Category)
+			snapCat := strings.TrimSpace(exp.Category)
 			if snapCat == "" {
-				snapCat = strings.TrimSpace(exp.Category)
+				snapCat = strings.TrimSpace(sn.Category)
 			}
 			if snapCat == "" {
 				snapCat = ledger.DefaultFallbackCategory
