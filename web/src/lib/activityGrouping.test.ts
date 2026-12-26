@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  formatActivityAgentLabel,
   formatActivityGroupSummary,
   getGroupableActionBucket,
   groupActivities,
@@ -321,20 +322,31 @@ describe('activityGrouping', () => {
     }
   });
 
-  it('separates groups when optional source or agent_name fields differ (Issue #225 ready)', () => {
+  it('separates groups when source or oauth_client_name differs and formats agent labels', () => {
     const feed = groupActivities([
       makeActivity({ id: 'web-1', source: 'web', created_at: isoMinutesAgo(0) }),
       makeActivity({ id: 'web-2', source: 'web', created_at: isoMinutesAgo(1) }),
-      makeActivity({ id: 'mcp-1', source: 'mcp', agent_name: 'Gemini', created_at: isoMinutesAgo(2) }),
-      makeActivity({ id: 'mcp-2', source: 'mcp', agent_name: 'Gemini', created_at: isoMinutesAgo(3) }),
-      makeActivity({ id: 'mcp-3', source: 'mcp', agent_name: 'Claude', created_at: isoMinutesAgo(4) }),
+      makeActivity({ id: 'mcp-1', source: 'mcp', oauth_client_name: 'Gemini', created_at: isoMinutesAgo(2) }),
+      makeActivity({ id: 'mcp-2', source: 'mcp', oauth_client_name: 'Gemini', created_at: isoMinutesAgo(3) }),
+      makeActivity({ id: 'mcp-3', source: 'mcp', oauth_client_name: 'Claude', created_at: isoMinutesAgo(4) }),
+      makeActivity({ id: 'mcp-4', source: 'mcp', oauth_client_name: '', created_at: isoMinutesAgo(5) }),
     ]);
-    assert.equal(feed.length, 3);
+    assert.equal(feed.length, 4);
     assert.equal(feed[0].kind, 'group');
     assert.equal(feed[0].count, 2);
+    assert.equal(feed[0].source, 'web');
+    assert.equal(formatActivityAgentLabel(feed[0]), null);
     assert.equal(feed[1].kind, 'group');
     assert.equal(feed[1].count, 2);
+    assert.equal(feed[1].source, 'mcp');
+    assert.equal(feed[1].oauth_client_name, 'Gemini');
+    assert.equal(formatActivityAgentLabel(feed[1]), 'via Gemini');
     assert.equal(feed[2].kind, 'single');
+    assert.equal(formatActivityAgentLabel(feed[2].item), 'via Claude');
+    assert.equal(feed[3].kind, 'single');
+    assert.equal(formatActivityAgentLabel(feed[3].item), 'via AI');
+    assert.equal(formatActivityAgentLabel({ source: 'web', oauth_client_name: 'Gemini' }), null);
+    assert.equal(formatActivityAgentLabel({}), null);
   });
 
   it('formats concise summaries for all groupable expense, refund, and comment buckets', () => {

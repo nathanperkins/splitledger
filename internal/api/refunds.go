@@ -658,7 +658,7 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 		}
 		pushBody = summary
 		auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -843,7 +843,7 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 		}
 		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
 		afterState := buildRefundAuditState(updated, parseSplitsJSON(updated.SplitsJson))
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -985,7 +985,7 @@ func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput,
 
 		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
 		afterState := buildRefundAuditState(deleted, parseSplitsJSON(deleted.SplitsJson))
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -1140,7 +1140,7 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 		}
 
 		afterState := buildRefundAuditState(restored, parseSplitsJSON(restored.SplitsJson))
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",

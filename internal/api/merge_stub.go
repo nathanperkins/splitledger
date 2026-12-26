@@ -397,7 +397,7 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 		}
 		mergeSummary := fmt.Sprintf("%s merged placeholder %s into %s", caller.Name, stubUser.Name, targetUser.Name)
 		pushBody = mergeSummary
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "group",

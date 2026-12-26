@@ -1055,6 +1055,7 @@ export const api = {
           category?: string;
           actorUserId?: string;
           month?: string;
+          source?: 'all' | 'web' | 'mcp';
           tz?: string;
         },
     maybeSignal?: AbortSignal,
@@ -1081,6 +1082,9 @@ export const api = {
     }
     if (params.month && params.month !== 'all') {
       qs.set('month', params.month);
+    }
+    if (params.source && params.source !== 'all') {
+      qs.set('source', params.source);
     }
     if (params.tz && params.tz.trim()) {
       qs.set('tz', params.tz.trim());

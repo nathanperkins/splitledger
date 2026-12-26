@@ -17,6 +17,7 @@ import {
 } from '../lib/dates';
 import {
   ACTIVITY_CATEGORY_OPTIONS,
+  ACTIVITY_SOURCE_OPTIONS,
   DEFAULT_ACTIVITY_FILTERS,
   hasActiveActivityFilters,
   type ActivityFilterState,
@@ -28,6 +29,7 @@ import {
 } from '../lib/expenseDiff';
 import {
   actionBadgeClass,
+  formatActivityAgentLabel,
   formatActivityGroupSummary,
   groupActivities,
 } from '../lib/activityGrouping';
@@ -1440,6 +1442,18 @@ function ActivityDetailPanel({
       { key: 'summary', label: 'Summary', value: activity.summary },
     ];
   }
+  const agentLabel = formatActivityAgentLabel(activity);
+  if (agentLabel) {
+    const clientName = (activity.oauth_client_name ?? '').trim();
+    rows = [
+      ...rows,
+      {
+        key: 'activity_source',
+        label: 'Recorded via',
+        value: clientName ? `AI agent (${clientName})` : 'AI agent (MCP)',
+      },
+    ];
+  }
 
   return (
     <div id={panelId} className="activity-detail-panel">
@@ -1869,7 +1883,8 @@ export function ActivityView({
       debouncedQuery !== '' ||
       filters.category !== 'all' ||
       filters.actorId !== 'all' ||
-      filters.month !== 'all';
+      filters.month !== 'all' ||
+      filters.source !== 'all';
 
     const controller = new AbortController();
     setLoading(true);
@@ -1883,6 +1898,7 @@ export function ActivityView({
           category: filters.category !== 'all' ? filters.category : undefined,
           actorUserId: filters.actorId !== 'all' ? filters.actorId : undefined,
           month: filters.month !== 'all' ? filters.month : undefined,
+          source: filters.source !== 'all' ? filters.source : undefined,
           tz: currentTimeZoneId(),
         },
         controller.signal,
@@ -1930,6 +1946,7 @@ export function ActivityView({
     filters.category,
     filters.actorId,
     filters.month,
+    filters.source,
   ]);
 
   useEffect(() => {
@@ -2083,6 +2100,7 @@ export function ActivityView({
           category: filters.category !== 'all' ? filters.category : undefined,
           actorUserId: filters.actorId !== 'all' ? filters.actorId : undefined,
           month: filters.month !== 'all' ? filters.month : undefined,
+          source: filters.source !== 'all' ? filters.source : undefined,
           tz: currentTimeZoneId(),
         },
         controller.signal,
@@ -2257,6 +2275,30 @@ export function ActivityView({
               </button>
             ))}
           </div>
+          <div
+            className="activity-source-filter"
+            role="group"
+            aria-label="Filter by source"
+          >
+            <span className="activity-source-label" aria-hidden="true">
+              Source
+            </span>
+            <div className="activity-source-track">
+              {ACTIVITY_SOURCE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className="chip activity-source-chip"
+                  aria-pressed={filters.source === opt.value}
+                  onClick={() =>
+                    setFilters((prev) => ({ ...prev, source: opt.value }))
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <span className="visually-hidden" role="status" aria-live="polite">
             {liveStatusMessage}
           </span>
@@ -2353,6 +2395,7 @@ export function ActivityView({
                   parseJsonRecord(a.after_json),
                 )
               : null;
+            const agentLabel = formatActivityAgentLabel(a);
             const rowLeadContent = (
               <span className="activity-lead">
                 <DateBadge date={a.created_at} />
@@ -2377,6 +2420,14 @@ export function ActivityView({
                       />
                       <span>{a.actor_name || 'Member'}</span>
                     </span>
+                    {agentLabel && (
+                      <span
+                        className="badge activity-agent-badge"
+                        title={agentLabel}
+                      >
+                        {agentLabel}
+                      </span>
+                    )}
                   </span>
                 </span>
               </span>
@@ -2549,6 +2600,7 @@ export function ActivityView({
             const isGroupExpanded = expandedGroupKeys.has(entry.key);
             const groupListId = `activity-group-items-${entry.items[0].id}`;
             const groupSummary = formatActivityGroupSummary(entry);
+            const groupAgentLabel = formatActivityAgentLabel(entry);
 
             return (
               <Fragment key={entry.key}>
@@ -2581,6 +2633,14 @@ export function ActivityView({
                             />
                             <span>{entry.actor_name}</span>
                           </span>
+                          {groupAgentLabel && (
+                            <span
+                              className="badge activity-agent-badge"
+                              title={groupAgentLabel}
+                            >
+                              {groupAgentLabel}
+                            </span>
+                          )}
                         </span>
                         {entry.shared_highlight && (
                           <span className="activity-group-highlight">

@@ -231,9 +231,9 @@ WHERE expense_id = ? AND affected_user_id = ? AND settled_checkpoint_id IS NULL;
 
 -- name: CreateActivityLog :one
 INSERT INTO activity_logs (
-    id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at
+    id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: ListGroupActivityLogs :many

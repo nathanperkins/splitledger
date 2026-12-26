@@ -206,18 +206,20 @@ type ActivityActorOptionDTO struct {
 
 // ActivityLogDTO describes an entry in a group's chronological activity log.
 type ActivityLogDTO struct {
-	ID          string `json:"id"`
-	GroupID     string `json:"group_id"`
-	EntityType  string `json:"entity_type"`
-	EntityID    string `json:"entity_id"`
-	Action      string `json:"action"`
-	ActorUserID string `json:"actor_user_id"`
-	ActorName   string `json:"actor_name"`
-	Summary     string `json:"summary"`
-	BeforeJSON  string `json:"before_json,omitempty"`
-	AfterJSON   string `json:"after_json,omitempty"`
-	CanRestore  bool   `json:"can_restore"`
-	CreatedAt   string `json:"created_at"`
+	ID              string `json:"id"`
+	GroupID         string `json:"group_id"`
+	EntityType      string `json:"entity_type"`
+	EntityID        string `json:"entity_id"`
+	Action          string `json:"action"`
+	ActorUserID     string `json:"actor_user_id"`
+	ActorName       string `json:"actor_name"`
+	Source          string `json:"source,omitempty"`
+	OAuthClientName string `json:"oauth_client_name,omitempty"`
+	Summary         string `json:"summary"`
+	BeforeJSON      string `json:"before_json,omitempty"`
+	AfterJSON       string `json:"after_json,omitempty"`
+	CanRestore      bool   `json:"can_restore"`
+	CreatedAt       string `json:"created_at"`
 }
 
 type getLedgerInput struct {
@@ -292,6 +294,7 @@ type getActivityInput struct {
 	Category        string `query:"category" maxLength:"32" doc:"Activity category filter (expenses, refunds, settlements, recurring, imports, group, comments, other)"`
 	ActorUserID     string `query:"actor_user_id" maxLength:"128" doc:"Exact actor user ID filter"`
 	Month           string `query:"month" maxLength:"7" doc:"Year-month filter (YYYY-MM)"`
+	Source          string `query:"source" maxLength:"16" doc:"Activity source filter (all, web, mcp)"`
 	TZ              string `query:"tz" maxLength:"64" doc:"Optional IANA timezone for month bucketing (defaults to UTC)"`
 }
 
@@ -1765,7 +1768,7 @@ func (s *server) createSettlementTx(
 		Checkpoints:  cpLabels,
 	}
 	if !skipActivityLog {
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "settlement",
@@ -2849,6 +2852,9 @@ func activityMatchesQuery(l sqlc.ActivityLog, actorName, qLower string) bool {
 	if l.Action != "" {
 		parts = append(parts, strings.ToLower(strings.ReplaceAll(l.Action, "_", " ")))
 	}
+	if l.OauthClientName.Valid && strings.TrimSpace(l.OauthClientName.String) != "" {
+		parts = append(parts, strings.ToLower(strings.TrimSpace(l.OauthClientName.String)))
+	}
 	if l.AfterJson.Valid {
 		appendSafeActivityJSONSearchParts(l.AfterJson.String, &parts)
 	}
@@ -2891,6 +2897,7 @@ func parseActivityParams(in *getActivityInput) (
 	category string,
 	actorUserID string,
 	month string,
+	source string,
 	loc *time.Location,
 	err error,
 ) {
@@ -2898,20 +2905,20 @@ func parseActivityParams(in *getActivityInput) (
 	if limit == 0 {
 		limit = defaultActivityLimit
 	} else if limit < 0 || limit > maxActivityLimit {
-		return 0, "", "", "", "", "", "", nil, fmt.Errorf("limit must be between 1 and %d", maxActivityLimit)
+		return 0, "", "", "", "", "", "", "", nil, fmt.Errorf("limit must be between 1 and %d", maxActivityLimit)
 	}
 
 	beforeCreatedAt = strings.TrimSpace(in.BeforeCreatedAt)
 	beforeID = strings.TrimSpace(in.BeforeID)
 	if (beforeCreatedAt == "") != (beforeID == "") {
-		return 0, "", "", "", "", "", "", nil, errors.New("before_created_at and before_id must be provided together")
+		return 0, "", "", "", "", "", "", "", nil, errors.New("before_created_at and before_id must be provided together")
 	}
 	if beforeCreatedAt != "" {
 		parsed, err := time.Parse(time.RFC3339Nano, beforeCreatedAt)
 		if err != nil {
 			parsed, err = time.Parse(time.RFC3339, beforeCreatedAt)
 			if err != nil {
-				return 0, "", "", "", "", "", "", nil, errors.New("before_created_at must be a valid RFC3339 timestamp")
+				return 0, "", "", "", "", "", "", "", nil, errors.New("before_created_at must be a valid RFC3339 timestamp")
 			}
 		}
 		beforeCreatedAt = parsed.UTC().Format(db.FixedWidthRFC3339Layout)
@@ -2925,7 +2932,7 @@ func parseActivityParams(in *getActivityInput) (
 	}
 	if category != "" {
 		if _, ok := validActivityCategories[category]; !ok {
-			return 0, "", "", "", "", "", "", nil, fmt.Errorf("invalid category %q", category)
+			return 0, "", "", "", "", "", "", "", nil, fmt.Errorf("invalid category %q", category)
 		}
 	}
 
@@ -2939,22 +2946,32 @@ func parseActivityParams(in *getActivityInput) (
 		month = ""
 	}
 	if month != "" && !activityMonthPattern.MatchString(month) {
-		return 0, "", "", "", "", "", "", nil, errors.New("month must be in YYYY-MM format")
+		return 0, "", "", "", "", "", "", "", nil, errors.New("month must be in YYYY-MM format")
+	}
+
+	source = strings.ToLower(strings.TrimSpace(in.Source))
+	if source == "all" {
+		source = ""
+	}
+	if source != "" {
+		if _, ok := validActivitySources[source]; !ok {
+			return 0, "", "", "", "", "", "", "", nil, fmt.Errorf("invalid source %q", source)
+		}
 	}
 
 	tz := strings.TrimSpace(in.TZ)
 	if tz == "" {
 		loc = time.UTC
 	} else if strings.EqualFold(tz, "local") {
-		return 0, "", "", "", "", "", "", nil, fmt.Errorf("invalid timezone %q", tz)
+		return 0, "", "", "", "", "", "", "", nil, fmt.Errorf("invalid timezone %q", tz)
 	} else {
 		loc, err = time.LoadLocation(tz)
 		if err != nil {
-			return 0, "", "", "", "", "", "", nil, fmt.Errorf("invalid timezone %q", tz)
+			return 0, "", "", "", "", "", "", "", nil, fmt.Errorf("invalid timezone %q", tz)
 		}
 	}
 
-	return limit, beforeCreatedAt, beforeID, qLower, category, actorUserID, month, loc, nil
+	return limit, beforeCreatedAt, beforeID, qLower, category, actorUserID, month, source, loc, nil
 }
 
 func buildActivityActorOptions(members groupMembersData, historicalActorIDs map[string]struct{}) []ActivityActorOptionDTO {
@@ -3009,12 +3026,12 @@ func (s *server) handleGetActivity(ctx context.Context, in *getActivityInput) (*
 		return nil, err
 	}
 
-	limit, beforeCreatedAt, beforeID, qLower, category, actorUserID, month, loc, err := parseActivityParams(in)
+	limit, beforeCreatedAt, beforeID, qLower, category, actorUserID, month, source, loc, err := parseActivityParams(in)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 
-	hasFilter := qLower != "" || category != "" || actorUserID != "" || month != ""
+	hasFilter := qLower != "" || category != "" || actorUserID != "" || month != "" || source != ""
 
 	var (
 		activities          []ActivityLogDTO
@@ -3108,6 +3125,9 @@ func (s *server) handleGetActivity(ctx context.Context, in *getActivityInput) (*
 					continue
 				}
 				if month != "" && ym != month {
+					continue
+				}
+				if source != "" && !activityLogMatchesSource(l.Source, source) {
 					continue
 				}
 				if qLower != "" && !activityMatchesQuery(l, members.Names[l.ActorUserID], qLower) {
@@ -3204,18 +3224,20 @@ func (s *server) handleGetActivity(ctx context.Context, in *getActivityInput) (*
 				}
 			}
 			activities = append(activities, ActivityLogDTO{
-				ID:          l.ID,
-				GroupID:     l.GroupID,
-				EntityType:  l.EntityType,
-				EntityID:    l.EntityID,
-				Action:      l.Action,
-				ActorUserID: l.ActorUserID,
-				ActorName:   members.Names[l.ActorUserID],
-				Summary:     l.Summary,
-				BeforeJSON:  beforeStr,
-				AfterJSON:   afterStr,
-				CanRestore:  canRestore,
-				CreatedAt:   l.CreatedAt,
+				ID:              l.ID,
+				GroupID:         l.GroupID,
+				EntityType:      l.EntityType,
+				EntityID:        l.EntityID,
+				Action:          l.Action,
+				ActorUserID:     l.ActorUserID,
+				ActorName:       members.Names[l.ActorUserID],
+				Source:          nullStringValue(l.Source),
+				OAuthClientName: nullStringValue(l.OauthClientName),
+				Summary:         l.Summary,
+				BeforeJSON:      beforeStr,
+				AfterJSON:       afterStr,
+				CanRestore:      canRestore,
+				CreatedAt:       l.CreatedAt,
 			})
 		}
 		if hasMore && len(activities) > 0 {

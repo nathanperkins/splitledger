@@ -1186,6 +1186,8 @@ export interface components {
             entity_type: string;
             group_id: string;
             id: string;
+            oauth_client_name?: string;
+            source?: string;
             summary: string;
         };
         ActivityOutputBody: {
@@ -3851,6 +3853,8 @@ export interface operations {
                 actor_user_id?: string;
                 /** @description Year-month filter (YYYY-MM) */
                 month?: string;
+                /** @description Activity source filter (all, web, mcp) */
+                source?: string;
                 /** @description Optional IANA timezone for month bucketing (defaults to UTC) */
                 tz?: string;
             };

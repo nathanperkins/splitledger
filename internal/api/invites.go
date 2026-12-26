@@ -180,7 +180,7 @@ func (s *server) handleCreateGroupInvite(ctx context.Context, in *groupPathInput
 			return err
 		}
 
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "group",
@@ -362,7 +362,7 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 		actorID = callerTx.ID
 		pushBody = joinSummary
 
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     row.GroupID,
 			EntityType:  "group",

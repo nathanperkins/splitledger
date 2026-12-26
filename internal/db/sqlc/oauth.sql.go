@@ -281,7 +281,7 @@ func (q *Queries) DeleteOldRevokedOrExpiredOAuthTokens(ctx context.Context, arg 
 const deleteUnusedOAuthClients = `-- name: DeleteUnusedOAuthClients :execrows
 DELETE FROM oauth_clients
 WHERE last_used_at IS NULL
-  AND created_at <= ?
+  AND oauth_clients.created_at <= ?
   AND NOT EXISTS (
       SELECT 1 FROM oauth_pending_auths p
       WHERE p.client_id = oauth_clients.id AND p.expires_at > ?
@@ -344,6 +344,20 @@ func (q *Queries) GetOAuthClient(ctx context.Context, id string) (OauthClient, e
 		&i.LastUsedAt,
 	)
 	return i, err
+}
+
+const getOAuthClientNameByGrantID = `-- name: GetOAuthClientNameByGrantID :one
+SELECT c.client_name
+FROM oauth_tokens t
+INNER JOIN oauth_clients c ON c.id = t.client_id
+WHERE t.id = ?
+`
+
+func (q *Queries) GetOAuthClientNameByGrantID(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getOAuthClientNameByGrantID, id)
+	var client_name string
+	err := row.Scan(&client_name)
+	return client_name, err
 }
 
 const getOAuthPendingAuth = `-- name: GetOAuthPendingAuth :one

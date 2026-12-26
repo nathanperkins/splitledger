@@ -3151,3 +3151,171 @@ func TestMigration021To023PersonalSplitModePreservesRowsAndFKs(t *testing.T) {
 	}
 	_ = fkRows.Close()
 }
+
+func TestMigration025ActivityLogsAgentSourceUpgrade(t *testing.T) {
+	ctx := context.Background()
+
+	// Fresh DB path picks up migration 025 cleanly.
+	freshConn, freshQueries := openTestDB(t)
+	assertMigrationApplied(t, ctx, freshConn, "025_activity_logs_agent_source.sql")
+	now := db.NowRFC3339()
+	if _, err := freshQueries.CreateUser(ctx, sqlc.CreateUserParams{
+		ID: "u_fresh25", Email: "fresh25@example.com", Name: "Fresh", CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("create fresh user: %v", err)
+	}
+	if _, err := freshQueries.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_fresh25",
+		Name:                   "Fresh Group",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		CreatedAt:              now,
+	}); err != nil {
+		t.Fatalf("create fresh group: %v", err)
+	}
+	if _, err := freshQueries.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		ID:              "act_fresh_mcp",
+		GroupID:         "g_fresh25",
+		EntityType:      "expense",
+		EntityID:        "exp_1",
+		Action:          "created",
+		ActorUserID:     "u_fresh25",
+		Summary:         "Fresh added Coffee",
+		CreatedAt:       now,
+		Source:          sql.NullString{String: "mcp", Valid: true},
+		OauthClientName: sql.NullString{String: "Gemini", Valid: true},
+	}); err != nil {
+		t.Fatalf("insert mcp activity log on fresh db: %v", err)
+	}
+
+	// Pre-025 upgrade path preserves legacy rows with NULL source and oauth_client_name.
+	dbPath := filepath.Join(t.TempDir(), "upgrade_025.db")
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-025 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "025_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+	if !slices.Contains(preVersions, "024_pending_push_notifications.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-025 migrations including 024, got %v", preVersions)
+	}
+
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_leg', 'leg@example.com', 'Legacy', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_leg', 'Home', '` + now + `')`,
+		`INSERT INTO activity_logs (id, group_id, entity_type, entity_id, action, actor_user_id, summary, created_at) VALUES ('act_legacy', 'g_leg', 'expense', 'exp_leg', 'created', 'u_leg', 'Legacy added Tea', '` + now + `')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-025 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-025 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 025 via db.Open: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	assertMigrationApplied(t, ctx, upgraded, "025_activity_logs_agent_source.sql")
+	upQ := sqlc.New(upgraded)
+	logs, err := upQ.ListGroupActivityLogsByCreatedDescIDDesc(ctx, "g_leg")
+	if err != nil {
+		t.Fatalf("list upgraded activity logs: %v", err)
+	}
+	if len(logs) != 1 {
+		t.Fatalf("expected 1 legacy row, got %d", len(logs))
+	}
+	if logs[0].ID != "act_legacy" || logs[0].Source.Valid || logs[0].OauthClientName.Valid {
+		t.Fatalf("legacy row should keep NULL source/oauth_client_name, got %+v", logs[0])
+	}
+
+	// CHECK constraint accepts web, mcp, NULL and rejects invalid source values.
+	for _, validSource := range []sql.NullString{
+		{String: "web", Valid: true},
+		{String: "mcp", Valid: true},
+		{Valid: false},
+	} {
+		id := "act_ok_" + validSource.String
+		if !validSource.Valid {
+			id = "act_ok_null"
+		}
+		if _, err := upQ.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			ID:          id,
+			GroupID:     "g_leg",
+			EntityType:  "expense",
+			EntityID:    "exp_ok",
+			Action:      "edited",
+			ActorUserID: "u_leg",
+			Summary:     "Ok row",
+			CreatedAt:   now,
+			Source:      validSource,
+		}); err != nil {
+			t.Fatalf("expected source %+v to succeed: %v", validSource, err)
+		}
+	}
+	if _, err := upQ.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		ID:          "act_bad",
+		GroupID:     "g_leg",
+		EntityType:  "expense",
+		EntityID:    "exp_bad",
+		Action:      "edited",
+		ActorUserID: "u_leg",
+		Summary:     "Bad source",
+		CreatedAt:   now,
+		Source:      sql.NullString{String: "api", Valid: true},
+	}); err == nil {
+		t.Fatal("expected CHECK constraint failure for invalid source 'api'")
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 025")
+	}
+	_ = fkRows.Close()
+}
