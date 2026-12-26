@@ -348,8 +348,8 @@ func TestResolveMCPConfig(t *testing.T) {
 		wantURL    string
 		wantDays   int
 	}{
-		{"disabled by default", "production", "", "", "", auth.OAuthConfig{}, false, false, "", 40},
-		{"disabled allows empty public url", "production", "false", "", "", auth.OAuthConfig{}, false, false, "", 40},
+		{"disabled by default", "production", "", "", "", auth.OAuthConfig{}, false, false, "", 100},
+		{"disabled allows empty public url", "production", "false", "", "", auth.OAuthConfig{}, false, false, "", 100},
 		{"invalid bool fails", "production", "maybe", "", "", auth.OAuthConfig{}, true, false, "", 0},
 		{"invalid history days zero fails", "development", "false", "", "0", auth.OAuthConfig{}, true, false, "", 0},
 		{"invalid history days neg fails", "development", "false", "", "-5", auth.OAuthConfig{}, true, false, "", 0},
@@ -363,8 +363,8 @@ func TestResolveMCPConfig(t *testing.T) {
 		{"public url with fragment fails", "production", "true", "https://ledger.example.com#x", "", configuredOAuth, true, false, "", 0},
 		{"public url with userinfo fails", "production", "true", "https://user@ledger.example.com", "", configuredOAuth, true, false, "", 0},
 		{"prod valid trims trailing slash", "production", "true", "https://ledger.example.com/", "60", configuredOAuth, false, true, "https://ledger.example.com", 60},
-		{"dev localhost http allowed", "development", "true", "http://localhost:8080/", "", auth.OAuthConfig{}, false, true, "http://localhost:8080", 40},
-		{"dev 127.0.0.1 http allowed", "development", "true", "http://127.0.0.1:8080", "", auth.OAuthConfig{}, false, true, "http://127.0.0.1:8080", 40},
+		{"dev localhost http allowed", "development", "true", "http://localhost:8080/", "", auth.OAuthConfig{}, false, true, "http://localhost:8080", 100},
+		{"dev 127.0.0.1 http allowed", "development", "true", "http://127.0.0.1:8080", "", auth.OAuthConfig{}, false, true, "http://127.0.0.1:8080", 100},
 		{"dev non-localhost http fails", "development", "true", "http://example.com:8080", "", auth.OAuthConfig{}, true, false, "", 0},
 	}
 
