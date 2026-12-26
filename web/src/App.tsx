@@ -3031,6 +3031,7 @@ export function App() {
       />
       {mcpConfig.enabled && (
         <ConnectedAppsDialog
+          key={user.id}
           open={connectedAppsOpen}
           onClose={() => setConnectedAppsOpen(false)}
           mcpUrl={mcpConfig.url}

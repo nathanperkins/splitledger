@@ -88,7 +88,7 @@ def maybe_shot(page: Page, shot_dir: pathlib.Path | None, filename: str) -> None
 
 def seed_oauth_grants(db_path: pathlib.Path) -> None:
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-    fmt = lambda ts: ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+    fmt = lambda ts: ts.strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
     created_gemini = fmt(now - dt.timedelta(days=12))
     used_gemini = fmt(now - dt.timedelta(days=1))
     expires_gemini = fmt(now + dt.timedelta(days=78))
@@ -312,6 +312,7 @@ def run_tests(base_url: str, db_path: pathlib.Path, shot_dir: pathlib.Path | Non
         fail_confirm.get_by_role("button", name="Revoke access").click()
         expect(fail_confirm.get_by_role("alert")).to_contain_text("Simulated revoke failure")
         fail_confirm.get_by_role("button", name="Cancel").click()
+        expect(fail_confirm).to_be_hidden()
         mobile_page.unroute("**/api/auth/oauth-apps/*", fail_revoke)
 
         # Revoke both grants and verify empty state.
@@ -376,26 +377,34 @@ def main() -> None:
                 "ATTACHMENTS_DIR": str(tmp_path / "attachments"),
             }
         )
-        proc = subprocess.Popen(
-            [str(BINARY)],
-            cwd=str(ROOT),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_for_health(base_url)
-            seed_oauth_grants(db_path)
-            run_tests(base_url, db_path, shot_dir)
-            print("PASS: e2e/test_connected_apps_ui.py")
-        finally:
-            proc.terminate()
+        log_path = tmp_path / "server.log"
+        with log_path.open("w", encoding="utf-8") as log_file:
+            proc = subprocess.Popen(
+                [str(BINARY)],
+                cwd=str(ROOT),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+                wait_for_health(base_url)
+                seed_oauth_grants(db_path)
+                run_tests(base_url, db_path, shot_dir)
+                print("PASS: e2e/test_connected_apps_ui.py")
+            except Exception:
+                log_file.flush()
+                tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+                if tail:
+                    print("Server log tail:\n" + "\n".join(tail))
+                raise
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

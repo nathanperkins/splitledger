@@ -63,6 +63,7 @@ export function ConnectedAppsDialog({
   const copyRafRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
+  const revokeSeqRef = useRef(0);
   const activeAbortRef = useRef<AbortController | null>(null);
 
   const clearCopyTimers = useCallback(() => {
@@ -102,6 +103,7 @@ export function ConnectedAppsDialog({
         return;
       }
       if (mountedRef.current && seq === loadSeqRef.current) {
+        setApps([]);
         setLoadError(
           err instanceof Error ? err.message : 'Failed to load connected AI apps.',
         );
@@ -118,7 +120,9 @@ export function ConnectedAppsDialog({
       activeAbortRef.current?.abort();
       activeAbortRef.current = null;
       loadSeqRef.current += 1;
+      revokeSeqRef.current += 1;
       clearCopyTimers();
+      setApps([]);
       setCopyState('idle');
       setAnnouncement('');
       setRevokeTarget(null);
@@ -177,24 +181,25 @@ export function ConnectedAppsDialog({
       return;
     }
     const targetId = revokeTarget.id;
+    const seq = ++revokeSeqRef.current;
     setRevoking(true);
     setRevokeError(null);
     try {
       await api.revokeOAuthApp(targetId);
-      if (!mountedRef.current) {
+      if (!mountedRef.current || seq !== revokeSeqRef.current) {
         return;
       }
       setRevokeTarget(null);
       setApps((prev) => prev.filter((item) => item.id !== targetId));
       void fetchApps();
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === revokeSeqRef.current) {
         setRevokeError(
           err instanceof Error ? err.message : 'Failed to revoke access. Please try again.',
         );
       }
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === revokeSeqRef.current) {
         setRevoking(false);
       }
     }
@@ -317,7 +322,7 @@ export function ConnectedAppsDialog({
                   No AI apps are connected to your account yet. Use the MCP URL above to connect Gemini.
                 </p>
               </div>
-            ) : apps.length > 0 ? (
+            ) : !loadError && apps.length > 0 ? (
               <ul className="connected-apps-list">
                 {apps.map((app) => {
                   const readWrite = hasWriteScope(app.scope);
