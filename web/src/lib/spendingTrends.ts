@@ -1,0 +1,257 @@
+import { currencyExponent, currencySymbol, formatMinor } from './money.ts';
+
+export type TrendWindowMonths = 3 | 6 | 12;
+
+export const TREND_WINDOW_OPTIONS: readonly TrendWindowMonths[] = [3, 6, 12];
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+const FULL_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+export interface TrendPointLike {
+  month: string;
+  gross_spend_minor: number;
+  confirmed_refunds_minor: number;
+  net_spend_minor: number;
+  pending_refunds_minor: number;
+}
+
+export interface TrendMonthLabelParts {
+  short: string;
+  initial: string;
+  full: string;
+  year: string;
+}
+
+export function parseTrendMonthLabel(
+  ym: string,
+  includeShortYear = false,
+): TrendMonthLabelParts {
+  const match = /^(\d{4})-(\d{2})$/.exec(ym.trim());
+  if (!match) {
+    return { short: ym, initial: ym.slice(0, 1), full: ym, year: '' };
+  }
+  const year = match[1];
+  const monthIdx = Number(match[2]) - 1;
+  const shortName = SHORT_MONTHS[monthIdx] ?? match[2];
+  const fullName = FULL_MONTHS[monthIdx] ?? match[2];
+  return {
+    short: includeShortYear ? `${shortName} '${year.slice(2)}` : shortName,
+    initial: shortName.slice(0, 1),
+    full: `${fullName} ${year}`,
+    year,
+  };
+}
+
+export function formatCompactTrendAmount(minor: number, currency = 'USD'): string {
+  const safeMinor = Number.isFinite(minor) ? Math.trunc(minor) : 0;
+  const neg = safeMinor < 0;
+  const absMinor = Math.abs(safeMinor);
+  const exp = currencyExponent(currency);
+  const symbol = currencySymbol(currency);
+  const major = exp === 0 ? absMinor : absMinor / 10 ** exp;
+  const sign = neg ? '-' : '';
+
+  if (major === 0) {
+    return `${sign}${symbol}0`;
+  }
+  if (major >= 1_000_000) {
+    const val = major / 1_000_000;
+    return `${sign}${symbol}${val >= 10 ? Math.round(val) : trimTrailingZero(val.toFixed(1))}M`;
+  }
+  if (major >= 1_000) {
+    const val = major / 1_000;
+    return `${sign}${symbol}${val >= 10 ? Math.round(val) : trimTrailingZero(val.toFixed(1))}k`;
+  }
+  if (exp > 0 && major < 10 && absMinor % 10 ** exp !== 0) {
+    return `${sign}${symbol}${major.toFixed(exp)}`;
+  }
+  return `${sign}${symbol}${Math.round(major).toLocaleString('en-US')}`;
+}
+
+function trimTrailingZero(numStr: string): string {
+  return numStr.endsWith('.0') ? numStr.slice(0, -2) : numStr;
+}
+
+export interface TrendBarGeometry {
+  posPct: number;
+  negPct: number;
+  isPositive: boolean;
+  isNegative: boolean;
+  isZero: boolean;
+}
+
+export interface TrendScaleMetrics {
+  hasAnyValue: boolean;
+  hasNegative: boolean;
+  posZonePct: number;
+  negZonePct: number;
+  bars: TrendBarGeometry[];
+}
+
+export function computeTrendBarScale(
+  points: ReadonlyArray<{ net_spend_minor: number }>,
+): TrendScaleMetrics {
+  if (points.length === 0) {
+    return {
+      hasAnyValue: false,
+      hasNegative: false,
+      posZonePct: 100,
+      negZonePct: 0,
+      bars: [],
+    };
+  }
+
+  let maxPos = 0;
+  let maxNeg = 0;
+  for (const pt of points) {
+    const val = Number.isFinite(pt.net_spend_minor) ? pt.net_spend_minor : 0;
+    if (val > maxPos) {
+      maxPos = val;
+    } else if (val < 0 && -val > maxNeg) {
+      maxNeg = -val;
+    }
+  }
+
+  const span = maxPos + maxNeg;
+  if (span <= 0) {
+    return {
+      hasAnyValue: false,
+      hasNegative: false,
+      posZonePct: 100,
+      negZonePct: 0,
+      bars: points.map(() => ({
+        posPct: 0,
+        negPct: 0,
+        isPositive: false,
+        isNegative: false,
+        isZero: true,
+      })),
+    };
+  }
+
+  const hasNegative = maxNeg > 0;
+  const posZonePct = hasNegative ? (maxPos / span) * 100 : 100;
+  const negZonePct = hasNegative ? (maxNeg / span) * 100 : 0;
+
+  const bars = points.map((pt) => {
+    const val = Number.isFinite(pt.net_spend_minor) ? pt.net_spend_minor : 0;
+    if (val > 0 && maxPos > 0) {
+      return {
+        posPct: Math.max(0, Math.min(100, (val / maxPos) * 100)),
+        negPct: 0,
+        isPositive: true,
+        isNegative: false,
+        isZero: false,
+      };
+    }
+    if (val < 0 && maxNeg > 0) {
+      return {
+        posPct: 0,
+        negPct: Math.max(0, Math.min(100, (-val / maxNeg) * 100)),
+        isPositive: false,
+        isNegative: true,
+        isZero: false,
+      };
+    }
+    return {
+      posPct: 0,
+      negPct: 0,
+      isPositive: false,
+      isNegative: false,
+      isZero: true,
+    };
+  });
+
+  return {
+    hasAnyValue: true,
+    hasNegative,
+    posZonePct,
+    negZonePct,
+    bars,
+  };
+}
+
+export interface TrendDeltaDisplay {
+  direction: 'up' | 'down' | 'flat';
+  symbol: string;
+  label: string;
+}
+
+export function formatTrendDelta(
+  deltaMinor: number | null | undefined,
+  deltaPct: number | null | undefined,
+  currency = 'USD',
+): TrendDeltaDisplay | null {
+  if (deltaMinor === null || deltaMinor === undefined || !Number.isFinite(deltaMinor)) {
+    return null;
+  }
+  const rounded = Math.trunc(deltaMinor);
+  if (rounded === 0) {
+    return {
+      direction: 'flat',
+      symbol: '→',
+      label: 'No change vs prior month',
+    };
+  }
+  const direction = rounded > 0 ? 'up' : 'down';
+  const symbol = rounded > 0 ? '↑' : '↓';
+  const signedAmount = `${rounded > 0 ? '+' : '-'}${formatMinor(Math.abs(rounded), currency)}`;
+  const pctPart =
+    deltaPct !== null && deltaPct !== undefined && Number.isFinite(deltaPct)
+      ? ` (${deltaPct > 0 ? '+' : ''}${deltaPct.toFixed(1)}%)`
+      : '';
+  return {
+    direction,
+    symbol,
+    label: `${signedAmount}${pctPart} vs prior month`,
+  };
+}
+
+export function buildTrendBarAriaLabel(
+  point: TrendPointLike,
+  currency = 'USD',
+): string {
+  const { full } = parseTrendMonthLabel(point.month);
+  const parts = [`${full}: ${formatMinor(point.net_spend_minor, currency)} net spend`];
+  const extras: string[] = [];
+  if (point.confirmed_refunds_minor > 0) {
+    extras.push(`gross ${formatMinor(point.gross_spend_minor, currency)}`);
+    extras.push(
+      `confirmed refunds ${formatMinor(point.confirmed_refunds_minor, currency)}`,
+    );
+  }
+  if (point.pending_refunds_minor > 0) {
+    extras.push(`pending returns ${formatMinor(point.pending_refunds_minor, currency)}`);
+  }
+  if (extras.length > 0) {
+    parts.push(`(${extras.join(', ')})`);
+  }
+  return parts.join(' ');
+}

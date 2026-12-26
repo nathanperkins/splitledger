@@ -11,6 +11,7 @@ import {
   type MaintenanceState,
   type RecurringRuleDTO,
   type SpendingSummaryDTO,
+  type SpendingTrendsDTO,
   type UserDTO,
 } from './api/client';
 import { currentYearMonth, formatDateWithYear } from './lib/dates';
@@ -278,6 +279,10 @@ export function App() {
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
   const [spendingLoading, setSpendingLoading] = useState(false);
   const [spendingError, setSpendingError] = useState('');
+  const [spendingTrendMonths, setSpendingTrendMonths] = useState<3 | 6 | 12>(3);
+  const [spendingTrends, setSpendingTrends] = useState<SpendingTrendsDTO | null>(null);
+  const [spendingTrendsLoading, setSpendingTrendsLoading] = useState(false);
+  const [spendingTrendsError, setSpendingTrendsError] = useState('');
   const [recurringRulesState, setRecurringRulesState] = useState<{
     groupId: string;
     rules: RecurringRuleDTO[];
@@ -920,6 +925,9 @@ export function App() {
     setGroupDetail(null);
     setLedger(null);
     setSpending(null);
+    setSpendingTrends(null);
+    setSpendingTrendsLoading(false);
+    setSpendingTrendsError('');
     setSpendingMonth(currentYearMonth());
     setSpendingInvolvedOnly(false);
     setSpendingCategory('');
@@ -1992,6 +2000,55 @@ export function App() {
     activeGroupId,
     tab,
     spendingMonth,
+    spendingInvolvedOnly,
+    spendingCategory,
+    spendingTag,
+    refreshTick,
+  ]);
+
+  // Load multi-month net spending trends when Spending tab is active.
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending') {
+      return;
+    }
+    const controller = new AbortController();
+    setSpendingTrendsLoading(true);
+    setSpendingTrendsError('');
+    api
+      .getSpendingTrends(
+        activeGroupId,
+        spendingMonth,
+        {
+          months: spendingTrendMonths,
+          category: spendingCategory,
+          tag: spendingTag,
+          involvedOnly: spendingInvolvedOnly,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSpendingTrends(res);
+          setSpendingTrendsLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setSpendingTrendsError(
+            err instanceof Error
+              ? err.message
+              : 'Failed to load spending trends.',
+          );
+          setSpendingTrendsLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    tab,
+    spendingMonth,
+    spendingTrendMonths,
     spendingInvolvedOnly,
     spendingCategory,
     spendingTag,
@@ -3123,6 +3180,40 @@ export function App() {
                   }
                   loading={spendingLoading}
                   error={spendingError}
+                  trendMonths={spendingTrendMonths}
+                  onChangeTrendMonths={setSpendingTrendMonths}
+                  trends={
+                    spendingTrends &&
+                    spendingTrends.group_id === activeGroupId &&
+                    spendingTrends.month === spendingMonth &&
+                    spendingTrends.months === spendingTrendMonths &&
+                    Boolean(spendingTrends.involved_only) === spendingInvolvedOnly &&
+                    (spendingTrends.active_category ?? '')
+                      .trim()
+                      .replace(/\s+/g, ' ')
+                      .toLowerCase() ===
+                      spendingCategory.trim().replace(/\s+/g, ' ').toLowerCase() &&
+                    (spendingTrends.active_tag ?? '')
+                      .trim()
+                      .replace(/^#+/, '')
+                      .trim()
+                      .toLowerCase()
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .join('-') ===
+                      spendingTag
+                        .trim()
+                        .replace(/^#+/, '')
+                        .trim()
+                        .toLowerCase()
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .join('-')
+                      ? spendingTrends
+                      : null
+                  }
+                  trendsLoading={spendingTrendsLoading}
+                  trendsError={spendingTrendsError}
                 />
               </div>
             ) : tab === 'activity' ? (

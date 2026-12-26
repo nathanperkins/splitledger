@@ -18,6 +18,7 @@ type RawRefundableItemDTO = components['schemas']['RefundableItemDTO'];
 type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
 type RawSpendingItemDTO = components['schemas']['SpendingItemDTO'];
 type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
+type RawSpendingTrendsDTO = components['schemas']['SpendingTrendsDTO'];
 type RawSettlementCheckpointDetailResponse =
   components['schemas']['SettlementCheckpointDetailResponse'];
 type RawSettlementDetailExpenseDTO =
@@ -304,6 +305,10 @@ export type SpendingSummaryDTO = Omit<
   by_tag: TagSpendingDTO[];
   items?: SpendingItemDTO[];
 };
+export type SpendingTrendPointDTO = components['schemas']['SpendingTrendPointDTO'];
+export type SpendingTrendsDTO = Omit<RawSpendingTrendsDTO, 'points'> & {
+  points: SpendingTrendPointDTO[];
+};
 export type SettlementDetailExpenseDTO = Omit<RawSettlementDetailExpenseDTO, 'tags'> & {
   tags: string[];
 };
@@ -473,6 +478,11 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
         tags: item.tags ?? [],
       }))
     : undefined,
+});
+
+const normSpendingTrends = (raw: RawSpendingTrendsDTO): SpendingTrendsDTO => ({
+  ...raw,
+  points: raw.points ?? [],
 });
 
 const normSettlementDetail = (
@@ -1211,6 +1221,38 @@ export const api = {
     return normSpending(
       await request<RawSpendingSummaryDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/spending?${qs.toString()}`,
+        { signal },
+      ),
+    );
+  },
+
+  getSpendingTrends: async (
+    groupId: string,
+    month: string,
+    params: {
+      months?: number;
+      category?: string;
+      tag?: string;
+      involvedOnly?: boolean;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<SpendingTrendsDTO> => {
+    const qs = new URLSearchParams({
+      month,
+      months: String(params.months ?? 3),
+    });
+    if (params.category && params.category.trim()) {
+      qs.set('category', params.category.trim());
+    }
+    if (params.tag && params.tag.trim()) {
+      qs.set('tag', params.tag.trim());
+    }
+    if (params.involvedOnly) {
+      qs.set('involved_only', 'true');
+    }
+    return normSpendingTrends(
+      await request<RawSpendingTrendsDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/spending/trends?${qs.toString()}`,
         { signal },
       ),
     );

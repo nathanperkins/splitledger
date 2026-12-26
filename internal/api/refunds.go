@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"math/big"
 	"net/http"
 	"slices"
@@ -158,6 +159,31 @@ type SpendingSummaryDTO struct {
 	Items                 []SpendingItemDTO     `json:"items,omitempty"`
 }
 
+// SpendingTrendPointDTO summarizes a single calendar month inside a multi-month spending trend window.
+type SpendingTrendPointDTO struct {
+	Month                 string `json:"month"`
+	GrossSpendMinor       int64  `json:"gross_spend_minor"`
+	ConfirmedRefundsMinor int64  `json:"confirmed_refunds_minor"`
+	NetSpendMinor         int64  `json:"net_spend_minor"`
+	PendingRefundsMinor   int64  `json:"pending_refunds_minor"`
+}
+
+// SpendingTrendsDTO summarizes a chronological multi-month net spending trend window ending at Month.
+type SpendingTrendsDTO struct {
+	GroupID              string                  `json:"group_id"`
+	Month                string                  `json:"month"`
+	Months               int                     `json:"months"`
+	ActiveCategory       string                  `json:"active_category,omitempty"`
+	ActiveTag            string                  `json:"active_tag,omitempty"`
+	InvolvedOnly         bool                    `json:"involved_only,omitempty"`
+	Points               []SpendingTrendPointDTO `json:"points"`
+	AverageNetSpendMinor int64                   `json:"average_net_spend_minor"`
+	DeltaVsPriorMinor    *int64                  `json:"delta_vs_prior_minor,omitempty"`
+	DeltaVsPriorPct      *float64                `json:"delta_vs_prior_pct,omitempty"`
+}
+
+const maxSpendingTrendMonths = 12
+
 type refundAuditState struct {
 	RefundID         string           `json:"refund_id"`
 	ExpenseID        string           `json:"expense_id"`
@@ -221,6 +247,19 @@ type spendingOutput struct {
 	Body SpendingSummaryDTO
 }
 
+type spendingTrendsInput struct {
+	GroupID      string `path:"groupId" doc:"Group identifier"`
+	Month        string `query:"month" maxLength:"7" doc:"Ending month formatted as YYYY-MM"`
+	Months       int    `query:"months" default:"3" minimum:"1" maximum:"12" doc:"Number of consecutive calendar months ending at month (1-12, default 3)"`
+	Category     string `query:"category" maxLength:"40" doc:"Optional exact category filter (case-insensitive)"`
+	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter"`
+	InvolvedOnly bool   `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
+}
+
+type spendingTrendsOutput struct {
+	Body SpendingTrendsDTO
+}
+
 func (s *server) registerRefundRoutes(humaAPI huma.API) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID:   "create-refund",
@@ -267,6 +306,15 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpending)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-group-spending-trends",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/spending/trends",
+		Summary:     "Get multi-month net spending trends",
+		Description: "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, and involved_only filters.",
+		Tags:        []string{"Refunds"},
+	}, s.handleGetSpendingTrends)
 }
 
 func validateMonth(raw string) (string, error) {
@@ -1593,6 +1641,227 @@ func computeSpendingSummaryWithItemsFromRows(
 	}
 }
 
+func normalizeSpendingFilters(category, tag string) (string, string) {
+	filterCategory := strings.Join(strings.Fields(category), " ")
+	filterTag := ""
+	if strings.TrimSpace(tag) != "" {
+		nt := ledger.NormalizeTags([]string{tag})
+		if len(nt) > 0 {
+			filterTag = nt[0]
+		}
+	}
+	return filterCategory, filterTag
+}
+
+func expandTrailingMonths(endMonth string, count int) []string {
+	endTime, err := time.Parse("2006-01", endMonth)
+	if err != nil || count < 1 {
+		return nil
+	}
+	months := make([]string, 0, count)
+	for i := count - 1; i >= 0; i-- {
+		months = append(months, endTime.AddDate(0, -i, 0).Format("2006-01"))
+	}
+	return months
+}
+
+func (s *server) loadSpendingRowsTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	groupID string,
+	involvedOnly bool,
+) (sqlc.Group, []sqlc.Expense, []sqlc.Refund, *spendingInvolvementFilter, error) {
+	caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+	if err != nil {
+		return sqlc.Group{}, nil, nil, nil, err
+	}
+	exps, err := q.ListGroupExpenses(ctx, group.ID)
+	if err != nil {
+		return sqlc.Group{}, nil, nil, nil, err
+	}
+	refunds, err := q.ListGroupRefunds(ctx, group.ID)
+	if err != nil {
+		return sqlc.Group{}, nil, nil, nil, err
+	}
+	var involvement *spendingInvolvementFilter
+	if involvedOnly {
+		splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
+		if err != nil {
+			return sqlc.Group{}, nil, nil, nil, err
+		}
+		involvement = &spendingInvolvementFilter{
+			CallerID:  caller.ID,
+			OwedByExp: buildOwedByExpense(splitRows),
+		}
+	}
+	return group, exps, refunds, involvement, nil
+}
+
+func extractYearMonth(isoDate string) (string, bool) {
+	if len(isoDate) < 7 || (len(isoDate) != 7 && isoDate[7] != '-') {
+		return "", false
+	}
+	return isoDate[:7], true
+}
+
+func computeSpendingTrendsFromRows(
+	group sqlc.Group,
+	exps []sqlc.Expense,
+	refunds []sqlc.Refund,
+	endMonth string,
+	months int,
+	filterCategory string,
+	filterTag string,
+	involvement *spendingInvolvementFilter,
+) SpendingTrendsDTO {
+	monthList := expandTrailingMonths(endMonth, months)
+	points := make([]SpendingTrendPointDTO, len(monthList))
+	pointByMonth := make(map[string]*SpendingTrendPointDTO, len(monthList))
+	for i, ym := range monthList {
+		points[i] = SpendingTrendPointDTO{Month: ym}
+		pointByMonth[ym] = &points[i]
+	}
+
+	groupCatCanonical := make(map[string]string)
+	for _, c := range parseGroupCategoriesJSON(group.CategoriesJson) {
+		groupCatCanonical[strings.ToLower(c)] = c
+	}
+	canonicalCat := func(raw string) string {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			c = ledger.DefaultFallbackCategory
+		}
+		if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
+			return canon
+		}
+		return c
+	}
+
+	activeCategory := filterCategory
+	lowFilterCat := strings.ToLower(filterCategory)
+	matchedCanonical := false
+	if filterCategory != "" {
+		if canon, ok := groupCatCanonical[lowFilterCat]; ok {
+			activeCategory = canon
+			matchedCanonical = true
+		}
+	}
+
+	expByID := make(map[string]sqlc.Expense, len(exps))
+	for _, exp := range exps {
+		expByID[exp.ID] = exp
+		if exp.DeletedAt.Valid {
+			continue
+		}
+		ym, ok := extractYearMonth(exp.ExpenseDate)
+		if !ok {
+			continue
+		}
+		pt := pointByMonth[ym]
+		if pt == nil {
+			continue
+		}
+		if involvement != nil && !involvement.involvesExpense(exp) {
+			continue
+		}
+		expCat := canonicalCat(exp.Category)
+		if filterCategory != "" && !matchedCanonical && strings.ToLower(expCat) == lowFilterCat {
+			activeCategory = expCat
+			matchedCanonical = true
+		}
+		tags := parseTagsJSON(exp.TagsJson)
+		if !matchesCategoryFilter(expCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+			continue
+		}
+		pt.GrossSpendMinor += exp.AmountMinor
+	}
+
+	for _, r := range refunds {
+		if r.DeletedAt.Valid {
+			continue
+		}
+		ym, ok := extractYearMonth(r.RefundDate)
+		if !ok {
+			continue
+		}
+		pt := pointByMonth[ym]
+		if pt == nil {
+			continue
+		}
+		parent, hasParent := expByID[r.ExpenseID]
+		if involvement != nil && (!hasParent || !involvement.involvesExpense(parent)) {
+			continue
+		}
+		parentCat := ledger.DefaultFallbackCategory
+		var tags []string
+		if hasParent {
+			parentCat = canonicalCat(parent.Category)
+			tags = parseTagsJSON(parent.TagsJson)
+		}
+		if filterCategory != "" && !matchedCanonical && strings.ToLower(parentCat) == lowFilterCat {
+			activeCategory = parentCat
+			matchedCanonical = true
+		}
+		if !matchesCategoryFilter(parentCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+			continue
+		}
+		if r.Status == string(ledger.RefundConfirmed) {
+			pt.ConfirmedRefundsMinor += r.AmountMinor
+		} else if r.Status == string(ledger.RefundPending) {
+			pt.PendingRefundsMinor += r.AmountMinor
+		}
+	}
+
+	sumNet := new(big.Int)
+	for i := range points {
+		points[i].NetSpendMinor = points[i].GrossSpendMinor - points[i].ConfirmedRefundsMinor
+		sumNet.Add(sumNet, big.NewInt(points[i].NetSpendMinor))
+	}
+
+	var avgNet int64
+	if len(points) > 0 {
+		n := big.NewInt(int64(len(points)))
+		absSum := new(big.Int).Abs(sumNet)
+		quot, rem := new(big.Int).QuoRem(absSum, n, new(big.Int))
+		if new(big.Int).Lsh(rem, 1).Cmp(n) >= 0 {
+			quot.Add(quot, big.NewInt(1))
+		}
+		if sumNet.Sign() < 0 {
+			quot.Neg(quot)
+		}
+		avgNet = quot.Int64()
+	}
+
+	var deltaMinor *int64
+	var deltaPct *float64
+	if len(points) >= 2 {
+		curr := points[len(points)-1].NetSpendMinor
+		prior := points[len(points)-2].NetSpendMinor
+		delta := curr - prior
+		deltaMinor = &delta
+		if prior > 0 {
+			pct := math.Round((float64(delta)/float64(prior))*1000) / 10
+			if pct == 0 {
+				pct = 0
+			}
+			deltaPct = &pct
+		}
+	}
+
+	return SpendingTrendsDTO{
+		GroupID:              group.ID,
+		Month:                endMonth,
+		Months:               len(points),
+		ActiveCategory:       activeCategory,
+		ActiveTag:            filterTag,
+		InvolvedOnly:         involvement != nil,
+		Points:               points,
+		AverageNetSpendMinor: avgNet,
+		DeltaVsPriorMinor:    deltaMinor,
+		DeltaVsPriorPct:      deltaPct,
+	}
+}
+
 func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spendingOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
@@ -1602,39 +1871,13 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 
-	filterCategory := strings.Join(strings.Fields(in.Category), " ")
-	filterTag := ""
-	if strings.TrimSpace(in.Tag) != "" {
-		nt := ledger.NormalizeTags([]string{in.Tag})
-		if len(nt) > 0 {
-			filterTag = nt[0]
-		}
-	}
+	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
 
 	var summary SpendingSummaryDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		group, exps, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
 		if err != nil {
 			return err
-		}
-		exps, err := q.ListGroupExpenses(ctx, group.ID)
-		if err != nil {
-			return err
-		}
-		refunds, err := q.ListGroupRefunds(ctx, group.ID)
-		if err != nil {
-			return err
-		}
-		var involvement *spendingInvolvementFilter
-		if in.InvolvedOnly {
-			splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
-			if err != nil {
-				return err
-			}
-			involvement = &spendingInvolvementFilter{
-				CallerID:  caller.ID,
-				OwedByExp: buildOwedByExpense(splitRows),
-			}
 		}
 		var memberNames map[string]string
 		if in.IncludeItems {
@@ -1668,4 +1911,49 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 	}
 
 	return &spendingOutput{Body: summary}, nil
+}
+
+func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrendsInput) (*spendingTrendsOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	month, err := validateMonth(in.Month)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	months := in.Months
+	if months < 1 || months > maxSpendingTrendMonths {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("months must be between 1 and %d", maxSpendingTrendMonths))
+	}
+
+	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
+
+	var trends SpendingTrendsDTO
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		group, exps, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
+		if err != nil {
+			return err
+		}
+		trends = computeSpendingTrendsFromRows(
+			group,
+			exps,
+			refunds,
+			month,
+			months,
+			filterCategory,
+			filterTag,
+			involvement,
+		)
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("get spending trends failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load spending trends")
+	}
+
+	return &spendingTrendsOutput{Body: trends}, nil
 }
