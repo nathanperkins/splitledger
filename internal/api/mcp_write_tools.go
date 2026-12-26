@@ -7,14 +7,29 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+)
+
+const (
+	maxMCPSplitEntries       = 50
+	maxMCPRefundDescRunes    = 200
+	maxMCPNoteRunes          = 500
+	maxMCPExpenseItemIDRunes = 128
+)
+
+var (
+	errMCPPossibleDuplicate = errors.New("possible duplicate expense")
+	errMCPOutsideWindow     = errors.New("expense outside mcp visibility window")
 )
 
 func mcpWriteDestructiveAnnotations(title string) *mcp.ToolAnnotations {
@@ -59,8 +74,9 @@ func mcpExpenseItemSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
+			"id":          map[string]any{"type": "string", "description": "Optional existing line item ID (preserve when updating an expense with active items-mode refunds)."},
 			"name":        map[string]any{"type": "string", "description": "Line item name."},
-			"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Line item decimal amount (e.g. \"10.00\")."},
+			"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Line item total decimal amount (NOT unit price; e.g. \"10.00\" for 2x$5.00)."},
 			"quantity":    map[string]any{"type": "integer", "minimum": 1, "description": "Quantity (defaults to 1)."},
 			"assigned_to": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Group members (user_id, email, or unique display name) sharing this item."},
 		},
@@ -73,7 +89,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "add_expense",
 		Title:       "Add Expense",
-		Description: "Creates a shared expense with decimal amounts (never pre-multiply to cents). Automatically checks for likely duplicates first; if found and force is not true, returns status \"possible_duplicate\" without inserting. Supports group default split, equal/exact/percent/shares/itemized splits, manual FX rate override, and optional line items/tax/tip.",
+		Description: "Creates a shared expense with decimal amounts (never pre-multiply to cents). Automatically checks for likely duplicates atomically before insert; if found and force is not true, returns status \"possible_duplicate\" without inserting. Supports group default split, equal/exact/percent/shares/itemized splits, manual FX rate override, and optional line items/tax/tip (group currency only).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -90,9 +106,9 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 				"category":     map[string]any{"type": "string", "description": "Optional exclusive category."},
 				"fx_rate":      map[string]any{"type": "string", "description": "Optional manual FX rate override (1 input currency = rate group currency)."},
 				"fx_rate_date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
-				"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional itemized line items."},
-				"tax":          map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal tax amount."},
-				"tip":          map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal tip amount."},
+				"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional itemized line items (group currency only; amount is line total, not unit price)."},
+				"tax":          map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal tax amount (group currency only)."},
+				"tip":          map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal tip amount (group currency only)."},
 				"force":        map[string]any{"type": "boolean", "description": "Set true only after user confirms creating a likely duplicate expense."},
 			},
 			"required":             []string{"group_id", "payee", "paid_by"},
@@ -104,7 +120,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_expense",
 		Title:       "Update Expense",
-		Description: "Updates an existing expense within the caller's MCP visibility window (returns outside_mcp_window with a SplitLedger link if outside). Supports optional partial field updates and post-settlement edits generating adjustment cards.",
+		Description: "Updates an existing expense within the caller's MCP visibility window (returns outside_mcp_window with a SplitLedger link if outside). Supports optional partial field updates, item ID preservation, clearing optional items with items: [], and post-settlement edits generating adjustment cards.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -122,7 +138,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 				"category":     map[string]any{"type": "string", "description": "Optional updated category."},
 				"fx_rate":      map[string]any{"type": "string", "description": "Optional manual FX rate override."},
 				"fx_rate_date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
-				"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional replacement line items."},
+				"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional replacement line items (pass [] to clear optional items; preserve id on existing items when active items-mode refunds exist)."},
 				"tax":          map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal tax amount."},
 				"tip":          map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal tip amount."},
 			},
@@ -177,10 +193,10 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 				"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal refund amount (required for proportional/custom modes; optional for full/items modes)."},
 				"currency":    map[string]any{"type": "string", "description": "Optional ISO currency code (must match group primary currency)."},
 				"date":        map[string]any{"type": "string", "description": "Optional ISO refund date (YYYY-MM-DD). Defaults to server UTC today."},
-				"description": map[string]any{"type": "string", "description": "Optional refund description."},
+				"description": map[string]any{"type": "string", "description": "Optional refund description (max 200 characters)."},
 				"received_by": map[string]any{"type": "string", "description": "Optional member (user_id, email, or unique display name) receiving the refund. Defaults to parent expense payer."},
 				"status":      map[string]any{"type": "string", "enum": []string{"pending", "confirmed"}, "description": "Refund status (defaults to confirmed)."},
-				"note":        map[string]any{"type": "string", "description": "Optional refund note."},
+				"note":        map[string]any{"type": "string", "description": "Optional refund note (max 500 characters)."},
 				"items": map[string]any{
 					"type": "array",
 					"items": map[string]any{
@@ -228,7 +244,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 				"currency":     map[string]any{"type": "string", "description": "Optional ISO currency code (USD or JPY). Defaults to the group's primary currency."},
 				"method":       map[string]any{"type": "string", "enum": []string{"venmo", "zelle", "cash", "bank"}, "description": "Payment method (defaults to \"venmo\" for USD groups, \"bank\" otherwise)."},
 				"date":         map[string]any{"type": "string", "description": "Optional ISO settlement date (YYYY-MM-DD). Defaults to server UTC today."},
-				"note":         map[string]any{"type": "string", "description": "Optional settlement note."},
+				"note":         map[string]any{"type": "string", "description": "Optional settlement note (max 500 characters)."},
 				"fx_rate":      map[string]any{"type": "string", "description": "Optional manual FX rate override."},
 				"fx_rate_date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
 			},
@@ -251,7 +267,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 				"amount":            map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal amount override for this occurrence."},
 				"date":              map[string]any{"type": "string", "description": "Optional expense date override (YYYY-MM-DD). Defaults to the rule's next_run_date."},
 				"paid_by":           map[string]any{"type": "string", "description": "Optional payer override (user_id, email, or unique display name)."},
-				"note":              map[string]any{"type": "string", "description": "Optional note recorded as an initial comment."},
+				"note":              map[string]any{"type": "string", "description": "Optional note recorded as an initial comment (max 500 characters)."},
 			},
 			"required":             []string{"group_id", "rule_id", "expected_run_date"},
 			"additionalProperties": false,
@@ -272,6 +288,7 @@ type mcpSplitEntry struct {
 }
 
 type mcpExpenseItemEntry struct {
+	ID         string          `json:"id,omitempty"`
 	Name       string          `json:"name"`
 	Amount     json.RawMessage `json:"amount"`
 	Quantity   *int            `json:"quantity,omitempty"`
@@ -281,6 +298,38 @@ type mcpExpenseItemEntry struct {
 func isRawJSONSet(raw json.RawMessage) bool {
 	trimmed := strings.TrimSpace(string(raw))
 	return trimmed != "" && trimmed != "null"
+}
+
+func validateMCPTextField(label, raw string, maxRunes int, allowNewlines bool) (string, error) {
+	if allowNewlines {
+		for _, r := range raw {
+			if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' {
+				return "", fmt.Errorf("%s must not contain control characters", label)
+			}
+		}
+	} else if containsControlChar(raw) {
+		return "", fmt.Errorf("%s must not contain control characters", label)
+	}
+	trimmed := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(trimmed) > maxRunes {
+		return "", fmt.Errorf("%s must be at most %d characters", label, maxRunes)
+	}
+	return trimmed, nil
+}
+
+// sumMCPItemizedTotal computes sum(item.AmountMinor) + taxMinor + tipMinor using big.Int.
+// AmountMinor is always the line item total (never multiplied by Quantity).
+func sumMCPItemizedTotal(items []ExpenseItemDTO, taxMinor, tipMinor int64) (int64, error) {
+	total := new(big.Int)
+	for _, it := range items {
+		total.Add(total, big.NewInt(it.AmountMinor))
+	}
+	total.Add(total, big.NewInt(taxMinor))
+	total.Add(total, big.NewInt(tipMinor))
+	if !total.IsInt64() || total.Int64() > ledger.MaxLedgerAmountMinor {
+		return 0, fmt.Errorf("itemized total exceeds maximum ledger amount %d", ledger.MaxLedgerAmountMinor)
+	}
+	return total.Int64(), nil
 }
 
 type mcpGroupCtx struct {
@@ -314,6 +363,21 @@ func (s *server) loadMCPGroupContext(ctx context.Context, groupID string) (mcpGr
 		return nil
 	})
 	return out, err
+}
+
+func (s *server) mcpWindowGuard(now time.Time, outsideWin **mcpWindowMeta) expenseWindowGuard {
+	return func(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, existing sqlc.Expense, spRows []sqlc.ExpenseSplit) error {
+		win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, caller.ID, now)
+		if err != nil {
+			return err
+		}
+		if !win.IsExpenseVisible(existing, spRows) {
+			meta := win.Meta()
+			*outsideWin = &meta
+			return errMCPOutsideWindow
+		}
+		return nil
+	}
 }
 
 func (s *server) checkMCPExpenseWindow(ctx context.Context, groupID, expenseID string, now time.Time) (mcpGroupCtx, sqlc.Expense, *mcpWindowMeta, error) {
@@ -381,6 +445,9 @@ func parseMCPSplits(mode string, entries []mcpSplitEntry, members groupMembersDa
 	var out parsedMCPSplits
 	if len(entries) == 0 {
 		return out, nil
+	}
+	if len(entries) > maxMCPSplitEntries {
+		return out, fmt.Errorf("at most %d split entries are allowed", maxMCPSplitEntries)
 	}
 	trimmedMode := strings.TrimSpace(mode)
 	if trimmedMode == "" {
@@ -460,14 +527,30 @@ func parseMCPSplits(mode string, entries []mcpSplitEntry, members groupMembersDa
 }
 
 func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, currency string) ([]ExpenseItemDTO, error) {
-	if len(entries) == 0 {
-		return nil, nil
+	if len(entries) > maxExpenseItems {
+		return nil, fmt.Errorf("at most %d items are allowed per expense", maxExpenseItems)
 	}
 	out := make([]ExpenseItemDTO, 0, len(entries))
 	for i, it := range entries {
+		var itemID string
+		if it.ID != "" {
+			if containsControlChar(it.ID) {
+				return nil, fmt.Errorf("items[%d].id must not contain control characters", i)
+			}
+			itemID = strings.TrimSpace(it.ID)
+			if utf8.RuneCountInString(itemID) > maxMCPExpenseItemIDRunes {
+				return nil, fmt.Errorf("items[%d].id must be at most %d characters", i, maxMCPExpenseItemIDRunes)
+			}
+		}
+		if containsControlChar(it.Name) {
+			return nil, fmt.Errorf("items[%d].name must not contain control characters", i)
+		}
 		name := strings.TrimSpace(it.Name)
 		if name == "" {
 			return nil, fmt.Errorf("items[%d].name is required", i)
+		}
+		if utf8.RuneCountInString(name) > maxExpenseItemName {
+			return nil, fmt.Errorf("items[%d].name must be at most %d characters", i, maxExpenseItemName)
 		}
 		if !isRawJSONSet(it.Amount) {
 			return nil, fmt.Errorf("items[%d].amount is required", i)
@@ -478,10 +561,13 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 		}
 		qty := 1
 		if it.Quantity != nil {
-			if *it.Quantity < 1 {
-				return nil, fmt.Errorf("items[%d].quantity must be at least 1", i)
+			if *it.Quantity < 1 || *it.Quantity > maxExpenseItemQty {
+				return nil, fmt.Errorf("items[%d].quantity must be between 1 and %d", i, maxExpenseItemQty)
 			}
 			qty = *it.Quantity
+		}
+		if len(it.AssignedTo) > maxMCPSplitEntries {
+			return nil, fmt.Errorf("items[%d].assigned_to must contain at most %d members", i, maxMCPSplitEntries)
 		}
 		assigned := make([]string, 0, len(it.AssignedTo))
 		for _, ref := range it.AssignedTo {
@@ -492,6 +578,7 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 			assigned = append(assigned, m.ID)
 		}
 		out = append(out, ExpenseItemDTO{
+			ID:              itemID,
 			Name:            name,
 			AmountMinor:     amtMinor,
 			Quantity:        qty,
@@ -639,19 +726,37 @@ func (s *server) mcpAddExpense(ctx context.Context, _ *mcp.CallToolRequest, in m
 	}
 
 	splitMode := strings.TrimSpace(in.SplitMode)
-	items, err := parseMCPItems(in.Items, gctx.members, inputCurr)
-	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+	hasTax := isRawJSONSet(in.Tax)
+	hasTip := isRawJSONSet(in.Tip)
+	hasItems := len(in.Items) > 0
+
+	// Reject foreign-currency itemized/tax/tip/items BEFORE any FX lookup.
+	if inputCurr != gctx.groupCurrency {
+		if splitMode == string(ledger.SplitItemized) || hasItems || hasTax || hasTip {
+			return mcpErrorResult(
+				"validation_error",
+				fmt.Sprintf("foreign-currency itemized expenses, items, tax, and tip are not supported; enter them in %s", gctx.groupCurrency),
+				nil,
+			)
+		}
+	}
+
+	var items []ExpenseItemDTO
+	if hasItems {
+		items, err = parseMCPItems(in.Items, gctx.members, inputCurr)
+		if err != nil {
+			return mcpErrorResult("validation_error", err.Error(), nil)
+		}
 	}
 
 	var taxMinor, tipMinor int64
-	if isRawJSONSet(in.Tax) {
+	if hasTax {
 		taxMinor, _, err = parseMCPAmountRaw(in.Tax, inputCurr, true)
 		if err != nil {
 			return mcpErrorResult("validation_error", "tax: "+err.Error(), nil)
 		}
 	}
-	if isRawJSONSet(in.Tip) {
+	if hasTip {
 		tipMinor, _, err = parseMCPAmountRaw(in.Tip, inputCurr, true)
 		if err != nil {
 			return mcpErrorResult("validation_error", "tip: "+err.Error(), nil)
@@ -669,6 +774,20 @@ func (s *server) mcpAddExpense(ctx context.Context, _ *mcp.CallToolRequest, in m
 		return mcpErrorResult("validation_error", "amount is required", nil)
 	}
 
+	// Validate line-total sum with big.Int (AmountMinor is line total, NOT unit price)
+	// before FX resolution or duplicate detection.
+	if hasItems || hasTax || hasTip {
+		itemizedSum, sumErr := sumMCPItemizedTotal(items, taxMinor, tipMinor)
+		if sumErr != nil {
+			return mcpErrorResult("validation_error", sumErr.Error(), nil)
+		}
+		if amountMinor == 0 && splitMode == string(ledger.SplitItemized) && len(items) > 0 {
+			if itemizedSum <= 0 {
+				return mcpErrorResult("validation_error", "itemized total must be greater than zero", nil)
+			}
+		}
+	}
+
 	parsedSplits, err := parseMCPSplits(splitMode, in.Splits, gctx.members, inputCurr)
 	if err != nil {
 		return mcpErrorResult("validation_error", err.Error(), nil)
@@ -682,49 +801,34 @@ func (s *server) mcpAddExpense(ctx context.Context, _ *mcp.CallToolRequest, in m
 		fxRateDatePtr = &d
 	}
 
-	// Automatic duplicate guard before insert unless force is true.
+	// Resolve FX rate strictly ONCE outside the SQLite write lock.
+	fxRes, err := s.resolveFXInput(ctx, inputCurr, gctx.groupCurrency, expDate, amountMinor, fxRatePtr, fxRateDatePtr)
+	if err != nil {
+		return mcpFromHumaError(err)
+	}
+
+	// Run duplicate guard atomically inside the write transaction when force is not true.
+	var (
+		dupMatches []map[string]any
+		dupWinMeta mcpWindowMeta
+		dupHook    createExpenseHook
+	)
 	if !in.Force {
-		dupAmount := amountMinor
-		if dupAmount == 0 && len(items) > 0 {
-			for _, it := range items {
-				dupAmount += it.AmountMinor * int64(it.Quantity)
-			}
-			dupAmount += taxMinor + tipMinor
-		}
-		if dupAmount > 0 {
-			checkAmount := dupAmount
-			if inputCurr != gctx.groupCurrency {
-				fxRes, fxErr := s.resolveFXInput(ctx, inputCurr, gctx.groupCurrency, expDate, dupAmount, fxRatePtr, fxRateDatePtr)
-				if fxErr != nil {
-					return mcpFromHumaError(fxErr)
-				}
-				checkAmount = fxRes.canonicalAmountMinor
-			}
-			var (
-				matches []map[string]any
-				winMeta mcpWindowMeta
-			)
-			err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-				win, err := s.loadMCPVisibilityWindowTx(ctx, q, gctx.group.ID, gctx.callerID, now)
-				if err != nil {
-					return err
-				}
-				winMeta = win.Meta()
-				matches, _, err = s.findDuplicateMatchesMCPTx(ctx, q, gctx.group.ID, gctx.members, win, payee, desc, expDate, checkAmount, "", gctx.groupCurrency)
-				return err
-			})
+		dupHook = func(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, members groupMembersData, canonicalTotal int64) error {
+			win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, caller.ID, now)
 			if err != nil {
-				log.Printf("mcp add_expense duplicate guard failed: %v", err)
-				return mcpErrorResult("internal_error", "failed to check for duplicate expenses", nil)
+				return err
+			}
+			dupWinMeta = win.Meta()
+			matches, _, err := s.findDuplicateMatchesMCPTx(ctx, q, group.ID, members, win, payee, desc, expDate, canonicalTotal, "", gctx.groupCurrency)
+			if err != nil {
+				return err
 			}
 			if len(matches) > 0 {
-				return mcpJSONResult(map[string]any{
-					"status":     "possible_duplicate",
-					"message":    "Possible duplicate expense(s) found. No expense was created. Review the matches with the user and retry with force: true only if they confirm creating it.",
-					"matches":    matches,
-					"mcp_window": winMeta,
-				})
+				dupMatches = matches
+				return errMCPPossibleDuplicate
 			}
+			return nil
 		}
 	}
 
@@ -749,8 +853,16 @@ func (s *server) mcpAddExpense(ctx context.Context, _ *mcp.CallToolRequest, in m
 	createIn.Body.TaxMinor = taxMinor
 	createIn.Body.TipMinor = tipMinor
 
-	out, err := s.handleCreateExpense(ctx, &createIn)
+	out, err := s.createExpenseWithFX(ctx, &createIn, &fxRes, dupHook)
 	if err != nil {
+		if errors.Is(err, errMCPPossibleDuplicate) {
+			return mcpJSONResult(map[string]any{
+				"status":     "possible_duplicate",
+				"message":    "Possible duplicate expense(s) found. No expense was created. Review the matches with the user and retry with force: true only if they confirm creating it.",
+				"matches":    dupMatches,
+				"mcp_window": dupWinMeta,
+			})
+		}
 		return mcpFromHumaError(err)
 	}
 	return mcpJSONResult(s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "created"))
@@ -787,7 +899,8 @@ func (s *server) mcpUpdateExpense(ctx context.Context, _ *mcp.CallToolRequest, i
 		return mcpErrorResult("validation_error", "group_id and expense_id are required", nil)
 	}
 
-	gctx, existing, outsideWin, err := s.checkMCPExpenseWindow(ctx, groupID, expenseID, time.Now().UTC())
+	now := time.Now().UTC()
+	gctx, existing, outsideWin, err := s.checkMCPExpenseWindow(ctx, groupID, expenseID, now)
 	if err != nil {
 		return mcpFromHumaError(err)
 	}
@@ -837,7 +950,8 @@ func (s *server) mcpUpdateExpense(ctx context.Context, _ *mcp.CallToolRequest, i
 		patchIn.Body.AmountMinor = &minor
 	}
 
-	if len(in.Items) > 0 {
+	// Preserve distinction between omitted items (nil) and explicit clear ([]).
+	if in.Items != nil {
 		items, err := parseMCPItems(in.Items, gctx.members, gctx.groupCurrency)
 		if err != nil {
 			return mcpErrorResult("validation_error", err.Error(), nil)
@@ -876,8 +990,12 @@ func (s *server) mcpUpdateExpense(ctx context.Context, _ *mcp.CallToolRequest, i
 		patchIn.Body.Shares = parsedSplits.shares
 	}
 
-	out, err := s.handleUpdateExpense(ctx, &patchIn)
+	var txOutsideWin *mcpWindowMeta
+	out, err := s.updateExpenseWithGuard(ctx, &patchIn, s.mcpWindowGuard(now, &txOutsideWin))
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
+			return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *txOutsideWin)
+		}
 		return mcpFromHumaError(err)
 	}
 	return mcpJSONResult(s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "updated"))
@@ -899,22 +1017,19 @@ func (s *server) mcpDeleteExpense(ctx context.Context, _ *mcp.CallToolRequest, i
 		return mcpErrorResult("validation_error", "group_id and expense_id are required", nil)
 	}
 
-	gctx, existing, outsideWin, err := s.checkMCPExpenseWindow(ctx, groupID, expenseID, time.Now().UTC())
+	now := time.Now().UTC()
+	var txOutsideWin *mcpWindowMeta
+	out, err := s.deleteExpenseWithGuard(ctx, &expensePathInput{
+		GroupID:   groupID,
+		ExpenseID: expenseID,
+	}, s.mcpWindowGuard(now, &txOutsideWin))
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
+			return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *txOutsideWin)
+		}
 		return mcpFromHumaError(err)
 	}
-	if outsideWin != nil {
-		return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *outsideWin)
-	}
-
-	out, err := s.handleDeleteExpense(ctx, &expensePathInput{
-		GroupID:   gctx.group.ID,
-		ExpenseID: existing.ID,
-	})
-	if err != nil {
-		return mcpFromHumaError(err)
-	}
-	return mcpJSONResult(s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "deleted"))
+	return mcpJSONResult(s.buildMCPExpenseWriteResponse(out.Body, groupID, "deleted"))
 }
 
 // ---------------------------------------------------------------------------
@@ -928,25 +1043,52 @@ func (s *server) mcpRestoreExpense(ctx context.Context, _ *mcp.CallToolRequest, 
 		return mcpErrorResult("validation_error", "group_id and expense_id are required", nil)
 	}
 
-	gctx, existing, outsideWin, err := s.checkMCPExpenseWindow(ctx, groupID, expenseID, time.Now().UTC())
+	now := time.Now().UTC()
+	var txOutsideWin *mcpWindowMeta
+	out, err := s.restoreExpenseWithGuard(ctx, &expensePathInput{
+		GroupID:   groupID,
+		ExpenseID: expenseID,
+	}, s.mcpWindowGuard(now, &txOutsideWin))
 	if err != nil {
-		return mcpFromHumaError(err)
-	}
-	if outsideWin != nil {
-		return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *outsideWin)
-	}
-
-	out, err := s.handleRestoreExpense(ctx, &expensePathInput{
-		GroupID:   gctx.group.ID,
-		ExpenseID: existing.ID,
-	})
-	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
+			return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *txOutsideWin)
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) && statusErr.GetStatus() == 409 {
-			// Treat already-active expense as a clean idempotent success.
-			var detail ExpenseDetailDTO
+			// Treat already-active expense as a clean idempotent success, re-checking visibility atomically.
+			var (
+				detail             ExpenseDetailDTO
+				fallbackOutsideWin *mcpWindowMeta
+			)
 			loadErr := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-				d, dErr := s.loadExpenseDetailTx(ctx, q, gctx.group.ID, existing.ID, gctx.callerID)
+				caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+				if err != nil {
+					return err
+				}
+				exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+					ID:      expenseID,
+					GroupID: group.ID,
+				})
+				if err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						return huma.Error404NotFound("expense not found")
+					}
+					return err
+				}
+				spRows, err := q.ListExpenseSplits(ctx, exp.ID)
+				if err != nil {
+					return err
+				}
+				win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, caller.ID, now)
+				if err != nil {
+					return err
+				}
+				if !win.IsExpenseVisible(exp, spRows) {
+					meta := win.Meta()
+					fallbackOutsideWin = &meta
+					return errMCPOutsideWindow
+				}
+				d, dErr := s.loadExpenseDetailTx(ctx, q, group.ID, exp.ID, caller.ID)
 				if dErr != nil {
 					return dErr
 				}
@@ -954,13 +1096,21 @@ func (s *server) mcpRestoreExpense(ctx context.Context, _ *mcp.CallToolRequest, 
 				return nil
 			})
 			if loadErr != nil {
+				if errors.Is(loadErr, errMCPOutsideWindow) && fallbackOutsideWin != nil {
+					return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *fallbackOutsideWin)
+				}
+				var loadStatusErr huma.StatusError
+				if errors.As(loadErr, &loadStatusErr) {
+					return mcpFromHumaError(loadErr)
+				}
+				log.Printf("mcp restore_expense fallback read failed: %v", loadErr)
 				return mcpErrorResult("internal_error", "expense is already active but failed to load details", nil)
 			}
-			return mcpJSONResult(s.buildMCPExpenseWriteResponse(detail, gctx.group.ID, "already_active"))
+			return mcpJSONResult(s.buildMCPExpenseWriteResponse(detail, detail.GroupID, "already_active"))
 		}
 		return mcpFromHumaError(err)
 	}
-	return mcpJSONResult(s.buildMCPExpenseWriteResponse(out.Body, gctx.group.ID, "restored"))
+	return mcpJSONResult(s.buildMCPExpenseWriteResponse(out.Body, out.Body.GroupID, "restored"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1008,6 +1158,15 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 		return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *outsideWin)
 	}
 
+	desc, err := validateMCPTextField("description", in.Description, maxMCPRefundDescRunes, false)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+	note, err := validateMCPTextField("note", in.Note, maxMCPNoteRunes, true)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+
 	curr := gctx.groupCurrency
 	if strings.TrimSpace(in.Currency) != "" {
 		curr, err = ledger.ValidateSupportedCurrency(in.Currency)
@@ -1046,16 +1205,22 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 
 	var items []RefundItemInputDTO
 	if len(in.Items) > 0 {
+		if len(in.Items) > maxExpenseItems {
+			return mcpErrorResult("validation_error", fmt.Sprintf("at most %d items are allowed per refund", maxExpenseItems), nil)
+		}
 		items = make([]RefundItemInputDTO, 0, len(in.Items))
 		for i, it := range in.Items {
+			if containsControlChar(it.ExpenseItemID) {
+				return mcpErrorResult("validation_error", fmt.Sprintf("items[%d].expense_item_id must not contain control characters", i), nil)
+			}
 			id := strings.TrimSpace(it.ExpenseItemID)
 			if id == "" {
 				return mcpErrorResult("validation_error", fmt.Sprintf("items[%d].expense_item_id is required", i), nil)
 			}
 			qty := 1
 			if it.Quantity != nil {
-				if *it.Quantity < 1 {
-					return mcpErrorResult("validation_error", fmt.Sprintf("items[%d].quantity must be at least 1", i), nil)
+				if *it.Quantity < 1 || *it.Quantity > maxExpenseItemQty {
+					return mcpErrorResult("validation_error", fmt.Sprintf("items[%d].quantity must be between 1 and %d", i, maxExpenseItemQty), nil)
 				}
 				qty = *it.Quantity
 			}
@@ -1068,6 +1233,9 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 
 	var customCredits map[string]int64
 	if len(in.CustomCredits) > 0 {
+		if len(in.CustomCredits) > maxMCPSplitEntries {
+			return mcpErrorResult("validation_error", fmt.Sprintf("at most %d custom_credits entries are allowed", maxMCPSplitEntries), nil)
+		}
 		customCredits = make(map[string]int64, len(in.CustomCredits))
 		for i, cc := range in.CustomCredits {
 			m, err := resolveMCPGroupMember(gctx.members, cc.Member)
@@ -1088,7 +1256,7 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	var createIn createRefundInput
 	createIn.GroupID = gctx.group.ID
 	createIn.ExpenseID = parent.ID
-	createIn.Body.Description = strings.TrimSpace(in.Description)
+	createIn.Body.Description = desc
 	createIn.Body.RefundDate = refundDate
 	createIn.Body.Mode = strings.TrimSpace(in.Mode)
 	createIn.Body.Status = strings.TrimSpace(in.Status)
@@ -1097,10 +1265,14 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	createIn.Body.Currency = &curr
 	createIn.Body.Items = items
 	createIn.Body.CustomCredits = customCredits
-	createIn.Body.Note = strings.TrimSpace(in.Note)
+	createIn.Body.Note = note
 
-	out, err := s.handleCreateRefund(ctx, &createIn)
+	var txOutsideWin *mcpWindowMeta
+	out, err := s.createRefundWithGuard(ctx, &createIn, s.mcpWindowGuard(now, &txOutsideWin))
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
+			return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *txOutsideWin)
+		}
 		return mcpFromHumaError(err)
 	}
 
@@ -1169,6 +1341,11 @@ func (s *server) mcpRecordSettlement(ctx context.Context, _ *mcp.CallToolRequest
 		return mcpFromHumaError(err)
 	}
 
+	note, err := validateMCPTextField("note", in.Note, maxMCPNoteRunes, true)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+
 	fromMember, err := resolveMCPGroupMember(gctx.members, in.FromMember)
 	if err != nil {
 		return mcpErrorResult("validation_error", "from_member: "+err.Error(), nil)
@@ -1232,7 +1409,7 @@ func (s *server) mcpRecordSettlement(ctx context.Context, _ *mcp.CallToolRequest
 	stIn.Body.FXRate = fxRatePtr
 	stIn.Body.FXRateDate = fxRateDatePtr
 	stIn.Body.Method = method
-	stIn.Body.Note = strings.TrimSpace(in.Note)
+	stIn.Body.Note = note
 	stIn.Body.SettledDate = settledDate
 
 	out, err := s.handleCreateSettlement(ctx, &stIn)
@@ -1335,11 +1512,16 @@ func (s *server) mcpConfirmRecurringBill(ctx context.Context, _ *mcp.CallToolReq
 		return mcpFromHumaError(err)
 	}
 
+	note, err := validateMCPTextField("note", in.Note, maxMCPNoteRunes, true)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+
 	var confirmIn confirmRecurringInput
 	confirmIn.GroupID = gctx.group.ID
 	confirmIn.RuleID = ruleID
 	confirmIn.Body.ExpectedRunDate = expectedRunDate
-	confirmIn.Body.Note = strings.TrimSpace(in.Note)
+	confirmIn.Body.Note = note
 
 	if isRawJSONSet(in.Amount) {
 		minor, _, err := parseMCPAmountRaw(in.Amount, gctx.groupCurrency, false)
