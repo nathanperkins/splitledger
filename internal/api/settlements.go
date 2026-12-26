@@ -1253,7 +1253,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 
 		for _, sn := range latestSnaps {
-			exp := expByID[sn.ExpenseID]
+			exp, hasLive := expByID[sn.ExpenseID]
+			payee, description, icon, expenseDate := resolveSettledExpenseMeta(sn, exp, hasLive)
 			snapCat := strings.TrimSpace(exp.Category)
 			if snapCat == "" {
 				snapCat = strings.TrimSpace(sn.Category)
@@ -1269,7 +1270,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				continue
 			}
 			if qLower != "" {
-				fields := append([]string{sn.Payee, exp.Payee, sn.Description, exp.Description, snapCat}, commentsByExp[sn.ExpenseID]...)
+				fields := append([]string{payee, description, snapCat}, commentsByExp[sn.ExpenseID]...)
 				fields = appendAmountSearchCandidates(fields, sn.TotalMinor, exp.Currency)
 				fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 				if !matchesQueryFilter(qLower, fields...) {
@@ -1296,12 +1297,12 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CheckpointSeq:      int(cp.Seq),
 				CheckpointLabel:    checkpointLabel(int(cp.Seq)),
 				SettledDate:        cp.SettledDate,
-				Payee:              sn.Payee,
-				Description:        sn.Description,
-				Icon:               sn.Icon,
+				Payee:              payee,
+				Description:        description,
+				Icon:               icon,
 				Category:           snapCat,
 				Tags:               tags,
-				ExpenseDate:        sn.ExpenseDate,
+				ExpenseDate:        expenseDate,
 				TotalMinor:         sn.TotalMinor,
 				PaidByUserID:       sn.PaidByUserID,
 				PaidByName:         members.Names[sn.PaidByUserID],
@@ -1323,6 +1324,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		for _, sc := range settledNonCallerExps {
 			exp := sc.exp
 			sn := sc.sn
+			payee, description, icon, expenseDate := resolveSettledExpenseMeta(sn, exp, true)
 			snapCat := strings.TrimSpace(exp.Category)
 			if snapCat == "" {
 				snapCat = strings.TrimSpace(sn.Category)
@@ -1338,7 +1340,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				continue
 			}
 			if qLower != "" {
-				fields := append([]string{sn.Payee, exp.Payee, sn.Description, exp.Description, snapCat}, commentsByExp[sn.ExpenseID]...)
+				fields := append([]string{payee, description, snapCat}, commentsByExp[sn.ExpenseID]...)
 				fields = appendAmountSearchCandidates(fields, sn.TotalMinor, exp.Currency)
 				fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 				if !matchesQueryFilter(qLower, fields...) {
@@ -1364,12 +1366,12 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CheckpointSeq:      0,
 				CheckpointLabel:    "",
 				SettledDate:        sc.cp.SettledDate,
-				Payee:              sn.Payee,
-				Description:        sn.Description,
-				Icon:               sn.Icon,
+				Payee:              payee,
+				Description:        description,
+				Icon:               icon,
 				Category:           snapCat,
 				Tags:               tags,
-				ExpenseDate:        sn.ExpenseDate,
+				ExpenseDate:        expenseDate,
 				TotalMinor:         sn.TotalMinor,
 				PaidByUserID:       sn.PaidByUserID,
 				PaidByName:         members.Names[sn.PaidByUserID],
@@ -1396,13 +1398,14 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			if !matchesTagFilter(tags, normTag) {
 				continue
 			}
-			ref := refundByID[rs.RefundID]
+			ref, hasLive := refundByID[rs.RefundID]
+			description, refundDate := resolveSettledRefundMeta(rs, ref, hasLive)
 			if qLower != "" {
 				refCurr := strings.TrimSpace(ref.Currency)
 				if refCurr == "" {
 					refCurr = parent.Currency
 				}
-				fields := []string{rs.Description, parent.Payee, parent.Description}
+				fields := []string{description, ref.Note, parent.Payee, parent.Description}
 				fields = appendAmountSearchCandidates(fields, rs.AmountMinor, refCurr)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
@@ -1417,8 +1420,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CheckpointSeq:    int(cp.Seq),
 				CheckpointLabel:  checkpointLabel(int(cp.Seq)),
 				SettledDate:      cp.SettledDate,
-				Description:      rs.Description,
-				RefundDate:       rs.RefundDate,
+				Description:      description,
+				RefundDate:       refundDate,
 				AmountMinor:      rs.AmountMinor,
 				ReceivedByUserID: rs.ReceivedByUserID,
 				ReceivedByName:   members.Names[rs.ReceivedByUserID],
@@ -1440,12 +1443,13 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			if !matchesTagFilter(tags, normTag) {
 				continue
 			}
+			description, refundDate := resolveSettledRefundMeta(rs, sc.r, true)
 			if qLower != "" {
 				refCurr := strings.TrimSpace(sc.r.Currency)
 				if refCurr == "" {
 					refCurr = parent.Currency
 				}
-				fields := []string{rs.Description, parent.Payee, parent.Description}
+				fields := []string{description, sc.r.Note, parent.Payee, parent.Description}
 				fields = appendAmountSearchCandidates(fields, rs.AmountMinor, refCurr)
 				if !matchesQueryFilter(qLower, fields...) {
 					continue
@@ -1459,8 +1463,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				CheckpointSeq:    0,
 				CheckpointLabel:  "",
 				SettledDate:      sc.cp.SettledDate,
-				Description:      rs.Description,
-				RefundDate:       rs.RefundDate,
+				Description:      description,
+				RefundDate:       refundDate,
 				AmountMinor:      rs.AmountMinor,
 				ReceivedByUserID: rs.ReceivedByUserID,
 				ReceivedByName:   members.Names[rs.ReceivedByUserID],
@@ -1570,6 +1574,20 @@ func firstNonEmpty(primary, fallback string) string {
 		return s
 	}
 	return fallback
+}
+
+func resolveSettledExpenseMeta(sn sqlc.ExpenseUserSnapshot, exp sqlc.Expense, hasLive bool) (payee, description, icon, expenseDate string) {
+	if hasLive {
+		return exp.Payee, exp.Description, exp.Icon, firstNonEmpty(exp.ExpenseDate, sn.ExpenseDate)
+	}
+	return sn.Payee, sn.Description, sn.Icon, sn.ExpenseDate
+}
+
+func resolveSettledRefundMeta(rs sqlc.RefundUserSnapshot, ref sqlc.Refund, hasLive bool) (description, refundDate string) {
+	if hasLive {
+		return firstNonEmpty(ref.Description, rs.Description), firstNonEmpty(ref.RefundDate, rs.RefundDate)
+	}
+	return rs.Description, rs.RefundDate
 }
 
 func (s *server) createSettlementTx(

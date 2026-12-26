@@ -340,6 +340,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				continue
 			}
 			exp, hasLive := expByID[sn.ExpenseID]
+			payee, description, icon, expenseDate := resolveSettledExpenseMeta(sn, exp, hasLive)
 			var snapCatRaw string
 			if hasLive {
 				snapCatRaw = strings.TrimSpace(exp.Category)
@@ -362,22 +363,19 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				hasBeenEdited = true
 			} else if expHasAdjustment[sn.ExpenseID] ||
 				exp.AmountMinor != sn.TotalMinor ||
-				exp.Payee != sn.Payee ||
-				exp.Description != sn.Description ||
-				exp.PaidByUserID != sn.PaidByUserID ||
-				exp.ExpenseDate != sn.ExpenseDate {
+				exp.PaidByUserID != sn.PaidByUserID {
 				hasBeenEdited = true
 			}
 
 			expenses = append(expenses, SettlementDetailExpenseDTO{
 				SnapshotID:    sn.ID,
 				ExpenseID:     sn.ExpenseID,
-				Payee:         sn.Payee,
-				Description:   sn.Description,
-				Icon:          sn.Icon,
+				Payee:         payee,
+				Description:   description,
+				Icon:          icon,
 				Category:      cat,
 				Tags:          tags,
-				ExpenseDate:   sn.ExpenseDate,
+				ExpenseDate:   expenseDate,
 				TotalMinor:    sn.TotalMinor,
 				PaidByUserID:  sn.PaidByUserID,
 				PaidByName:    members.Names[sn.PaidByUserID],
@@ -387,12 +385,12 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			})
 			netSettledMinor += sn.UserNetMinor
 
-			if sn.ExpenseDate != "" {
-				if periodStart == "" || sn.ExpenseDate < periodStart {
-					periodStart = sn.ExpenseDate
+			if expenseDate != "" {
+				if periodStart == "" || expenseDate < periodStart {
+					periodStart = expenseDate
 				}
-				if periodEnd == "" || sn.ExpenseDate > periodEnd {
-					periodEnd = sn.ExpenseDate
+				if periodEnd == "" || expenseDate > periodEnd {
+					periodEnd = expenseDate
 				}
 			}
 
@@ -419,10 +417,12 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			if tags == nil {
 				tags = []string{}
 			}
+			liveR, hasLiveRefund := refundByID[rs.RefundID]
 			status := string(ledger.RefundConfirmed)
-			if liveR, ok := refundByID[rs.RefundID]; ok && liveR.Status != "" {
+			if hasLiveRefund && liveR.Status != "" {
 				status = liveR.Status
 			}
+			description, refundDate := resolveSettledRefundMeta(rs, liveR, hasLiveRefund)
 			recordAvailable(cat, tags)
 
 			refunds = append(refunds, SettlementDetailRefundDTO{
@@ -430,10 +430,10 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				RefundID:          rs.RefundID,
 				ExpenseID:         rs.ExpenseID,
 				ParentDescription: parentDesc,
-				Description:       rs.Description,
+				Description:       description,
 				Category:          cat,
 				Tags:              tags,
-				RefundDate:        rs.RefundDate,
+				RefundDate:        refundDate,
 				AmountMinor:       rs.AmountMinor,
 				ReceivedByUserID:  rs.ReceivedByUserID,
 				ReceivedByName:    members.Names[rs.ReceivedByUserID],
