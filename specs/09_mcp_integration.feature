@@ -174,3 +174,48 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     And "restore_expense" has destructiveHint false and idempotentHint true
     When "Alex" creates an expense via "add_expense", soft-deletes it via "delete_expense", restores it twice via "restore_expense"
     Then both restore calls succeed without error, the expense is active, and the actions appear in the group's activity log attributed to "Alex"
+
+  @security @window
+  Scenario: Detailed item reads and writes enforce the 40-day rolling floor after a recent settlement
+    Given "MCP_HISTORY_DAYS" is "40"
+    And "Household" has a settled expense "Old Rent" dated 60 days ago and a settled expense "Recent Groceries" dated 20 days ago
+    And "Alex" settled up 5 days ago
+    And "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "search_expenses" on "Household"
+    Then "Recent Groceries" is returned with mcp_window metadata including includes_open_cycle true
+    And "Old Rent" is omitted
+    When "Alex" calls MCP tool "get_expense_detail" for "Old Rent"
+    Then the tool returns an "outside_mcp_window" error containing the PWA deep link
+    When "Alex" calls MCP tool "update_expense", "delete_expense", "restore_expense", or "add_refund" for "Old Rent"
+    Then each tool returns an "outside_mcp_window" error and modifies nothing
+
+  @window
+  Scenario: Long open cycle extends MCP visibility back to the caller's latest settlement line
+    Given "MCP_HISTORY_DAYS" is "40"
+    And "Alex" settled up 80 days ago
+    And "Household" has an open-cycle expense "Flight" dated 70 days ago and a pre-settlement expense "Old Dinner" dated 90 days ago
+    And "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "search_expenses" on "Household"
+    Then "Flight" is returned
+    And "Old Dinner" is omitted
+    And "get_group_summary" returns exact net balances summing to zero
+
+  @window
+  Scenario: Group with no settlement line yet treats the beginning of the group as the open-cycle start
+    Given "MCP_HISTORY_DAYS" is "40"
+    And a new group "Legacy Import" with members "Alex" and "Sam" and no settlement checkpoints
+    And "Legacy Import" has an unsettled expense "Sofa" dated 120 days ago
+    And "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "search_expenses" on "Legacy Import"
+    Then "Sofa" is returned (paginated within per-call limits)
+
+  @window
+  Scenario: get_monthly_spending returns unrestricted aggregated trends without exposing old line items
+    Given "MCP_HISTORY_DAYS" is "40"
+    And "Household" has a settled expense "Old Sushi" dated 180 days ago tagged "dining"
+    And "Alex" settled up 5 days ago
+    And "Alex" holds a valid Bearer access token with scope "ledger:read"
+    When "Alex" calls MCP tool "get_monthly_spending" for the month containing "Old Sushi"
+    Then the aggregated spending totals include "dining" for that month with no line-item descriptions, payees, or notes
+    And calling MCP tool "search_expenses" for that same month omits "Old Sushi"
+
