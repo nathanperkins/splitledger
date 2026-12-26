@@ -844,6 +844,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/spending/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get multi-month net spending trends
+         * @description Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, and involved_only filters.
+         */
+        get: operations["get-group-spending-trends"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/suggestions": {
         parameters: {
             query?: never;
@@ -3240,6 +3260,39 @@ export interface components {
             /** Format: int64 */
             pending_refunds_minor: number;
         };
+        SpendingTrendPointDTO: {
+            /** Format: int64 */
+            confirmed_refunds_minor: number;
+            /** Format: int64 */
+            gross_spend_minor: number;
+            month: string;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            pending_refunds_minor: number;
+        };
+        SpendingTrendsDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SpendingTrendsDTO.json
+             */
+            readonly $schema?: string;
+            active_category?: string;
+            active_tag?: string;
+            /** Format: int64 */
+            average_net_spend_minor: number;
+            /** Format: int64 */
+            delta_vs_prior_minor?: number;
+            /** Format: double */
+            delta_vs_prior_pct?: number;
+            group_id: string;
+            involved_only?: boolean;
+            month: string;
+            /** Format: int64 */
+            months: number;
+            points: components["schemas"]["SpendingTrendPointDTO"][] | null;
+        };
         SubscribePushInputBody: {
             /**
              * Format: uri
@@ -5277,6 +5330,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpendingSummaryDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-group-spending-trends": {
+        parameters: {
+            query?: {
+                /** @description Ending month formatted as YYYY-MM */
+                month?: string;
+                /** @description Number of consecutive calendar months ending at month (1-12, default 3) */
+                months?: number;
+                /** @description Optional exact category filter (case-insensitive) */
+                category?: string;
+                /** @description Optional exact tag filter */
+                tag?: string;
+                /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
+                involved_only?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendingTrendsDTO"];
                 };
             };
             /** @description Error */

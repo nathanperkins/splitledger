@@ -3513,6 +3513,293 @@ dialog::backdrop {
   transition: inline-size 160ms ease;
 }
 
+/* Multi-month Spending Trends */
+.spending-trends-card {
+  padding: clamp(0.75rem, 2.5vw, 1rem);
+  transition: opacity 150ms ease;
+}
+
+.spending-trends-card.is-refreshing {
+  opacity: 0.72;
+}
+
+.spending-trends-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.spending-trends-range {
+  margin: 0.1rem 0 0;
+  font-size: 0.78rem;
+}
+
+.spending-trends-window {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.spending-trends-window-btn {
+  min-block-size: 2rem;
+  min-inline-size: 2.5rem;
+  justify-content: center;
+  padding: 0.25rem 0.6rem;
+}
+
+.spending-trends-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.85rem;
+  font-size: 0.85rem;
+}
+
+.spending-trends-avg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.spending-trends-delta {
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.spending-trends-empty,
+.spending-trends-zero-note {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.spending-trends-figure {
+  margin: 0;
+}
+
+.spending-trends-chart {
+  display: grid;
+  align-items: stretch;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-block-start: 0.25rem;
+}
+
+.spending-trends-chart-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.spending-trends-chart-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.375rem;
+}
+
+.spending-trends-chart-12 {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.2rem;
+}
+
+.spending-trend-col {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  min-inline-size: 0;
+  padding: 0.4rem 0.25rem 0.35rem;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.spending-trend-col:hover {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border);
+}
+
+.spending-trend-col:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.spending-trend-col.is-selected {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.spending-trend-value {
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spending-trend-col.is-selected .spending-trend-value {
+  color: var(--color-accent);
+  font-weight: 800;
+}
+
+.spending-trend-plot {
+  display: flex;
+  flex-direction: column;
+  block-size: 7.25rem;
+  min-inline-size: 0;
+}
+
+.spending-trend-pos-zone {
+  display: flex;
+  flex-basis: 0;
+  align-items: flex-end;
+  justify-content: center;
+  min-block-size: 0;
+  border-block-end: 1px solid var(--color-border-strong);
+}
+
+.spending-trend-neg-zone {
+  display: flex;
+  flex-basis: 0;
+  align-items: flex-start;
+  justify-content: center;
+  min-block-size: 0;
+}
+
+.spending-trend-bar {
+  display: block;
+  inline-size: min(100%, 2.5rem);
+  transition: block-size 180ms ease, background-color 120ms ease;
+}
+
+.spending-trend-bar-pos {
+  border-radius: 0.3rem 0.3rem 0 0;
+  min-block-size: 0.2rem;
+  background-color: var(--color-border-strong);
+  border: 1px solid transparent;
+  border-block-end: 0;
+}
+
+.spending-trend-col:hover .spending-trend-bar-pos {
+  background-color: var(--color-accent);
+  opacity: 0.85;
+}
+
+.spending-trend-col.is-selected .spending-trend-bar-pos {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  opacity: 1;
+}
+
+.spending-trend-bar-neg {
+  border-radius: 0 0 0.3rem 0.3rem;
+  min-block-size: 0.2rem;
+  background-color: var(--color-ok-bg);
+  border: 1.5px dashed var(--color-ok-border);
+  border-block-start: 0;
+}
+
+.spending-trend-col.is-selected .spending-trend-bar-neg {
+  background-color: var(--color-ok-border);
+  border-style: solid;
+}
+
+.spending-trend-bar-zero {
+  block-size: 2px;
+  background-color: var(--color-border);
+}
+
+.spending-trend-bar-zero-mid {
+  block-size: 2px;
+  background-color: transparent;
+}
+
+.spending-trend-month {
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spending-trend-col.is-selected .spending-trend-month {
+  color: var(--color-text);
+  font-weight: 800;
+  text-decoration: underline;
+  text-decoration-color: var(--color-accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18rem;
+}
+
+.spending-trend-month-compact {
+  display: none;
+}
+
+@media (max-width: 520px) {
+  .spending-trends-chart-6 {
+    gap: 0.2rem;
+  }
+
+  .spending-trends-chart-6 .spending-trend-col {
+    padding: 0.35rem 0.125rem 0.3rem;
+  }
+
+  .spending-trends-chart-6 .spending-trend-value {
+    font-size: 0.65rem;
+  }
+
+  .spending-trends-chart-6 .spending-trend-month {
+    font-size: 0.68rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .spending-trends-chart-12 {
+    gap: 0.125rem;
+  }
+
+  .spending-trends-chart-12 .spending-trend-col {
+    padding: 0.35rem 0.08rem 0.3rem;
+  }
+
+  .spending-trends-chart-12 .spending-trend-value {
+    display: none;
+  }
+
+  .spending-trends-chart-12 .spending-trend-month-full {
+    display: none;
+  }
+
+  .spending-trends-chart-12 .spending-trend-month-compact {
+    display: inline;
+  }
+
+  .spending-trends-chart-12 .spending-trend-bar {
+    inline-size: 100%;
+    border-radius: 0.2rem 0.2rem 0 0;
+  }
+
+  .spending-trends-chart-12 .spending-trend-bar-neg {
+    border-radius: 0 0 0.2rem 0.2rem;
+  }
+
+  .spending-trends-chart-12 .spending-trend-month {
+    font-size: 0.7rem;
+  }
+}
+
 /* Suggested Recurring Bills (Ledger & Spending) */
 .checkbox-pill:has(input:disabled) {
   cursor: not-allowed;
@@ -5704,6 +5991,9 @@ dialog::backdrop {
   .spending-bar-fill,
   .spending-match-list,
   .spending-stale-region,
+  .spending-trends-card,
+  .spending-trend-col,
+  .spending-trend-bar,
   .receipt-dropzone,
   .detail-receipt-thumb-btn {
     transition: none;
@@ -6148,6 +6438,37 @@ dialog::backdrop {
   }
   .spending-bar-btn.is-selected .spending-bar-track {
     border-color: HighlightText;
+  }
+  .spending-trend-pos-zone {
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-pos {
+    background-color: CanvasText;
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-neg {
+    background-color: Canvas;
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-zero {
+    background-color: GrayText;
+  }
+  .spending-trend-col.is-selected {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
+  .spending-trend-col:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .spending-trend-col.is-selected .spending-trend-bar-pos,
+  .spending-trend-col.is-selected .spending-trend-bar-neg {
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+  .spending-trend-col.is-selected .spending-trend-month {
+    text-decoration-color: Highlight;
   }
   .ledger-card.ledger-card-non-participant .date-badge,
   .ledger-card.ledger-card-non-participant .card-title-row > span:first-child,
