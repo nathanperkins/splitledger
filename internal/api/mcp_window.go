@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	defaultMCPHistoryDays = 40
+	defaultMCPHistoryDays = 100
 	defaultMCPListLimit   = 25
 	maxMCPListLimit       = 100
 )

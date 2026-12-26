@@ -476,7 +476,7 @@ type mcpConfig struct {
 	HistoryDays int
 }
 
-const defaultMCPHistoryDays = 40
+const defaultMCPHistoryDays = 100
 
 func resolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays string, oauthCfg auth.OAuthConfig) (mcpConfig, error) {
 	cfg := mcpConfig{

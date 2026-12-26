@@ -33,7 +33,7 @@ MCP and OAuth 2.1 endpoints are **opt-in and fail-closed**:
 |---|---|---|
 | `MCP_ENABLED` | `false` | Enables `/.well-known/oauth-*`, `/oauth/*`, `/mcp`, and `/api/auth/oauth-apps*`. When `false`, those paths **must return `404 Not Found`** (never falling through to `mountSPA` `web/dist/index.html`). |
 | `PUBLIC_URL` | *(empty)* | Canonical public origin for OAuth metadata `issuer`, RFC 9728 `resource`, and PWA deep links (e.g. `https://ledger.example.com`, no trailing slash). **Required** when `MCP_ENABLED=true`. |
-| `MCP_HISTORY_DAYS` | `40` | Rolling day floor for detailed item visibility on `/mcp` (see [Section 7.6](#76-data-visibility-window)). Must be a positive integer. |
+| `MCP_HISTORY_DAYS` | `100` | Rolling day floor for detailed item visibility on `/mcp` (see [Section 7.6](#76-data-visibility-window)). Must be a positive integer. |
 | `DEV_AUTH` | `false` | Unchanged; strictly forbidden in `ENV=production`. Never bypasses OAuth Bearer auth on `/mcp`. |
 
 ### Startup Validation
@@ -338,7 +338,7 @@ To minimize data exposure and prompt-injection blast radius, the following never
 To prevent MCP clients from dumping full historical ledgers into external AI chat histories while keeping current balance math and recent workflows intact, **detailed item access** is bounded server-side per caller and per group:
 
 - **Visibility rule:** An item (expense or linked refund) is visible via MCP if **either**:
-  1. Its calendar `date` is `>= server_utc_today - MCP_HISTORY_DAYS` (default **40 days**, inclusive), **OR**
+  1. Its calendar `date` is `>= server_utc_today - MCP_HISTORY_DAYS` (default **100 days**, inclusive), **OR**
   2. It sits **above the caller's most recent settlement line** (the caller's open cycle, including any post-settlement adjustment cards).
 - **Groups with no settlement line yet:** Treat the beginning of the group as the caller's last settlement line — all unsettled items remain visible (still paginated and capped per call).
 - **Server-side enforcement (reads & writes):** `search_expenses`, `get_expense_detail`, `list_activity_events`, `list_suggestions`, `update_expenses`, `delete_expenses`, `restore_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `delete_settlement`, and `add_comments` all enforce this rule server-side. Direct-ID calls targeting an out-of-window item fail with structured error code `outside_mcp_window` and the item's PWA deep link (`<PUBLIC_URL>/groups/{groupId}/expenses/{expenseId}` or `<PUBLIC_URL>/groups/{groupId}/ledger`) — without exposing item fields.
@@ -348,7 +348,7 @@ To prevent MCP clients from dumping full historical ledgers into external AI cha
 - **Response transparency:** Listing and summary responses include:
   ```json
   "mcp_window": {
-    "history_days": 40,
+    "history_days": 100,
     "rolling_cutoff_date": "YYYY-MM-DD",
     "includes_open_cycle": true,
     "has_settlement_line": true
@@ -368,7 +368,7 @@ To prevent MCP clients from dumping full historical ledgers into external AI cha
   - Read (`ledger:read`) and write (`ledger:write`) scopes are separated and user-selectable at consent time.
   - All mutating/irreversible write tools (except idempotent `restore_expenses`) carry `destructiveHint: true` (triggering Gemini's explicit user confirmation prompt).
   - Sensitive banking/statement drafts and hard deletes are completely unreachable from MCP.
-  - Detailed item reads and writes are bounded to the [Section 7.6](#76-data-visibility-window) window (`MCP_HISTORY_DAYS`, default `40`, or back to the caller's latest settlement line); aggregated trends (`get_monthly_spending`, net balances) remain unrestricted.
+  - Detailed item reads and writes are bounded to the [Section 7.6](#76-data-visibility-window) window (`MCP_HISTORY_DAYS`, default `100`, or back to the caller's latest settlement line); aggregated trends (`get_monthly_spending`, net balances) remain unrestricted.
 - **Redirect URI pinning:** `POST /oauth/register` strictly rejects any redirect URI outside the allowlist (Section 4.2).
 - **Pending-auth state instead of `return_to`:** Login redirects use opaque server-stored pending records, preventing open-redirect/login-CSRF attacks.
 - **Consent page hardening:** Escaped client metadata, double-submit CSRF cookie bound to `user_id` + `pending_auth_id`, strict CSP with allowlisted `form-action` origins, `X-Frame-Options: DENY`, `Cache-Control: no-store`.
