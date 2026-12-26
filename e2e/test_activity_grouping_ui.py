@@ -209,7 +209,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, meta: dict[str, str]
         browser = p.chromium.launch(headless=True)
         try:
             # --- 1. Desktop light (1280x800): collapsed view ---
-            ctx = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="light")
+            ctx = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="light", timezone_id="UTC")
             page = ctx.new_page()
             attach_error_listeners(page, console_errors, page_errors)
 
@@ -242,7 +242,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, meta: dict[str, str]
             ctx.close()
 
             # --- 2. Desktop dark (1280x800): expanded view + child View/Details ---
-            dark_ctx = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="dark")
+            dark_ctx = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="dark", timezone_id="UTC")
             dark_page = dark_ctx.new_page()
             attach_error_listeners(dark_page, console_errors, page_errors)
 
@@ -290,7 +290,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, meta: dict[str, str]
             dark_ctx.close()
 
             # --- 3. Mobile (390x844) + narrow (320x740) ---
-            mob_ctx = browser.new_context(viewport={"width": 390, "height": 844}, color_scheme="light")
+            mob_ctx = browser.new_context(viewport={"width": 390, "height": 844}, color_scheme="light", timezone_id="UTC")
             mob_page = mob_ctx.new_page()
             attach_error_listeners(mob_page, console_errors, page_errors)
 

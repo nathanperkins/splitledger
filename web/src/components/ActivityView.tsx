@@ -2595,6 +2595,7 @@ export function ActivityView({
                         className="btn btn-sm activity-group-toggle"
                         aria-expanded={isGroupExpanded}
                         aria-controls={groupListId}
+                        aria-label={`${isGroupExpanded ? 'Hide' : `Show ${entry.count}`} items for ${groupSummary}`}
                         onClick={() => toggleGroupExpanded(entry.key)}
                       >
                         {isGroupExpanded ? 'Hide items' : `Show ${entry.count} items`}
