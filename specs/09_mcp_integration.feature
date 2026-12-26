@@ -1,0 +1,176 @@
+@phase6 @mcp @api
+Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
+  As a household SplitLedger member
+  I want to securely connect SplitLedger to Gemini via a remote MCP server with OAuth 2.1
+  So that I can query balances and manage shared expenses from Gemini chat and tasks without weakening authentication or exposing sensitive data
+
+  Background:
+    Given a group "Household" with primary currency "USD" and default split "equal" and members:
+      | id        | name | email            | venmo_handle |
+      | user-alex | Alex | alex@example.com | @alex-demo   |
+      | user-sam  | Sam  | sam@example.com  | @sam-demo    |
+    And "MCP_ENABLED" is "true" and "PUBLIC_URL" is "https://ledger.example.com"
+    And "ALLOWED_EMAILS" is "alex@example.com,sam@example.com"
+
+  @oauth @security
+  Scenario: MCP and OAuth routes fail closed with 404 even when SPA assets are mounted
+    Given "MCP_ENABLED" is "false" and the SPA fallback is mounted
+    When an unauthenticated client requests "GET /.well-known/oauth-protected-resource"
+    Then the response status is 404
+    When an unauthenticated client requests "POST /mcp"
+    Then the response status is 404
+
+  @oauth @security
+  Scenario: Production startup rejects MCP_ENABLED without an HTTPS PUBLIC_URL
+    Given "ENV" is "production" and "MCP_ENABLED" is "true" and "PUBLIC_URL" is "http://ledger.example.com"
+    When the server validates startup configuration
+    Then startup fails with an error requiring an HTTPS PUBLIC_URL
+
+  @oauth
+  Scenario: Discovery metadata advertises RFC 9728, RFC 8414, PKCE S256, and DCR
+    When an unauthenticated client requests "GET /.well-known/oauth-protected-resource/mcp"
+    Then the response status is 200 and JSON contains resource "https://ledger.example.com/mcp" and authorization_servers "https://ledger.example.com"
+    When an unauthenticated client requests "GET /.well-known/oauth-protected-resource"
+    Then the response status is 200 and JSON contains resource "https://ledger.example.com/mcp" and authorization_servers "https://ledger.example.com"
+    When an unauthenticated client requests "GET /.well-known/oauth-protected-resource/other"
+    Then the response status is 404
+    When an unauthenticated client requests "GET /.well-known/oauth-authorization-server"
+    Then the response status is 200 and JSON advertises response_types_supported "code", code_challenge_methods_supported "S256", registration_endpoint "https://ledger.example.com/oauth/register", and scopes "ledger:read,ledger:write"
+
+  @oauth @security
+  Scenario: Dynamic Client Registration allows Google redirect URIs and rejects invalid or arbitrary URIs
+    When a client posts to "/oauth/register" with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger"
+    Then the response status is 201 with an opaque client_id
+    When a client posts to "/oauth/register" with redirect_uri "https://evil.example.com/callback"
+    Then the response status is 400 with error "invalid_redirect_uri"
+    When a client posts to "/oauth/register" with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger?foo=bar"
+    Then the response status is 400 with error "invalid_redirect_uri"
+    When "ENV" is "production" and a client posts to "/oauth/register" with redirect_uri "http://localhost:6274/oauth/callback"
+    Then the response status is 400 with error "invalid_redirect_uri"
+
+  @oauth @security
+  Scenario: Invalid authorize requests render a local 400 error page and never redirect
+    When a client requests "GET /oauth/authorize" with an unknown client_id and redirect_uri "https://evil.example.com/cb"
+    Then the response status is 400 and no Location header is returned
+    Given a dynamically registered client with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger"
+    When a client requests "GET /oauth/authorize" with an unregistered redirect_uri "https://oauth-redirect.googleusercontent.com/r/other"
+    Then the response status is 400 and no Location header is returned
+    When a client requests "GET /oauth/authorize" with code_challenge_method "plain"
+    Then the response status is 400 and no Location header is returned
+    When a client requests "GET /oauth/authorize" with resource "https://other.example.com/mcp"
+    Then the response status is 400 and no Location header is returned
+
+  @oauth @security
+  Scenario: Unauthenticated MCP requests return 401 with WWW-Authenticate and ignore session cookies
+    Given "Alex" holds a valid web "splitledger_session" cookie
+    When a request is sent to "POST /mcp" with only the "splitledger_session" cookie and no Bearer token
+    Then the response status is 401
+    And the "WWW-Authenticate" header includes resource_metadata "https://ledger.example.com/.well-known/oauth-protected-resource"
+
+  @oauth @security
+  Scenario: Browser cross-origin POST to /mcp is rejected and maintenance mode returns 503
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When a request is sent to "POST /mcp" with Origin "https://evil.example.com" and the Bearer token
+    Then the response status is 403
+    When maintenance mode is enabled
+    And a request is sent to "POST /mcp" with the Bearer token
+    Then the response status is 503
+
+  @oauth @security
+  Scenario: Consent CSRF mismatch and unauthenticated login redirect use server-side pending state safely
+    Given a dynamically registered client with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger"
+    When an unauthenticated browser hits "GET /oauth/authorize" with valid PKCE parameters
+    Then SplitLedger stores a server-side pending auth record and redirects to "/api/auth/google/login" without a freeform return_to URL
+    And submitting "POST /oauth/authorize/decision" with an invalid or missing CSRF token returns 403
+
+  @oauth @security
+  Scenario: Full OAuth 2.1 PKCE authorization code flow issues non-rotating refresh token and revokes on replay
+    Given a dynamically registered public client with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger"
+    And "Alex" completes Google sign-in and approves scopes "ledger:read ledger:write" on the consent page
+    When the client exchanges the authorization code at "/oauth/token" with an invalid PKCE "code_verifier"
+    Then "/oauth/token" rejects it with error "invalid_grant"
+    When the client exchanges the authorization code at "/oauth/token" with the matching PKCE "code_verifier"
+    Then the response returns an access_token expiring in 3600 seconds and a refresh_token
+    And only SHA-256 hashes of the authorization code, access_token, and refresh_token are stored in SQLite
+    When the client refreshes using the refresh_token
+    Then "/oauth/token" returns a new access_token (invalidating the prior access_token) and the exact same refresh_token with an extended 90-day expiry
+    When the client replays the original authorization code
+    Then "/oauth/token" rejects it with error "invalid_grant" and revokes the previously issued grant
+
+  @oauth @security
+  Scenario: Confidential client auth is enforced on /oauth/token and /oauth/revoke
+    Given two dynamically registered confidential clients "client-a" and "client-b"
+    And "client-a" holds an active OAuth grant with access_token and refresh_token
+    When "client-b" calls "POST /oauth/revoke" with "client-a"'s token
+    Then the response status is 200 and "client-a"'s token remains active
+    When "client-a" calls "POST /oauth/token" refresh with the wrong client_secret
+    Then the response status is 401 with error "invalid_client"
+
+  @oauth @security
+  Scenario: Removing a user from ALLOWED_EMAILS immediately blocks existing MCP tokens
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "ALLOWED_EMAILS" is updated to "sam@example.com"
+    And "Alex" invokes MCP tool "list_groups"
+    Then the response status is 401
+
+  @oauth @security
+  Scenario: Read-only consent hides and denies write tools
+    Given "Alex" unchecked "ledger:write" on the OAuth consent page and approved only "ledger:read"
+    When Gemini calls MCP "tools/list" with Alex's token
+    Then read tools like "list_groups" and "get_group_summary" are listed
+    And write tools like "add_expense" and "record_settlement" are omitted
+    When Gemini calls MCP tool "add_expense" with Alex's read-only token
+    Then the call fails with an "insufficient_scope" error and no expense is created
+
+  @oauth @security
+  Scenario: Revoking an OAuth grant via Connected AI Apps API invalidates tokens immediately
+    Given "Alex" holds an active OAuth grant "grant-1" with access_token and refresh_token
+    When "Alex" calls "DELETE /api/auth/oauth-apps/grant-1" with a valid web session
+    Then calling MCP tool "list_groups" with the revoked access_token returns 401
+    And refreshing with the revoked refresh_token at "/oauth/token" fails with "invalid_grant"
+
+  @oauth @security
+  Scenario: Non-member cannot access another user's group via MCP
+    Given a group "Private Trip" containing only "Sam"
+    And "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "get_group_summary" for "Private Trip"
+    Then the tool returns a forbidden error
+
+  Scenario: add_expense uses group default split, converts decimal amounts, and blocks likely duplicates unless forced
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "add_expense" on "Household" with payee "Trader Joe's", amount "42.50", currency "USD", date "2026-12-20", paid_by "Alex"
+    Then an expense is created with amount_minor 4250, split_mode "equal", Alex owed 2125, and Sam owed 2125
+    And the tool result includes a deep link "https://ledger.example.com/groups/<groupId>/expenses/<expenseId>"
+    When "Alex" calls MCP tool "add_expense" again with the same payee, amount, currency, and date without "force: true"
+    Then no duplicate expense is created and the result reports status "possible_duplicate" with the existing match
+    When "Alex" retries with "force: true"
+    Then a second expense is created with amount_minor 4250
+
+  Scenario: add_expense accepts optional itemized line items, tax, and tip
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "add_expense" on "Household" with split_mode "itemized", payee "Target", amount "44.00", currency "USD", date "2026-12-21", paid_by "Alex", tax "4.00", tip "0.00", and items:
+      | name        | amount | assigned_to |
+      | Dish Soap   | 10.00  | Alex, Sam   |
+      | Running Hat | 30.00  | Sam         |
+    Then an itemized expense is created with amount_minor 4400, Alex owed 550, and Sam owed 3850
+
+  Scenario: Decimal precision mismatch is rejected and Venmo link enforces USD-only guard
+    Given a group "Tokyo Trip" with primary currency "JPY" and members "Alex" and "Sam"
+    And "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "add_expense" on "Tokyo Trip" with payee "Ramen", amount "1000.5", currency "JPY", date "2026-12-22", paid_by "Alex"
+    Then the tool returns a validation error and no expense is created
+    When "Alex" calls MCP tool "get_venmo_settle_link" for "Tokyo Trip"
+    Then the tool returns an error explaining Venmo links are USD-only
+
+  Scenario: Excluded sensitive surfaces are never exposed as MCP tools
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When Gemini calls MCP "tools/list" with Alex's token
+    Then no tool exposes statement import drafts, receipt image binaries, avatars, push subscriptions, group invites, admin maintenance, or hard deletes
+
+  Scenario: Write tool annotations, idempotent restore_expense, and audit trail
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When Gemini inspects MCP tool annotations
+    Then read tools have readOnlyHint true and write tools "add_expense", "update_expense", "delete_expense", "add_refund", "record_settlement", and "confirm_recurring_bill" have destructiveHint true
+    And "restore_expense" has destructiveHint false and idempotentHint true
+    When "Alex" creates an expense via "add_expense", soft-deletes it via "delete_expense", restores it twice via "restore_expense"
+    Then both restore calls succeed without error, the expense is active, and the actions appear in the group's activity log attributed to "Alex"

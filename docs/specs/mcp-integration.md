@@ -1,0 +1,367 @@
+# Remote MCP Server & Gemini Connected Apps Integration
+
+> Tracking issue: [#173](https://github.com/nathanperkins/splitledger/issues/173)
+
+This specification defines SplitLedger's **remote, stateless Streamable HTTP Model Context Protocol (MCP) server** (`/mcp`) and its **OAuth 2.1 authorization server** (`/oauth/*`, `/.well-known/*`), enabling household users to connect SplitLedger directly to the **Gemini web/mobile app and agent/task mode** via [Custom Connected Apps](https://support.google.com/gemini/answer/17209137?hl=en) (and local MCP tools such as MCP Inspector in non-production environments).
+
+---
+
+## 1. Goals, Audience & Non-Goals
+
+### Goals
+- **Zero extra infrastructure:** Run `/mcp` and OAuth 2.1 directly inside SplitLedger's single Go binary behind the existing GCP Always Free `e2-micro` + SQLite + Cloudflare Tunnel setup (\$0/month additional cost; no extra sidecar or Cloud Run service).
+- **Zero extra Gemini API spend:** Tool calls run under each caller's own Gemini account quota rather than SplitLedger's `GEMINI_API_KEY`.
+- **Same invariants & trust boundary:** Reuse SplitLedger's existing `*server` handler logic, SQLite transactions, exact integer minor-unit math, group membership checks, `ALLOWED_EMAILS` allowlist, maintenance-mode enforcement, and `activity_logs` audit trail.
+- **Household-first onboarding:** One-time link flow (`gemini.google.com → Connectors → + Custom → https://<domain>/mcp`) using RFC 7591 Dynamic Client Registration (DCR) so household members do not configure client IDs or secrets manually.
+
+### Non-Goals (v1)
+- Public Google Connected Console catalog submission, privacy policy hosting, or app review (household / `ALLOWED_EMAILS` only).
+- Third-party hosted MCP clients in production (production DCR allowlists Google redirect URIs only; expanding the allowlist for other clients such as Claude or ChatGPT is deferred until requested).
+- Android `AppFunctions` (SplitLedger is a cross-platform PWA, not a native Android binary).
+- Exposing private statement import drafts, receipt image binaries, avatars, push subscriptions, group invites, or admin/maintenance endpoints via MCP.
+- Per-group consent checkboxes on the OAuth screen (tokens cover all groups the caller belongs to, enforced live on every call).
+- Sandboxed iframe UI widgets (`meta.ui.resourceUri`) — deferred as optional Phase 2 follow-up.
+- In-app "Connected AI Apps" management UI — specified in Section 6 (API ships in v1; UI ships as a small follow-up PR).
+
+---
+
+## 2. Configuration & Feature Gate
+
+MCP and OAuth 2.1 endpoints are **opt-in and fail-closed**:
+
+| Environment Variable | Default | Purpose |
+|---|---|---|
+| `MCP_ENABLED` | `false` | Enables `/.well-known/oauth-*`, `/oauth/*`, `/mcp`, and `/api/auth/oauth-apps*`. When `false`, those paths **must return `404 Not Found`** (never falling through to `mountSPA` `web/dist/index.html`). |
+| `PUBLIC_URL` | *(empty)* | Canonical public origin for OAuth metadata `issuer`, RFC 9728 `resource`, and PWA deep links (e.g. `https://ledger.example.com`, no trailing slash). **Required** when `MCP_ENABLED=true`. |
+| `DEV_AUTH` | `false` | Unchanged; strictly forbidden in `ENV=production`. Never bypasses OAuth Bearer auth on `/mcp`. |
+
+### Startup Validation
+When `MCP_ENABLED=true`:
+1. `PUBLIC_URL` must be a valid URL with no path, query, or fragment (trimmed of any trailing `/`).
+2. When `ENV=production`, `PUBLIC_URL` must use `https://` and Google OAuth (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL`) must be configured (respecting `ALLOWED_EMAILS` fail-closed rules in [architecture.md](./architecture.md)).
+3. When `ENV != "production"`, `http://localhost:<port>` / `http://127.0.0.1:<port>` is permitted for local MCP Inspector testing.
+4. Any invalid configuration fails fast at server startup with an explicit error message.
+
+### SPA Fallback Guard
+Because `cmd/server/main.go` (`mountSPA`) serves `web/dist/index.html` with `200 OK` for unmatched `GET`/`HEAD` paths outside `/api/*`, `mountSPA` (or explicit disabled route guards) must return `404 Not Found` for `/.well-known/oauth-*`, `/oauth/*`, and `/mcp` when `MCP_ENABLED=false` (and for unknown subpaths like `/.well-known/oauth-protected-resource/<other>` even when enabled).
+
+---
+
+## 3. Transport, Middleware & Protocol
+
+- **Endpoint:** `POST /mcp` (and standard SDK handling for protocol negotiation) on the main SplitLedger HTTP server.
+- **SDK:** Official Go MCP SDK (`github.com/modelcontextprotocol/go-sdk/mcp`).
+- **Mode:** `StreamableHTTPOptions{Stateless: true}` so the server speaks the stateless `2026-07-28` MCP Streamable HTTP spec while remaining backward-compatible with `2025-11-25` clients.
+- **Authentication:** Requires `Authorization: Bearer <access_token>`. Unauthenticated or invalid/expired tokens return `401 Unauthorized` with:
+  ```http
+  WWW-Authenticate: Bearer realm="splitledger", resource_metadata="<PUBLIC_URL>/.well-known/oauth-protected-resource"
+  ```
+- **No cookie auth on `/mcp`:** Global `AuthMiddleware` (`internal/auth/context.go`) attaches cookie users to `r.Context()` for browser routes. The `/mcp` middleware **must ignore and clear any pre-attached cookie user** and authenticate strictly via `Authorization: Bearer <token>`, eliminating cross-site cookie CSRF against MCP.
+- **CSRF middleware scoping:** Today `internal/api/router.go` mounts `csrfOriginMiddleware` globally on the root Chi router (blocking every `POST` with `Sec-Fetch-Site: cross-site` or `Origin` host mismatch). PR 2 must scope `csrfOriginMiddleware` to cookie-authenticated `/api/*` routes and `POST /oauth/authorize/decision`, while applying explicit per-endpoint rules to:
+  - **`/mcp`:** Allow non-browser requests with no `Origin` header; reject requests with an `Origin` header whose exact scheme, host, and port do not match `PUBLIC_URL` (`403 Forbidden`).
+  - **`/oauth/register`, `/oauth/token`, `/oauth/revoke`:** Accept non-browser and browser-based OAuth client requests (e.g., MCP Inspector on `http://localhost:6274` calling `http://localhost:8080` in non-production) without cookie CSRF checks; enforce CORS headers strictly for allowlisted origins in non-prod only (no wildcard `Access-Control-Allow-Origin: *` with credentials).
+- **Maintenance mode:** `/mcp` must respect SplitLedger's maintenance mode (returning `503 Service Unavailable` when maintenance mode is active, rather than being bypassed by `isMaintenanceBypassRequest`'s non-`/api/` check in `internal/api/maintenance.go`).
+
+---
+
+## 4. OAuth 2.1 Authorization Server
+
+SplitLedger acts as an **OAuth 2.1 Authorization Server** using **Google OAuth2 (`internal/auth/oauth.go`)** strictly as the upstream identity provider — Google access tokens and `splitledger_session` cookies are never exposed to MCP clients.
+
+References: [Connected Apps Platform OAuth 2.1 Guide](https://developers.google.com/connected-apps/mcp/oauth), RFC 9728, RFC 8414, RFC 8707, RFC 7591, RFC 7636, RFC 7009.
+
+### 4.1 Discovery Metadata Endpoints (public, HTTP 200 JSON)
+
+1. **`GET /.well-known/oauth-protected-resource/mcp`** (RFC 9728 §3.3 path-scoped) and convenience root alias **`GET /.well-known/oauth-protected-resource`**:
+   ```json
+   {
+     "resource": "<PUBLIC_URL>/mcp",
+     "authorization_servers": ["<PUBLIC_URL>"],
+     "scopes_supported": ["ledger:read", "ledger:write"],
+     "bearer_methods_supported": ["header"]
+   }
+   ```
+   Unknown `/.well-known/oauth-protected-resource/<other>` paths return `404 Not Found`.
+
+2. **`GET /.well-known/oauth-authorization-server`**:
+   ```json
+   {
+     "issuer": "<PUBLIC_URL>",
+     "authorization_endpoint": "<PUBLIC_URL>/oauth/authorize",
+     "token_endpoint": "<PUBLIC_URL>/oauth/token",
+     "registration_endpoint": "<PUBLIC_URL>/oauth/register",
+     "revocation_endpoint": "<PUBLIC_URL>/oauth/revoke",
+     "response_types_supported": ["code"],
+     "grant_types_supported": ["authorization_code", "refresh_token"],
+     "code_challenge_methods_supported": ["S256"],
+     "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
+     "scopes_supported": ["ledger:read", "ledger:write"]
+   }
+   ```
+
+Both endpoints return `Cache-Control: public, max-age=300` and HTTP `200 OK` without requiring authentication.
+
+### 4.2 Dynamic Client Registration (`POST /oauth/register`, RFC 7591)
+
+- Accepts JSON registration requests containing `client_name`, `redirect_uris`, optional `grant_types`, `response_types`, `scope`, and `token_endpoint_auth_method`.
+- **Auth method defaults & validation:**
+  - Supported values: `"none"` (public PKCE client), `"client_secret_post"`, and `"client_secret_basic"`.
+  - When omitted, defaults to `"client_secret_basic"` per RFC 7591 §2.
+  - Any unsupported value returns `400 Bad Request` (`invalid_client_metadata`).
+  - Confidential clients receive a generated opaque `client_secret` (returned once; only its SHA-256 hash is stored).
+- **Strict Redirect URI Allowlist:** Every URI in `redirect_uris` must pass strict parsing and match one of:
+  - Production & all environments (exact host, HTTPS scheme, default port 443 only, non-empty path segment after prefix):
+    - `https://oauth-redirect.googleusercontent.com/r/<non-empty>`
+    - `https://oauth-redirect.googleusercontent.com/a/<non-empty>`
+    - `https://oauth-redirect-sandbox.googleusercontent.com/r/<non-empty>`
+    - `https://oauth-redirect-sandbox.googleusercontent.com/a/<non-empty>`
+    - `https://oauth-redirect-test.googleusercontent.com/r/<non-empty>`
+    - `https://oauth-redirect-test.googleusercontent.com/a/<non-empty>`
+  - Non-production only (`ENV != "production"`):
+    - `http://localhost:<port>/<path>` or `http://127.0.0.1:<port>/<path>` (exact host check — rejecting lookalikes like `localhost.evil.com`).
+  - Reject any URI containing userinfo, fragments (`#`), query strings (`?`), backslashes (`\`), raw or percent-encoded traversal (`..`, `%2e`, `%2f`), or wildcards with `400 Bad Request` (`invalid_redirect_uri`).
+- Caps `client_name` length (120 chars), escapes it on the consent screen, and stores an opaque `client_id` in `oauth_clients`.
+- Enforces strict per-IP rate limiting (Section 8).
+
+### 4.3 Authorization & Consent Flow (`GET /oauth/authorize`, `POST /oauth/authorize/decision`)
+
+1. Validates:
+   - `client_id` exists and `redirect_uri` matches one of that client's registered allowlisted URIs exactly.
+   - `response_type=code`.
+   - `code_challenge_method=S256` and non-empty `code_challenge`.
+   - Optional `resource` (RFC 8707): if present, must equal `<PUBLIC_URL>/mcp`; otherwise reject with `invalid_target`.
+   - Optional `scope`: space-delimited subset of `ledger:read`, `ledger:write`; defaults to `ledger:read ledger:write`.
+   - Rejects invalid `client_id`, `redirect_uri`, PKCE, or `resource` with a **local `400` HTML error page** — **never** redirects to an unverified URI.
+2. **Unauthenticated login redirect (no open-redirect `return_to`):**
+   - If the browser lacks a valid `splitledger_session` cookie (authenticated non-stub user), persists the validated authorization request in a short-lived server-side pending record (10-minute TTL, opaque random `pending_auth_id`) and sets a signed `HttpOnly`, `SameSite=Lax`, `Secure` (in prod) cookie scoped to `/api/auth/google/callback` + `/oauth/authorize`, then redirects to `/api/auth/google/login`.
+   - **Never** accept an arbitrary `return_to` URL in query parameters. On successful Google OAuth callback (after `ALLOWED_EMAILS` validation), if a valid pending-auth cookie is present, clear it and redirect strictly to `/oauth/authorize?pending=<pending_auth_id>`.
+3. Renders a clean, self-contained HTML **consent page** (strict CSP, `X-Frame-Options: DENY`, `Cache-Control: no-store`):
+   - Displays the escaped `client_name`, signed-in user email, and redirect host.
+   - Includes a per-request **CSRF token** bound to a double-submit `HttpOnly` cookie, `user_id`, and `pending_auth_id` (since `SessionManager` cookies are stateless `{uid, exp}`).
+   - Shows scope checkboxes:
+     - **`ledger:read`** — View groups, balances, expenses, spending summaries, recurring bills, and Venmo links *(required, always checked)*.
+     - **`ledger:write`** — Create/edit/soft-delete/restore expenses, add refunds, confirm recurring bills, and record settlements *(checked by default; user may uncheck for read-only access)*.
+   - Includes clear **Allow** and **Cancel** buttons and notes that data returned to the connected AI app leaves SplitLedger and may be stored in that AI app's history.
+   - **CSP `form-action`:** Includes `'self'` plus all allowlisted redirect origins (`https://oauth-redirect.googleusercontent.com`, `https://oauth-redirect-sandbox.googleusercontent.com`, `https://oauth-redirect-test.googleusercontent.com`, and in non-prod `http://localhost:*` / `http://127.0.0.1:*`), because browsers enforce `form-action` on `302` redirect targets after `POST`.
+4. On **Cancel**: consumes the pending record and redirects to `redirect_uri` with `error=access_denied` and original `state`.
+5. On **Allow**:
+   - Verifies CSRF token, `user_id` match, and non-expired `pending_auth_id`, then atomically consumes the pending record.
+   - Generates a cryptographically random authorization code (32 bytes, base64url), stores only its **SHA-256 hash** with `code_challenge`, granted scopes, `user_id`, `client_id`, `redirect_uri`, `resource`, and **5-minute expiry** in `oauth_auth_codes`.
+   - Redirects to `redirect_uri?code=<code>&state=<state>`.
+
+### 4.4 Token Exchange & Refresh (`POST /oauth/token`)
+
+Accepts `application/x-www-form-urlencoded` and always responds with `Cache-Control: no-store` and `Pragma: no-cache`:
+
+- **Client authentication (both grants):**
+  - Enforces the client's registered `token_endpoint_auth_method`:
+    - `"none"`: requires `client_id` in form body and **rejects** any supplied `client_secret`.
+    - `"client_secret_post"`: requires `client_id` and `client_secret` in form body; constant-time SHA-256 hash compare.
+    - `"client_secret_basic"`: parses HTTP Basic Auth with RFC 6749 §2.3.1 `application/x-www-form-urlencoded` decoding; constant-time SHA-256 hash compare.
+  - Rejects mismatched auth methods or bad secrets with `401 invalid_client`.
+- **RFC 8707 `resource` validation:** if supplied on `/oauth/token`, must equal `<PUBLIC_URL>/mcp`; otherwise reject with `400 invalid_target`.
+- **`grant_type=authorization_code`**:
+  - Validates `code_verifier` format per RFC 7636 §4.1 (`43–128` characters matching `[A-Za-z0-9\-._~]`).
+  - Looks up SHA-256 hash of `code`:
+    - If `used_at IS NOT NULL` (**code replay**): immediately revoke any `oauth_tokens` grant minted from that authorization code (OAuth 2.1 §4.1.2) and return `400 invalid_grant`.
+    - Rejects missing or expired codes with `400 invalid_grant`.
+  - Atomically marks `used_at = now` inside a SQLite transaction.
+  - Verifies exact `client_id` and `redirect_uri` match.
+  - Verifies `BASE64URL(SHA256(code_verifier)) == code_challenge` in constant time.
+  - Re-checks that the user exists, is non-stub, and still passes `ALLOWED_EMAILS` (if configured).
+  - Issues:
+    - **Access token:** opaque 32-byte random token, **1-hour TTL** (`expires_in: 3600`).
+    - **Refresh token:** opaque 32-byte random token, **90-day sliding TTL**.
+  - Stores only **SHA-256 hashes** of both tokens in `oauth_tokens` (recording `source_code_hash` for replay revocation).
+- **`grant_type=refresh_token`**:
+  - Looks up SHA-256 hash of `refresh_token`; verifies `client_id` match, `revoked_at IS NULL`, and `refresh_expires_at > now`.
+  - Optional `scope` parameter: must be a subset of the grant's originally authorized scopes (downscoping allowed; escalation rejected with `400 invalid_scope`).
+  - Re-checks user exists, is non-stub, and still passes `ALLOWED_EMAILS`.
+  - **Non-rotating refresh token (required by Gemini Connected Apps for persistent linking):** generates a **new** 1-hour access token, replaces `access_token_hash` in place (immediately invalidating the prior access token), extends `refresh_expires_at` to `now + 90 days`, and **returns the exact same `refresh_token` value** in the JSON response.
+  - Updates `last_used_at` on both `oauth_tokens` and `oauth_clients`.
+
+### 4.5 Token Revocation (`POST /oauth/revoke`, RFC 7009)
+
+- Authenticates the calling client using its registered `token_endpoint_auth_method` (RFC 7009 §2.1).
+- Accepts `token` (access or refresh token) and optional `token_type_hint`.
+- Looks up by SHA-256 hash and **only if `grant.client_id == caller_client_id`** marks the grant revoked (`revoked_at = now`).
+- Always returns `200 OK` for valid authenticated requests (even if token is unknown, already revoked, or belongs to another client) so callers cannot probe token existence.
+
+### 4.6 Per-Request Validation Rules on `/mcp`
+
+On every MCP request:
+1. Ignore any cookie user pre-attached by global `AuthMiddleware`.
+2. Check maintenance mode; return `503 Service Unavailable` when active.
+3. Extract `Authorization: Bearer <token>` and look up `SHA256(token)` in `oauth_tokens`.
+4. Reject with `401` (with `WWW-Authenticate` header) if missing, revoked, or expired (`access_expires_at <= now`).
+5. Verify the owning user exists, `is_stub == 0`, and **still matches `ALLOWED_EMAILS`** (when `ALLOWED_EMAILS` is non-empty).
+6. Attach the user and granted scopes to `context.Context`.
+7. Update `last_used_at` (throttled to at most once per minute per grant to avoid unnecessary SQLite writes).
+8. For every tool call, verify the required scope (`ledger:read` or `ledger:write`) — return an MCP error with `insufficient_scope` if lacking — and execute against the user's **live group membership** (`403` / forbidden error for non-members).
+
+---
+
+## 5. SQLite Schema (`oauth_*` tables)
+
+A future migration (`022_oauth_mcp.sql`) will introduce:
+
+- **`oauth_clients`**:
+  - `id TEXT PRIMARY KEY` (opaque client ID)
+  - `client_name TEXT NOT NULL`
+  - `client_secret_hash TEXT` (nullable for public PKCE clients; SHA-256 hex)
+  - `redirect_uris_json TEXT NOT NULL`
+  - `token_endpoint_auth_method TEXT NOT NULL`
+  - `created_at TEXT NOT NULL`
+  - `last_used_at TEXT`
+- **`oauth_pending_auths`** (short-lived server-side pending login/consent state):
+  - `id TEXT PRIMARY KEY` (opaque pending ID)
+  - `client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE`
+  - `redirect_uri TEXT NOT NULL`
+  - `state TEXT NOT NULL`
+  - `scope TEXT NOT NULL`
+  - `code_challenge TEXT NOT NULL`
+  - `resource TEXT`
+  - `expires_at TEXT NOT NULL`
+  - `created_at TEXT NOT NULL`
+- **`oauth_auth_codes`**:
+  - `code_hash TEXT PRIMARY KEY` (SHA-256 hex)
+  - `client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE`
+  - `user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`
+  - `redirect_uri TEXT NOT NULL`
+  - `scope TEXT NOT NULL`
+  - `code_challenge TEXT NOT NULL`
+  - `resource TEXT`
+  - `expires_at TEXT NOT NULL`
+  - `used_at TEXT`
+  - `created_at TEXT NOT NULL`
+- **`oauth_tokens`**:
+  - `id TEXT PRIMARY KEY` (grant ID shown in Connected AI Apps management API)
+  - `client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE`
+  - `user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`
+  - `source_code_hash TEXT` (for OAuth 2.1 replay revocation)
+  - `scope TEXT NOT NULL`
+  - `access_token_hash TEXT NOT NULL UNIQUE` (SHA-256 hex)
+  - `refresh_token_hash TEXT NOT NULL UNIQUE` (SHA-256 hex)
+  - `access_expires_at TEXT NOT NULL`
+  - `refresh_expires_at TEXT NOT NULL`
+  - `revoked_at TEXT`
+  - `created_at TEXT NOT NULL`
+  - `last_used_at TEXT`
+
+Indexes on `oauth_tokens(user_id, revoked_at)`, `oauth_tokens(source_code_hash)`, `oauth_tokens(access_expires_at)`, `oauth_auth_codes(expires_at)`, and `oauth_pending_auths(expires_at)`. Expired/used codes, expired pending auths, long-revoked tokens, and unused `oauth_clients` (`last_used_at IS NULL` older than 24 hours) are pruned opportunistically (no background daemon required).
+
+---
+
+## 6. In-App Connected AI Apps Management API
+
+Shipped in v1 alongside OAuth (with a small "Connected AI Apps" + "Copy MCP URL" UI following in a separate PR):
+
+- `GET /api/auth/oauth-apps` (cookie-authenticated, own user only): lists active (non-revoked, non-expired refresh) grants with `{ id, client_name, scope, created_at, last_used_at, refresh_expires_at }`. Never returns token hashes or secrets.
+- `DELETE /api/auth/oauth-apps/{grantId}` (cookie-authenticated, verifies `grant.user_id == currentUser.id`): immediately sets `revoked_at = now` so the next MCP or refresh call fails with `401`.
+
+---
+
+## 7. Curated MCP Tool Surface
+
+Rather than dumping all 50+ REST endpoints from `api/openapi.json`, `/mcp` exposes a curated set of **15 semantic tools** implemented as thin wrappers inside `internal/api` calling existing `*server` handler methods with `auth.WithUser(ctx, user)` (adding a focused query helper where needed for `search_expenses` filtering/pagination).
+
+### 7.1 Server Instructions
+At initialization, the MCP server advertises explicit `Instructions` guiding models to:
+- Call `list_groups` first when group IDs or member IDs/names are unknown.
+- Pass human-readable decimal amounts (never pre-multiply into cents/minor units); the server handles exact conversion for `USD` (2 decimals) and `JPY` (0 decimals).
+- Treat `possible_duplicate` responses from `add_expense` seriously — surface the matching expense(s) to the user and only retry with `force: true` after confirmation.
+- Confirm before calling destructive or settlement tools (`add_expense`, `update_expense`, `delete_expense`, `add_refund`, `record_settlement`, `confirm_recurring_bill`).
+- Include clickable SplitLedger web URLs returned in tool results when summarizing items.
+
+### 7.2 Monetary & Identifier Conventions
+- **Amounts:** Tool inputs accept decimal strings or numbers (e.g. `"42.50"` for `USD`, `"1500"` for `JPY`), validated strictly to the currency's minor-unit precision (rejecting excess decimals like `"10.5"` in `JPY` or `"10.123"` in `USD` — never rounding silently). Tool outputs include both formatted display strings (e.g. `"$42.50"`) and integer `amount_minor` + `currency`.
+- **Group & member resolution:** Tools accept either `user_id` or case-insensitive unique display name / email within the group; ambiguous names return a clear structured error listing matching members so the model asks the user to clarify.
+- **Dates:** Strictly `YYYY-MM-DD` calendar dates (`Temporal.PlainDate` semantics, zero timezone drift).
+- **Deep links:** Tool responses include `url` built from `PUBLIC_URL` (e.g., `<PUBLIC_URL>/groups/{groupId}/expenses/{expenseId}` or `<PUBLIC_URL>/groups/{groupId}/ledger`).
+
+### 7.3 Read Tools (`scope: ledger:read`, `readOnlyHint: true`, `destructiveHint: false`)
+
+| Tool | Purpose & Notes |
+|---|---|
+| `list_groups` | Lists all groups the caller belongs to with `id`, `name`, `primary_currency`, `default_split`, and member list (`id`, `name`, `email`, `is_stub`). |
+| `get_group_summary` | Returns exact per-member net balances (`OpenCycleNet == LifetimeNet`), suggested transfers, and recent open-cycle ledger items (capped limit, default 25, max 100). |
+| `search_expenses` | Searches/filters a group's expenses & refunds by query text/amount, tag, category, `date_from`/`date_to`, `payer`, or `settled` status, with pagination (`limit`, `cursor`). *(Backed by a dedicated filter/pagination helper rather than `getLedgerInput`, which only supports basic feed reads.)* |
+| `get_expense_detail` | Full detail for one expense including splits, optional `items[]`/`tax`/`tip`, linked refunds, comments, reactions, FX metadata, and chronological edit history. Excludes raw receipt image bytes. |
+| `get_monthly_spending` | Tag- and category-based net spending breakdown for a given `month` (`YYYY-MM`). |
+| `list_recurring_bills` | Lists active recurring rules and current due/upcoming/linked status for a group. |
+| `check_duplicate_expenses` | Runs SplitLedger's duplicate detector for a candidate `{ date, amount, currency, payee, description }`. |
+| `get_venmo_settle_link` | Generates a Venmo settle-up link for a `USD` group (returns a clear error explaining Venmo is `USD`-only for non-`USD` groups, matching [multi-currency-fx.md](./multi-currency-fx.md)). |
+
+### 7.4 Write Tools (`scope: ledger:write`, `readOnlyHint: false`)
+
+All write tools record standard `activity_logs` entries attributed to the authenticated user and preserve all settlement-line and zero-sum invariants.
+
+| Tool | Annotations | Purpose & Notes |
+|---|---|---|
+| `add_expense` | `destructiveHint: true` | Creates an expense. Inputs: `group_id`, `payee`, `amount`, `currency`, `paid_by`, optional `description`, `date` (defaults to server UTC today when omitted), `split_mode` (defaults to group default split when omitted), `splits[]` (`{ member, amount \| percent \| shares }`), `tags[]`, `category`, `fx_rate` (manual FX override for foreign-currency expenses), optional `items[]` (`{ name, amount, quantity (default 1), assigned_to[] }`), `tax`, `tip`, and `force` (boolean). **Duplicate guard:** automatically runs duplicate detection before insert; if a likely duplicate exists and `force` is not `true`, does **not** create the expense and returns `{ status: "possible_duplicate", matches: [...] }`. |
+| `update_expense` | `destructiveHint: true` | Edits an existing expense (same optional field contracts as `add_expense`; supports post-settlement edits generating adjustment cards, just like the PWA). |
+| `delete_expense` | `destructiveHint: true` | Soft-deletes an expense (recoverable via `restore_expense`). Hard delete is never exposed. |
+| `restore_expense` | `destructiveHint: false`, `idempotentHint: true` | Restores a soft-deleted expense. The MCP wrapper treats an already-active expense as a successful no-op (instead of surfacing `handleRestoreExpense`'s `409 Conflict`). |
+| `add_refund` | `destructiveHint: true` | Creates a linked full, proportional, or custom/itemized refund against an existing expense (including pending/confirmed status and non-payer recipient support). |
+| `record_settlement` | `destructiveHint: true` | Records a partial or full settlement between group members, advancing settlement checkpoints cleanly. |
+| `confirm_recurring_bill` | `destructiveHint: true` | Confirms a due recurring bill instance. Inputs: `group_id`, `rule_id`, `expected_run_date` (required `YYYY-MM-DD` to prevent double-confirming a cycle), and optional overrides (`amount`, `date`, `paid_by`, `note`). |
+
+*(When `ledger:write` is not present on the caller's token, `tools/list` omits write tools and direct write calls return an `insufficient_scope` error.)*
+
+### 7.5 Explicitly Excluded from MCP
+To minimize data exposure and prompt-injection blast radius, the following never appear on `/mcp`:
+- Statement import & private drafts (`/api/groups/*/imports/*`, `/api/imports/*`) — sensitive raw bank/credit card data.
+- Receipt image binary downloads (`/api/attachments/*`) and uploads.
+- User profile avatar uploads/management.
+- Web Push subscriptions and VAPID config.
+- Group creation, deletion, member merge, or invite token creation/acceptance.
+- Admin/maintenance endpoints (`/api/admin/*`).
+- Any hard-delete operation.
+
+---
+
+## 8. Security, Rate Limiting & Cloudflare Compatibility
+
+### Security Controls
+- **Token storage:** Only SHA-256 hashes of authorization codes, access tokens, refresh tokens, and client secrets are persisted in SQLite (protecting GCS Litestream backups from replay).
+- **Allowlist enforcement at every step:** `ALLOWED_EMAILS` is checked during Google login, authorization code exchange, token refresh, **and** every `/mcp` request — removing an email immediately cuts off existing MCP tokens.
+- **No confused deputy / prompt injection containment:**
+  - Read (`ledger:read`) and write (`ledger:write`) scopes are separated and user-selectable at consent time.
+  - All mutating/irreversible write tools (except idempotent `restore_expense`) carry `destructiveHint: true` (triggering Gemini's explicit user confirmation prompt).
+  - Sensitive banking/statement drafts and hard deletes are completely unreachable from MCP.
+- **Redirect URI pinning:** `POST /oauth/register` strictly rejects any redirect URI outside the allowlist (Section 4.2).
+- **Pending-auth state instead of `return_to`:** Login redirects use opaque server-stored pending records, preventing open-redirect/login-CSRF attacks.
+- **Consent page hardening:** Escaped client metadata, double-submit CSRF cookie bound to `user_id` + `pending_auth_id`, strict CSP with allowlisted `form-action` origins, `X-Frame-Options: DENY`, `Cache-Control: no-store`.
+- **No sensitive logging:** Never log bearer tokens, refresh tokens, authorization codes, client secrets, or `code_verifier`.
+
+### Rate Limiting (coordinates with [#170](https://github.com/nathanperkins/splitledger/issues/170))
+Existing `receiptRateLimiter` instances in `internal/api/receipts.go` are keyed strictly by `userID`. For unauthenticated OAuth endpoints behind `cloudflared` (where `r.RemoteAddr` is always `127.0.0.1`), add a **trusted-proxy IP extractor** that reads `CF-Connecting-IP` **only** when `r.RemoteAddr` is loopback (`127.0.0.1`/`::1`) or a configured trusted proxy (bucketing IPv6 addresses by `/64`):
+- `POST /oauth/register` (per-IP, tight — e.g., 10/hour)
+- `POST /oauth/token` & `POST /oauth/revoke` (per-IP, e.g., 60/min)
+- `POST /mcp` (per-user, e.g., 120/min)
+
+### Privacy Notice (Gemini Consumer Requirements)
+Gemini Custom Connected Apps require a **personal** Google Account (US, English, 18+) with **Gemini History enabled**. Any data returned by MCP tools (merchant names, amounts, member names, notes, categories/tags) is sent to Google's servers and may appear in chat/task history.
+
+### Cloudflare Compatibility Checklist
+- **No Cloudflare Access** layer in front of `/.well-known/*`, `/oauth/*`, or `/mcp` (consistent with [deployment.md](../deployment.md)).
+- **Bot Fight Mode** must be **Off** on Free plans (it cannot be bypassed by WAF Skip rules and breaks automated OAuth/MCP discovery).
+- **AI Crawler and Agent access policies → Agents** (and Personal Agents) set to **`Allow (do not block)`**.
+- **Cache rules** must not cache `/oauth/*` or `/mcp`.
+- During rollout, inspect **Domain → Security → Analytics → Events** to verify zero Cloudflare challenges against Google's requests.
+
+---
+
+## 9. Phased Delivery & Validation
+
+1. **PR 1 (this spec):** `docs/specs/mcp-integration.md`, `specs/09_mcp_integration.feature`, and `docs/specs/README.md` update.
+2. **PR 2 (OAuth 2.1 + migration):** `022_oauth_mcp.sql`, `MCP_ENABLED`/`PUBLIC_URL` startup validation, `mountSPA` `404` guards, scoped `csrfOriginMiddleware`, discovery metadata, DCR, server-side pending-auth Google login integration, consent UI, token/refresh/revoke endpoints, `/api/auth/oauth-apps` management endpoints, trusted-proxy IP rate limits, and unit/BDD security tests.
+3. **PR 3 (MCP server + read tools):** `modelcontextprotocol/go-sdk/mcp` stateless `/mcp` handler, Bearer middleware (ignoring cookie user + enforcing maintenance mode), `Origin` validation, `tools/list` scope filtering, and the 8 read tools (including `search_expenses` filter/pagination helper) + BDD tests.
+4. **PR 4 (MCP write tools + itemized `add_expense`):** The 7 write tools (`add_expense` with default split, auto-duplicate guard, optional `items[]`/`tax`/`tip`/`fx_rate`; `update_expense`; `delete_expense`; idempotent `restore_expense`; `add_refund`; `record_settlement`; `confirm_recurring_bill` with `expected_run_date`) + BDD tests.
+5. **Follow-up PR (optional lightweight UI):** "Connected AI Apps" list with Revoke button and a 1-click "Copy Gemini MCP link" + 3-step setup helper in SplitLedger Settings.
+
+### Rollout Validation
+1. Local validation with `npx @modelcontextprotocol/inspector` (using `ENV=development`, `MCP_ENABLED=true`, `PUBLIC_URL=http://localhost:8080`).
+2. Deploy to `e2-micro` behind Cloudflare Tunnel with `MCP_ENABLED=true` and `PUBLIC_URL=https://<domain>`.
+3. Verify in **Gemini Developer Mode** and connect via `gemini.google.com → Connectors → + Custom → https://<domain>/mcp`.
+4. Test read + write confirmations (`@SplitLedger`) on web and mobile, and check Cloudflare **Security → Analytics → Events** for clean pass-through.
