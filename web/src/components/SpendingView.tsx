@@ -449,6 +449,8 @@ export function SpendingView({
 
   const showTrendsCard =
     Boolean(groupId) && (trendsLoading || Boolean(trendsError) || trends !== null);
+  const showSummarySections = Boolean(summary && (summaryMatchesFilters || !error));
+  const isStaleSummary = !summaryMatchesFilters && loading;
 
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
@@ -521,6 +523,237 @@ export function SpendingView({
         <div className="alert alert-danger" role="alert">
           {error}
         </div>
+      )}
+
+      {loading && !summary ? (
+        <div className="card">
+          <p className="muted" style={{ margin: 0 }}>
+            Loading monthly spending…
+          </p>
+        </div>
+      ) : showSummarySections && summary ? (
+        <div
+          className={`spending-stat-grid spending-stale-region${isStaleSummary ? ' is-loading' : ''}`}
+          aria-busy={isStaleSummary ? true : undefined}
+        >
+          <article className="card spending-stat-card">
+            <div className="spending-stat-label">Gross Spend</div>
+            <div className="spending-stat-value mono tabular">
+              {formatMinor(summary.gross_spend_minor, groupCurrency)}
+            </div>
+            <div className="spending-stat-sub">
+              {involvedOnly ? 'Expenses involving you' : 'Non-deleted expenses'}
+            </div>
+          </article>
+
+          <article className="card spending-stat-card">
+            <div className="spending-stat-label">Confirmed Refunds</div>
+            <div className="spending-stat-value mono tabular tone-pos">
+              {summary.confirmed_refunds_minor > 0
+                ? `-${formatMinor(summary.confirmed_refunds_minor, groupCurrency)}`
+                : formatMinor(0, groupCurrency)}
+            </div>
+            <div className="spending-stat-sub">Subtracted from Net Spend</div>
+          </article>
+
+          <article className="card spending-stat-card spending-stat-card-net">
+            <div className="spending-stat-label">Net Spend</div>
+            <div className="spending-stat-value mono tabular">
+              {formatMinor(summary.net_spend_minor, groupCurrency)}
+            </div>
+            <div className="spending-stat-sub">Gross minus Confirmed</div>
+          </article>
+
+          <article className="card spending-stat-card">
+            <div className="spending-stat-label">Pending Returns</div>
+            <div className="spending-stat-value mono tabular tone-warn">
+              {formatMinor(summary.pending_refunds_minor, groupCurrency)}
+            </div>
+            <div className="spending-stat-sub">Excluded from Net Spend</div>
+          </article>
+        </div>
+      ) : null}
+
+      {showTrendsCard && (
+        <article
+          className={`card stack-sm spending-trends-card${trendsLoading && trends ? ' is-refreshing' : ''}`}
+          aria-labelledby="spending-trends-heading"
+          aria-busy={trendsLoading}
+        >
+          <div className="spending-trends-header">
+            <div>
+              <h3 id="spending-trends-heading" className="history-heading">
+                Spending Trends
+              </h3>
+              {trendRangeLabel && (
+                <p className="spending-trends-range muted">{trendRangeLabel}</p>
+              )}
+            </div>
+
+            <div
+              className="spending-trends-window"
+              role="group"
+              aria-label="Trend window"
+            >
+              {TREND_WINDOW_OPTIONS.map((win) => (
+                <button
+                  key={win}
+                  type="button"
+                  className="chip spending-trends-window-btn"
+                  aria-pressed={trendMonths === win}
+                  onClick={() => onChangeTrendMonths(win)}
+                >
+                  {win}M
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {trendsError && (
+            <div className="alert alert-danger" role="alert">
+              {trendsError}
+            </div>
+          )}
+
+          {trendsLoading && !trends ? (
+            <p className="muted spending-trends-empty">Loading spending trends…</p>
+          ) : trends && trendPoints.length > 0 ? (
+            <>
+              <div className="spending-trends-summary">
+                <span className="spending-trends-avg">
+                  <span className="muted">{trends.months}-month avg:</span>
+                  <strong className="mono tabular">
+                    {formatMinor(trends.average_net_spend_minor, groupCurrency)}
+                  </strong>
+                </span>
+                {trendDelta && (
+                  <span
+                    className={`spending-trends-delta tabular${
+                      trendDelta.direction === 'down'
+                        ? ' tone-pos'
+                        : trendDelta.direction === 'up'
+                          ? ' tone-neg'
+                          : ' muted'
+                    }`}
+                  >
+                    <span aria-hidden="true">{trendDelta.symbol}</span>{' '}
+                    {trendDelta.label}
+                  </span>
+                )}
+              </div>
+
+              {!trendScale.hasAnyValue && (
+                <p className="spending-trends-zero-note muted">
+                  All months in this {trends.months}-month window have{' '}
+                  {formatMinor(0, groupCurrency)} net spend.
+                </p>
+              )}
+
+              <figure className="spending-trends-figure">
+                <figcaption className="visually-hidden">
+                  Monthly net spend for the {trends.months}-month window ending in{' '}
+                  {monthLabel}. Select any month bar to view its breakdown.
+                </figcaption>
+
+                <div
+                  className={`spending-trends-chart spending-trends-chart-${trends.months}${
+                    trendScale.hasNegative ? ' has-negative' : ''
+                  }`}
+                  role="group"
+                  aria-label={`Monthly net spend bar chart (${trends.months} months)`}
+                >
+                  {trendPoints.map((pt, idx) => {
+                    const geom = trendScale.bars[idx];
+                    const isSelected = pt.month === month;
+                    const showYear =
+                      trends.months === 3 &&
+                      (idx === 0 ||
+                        pt.month.endsWith('-01') ||
+                        (idx === trendPoints.length - 1 &&
+                          trendPoints[0]?.month.slice(0, 4) !==
+                            pt.month.slice(0, 4)));
+                    const labelParts = parseTrendMonthLabel(pt.month, showYear);
+                    const compactVal = formatCompactTrendAmount(
+                      pt.net_spend_minor,
+                      groupCurrency,
+                    );
+                    const ariaLabel = buildTrendBarAriaLabel(pt, groupCurrency);
+
+                    return (
+                      <button
+                        key={pt.month}
+                        type="button"
+                        className={`spending-trend-col${isSelected ? ' is-selected' : ''}${
+                          geom.isNegative ? ' is-negative' : ''
+                        }${geom.isZero ? ' is-zero' : ''}`}
+                        aria-pressed={isSelected}
+                        aria-label={ariaLabel}
+                        title={ariaLabel}
+                        onClick={() => onChangeMonth(pt.month)}
+                      >
+                        <span
+                          className="spending-trend-value mono tabular"
+                          aria-hidden="true"
+                        >
+                          {compactVal}
+                        </span>
+
+                        <span className="spending-trend-plot" aria-hidden="true">
+                          <span
+                            className="spending-trend-pos-zone"
+                            style={{ flexGrow: Math.max(0, trendScale.posZonePct) }}
+                          >
+                            {geom.isPositive && (
+                              <span
+                                className="spending-trend-bar spending-trend-bar-pos"
+                                style={{ blockSize: `${geom.posPct}%` }}
+                              />
+                            )}
+                            {!trendScale.hasNegative && geom.isZero && (
+                              <span className="spending-trend-bar spending-trend-bar-zero" />
+                            )}
+                          </span>
+
+                          {trendScale.hasNegative && (
+                            <span
+                              className="spending-trend-neg-zone"
+                              style={{ flexGrow: Math.max(0, trendScale.negZonePct) }}
+                            >
+                              {geom.isNegative && (
+                                <span
+                                  className="spending-trend-bar spending-trend-bar-neg"
+                                  style={{ blockSize: `${geom.negPct}%` }}
+                                />
+                              )}
+                              {geom.isZero && (
+                                <span className="spending-trend-bar spending-trend-bar-zero-mid" />
+                              )}
+                            </span>
+                          )}
+                        </span>
+
+                        <span className="spending-trend-month" aria-hidden="true">
+                          <span className="spending-trend-month-full">
+                            {labelParts.short}
+                          </span>
+                          {trends.months === 12 && (
+                            <span className="spending-trend-month-compact">
+                              {labelParts.initial}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </figure>
+
+              <p className="hint" style={{ margin: 0 }}>
+                Net spend per month (confirmed refunds subtracted). Click any bar to inspect that month.
+              </p>
+            </>
+          ) : null}
+        </article>
       )}
 
       {showFilterCard && (
@@ -619,55 +852,11 @@ export function SpendingView({
         </div>
       )}
 
-      {loading && !summary ? (
-        <div className="card">
-          <p className="muted" style={{ margin: 0 }}>
-            Loading monthly spending…
-          </p>
-        </div>
-      ) : summary && (summaryMatchesFilters || !error) ? (
+      {showSummarySections && summary ? (
         <div
-          className={`stack-md spending-stale-region${!summaryMatchesFilters && loading ? ' is-loading' : ''}`}
-          aria-busy={!summaryMatchesFilters && loading ? true : undefined}
+          className={`stack-md spending-stale-region${isStaleSummary ? ' is-loading' : ''}`}
+          aria-busy={isStaleSummary ? true : undefined}
         >
-          <div className="spending-stat-grid">
-            <article className="card spending-stat-card">
-              <div className="spending-stat-label">Gross Spend</div>
-              <div className="spending-stat-value mono tabular">
-                {formatMinor(summary.gross_spend_minor, groupCurrency)}
-              </div>
-              <div className="spending-stat-sub">
-                {involvedOnly ? 'Expenses involving you' : 'Non-deleted expenses'}
-              </div>
-            </article>
-
-          <article className="card spending-stat-card">
-            <div className="spending-stat-label">Confirmed Refunds</div>
-            <div className="spending-stat-value mono tabular tone-pos">
-              {summary.confirmed_refunds_minor > 0
-                ? `-${formatMinor(summary.confirmed_refunds_minor, groupCurrency)}`
-                : formatMinor(0, groupCurrency)}
-            </div>
-            <div className="spending-stat-sub">Subtracted from Net Spend</div>
-          </article>
-
-          <article className="card spending-stat-card spending-stat-card-net">
-            <div className="spending-stat-label">Net Spend</div>
-            <div className="spending-stat-value mono tabular">
-              {formatMinor(summary.net_spend_minor, groupCurrency)}
-            </div>
-            <div className="spending-stat-sub">Gross minus Confirmed</div>
-          </article>
-
-          <article className="card spending-stat-card">
-            <div className="spending-stat-label">Pending Returns</div>
-            <div className="spending-stat-value mono tabular tone-warn">
-              {formatMinor(summary.pending_refunds_minor, groupCurrency)}
-            </div>
-            <div className="spending-stat-sub">Excluded from Net Spend</div>
-          </article>
-        </div>
-
           {isEmptyMonth ? (
             <div className="empty-cycle">
               {involvedOnly && hasBreakdownFilter
@@ -871,188 +1060,6 @@ export function SpendingView({
           )}
         </div>
       ) : null}
-
-      {showTrendsCard && (
-        <article
-          className={`card stack-sm spending-trends-card${trendsLoading && trends ? ' is-refreshing' : ''}`}
-          aria-labelledby="spending-trends-heading"
-          aria-busy={trendsLoading}
-        >
-          <div className="spending-trends-header">
-            <div>
-              <h3 id="spending-trends-heading" className="history-heading">
-                Spending Trends
-              </h3>
-              {trendRangeLabel && (
-                <p className="spending-trends-range muted">{trendRangeLabel}</p>
-              )}
-            </div>
-
-            <div
-              className="spending-trends-window"
-              role="group"
-              aria-label="Trend window"
-            >
-              {TREND_WINDOW_OPTIONS.map((win) => (
-                <button
-                  key={win}
-                  type="button"
-                  className="chip spending-trends-window-btn"
-                  aria-pressed={trendMonths === win}
-                  onClick={() => onChangeTrendMonths(win)}
-                >
-                  {win}M
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {trendsError && (
-            <div className="alert alert-danger" role="alert">
-              {trendsError}
-            </div>
-          )}
-
-          {trendsLoading && !trends ? (
-            <p className="muted spending-trends-empty">Loading spending trends…</p>
-          ) : trends && trendPoints.length > 0 ? (
-            <>
-              <div className="spending-trends-summary">
-                <span className="spending-trends-avg">
-                  <span className="muted">{trends.months}-month avg:</span>
-                  <strong className="mono tabular">
-                    {formatMinor(trends.average_net_spend_minor, groupCurrency)}
-                  </strong>
-                </span>
-                {trendDelta && (
-                  <span
-                    className={`spending-trends-delta tabular${
-                      trendDelta.direction === 'down'
-                        ? ' tone-pos'
-                        : trendDelta.direction === 'up'
-                          ? ' tone-neg'
-                          : ' muted'
-                    }`}
-                  >
-                    <span aria-hidden="true">{trendDelta.symbol}</span>{' '}
-                    {trendDelta.label}
-                  </span>
-                )}
-              </div>
-
-              {!trendScale.hasAnyValue && (
-                <p className="spending-trends-zero-note muted">
-                  All months in this {trends.months}-month window have{' '}
-                  {formatMinor(0, groupCurrency)} net spend.
-                </p>
-              )}
-
-              <figure className="spending-trends-figure">
-                <figcaption className="visually-hidden">
-                  Monthly net spend for the {trends.months}-month window ending in{' '}
-                  {monthLabel}. Select any month bar to view its breakdown.
-                </figcaption>
-
-                <div
-                  className={`spending-trends-chart spending-trends-chart-${trends.months}${
-                    trendScale.hasNegative ? ' has-negative' : ''
-                  }`}
-                  role="group"
-                  aria-label={`Monthly net spend bar chart (${trends.months} months)`}
-                >
-                  {trendPoints.map((pt, idx) => {
-                    const geom = trendScale.bars[idx];
-                    const isSelected = pt.month === month;
-                    const showYear =
-                      trends.months === 3 &&
-                      (idx === 0 ||
-                        pt.month.endsWith('-01') ||
-                        (idx === trendPoints.length - 1 &&
-                          trendPoints[0]?.month.slice(0, 4) !==
-                            pt.month.slice(0, 4)));
-                    const labelParts = parseTrendMonthLabel(pt.month, showYear);
-                    const compactVal = formatCompactTrendAmount(
-                      pt.net_spend_minor,
-                      groupCurrency,
-                    );
-                    const ariaLabel = buildTrendBarAriaLabel(pt, groupCurrency);
-
-                    return (
-                      <button
-                        key={pt.month}
-                        type="button"
-                        className={`spending-trend-col${isSelected ? ' is-selected' : ''}${
-                          geom.isNegative ? ' is-negative' : ''
-                        }${geom.isZero ? ' is-zero' : ''}`}
-                        aria-pressed={isSelected}
-                        aria-label={ariaLabel}
-                        title={ariaLabel}
-                        onClick={() => onChangeMonth(pt.month)}
-                      >
-                        <span
-                          className="spending-trend-value mono tabular"
-                          aria-hidden="true"
-                        >
-                          {compactVal}
-                        </span>
-
-                        <span className="spending-trend-plot" aria-hidden="true">
-                          <span
-                            className="spending-trend-pos-zone"
-                            style={{ flexGrow: Math.max(0, trendScale.posZonePct) }}
-                          >
-                            {geom.isPositive && (
-                              <span
-                                className="spending-trend-bar spending-trend-bar-pos"
-                                style={{ blockSize: `${geom.posPct}%` }}
-                              />
-                            )}
-                            {!trendScale.hasNegative && geom.isZero && (
-                              <span className="spending-trend-bar spending-trend-bar-zero" />
-                            )}
-                          </span>
-
-                          {trendScale.hasNegative && (
-                            <span
-                              className="spending-trend-neg-zone"
-                              style={{ flexGrow: Math.max(0, trendScale.negZonePct) }}
-                            >
-                              {geom.isNegative && (
-                                <span
-                                  className="spending-trend-bar spending-trend-bar-neg"
-                                  style={{ blockSize: `${geom.negPct}%` }}
-                                />
-                              )}
-                              {geom.isZero && (
-                                <span className="spending-trend-bar spending-trend-bar-zero-mid" />
-                              )}
-                            </span>
-                          )}
-                        </span>
-
-                        <span className="spending-trend-month" aria-hidden="true">
-                          <span className="spending-trend-month-full">
-                            {labelParts.short}
-                          </span>
-                          {trends.months === 12 && (
-                            <span className="spending-trend-month-compact">
-                              {labelParts.initial}
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </figure>
-
-              <p className="hint" style={{ margin: 0 }}>
-                Net spend per month (confirmed refunds subtracted). Click any bar to inspect that month.
-              </p>
-            </>
-          ) : null}
-        </article>
-      )}
     </section>
   );
 }
