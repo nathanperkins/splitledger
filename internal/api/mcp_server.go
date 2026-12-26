@@ -34,27 +34,30 @@ const (
 	mcpServerInstructions = "SplitLedger manages shared household and group expenses, balances, recurring bills, and spending summaries. " +
 		"Call list_groups first when IDs are unknown. " +
 		"Pass human-readable decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply to minor units. " +
-		"Use check_duplicate_expenses before logging; if add_expense or batch_add_expenses returns possible_duplicate, surface matches and only retry with force: true after confirmation. " +
-		"Use batch_add_expenses, batch_update_expenses, and delete_expense/restore_expense (expense_ids) for multi-expense operations (max 25). " +
-		"Confirm with the user before calling write tools (add_expense, batch_add_expenses, update_expense, batch_update_expenses, delete_expense, restore_expense, add_refund, record_settlement, confirm_recurring_bill, update_group_categories). " +
+		"Use check_duplicate_expenses (up to 25 candidates) before logging; if add_expenses returns possible_duplicate, surface matches and only retry with force: true after confirmation. " +
+		"Batch up to 25 items with add_expenses, update_expenses, delete_expenses, restore_expenses, add_refunds, update_refunds, delete_refunds, and add_comments. " +
+		"Confirm with the user before calling any write tool (including record_settlement, delete_settlement, confirm_recurring_bill, skip_recurring_bill, update_group_categories). " +
 		"Reads and writes are bounded by mcp_window (recent history plus open cycle); share SplitLedger links for older settled items. " +
-		"Use get_monthly_spending for unrestricted aggregates. " +
+		"Use get_monthly_spending (single month or 1-12 month range) for unrestricted aggregates. " +
 		"Include get_venmo_settle_link for USD balances and returned SplitLedger web URLs."
 )
 
 // mcpWriteToolNames lists all mutating MCP tools so read-only callers receive a
 // structured insufficient_scope error even when invoking a write tool directly.
 var mcpWriteToolNames = map[string]struct{}{
-	"add_expense":             {},
-	"batch_add_expenses":      {},
-	"update_expense":          {},
-	"batch_update_expenses":   {},
-	"delete_expense":          {},
-	"restore_expense":         {},
-	"add_refund":              {},
+	"add_expenses":            {},
+	"update_expenses":         {},
+	"delete_expenses":         {},
+	"restore_expenses":        {},
+	"add_refunds":             {},
+	"update_refunds":          {},
+	"delete_refunds":          {},
 	"record_settlement":       {},
+	"delete_settlement":       {},
 	"confirm_recurring_bill":  {},
+	"skip_recurring_bill":     {},
 	"update_group_categories": {},
+	"add_comments":            {},
 }
 
 func (s *server) registerMCPRoutes(r *chi.Mux) {
@@ -177,10 +180,12 @@ func (s *server) newMCPServerForRequest(r *http.Request) *mcp.Server {
 
 	if hasRead {
 		s.registerMCPReadTools(srv)
+		s.registerMCPExtraReadTools(srv)
 		s.registerMCPUICards(srv)
 	}
 	if hasWrite {
 		s.registerMCPWriteTools(srv, hasRead)
+		s.registerMCPExtraWriteTools(srv)
 	}
 	return srv
 }

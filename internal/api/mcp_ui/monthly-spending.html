@@ -450,7 +450,7 @@ body { padding: 8px; }
         }
       }
     }
-    if (params.month || Array.isArray(params.by_category) || params.error) {
+    if (params.month || params.from_month || Array.isArray(params.months) || Array.isArray(params.by_category) || params.error) {
       return params;
     }
     return null;
@@ -516,38 +516,64 @@ body { padding: 8px; }
       return;
     }
 
+    var isRange = Boolean(data.totals && typeof data.totals === 'object' && Array.isArray(data.months));
+    var agg = isRange ? data.totals : data;
+
     eyebrowEl.textContent = typeof data.group_name === 'string' && data.group_name.trim()
       ? 'SplitLedger \u00b7 ' + data.group_name.trim()
       : 'SplitLedger \u00b7 Monthly Spending';
-    titleEl.textContent = formatMonthLabel(data.month);
-    if (typeof data.month === 'string' && data.month) {
-      chipEl.textContent = data.month + (data.currency ? ' \u00b7 ' + data.currency : '');
-      chipEl.hidden = false;
+
+    if (isRange) {
+      var fromLbl = formatMonthLabel(data.from_month);
+      var toLbl = formatMonthLabel(data.to_month);
+      titleEl.textContent = data.from_month && data.to_month && data.from_month !== data.to_month
+        ? fromLbl + ' \u2013 ' + toLbl
+        : fromLbl;
+      var chipRange = data.from_month && data.to_month
+        ? (data.from_month === data.to_month ? data.from_month : data.from_month + ' \u2013 ' + data.to_month)
+        : '';
+      if (chipRange) {
+        chipEl.textContent = chipRange + (data.currency ? ' \u00b7 ' + data.currency : '');
+        chipEl.hidden = false;
+      } else {
+        chipEl.hidden = true;
+      }
     } else {
-      chipEl.hidden = true;
+      titleEl.textContent = formatMonthLabel(data.month);
+      if (typeof data.month === 'string' && data.month) {
+        chipEl.textContent = data.month + (data.currency ? ' \u00b7 ' + data.currency : '');
+        chipEl.hidden = false;
+      } else {
+        chipEl.hidden = true;
+      }
     }
 
     clear(contentEl);
 
+    var netFormatted = agg.net_spend_formatted || agg.net_total || '0';
+    var grossFormatted = agg.gross_spend_formatted || agg.gross_total || '';
+    var confirmedFormatted = agg.confirmed_refunds_formatted || agg.confirmed_refunds_total || '';
+    var pendingFormatted = agg.pending_refunds_formatted || agg.pending_refunds_total || '';
+
     var summary = el('div', 'summary-box');
     var left = el('div');
-    left.appendChild(el('div', 'net-label', 'Net Spending'));
-    left.appendChild(el('div', 'net-total', data.net_spend_formatted || '0'));
+    left.appendChild(el('div', 'net-label', isRange ? 'Net Spending (' + data.months.length + ' Months)' : 'Net Spending'));
+    left.appendChild(el('div', 'net-total', netFormatted));
     summary.appendChild(left);
 
     var stats = el('div', 'sub-totals');
-    if (data.gross_spend_formatted && Number(data.confirmed_refunds_minor) > 0) {
-      stats.appendChild(el('span', 'stat-pill', 'Gross: ' + data.gross_spend_formatted));
-      stats.appendChild(el('span', 'stat-pill', 'Refunds: \u2212' + data.confirmed_refunds_formatted));
+    if (grossFormatted && Number(agg.confirmed_refunds_minor) > 0) {
+      stats.appendChild(el('span', 'stat-pill', 'Gross: ' + grossFormatted));
+      stats.appendChild(el('span', 'stat-pill', 'Refunds: \u2212' + confirmedFormatted));
     }
-    if (Number(data.pending_refunds_minor) > 0 && data.pending_refunds_formatted) {
-      stats.appendChild(el('span', 'stat-pill pending', 'Pending refunds: ' + data.pending_refunds_formatted));
+    if (Number(agg.pending_refunds_minor) > 0 && pendingFormatted) {
+      stats.appendChild(el('span', 'stat-pill pending', 'Pending refunds: ' + pendingFormatted));
     }
     if (stats.childNodes.length > 0) summary.appendChild(stats);
     contentEl.appendChild(summary);
 
-    var cats = Array.isArray(data.by_category) ? data.by_category : [];
-    var tags = Array.isArray(data.by_tag) ? data.by_tag : [];
+    var cats = Array.isArray(agg.by_category) ? agg.by_category : [];
+    var tags = Array.isArray(agg.by_tag) ? agg.by_tag : [];
     contentEl.appendChild(renderBars('By Category', cats, 'category', false, ''));
     if (tags.length > 0) {
       contentEl.appendChild(renderBars('By Tag', tags, 'tag', true, '#'));

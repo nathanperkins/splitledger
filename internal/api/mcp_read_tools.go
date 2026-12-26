@@ -49,7 +49,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "search_expenses",
 		Title:       "Search Expenses",
-		Description: "Searches and filters a group's expenses and linked refunds strictly within the caller's MCP visibility window (rolling history days or open cycle). Supports query text or amount, tag, category, date_from/date_to (YYYY-MM-DD), payer (user_id, name, or email), settled status, and cursor pagination.",
+		Description: "Searches and filters a group's expenses and linked refunds strictly within the caller's MCP visibility window (rolling history days or open cycle). Supports query text or amount, tag, category, date_from/date_to (YYYY-MM-DD), payer (user_id, name, or email), settled status, sort_by (\"date\" or \"amount\"), and cursor pagination. Returns matching items (including recurring_rule_id when linked) plus an exact server-computed summary over all matched visible items.",
 		Annotations: mcpReadOnlyAnnotations("Search Expenses"),
 	}, s.mcpSearchExpenses)
 
@@ -63,7 +63,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_monthly_spending",
 		Title:       "Get Monthly Spending",
-		Description: "Returns unrestricted aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for any YYYY-MM month. Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
+		Description: "Returns unrestricted aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for either a single YYYY-MM month or an inclusive multi-month range (from_month..to_month, 1 to 12 months). Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
 		Meta:        mcpUIToolMeta(mcpUIMonthlySpendingURI),
 		Annotations: mcpReadOnlyAnnotations("Get Monthly Spending"),
 	}, s.mcpGetMonthlySpending)
@@ -78,19 +78,32 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "check_duplicate_expenses",
 		Title:       "Check Duplicate Expenses",
-		Description: "Checks for possible duplicate expenses matching a candidate date (YYYY-MM-DD), decimal amount, currency, payee, and optional description. Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
+		Description: "Checks 1 to 25 candidate expenses in a single group against existing expenses in one snapshot (ideal for receipts or statement reconciliation). Each candidate specifies date (YYYY-MM-DD), decimal amount, optional currency (must match group primary currency), payee, description, and optional exclude_expense_id. Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"group_id":           map[string]any{"type": "string", "description": "Group identifier."},
-				"date":               map[string]any{"type": "string", "description": "Candidate expense date (YYYY-MM-DD)."},
-				"amount":             map[string]any{"type": []string{"string", "number"}, "description": "Candidate decimal amount (e.g. \"42.50\" for USD, \"1500\" for JPY). Never pre-multiply into cents."},
-				"currency":           map[string]any{"type": "string", "description": "Optional ISO currency code (USD or JPY). Defaults to the group's primary currency."},
-				"payee":              map[string]any{"type": "string", "description": "Candidate payee or merchant name."},
-				"description":        map[string]any{"type": "string", "description": "Optional candidate description or note."},
-				"exclude_expense_id": map[string]any{"type": "string", "description": "Optional expense ID to exclude from duplicate matches."},
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"candidates": map[string]any{
+					"type":     "array",
+					"minItems": 1,
+					"maxItems": maxMCPBatchSize,
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"date":               map[string]any{"type": "string", "description": "Candidate expense date (YYYY-MM-DD)."},
+							"amount":             map[string]any{"type": []string{"string", "number"}, "description": "Candidate decimal amount (e.g. \"42.50\" for USD, \"1500\" for JPY). Never pre-multiply into cents."},
+							"currency":           map[string]any{"type": "string", "description": "Optional ISO currency code (USD or JPY). Defaults to the group's primary currency."},
+							"payee":              map[string]any{"type": "string", "description": "Candidate payee or merchant name."},
+							"description":        map[string]any{"type": "string", "description": "Optional candidate description or note."},
+							"exclude_expense_id": map[string]any{"type": "string", "description": "Optional expense ID to exclude from duplicate matches."},
+						},
+						"required":             []string{"date", "amount"},
+						"additionalProperties": false,
+					},
+					"description": "Candidate expenses to check for duplicates (1 to 25).",
+				},
 			},
-			"required":             []string{"group_id", "date", "amount"},
+			"required":             []string{"group_id", "candidates"},
 			"additionalProperties": false,
 		},
 		Annotations: mcpReadOnlyAnnotations("Check Duplicate Expenses"),
@@ -557,6 +570,7 @@ type mcpSearchExpensesInput struct {
 	Payer          string `json:"payer,omitempty" jsonschema:"Optional payer user_id, email, or unique display name."`
 	Settled        *bool  `json:"settled,omitempty" jsonschema:"Optional filter: true for settled items only, false for open-cycle items only."`
 	IncludeRefunds *bool  `json:"include_refunds,omitempty" jsonschema:"Whether to include linked refunds (default true)."`
+	SortBy         string `json:"sort_by,omitempty" jsonschema:"Optional sort order: \"date\" (default, newest first) or \"amount\" (highest group-currency amount first)."`
 	Limit          int    `json:"limit,omitempty" jsonschema:"Max items to return (default 25, max 100)."`
 	Cursor         string `json:"cursor,omitempty" jsonschema:"Opaque pagination cursor from a previous call."`
 }
@@ -570,6 +584,7 @@ type mcpSearchExpenseFilter struct {
 	PayerRef       string
 	Settled        *bool
 	IncludeRefunds bool
+	SortBy         string
 	Limit          int
 	Cursor         *mcpCursorPayload
 }
@@ -581,6 +596,7 @@ type mcpSearchItem struct {
 	Date                         string   `json:"date"`
 	Payee                        string   `json:"payee,omitempty"`
 	Description                  string   `json:"description,omitempty"`
+	Note                         string   `json:"note,omitempty"`
 	Title                        string   `json:"title"`
 	Category                     string   `json:"category"`
 	Tags                         []string `json:"tags"`
@@ -593,6 +609,11 @@ type mcpSearchItem struct {
 	PaidByName                   string   `json:"paid_by_name"`
 	SplitMode                    string   `json:"split_mode,omitempty"`
 	Status                       string   `json:"status,omitempty"`
+	RefundStatus                 string   `json:"refund_status,omitempty"`
+	HasReceipt                   *bool    `json:"has_receipt,omitempty"`
+	CommentCount                 *int     `json:"comment_count,omitempty"`
+	RefundCount                  *int     `json:"refund_count,omitempty"`
+	RecurringRuleID              string   `json:"recurring_rule_id,omitempty"`
 	UserNetMinor                 int64    `json:"user_net_minor"`
 	UserNetFormatted             string   `json:"user_net_formatted"`
 	Settled                      bool     `json:"settled"`
@@ -601,6 +622,169 @@ type mcpSearchItem struct {
 	OpenAdjustmentDeltaFormatted string   `json:"open_adjustment_delta_formatted,omitempty"`
 	CreatedAt                    string   `json:"created_at"`
 	URL                          string   `json:"url,omitempty"`
+}
+
+type mcpSearchCategorySummary struct {
+	Category   string `json:"category"`
+	Count      int    `json:"count"`
+	TotalMinor int64  `json:"total_minor"`
+	Total      string `json:"total"`
+}
+
+type mcpSearchPayerSummary struct {
+	UserID     string `json:"user_id"`
+	Name       string `json:"name"`
+	Count      int    `json:"count"`
+	TotalMinor int64  `json:"total_minor"`
+	Total      string `json:"total"`
+}
+
+type mcpSearchSummary struct {
+	MatchedCount             int                        `json:"matched_count"`
+	ExpenseCount             int                        `json:"expense_count"`
+	RefundCount              int                        `json:"refund_count"`
+	Currency                 string                     `json:"currency"`
+	GrossTotalMinor          int64                      `json:"gross_total_minor"`
+	GrossTotal               string                     `json:"gross_total"`
+	RefundsTotalMinor        int64                      `json:"refunds_total_minor"`
+	RefundsTotal             string                     `json:"refunds_total"`
+	PendingRefundsTotalMinor int64                      `json:"pending_refunds_total_minor"`
+	PendingRefundsTotal      string                     `json:"pending_refunds_total"`
+	NetTotalMinor            int64                      `json:"net_total_minor"`
+	NetTotal                 string                     `json:"net_total"`
+	ByCategory               []mcpSearchCategorySummary `json:"by_category"`
+	ByPayer                  []mcpSearchPayerSummary    `json:"by_payer"`
+}
+
+func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr string) mcpSearchSummary {
+	var (
+		expenseCount        int
+		refundCount         int
+		grossMinor          int64
+		confirmedRefunds    int64
+		pendingRefundsMinor int64
+	)
+
+	type catEntry struct {
+		category   string
+		count      int
+		totalMinor int64
+	}
+	type payerEntry struct {
+		userID     string
+		name       string
+		count      int
+		totalMinor int64
+	}
+	catMap := make(map[string]*catEntry)
+	payerMap := make(map[string]*payerEntry)
+
+	ensureCat := func(cat string) *catEntry {
+		key := strings.ToLower(cat)
+		e, ok := catMap[key]
+		if !ok {
+			e = &catEntry{category: cat}
+			catMap[key] = e
+		}
+		return e
+	}
+	ensurePayer := func(userID, name string) *payerEntry {
+		e, ok := payerMap[userID]
+		if !ok {
+			e = &payerEntry{userID: userID, name: name}
+			payerMap[userID] = e
+		}
+		return e
+	}
+
+	for _, item := range matched {
+		if item.ItemType == "expense" {
+			expenseCount++
+			grossMinor += item.AmountMinor
+			cat := strings.TrimSpace(item.Category)
+			if cat == "" {
+				cat = ledger.DefaultFallbackCategory
+			}
+			ce := ensureCat(cat)
+			ce.count++
+			ce.totalMinor += item.AmountMinor
+
+			pe := ensurePayer(item.PaidByUserID, item.PaidByName)
+			pe.count++
+			pe.totalMinor += item.AmountMinor
+		} else if item.ItemType == "refund" {
+			refundCount++
+			if item.Status == string(ledger.RefundPending) {
+				pendingRefundsMinor += item.AmountMinor
+			} else {
+				confirmedRefunds += item.AmountMinor
+				if cat := strings.TrimSpace(item.Category); cat != "" {
+					ce := ensureCat(cat)
+					ce.totalMinor -= item.AmountMinor
+				}
+			}
+		}
+	}
+
+	byCat := make([]mcpSearchCategorySummary, 0, len(catMap))
+	for _, ce := range catMap {
+		byCat = append(byCat, mcpSearchCategorySummary{
+			Category:   ce.category,
+			Count:      ce.count,
+			TotalMinor: ce.totalMinor,
+			Total:      formatMCPMoney(ce.totalMinor, groupCurr),
+		})
+	}
+	slices.SortFunc(byCat, func(a, b mcpSearchCategorySummary) int {
+		if a.TotalMinor != b.TotalMinor {
+			if a.TotalMinor > b.TotalMinor {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category))
+	})
+
+	byPayer := make([]mcpSearchPayerSummary, 0, len(payerMap))
+	for _, pe := range payerMap {
+		byPayer = append(byPayer, mcpSearchPayerSummary{
+			UserID:     pe.userID,
+			Name:       pe.name,
+			Count:      pe.count,
+			TotalMinor: pe.totalMinor,
+			Total:      formatMCPMoney(pe.totalMinor, groupCurr),
+		})
+	}
+	slices.SortFunc(byPayer, func(a, b mcpSearchPayerSummary) int {
+		if a.TotalMinor != b.TotalMinor {
+			if a.TotalMinor > b.TotalMinor {
+				return -1
+			}
+			return 1
+		}
+		if na, nb := strings.ToLower(a.Name), strings.ToLower(b.Name); na != nb {
+			return strings.Compare(na, nb)
+		}
+		return strings.Compare(a.UserID, b.UserID)
+	})
+
+	netMinor := grossMinor - confirmedRefunds
+	return mcpSearchSummary{
+		MatchedCount:             len(matched),
+		ExpenseCount:             expenseCount,
+		RefundCount:              refundCount,
+		Currency:                 groupCurr,
+		GrossTotalMinor:          grossMinor,
+		GrossTotal:               formatMCPMoney(grossMinor, groupCurr),
+		RefundsTotalMinor:        confirmedRefunds,
+		RefundsTotal:             formatMCPMoney(confirmedRefunds, groupCurr),
+		PendingRefundsTotalMinor: pendingRefundsMinor,
+		PendingRefundsTotal:      formatMCPMoney(pendingRefundsMinor, groupCurr),
+		NetTotalMinor:            netMinor,
+		NetTotal:                 formatMCPMoney(netMinor, groupCurr),
+		ByCategory:               byCat,
+		ByPayer:                  byPayer,
+	}
 }
 
 func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpSearchExpensesInput) (*mcp.CallToolResult, any, error) {
@@ -626,7 +810,16 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 	if dateFrom != "" && dateTo != "" && dateFrom > dateTo {
 		return mcpErrorResult("validation_error", "date_from must not be after date_to", nil)
 	}
-	cursor, err := decodeMCPCursor(in.Cursor)
+
+	sortBy := strings.ToLower(strings.TrimSpace(in.SortBy))
+	if sortBy == "" {
+		sortBy = "date"
+	}
+	if sortBy != "date" && sortBy != "amount" {
+		return mcpErrorResult("validation_error", fmt.Sprintf("invalid sort_by %q: must be \"date\" or \"amount\"", in.SortBy), nil)
+	}
+
+	cursor, err := decodeMCPCursorForSort(in.Cursor, sortBy)
 	if err != nil {
 		return mcpErrorResult("validation_error", err.Error(), nil)
 	}
@@ -643,6 +836,7 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		PayerRef:       strings.TrimSpace(in.Payer),
 		Settled:        in.Settled,
 		IncludeRefunds: includeRefunds,
+		SortBy:         sortBy,
 		Limit:          normalizeMCPLimit(in.Limit),
 		Cursor:         cursor,
 	}
@@ -659,15 +853,17 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		if err != nil {
 			return err
 		}
-		items, totalCount, nextCursor, hasMore, win, err := s.searchGroupItemsMCPTx(ctx, q, group, caller.ID, filter, now)
+		items, totalCount, summary, nextCursor, hasMore, win, err := s.searchGroupItemsMCPTx(ctx, q, group, caller.ID, filter, now)
 		if err != nil {
 			return err
 		}
 		payload = map[string]any{
 			"group_id":    group.ID,
 			"group_name":  group.Name,
+			"sort_by":     filter.SortBy,
 			"items":       items,
 			"total_count": totalCount,
+			"summary":     summary,
 			"has_more":    hasMore,
 			"next_cursor": nextCursor,
 			"mcp_window":  win.Meta(),
@@ -677,7 +873,7 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 	})
 	if err != nil {
 		if errors.Is(err, errMCPValidation) {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return mcpErrorResult("validation_error", strings.TrimPrefix(err.Error(), errMCPValidation.Error()+": "), nil)
 		}
 		var statusErr interface{ GetStatus() int }
 		if errors.As(err, &statusErr) {
@@ -700,38 +896,42 @@ func (s *server) searchGroupItemsMCPTx(
 	callerID string,
 	f mcpSearchExpenseFilter,
 	now time.Time,
-) ([]mcpSearchItem, int, string, bool, *mcpVisibilityWindow, error) {
+) ([]mcpSearchItem, int, mcpSearchSummary, string, bool, *mcpVisibilityWindow, error) {
 	members, err := loadGroupMembersData(ctx, q, group.ID)
 	if err != nil {
-		return nil, 0, "", false, nil, err
+		return nil, 0, mcpSearchSummary{}, "", false, nil, err
 	}
 	var payerID string
 	if f.PayerRef != "" {
 		m, err := resolveMCPGroupMember(members, f.PayerRef)
 		if err != nil {
-			return nil, 0, "", false, nil, fmt.Errorf("%w: %s", errMCPValidation, err.Error())
+			return nil, 0, mcpSearchSummary{}, "", false, nil, fmt.Errorf("%w: %s", errMCPValidation, err.Error())
 		}
 		payerID = m.ID
 	}
 
 	dd, err := loadGroupDomainData(ctx, q, group.ID)
 	if err != nil {
-		return nil, 0, "", false, nil, err
+		return nil, 0, mcpSearchSummary{}, "", false, nil, err
 	}
 	win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, callerID, now)
 	if err != nil {
-		return nil, 0, "", false, nil, err
+		return nil, 0, mcpSearchSummary{}, "", false, nil, err
 	}
 
-	var commentsByExp map[string][]string
-	if f.Query != "" {
-		allComments, err := q.ListGroupComments(ctx, group.ID)
-		if err != nil {
-			return nil, 0, "", false, nil, err
-		}
-		commentsByExp = make(map[string][]string)
-		for _, c := range allComments {
-			commentsByExp[c.ExpenseID] = append(commentsByExp[c.ExpenseID], c.Body)
+	allComments, err := q.ListGroupComments(ctx, group.ID)
+	if err != nil {
+		return nil, 0, mcpSearchSummary{}, "", false, nil, err
+	}
+	commentsByExp := make(map[string][]string)
+	for _, c := range allComments {
+		commentsByExp[c.ExpenseID] = append(commentsByExp[c.ExpenseID], c.Body)
+	}
+
+	activeRefundCountByExp := make(map[string]int)
+	for _, r := range dd.refundRows {
+		if !r.DeletedAt.Valid {
+			activeRefundCountByExp[r.ExpenseID]++
 		}
 	}
 
@@ -809,6 +1009,14 @@ func (s *server) searchGroupItemsMCPTx(
 			origCurr = exp.OriginalCurrency.String
 		}
 
+		hasReceipt := exp.ReceiptUri.Valid && strings.TrimSpace(exp.ReceiptUri.String) != ""
+		commentCnt := len(commentsByExp[exp.ID])
+		refundCnt := activeRefundCountByExp[exp.ID]
+		var recRuleID string
+		if exp.RecurringRuleID.Valid {
+			recRuleID = strings.TrimSpace(exp.RecurringRuleID.String)
+		}
+
 		item := mcpSearchItem{
 			ItemType:            "expense",
 			ID:                  exp.ID,
@@ -826,6 +1034,10 @@ func (s *server) searchGroupItemsMCPTx(
 			PaidByUserID:        exp.PaidByUserID,
 			PaidByName:          members.Names[exp.PaidByUserID],
 			SplitMode:           exp.SplitMode,
+			HasReceipt:          &hasReceipt,
+			CommentCount:        &commentCnt,
+			RefundCount:         &refundCnt,
+			RecurringRuleID:     recRuleID,
 			UserNetMinor:        userNet,
 			UserNetFormatted:    formatMCPSignedMoney(userNet, exp.Currency),
 			Settled:             settled,
@@ -867,9 +1079,10 @@ func (s *server) searchGroupItemsMCPTx(
 			// Never read, filter, or return fields from an out-of-window or deleted parent expense.
 			parent, hasParent := expByID[r.ExpenseID]
 			parentVisible := hasParent && !parent.DeletedAt.Valid && expStateByID[r.ExpenseID].visible
-			var parentPayee, parentDesc, cat, itemURL string
+			var parentExpID, parentPayee, parentDesc, cat, itemURL string
 			var tags []string
 			if parentVisible {
+				parentExpID = r.ExpenseID
 				parentPayee = parent.Payee
 				parentDesc = parent.Description
 				cat = strings.TrimSpace(parent.Category)
@@ -886,7 +1099,7 @@ func (s *server) searchGroupItemsMCPTx(
 				continue
 			}
 			if f.Query != "" {
-				fields := []string{r.Description}
+				fields := []string{r.Description, r.Note}
 				if parentVisible {
 					fields = append(fields, parentPayee, parentDesc, cat)
 				}
@@ -907,10 +1120,11 @@ func (s *server) searchGroupItemsMCPTx(
 			matched = append(matched, mcpSearchItem{
 				ItemType:         "refund",
 				ID:               r.ID,
-				ParentExpenseID:  r.ExpenseID,
+				ParentExpenseID:  parentExpID,
 				Date:             r.RefundDate,
 				Payee:            parentPayee,
 				Description:      r.Description,
+				Note:             r.Note,
 				Title:            r.Description,
 				Category:         cat,
 				Tags:             tags,
@@ -920,6 +1134,7 @@ func (s *server) searchGroupItemsMCPTx(
 				PaidByUserID:     r.ReceivedByUserID,
 				PaidByName:       members.Names[r.ReceivedByUserID],
 				Status:           r.Status,
+				RefundStatus:     r.Status,
 				UserNetMinor:     userNet,
 				UserNetFormatted: formatMCPSignedMoney(userNet, r.Currency),
 				Settled:          settled,
@@ -929,29 +1144,55 @@ func (s *server) searchGroupItemsMCPTx(
 		}
 	}
 
-	slices.SortFunc(matched, func(a, b mcpSearchItem) int {
-		if a.Date != b.Date {
-			return strings.Compare(b.Date, a.Date)
-		}
-		if a.CreatedAt != b.CreatedAt {
-			return strings.Compare(b.CreatedAt, a.CreatedAt)
-		}
-		return strings.Compare(b.ID, a.ID)
-	})
+	summary := computeMCPSearchSummary(matched, groupCurr)
+
+	if f.SortBy == "amount" {
+		slices.SortFunc(matched, func(a, b mcpSearchItem) int {
+			if a.AmountMinor != b.AmountMinor {
+				if a.AmountMinor > b.AmountMinor {
+					return -1
+				}
+				return 1
+			}
+			if a.Date != b.Date {
+				return strings.Compare(b.Date, a.Date)
+			}
+			if a.CreatedAt != b.CreatedAt {
+				return strings.Compare(b.CreatedAt, a.CreatedAt)
+			}
+			return strings.Compare(b.ID, a.ID)
+		})
+	} else {
+		slices.SortFunc(matched, func(a, b mcpSearchItem) int {
+			if a.Date != b.Date {
+				return strings.Compare(b.Date, a.Date)
+			}
+			if a.CreatedAt != b.CreatedAt {
+				return strings.Compare(b.CreatedAt, a.CreatedAt)
+			}
+			return strings.Compare(b.ID, a.ID)
+		})
+	}
 
 	total := len(matched)
 	start := 0
 	if f.Cursor != nil {
 		start = total
 		for i, item := range matched {
-			if cmpMCPKeyset(item.Date, item.CreatedAt, item.ID, f.Cursor) < 0 {
+			var cmp int
+			if f.SortBy == "amount" {
+				cmp = cmpMCPAmountKeyset(item.AmountMinor, item.Date, item.CreatedAt, item.ID, f.Cursor)
+			} else {
+				cmp = cmpMCPKeyset(item.Date, item.CreatedAt, item.ID, f.Cursor)
+			}
+			if cmp < 0 {
 				start = i
 				break
 			}
 		}
 	}
 	if start >= total {
-		return []mcpSearchItem{}, total, "", false, win, nil
+		return []mcpSearchItem{}, total, summary, "", false, win, nil
 	}
 	end := start + f.Limit
 	hasMore := false
@@ -959,11 +1200,15 @@ func (s *server) searchGroupItemsMCPTx(
 	if end < total {
 		hasMore = true
 		last := matched[end-1]
-		nextCursor = encodeMCPCursor(last.Date, last.CreatedAt, last.ID)
+		if f.SortBy == "amount" {
+			nextCursor = encodeMCPAmountCursor(last.AmountMinor, last.Date, last.CreatedAt, last.ID)
+		} else {
+			nextCursor = encodeMCPCursor(last.Date, last.CreatedAt, last.ID)
+		}
 	} else {
 		end = total
 	}
-	return matched[start:end], total, nextCursor, hasMore, win, nil
+	return matched[start:end], total, summary, nextCursor, hasMore, win, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1133,42 +1378,21 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 // 5. get_monthly_spending (NO history limit — aggregates only)
 // ---------------------------------------------------------------------------
 
+const maxMCPMonthlySpendingRange = 12
+
 type mcpGetMonthlySpendingInput struct {
-	GroupID  string `json:"group_id" jsonschema:"Group identifier."`
-	Month    string `json:"month" jsonschema:"Calendar month in YYYY-MM format (no history limit; returns aggregated totals only)."`
-	Category string `json:"category,omitempty" jsonschema:"Optional category filter."`
-	Tag      string `json:"tag,omitempty" jsonschema:"Optional tag filter."`
+	GroupID   string `json:"group_id" jsonschema:"Group identifier."`
+	Month     string `json:"month,omitempty" jsonschema:"Single calendar month in YYYY-MM format (no history limit; mutually exclusive with from_month/to_month)."`
+	FromMonth string `json:"from_month,omitempty" jsonschema:"Inclusive start month in YYYY-MM format for a multi-month range (1 to 12 months; requires to_month; mutually exclusive with month)."`
+	ToMonth   string `json:"to_month,omitempty" jsonschema:"Inclusive end month in YYYY-MM format for a multi-month range (1 to 12 months; requires from_month; mutually exclusive with month)."`
+	Category  string `json:"category,omitempty" jsonschema:"Optional category filter."`
+	Tag       string `json:"tag,omitempty" jsonschema:"Optional tag filter."`
 }
 
-func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolRequest, in mcpGetMonthlySpendingInput) (*mcp.CallToolResult, any, error) {
-	groupID := strings.TrimSpace(in.GroupID)
-	if groupID == "" {
-		return mcpErrorResult("validation_error", "group_id is required", nil)
-	}
-
-	_, group, err := s.requireGroupMember(ctx, groupID)
-	if err != nil {
-		return mcpFromHumaError(err)
-	}
-	curr := strings.TrimSpace(group.Currency)
-	if curr == "" {
-		curr = ledger.DefaultCurrency
-	}
-
-	res, err := s.handleGetSpending(ctx, &spendingInput{
-		GroupID:  group.ID,
-		Month:    in.Month,
-		Category: in.Category,
-		Tag:      in.Tag,
-	})
-	if err != nil {
-		return mcpFromHumaError(err)
-	}
-
-	sum := res.Body
-	byCategory := make([]map[string]any, 0, len(sum.ByCategory))
-	for _, c := range sum.ByCategory {
-		byCategory = append(byCategory, map[string]any{
+func formatMCPCategorySpending(rows []CategorySpendingDTO, curr string) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, c := range rows {
+		out = append(out, map[string]any{
 			"category":                    c.Category,
 			"gross_spend_minor":           c.GrossSpendMinor,
 			"gross_spend_formatted":       formatMCPMoney(c.GrossSpendMinor, curr),
@@ -1180,10 +1404,13 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"pending_refunds_formatted":   formatMCPMoney(c.PendingRefundsMinor, curr),
 		})
 	}
+	return out
+}
 
-	byTag := make([]map[string]any, 0, len(sum.ByTag))
-	for _, tg := range sum.ByTag {
-		byTag = append(byTag, map[string]any{
+func formatMCPTagSpending(rows []TagSpendingDTO, curr string) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, tg := range rows {
+		out = append(out, map[string]any{
 			"tag":                         tg.Tag,
 			"gross_spend_minor":           tg.GrossSpendMinor,
 			"gross_spend_formatted":       formatMCPMoney(tg.GrossSpendMinor, curr),
@@ -1195,29 +1422,193 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"pending_refunds_formatted":   formatMCPMoney(tg.PendingRefundsMinor, curr),
 		})
 	}
+	return out
+}
 
-	return mcpJSONResult(map[string]any{
-		"group_id":                    sum.GroupID,
-		"group_name":                  group.Name,
-		"month":                       sum.Month,
-		"currency":                    curr,
-		"active_category":             sum.ActiveCategory,
-		"active_tag":                  sum.ActiveTag,
-		"available_categories":        sum.AvailableCategories,
-		"available_tags":              sum.AvailableTags,
-		"gross_spend_minor":           sum.GrossSpendMinor,
-		"gross_spend_formatted":       formatMCPMoney(sum.GrossSpendMinor, curr),
-		"confirmed_refunds_minor":     sum.ConfirmedRefundsMinor,
-		"confirmed_refunds_formatted": formatMCPMoney(sum.ConfirmedRefundsMinor, curr),
-		"net_spend_minor":             sum.NetSpendMinor,
-		"net_spend_formatted":         formatMCPMoney(sum.NetSpendMinor, curr),
-		"pending_refunds_minor":       sum.PendingRefundsMinor,
-		"pending_refunds_formatted":   formatMCPMoney(sum.PendingRefundsMinor, curr),
-		"by_category":                 byCategory,
-		"by_tag":                      byTag,
-		"history_limit_applied":       false,
-		"url":                         mcpSpendingURL(s.publicURL, group.ID, sum.Month),
+func expandMCPMonthRange(fromMonth, toMonth string) ([]string, error) {
+	fromValid, err := validateMonth(fromMonth)
+	if err != nil {
+		return nil, fmt.Errorf("from_month: %w", err)
+	}
+	toValid, err := validateMonth(toMonth)
+	if err != nil {
+		return nil, fmt.Errorf("to_month: %w", err)
+	}
+	if fromValid > toValid {
+		return nil, errors.New("from_month must not be after to_month")
+	}
+	startTime, _ := time.Parse("2006-01", fromValid)
+	endTime, _ := time.Parse("2006-01", toValid)
+	months := make([]string, 0, maxMCPMonthlySpendingRange)
+	for cur := startTime; !cur.After(endTime); cur = cur.AddDate(0, 1, 0) {
+		months = append(months, cur.Format("2006-01"))
+		if len(months) > maxMCPMonthlySpendingRange {
+			return nil, fmt.Errorf("month range cannot exceed %d months", maxMCPMonthlySpendingRange)
+		}
+	}
+	return months, nil
+}
+
+func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolRequest, in mcpGetMonthlySpendingInput) (*mcp.CallToolResult, any, error) {
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+
+	hasMonth := strings.TrimSpace(in.Month) != ""
+	hasFrom := strings.TrimSpace(in.FromMonth) != ""
+	hasTo := strings.TrimSpace(in.ToMonth) != ""
+	if hasMonth && (hasFrom || hasTo) {
+		return mcpErrorResult("validation_error", "provide either month or from_month/to_month, not both", nil)
+	}
+	if !hasMonth && !hasFrom && !hasTo {
+		return mcpErrorResult("validation_error", "provide either month (YYYY-MM) or both from_month and to_month (YYYY-MM)", nil)
+	}
+	if hasFrom != hasTo {
+		return mcpErrorResult("validation_error", "both from_month and to_month are required for a multi-month range", nil)
+	}
+
+	// Single-month mode: preserve 100% backwards-compatible response shape for monthly-spending.html.
+	if hasMonth {
+		_, group, err := s.requireGroupMember(ctx, groupID)
+		if err != nil {
+			return mcpFromHumaError(err)
+		}
+		curr := strings.TrimSpace(group.Currency)
+		if curr == "" {
+			curr = ledger.DefaultCurrency
+		}
+
+		res, err := s.handleGetSpending(ctx, &spendingInput{
+			GroupID:  group.ID,
+			Month:    in.Month,
+			Category: in.Category,
+			Tag:      in.Tag,
+		})
+		if err != nil {
+			return mcpFromHumaError(err)
+		}
+
+		sum := res.Body
+		return mcpJSONResult(map[string]any{
+			"group_id":                    sum.GroupID,
+			"group_name":                  group.Name,
+			"month":                       sum.Month,
+			"currency":                    curr,
+			"active_category":             sum.ActiveCategory,
+			"active_tag":                  sum.ActiveTag,
+			"available_categories":        sum.AvailableCategories,
+			"available_tags":              sum.AvailableTags,
+			"gross_spend_minor":           sum.GrossSpendMinor,
+			"gross_spend_formatted":       formatMCPMoney(sum.GrossSpendMinor, curr),
+			"confirmed_refunds_minor":     sum.ConfirmedRefundsMinor,
+			"confirmed_refunds_formatted": formatMCPMoney(sum.ConfirmedRefundsMinor, curr),
+			"net_spend_minor":             sum.NetSpendMinor,
+			"net_spend_formatted":         formatMCPMoney(sum.NetSpendMinor, curr),
+			"pending_refunds_minor":       sum.PendingRefundsMinor,
+			"pending_refunds_formatted":   formatMCPMoney(sum.PendingRefundsMinor, curr),
+			"by_category":                 formatMCPCategorySpending(sum.ByCategory, curr),
+			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
+			"history_limit_applied":       false,
+			"url":                         mcpSpendingURL(s.publicURL, group.ID, sum.Month),
+		})
+	}
+
+	// Multi-month range mode (1..12 inclusive months, strictly aggregated totals only).
+	monthList, err := expandMCPMonthRange(in.FromMonth, in.ToMonth)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+	fromMonth := monthList[0]
+	toMonth := monthList[len(monthList)-1]
+
+	filterCategory := strings.Join(strings.Fields(in.Category), " ")
+	filterTag := ""
+	if strings.TrimSpace(in.Tag) != "" {
+		if nt := ledger.NormalizeTags([]string{in.Tag}); len(nt) > 0 {
+			filterTag = nt[0]
+		}
+	}
+
+	var payload map[string]any
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		_, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+		if err != nil {
+			return err
+		}
+		curr := strings.TrimSpace(group.Currency)
+		if curr == "" {
+			curr = ledger.DefaultCurrency
+		}
+		exps, err := q.ListGroupExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		refunds, err := q.ListGroupRefunds(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+
+		allMonthSet := make(map[string]struct{}, len(monthList))
+		monthEntries := make([]map[string]any, 0, len(monthList))
+		for _, ym := range monthList {
+			allMonthSet[ym] = struct{}{}
+			ms := computeSpendingSummaryFromRows(group, exps, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag)
+			monthEntries = append(monthEntries, map[string]any{
+				"month":                   ym,
+				"gross_spend_minor":       ms.GrossSpendMinor,
+				"gross_total":             formatMCPMoney(ms.GrossSpendMinor, curr),
+				"confirmed_refunds_minor": ms.ConfirmedRefundsMinor,
+				"confirmed_refunds_total": formatMCPMoney(ms.ConfirmedRefundsMinor, curr),
+				"net_spend_minor":         ms.NetSpendMinor,
+				"net_total":               formatMCPMoney(ms.NetSpendMinor, curr),
+				"pending_refunds_minor":   ms.PendingRefundsMinor,
+				"pending_refunds_total":   formatMCPMoney(ms.PendingRefundsMinor, curr),
+				"by_category":             formatMCPCategorySpending(ms.ByCategory, curr),
+				"by_tag":                  formatMCPTagSpending(ms.ByTag, curr),
+			})
+		}
+
+		totalSum := computeSpendingSummaryFromRows(group, exps, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag)
+		payload = map[string]any{
+			"group_id":             group.ID,
+			"group_name":           group.Name,
+			"currency":             curr,
+			"from_month":           fromMonth,
+			"to_month":             toMonth,
+			"month_count":          len(monthList),
+			"active_category":      totalSum.ActiveCategory,
+			"active_tag":           totalSum.ActiveTag,
+			"available_categories": totalSum.AvailableCategories,
+			"available_tags":       totalSum.AvailableTags,
+			"months":               monthEntries,
+			"totals": map[string]any{
+				"gross_spend_minor":       totalSum.GrossSpendMinor,
+				"gross_total":             formatMCPMoney(totalSum.GrossSpendMinor, curr),
+				"confirmed_refunds_minor": totalSum.ConfirmedRefundsMinor,
+				"confirmed_refunds_total": formatMCPMoney(totalSum.ConfirmedRefundsMinor, curr),
+				"net_spend_minor":         totalSum.NetSpendMinor,
+				"net_total":               formatMCPMoney(totalSum.NetSpendMinor, curr),
+				"pending_refunds_minor":   totalSum.PendingRefundsMinor,
+				"pending_refunds_total":   formatMCPMoney(totalSum.PendingRefundsMinor, curr),
+				"by_category":             formatMCPCategorySpending(totalSum.ByCategory, curr),
+				"by_tag":                  formatMCPTagSpending(totalSum.ByTag, curr),
+			},
+			"history_limit_applied": false,
+			"url":                   mcpSpendingURL(s.publicURL, group.ID, toMonth),
+		}
+		return nil
 	})
+	if err != nil {
+		var statusErr interface{ GetStatus() int }
+		if errors.As(err, &statusErr) {
+			return mcpFromHumaError(err)
+		}
+		log.Printf("mcp get_monthly_spending range failed: %v", err)
+		return mcpErrorResult("internal_error", "failed to load spending summary", nil)
+	}
+
+	return mcpJSONResult(payload)
 }
 
 // ---------------------------------------------------------------------------
@@ -1367,8 +1758,7 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 // 7. check_duplicate_expenses
 // ---------------------------------------------------------------------------
 
-type mcpCheckDuplicatesInput struct {
-	GroupID          string          `json:"group_id"`
+type mcpDuplicateCandidateInput struct {
 	Date             string          `json:"date"`
 	Amount           json.RawMessage `json:"amount"`
 	Currency         string          `json:"currency,omitempty"`
@@ -1377,23 +1767,26 @@ type mcpCheckDuplicatesInput struct {
 	ExcludeExpenseID string          `json:"exclude_expense_id,omitempty"`
 }
 
+type mcpCheckDuplicatesInput struct {
+	GroupID    string                       `json:"group_id"`
+	Candidates []mcpDuplicateCandidateInput `json:"candidates"`
+}
+
 func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpCheckDuplicatesInput) (*mcp.CallToolResult, any, error) {
 	groupID := strings.TrimSpace(in.GroupID)
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
 	}
-	payee, desc, err := validatePayeeAndDescription(in.Payee, in.Description)
-	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+	if len(in.Candidates) == 0 {
+		return mcpErrorResult("validation_error", "candidates must contain at least 1 item", nil)
 	}
-	expDate, err := validateISODate(in.Date)
-	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+	if len(in.Candidates) > maxMCPBatchSize {
+		return mcpErrorResult("validation_error", fmt.Sprintf("candidates cannot exceed %d items", maxMCPBatchSize), nil)
 	}
 
 	now := time.Now().UTC()
 	var payload map[string]any
-	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
 		if err != nil {
 			return err
@@ -1405,21 +1798,6 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 		if groupCurr == "" {
 			groupCurr = ledger.DefaultCurrency
 		}
-		curr := groupCurr
-		if strings.TrimSpace(in.Currency) != "" {
-			c, err := ledger.ValidateSupportedCurrency(in.Currency)
-			if err != nil {
-				return fmt.Errorf("%w: %s", errMCPValidation, err.Error())
-			}
-			curr = c
-		}
-		if curr != groupCurr {
-			return fmt.Errorf("%w: duplicate checks require the group's primary currency (%s), got %s", errMCPValidation, groupCurr, curr)
-		}
-		amountMinor, _, err := parseMCPAmountRaw(in.Amount, curr, false)
-		if err != nil {
-			return fmt.Errorf("%w: %s", errMCPValidation, err.Error())
-		}
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
 			return err
@@ -1428,26 +1806,174 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 		if err != nil {
 			return err
 		}
-		matches, fingerprint, err := s.findDuplicateMatchesMCPTx(ctx, q, group.ID, members, win, payee, desc, expDate, amountMinor, strings.TrimSpace(in.ExcludeExpenseID), curr)
+		activeExps, err := q.ListGroupActiveExpenses(ctx, group.ID)
 		if err != nil {
 			return err
 		}
+		splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		splitsByExp := make(map[string][]sqlc.ExpenseSplit, len(activeExps))
+		for _, sp := range splitRows {
+			splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], sp)
+		}
+		visibleByID := make(map[string]bool, len(activeExps))
+		for _, ex := range activeExps {
+			visibleByID[ex.ID] = win.IsExpenseVisible(ex, splitsByExp[ex.ID])
+		}
+
+		results := make([]map[string]any, 0, len(in.Candidates))
+		var withMatches, withoutMatches, failed int
+
+		for i, cand := range in.Candidates {
+			failCandidate := func(msg string) {
+				failed++
+				results = append(results, map[string]any{
+					"index":       i,
+					"date":        strings.TrimSpace(cand.Date),
+					"payee":       strings.TrimSpace(cand.Payee),
+					"status":      "failed",
+					"error":       "validation_error",
+					"message":     msg,
+					"has_matches": false,
+					"matches":     []map[string]any{},
+				})
+			}
+
+			payee, desc, err := validatePayeeAndDescription(cand.Payee, cand.Description)
+			if err != nil {
+				failCandidate(err.Error())
+				continue
+			}
+			expDate, err := validateISODate(cand.Date)
+			if err != nil {
+				failCandidate(err.Error())
+				continue
+			}
+			curr := groupCurr
+			if strings.TrimSpace(cand.Currency) != "" {
+				c, err := ledger.ValidateSupportedCurrency(cand.Currency)
+				if err != nil {
+					failCandidate(err.Error())
+					continue
+				}
+				curr = c
+			}
+			if curr != groupCurr {
+				failCandidate(fmt.Sprintf("duplicate checks require the group's primary currency (%s), got %s", groupCurr, curr))
+				continue
+			}
+			amountMinor, _, err := parseMCPAmountRaw(cand.Amount, curr, false)
+			if err != nil {
+				failCandidate(err.Error())
+				continue
+			}
+
+			parsedDate, _ := time.Parse("2006-01-02", expDate)
+			minDate := parsedDate.AddDate(0, 0, -ledger.DuplicateDateWindowDays).Format("2006-01-02")
+			maxDate := parsedDate.AddDate(0, 0, ledger.DuplicateDateWindowDays).Format("2006-01-02")
+			fingerprint := ledger.ExpenseFingerprint(expDate, amountMinor, expenseMatchKey(payee, desc))
+
+			existing := make([]ledger.DuplicateExisting, 0)
+			for _, ex := range activeExps {
+				inDateWindow := ex.ExpenseDate >= minDate && ex.ExpenseDate <= maxDate
+				sameFingerprint := ex.ImportFingerprint.Valid && ex.ImportFingerprint.String == fingerprint
+				if !inDateWindow && !sameFingerprint {
+					continue
+				}
+				existing = append(existing, ledger.DuplicateExisting{
+					ExpenseID:         ex.ID,
+					Payee:             ex.Payee,
+					Description:       ex.Description,
+					ExpenseDate:       ex.ExpenseDate,
+					AmountMinor:       ex.AmountMinor,
+					PaidByUserID:      ex.PaidByUserID,
+					PaidByName:        members.Names[ex.PaidByUserID],
+					ImportFingerprint: ex.ImportFingerprint.String,
+				})
+			}
+
+			rawMatches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
+				Payee:       payee,
+				Description: desc,
+				ExpenseDate: expDate,
+				AmountMinor: amountMinor,
+				Fingerprint: fingerprint,
+			}, existing)
+			if len(rawMatches) > maxDuplicateMatches {
+				rawMatches = rawMatches[:maxDuplicateMatches]
+			}
+
+			excludeID := strings.TrimSpace(cand.ExcludeExpenseID)
+			matches := make([]map[string]any, 0, len(rawMatches))
+			for _, m := range rawMatches {
+				if !visibleByID[m.ExpenseID] {
+					matches = append(matches, map[string]any{
+						"outside_mcp_window": true,
+					})
+					continue
+				}
+				if excludeID != "" && m.ExpenseID == excludeID {
+					continue
+				}
+				matches = append(matches, map[string]any{
+					"expense_id":       m.ExpenseID,
+					"payee":            m.Payee,
+					"description":      m.Description,
+					"expense_date":     m.ExpenseDate,
+					"amount_minor":     m.AmountMinor,
+					"currency":         curr,
+					"amount_formatted": formatMCPMoney(m.AmountMinor, curr),
+					"paid_by_user_id":  m.PaidByUserID,
+					"paid_by_name":     m.PaidByName,
+					"reason":           m.Reason,
+					"reason_label":     formatDuplicateReasonLabel(m.Reason, m.DayDiff),
+					"day_diff":         m.DayDiff,
+					"overlap_score":    m.OverlapScore,
+					"url":              mcpExpenseURL(s.publicURL, group.ID, m.ExpenseID),
+				})
+			}
+
+			hasMatch := len(matches) > 0
+			if hasMatch {
+				withMatches++
+			} else {
+				withoutMatches++
+			}
+			formattedAmt := formatMCPMoney(amountMinor, curr)
+			entry := map[string]any{
+				"index":            i,
+				"date":             expDate,
+				"amount":           formattedAmt,
+				"amount_minor":     amountMinor,
+				"currency":         curr,
+				"amount_formatted": formattedAmt,
+				"payee":            payee,
+				"fingerprint":      fingerprint,
+				"has_matches":      hasMatch,
+				"matches":          matches,
+			}
+			if desc != "" {
+				entry["description"] = desc
+			}
+			results = append(results, entry)
+		}
+
 		payload = map[string]any{
-			"group_id":         group.ID,
-			"fingerprint":      fingerprint,
-			"amount_minor":     amountMinor,
-			"currency":         curr,
-			"amount_formatted": formatMCPMoney(amountMinor, curr),
-			"matches":          matches,
-			"has_duplicates":   len(matches) > 0,
-			"mcp_window":       win.Meta(),
+			"group_id":   group.ID,
+			"mcp_window": win.Meta(),
+			"results":    results,
+			"summary": map[string]any{
+				"total":           len(in.Candidates),
+				"with_matches":    withMatches,
+				"without_matches": withoutMatches,
+				"failed":          failed,
+			},
 		}
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, errMCPValidation) {
-			return mcpErrorResult("validation_error", strings.TrimPrefix(err.Error(), errMCPValidation.Error()+": "), nil)
-		}
 		var statusErr interface{ GetStatus() int }
 		if errors.As(err, &statusErr) {
 			return mcpFromHumaError(err)
@@ -1463,7 +1989,7 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 // any match outside the caller's Section 7.6 visibility window to { outside_mcp_window: true }.
 // excludeID is applied only to visible in-window matches so callers cannot probe
 // out-of-window expense existence via exclusion.
-// Reused by PR 4's add_expense duplicate guard.
+// Reused by add_expenses's built-in duplicate guard.
 func (s *server) findDuplicateMatchesMCPTx(
 	ctx context.Context,
 	q *sqlc.Queries,

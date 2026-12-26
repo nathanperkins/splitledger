@@ -402,8 +402,85 @@ body { padding: 8px; }
   text-align: left;
   padding: 12px;
 }
+.batch-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.batch-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.batch-pill.pill-ok {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: var(--emerald);
+}
+.batch-pill.pill-warn {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border-color: var(--warn-border);
+}
+.batch-pill.pill-err {
+  background: var(--terra-soft);
+  color: var(--terra);
+  border-color: var(--terra);
+}
+.batch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.batch-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.batch-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.batch-row-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.batch-row-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.batch-row-amt {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--emerald);
+  font-variant-numeric: tabular-nums;
+}
+.batch-row-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
 @media (forced-colors: active) {
-  .card, .hero, .meta-item, .split-row, .match-card, .warn-banner, .cta-link { border: 1px solid CanvasText; }
+  .card, .hero, .meta-item, .split-row, .match-card, .warn-banner, .batch-row, .batch-pill, .cta-link { border: 1px solid CanvasText; }
 }
 @media (max-width: 380px) {
   .header, .body, .footer { padding-left: 12px; padding-right: 12px; }
@@ -495,7 +572,7 @@ body { padding: 8px; }
         }
       }
     }
-    if (params.status || params.amount_formatted || params.error) {
+    if (params.status || params.amount_formatted || params.error || Array.isArray(params.results)) {
       return params;
     }
     return null;
@@ -523,7 +600,7 @@ body { padding: 8px; }
         var days = Number(win.history_days);
         footerEl.appendChild(el('span', 'window-badge', days > 0 ? 'Window: ' + days + 'd + open cycle' : 'Window: open cycle'));
       }
-      var errLink = makeLink(data.url, 'Open in SplitLedger \u2197');
+      var errLink = makeLink(data.url || data.web_url, 'Open in SplitLedger \u2197');
       if (errLink) footerEl.appendChild(errLink);
     }
     footerEl.hidden = footerEl.childNodes.length === 0;
@@ -581,7 +658,7 @@ body { padding: 8px; }
       var days = Number(win.history_days);
       footerEl.appendChild(el('span', 'window-badge', days > 0 ? 'Window: ' + days + 'd + open cycle' : 'Window: open cycle'));
     }
-    var urlLink = makeLink(data.url, 'Open in SplitLedger \u2197');
+    var urlLink = makeLink(data.url || data.web_url, 'Open in SplitLedger \u2197');
     if (urlLink) footerEl.appendChild(urlLink);
     footerEl.hidden = footerEl.childNodes.length === 0;
     notifySize();
@@ -679,8 +756,125 @@ body { padding: 8px; }
     } else if (isRefund && data.refund_status) {
       footerEl.appendChild(el('span', 'window-badge', 'Refund: ' + data.refund_status));
     }
-    var link = makeLink(data.url, 'Open in SplitLedger \u2197');
+    var link = makeLink(data.url || data.web_url, 'Open in SplitLedger \u2197');
     if (link) footerEl.appendChild(link);
+    footerEl.hidden = footerEl.childNodes.length === 0;
+    notifySize();
+  }
+
+  function unwrapBatchSingle(item, parentData) {
+    if (!item || typeof item !== 'object') return parentData;
+    var fallbackUrl = item.web_url || item.url || (parentData && parentData.url) || '';
+    if (item.status === 'possible_duplicate') {
+      return {
+        status: 'possible_duplicate',
+        message: item.message,
+        matches: item.matches,
+        mcp_window: item.mcp_window,
+        url: fallbackUrl
+      };
+    }
+    var detail = (item.expense && typeof item.expense === 'object')
+      ? item.expense
+      : ((item.refund && typeof item.refund === 'object') ? item.refund : null);
+    if (detail) {
+      var copy = {};
+      var keys = Object.keys(detail);
+      for (var i = 0; i < keys.length; i++) {
+        copy[keys[i]] = detail[keys[i]];
+      }
+      if (!copy.status && item.status) copy.status = item.status;
+      if (!copy.url && fallbackUrl) copy.url = fallbackUrl;
+      return copy;
+    }
+    return {
+      error: item.error || item.status || 'failed',
+      message: item.message || 'Unable to process item.',
+      mcp_window: item.mcp_window,
+      url: fallbackUrl
+    };
+  }
+
+  function batchStatusInfo(status) {
+    if (status === 'created') return { label: '\u2713 Created', cls: 'pill-ok' };
+    if (status === 'updated') return { label: '\u2713 Updated', cls: 'pill-ok' };
+    if (status === 'possible_duplicate') return { label: '\u26a0 Duplicate', cls: 'pill-warn' };
+    if (status === 'outside_mcp_window') return { label: 'Outside Window', cls: 'pill-warn' };
+    return { label: 'Failed', cls: 'pill-err' };
+  }
+
+  function renderBatch(data) {
+    var results = Array.isArray(data.results) ? data.results : [];
+    var sum = (data.summary && typeof data.summary === 'object') ? data.summary : {};
+    var hasWarn = Number(sum.possible_duplicate) > 0 || Number(sum.outside_mcp_window) > 0 || Number(sum.failed) > 0;
+    appEl.classList.toggle('is-warning', hasWarn);
+
+    var isRefundBatch = results.some(function (r) { return r && (r.refund || r.refund_id); });
+    var isUpdateBatch = Number(sum.updated) > 0 || results.some(function (r) { return r && r.status === 'updated'; });
+    eyebrowEl.textContent = isRefundBatch ? 'SplitLedger \u00b7 Refunds' : 'SplitLedger \u00b7 Batch Summary';
+    titleEl.textContent = isRefundBatch
+      ? (results.length + ' Refunds Processed')
+      : (isUpdateBatch ? (results.length + ' Expenses Updated') : (results.length + ' Expenses Processed'));
+
+    badgeEl.className = 'status-badge ' + (hasWarn ? 'status-warn' : 'status-ok');
+    badgeEl.textContent = hasWarn ? '\u26a0 Partial' : ('\u2713 ' + results.length + ' Saved');
+    badgeEl.hidden = false;
+
+    clear(contentEl);
+
+    var pills = el('div', 'batch-pills');
+    if (Number(sum.created) > 0) pills.appendChild(el('span', 'batch-pill pill-ok', sum.created + ' created'));
+    if (Number(sum.updated) > 0) pills.appendChild(el('span', 'batch-pill pill-ok', sum.updated + ' updated'));
+    if (Number(sum.possible_duplicate) > 0) pills.appendChild(el('span', 'batch-pill pill-warn', sum.possible_duplicate + ' possible duplicate'));
+    if (Number(sum.outside_mcp_window) > 0) pills.appendChild(el('span', 'batch-pill pill-warn', sum.outside_mcp_window + ' outside window'));
+    if (Number(sum.failed) > 0) pills.appendChild(el('span', 'batch-pill pill-err', sum.failed + ' failed'));
+    if (pills.childNodes.length > 0) contentEl.appendChild(pills);
+
+    var list = el('ul', 'batch-list');
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i] || {};
+      var detail = r.expense || r.refund || null;
+      var li = el('li', 'batch-row');
+      var top = el('div', 'batch-row-top');
+
+      var itemLabel = (detail && (detail.payee || detail.description || detail.expense_description))
+        || r.payee || r.expense_id || r.refund_id || ('Item #' + (i + 1));
+      top.appendChild(el('span', 'batch-row-title', itemLabel));
+
+      var right = el('div', 'batch-row-right');
+      if (detail && detail.amount_formatted) {
+        right.appendChild(el('span', 'batch-row-amt', detail.amount_formatted));
+      }
+      var stInfo = batchStatusInfo(r.status);
+      right.appendChild(el('span', 'batch-pill ' + stInfo.cls, stInfo.label));
+      top.appendChild(right);
+      li.appendChild(top);
+
+      if (r.message && r.status !== 'created' && r.status !== 'updated') {
+        li.appendChild(el('div', 'batch-row-sub', r.message));
+      } else if (detail && detail.expense_date) {
+        var metaParts = [detail.expense_date];
+        if (detail.category) metaParts.push(detail.category);
+        if (detail.paid_by_name) metaParts.push('Paid by ' + detail.paid_by_name);
+        li.appendChild(el('div', 'batch-row-sub', metaParts.join(' \u00b7 ')));
+      } else if (detail && detail.refund_date) {
+        var rParts = [detail.refund_date];
+        if (detail.mode) rParts.push(detail.mode);
+        if (detail.refund_status) rParts.push(detail.refund_status);
+        li.appendChild(el('div', 'batch-row-sub', rParts.join(' \u00b7 ')));
+      }
+
+      var itemUrl = r.web_url || r.url || (detail && detail.url) || '';
+      var itemLink = makeLink(itemUrl, 'Open in SplitLedger \u2197', 'inline-link');
+      if (itemLink) li.appendChild(itemLink);
+      list.appendChild(li);
+    }
+    contentEl.appendChild(list);
+
+    clear(footerEl);
+    footerEl.appendChild(el('span', 'window-badge', 'Total: ' + results.length));
+    var ledgerLink = makeLink(data.url, 'Open in SplitLedger \u2197');
+    if (ledgerLink) footerEl.appendChild(ledgerLink);
     footerEl.hidden = footerEl.childNodes.length === 0;
     notifySize();
   }
@@ -689,6 +883,22 @@ body { padding: 8px; }
     if (!data || typeof data !== 'object') {
       renderError('Received empty confirmation payload.');
       return;
+    }
+    if (data.error) {
+      renderError(data.message || data.error, data);
+      return;
+    }
+    if (Array.isArray(data.results)) {
+      if (data.results.length === 0) {
+        renderError('No items returned.');
+        return;
+      }
+      if (data.results.length === 1) {
+        data = unwrapBatchSingle(data.results[0], data);
+      } else {
+        renderBatch(data);
+        return;
+      }
     }
     if (data.error) {
       renderError(data.message || data.error, data);

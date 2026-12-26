@@ -2155,6 +2155,10 @@ func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInp
 }
 
 func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput) (*createCommentOutput, error) {
+	return s.createCommentWithGuard(ctx, in, nil)
+}
+
+func (s *server) createCommentWithGuard(ctx context.Context, in *createCommentInput, guard expenseWindowGuard) (*createCommentOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -2188,6 +2192,15 @@ func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput
 				return huma.Error404NotFound("expense not found")
 			}
 			return err
+		}
+		if guard != nil {
+			splitRows, err := q.ListExpenseSplits(ctx, exp.ID)
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, q, caller, group, exp, splitRows); err != nil {
+				return err
+			}
 		}
 		if exp.DeletedAt.Valid {
 			return huma.Error409Conflict("cannot comment on a deleted expense")
@@ -2223,6 +2236,9 @@ func (s *server) handleCreateComment(ctx context.Context, in *createCommentInput
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err

@@ -118,8 +118,8 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     Given "Alex" unchecked "ledger:write" on the OAuth consent page and approved only "ledger:read"
     When Gemini calls MCP "tools/list" with Alex's token
     Then read tools like "list_groups" and "get_group_summary" are listed
-    And write tools like "add_expense" and "record_settlement" are omitted
-    When Gemini calls MCP tool "add_expense" with Alex's read-only token
+    And write tools like "add_expenses" and "record_settlement" are omitted
+    When Gemini calls MCP tool "add_expenses" with Alex's read-only token
     Then the call fails with an "insufficient_scope" error and no expense is created
 
   @oauth @security
@@ -136,19 +136,19 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     When "Alex" calls MCP tool "get_group_summary" for "Private Trip"
     Then the tool returns a forbidden error
 
-  Scenario: add_expense uses group default split, converts decimal amounts, and blocks likely duplicates unless forced
+  Scenario: add_expenses uses group default split, converts decimal amounts, and blocks likely duplicates unless forced
     Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
-    When "Alex" calls MCP tool "add_expense" on "Household" with payee "Trader Joe's", amount "42.50", currency "USD", date "2026-12-20", paid_by "Alex"
+    When "Alex" calls MCP tool "add_expenses" on "Household" with payee "Trader Joe's", amount "42.50", currency "USD", date "2026-12-20", paid_by "Alex"
     Then an expense is created with amount_minor 4250, split_mode "equal", Alex owed 2125, and Sam owed 2125
     And the tool result includes a deep link "https://ledger.example.com/groups/<groupId>/expenses/<expenseId>"
-    When "Alex" calls MCP tool "add_expense" again with the same payee, amount, currency, and date without "force: true"
+    When "Alex" calls MCP tool "add_expenses" again with the same payee, amount, currency, and date without "force: true"
     Then no duplicate expense is created and the result reports status "possible_duplicate" with the existing match
     When "Alex" retries with "force: true"
     Then a second expense is created with amount_minor 4250
 
-  Scenario: add_expense accepts optional itemized line items, tax, and tip
+  Scenario: add_expenses accepts optional itemized line items, tax, and tip
     Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
-    When "Alex" calls MCP tool "add_expense" on "Household" with split_mode "itemized", payee "Target", amount "44.00", currency "USD", date "2026-12-21", paid_by "Alex", tax "4.00", tip "0.00", and items:
+    When "Alex" calls MCP tool "add_expenses" on "Household" with split_mode "itemized", payee "Target", amount "44.00", currency "USD", date "2026-12-21", paid_by "Alex", tax "4.00", tip "0.00", and items:
       | name        | amount | assigned_to |
       | Dish Soap   | 10.00  | Alex, Sam   |
       | Running Hat | 30.00  | Sam         |
@@ -157,7 +157,7 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
   Scenario: Decimal precision mismatch is rejected and Venmo link enforces USD-only guard
     Given a group "Tokyo Trip" with primary currency "JPY" and members "Alex" and "Sam"
     And "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
-    When "Alex" calls MCP tool "add_expense" on "Tokyo Trip" with payee "Ramen", amount "1000.5", currency "JPY", date "2026-12-22", paid_by "Alex"
+    When "Alex" calls MCP tool "add_expenses" on "Tokyo Trip" with payee "Ramen", amount "1000.5", currency "JPY", date "2026-12-22", paid_by "Alex"
     Then the tool returns a validation error and no expense is created
     When "Alex" calls MCP tool "get_venmo_settle_link" for "Tokyo Trip"
     Then the tool returns an error explaining Venmo links are USD-only
@@ -167,12 +167,12 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     When Gemini calls MCP "tools/list" with Alex's token
     Then no tool exposes statement import drafts, receipt image binaries, avatars, push subscriptions, group invites, admin maintenance, or hard deletes
 
-  Scenario: Write tool annotations, idempotent restore_expense, and audit trail
+  Scenario: Write tool annotations, idempotent restore_expenses, and audit trail
     Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
     When Gemini inspects MCP tool annotations
-    Then read tools have readOnlyHint true and write tools "add_expense", "update_expense", "delete_expense", "add_refund", "record_settlement", and "confirm_recurring_bill" have destructiveHint true
-    And "restore_expense" has destructiveHint false and idempotentHint true
-    When "Alex" creates an expense via "add_expense", soft-deletes it via "delete_expense", restores it twice via "restore_expense"
+    Then read tools have readOnlyHint true and write tools "add_expenses", "update_expenses", "delete_expenses", "add_refunds", "update_refunds", "delete_refunds", "record_settlement", "delete_settlement", "confirm_recurring_bill", "skip_recurring_bill", "update_group_categories", and "add_comments" have destructiveHint true
+    And "restore_expenses" has destructiveHint false and idempotentHint true
+    When "Alex" creates an expense via "add_expenses", soft-deletes it via "delete_expenses", restores it twice via "restore_expenses"
     Then both restore calls succeed without error, the expense is active, and the actions appear in the group's activity log attributed to "Alex"
 
   @security @window
@@ -186,7 +186,7 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     And "Old Rent" is omitted
     When "Alex" calls MCP tool "get_expense_detail" for "Old Rent"
     Then the tool returns an "outside_mcp_window" error containing the PWA deep link
-    When "Alex" calls MCP tool "update_expense", "delete_expense", "restore_expense", or "add_refund" for "Old Rent"
+    When "Alex" calls MCP tool "update_expenses", "delete_expenses", "restore_expenses", "add_refunds", or "add_comments" for "Old Rent"
     Then each tool returns an "outside_mcp_window" error and modifies nothing
 
   @window

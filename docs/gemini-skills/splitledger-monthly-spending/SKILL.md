@@ -14,8 +14,8 @@ Compare monthly household or group spending cleanly using `@SplitLedger` aggrega
    - Use the requested group, or summarize each active group if the user asks for an overall snapshot.
 
 2. **Pull aggregated monthly totals**
-   - Determine the target month and prior month in `YYYY-MM` format (for example, the current calendar month and the immediately preceding month, unless the user specifies different months).
-   - Call `get_monthly_spending` (`group_id`, `month`, optional `category`, optional `tag`) for both months.
+   - Determine the target month and prior month in `YYYY-MM` format (for example, the current calendar month and the immediately preceding month, or a multi-month range up to 12 months).
+   - Call `get_monthly_spending` (`group_id`, either `month` or `from_month` + `to_month`, optional `category`, optional `tag`).
    - `get_monthly_spending` has **no history limit** (`history_limit_applied: false`) and returns aggregated category and tag totals only.
    - Do **not** call `search_expenses` to dump individual historical line items when building a monthly snapshot. Only look up recent in-window items via `search_expenses` if the user explicitly asks to drill into a specific recent expense.
 

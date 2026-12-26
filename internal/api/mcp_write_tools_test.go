@@ -23,19 +23,22 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
 
 	allWriteTools := []string{
-		"add_expense",
-		"batch_add_expenses",
-		"update_expense",
-		"batch_update_expenses",
-		"delete_expense",
-		"restore_expense",
-		"add_refund",
+		"add_expenses",
+		"update_expenses",
+		"delete_expenses",
+		"restore_expenses",
+		"add_refunds",
+		"update_refunds",
+		"delete_refunds",
 		"record_settlement",
+		"delete_settlement",
 		"confirm_recurring_bill",
+		"skip_recurring_bill",
 		"update_group_categories",
+		"add_comments",
 	}
 
-	// 1. Read-write token exposes all 10 write tools with expected annotations.
+	// 1. Read-write token exposes all 13 write tools with expected annotations.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -84,12 +87,12 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
 			t.Fatalf("write tool %q expected openWorldHint=false", tool.Name)
 		}
-		if tool.Name == "restore_expense" {
+		if tool.Name == "restore_expenses" {
 			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
-				t.Fatalf("restore_expense expected destructiveHint=false")
+				t.Fatalf("restore_expenses expected destructiveHint=false")
 			}
 			if !tool.Annotations.IdempotentHint {
-				t.Fatalf("restore_expense expected idempotentHint=true")
+				t.Fatalf("restore_expenses expected idempotentHint=true")
 			}
 		} else {
 			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
@@ -104,7 +107,7 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		t.Fatalf("found %d write tools (%v), want %d", len(foundWrite), foundWrite, len(allWriteTools))
 	}
 
-	// 2. Read-only token omits ALL 10 write tools from tools/list.
+	// 2. Read-only token omits ALL 13 write tools from tools/list (returns 11 read tools).
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 	roRec := h.postMCP(t, roTok, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
@@ -126,8 +129,8 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 	if err := json.Unmarshal(roRPC.Result, &roRes); err != nil {
 		t.Fatalf("decode ro tools: %v", err)
 	}
-	if len(roRes.Tools) != 8 {
-		t.Fatalf("read-only tools/list returned %d tools (%+v), want 8 read tools", len(roRes.Tools), roRes.Tools)
+	if len(roRes.Tools) != 11 {
+		t.Fatalf("read-only tools/list returned %d tools (%+v), want 11 read tools", len(roRes.Tools), roRes.Tools)
 	}
 	for _, tool := range roRes.Tools {
 		if _, isWrite := mcpWriteToolNames[tool.Name]; isWrite {
@@ -154,32 +157,36 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 	today := time.Now().UTC().Format("2006-01-02")
 
 	// 1. Default equal split, decimal string conversion, deep link, nil structuredContent.
-	res, body := h.callTool(t, h.alexToken, "add_expense", map[string]any{
+	res, body := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
 		"group_id": groupID,
-		"payee":    "Trader Joe's",
-		"amount":   "42.50",
-		"currency": "USD",
-		"date":     today,
-		"paid_by":  "Alex",
+		"expenses": []map[string]any{{
+			"payee":    "Trader Joe's",
+			"amount":   "42.50",
+			"currency": "USD",
+			"date":     today,
+			"paid_by":  "Alex",
+		}},
 	})
 	if res.IsError {
-		t.Fatalf("add_expense failed: %+v", body)
+		t.Fatalf("add_expenses failed: %+v", body)
 	}
 	if len(res.StructuredContent) != 0 {
 		t.Fatalf("structuredContent must be nil, got %s", string(res.StructuredContent))
 	}
-	if body["status"] != "created" || int64(body["amount_minor"].(float64)) != 4250 || body["amount_formatted"] != "$42.50" {
-		t.Fatalf("unexpected add_expense body: %+v", body)
+	r0 := body["results"].([]any)[0].(map[string]any)
+	expBody := r0["expense"].(map[string]any)
+	if r0["status"] != "created" || int64(expBody["amount_minor"].(float64)) != 4250 || expBody["amount_formatted"] != "$42.50" {
+		t.Fatalf("unexpected add_expenses result: %+v", r0)
 	}
-	if body["split_mode"] != "equal" {
-		t.Fatalf("expected equal split_mode, got %v", body["split_mode"])
+	if expBody["split_mode"] != "equal" {
+		t.Fatalf("expected equal split_mode, got %v", expBody["split_mode"])
 	}
-	expID := body["id"].(string)
+	expID := expBody["id"].(string)
 	wantURL := fmt.Sprintf("%s/groups/%s/expenses/%s", testMCPPublicURL, groupID, expID)
-	if body["url"] != wantURL {
-		t.Fatalf("url = %v, want %s", body["url"], wantURL)
+	if expBody["url"] != wantURL || r0["web_url"] != wantURL {
+		t.Fatalf("url = %v / %v, want %s", expBody["url"], r0["web_url"], wantURL)
 	}
-	splits := body["splits"].([]any)
+	splits := expBody["splits"].([]any)
 	owedByName := make(map[string]int64)
 	for _, raw := range splits {
 		sp := raw.(map[string]any)
@@ -190,21 +197,24 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 	}
 
 	// 2. Duplicate guard blocks duplicate without force: true.
-	dupRes, dupBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
+	dupRes, dupBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
 		"group_id": groupID,
-		"payee":    "Trader Joe's",
-		"amount":   42.5,
-		"currency": "USD",
-		"date":     today,
-		"paid_by":  "Alex",
+		"expenses": []map[string]any{{
+			"payee":    "Trader Joe's",
+			"amount":   42.5,
+			"currency": "USD",
+			"date":     today,
+			"paid_by":  "Alex",
+		}},
 	})
 	if dupRes.IsError {
 		t.Fatalf("duplicate guard returned isError: %+v", dupBody)
 	}
-	if dupBody["status"] != "possible_duplicate" {
-		t.Fatalf("expected status=possible_duplicate, got %+v", dupBody)
+	dupItem := dupBody["results"].([]any)[0].(map[string]any)
+	if dupItem["status"] != "possible_duplicate" {
+		t.Fatalf("expected status=possible_duplicate, got %+v", dupItem)
 	}
-	matches := dupBody["matches"].([]any)
+	matches := dupItem["matches"].([]any)
 	if len(matches) != 1 || matches[0].(map[string]any)["expense_id"] != expID {
 		t.Fatalf("expected match for %s, got %+v", expID, matches)
 	}
@@ -214,16 +224,19 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 	}
 
 	// 3. force: true overrides duplicate guard and inserts second expense.
-	forceRes, forceBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
+	forceRes, forceBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
 		"group_id": groupID,
-		"payee":    "Trader Joe's",
-		"amount":   "42.50",
-		"currency": "USD",
-		"date":     today,
-		"paid_by":  "Alex",
-		"force":    true,
+		"expenses": []map[string]any{{
+			"payee":    "Trader Joe's",
+			"amount":   "42.50",
+			"currency": "USD",
+			"date":     today,
+			"paid_by":  "Alex",
+			"force":    true,
+		}},
 	})
-	if forceRes.IsError || forceBody["status"] != "created" || forceBody["id"] == expID {
+	forceItem := forceBody["results"].([]any)[0].(map[string]any)
+	if forceRes.IsError || forceItem["status"] != "created" || forceItem["expense_id"] == expID {
 		t.Fatalf("expected forced creation of second expense, got isError=%v body=%+v", forceRes.IsError, forceBody)
 	}
 
@@ -240,18 +253,21 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 	// Sam owes 2125 (TJ #1) + 2125 (TJ #2) + 3850 (Secret Vintage Shop) = 8100.
 	mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 8100, recentSettleDate)
 
-	owDupRes, owDupBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
+	owDupRes, owDupBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
 		"group_id": groupID,
-		"payee":    "Secret Vintage Shop",
-		"amount":   "77.00",
-		"currency": "USD",
-		"date":     oldDate,
-		"paid_by":  "Alex",
+		"expenses": []map[string]any{{
+			"payee":    "Secret Vintage Shop",
+			"amount":   "77.00",
+			"currency": "USD",
+			"date":     oldDate,
+			"paid_by":  "Alex",
+		}},
 	})
-	if owDupRes.IsError || owDupBody["status"] != "possible_duplicate" {
+	owItem := owDupBody["results"].([]any)[0].(map[string]any)
+	if owDupRes.IsError || owItem["status"] != "possible_duplicate" {
 		t.Fatalf("expected possible_duplicate for out-of-window match, got isError=%v body=%+v", owDupRes.IsError, owDupBody)
 	}
-	owMatches := owDupBody["matches"].([]any)
+	owMatches := owItem["matches"].([]any)
 	if len(owMatches) != 1 {
 		t.Fatalf("expected 1 redacted match, got %+v", owMatches)
 	}
@@ -269,24 +285,27 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 	// 5. Itemized Target example from specs/09_mcp_integration.feature:
 	// Dish Soap 10.00 (Alex, Sam) + Running Hat 30.00 (Sam) + tax 4.00 + tip 0.00 = 44.00
 	// => Alex owed 550, Sam owed 3850.
-	itemRes, itemBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
-		"group_id":   groupID,
-		"payee":      "Target",
-		"amount":     "44.00",
-		"currency":   "USD",
-		"date":       today,
-		"paid_by":    "Alex",
-		"split_mode": "itemized",
-		"tax":        "4.00",
-		"tip":        "0.00",
-		"items": []map[string]any{
-			{"name": "Dish Soap", "amount": "10.00", "assigned_to": []string{"Alex", "Sam"}},
-			{"name": "Running Hat", "amount": "30.00", "assigned_to": []string{"Sam"}},
-		},
+	itemRes, itemResp := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Target",
+			"amount":     "44.00",
+			"currency":   "USD",
+			"date":       today,
+			"paid_by":    "Alex",
+			"split_mode": "itemized",
+			"tax":        "4.00",
+			"tip":        "0.00",
+			"items": []map[string]any{
+				{"name": "Dish Soap", "amount": "10.00", "assigned_to": []string{"Alex", "Sam"}},
+				{"name": "Running Hat", "amount": "30.00", "assigned_to": []string{"Sam"}},
+			},
+		}},
 	})
 	if itemRes.IsError {
-		t.Fatalf("itemized add_expense failed: %+v", itemBody)
+		t.Fatalf("itemized add_expenses failed: %+v", itemResp)
 	}
+	itemBody := itemResp["results"].([]any)[0].(map[string]any)["expense"].(map[string]any)
 	if int64(itemBody["amount_minor"].(float64)) != 4400 {
 		t.Fatalf("itemized amount_minor = %v, want 4400", itemBody["amount_minor"])
 	}
@@ -301,31 +320,37 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 
 	// 6. JPY precision rejection ("1000.5" rejected and nothing inserted).
 	jpyGroup := mustCreateGroup(t, h, h.alex.ID, "Tokyo Trip", "JPY", []string{h.sam.ID})
-	badRes, badBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
+	badRes, badBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
 		"group_id": jpyGroup,
-		"payee":    "Ramen",
-		"amount":   "1000.5",
-		"currency": "JPY",
-		"date":     today,
-		"paid_by":  "Alex",
+		"expenses": []map[string]any{{
+			"payee":    "Ramen",
+			"amount":   "1000.5",
+			"currency": "JPY",
+			"date":     today,
+			"paid_by":  "Alex",
+		}},
 	})
-	if !badRes.IsError || badBody["error"] != "validation_error" {
-		t.Fatalf("expected JPY decimal validation_error, got isError=%v body=%+v", badRes.IsError, badBody)
+	badItem := badBody["results"].([]any)[0].(map[string]any)
+	if badRes.IsError || badItem["status"] != "failed" || badItem["error"] != "validation_error" {
+		t.Fatalf("expected JPY decimal validation_error in result[0], got isError=%v body=%+v", badRes.IsError, badBody)
 	}
 	jpyExps, err := h.queries.ListGroupActiveExpenses(ctx, jpyGroup)
 	if err != nil || len(jpyExps) != 0 {
 		t.Fatalf("expected 0 JPY expenses after precision rejection, got %d (err=%v)", len(jpyExps), err)
 	}
-	goodJPY, goodJPYBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
+	goodJPY, goodJPYResp := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
 		"group_id": jpyGroup,
-		"payee":    "Ramen",
-		"amount":   "1500",
-		"currency": "JPY",
-		"date":     today,
-		"paid_by":  "Alex",
+		"expenses": []map[string]any{{
+			"payee":    "Ramen",
+			"amount":   "1500",
+			"currency": "JPY",
+			"date":     today,
+			"paid_by":  "Alex",
+		}},
 	})
+	goodJPYBody := goodJPYResp["results"].([]any)[0].(map[string]any)["expense"].(map[string]any)
 	if goodJPY.IsError || int64(goodJPYBody["amount_minor"].(float64)) != 1500 {
-		t.Fatalf("expected valid JPY expense 1500, got isError=%v body=%+v", goodJPY.IsError, goodJPYBody)
+		t.Fatalf("expected valid JPY expense 1500, got isError=%v body=%+v", goodJPY.IsError, goodJPYResp)
 	}
 }
 
@@ -355,46 +380,36 @@ func TestMCPUpdateDeleteRestoreAndWindowEnforcement(t *testing.T) {
 	// Settle both (Sam owes 5000 + 2000 = 7000).
 	mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 7000, settleDate)
 
-	// 1. Out-of-window expense rejects update, delete, restore, and add_refund with zero leakage.
+	// 1. Out-of-window expense rejects update_expenses, delete_expenses, restore_expenses, and add_refunds with zero leakage.
+	wantLink := fmt.Sprintf("%s/groups/%s/expenses/%s", testMCPPublicURL, groupID, oldExpID)
 	for _, tc := range []struct {
-		tool string
-		args map[string]any
+		tool   string
+		args   map[string]any
+		urlKey string
 	}{
-		{"update_expense", map[string]any{"group_id": groupID, "expense_id": oldExpID, "payee": "Hacked"}},
-		{"add_refund", map[string]any{"group_id": groupID, "expense_id": oldExpID, "mode": "full"}},
+		{"update_expenses", map[string]any{"group_id": groupID, "updates": []map[string]any{{"expense_id": oldExpID, "payee": "Hacked"}}}, "web_url"},
+		{"add_refunds", map[string]any{"group_id": groupID, "refunds": []map[string]any{{"expense_id": oldExpID, "mode": "full"}}}, "url"},
+		{"delete_expenses", map[string]any{"group_id": groupID, "expense_ids": []string{oldExpID}}, "web_url"},
+		{"restore_expenses", map[string]any{"group_id": groupID, "expense_ids": []string{oldExpID}}, "web_url"},
 	} {
 		res, body := h.callTool(t, h.alexToken, tc.tool, tc.args)
-		if !res.IsError || body["error"] != "outside_mcp_window" {
-			t.Fatalf("%s on old expense: expected outside_mcp_window, got isError=%v body=%+v", tc.tool, res.IsError, body)
-		}
-		wantLink := fmt.Sprintf("%s/groups/%s/expenses/%s", testMCPPublicURL, groupID, oldExpID)
-		if body["url"] != wantLink {
-			t.Fatalf("%s on old expense: url=%v, want %s", tc.tool, body["url"], wantLink)
-		}
-		if strings.Contains(res.Content[0].Text, "Old Rent") {
-			t.Fatalf("%s leaked payee for out-of-window expense: %s", tc.tool, res.Content[0].Text)
-		}
-	}
-	for _, toolName := range []string{"delete_expense", "restore_expense"} {
-		res, body := h.callTool(t, h.alexToken, toolName, map[string]any{"group_id": groupID, "expense_ids": []string{oldExpID}})
 		if res.IsError {
-			t.Fatalf("%s on old expense: expected structured per-item outside_mcp_window, got isError=true body=%+v", toolName, body)
+			t.Fatalf("%s on old expense: expected structured per-item outside_mcp_window, got isError=true body=%+v", tc.tool, body)
 		}
 		results := body["results"].([]any)
 		if len(results) != 1 {
-			t.Fatalf("%s expected 1 result, got %+v", toolName, results)
+			t.Fatalf("%s expected 1 result, got %+v", tc.tool, results)
 		}
 		r0 := results[0].(map[string]any)
-		wantLink := fmt.Sprintf("%s/groups/%s/expenses/%s", testMCPPublicURL, groupID, oldExpID)
-		if r0["status"] != "outside_mcp_window" || r0["web_url"] != wantLink {
-			t.Fatalf("%s on old expense: got %+v, want status=outside_mcp_window web_url=%s", toolName, r0, wantLink)
+		if r0["status"] != "outside_mcp_window" || r0[tc.urlKey] != wantLink {
+			t.Fatalf("%s on old expense: got %+v, want status=outside_mcp_window %s=%s", tc.tool, r0, tc.urlKey, wantLink)
 		}
 		summary := body["summary"].(map[string]any)
 		if int(summary["outside_mcp_window"].(float64)) != 1 || int(summary["total"].(float64)) != 1 {
-			t.Fatalf("%s unexpected summary: %+v", toolName, summary)
+			t.Fatalf("%s unexpected summary: %+v", tc.tool, summary)
 		}
 		if strings.Contains(res.Content[0].Text, "Old Rent") {
-			t.Fatalf("%s leaked payee for out-of-window expense: %s", toolName, res.Content[0].Text)
+			t.Fatalf("%s leaked payee for out-of-window expense: %s", tc.tool, res.Content[0].Text)
 		}
 	}
 
@@ -405,17 +420,21 @@ func TestMCPUpdateDeleteRestoreAndWindowEnforcement(t *testing.T) {
 	}
 
 	// 2. Post-settlement update on in-window settled expense generates an adjustment card.
-	updRes, updBody := h.callTool(t, h.alexToken, "update_expense", map[string]any{
-		"group_id":   groupID,
-		"expense_id": recentExpID,
-		"payee":      "Recent Groceries Updated",
-		"amount":     "60.00",
+	updRes, updResp := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id": recentExpID,
+			"payee":      "Recent Groceries Updated",
+			"amount":     "60.00",
+		}},
 	})
 	if updRes.IsError {
-		t.Fatalf("update_expense failed: %+v", updBody)
+		t.Fatalf("update_expenses failed: %+v", updResp)
 	}
-	if updBody["status"] != "updated" || int64(updBody["amount_minor"].(float64)) != 6000 || updBody["payee"] != "Recent Groceries Updated" {
-		t.Fatalf("unexpected update_expense response: %+v", updBody)
+	updItem := updResp["results"].([]any)[0].(map[string]any)
+	updBody := updItem["expense"].(map[string]any)
+	if updItem["status"] != "updated" || int64(updBody["amount_minor"].(float64)) != 6000 || updBody["payee"] != "Recent Groceries Updated" {
+		t.Fatalf("unexpected update_expenses response: %+v", updResp)
 	}
 	adjs, err := h.queries.ListGroupAdjustments(ctx, groupID)
 	if err != nil || len(adjs) == 0 {
@@ -423,28 +442,30 @@ func TestMCPUpdateDeleteRestoreAndWindowEnforcement(t *testing.T) {
 	}
 
 	// 3. Soft-delete + double-restore idempotency + activity log attribution to Alex.
-	addRes, addBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
+	addRes, addResp := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
 		"group_id": groupID,
-		"payee":    "Coffee Shop",
-		"amount":   "12.00",
-		"date":     recentDate,
-		"paid_by":  "Alex",
+		"expenses": []map[string]any{{
+			"payee":   "Coffee Shop",
+			"amount":  "12.00",
+			"date":    recentDate,
+			"paid_by": "Alex",
+		}},
 	})
 	if addRes.IsError {
-		t.Fatalf("add_expense coffee failed: %+v", addBody)
+		t.Fatalf("add_expenses coffee failed: %+v", addResp)
 	}
-	coffeeID := addBody["id"].(string)
+	coffeeID := addResp["results"].([]any)[0].(map[string]any)["expense_id"].(string)
 
-	delRes, delBody := h.callTool(t, h.alexToken, "delete_expense", map[string]any{
+	delRes, delBody := h.callTool(t, h.alexToken, "delete_expenses", map[string]any{
 		"group_id":    groupID,
 		"expense_ids": []string{coffeeID},
 	})
 	if delRes.IsError {
-		t.Fatalf("delete_expense failed: isError=%v body=%+v", delRes.IsError, delBody)
+		t.Fatalf("delete_expenses failed: isError=%v body=%+v", delRes.IsError, delBody)
 	}
 	delResults := delBody["results"].([]any)
 	if len(delResults) != 1 || delResults[0].(map[string]any)["status"] != "deleted" {
-		t.Fatalf("delete_expense expected 1 deleted result, got %+v", delBody)
+		t.Fatalf("delete_expenses expected 1 deleted result, got %+v", delBody)
 	}
 	// Must be soft-deleted, never hard-deleted.
 	row, err := h.queries.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{ID: coffeeID, GroupID: groupID})
@@ -452,19 +473,19 @@ func TestMCPUpdateDeleteRestoreAndWindowEnforcement(t *testing.T) {
 		t.Fatalf("expected soft-deleted row in DB, got row=%+v err=%v", row, err)
 	}
 
-	r1, r1Body := h.callTool(t, h.alexToken, "restore_expense", map[string]any{
+	r1, r1Body := h.callTool(t, h.alexToken, "restore_expenses", map[string]any{
 		"group_id":    groupID,
 		"expense_ids": []string{coffeeID},
 	})
 	if r1.IsError || r1Body["results"].([]any)[0].(map[string]any)["status"] != "restored" {
-		t.Fatalf("first restore_expense failed: isError=%v body=%+v", r1.IsError, r1Body)
+		t.Fatalf("first restore_expenses failed: isError=%v body=%+v", r1.IsError, r1Body)
 	}
-	r2, r2Body := h.callTool(t, h.alexToken, "restore_expense", map[string]any{
+	r2, r2Body := h.callTool(t, h.alexToken, "restore_expenses", map[string]any{
 		"group_id":    groupID,
 		"expense_ids": []string{coffeeID},
 	})
 	if r2.IsError || r2Body["results"].([]any)[0].(map[string]any)["status"] != "already_active" {
-		t.Fatalf("second restore_expense should be idempotent already_active, got isError=%v body=%+v", r2.IsError, r2Body)
+		t.Fatalf("second restore_expenses should be idempotent already_active, got isError=%v body=%+v", r2.IsError, r2Body)
 	}
 
 	// Verify activity_logs are attributed to Alex.
@@ -501,17 +522,20 @@ func TestMCPAddRefundModes(t *testing.T) {
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 	})
-	fullRes, fullBody := h.callTool(t, h.alexToken, "add_refund", map[string]any{
-		"group_id":   groupID,
-		"expense_id": expA,
-		"mode":       "full",
-		"date":       today,
+	fullRes, fullResp := h.callTool(t, h.alexToken, "add_refunds", map[string]any{
+		"group_id": groupID,
+		"refunds": []map[string]any{{
+			"expense_id": expA,
+			"mode":       "full",
+			"date":       today,
+		}},
 	})
+	fullBody := fullResp["results"].([]any)[0].(map[string]any)["refund"].(map[string]any)
 	if fullRes.IsError || int64(fullBody["amount_minor"].(float64)) != 10000 || fullBody["mode"] != "full" || fullBody["refund_status"] != "confirmed" {
-		t.Fatalf("full refund failed: isError=%v body=%+v", fullRes.IsError, fullBody)
+		t.Fatalf("full refund failed: isError=%v body=%+v", fullRes.IsError, fullResp)
 	}
 
-	// Expense B: proportional + custom/non-payer/pending refunds.
+	// Expense B: proportional + custom/non-payer/pending refunds in a single batch call.
 	expB := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
 		"payee":           "Amazon",
 		"expense_date":    today,
@@ -519,33 +543,38 @@ func TestMCPAddRefundModes(t *testing.T) {
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 	})
-	propRes, propBody := h.callTool(t, h.alexToken, "add_refund", map[string]any{
-		"group_id":   groupID,
-		"expense_id": expB,
-		"mode":       "proportional",
-		"amount":     "20.00",
-		"date":       today,
-	})
-	if propRes.IsError || int64(propBody["amount_minor"].(float64)) != 2000 || propBody["mode"] != "proportional" {
-		t.Fatalf("proportional refund failed: isError=%v body=%+v", propRes.IsError, propBody)
-	}
-
-	customRes, customBody := h.callTool(t, h.alexToken, "add_refund", map[string]any{
-		"group_id":    groupID,
-		"expense_id":  expB,
-		"mode":        "custom",
-		"amount":      "15.00",
-		"received_by": "Sam",
-		"status":      "pending",
-		"date":        today,
-		"custom_credits": []map[string]any{
-			{"member": "Alex", "amount": "5.00"},
-			{"member": "Sam", "amount": "10.00"},
+	batchRes, batchResp := h.callTool(t, h.alexToken, "add_refunds", map[string]any{
+		"group_id": groupID,
+		"refunds": []map[string]any{
+			{
+				"expense_id": expB,
+				"mode":       "proportional",
+				"amount":     "20.00",
+				"date":       today,
+			},
+			{
+				"expense_id":  expB,
+				"mode":        "custom",
+				"amount":      "15.00",
+				"received_by": "Sam",
+				"status":      "pending",
+				"date":        today,
+				"custom_credits": []map[string]any{
+					{"member": "Alex", "amount": "5.00"},
+					{"member": "Sam", "amount": "10.00"},
+				},
+			},
 		},
 	})
-	if customRes.IsError {
-		t.Fatalf("custom/non-payer/pending refund failed: %+v", customBody)
+	if batchRes.IsError {
+		t.Fatalf("proportional + custom refunds failed: %+v", batchResp)
 	}
+	resList := batchResp["results"].([]any)
+	propBody := resList[0].(map[string]any)["refund"].(map[string]any)
+	if int64(propBody["amount_minor"].(float64)) != 2000 || propBody["mode"] != "proportional" {
+		t.Fatalf("proportional refund unexpected: %+v", propBody)
+	}
+	customBody := resList[1].(map[string]any)["refund"].(map[string]any)
 	if customBody["received_by_user_id"] != h.sam.ID || customBody["refund_status"] != "pending" || int64(customBody["amount_minor"].(float64)) != 1500 {
 		t.Fatalf("unexpected custom refund body: %+v", customBody)
 	}
@@ -740,16 +769,19 @@ func TestMCPWriteToolsRejectNonMemberGroup(t *testing.T) {
 		name string
 		args map[string]any
 	}{
-		{"add_expense", map[string]any{"group_id": privateGroup, "payee": "X", "amount": "10.00", "paid_by": "Sam"}},
-		{"batch_add_expenses", map[string]any{"group_id": privateGroup, "expenses": []map[string]any{{"payee": "X", "amount": "10.00", "paid_by": "Sam"}}}},
-		{"update_expense", map[string]any{"group_id": privateGroup, "expense_id": expID, "payee": "Y"}},
-		{"batch_update_expenses", map[string]any{"group_id": privateGroup, "updates": []map[string]any{{"expense_id": expID, "payee": "Y"}}}},
-		{"delete_expense", map[string]any{"group_id": privateGroup, "expense_ids": []string{expID}}},
-		{"restore_expense", map[string]any{"group_id": privateGroup, "expense_ids": []string{expID}}},
-		{"add_refund", map[string]any{"group_id": privateGroup, "expense_id": expID, "mode": "full"}},
+		{"add_expenses", map[string]any{"group_id": privateGroup, "expenses": []map[string]any{{"payee": "X", "amount": "10.00", "paid_by": "Sam"}}}},
+		{"update_expenses", map[string]any{"group_id": privateGroup, "updates": []map[string]any{{"expense_id": expID, "payee": "Y"}}}},
+		{"delete_expenses", map[string]any{"group_id": privateGroup, "expense_ids": []string{expID}}},
+		{"restore_expenses", map[string]any{"group_id": privateGroup, "expense_ids": []string{expID}}},
+		{"add_refunds", map[string]any{"group_id": privateGroup, "refunds": []map[string]any{{"expense_id": expID, "mode": "full"}}}},
+		{"update_refunds", map[string]any{"group_id": privateGroup, "updates": []map[string]any{{"refund_id": "rf_1", "note": "x"}}}},
+		{"delete_refunds", map[string]any{"group_id": privateGroup, "refund_ids": []string{"rf_1"}}},
 		{"record_settlement", map[string]any{"group_id": privateGroup, "from_member": "Sam", "to_member": "Alex", "amount": "10.00"}},
+		{"delete_settlement", map[string]any{"group_id": privateGroup, "settlement_id": "st_1"}},
 		{"confirm_recurring_bill", map[string]any{"group_id": privateGroup, "rule_id": "r1", "expected_run_date": "2026-12-15"}},
+		{"skip_recurring_bill", map[string]any{"group_id": privateGroup, "rule_id": "r1"}},
 		{"update_group_categories", map[string]any{"group_id": privateGroup, "add": []string{"Pets"}}},
+		{"add_comments", map[string]any{"group_id": privateGroup, "comments": []map[string]any{{"expense_id": expID, "body": "Hi"}}}},
 	}
 
 	for _, tc := range cases {
@@ -770,49 +802,55 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 	ctx := context.Background()
 	today := time.Now().UTC().Format("2006-01-02")
 
-	// 1. Itemized add_expense with omitted amount + quantity > 1 (line-total sum, NOT unit price)
+	// 1. Itemized add_expenses with omitted amount + quantity > 1 (line-total sum, NOT unit price)
 	// and duplicate check against the exact line-total sum (1000 + 500 + 150 = 1650).
 	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
 	groupID := mustCreateGroup(t, h, h.alex.ID, "Household", "USD", []string{h.sam.ID})
 
 	qty2 := 2
-	itemRes, itemBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
-		"group_id":   groupID,
-		"payee":      "Costco",
-		"date":       today,
-		"paid_by":    "Alex",
-		"split_mode": "itemized",
-		"tax":        "1.50",
-		"items": []map[string]any{
-			{"name": "Sparkling Water Pack", "amount": "10.00", "quantity": qty2, "assigned_to": []string{"Alex", "Sam"}},
-			{"name": "Avocados", "amount": "5.00", "quantity": 1, "assigned_to": []string{"Sam"}},
-		},
+	itemRes, itemBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Costco",
+			"date":       today,
+			"paid_by":    "Alex",
+			"split_mode": "itemized",
+			"tax":        "1.50",
+			"items": []map[string]any{
+				{"name": "Sparkling Water Pack", "amount": "10.00", "quantity": qty2, "assigned_to": []string{"Alex", "Sam"}},
+				{"name": "Avocados", "amount": "5.00", "quantity": 1, "assigned_to": []string{"Sam"}},
+			},
+		}},
 	})
 	if itemRes.IsError {
-		t.Fatalf("itemized add_expense (omitted amount, qty=2) failed: %+v", itemBody)
+		t.Fatalf("itemized add_expenses (omitted amount, qty=2) failed: %+v", itemBody)
 	}
-	if int64(itemBody["amount_minor"].(float64)) != 1650 {
-		t.Fatalf("expected line-total sum 1650 (NOT 2650), got %v", itemBody["amount_minor"])
+	itemR0 := itemBody["results"].([]any)[0].(map[string]any)
+	itemExp := itemR0["expense"].(map[string]any)
+	if int64(itemExp["amount_minor"].(float64)) != 1650 {
+		t.Fatalf("expected line-total sum 1650 (NOT 2650), got %v", itemExp["amount_minor"])
 	}
-	costcoID := itemBody["id"].(string)
-	costcoItems := itemBody["items"].([]any)
+	costcoID := itemExp["id"].(string)
+	costcoItems := itemExp["items"].([]any)
 	waterItemID := costcoItems[0].(map[string]any)["id"].(string)
 	avocadoItemID := costcoItems[1].(map[string]any)["id"].(string)
 
 	// Re-submitting identical omitted-amount itemized expense triggers duplicate guard atomically.
-	dupItemRes, dupItemBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
-		"group_id":   groupID,
-		"payee":      "Costco",
-		"date":       today,
-		"paid_by":    "Alex",
-		"split_mode": "itemized",
-		"tax":        "1.50",
-		"items": []map[string]any{
-			{"name": "Sparkling Water Pack", "amount": "10.00", "quantity": qty2, "assigned_to": []string{"Alex", "Sam"}},
-			{"name": "Avocados", "amount": "5.00", "quantity": 1, "assigned_to": []string{"Sam"}},
-		},
+	dupItemRes, dupItemBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Costco",
+			"date":       today,
+			"paid_by":    "Alex",
+			"split_mode": "itemized",
+			"tax":        "1.50",
+			"items": []map[string]any{
+				{"name": "Sparkling Water Pack", "amount": "10.00", "quantity": qty2, "assigned_to": []string{"Alex", "Sam"}},
+				{"name": "Avocados", "amount": "5.00", "quantity": 1, "assigned_to": []string{"Sam"}},
+			},
+		}},
 	})
-	if dupItemRes.IsError || dupItemBody["status"] != "possible_duplicate" {
+	if dupItemRes.IsError || dupItemBody["results"].([]any)[0].(map[string]any)["status"] != "possible_duplicate" {
 		t.Fatalf("expected possible_duplicate for omitted-amount itemized expense, got isError=%v body=%+v", dupItemRes.IsError, dupItemBody)
 	}
 
@@ -836,87 +874,106 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 		t.Fatalf("expected error for control char in item name")
 	}
 
-	// 3. add_refund with mode: "items" asserting exact per-member net/credit math.
+	// 3. add_refunds with mode: "items" asserting exact per-member net/credit math.
 	// Refunding Avocados ($5.00, assigned solely to Sam) plus proportional tax:
-	// tax = 150 * 500 / 1500 = 50 -> total refund 550, credited 100% to Sam (550), Alex net +550 / Sam net -550?
-	// Wait: Alex paid parent & received refund (default), so Alex's balance drops by 550 (Sam owes Alex 550 less).
-	rfRes, rfBody := h.callTool(t, h.alexToken, "add_refund", map[string]any{
-		"group_id":   groupID,
-		"expense_id": costcoID,
-		"mode":       "items",
-		"date":       today,
-		"items": []map[string]any{
-			{"expense_item_id": avocadoItemID, "quantity": 1},
-		},
+	// tax = 150 * 500 / 1500 = 50 -> total refund 550, credited 100% to Sam (550).
+	// Alex paid parent & received refund (default), so Alex's balance drops by 550 (Sam owes Alex 550 less).
+	rfRes, rfBody := h.callTool(t, h.alexToken, "add_refunds", map[string]any{
+		"group_id": groupID,
+		"refunds": []map[string]any{{
+			"expense_id": costcoID,
+			"mode":       "items",
+			"date":       today,
+			"items": []map[string]any{
+				{"expense_item_id": avocadoItemID, "quantity": 1},
+			},
+		}},
 	})
 	if rfRes.IsError {
-		t.Fatalf("items-mode add_refund failed: %+v", rfBody)
+		t.Fatalf("items-mode add_refunds failed: %+v", rfBody)
 	}
-	if int64(rfBody["amount_minor"].(float64)) != 550 {
-		t.Fatalf("expected items refund amount_minor=550, got %v", rfBody["amount_minor"])
+	rfR0 := rfBody["results"].([]any)[0].(map[string]any)
+	rfData := rfR0["refund"].(map[string]any)
+	if int64(rfData["amount_minor"].(float64)) != 550 {
+		t.Fatalf("expected items refund amount_minor=550, got %v", rfData["amount_minor"])
 	}
 	creditByName := make(map[string]int64)
-	for _, raw := range rfBody["credits"].([]any) {
+	for _, raw := range rfData["credits"].([]any) {
 		c := raw.(map[string]any)
 		creditByName[c["user_name"].(string)] = int64(c["credited_minor"].(float64))
 	}
 	if creditByName["Sam"] != 550 || creditByName["Alex"] != 0 {
 		t.Fatalf("expected Sam=550 Alex=0 credits, got %+v", creditByName)
 	}
-	if int64(rfBody["user_net_minor"].(float64)) != -550 {
-		t.Fatalf("expected caller (Alex) user_net_minor=-550, got %v", rfBody["user_net_minor"])
+	if int64(rfData["user_net_minor"].(float64)) != -550 {
+		t.Fatalf("expected caller (Alex) user_net_minor=-550, got %v", rfData["user_net_minor"])
 	}
 
-	// 4. update_expense preserving existing item IDs when an active items-mode refund exists,
+	// 4. update_expenses preserving existing item IDs when an active items-mode refund exists,
 	// AND clearing optional items with items: [] on a non-itemized expense.
-	updItemRes, updItemBody := h.callTool(t, h.alexToken, "update_expense", map[string]any{
-		"group_id":   groupID,
-		"expense_id": costcoID,
-		"items": []map[string]any{
-			{"id": waterItemID, "name": "Sparkling Water Case", "amount": "10.00", "quantity": 2, "assigned_to": []string{"Alex", "Sam"}},
-			{"id": avocadoItemID, "name": "Organic Avocados", "amount": "5.00", "quantity": 1, "assigned_to": []string{"Sam"}},
-		},
+	updItemRes, updItemBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id": costcoID,
+			"items": []map[string]any{
+				{"id": waterItemID, "name": "Sparkling Water Case", "amount": "10.00", "quantity": 2, "assigned_to": []string{"Alex", "Sam"}},
+				{"id": avocadoItemID, "name": "Organic Avocados", "amount": "5.00", "quantity": 1, "assigned_to": []string{"Sam"}},
+			},
+		}},
 	})
 	if updItemRes.IsError {
-		t.Fatalf("update_expense preserving item IDs failed: %+v", updItemBody)
+		t.Fatalf("update_expenses preserving item IDs failed: %+v", updItemBody)
 	}
+	updItemExp := updItemBody["results"].([]any)[0].(map[string]any)["expense"].(map[string]any)
 	gotIDs := make(map[string]bool)
-	for _, raw := range updItemBody["items"].([]any) {
+	for _, raw := range updItemExp["items"].([]any) {
 		gotIDs[raw.(map[string]any)["id"].(string)] = true
 	}
 	if !gotIDs[waterItemID] || !gotIDs[avocadoItemID] {
 		t.Fatalf("expected preserved item IDs (%s, %s), got %+v", waterItemID, avocadoItemID, gotIDs)
 	}
 
-	optExpRes, optExpBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
-		"group_id":   groupID,
-		"payee":      "Cafe",
-		"amount":     "20.00",
-		"date":       today,
-		"paid_by":    "Alex",
-		"split_mode": "equal",
-		"splits": []map[string]any{
-			{"member": "Alex"},
-			{"member": "Sam"},
-		},
-		"items": []map[string]any{
-			{"name": "Latte", "amount": "10.00", "assigned_to": []string{"Alex"}},
-			{"name": "Tea", "amount": "10.00", "assigned_to": []string{"Sam"}},
-		},
+	optExpRes, optExpBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Cafe",
+			"amount":     "20.00",
+			"date":       today,
+			"paid_by":    "Alex",
+			"split_mode": "equal",
+			"splits": []map[string]any{
+				{"member": "Alex"},
+				{"member": "Sam"},
+			},
+			"items": []map[string]any{
+				{"name": "Latte", "amount": "10.00", "assigned_to": []string{"Alex"}},
+				{"name": "Tea", "amount": "10.00", "assigned_to": []string{"Sam"}},
+			},
+		}},
 	})
-	if optExpRes.IsError || len(optExpBody["items"].([]any)) != 2 {
+	if optExpRes.IsError {
 		t.Fatalf("expected optional items on equal expense, got isError=%v body=%+v", optExpRes.IsError, optExpBody)
 	}
-	clearRes, clearBody := h.callTool(t, h.alexToken, "update_expense", map[string]any{
-		"group_id":   groupID,
-		"expense_id": optExpBody["id"].(string),
-		"items":      []map[string]any{},
+	optExp := optExpBody["results"].([]any)[0].(map[string]any)["expense"].(map[string]any)
+	if len(optExp["items"].([]any)) != 2 {
+		t.Fatalf("expected 2 optional items on equal expense, got %+v", optExp)
+	}
+	clearRes, clearBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id": optExp["id"].(string),
+			"items":      []map[string]any{},
+		}},
 	})
-	if clearRes.IsError || len(clearBody["items"].([]any)) != 0 {
+	if clearRes.IsError {
 		t.Fatalf("expected items: [] to clear optional items, got isError=%v body=%+v", clearRes.IsError, clearBody)
 	}
+	clearExp := clearBody["results"].([]any)[0].(map[string]any)["expense"].(map[string]any)
+	if len(clearExp["items"].([]any)) != 0 {
+		t.Fatalf("expected items: [] to clear optional items, got %+v", clearExp)
+	}
 
-	// 5. Foreign-currency add_expense rejects itemized/tax/tip/items BEFORE FX lookup,
+	// 5. Foreign-currency add_expenses rejects itemized/tax/tip/items BEFORE FX lookup,
 	// and uses a SINGLE outbound FX lookup + FX duplicate guard on valid foreign-currency expense.
 	var fxHits atomic.Int32
 	sqlDB, err := db.Open(ctx, ":memory:")
@@ -988,45 +1045,60 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 	}
 	usdGroup := mustCreateGroup(t, fxHarness, alex.ID, "US Home", "USD", []string{sam.ID})
 
-	for _, badArgs := range []map[string]any{
-		{"group_id": usdGroup, "payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "tax": "100"},
-		{"group_id": usdGroup, "payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "tip": "100"},
-		{"group_id": usdGroup, "payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "items": []map[string]any{{"name": "Roll", "amount": "1000", "assigned_to": []string{"Alex"}}}},
-		{"group_id": usdGroup, "payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "split_mode": "itemized"},
+	for _, badItem := range []map[string]any{
+		{"payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "tax": "100"},
+		{"payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "tip": "100"},
+		{"payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "items": []map[string]any{{"name": "Roll", "amount": "1000", "assigned_to": []string{"Alex"}}}},
+		{"payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "split_mode": "itemized"},
 	} {
-		r, b := fxHarness.callTool(t, fxTok, "add_expense", badArgs)
-		if !r.IsError || b["error"] != "validation_error" {
-			t.Fatalf("expected validation_error for foreign currency itemized/tax/tip/items, got isError=%v body=%+v", r.IsError, b)
+		r, b := fxHarness.callTool(t, fxTok, "add_expenses", map[string]any{
+			"group_id": usdGroup,
+			"expenses": []map[string]any{badItem},
+		})
+		if r.IsError {
+			t.Fatalf("expected per-item failed validation_error, got isError=true body=%+v", b)
+		}
+		r0 := b["results"].([]any)[0].(map[string]any)
+		if r0["status"] != "failed" || r0["error"] != "validation_error" {
+			t.Fatalf("expected validation_error for foreign currency itemized/tax/tip/items, got %+v", r0)
 		}
 	}
 	if fxHits.Load() != 0 {
 		t.Fatalf("expected 0 FX HTTP calls for rejected foreign-currency inputs, got %d", fxHits.Load())
 	}
 
-	fxAddRes, fxAddBody := fxHarness.callTool(t, fxTok, "add_expense", map[string]any{
+	fxAddRes, fxAddBody := fxHarness.callTool(t, fxTok, "add_expenses", map[string]any{
 		"group_id": usdGroup,
-		"payee":    "Tokyo Ramen",
-		"currency": "JPY",
-		"amount":   "2000",
-		"date":     today,
-		"paid_by":  "Alex",
+		"expenses": []map[string]any{{
+			"payee":    "Tokyo Ramen",
+			"currency": "JPY",
+			"amount":   "2000",
+			"date":     today,
+			"paid_by":  "Alex",
+		}},
 	})
-	if fxAddRes.IsError || int64(fxAddBody["amount_minor"].(float64)) != 2000 {
-		t.Fatalf("expected JPY 2000 * 0.01 = USD 2000 cents, got isError=%v body=%+v", fxAddRes.IsError, fxAddBody)
+	if fxAddRes.IsError {
+		t.Fatalf("FX add_expenses failed: %+v", fxAddBody)
+	}
+	fxAddExp := fxAddBody["results"].([]any)[0].(map[string]any)["expense"].(map[string]any)
+	if int64(fxAddExp["amount_minor"].(float64)) != 2000 {
+		t.Fatalf("expected JPY 2000 * 0.01 = USD 2000 cents, got %+v", fxAddExp)
 	}
 	if fxHits.Load() != 1 {
 		t.Fatalf("expected exactly 1 outbound FX HTTP call, got %d", fxHits.Load())
 	}
 	// Repeat hits FX cache (still 1 hit) and duplicate guard catches converted USD 2000 cents.
-	fxDupRes, fxDupBody := fxHarness.callTool(t, fxTok, "add_expense", map[string]any{
+	fxDupRes, fxDupBody := fxHarness.callTool(t, fxTok, "add_expenses", map[string]any{
 		"group_id": usdGroup,
-		"payee":    "Tokyo Ramen",
-		"currency": "JPY",
-		"amount":   "2000",
-		"date":     today,
-		"paid_by":  "Alex",
+		"expenses": []map[string]any{{
+			"payee":    "Tokyo Ramen",
+			"currency": "JPY",
+			"amount":   "2000",
+			"date":     today,
+			"paid_by":  "Alex",
+		}},
 	})
-	if fxDupRes.IsError || fxDupBody["status"] != "possible_duplicate" {
+	if fxDupRes.IsError || fxDupBody["results"].([]any)[0].(map[string]any)["status"] != "possible_duplicate" {
 		t.Fatalf("expected possible_duplicate for FX expense, got isError=%v body=%+v", fxDupRes.IsError, fxDupBody)
 	}
 
@@ -1100,13 +1172,27 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 	// 8. Oversized / control-char note (and refund description) rejected on write tools.
 	longNote := strings.Repeat("a", maxMCPNoteRunes+1)
 	ctrlNote := "hello\x00world"
+	for _, badRefund := range []map[string]any{
+		{"expense_id": costcoID, "mode": "proportional", "amount": "1.00", "note": longNote},
+		{"expense_id": costcoID, "mode": "proportional", "amount": "1.00", "note": ctrlNote},
+		{"expense_id": costcoID, "mode": "proportional", "amount": "1.00", "description": "bad\ndesc"},
+	} {
+		r, b := h.callTool(t, h.alexToken, "add_refunds", map[string]any{
+			"group_id": groupID,
+			"refunds":  []map[string]any{badRefund},
+		})
+		if r.IsError {
+			t.Fatalf("add_refunds bad note/desc expected per-item failure, got isError=true body=%+v", b)
+		}
+		r0 := b["results"].([]any)[0].(map[string]any)
+		if r0["status"] != "failed" || r0["error"] != "validation_error" {
+			t.Fatalf("add_refunds expected per-item validation_error for bad note/desc, got %+v", r0)
+		}
+	}
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
 	}{
-		{"add_refund", map[string]any{"group_id": groupID, "expense_id": costcoID, "mode": "proportional", "amount": "1.00", "note": longNote}},
-		{"add_refund", map[string]any{"group_id": groupID, "expense_id": costcoID, "mode": "proportional", "amount": "1.00", "note": ctrlNote}},
-		{"add_refund", map[string]any{"group_id": groupID, "expense_id": costcoID, "mode": "proportional", "amount": "1.00", "description": "bad\ndesc"}},
 		{"record_settlement", map[string]any{"group_id": groupID, "from_member": "Sam", "to_member": "Alex", "amount": "1.00", "note": longNote}},
 		{"record_settlement", map[string]any{"group_id": groupID, "from_member": "Sam", "to_member": "Alex", "amount": "1.00", "note": ctrlNote}},
 		{"confirm_recurring_bill", map[string]any{"group_id": groupID, "rule_id": stoppedRule.ID, "expected_run_date": "2026-12-01", "note": longNote}},
@@ -1211,7 +1297,7 @@ func TestMCPBatchDeleteAndRestoreExpenses(t *testing.T) {
 	if _, err := normalizeMCPBatchExpenseIDs([]string{"ok", "bad\x00id"}); err == nil {
 		t.Fatalf("normalizeMCPBatchExpenseIDs(control char) expected error")
 	}
-	for _, toolName := range []string{"delete_expense", "restore_expense"} {
+	for _, toolName := range []string{"delete_expenses", "restore_expenses"} {
 		h.callToolExpectRejected(t, h.alexToken, toolName, map[string]any{"group_id": groupID, "expense_ids": []string{}}, "minItems")
 		h.callToolExpectRejected(t, h.alexToken, toolName, map[string]any{"group_id": groupID, "expense_ids": tooMany}, "maxItems")
 		for _, badIDs := range [][]string{{""}, {exp1, "  "}} {
@@ -1226,15 +1312,15 @@ func TestMCPBatchDeleteAndRestoreExpenses(t *testing.T) {
 	}
 
 	// 2. Mixed batch delete with duplicate ID dedup preserving order, out-of-window, and missing ID.
-	delRes, delBody := h.callTool(t, h.alexToken, "delete_expense", map[string]any{
+	delRes, delBody := h.callTool(t, h.alexToken, "delete_expenses", map[string]any{
 		"group_id":    groupID,
 		"expense_ids": []string{exp1, oldID, exp1, " " + exp2 + " ", "missing_id"},
 	})
 	if delRes.IsError {
-		t.Fatalf("batch delete_expense failed: %+v", delBody)
+		t.Fatalf("batch delete_expenses failed: %+v", delBody)
 	}
 	if strings.Contains(delRes.Content[0].Text, "Secret Old Bill") {
-		t.Fatalf("batch delete_expense leaked out-of-window payee: %s", delRes.Content[0].Text)
+		t.Fatalf("batch delete_expenses leaked out-of-window payee: %s", delRes.Content[0].Text)
 	}
 	delResults := delBody["results"].([]any)
 	if len(delResults) != 4 {
@@ -1279,15 +1365,15 @@ func TestMCPBatchDeleteAndRestoreExpenses(t *testing.T) {
 	}
 
 	// 3. Mixed batch restore: deleted + already_active + outside_mcp_window + dedup + missing.
-	resRes, resBody := h.callTool(t, h.alexToken, "restore_expense", map[string]any{
+	resRes, resBody := h.callTool(t, h.alexToken, "restore_expenses", map[string]any{
 		"group_id":    groupID,
 		"expense_ids": []string{exp1, expActive, oldID, exp2, exp1, "missing_id"},
 	})
 	if resRes.IsError {
-		t.Fatalf("batch restore_expense failed: %+v", resBody)
+		t.Fatalf("batch restore_expenses failed: %+v", resBody)
 	}
 	if strings.Contains(resRes.Content[0].Text, "Secret Old Bill") {
-		t.Fatalf("batch restore_expense leaked out-of-window payee: %s", resRes.Content[0].Text)
+		t.Fatalf("batch restore_expenses leaked out-of-window payee: %s", resRes.Content[0].Text)
 	}
 	resResults := resBody["results"].([]any)
 	if len(resResults) != 5 {
@@ -1400,12 +1486,12 @@ func TestMCPBatchAddExpenses(t *testing.T) {
 	})
 
 	// 1. Read-only token rejected with insufficient_scope.
-	roRes, roBody := h.callTool(t, roTok, "batch_add_expenses", map[string]any{
+	roRes, roBody := h.callTool(t, roTok, "add_expenses", map[string]any{
 		"group_id": groupID,
 		"expenses": []map[string]any{{"payee": "Coffee", "amount": "5.00", "paid_by": "Alex"}},
 	})
 	if !roRes.IsError || roBody["error"] != "insufficient_scope" {
-		t.Fatalf("read-only batch_add_expenses expected insufficient_scope, got isError=%v body=%+v", roRes.IsError, roBody)
+		t.Fatalf("read-only add_expenses expected insufficient_scope, got isError=%v body=%+v", roRes.IsError, roBody)
 	}
 
 	// 2. Empty and >25 rejected (by SDK schema validator).
@@ -1413,11 +1499,11 @@ func TestMCPBatchAddExpenses(t *testing.T) {
 	for i := range tooMany {
 		tooMany[i] = map[string]any{"payee": fmt.Sprintf("Store %d", i), "amount": "1.00", "paid_by": "Alex"}
 	}
-	h.callToolExpectRejected(t, rwTok, "batch_add_expenses", map[string]any{"group_id": groupID, "expenses": []map[string]any{}}, "minItems")
-	h.callToolExpectRejected(t, rwTok, "batch_add_expenses", map[string]any{"group_id": groupID, "expenses": tooMany}, "maxItems")
+	h.callToolExpectRejected(t, rwTok, "add_expenses", map[string]any{"group_id": groupID, "expenses": []map[string]any{}}, "minItems")
+	h.callToolExpectRejected(t, rwTok, "add_expenses", map[string]any{"group_id": groupID, "expenses": tooMany}, "maxItems")
 
 	// 3. Mixed valid USD + FX JPY + possible_duplicate + invalid item.
-	res, body := h.callTool(t, rwTok, "batch_add_expenses", map[string]any{
+	res, body := h.callTool(t, rwTok, "add_expenses", map[string]any{
 		"group_id": groupID,
 		"expenses": []map[string]any{
 			{"payee": "Blue Bottle", "amount": "9.50", "date": today, "paid_by": "Alex"},
@@ -1427,7 +1513,7 @@ func TestMCPBatchAddExpenses(t *testing.T) {
 		},
 	})
 	if res.IsError {
-		t.Fatalf("mixed batch_add_expenses failed: %+v", body)
+		t.Fatalf("mixed add_expenses failed: %+v", body)
 	}
 	if fxHits.Load() != 1 {
 		t.Fatalf("expected exactly 1 outbound FX HTTP call, got %d", fxHits.Load())
@@ -1454,11 +1540,11 @@ func TestMCPBatchAddExpenses(t *testing.T) {
 	}
 	sum := body["summary"].(map[string]any)
 	if int(sum["total"].(float64)) != 4 || int(sum["created"].(float64)) != 2 || int(sum["possible_duplicate"].(float64)) != 1 || int(sum["failed"].(float64)) != 1 {
-		t.Fatalf("unexpected batch_add_expenses summary: %+v", sum)
+		t.Fatalf("unexpected add_expenses summary: %+v", sum)
 	}
 
 	// 4. Top-level force: true applies to items without force, while per-item force: false overrides it.
-	forceRes, forceBody := h.callTool(t, rwTok, "batch_add_expenses", map[string]any{
+	forceRes, forceBody := h.callTool(t, rwTok, "add_expenses", map[string]any{
 		"group_id": groupID,
 		"force":    true,
 		"expenses": []map[string]any{
@@ -1467,7 +1553,7 @@ func TestMCPBatchAddExpenses(t *testing.T) {
 		},
 	})
 	if forceRes.IsError {
-		t.Fatalf("force batch_add_expenses failed: %+v", forceBody)
+		t.Fatalf("force add_expenses failed: %+v", forceBody)
 	}
 	forceResults := forceBody["results"].([]any)
 	if forceResults[0].(map[string]any)["status"] != "created" {
@@ -1503,31 +1589,34 @@ func TestMCPBatchUpdateExpenses(t *testing.T) {
 	// Settle both (Sam owes 5000 + 2000 = 7000).
 	mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 7000, settleDate)
 
-	// Add an itemized expense to verify item.id round-tripping in batch_update_expenses.
-	addItemRes, addItemBody := h.callTool(t, h.alexToken, "add_expense", map[string]any{
-		"group_id":   groupID,
-		"payee":      "Market",
-		"date":       recentDate,
-		"paid_by":    "Alex",
-		"split_mode": "itemized",
-		"items": []map[string]any{
-			{"name": "Apples", "amount": "6.00", "quantity": 1, "assigned_to": []string{"Alex", "Sam"}},
-		},
+	// Add an itemized expense to verify item.id round-tripping in update_expenses.
+	addItemRes, addItemBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Market",
+			"date":       recentDate,
+			"paid_by":    "Alex",
+			"split_mode": "itemized",
+			"items": []map[string]any{
+				{"name": "Apples", "amount": "6.00", "quantity": 1, "assigned_to": []string{"Alex", "Sam"}},
+			},
+		}},
 	})
 	if addItemRes.IsError {
 		t.Fatalf("add itemized expense failed: %+v", addItemBody)
 	}
-	itemExpID := addItemBody["id"].(string)
-	itemID := addItemBody["items"].([]any)[0].(map[string]any)["id"].(string)
+	addItemExp := addItemBody["results"].([]any)[0].(map[string]any)["expense"].(map[string]any)
+	itemExpID := addItemExp["id"].(string)
+	itemID := addItemExp["items"].([]any)[0].(map[string]any)["id"].(string)
 
 	// 1. Read-only token rejected.
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
-	roRes, roBody := h.callTool(t, roTok, "batch_update_expenses", map[string]any{
+	roRes, roBody := h.callTool(t, roTok, "update_expenses", map[string]any{
 		"group_id": groupID,
 		"updates":  []map[string]any{{"expense_id": settledID, "payee": "Nope"}},
 	})
 	if !roRes.IsError || roBody["error"] != "insufficient_scope" {
-		t.Fatalf("read-only batch_update_expenses expected insufficient_scope, got isError=%v body=%+v", roRes.IsError, roBody)
+		t.Fatalf("read-only update_expenses expected insufficient_scope, got isError=%v body=%+v", roRes.IsError, roBody)
 	}
 
 	// 2. Empty and >25 rejected (by SDK schema validator); duplicate expense_id rejected with validation_error.
@@ -1535,9 +1624,9 @@ func TestMCPBatchUpdateExpenses(t *testing.T) {
 	for i := range tooMany {
 		tooMany[i] = map[string]any{"expense_id": fmt.Sprintf("exp_%d", i), "payee": "X"}
 	}
-	h.callToolExpectRejected(t, h.alexToken, "batch_update_expenses", map[string]any{"group_id": groupID, "updates": []map[string]any{}}, "minItems")
-	h.callToolExpectRejected(t, h.alexToken, "batch_update_expenses", map[string]any{"group_id": groupID, "updates": tooMany}, "maxItems")
-	dupRes, dupBody := h.callTool(t, h.alexToken, "batch_update_expenses", map[string]any{
+	h.callToolExpectRejected(t, h.alexToken, "update_expenses", map[string]any{"group_id": groupID, "updates": []map[string]any{}}, "minItems")
+	h.callToolExpectRejected(t, h.alexToken, "update_expenses", map[string]any{"group_id": groupID, "updates": tooMany}, "maxItems")
+	dupRes, dupBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
 		"group_id": groupID,
 		"updates": []map[string]any{
 			{"expense_id": settledID, "payee": "A"},
@@ -1545,11 +1634,11 @@ func TestMCPBatchUpdateExpenses(t *testing.T) {
 		},
 	})
 	if !dupRes.IsError || dupBody["error"] != "validation_error" {
-		t.Fatalf("batch_update_expenses duplicate_id: expected validation_error, got isError=%v body=%+v", dupRes.IsError, dupBody)
+		t.Fatalf("update_expenses duplicate_id: expected validation_error, got isError=%v body=%+v", dupRes.IsError, dupBody)
 	}
 
 	// 3. Mixed batch update: settled post-settlement adjustment, itemized item.id preservation, out-of-window, and missing ID.
-	res, body := h.callTool(t, h.alexToken, "batch_update_expenses", map[string]any{
+	res, body := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
 		"group_id": groupID,
 		"updates": []map[string]any{
 			{"expense_id": settledID, "payee": "Settled Dinner Revised", "amount": "50.00"},
@@ -1561,10 +1650,10 @@ func TestMCPBatchUpdateExpenses(t *testing.T) {
 		},
 	})
 	if res.IsError {
-		t.Fatalf("batch_update_expenses failed: %+v", body)
+		t.Fatalf("update_expenses failed: %+v", body)
 	}
 	if strings.Contains(res.Content[0].Text, "Old Secret Expense") {
-		t.Fatalf("batch_update_expenses leaked out-of-window payee: %s", res.Content[0].Text)
+		t.Fatalf("update_expenses leaked out-of-window payee: %s", res.Content[0].Text)
 	}
 	results := body["results"].([]any)
 	if len(results) != 4 {
@@ -1593,12 +1682,12 @@ func TestMCPBatchUpdateExpenses(t *testing.T) {
 	}
 	sum := body["summary"].(map[string]any)
 	if int(sum["total"].(float64)) != 4 || int(sum["updated"].(float64)) != 2 || int(sum["outside_mcp_window"].(float64)) != 1 || int(sum["failed"].(float64)) != 1 {
-		t.Fatalf("unexpected batch_update_expenses summary: %+v", sum)
+		t.Fatalf("unexpected update_expenses summary: %+v", sum)
 	}
 
 	adjs, err := h.queries.ListGroupAdjustments(ctx, groupID)
 	if err != nil || len(adjs) == 0 {
-		t.Fatalf("expected post-settlement adjustment card from batch_update_expenses, got %d (err=%v)", len(adjs), err)
+		t.Fatalf("expected post-settlement adjustment card from update_expenses, got %d (err=%v)", len(adjs), err)
 	}
 }
 
@@ -1684,9 +1773,11 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"batch_update_expenses", map[string]any{"group_id": groupID, "updates": []map[string]any{{"expense_id": privateExpID, "payee": "Hacked"}}}},
-		{"delete_expense", map[string]any{"group_id": groupID, "expense_ids": []string{privateExpID}}},
-		{"restore_expense", map[string]any{"group_id": groupID, "expense_ids": []string{privateExpID}}},
+		{"update_expenses", map[string]any{"group_id": groupID, "updates": []map[string]any{{"expense_id": privateExpID, "payee": "Hacked"}}}},
+		{"delete_expenses", map[string]any{"group_id": groupID, "expense_ids": []string{privateExpID}}},
+		{"restore_expenses", map[string]any{"group_id": groupID, "expense_ids": []string{privateExpID}}},
+		{"add_refunds", map[string]any{"group_id": groupID, "refunds": []map[string]any{{"expense_id": privateExpID, "mode": "full"}}}},
+		{"add_comments", map[string]any{"group_id": groupID, "comments": []map[string]any{{"expense_id": privateExpID, "body": "Hi"}}}},
 	} {
 		res, body := h.callTool(t, rwTok, tc.tool, tc.args)
 		if res.IsError {
@@ -1707,7 +1798,7 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 
 	// 2. Intra-batch duplicate detection + raw unvalidated payee not echoed + foreign-currency items/tax/tip rejected before FX.
 	rawBadPayee := "Bad\x00Payee"
-	batchAddRes, batchAddBody := h.callTool(t, rwTok, "batch_add_expenses", map[string]any{
+	batchAddRes, batchAddBody := h.callTool(t, rwTok, "add_expenses", map[string]any{
 		"group_id": groupID,
 		"expenses": []map[string]any{
 			{"payee": "Matcha Bar", "amount": "14.00", "date": today, "paid_by": "Alex"},
@@ -1719,10 +1810,10 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 		},
 	})
 	if batchAddRes.IsError {
-		t.Fatalf("batch_add_expenses failed: %+v", batchAddBody)
+		t.Fatalf("add_expenses failed: %+v", batchAddBody)
 	}
 	if fxHits.Load() != 0 {
-		t.Fatalf("expected 0 FX HTTP hits for rejected foreign-currency tax/tip/items in batch_add_expenses, got %d", fxHits.Load())
+		t.Fatalf("expected 0 FX HTTP hits for rejected foreign-currency tax/tip/items in add_expenses, got %d", fxHits.Load())
 	}
 	addResults := batchAddBody["results"].([]any)
 	if addResults[0].(map[string]any)["status"] != "created" {
@@ -1741,27 +1832,29 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 		}
 	}
 
-	// 3. batch_update_expenses: items: [] clears optional items, and foreign-currency tax/tip/items rejected before FX.
-	optRes, optBody := h.callTool(t, rwTok, "add_expense", map[string]any{
-		"group_id":   groupID,
-		"payee":      "Cafe Optional",
-		"amount":     "20.00",
-		"date":       today,
-		"paid_by":    "Alex",
-		"split_mode": "equal",
-		"splits": []map[string]any{
-			{"member": "Alex"},
-			{"member": "Sam"},
-		},
-		"items": []map[string]any{
-			{"name": "Latte", "amount": "10.00", "assigned_to": []string{"Alex"}},
-			{"name": "Tea", "amount": "10.00", "assigned_to": []string{"Sam"}},
-		},
+	// 3. update_expenses: items: [] clears optional items, and foreign-currency tax/tip/items rejected before FX.
+	optRes, optBody := h.callTool(t, rwTok, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Cafe Optional",
+			"amount":     "20.00",
+			"date":       today,
+			"paid_by":    "Alex",
+			"split_mode": "equal",
+			"splits": []map[string]any{
+				{"member": "Alex"},
+				{"member": "Sam"},
+			},
+			"items": []map[string]any{
+				{"name": "Latte", "amount": "10.00", "assigned_to": []string{"Alex"}},
+				{"name": "Tea", "amount": "10.00", "assigned_to": []string{"Sam"}},
+			},
+		}},
 	})
 	if optRes.IsError {
 		t.Fatalf("seed optional items expense failed: %+v", optBody)
 	}
-	optID := optBody["id"].(string)
+	optID := optBody["results"].([]any)[0].(map[string]any)["expense"].(map[string]any)["id"].(string)
 
 	// Also seed a second USD expense to test switching to JPY with tax/tip/items.
 	plainID := mustCreateExpense(t, h, alex.ID, groupID, map[string]any{
@@ -1786,7 +1879,7 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 		"split_mode":      "equal",
 	})
 
-	updRes, updBody := h.callTool(t, rwTok, "batch_update_expenses", map[string]any{
+	updRes, updBody := h.callTool(t, rwTok, "update_expenses", map[string]any{
 		"group_id": groupID,
 		"updates": []map[string]any{
 			{"expense_id": optID, "items": []map[string]any{}},
@@ -1796,10 +1889,10 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 		},
 	})
 	if updRes.IsError {
-		t.Fatalf("batch_update_expenses failed: %+v", updBody)
+		t.Fatalf("update_expenses failed: %+v", updBody)
 	}
 	if fxHits.Load() != 0 {
-		t.Fatalf("expected 0 FX HTTP hits for rejected foreign-currency tax/tip/items in batch_update_expenses, got %d", fxHits.Load())
+		t.Fatalf("expected 0 FX HTTP hits for rejected foreign-currency tax/tip/items in update_expenses, got %d", fxHits.Load())
 	}
 	updResults := updBody["results"].([]any)
 	clearedItems := updResults[0].(map[string]any)["expense"].(map[string]any)["items"].([]any)
@@ -1813,14 +1906,13 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 		}
 	}
 
-	// Also verify single update_expense rejects control characters in expense_id.
-	ctrlRes, ctrlBody := h.callTool(t, rwTok, "update_expense", map[string]any{
-		"group_id":   groupID,
-		"expense_id": "bad\x00id",
-		"payee":      "Nope",
+	// Also verify update_expenses rejects control characters in expense_id.
+	ctrlRes, ctrlBody := h.callTool(t, rwTok, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates":  []map[string]any{{"expense_id": "bad\x00id", "payee": "Nope"}},
 	})
 	if !ctrlRes.IsError || ctrlBody["error"] != "validation_error" {
-		t.Fatalf("update_expense control char expense_id expected validation_error, got isError=%v body=%+v", ctrlRes.IsError, ctrlBody)
+		t.Fatalf("update_expenses control char expense_id expected validation_error, got isError=%v body=%+v", ctrlRes.IsError, ctrlBody)
 	}
 
 	// 4. Direct Go-level validation checks for len == 0 and len > maxMCPBatchSize on batch handlers.
@@ -1844,12 +1936,12 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 			t.Fatalf("%s expected validation_error JSON, got %q (err=%v)", label, tc.Text, uErr)
 		}
 	}
-	res1, _, err1 := srv.mcpBatchAddExpenses(ctx, nil, mcpBatchAddExpensesInput{GroupID: groupID, Expenses: nil})
-	assertHandlerValidationErr("mcpBatchAddExpenses(empty)", res1, err1)
-	res2, _, err2 := srv.mcpBatchAddExpenses(ctx, nil, mcpBatchAddExpensesInput{GroupID: groupID, Expenses: tooManyAdd})
-	assertHandlerValidationErr("mcpBatchAddExpenses(>25)", res2, err2)
-	res3, _, err3 := srv.mcpBatchUpdateExpenses(ctx, nil, mcpBatchUpdateExpensesInput{GroupID: groupID, Updates: nil})
-	assertHandlerValidationErr("mcpBatchUpdateExpenses(empty)", res3, err3)
-	res4, _, err4 := srv.mcpBatchUpdateExpenses(ctx, nil, mcpBatchUpdateExpensesInput{GroupID: groupID, Updates: tooManyUpd})
-	assertHandlerValidationErr("mcpBatchUpdateExpenses(>25)", res4, err4)
+	res1, _, err1 := srv.mcpAddExpenses(ctx, nil, mcpAddExpensesInput{GroupID: groupID, Expenses: nil})
+	assertHandlerValidationErr("mcpAddExpenses(empty)", res1, err1)
+	res2, _, err2 := srv.mcpAddExpenses(ctx, nil, mcpAddExpensesInput{GroupID: groupID, Expenses: tooManyAdd})
+	assertHandlerValidationErr("mcpAddExpenses(>25)", res2, err2)
+	res3, _, err3 := srv.mcpUpdateExpenses(ctx, nil, mcpUpdateExpensesInput{GroupID: groupID, Updates: nil})
+	assertHandlerValidationErr("mcpUpdateExpenses(empty)", res3, err3)
+	res4, _, err4 := srv.mcpUpdateExpenses(ctx, nil, mcpUpdateExpensesInput{GroupID: groupID, Updates: tooManyUpd})
+	assertHandlerValidationErr("mcpUpdateExpenses(>25)", res4, err4)
 }

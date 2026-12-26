@@ -29,14 +29,14 @@ Turn a receipt photo pasted into Gemini into a verified, duplicate-checked Split
      - Optional **category** (from the group's `categories`) and **tags**.
 
 3. **Check for duplicates**
-   - Once you have `group_id`, `date`, `amount`, and `payee`, call `check_duplicate_expenses`:
+   - Once you have `group_id`, `date`, `amount`, and `payee`, call `check_duplicate_expenses` with `candidates: [{ date, amount, currency, payee }]`:
      - `currency` must match the target group's `primary_currency` (`check_duplicate_expenses` only accepts the group's primary currency; if the receipt is in a foreign currency, skip `check_duplicate_expenses` or note that FX conversion happens when creating the expense).
-   - If `has_duplicates` is `true`, show every returned match (including `{ "outside_mcp_window": true }` if a match falls outside the MCP visibility window) and ask whether to continue or cancel.
+   - If `has_matches` is `true`, show every returned match (including `{ "outside_mcp_window": true }` if a match falls outside the MCP visibility window) and ask whether to continue or cancel.
 
 4. **Log the expense (or hand off for read-only connections)**
-   - **If `add_expense` is available (`ledger:write` scope granted):**
-     - Summarize the final payload (`group`, `payee`, `date`, `amount`, `currency`, `paid_by`, `split_mode` / itemized `items[]` + `tax` + `tip`, `category`, `tags`) and ask for explicit confirmation before calling `add_expense`.
-     - If `add_expense` returns `status: "possible_duplicate"`, surface the matches and only retry with `force: true` after explicit user confirmation.
+   - **If `add_expenses` is available (`ledger:write` scope granted):**
+     - Summarize the final payload (`group`, `payee`, `date`, `amount`, `currency`, `paid_by`, `split_mode` / itemized `items[]` + `tax` + `tip`, `category`, `tags`) and ask for explicit confirmation before calling `add_expenses`.
+     - If `add_expenses` returns `status: "possible_duplicate"`, surface the matches and only retry with `force: true` after explicit user confirmation.
    - **If the connection is read-only (`ledger:read` only):**
      - State clearly that this connection does not have `ledger:write` permission to create expenses directly.
      - Present a clean, copy-ready summary of the extracted expense, split math / per-person shares, category/tags, and duplicate-check result, plus the group's SplitLedger `url` from `list_groups` so the user can enter it directly in the app.

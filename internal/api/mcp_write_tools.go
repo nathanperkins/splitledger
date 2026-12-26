@@ -135,31 +135,15 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 		expenseUIMeta = mcpUIToolMeta(mcpUIExpenseConfirmationURI)
 	}
 
-	addProps := mcpAddExpenseItemProperties()
-	addProps["group_id"] = map[string]any{"type": "string", "description": "Group identifier."}
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "add_expense",
-		Title:       "Add Expense",
-		Description: "Creates a shared expense with decimal amounts (never pre-multiply to cents). Automatically checks for likely duplicates atomically before insert; if found and force is not true, returns status \"possible_duplicate\" without inserting. Supports group default split, equal/exact/percent/shares/itemized/personal splits, manual FX rate override, and optional line items/tax/tip (group currency only).",
-		InputSchema: map[string]any{
-			"type":                 "object",
-			"properties":           addProps,
-			"required":             []string{"group_id", "payee", "paid_by"},
-			"additionalProperties": false,
-		},
-		Annotations: mcpWriteDestructiveAnnotations("Add Expense"),
-		Meta:        expenseUIMeta,
-	}, s.mcpAddExpense)
-
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "batch_add_expenses",
-		Title:       "Batch Add Expenses",
-		Description: "Creates 1 to 25 shared expenses in a single group. Each expense runs independently in its own atomic transaction with duplicate detection, so one possible_duplicate or invalid item does not discard valid items. Optional top-level force applies unless overridden by an item's force field.",
+		Name:        "add_expenses",
+		Title:       "Add Expenses",
+		Description: "Creates 1 to 25 shared expenses in a single group using decimal amounts (never pre-multiply to cents). Each expense runs independently in its own atomic transaction with duplicate detection; if found and force is not true, that item returns status \"possible_duplicate\" without discarding valid items. Optional top-level force applies unless overridden per item. Supports group default split, equal/exact/percent/shares/itemized/personal splits, manual FX rate override, and optional line items/tax/tip (group currency only).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
-				"force":    map[string]any{"type": "boolean", "description": "Optional default duplicate override for items in this batch (overridden by per-item force if explicitly provided)."},
+				"force":    map[string]any{"type": "boolean", "description": "Optional default duplicate override for items in this call (overridden by per-item force if explicitly provided)."},
 				"expenses": map[string]any{
 					"type":     "array",
 					"minItems": 1,
@@ -176,29 +160,14 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 			"required":             []string{"group_id", "expenses"},
 			"additionalProperties": false,
 		},
-		Annotations: mcpWriteDestructiveAnnotations("Batch Add Expenses"),
-	}, s.mcpBatchAddExpenses)
-
-	updateProps := mcpUpdateExpenseItemProperties()
-	updateProps["group_id"] = map[string]any{"type": "string", "description": "Group identifier."}
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "update_expense",
-		Title:       "Update Expense",
-		Description: "Updates an existing expense within the caller's MCP visibility window (returns outside_mcp_window with a SplitLedger link if outside). Supports optional partial field updates, item ID preservation, clearing optional items with items: [], and post-settlement edits generating adjustment cards.",
-		InputSchema: map[string]any{
-			"type":                 "object",
-			"properties":           updateProps,
-			"required":             []string{"group_id", "expense_id"},
-			"additionalProperties": false,
-		},
-		Annotations: mcpWriteDestructiveAnnotations("Update Expense"),
+		Annotations: mcpWriteDestructiveAnnotations("Add Expenses"),
 		Meta:        expenseUIMeta,
-	}, s.mcpUpdateExpense)
+	}, s.mcpAddExpenses)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "batch_update_expenses",
-		Title:       "Batch Update Expenses",
-		Description: "Updates 1 to 25 existing expenses in a single group within the caller's MCP visibility window. Rejects duplicate expense_id entries in the same batch. Each update runs independently in its own transaction, preserving item ID round-tripping, FX rates, outside_mcp_window enforcement, and post-settlement adjustment cards.",
+		Name:        "update_expenses",
+		Title:       "Update Expenses",
+		Description: "Updates 1 to 25 existing expenses in a single group within the caller's MCP visibility window. Rejects duplicate expense_id entries in the same call. Each update runs independently in its own transaction, supporting partial field updates, item ID preservation, clearing optional items with items: [], FX rates, outside_mcp_window enforcement with a SplitLedger link, and post-settlement adjustment cards.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -219,13 +188,14 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 			"required":             []string{"group_id", "updates"},
 			"additionalProperties": false,
 		},
-		Annotations: mcpWriteDestructiveAnnotations("Batch Update Expenses"),
-	}, s.mcpBatchUpdateExpenses)
+		Annotations: mcpWriteDestructiveAnnotations("Update Expenses"),
+		Meta:        expenseUIMeta,
+	}, s.mcpUpdateExpenses)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "delete_expense",
-		Title:       "Delete Expense",
-		Description: "Soft-deletes 1 to 25 expenses within the caller's MCP visibility window (recoverable via restore_expense; hard delete is never performed). Duplicate IDs are deduplicated in order. Returns per-item status including outside_mcp_window with a SplitLedger web_url for any out-of-window expense.",
+		Name:        "delete_expenses",
+		Title:       "Delete Expenses",
+		Description: "Soft-deletes 1 to 25 expenses within the caller's MCP visibility window (recoverable via restore_expenses; hard delete is never performed). Duplicate IDs are deduplicated in order. Returns per-item status including outside_mcp_window with a SplitLedger web_url for any out-of-window expense.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -241,12 +211,12 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 			"required":             []string{"group_id", "expense_ids"},
 			"additionalProperties": false,
 		},
-		Annotations: mcpWriteDestructiveAnnotations("Delete Expense"),
-	}, s.mcpDeleteExpense)
+		Annotations: mcpWriteDestructiveAnnotations("Delete Expenses"),
+	}, s.mcpDeleteExpenses)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "restore_expense",
-		Title:       "Restore Expense",
+		Name:        "restore_expenses",
+		Title:       "Restore Expenses",
 		Description: "Restores 1 to 25 soft-deleted expenses within the caller's MCP visibility window. Duplicate IDs are deduplicated in order. Idempotent: already-active expenses return status \"already_active\" without error.",
 		InputSchema: map[string]any{
 			"type": "object",
@@ -263,59 +233,72 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 			"required":             []string{"group_id", "expense_ids"},
 			"additionalProperties": false,
 		},
-		Annotations: mcpRestoreAnnotations("Restore Expense"),
-	}, s.mcpRestoreExpense)
+		Annotations: mcpRestoreAnnotations("Restore Expenses"),
+	}, s.mcpRestoreExpenses)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "add_refund",
-		Title:       "Add Refund",
-		Description: "Creates a linked refund (full, proportional, custom, or items mode) against an existing expense within the caller's MCP visibility window. Supports pending or confirmed status and non-payer recipient resolution.",
+		Name:        "add_refunds",
+		Title:       "Add Refunds",
+		Description: "Creates 1 to 25 linked refunds (full, proportional, custom, or items mode) against existing expenses in a single group within the caller's MCP visibility window. Each refund runs independently in its own atomic transaction. Supports pending or confirmed status and non-payer recipient resolution.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"group_id":    map[string]any{"type": "string", "description": "Group identifier."},
-				"expense_id":  map[string]any{"type": "string", "description": "Parent expense identifier."},
-				"mode":        map[string]any{"type": "string", "enum": []string{"full", "items", "proportional", "custom"}, "description": "Refund split mode."},
-				"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal refund amount (required for proportional/custom modes; optional for full/items modes)."},
-				"currency":    map[string]any{"type": "string", "description": "Optional ISO currency code (must match group primary currency)."},
-				"date":        map[string]any{"type": "string", "description": "Optional ISO refund date (YYYY-MM-DD). Defaults to server UTC today."},
-				"description": map[string]any{"type": "string", "description": "Optional refund description (max 200 characters)."},
-				"received_by": map[string]any{"type": "string", "description": "Optional member (user_id, email, or unique display name) receiving the refund. Defaults to parent expense payer."},
-				"status":      map[string]any{"type": "string", "enum": []string{"pending", "confirmed"}, "description": "Refund status (defaults to confirmed)."},
-				"note":        map[string]any{"type": "string", "description": "Optional refund note (max 500 characters)."},
-				"items": map[string]any{
-					"type": "array",
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"refunds": map[string]any{
+					"type":     "array",
+					"minItems": 1,
+					"maxItems": maxMCPBatchSize,
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"expense_item_id": map[string]any{"type": "string", "description": "Parent expense line item ID."},
-							"quantity":        map[string]any{"type": "integer", "minimum": 1, "description": "Quantity being refunded (defaults to 1)."},
+							"expense_id":  map[string]any{"type": "string", "description": "Parent expense identifier."},
+							"mode":        map[string]any{"type": "string", "enum": []string{"full", "items", "proportional", "custom"}, "description": "Refund split mode."},
+							"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal refund amount (required for proportional/custom modes; optional for full/items modes)."},
+							"currency":    map[string]any{"type": "string", "description": "Optional ISO currency code (must match group primary currency)."},
+							"date":        map[string]any{"type": "string", "description": "Optional ISO refund date (YYYY-MM-DD). Defaults to server UTC today."},
+							"description": map[string]any{"type": "string", "description": "Optional refund description (max 200 characters)."},
+							"received_by": map[string]any{"type": "string", "description": "Optional member (user_id, email, or unique display name) receiving the refund. Defaults to parent expense payer."},
+							"status":      map[string]any{"type": "string", "enum": []string{"pending", "confirmed"}, "description": "Refund status (defaults to confirmed)."},
+							"note":        map[string]any{"type": "string", "description": "Optional refund note (max 500 characters)."},
+							"items": map[string]any{
+								"type": "array",
+								"items": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"expense_item_id": map[string]any{"type": "string", "description": "Parent expense line item ID."},
+										"quantity":        map[string]any{"type": "integer", "minimum": 1, "description": "Quantity being refunded (defaults to 1)."},
+									},
+									"required":             []string{"expense_item_id"},
+									"additionalProperties": false,
+								},
+								"description": "Selected parent line items for items mode.",
+							},
+							"custom_credits": map[string]any{
+								"type": "array",
+								"items": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"member": map[string]any{"type": "string", "description": "Group member user_id, email, or unique display name."},
+										"amount": map[string]any{"type": []string{"string", "number"}, "description": "Decimal credit amount for this member."},
+									},
+									"required":             []string{"member", "amount"},
+									"additionalProperties": false,
+								},
+								"description": "Explicit per-member credit amounts for custom mode.",
+							},
 						},
-						"required":             []string{"expense_item_id"},
+						"required":             []string{"expense_id", "mode"},
 						"additionalProperties": false,
 					},
-					"description": "Selected parent line items for items mode.",
-				},
-				"custom_credits": map[string]any{
-					"type": "array",
-					"items": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"member": map[string]any{"type": "string", "description": "Group member user_id, email, or unique display name."},
-							"amount": map[string]any{"type": []string{"string", "number"}, "description": "Decimal credit amount for this member."},
-						},
-						"required":             []string{"member", "amount"},
-						"additionalProperties": false,
-					},
-					"description": "Explicit per-member credit amounts for custom mode.",
+					"description": "Refunds to create (1 to 25).",
 				},
 			},
-			"required":             []string{"group_id", "expense_id", "mode"},
+			"required":             []string{"group_id", "refunds"},
 			"additionalProperties": false,
 		},
-		Annotations: mcpWriteDestructiveAnnotations("Add Refund"),
+		Annotations: mcpWriteDestructiveAnnotations("Add Refunds"),
 		Meta:        expenseUIMeta,
-	}, s.mcpAddRefund)
+	}, s.mcpAddRefunds)
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "record_settlement",
@@ -785,7 +768,7 @@ func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, 
 }
 
 // ---------------------------------------------------------------------------
-// 1. add_expense
+// 1. add_expenses
 // ---------------------------------------------------------------------------
 
 type mcpAddExpenseItemInput struct {
@@ -807,12 +790,7 @@ type mcpAddExpenseItemInput struct {
 	Force       *bool                 `json:"force,omitempty"`
 }
 
-type mcpAddExpenseInput struct {
-	GroupID string `json:"group_id"`
-	mcpAddExpenseItemInput
-}
-
-type mcpBatchAddExpensesInput struct {
+type mcpAddExpensesInput struct {
 	GroupID  string                   `json:"group_id"`
 	Force    bool                     `json:"force,omitempty"`
 	Expenses []mcpAddExpenseItemInput `json:"expenses"`
@@ -1025,36 +1003,7 @@ func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcp
 	}
 }
 
-func (s *server) mcpAddExpense(ctx context.Context, _ *mcp.CallToolRequest, in mcpAddExpenseInput) (*mcp.CallToolResult, any, error) {
-	groupID := strings.TrimSpace(in.GroupID)
-	if groupID == "" {
-		return mcpErrorResult("validation_error", "group_id is required", nil)
-	}
-	gctx, err := s.loadMCPGroupContext(ctx, groupID)
-	if err != nil {
-		return mcpFromHumaError(err)
-	}
-	force := in.Force != nil && *in.Force
-	outcome := s.addMCPExpenseItem(ctx, gctx, in.mcpAddExpenseItemInput, force, time.Now().UTC())
-	switch outcome.status {
-	case "created":
-		return mcpJSONResult(outcome.expense)
-	case "possible_duplicate":
-		payload := map[string]any{
-			"status":  "possible_duplicate",
-			"message": outcome.errMessage,
-			"matches": outcome.matches,
-		}
-		if outcome.dupWinMeta != nil {
-			payload["mcp_window"] = *outcome.dupWinMeta
-		}
-		return mcpJSONResult(payload)
-	default:
-		return mcpErrorResult(outcome.errCode, outcome.errMessage, nil)
-	}
-}
-
-func (s *server) mcpBatchAddExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpBatchAddExpensesInput) (*mcp.CallToolResult, any, error) {
+func (s *server) mcpAddExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpAddExpensesInput) (*mcp.CallToolResult, any, error) {
 	groupID := strings.TrimSpace(in.GroupID)
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
@@ -1118,11 +1067,12 @@ func (s *server) mcpBatchAddExpenses(ctx context.Context, _ *mcp.CallToolRequest
 			"possible_duplicate": possibleDup,
 			"failed":             failed,
 		},
+		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
 	})
 }
 
 // ---------------------------------------------------------------------------
-// 2. update_expense & batch_update_expenses
+// 2. update_expenses
 // ---------------------------------------------------------------------------
 
 type mcpUpdateExpenseItemInput struct {
@@ -1144,12 +1094,7 @@ type mcpUpdateExpenseItemInput struct {
 	Tip         json.RawMessage       `json:"tip,omitempty"`
 }
 
-type mcpUpdateExpenseInput struct {
-	GroupID string `json:"group_id"`
-	mcpUpdateExpenseItemInput
-}
-
-type mcpBatchUpdateExpensesInput struct {
+type mcpUpdateExpensesInput struct {
 	GroupID string                      `json:"group_id"`
 	Updates []mcpUpdateExpenseItemInput `json:"updates"`
 }
@@ -1322,28 +1267,7 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 	}
 }
 
-func (s *server) mcpUpdateExpense(ctx context.Context, _ *mcp.CallToolRequest, in mcpUpdateExpenseInput) (*mcp.CallToolResult, any, error) {
-	groupID := strings.TrimSpace(in.GroupID)
-	if containsControlChar(in.ExpenseID) {
-		return mcpErrorResult("validation_error", "expense_id must not contain control characters", nil)
-	}
-	expenseID := strings.TrimSpace(in.ExpenseID)
-	if groupID == "" || expenseID == "" {
-		return mcpErrorResult("validation_error", "group_id and expense_id are required", nil)
-	}
-
-	outcome := s.updateMCPExpenseItem(ctx, groupID, in.mcpUpdateExpenseItemInput, time.Now().UTC())
-	switch outcome.status {
-	case "updated":
-		return mcpJSONResult(outcome.expense)
-	case "outside_mcp_window":
-		return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *outcome.outsideWin)
-	default:
-		return mcpErrorResult(outcome.errCode, outcome.errMessage, nil)
-	}
-}
-
-func (s *server) mcpBatchUpdateExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpBatchUpdateExpensesInput) (*mcp.CallToolResult, any, error) {
+func (s *server) mcpUpdateExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpUpdateExpensesInput) (*mcp.CallToolResult, any, error) {
 	groupID := strings.TrimSpace(in.GroupID)
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
@@ -1420,11 +1344,12 @@ func (s *server) mcpBatchUpdateExpenses(ctx context.Context, _ *mcp.CallToolRequ
 			"outside_mcp_window": outsideWindow,
 			"failed":             failed,
 		},
+		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
 	})
 }
 
 // ---------------------------------------------------------------------------
-// 3. delete_expense (soft delete only, array-based)
+// 3. delete_expenses (soft delete only, array-based)
 // ---------------------------------------------------------------------------
 
 type mcpExpenseIDsInput struct {
@@ -1458,7 +1383,7 @@ func normalizeMCPBatchExpenseIDs(raw []string) ([]string, error) {
 	return out, nil
 }
 
-func (s *server) mcpDeleteExpense(ctx context.Context, _ *mcp.CallToolRequest, in mcpExpenseIDsInput) (*mcp.CallToolResult, any, error) {
+func (s *server) mcpDeleteExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpExpenseIDsInput) (*mcp.CallToolResult, any, error) {
 	groupID := strings.TrimSpace(in.GroupID)
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
@@ -1531,14 +1456,15 @@ func (s *server) mcpDeleteExpense(ctx context.Context, _ *mcp.CallToolRequest, i
 			"outside_mcp_window": outsideWindow,
 			"failed":             failed,
 		},
+		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
 	})
 }
 
 // ---------------------------------------------------------------------------
-// 4. restore_expense (idempotent, array-based)
+// 4. restore_expenses (idempotent, array-based)
 // ---------------------------------------------------------------------------
 
-func (s *server) mcpRestoreExpense(ctx context.Context, _ *mcp.CallToolRequest, in mcpExpenseIDsInput) (*mcp.CallToolResult, any, error) {
+func (s *server) mcpRestoreExpenses(ctx context.Context, _ *mcp.CallToolRequest, in mcpExpenseIDsInput) (*mcp.CallToolResult, any, error) {
 	groupID := strings.TrimSpace(in.GroupID)
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
@@ -1642,7 +1568,7 @@ func (s *server) mcpRestoreExpense(ctx context.Context, _ *mcp.CallToolRequest, 
 						})
 						continue
 					}
-					log.Printf("mcp restore_expense fallback read failed: %v", loadErr)
+					log.Printf("mcp restore_expenses fallback read failed: %v", loadErr)
 					failed++
 					results = append(results, map[string]any{
 						"expense_id": expenseID,
@@ -1698,11 +1624,12 @@ func (s *server) mcpRestoreExpense(ctx context.Context, _ *mcp.CallToolRequest, 
 			"outside_mcp_window": outsideWindow,
 			"failed":             failed,
 		},
+		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
 	})
 }
 
 // ---------------------------------------------------------------------------
-// 5. add_refund
+// 5. add_refunds (array-based, 1..25)
 // ---------------------------------------------------------------------------
 
 type mcpRefundItemEntry struct {
@@ -1715,8 +1642,7 @@ type mcpRefundCustomCreditEntry struct {
 	Amount json.RawMessage `json:"amount"`
 }
 
-type mcpAddRefundInput struct {
-	GroupID       string                       `json:"group_id"`
+type mcpAddRefundItemInput struct {
 	ExpenseID     string                       `json:"expense_id"`
 	Mode          string                       `json:"mode"`
 	Amount        json.RawMessage              `json:"amount,omitempty"`
@@ -1730,36 +1656,115 @@ type mcpAddRefundInput struct {
 	CustomCredits []mcpRefundCustomCreditEntry `json:"custom_credits,omitempty"`
 }
 
-func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mcpAddRefundInput) (*mcp.CallToolResult, any, error) {
-	groupID := strings.TrimSpace(in.GroupID)
+type mcpAddRefundsInput struct {
+	GroupID string                  `json:"group_id"`
+	Refunds []mcpAddRefundItemInput `json:"refunds"`
+}
+
+func (s *server) buildMCPRefundWriteResponse(rf RefundDTO, groupID string, members groupMembersData, status string) map[string]any {
+	credits := make([]map[string]any, 0, len(rf.CreditedByUser))
+	for _, uid := range members.IDs {
+		amt, ok := rf.CreditedByUser[uid]
+		if !ok {
+			continue
+		}
+		credits = append(credits, map[string]any{
+			"user_id":            uid,
+			"user_name":          members.Names[uid],
+			"credited_minor":     amt,
+			"credited_formatted": formatMCPMoney(amt, rf.Currency),
+		})
+	}
+	payload := map[string]any{
+		"status":              status,
+		"id":                  rf.ID,
+		"group_id":            rf.GroupID,
+		"expense_id":          rf.ExpenseID,
+		"expense_description": rf.ExpenseDescription,
+		"description":         rf.Description,
+		"refund_date":         rf.RefundDate,
+		"amount_minor":        rf.AmountMinor,
+		"currency":            rf.Currency,
+		"amount_formatted":    formatMCPMoney(rf.AmountMinor, rf.Currency),
+		"received_by_user_id": rf.ReceivedByUserID,
+		"received_by_name":    rf.ReceivedByName,
+		"mode":                rf.Mode,
+		"refund_status":       rf.Status,
+		"note":                rf.Note,
+		"user_net_minor":      rf.UserNetMinor,
+		"user_net_formatted":  formatMCPSignedMoney(rf.UserNetMinor, rf.Currency),
+		"credits":             credits,
+		"refunded_items":      rf.RefundedItems,
+		"url":                 mcpExpenseURL(s.publicURL, groupID, rf.ExpenseID),
+	}
+	if rf.DeletedAt != "" {
+		payload["deleted_at"] = rf.DeletedAt
+	}
+	return payload
+}
+
+type mcpAddRefundOutcome struct {
+	status     string // "created", "outside_mcp_window", "failed"
+	expenseID  string
+	refundID   string
+	refund     map[string]any
+	outsideWin *mcpWindowMeta
+	errCode    string
+	errMessage string
+	webURL     string
+}
+
+func (s *server) addMCPRefundItem(ctx context.Context, groupID string, in mcpAddRefundItemInput, now time.Time) mcpAddRefundOutcome {
 	expenseID := strings.TrimSpace(in.ExpenseID)
-	if groupID == "" || expenseID == "" {
-		return mcpErrorResult("validation_error", "group_id and expense_id are required", nil)
+	fail := func(code, msg string) mcpAddRefundOutcome {
+		return mcpAddRefundOutcome{
+			status:     "failed",
+			expenseID:  expenseID,
+			errCode:    code,
+			errMessage: msg,
+		}
+	}
+	outside := func(win mcpWindowMeta) mcpAddRefundOutcome {
+		return mcpAddRefundOutcome{
+			status:     "outside_mcp_window",
+			expenseID:  expenseID,
+			outsideWin: &win,
+			errCode:    "outside_mcp_window",
+			errMessage: mcpOutsideWindowMessage(win),
+			webURL:     mcpExpenseURL(s.publicURL, groupID, expenseID),
+		}
 	}
 
-	now := time.Now().UTC()
+	if containsControlChar(in.ExpenseID) {
+		return fail("validation_error", "expense_id must not contain control characters")
+	}
+	if expenseID == "" {
+		return fail("validation_error", "expense_id is required")
+	}
+
 	gctx, parent, outsideWin, err := s.checkMCPExpenseWindow(ctx, groupID, expenseID, now)
 	if err != nil {
-		return mcpFromHumaError(err)
+		code, msg := mcpHumaErrorCodeAndMessage(err)
+		return fail(code, msg)
 	}
 	if outsideWin != nil {
-		return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *outsideWin)
+		return outside(*outsideWin)
 	}
 
 	desc, err := validateMCPTextField("description", in.Description, maxMCPRefundDescRunes, false)
 	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+		return fail("validation_error", err.Error())
 	}
 	note, err := validateMCPTextField("note", in.Note, maxMCPNoteRunes, true)
 	if err != nil {
-		return mcpErrorResult("validation_error", err.Error(), nil)
+		return fail("validation_error", err.Error())
 	}
 
 	curr := gctx.groupCurrency
 	if strings.TrimSpace(in.Currency) != "" {
 		curr, err = ledger.ValidateSupportedCurrency(in.Currency)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 	}
 
@@ -1769,7 +1774,7 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	} else {
 		refundDate, err = validateISODate(refundDate)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 	}
 
@@ -1777,7 +1782,7 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	if isRawJSONSet(in.Amount) {
 		minor, _, err := parseMCPAmountRaw(in.Amount, curr, false)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		amountMinorPtr = &minor
 	}
@@ -1786,7 +1791,7 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	if strings.TrimSpace(in.ReceivedBy) != "" {
 		m, err := resolveMCPGroupMember(gctx.members, in.ReceivedBy)
 		if err != nil {
-			return mcpErrorResult("validation_error", err.Error(), nil)
+			return fail("validation_error", err.Error())
 		}
 		receivedByID = m.ID
 	}
@@ -1794,21 +1799,21 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	var items []RefundItemInputDTO
 	if len(in.Items) > 0 {
 		if len(in.Items) > maxExpenseItems {
-			return mcpErrorResult("validation_error", fmt.Sprintf("at most %d items are allowed per refund", maxExpenseItems), nil)
+			return fail("validation_error", fmt.Sprintf("at most %d items are allowed per refund", maxExpenseItems))
 		}
 		items = make([]RefundItemInputDTO, 0, len(in.Items))
 		for i, it := range in.Items {
 			if containsControlChar(it.ExpenseItemID) {
-				return mcpErrorResult("validation_error", fmt.Sprintf("items[%d].expense_item_id must not contain control characters", i), nil)
+				return fail("validation_error", fmt.Sprintf("items[%d].expense_item_id must not contain control characters", i))
 			}
 			id := strings.TrimSpace(it.ExpenseItemID)
 			if id == "" {
-				return mcpErrorResult("validation_error", fmt.Sprintf("items[%d].expense_item_id is required", i), nil)
+				return fail("validation_error", fmt.Sprintf("items[%d].expense_item_id is required", i))
 			}
 			qty := 1
 			if it.Quantity != nil {
 				if *it.Quantity < 1 || *it.Quantity > maxExpenseItemQty {
-					return mcpErrorResult("validation_error", fmt.Sprintf("items[%d].quantity must be between 1 and %d", i, maxExpenseItemQty), nil)
+					return fail("validation_error", fmt.Sprintf("items[%d].quantity must be between 1 and %d", i, maxExpenseItemQty))
 				}
 				qty = *it.Quantity
 			}
@@ -1822,20 +1827,20 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	var customCredits map[string]int64
 	if len(in.CustomCredits) > 0 {
 		if len(in.CustomCredits) > maxMCPSplitEntries {
-			return mcpErrorResult("validation_error", fmt.Sprintf("at most %d custom_credits entries are allowed", maxMCPSplitEntries), nil)
+			return fail("validation_error", fmt.Sprintf("at most %d custom_credits entries are allowed", maxMCPSplitEntries))
 		}
 		customCredits = make(map[string]int64, len(in.CustomCredits))
 		for i, cc := range in.CustomCredits {
 			m, err := resolveMCPGroupMember(gctx.members, cc.Member)
 			if err != nil {
-				return mcpErrorResult("validation_error", fmt.Sprintf("custom_credits[%d].member: %s", i, err.Error()), nil)
+				return fail("validation_error", fmt.Sprintf("custom_credits[%d].member: %s", i, err.Error()))
 			}
 			if _, dup := customCredits[m.ID]; dup {
-				return mcpErrorResult("validation_error", fmt.Sprintf("duplicate member %q in custom_credits", m.Name), nil)
+				return fail("validation_error", fmt.Sprintf("duplicate member %q in custom_credits", m.Name))
 			}
 			minor, _, err := parseMCPAmountRaw(cc.Amount, curr, true)
 			if err != nil {
-				return mcpErrorResult("validation_error", fmt.Sprintf("custom_credits[%d].amount: %s", i, err.Error()), nil)
+				return fail("validation_error", fmt.Sprintf("custom_credits[%d].amount: %s", i, err.Error()))
 			}
 			customCredits[m.ID] = minor
 		}
@@ -1859,46 +1864,87 @@ func (s *server) mcpAddRefund(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	out, err := s.createRefundWithGuard(ctx, &createIn, s.mcpWindowGuard(now, &txOutsideWin))
 	if err != nil {
 		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
-			return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *txOutsideWin)
+			return outside(*txOutsideWin)
 		}
+		code, msg := mcpHumaErrorCodeAndMessage(err)
+		return fail(code, msg)
+	}
+
+	payload := s.buildMCPRefundWriteResponse(out.Body, gctx.group.ID, gctx.members, "created")
+	webURL, _ := payload["url"].(string)
+	return mcpAddRefundOutcome{
+		status:    "created",
+		expenseID: out.Body.ExpenseID,
+		refundID:  out.Body.ID,
+		refund:    payload,
+		webURL:    webURL,
+	}
+}
+
+func (s *server) mcpAddRefunds(ctx context.Context, _ *mcp.CallToolRequest, in mcpAddRefundsInput) (*mcp.CallToolResult, any, error) {
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+	if len(in.Refunds) == 0 {
+		return mcpErrorResult("validation_error", "refunds must contain at least 1 item", nil)
+	}
+	if len(in.Refunds) > maxMCPBatchSize {
+		return mcpErrorResult("validation_error", fmt.Sprintf("refunds cannot exceed %d items", maxMCPBatchSize), nil)
+	}
+
+	gctx, err := s.loadMCPGroupContext(ctx, groupID)
+	if err != nil {
 		return mcpFromHumaError(err)
 	}
 
-	rf := out.Body
-	credits := make([]map[string]any, 0, len(rf.CreditedByUser))
-	for _, uid := range gctx.members.IDs {
-		amt, ok := rf.CreditedByUser[uid]
-		if !ok {
-			continue
+	now := time.Now().UTC()
+	results := make([]map[string]any, 0, len(in.Refunds))
+	var created, outsideWindow, failed int
+
+	for i, item := range in.Refunds {
+		outcome := s.addMCPRefundItem(ctx, gctx.group.ID, item, now)
+		entry := map[string]any{
+			"index":      i,
+			"status":     outcome.status,
+			"expense_id": outcome.expenseID,
 		}
-		credits = append(credits, map[string]any{
-			"user_id":            uid,
-			"user_name":          gctx.members.Names[uid],
-			"credited_minor":     amt,
-			"credited_formatted": formatMCPMoney(amt, rf.Currency),
-		})
+		switch outcome.status {
+		case "created":
+			created++
+			entry["refund_id"] = outcome.refundID
+			entry["refund"] = outcome.refund
+			if outcome.webURL != "" {
+				entry["url"] = outcome.webURL
+			}
+		case "outside_mcp_window":
+			outsideWindow++
+			entry["error"] = "outside_mcp_window"
+			entry["message"] = outcome.errMessage
+			if outcome.webURL != "" {
+				entry["url"] = outcome.webURL
+			}
+			if outcome.outsideWin != nil {
+				entry["mcp_window"] = *outcome.outsideWin
+			}
+		default:
+			failed++
+			entry["error"] = outcome.errCode
+			entry["message"] = outcome.errMessage
+		}
+		results = append(results, entry)
 	}
+
 	return mcpJSONResult(map[string]any{
-		"status":              "created",
-		"id":                  rf.ID,
-		"group_id":            rf.GroupID,
-		"expense_id":          rf.ExpenseID,
-		"expense_description": rf.ExpenseDescription,
-		"description":         rf.Description,
-		"refund_date":         rf.RefundDate,
-		"amount_minor":        rf.AmountMinor,
-		"currency":            rf.Currency,
-		"amount_formatted":    formatMCPMoney(rf.AmountMinor, rf.Currency),
-		"received_by_user_id": rf.ReceivedByUserID,
-		"received_by_name":    rf.ReceivedByName,
-		"mode":                rf.Mode,
-		"refund_status":       rf.Status,
-		"note":                rf.Note,
-		"user_net_minor":      rf.UserNetMinor,
-		"user_net_formatted":  formatMCPSignedMoney(rf.UserNetMinor, rf.Currency),
-		"credits":             credits,
-		"refunded_items":      rf.RefundedItems,
-		"url":                 mcpExpenseURL(s.publicURL, gctx.group.ID, rf.ExpenseID),
+		"group_id": gctx.group.ID,
+		"results":  results,
+		"summary": map[string]any{
+			"total":              len(in.Refunds),
+			"created":            created,
+			"outside_mcp_window": outsideWindow,
+			"failed":             failed,
+		},
+		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
 	})
 }
 
