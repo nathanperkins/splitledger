@@ -1,10 +1,11 @@
 export type AppTab = 'ledger' | 'spending' | 'activity' | 'import' | 'recurring' | 'settings';
+export type LedgerViewMode = 'grouped' | 'chronological';
 
 export type AppRoute =
   | { kind: 'root' }
   | { kind: 'invite'; token: string }
   | { kind: 'group-root'; groupId: string }
-  | { kind: 'tab'; groupId: string; tab: AppTab; month?: string; involvedOnly?: boolean }
+  | { kind: 'tab'; groupId: string; tab: AppTab; month?: string; involvedOnly?: boolean; ledgerView?: LedgerViewMode }
   | { kind: 'expense'; groupId: string; expenseId: string }
   | { kind: 'settlement'; groupId: string; checkpointId: string }
   | { kind: 'recurring'; groupId: string; ruleId: string }
@@ -41,6 +42,13 @@ export function parseBoolQueryParam(raw: string | null | undefined): boolean {
   }
   const normalized = raw.trim().toLowerCase();
   return normalized === 'true' || normalized === '1';
+}
+
+export function parseValidLedgerView(raw: string | null | undefined): LedgerViewMode | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  return raw.trim().toLowerCase() === 'chronological' ? 'chronological' : undefined;
 }
 
 function safeDecodeSegment(raw: string): string | null {
@@ -112,13 +120,13 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
     }
     if (segments.length === 3) {
       const sub = segments[2];
-      if (
-        sub === 'ledger' ||
-        sub === 'activity' ||
-        sub === 'import' ||
-        sub === 'recurring' ||
-        sub === 'settings'
-      ) {
+      if (sub === 'ledger') {
+        const ledgerView = parseValidLedgerView(params.get('view'));
+        return ledgerView === 'chronological'
+          ? { kind: 'tab', groupId, tab: 'ledger', ledgerView }
+          : { kind: 'tab', groupId, tab: 'ledger' };
+      }
+      if (sub === 'activity' || sub === 'import' || sub === 'recurring' || sub === 'settings') {
         return { kind: 'tab', groupId, tab: sub };
       }
       if (sub === 'spending') {
@@ -167,6 +175,9 @@ export function buildRoutePath(route: AppRoute): string {
       return `/groups/${encodeURIComponent(route.groupId)}/ledger`;
     case 'tab': {
       const gid = encodeURIComponent(route.groupId);
+      if (route.tab === 'ledger' && route.ledgerView === 'chronological') {
+        return `/groups/${gid}/ledger?view=chronological`;
+      }
       if (route.tab === 'spending') {
         const qs = new URLSearchParams();
         const validMonth = parseValidYearMonth(route.month);

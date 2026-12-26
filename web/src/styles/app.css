@@ -848,6 +848,87 @@ body {
   min-inline-size: 0;
 }
 
+.ledger-view-toggle {
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  gap: 2px;
+}
+
+.ledger-view-toggle-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0.42rem 0.68rem;
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.ledger-view-toggle-btn:hover {
+  color: var(--color-text);
+}
+
+.ledger-view-toggle-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.ledger-view-toggle-btn[aria-pressed='true'] {
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-accent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+
+.badge-status-open {
+  background-color: var(--color-accent-soft);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  color: var(--color-accent);
+}
+
+.badge-status-settled {
+  background-color: var(--color-ok-bg);
+  border-color: var(--color-ok-border);
+  color: var(--color-ok-fg);
+}
+
+@media (max-width: 520px) {
+  .ledger-view-toggle {
+    flex: 1 1 auto;
+  }
+
+  .ledger-view-toggle-btn {
+    flex: 1 1 0;
+    text-align: center;
+    padding-inline: 0.5rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .ledger-view-toggle-btn {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .ledger-view-toggle-btn[aria-pressed='true'] {
+    border-color: Highlight;
+    color: HighlightText;
+    background-color: Highlight;
+  }
+}
+
 .tag-row {
   display: flex;
   flex-wrap: wrap;
@@ -5263,6 +5344,7 @@ dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .btn,
   .ledger-card,
+  .ledger-view-toggle-btn,
   .settlement-pill-btn,
   .spending-bar-fill,
   .receipt-dropzone,
