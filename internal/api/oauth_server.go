@@ -940,7 +940,7 @@ func (s *server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Content-Security-Policy", s.oauthConsentCSP())
 	w.WriteHeader(http.StatusOK)
 	_ = oauthConsentTemplate.Execute(w, oauthConsentPageData{
