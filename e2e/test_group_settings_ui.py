@@ -191,9 +191,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(name_input).to_have_attribute("aria-invalid", "true")
             expect(name_input).to_be_focused()
 
-            # Edit group name, icon preset, and Simplify Debts -> updates pill & persists across reload.
+            # Edit group name, icon (via emoji picker), and Simplify Debts -> updates pill & persists across reload.
             name_input.fill("Home Sweet Home")
-            settings_panel.get_by_role("button", name="Use icon ✈️").click()
+            settings_panel.get_by_role("button", name=re.compile(r"^Choose emoji")).click()
+            emoji_picker = page.get_by_role("dialog", name="Choose icon emoji")
+            expect(emoji_picker).to_be_visible()
+            emoji_picker.get_by_role("group", name="Common expense icon presets").locator("button", has_text="✈️").click()
+            expect(emoji_picker).to_be_hidden()
             simplify_cb = settings_panel.get_by_label("Simplify Debts")
             expect(simplify_cb).to_be_checked()
             simplify_cb.uncheck()
