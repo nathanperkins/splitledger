@@ -32,3 +32,8 @@ output "iap_ssh_command" {
   description = "Command to SSH into the VM securely over IAP."
   value       = "gcloud compute ssh ${google_compute_instance.vm.name} --zone=${google_compute_instance.vm.zone} --project=${var.project_id} --tunnel-through-iap"
 }
+
+output "mcp_icon_url" {
+  description = "Public GCS URL for icon-512.png to set as MCP_ICON_URL in deploy/splitledger.env."
+  value       = "https://storage.googleapis.com/${google_storage_bucket.public_assets.name}/${google_storage_bucket_object.mcp_icon.name}"
+}
