@@ -555,12 +555,14 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 			hasMore = true
 		}
 
+		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
 		payload = map[string]any{
 			"group_id":                 group.ID,
 			"group_name":               group.Name,
 			"primary_currency":         curr,
 			"simplify_debts":           group.SimplifyDebts == 1,
-			"categories":               parseGroupCategoriesJSON(group.CategoriesJson),
+			"categories":               groupCats,
+			"category_icons":           parseGroupCategoryIconsJSON(group.CategoryIconsJson, groupCats),
 			"your_balance_minor":       yourBalance,
 			"your_balance_formatted":   formatMCPSignedMoney(yourBalance, curr),
 			"open_cycle_net_minor":     yourBalance,

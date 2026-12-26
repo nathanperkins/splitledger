@@ -100,6 +100,7 @@ type AdjustmentDTO struct {
 	ExpenseDate             string           `json:"expense_date,omitempty"`
 	Description             string           `json:"description"`
 	Icon                    string           `json:"icon"`
+	Category                string           `json:"category,omitempty"`
 	AffectedUserID          string           `json:"affected_user_id"`
 	AffectedUserName        string           `json:"affected_user_name"`
 	PaidByUserID            string           `json:"paid_by_user_id"`
@@ -1521,6 +1522,7 @@ func adjustmentToDTO(
 		ExpenseDate:             strings.TrimSpace(exp.ExpenseDate),
 		Description:             expenseDisplayTitle(exp.Payee, exp.Description),
 		Icon:                    exp.Icon,
+		Category:                exp.Category,
 		AffectedUserID:          adj.AffectedUserID,
 		AffectedUserName:        names[adj.AffectedUserID],
 		PaidByUserID:            exp.PaidByUserID,

@@ -1254,6 +1254,7 @@ export interface components {
             baseline_total_minor: number;
             /** Format: int64 */
             baseline_user_net_minor: number;
+            category?: string;
             created_at: string;
             created_by: string;
             /** Format: int64 */
@@ -2070,6 +2071,10 @@ export interface components {
             readonly $schema?: string;
             /** @description Ordered list of exclusive categories available in this group */
             categories: string[] | null;
+            /** @description Default emoji icon mapped to each category name in this group */
+            category_icons: {
+                [key: string]: string;
+            };
             /** @description Creation timestamp (RFC3339) */
             created_at: string;
             /**
@@ -2137,6 +2142,10 @@ export interface components {
         GroupSummaryDTO: {
             /** @description Ordered list of exclusive categories available in this group */
             categories: string[] | null;
+            /** @description Default emoji icon mapped to each category name in this group */
+            category_icons: {
+                [key: string]: string;
+            };
             /** @description Creation timestamp (RFC3339) */
             created_at: string;
             /**
@@ -3370,6 +3379,10 @@ export interface components {
             readonly $schema?: string;
             /** @description Updated group category list (always includes Other) */
             categories?: string[];
+            /** @description Emoji icon map for group categories (non-empty emoji required for every category) */
+            category_icons?: {
+                [key: string]: string;
+            };
             /** @description Updated primary ledger currency (USD or JPY; allowed only before any financial history exists) */
             currency?: string;
             /** @description Updated optional emoji icon (empty string clears it) */

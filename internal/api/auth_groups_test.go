@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
@@ -1320,4 +1322,204 @@ func TestCreateGroupAndAddMemberMissingEmailErrors(t *testing.T) {
 			t.Fatalf("user_id detail = %q, want %q", got, "member user not found")
 		}
 	})
+}
+
+func TestGroupCategoryIconsValidationAndInheritance(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	alex := h.alex
+	alexCookie := h.sessionCookie(t, alex.ID)
+
+	createRec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
+		"name": "Icons House",
+	}, alexCookie)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create group = %d, want 201 (body=%s)", createRec.Code, createRec.Body.String())
+	}
+	var created api.GroupDetailDTO
+	if err := json.NewDecoder(createRec.Body).Decode(&created); err != nil {
+		t.Fatalf("decode group: %v", err)
+	}
+	if created.CategoryIcons["Groceries"] != "🛒" || created.CategoryIcons["Other"] != "🧾" {
+		t.Fatalf("expected starter category_icons on new group, got %+v", created.CategoryIcons)
+	}
+
+	// Reject adding a category without category_icons or with blank/invalid emoji.
+	badPatches := []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			name: "new category without category_icons",
+			body: map[string]any{"categories": append(created.Categories, "Pets")},
+		},
+		{
+			name: "new category with blank emoji",
+			body: map[string]any{
+				"categories":     []string{"Groceries", "Pets", "Other"},
+				"category_icons": map[string]string{"Groceries": "🛒", "Pets": "   ", "Other": "🧾"},
+			},
+		},
+		{
+			name: "missing Other icon in full replacement",
+			body: map[string]any{
+				"categories":     []string{"Groceries", "Other"},
+				"category_icons": map[string]string{"Groceries": "🛒"},
+			},
+		},
+		{
+			name: "clearing built-in category icon",
+			body: map[string]any{"category_icons": map[string]string{"Dining": ""}},
+		},
+		{
+			name: "control char in emoji",
+			body: map[string]any{"category_icons": map[string]string{"Dining": "🍕\x00"}},
+		},
+		{
+			name: "overlong emoji",
+			body: map[string]any{"category_icons": map[string]string{"Dining": strings.Repeat("🍕", 33)}},
+		},
+		{
+			name: "unknown category key",
+			body: map[string]any{"category_icons": map[string]string{"Nonexistent": "🐾"}},
+		},
+		{
+			name: "unknown category key on full replace",
+			body: map[string]any{
+				"categories":     []string{"Groceries", "Other"},
+				"category_icons": map[string]string{"Groceries": "🛒", "Other": "🧾", "Extra": "🐾"},
+			},
+		},
+		{
+			name: "colliding case-insensitive keys",
+			body: map[string]any{
+				"categories":     []string{"Dining", "Other"},
+				"category_icons": map[string]string{"Dining": "🍽️", "dining": "🌮", "Other": "🧾"},
+			},
+		},
+		{
+			name: "invisible-only ZWJ",
+			body: map[string]any{"category_icons": map[string]string{"Dining": "\u200D"}},
+		},
+		{
+			name: "over 50 category icon keys",
+			body: func() map[string]any {
+				m := make(map[string]string, ledger.MaxGroupCategories+1)
+				for i := 0; i <= ledger.MaxGroupCategories; i++ {
+					m[fmt.Sprintf("Cat%d", i)] = "🏷️"
+				}
+				return map[string]any{"category_icons": m}
+			}(),
+		},
+	}
+	for _, tc := range badPatches {
+		rec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, tc.body, alexCookie)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s: status = %d, want 422 (body=%s)", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Allow editing built-in, Other, and adding custom category with compound ZWJ emoji.
+	const familyEmoji = "👨‍👩‍👧‍👦"
+	okRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID, map[string]any{
+		"categories": []string{"Groceries", "Dining", "Family", "Other"},
+		"category_icons": map[string]string{
+			"Groceries": "🥕",
+			"Dining":    "🌮",
+			"Family":    familyEmoji,
+			"Other":     "📦",
+		},
+	}, alexCookie)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("update category icons = %d, want 200 (body=%s)", okRec.Code, okRec.Body.String())
+	}
+	var updated api.GroupDetailDTO
+	if err := json.NewDecoder(okRec.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode updated group: %v", err)
+	}
+	if updated.CategoryIcons["Groceries"] != "🥕" ||
+		updated.CategoryIcons["Dining"] != "🌮" ||
+		updated.CategoryIcons["Family"] != familyEmoji ||
+		updated.CategoryIcons["Other"] != "📦" {
+		t.Fatalf("unexpected category_icons: %+v", updated.CategoryIcons)
+	}
+
+	// Creating an expense without an explicit icon leaves raw stored icon empty (not baked default).
+	expRec := h.doJSON(t, http.MethodPost, "/api/groups/"+created.ID+"/expenses", map[string]any{
+		"description":     "Trader Joe's",
+		"expense_date":    "2026-12-20",
+		"amount_minor":    2500,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"category":        "Groceries",
+		"participants":    []string{alex.ID},
+	}, alexCookie)
+	if expRec.Code != http.StatusCreated {
+		t.Fatalf("create expense = %d, want 201 (body=%s)", expRec.Code, expRec.Body.String())
+	}
+	var exp api.ExpenseDetailDTO
+	if err := json.NewDecoder(expRec.Body).Decode(&exp); err != nil {
+		t.Fatalf("decode expense: %v", err)
+	}
+	if exp.Icon != "" {
+		t.Fatalf("expected raw stored expense icon to remain empty, got %q", exp.Icon)
+	}
+
+	// Setting an explicit override stores it; clearing it restores empty string (not DefaultCategoryIcon).
+	overrideRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID+"/expenses/"+exp.ID, map[string]any{
+		"icon": "🥑",
+	}, alexCookie)
+	if overrideRec.Code != http.StatusOK {
+		t.Fatalf("override icon = %d, want 200 (body=%s)", overrideRec.Code, overrideRec.Body.String())
+	}
+	if err := json.NewDecoder(overrideRec.Body).Decode(&exp); err != nil {
+		t.Fatalf("decode overridden expense: %v", err)
+	}
+	if exp.Icon != "🥑" {
+		t.Fatalf("expected override icon 🥑, got %q", exp.Icon)
+	}
+
+	clearRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID+"/expenses/"+exp.ID, map[string]any{
+		"icon": "",
+	}, alexCookie)
+	if clearRec.Code != http.StatusOK {
+		t.Fatalf("clear icon = %d, want 200 (body=%s)", clearRec.Code, clearRec.Body.String())
+	}
+	if err := json.NewDecoder(clearRec.Body).Decode(&exp); err != nil {
+		t.Fatalf("decode cleared expense: %v", err)
+	}
+	if exp.Icon != "" {
+		t.Fatalf("expected cleared icon to remain empty, got %q", exp.Icon)
+	}
+
+	// Recurring rule without explicit icon stores empty string, and clearing stays empty.
+	rrRec := h.doJSON(t, http.MethodPost, "/api/groups/"+created.ID+"/recurring", map[string]any{
+		"description":     "Monthly Veg Box",
+		"amount_minor":    4000,
+		"paid_by_user_id": alex.ID,
+		"category":        "Groceries",
+		"frequency":       "monthly",
+		"next_run_date":   "2026-12-28",
+	}, alexCookie)
+	if rrRec.Code != http.StatusCreated {
+		t.Fatalf("create recurring = %d, want 201 (body=%s)", rrRec.Code, rrRec.Body.String())
+	}
+	var rr api.RecurringRuleDTO
+	if err := json.NewDecoder(rrRec.Body).Decode(&rr); err != nil {
+		t.Fatalf("decode recurring: %v", err)
+	}
+	if rr.Icon != "" {
+		t.Fatalf("expected raw recurring rule icon to remain empty, got %q", rr.Icon)
+	}
+	rrClearRec := h.doJSON(t, http.MethodPatch, "/api/groups/"+created.ID+"/recurring/"+rr.ID, map[string]any{
+		"icon": "",
+	}, alexCookie)
+	if rrClearRec.Code != http.StatusOK {
+		t.Fatalf("clear recurring icon = %d, want 200 (body=%s)", rrClearRec.Code, rrClearRec.Body.String())
+	}
+	if err := json.NewDecoder(rrClearRec.Body).Decode(&rr); err != nil {
+		t.Fatalf("decode cleared recurring: %v", err)
+	}
+	if rr.Icon != "" {
+		t.Fatalf("expected cleared recurring rule icon to remain empty, got %q", rr.Icon)
+	}
 }

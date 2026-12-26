@@ -1,4 +1,5 @@
 import type { components } from './schema';
+import { buildCategoryIconsMap } from '../lib/categories';
 
 type RawGroupSummaryDTO = components['schemas']['GroupSummaryDTO'];
 type RawGroupDetailDTO = components['schemas']['GroupDetailDTO'];
@@ -255,14 +256,22 @@ export interface OAuthAppDTO {
 }
 export type ErrorModel = components['schemas']['ErrorModel'];
 
-export type GroupSummaryDTO = Omit<RawGroupSummaryDTO, 'default_split_config' | 'categories'> & {
+export type GroupSummaryDTO = Omit<
+  RawGroupSummaryDTO,
+  'default_split_config' | 'categories' | 'category_icons'
+> & {
   default_split_config: DefaultSplitConfigDTO;
   categories: string[];
+  category_icons: Record<string, string>;
 };
-export type GroupDetailDTO = Omit<RawGroupDetailDTO, 'members' | 'default_split_config' | 'categories'> & {
+export type GroupDetailDTO = Omit<
+  RawGroupDetailDTO,
+  'members' | 'default_split_config' | 'categories' | 'category_icons'
+> & {
   members: GroupMemberDTO[];
   default_split_config: DefaultSplitConfigDTO;
   categories: string[];
+  category_icons: Record<string, string>;
 };
 export type ReactionGroupDTO = Omit<RawReactionGroupDTO, 'user_ids' | 'user_names'> & {
   user_ids: string[];
@@ -442,18 +451,26 @@ const normDefaultSplitConfig = (raw: RawDefaultSplitConfigDTO): DefaultSplitConf
   participants: raw.participants ?? undefined,
 });
 
-const normGroupSummary = (raw: RawGroupSummaryDTO): GroupSummaryDTO => ({
-  ...raw,
-  default_split_config: normDefaultSplitConfig(raw.default_split_config),
-  categories: raw.categories && raw.categories.length > 0 ? raw.categories : ['Other'],
-});
+const normGroupSummary = (raw: RawGroupSummaryDTO): GroupSummaryDTO => {
+  const categories = raw.categories && raw.categories.length > 0 ? raw.categories : ['Other'];
+  return {
+    ...raw,
+    default_split_config: normDefaultSplitConfig(raw.default_split_config),
+    categories,
+    category_icons: buildCategoryIconsMap(categories, raw.category_icons),
+  };
+};
 
-const normGroupDetail = (raw: RawGroupDetailDTO): GroupDetailDTO => ({
-  ...raw,
-  default_split_config: normDefaultSplitConfig(raw.default_split_config),
-  categories: raw.categories && raw.categories.length > 0 ? raw.categories : ['Other'],
-  members: raw.members ?? [],
-});
+const normGroupDetail = (raw: RawGroupDetailDTO): GroupDetailDTO => {
+  const categories = raw.categories && raw.categories.length > 0 ? raw.categories : ['Other'];
+  return {
+    ...raw,
+    default_split_config: normDefaultSplitConfig(raw.default_split_config),
+    categories,
+    category_icons: buildCategoryIconsMap(categories, raw.category_icons),
+    members: raw.members ?? [],
+  };
+};
 
 const normRefund = (raw: RawRefundDTO): RefundDTO => ({
   ...raw,

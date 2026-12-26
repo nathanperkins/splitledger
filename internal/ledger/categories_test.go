@@ -638,3 +638,159 @@ func TestFilterCategoryDuplicateTags(t *testing.T) {
 		})
 	}
 }
+
+func TestStarterCategoryIconsReturnsFreshCopy(t *testing.T) {
+	m1 := StarterCategoryIcons()
+	if len(m1) != len(DefaultCategories()) {
+		t.Fatalf("len(StarterCategoryIcons()) = %d, want %d", len(m1), len(DefaultCategories()))
+	}
+	for _, cat := range DefaultCategories() {
+		if m1[cat] == "" {
+			t.Fatalf("starter category %q has empty icon", cat)
+		}
+		if m1[cat] != DefaultCategoryIcon(cat) {
+			t.Fatalf("StarterCategoryIcons()[%q] = %q, want %q", cat, m1[cat], DefaultCategoryIcon(cat))
+		}
+	}
+	if m1["Other"] != defaultTagIcon {
+		t.Fatalf("StarterCategoryIcons()[Other] = %q, want %q", m1["Other"], defaultTagIcon)
+	}
+	m1["Dining"] = "🍕"
+	if StarterCategoryIcons()["Dining"] != "🍽️" {
+		t.Fatal("StarterCategoryIcons returned shared map")
+	}
+}
+
+func TestValidateCategoryIcon(t *testing.T) {
+	valid := []string{"🛒", "🍽️", "👨‍👩‍👧‍👦", "🏳️‍🌈", "  🐾  "}
+	for _, raw := range valid {
+		got, err := ValidateCategoryIcon(raw)
+		if err != nil {
+			t.Fatalf("ValidateCategoryIcon(%q) unexpected error: %v", raw, err)
+		}
+		if got != strings.TrimSpace(raw) {
+			t.Fatalf("ValidateCategoryIcon(%q) = %q, want %q", raw, got, strings.TrimSpace(raw))
+		}
+	}
+
+	invalid := []struct {
+		name string
+		raw  string
+	}{
+		{"empty", ""},
+		{"whitespace", "   "},
+		{"control char", "🐾\x00"},
+		{"leading tab", "\t🥕"},
+		{"newline", "🐾\n"},
+		{"bidi override", "🐾\u202E"},
+		{"arabic format char U+0600", "\u0600"},
+		{"end of ayah U+06DD", "\u06DD"},
+		{"invisible ZWJ+VS16 only", "\u200D\uFE0F"},
+		{"invisible ZWJ only", "\u200D"},
+		{"line separator U+2028", "🥕\u2028"},
+		{"paragraph separator U+2029", "🥕\u2029"},
+		{"over 32 runes", strings.Repeat("🛒", MaxCategoryIconRunes+1)},
+	}
+	for _, tc := range invalid {
+		if _, err := ValidateCategoryIcon(tc.raw); err == nil {
+			t.Fatalf("ValidateCategoryIcon(%s) expected error, got nil", tc.name)
+		}
+	}
+}
+
+func TestResolveCategoryIcon(t *testing.T) {
+	groupIcons := map[string]string{
+		"Dining": "🌮",
+		"Pets":   "🐾",
+	}
+	if got := ResolveCategoryIcon("🍕", "Dining", groupIcons); got != "🍕" {
+		t.Fatalf("explicit override = %q, want 🍕", got)
+	}
+	if got := ResolveCategoryIcon("   ", "dining", groupIcons); got != "🌮" {
+		t.Fatalf("case-insensitive group icon = %q, want 🌮", got)
+	}
+	if got := ResolveCategoryIcon("", "Pets", groupIcons); got != "🐾" {
+		t.Fatalf("custom group icon = %q, want 🐾", got)
+	}
+	if got := ResolveCategoryIcon("", "Groceries", groupIcons); got != "🛒" {
+		t.Fatalf("starter fallback = %q, want 🛒", got)
+	}
+	if got := ResolveCategoryIcon("", "Unknown", groupIcons); got != defaultTagIcon {
+		t.Fatalf("unknown fallback = %q, want %q", got, defaultTagIcon)
+	}
+}
+
+func TestNormalizeGroupCategoriesWithIcons(t *testing.T) {
+	t.Run("requires explicit non-empty icon for every category including Other", func(t *testing.T) {
+		if _, _, err := NormalizeGroupCategoriesWithIcons(
+			[]string{"Groceries", "Other"},
+			map[string]string{"Groceries": "🛒"},
+		); err == nil {
+			t.Fatal("expected error when Other icon is missing")
+		}
+		if _, _, err := NormalizeGroupCategoriesWithIcons(
+			[]string{"Groceries", "Other"},
+			map[string]string{"Groceries": "🛒", "Other": "   "},
+		); err == nil {
+			t.Fatal("expected error when Other icon is whitespace")
+		}
+		if _, _, err := NormalizeGroupCategoriesWithIcons(
+			[]string{"Groceries"},
+			map[string]string{"Groceries": "🛒"},
+		); err == nil {
+			t.Fatal("expected error when auto-appended Other icon is missing")
+		}
+	})
+
+	t.Run("rejects unknown keys, colliding keys, and >50 icon entries", func(t *testing.T) {
+		if _, _, err := NormalizeGroupCategoriesWithIcons(
+			[]string{"Family", "dining", "Other"},
+			map[string]string{
+				"family": "👨‍👩‍👧‍👦",
+				"DINING": "🌮",
+				"OTHER":  "📦",
+				"Unused": "🚗",
+			},
+		); err == nil {
+			t.Fatal("expected error for unknown key Unused")
+		}
+		if _, _, err := NormalizeGroupCategoriesWithIcons(
+			[]string{"Dining", "Other"},
+			map[string]string{
+				"Dining": "🍽️",
+				"dining": "🌮",
+				"Other":  "🧾",
+			},
+		); err == nil {
+			t.Fatal("expected error for colliding case-insensitive icon keys")
+		}
+		tooMany := make(map[string]string, MaxGroupCategories+1)
+		for i := 0; i <= MaxGroupCategories; i++ {
+			tooMany[fmt.Sprintf("C%d", i)] = "🏷️"
+		}
+		if _, err := NormalizeCategoryIconMap(tooMany); err == nil {
+			t.Fatal("expected error for >50 icon entries in NormalizeCategoryIconMap")
+		}
+	})
+
+	t.Run("normalizes casing and preserves valid ZWJ emojis", func(t *testing.T) {
+		cats, icons, err := NormalizeGroupCategoriesWithIcons(
+			[]string{"  Family ", "dining", "other"},
+			map[string]string{
+				"family": "👨‍👩‍👧‍👦",
+				"DINING": " 🌮 ",
+				"OTHER":  "📦",
+			},
+		)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		wantCats := []string{"Family", "dining", "Other"}
+		if !slices.Equal(cats, wantCats) {
+			t.Fatalf("cats = %v, want %v", cats, wantCats)
+		}
+		if icons["Family"] != "👨‍👩‍👧‍👦" || icons["dining"] != "🌮" || icons["Other"] != "📦" {
+			t.Fatalf("unexpected icons: %+v", icons)
+		}
+	})
+}

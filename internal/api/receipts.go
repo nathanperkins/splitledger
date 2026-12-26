@@ -374,7 +374,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		)
 	} else {
 		extracted = receipt.ExtractionResult{
-			Icon:          "🧾",
+			Icon:          "",
 			SuggestedTags: []string{},
 			Items:         []receipt.LineItem{},
 			ParserMode:    receipt.ModeAttachOnly,

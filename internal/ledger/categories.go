@@ -3,6 +3,7 @@ package ledger
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -19,6 +20,10 @@ const (
 
 	// MaxCategoryRunes is the maximum UTF-8 rune length of a single category name.
 	MaxCategoryRunes = 40
+
+	// MaxCategoryIconRunes is the maximum UTF-8 rune length of a category emoji icon
+	// (matching group/avatar emoji limits and supporting compound ZWJ sequences).
+	MaxCategoryIconRunes = 32
 )
 
 var defaultStarterCategories = []string{
@@ -38,6 +43,21 @@ var defaultStarterCategories = []string{
 // DefaultCategories returns a fresh copy of the 11 starter categories.
 func DefaultCategories() []string {
 	return slices.Clone(defaultStarterCategories)
+}
+
+// StarterCategoryIcons returns a fresh map of the 11 starter categories (including Other)
+// to their default emoji icons.
+func StarterCategoryIcons() map[string]string {
+	return DefaultCategoryIcons(defaultStarterCategories)
+}
+
+// DefaultCategoryIcons builds a fresh map assigning DefaultCategoryIcon to each category.
+func DefaultCategoryIcons(categories []string) map[string]string {
+	out := make(map[string]string, len(categories))
+	for _, cat := range categories {
+		out[cat] = DefaultCategoryIcon(cat)
+	}
+	return out
 }
 
 // DefaultCategoryIcon returns a sensible default emoji icon for a category name.
@@ -75,6 +95,115 @@ func hasControlRune(s string) bool {
 		}
 	}
 	return false
+}
+
+// ValidateCategoryIcon validates a required category emoji icon consistently with
+// group and avatar emoji limits (allowing ZWJ and variation selectors for compound emojis).
+func ValidateCategoryIcon(raw string) (string, error) {
+	if hasControlRune(raw) {
+		return "", errors.New("category icon must not contain control characters")
+	}
+	for _, r := range raw {
+		if unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			return "", errors.New("category icon must not contain line or paragraph separators")
+		}
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("category icon must not be empty")
+	}
+	if utf8.RuneCountInString(trimmed) > MaxCategoryIconRunes {
+		return "", fmt.Errorf("category icon must be at most %d characters", MaxCategoryIconRunes)
+	}
+	hasVisible := false
+	for _, r := range trimmed {
+		// Reject bidi overrides and invisible format controls except ZWJ and variation selectors.
+		if unicode.Is(unicode.Cf, r) && r != '\u200D' && r != '\uFE0E' && r != '\uFE0F' {
+			return "", errors.New("category icon must not contain unsupported format characters")
+		}
+		if r != '\u200D' && r != '\uFE0E' && r != '\uFE0F' {
+			hasVisible = true
+		}
+	}
+	if !hasVisible {
+		return "", errors.New("category icon must contain a visible emoji character")
+	}
+	return trimmed, nil
+}
+
+// ResolveCategoryIcon returns the item's explicit emoji override when non-empty,
+// otherwise the group's configured emoji for category (case-insensitive), falling
+// back to DefaultCategoryIcon(category).
+func ResolveCategoryIcon(icon, category string, categoryIcons map[string]string) string {
+	if trimmed := strings.TrimSpace(icon); trimmed != "" {
+		return trimmed
+	}
+	if len(categoryIcons) > 0 {
+		if exact := strings.TrimSpace(categoryIcons[category]); exact != "" {
+			return exact
+		}
+		target := strings.ToLower(strings.TrimSpace(category))
+		if target != "" {
+			keys := make([]string, 0, len(categoryIcons))
+			for k := range categoryIcons {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				if strings.ToLower(strings.TrimSpace(k)) == target {
+					if v := strings.TrimSpace(categoryIcons[k]); v != "" {
+						return v
+					}
+				}
+			}
+		}
+	}
+	return DefaultCategoryIcon(category)
+}
+
+// NormalizeCategoryIconMap validates and normalizes a raw category->emoji map.
+// It caps entries at MaxGroupCategories, rejects empty/control-char category keys,
+// rejects duplicate keys after normalization or case-folding, and validates every emoji.
+func NormalizeCategoryIconMap(raw map[string]string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return map[string]string{}, nil
+	}
+	if len(raw) > MaxGroupCategories {
+		return nil, fmt.Errorf("at most %d category icons are allowed per group", MaxGroupCategories)
+	}
+	keys := make([]string, 0, len(raw))
+	for k := range raw {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	out := make(map[string]string, len(raw))
+	seenLower := make(map[string]string, len(raw))
+	for _, rawKey := range keys {
+		cleanKey, err := cleanCategoryName(rawKey)
+		if err != nil {
+			return nil, err
+		}
+		lower := strings.ToLower(cleanKey)
+		if prev, dup := seenLower[lower]; dup {
+			return nil, fmt.Errorf("duplicate category icon entry for %q (conflicts with %q)", cleanKey, prev)
+		}
+		cleanIcon, err := ValidateCategoryIcon(raw[rawKey])
+		if err != nil {
+			return nil, fmt.Errorf("category %q: %w", cleanKey, err)
+		}
+		seenLower[lower] = cleanKey
+		out[cleanKey] = cleanIcon
+	}
+	return out, nil
+}
+
+// CloneCategoryIcons returns a shallow copy of a category icon map (never nil).
+func CloneCategoryIcons(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return map[string]string{}
+	}
+	return maps.Clone(src)
 }
 
 func cleanCategoryName(raw string) (string, error) {
@@ -124,6 +253,64 @@ func NormalizeGroupCategories(raw []string) ([]string, error) {
 		return nil, fmt.Errorf("at most %d categories are allowed per group", MaxGroupCategories)
 	}
 	return out, nil
+}
+
+// NormalizeGroupCategoriesWithIcons validates, normalizes, and deduplicates a group's
+// category list, rejects duplicate/colliding or unknown keys in rawIcons, and requires
+// every resulting category (including "Other") to have a valid non-empty emoji icon
+// in rawIcons (matched case-insensitively after trimming).
+func NormalizeGroupCategoriesWithIcons(rawCategories []string, rawIcons map[string]string) ([]string, map[string]string, error) {
+	cats, err := NormalizeGroupCategories(rawCategories)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(rawIcons) > MaxGroupCategories {
+		return nil, nil, fmt.Errorf("at most %d category icons are allowed per group", MaxGroupCategories)
+	}
+
+	catLowerSet := make(map[string]string, len(cats))
+	for _, cat := range cats {
+		catLowerSet[strings.ToLower(cat)] = cat
+	}
+
+	// Build deterministic case-insensitive lookup while validating every provided icon,
+	// rejecting colliding keys and unknown category entries.
+	lowerIcons := make(map[string]string, len(rawIcons))
+	seenKeys := make(map[string]string, len(rawIcons))
+	rawKeys := make([]string, 0, len(rawIcons))
+	for k := range rawIcons {
+		rawKeys = append(rawKeys, k)
+	}
+	slices.Sort(rawKeys)
+	for _, rawKey := range rawKeys {
+		cleanKey, keyErr := cleanCategoryName(rawKey)
+		if keyErr != nil {
+			return nil, nil, keyErr
+		}
+		lower := strings.ToLower(cleanKey)
+		if prev, dup := seenKeys[lower]; dup {
+			return nil, nil, fmt.Errorf("duplicate category icon entry for %q (conflicts with %q)", cleanKey, prev)
+		}
+		if _, ok := catLowerSet[lower]; !ok {
+			return nil, nil, fmt.Errorf("unknown category %q for this group", cleanKey)
+		}
+		cleanIcon, iconErr := ValidateCategoryIcon(rawIcons[rawKey])
+		if iconErr != nil {
+			return nil, nil, fmt.Errorf("category %q: %w", cleanKey, iconErr)
+		}
+		seenKeys[lower] = cleanKey
+		lowerIcons[lower] = cleanIcon
+	}
+
+	outIcons := make(map[string]string, len(cats))
+	for _, cat := range cats {
+		icon, ok := lowerIcons[strings.ToLower(cat)]
+		if !ok {
+			return nil, nil, fmt.Errorf("category %q requires a non-empty emoji icon", cat)
+		}
+		outIcons[cat] = icon
+	}
+	return cats, outIcons, nil
 }
 
 // ResolveCategory validates a requested category name against the group's

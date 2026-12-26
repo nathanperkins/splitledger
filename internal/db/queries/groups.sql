@@ -1,6 +1,6 @@
 -- name: CreateGroup :one
-INSERT INTO groups (id, name, icon, default_split_mode, default_split_config_json, simplify_debts, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO groups (id, name, icon, default_split_mode, default_split_config_json, simplify_debts, category_icons_json, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetGroupByID :one
@@ -25,7 +25,8 @@ UPDATE groups
 SET name = ?,
     icon = ?,
     simplify_debts = ?,
-    categories_json = ?
+    categories_json = ?,
+    category_icons_json = ?
 WHERE id = ?
 RETURNING *;
 

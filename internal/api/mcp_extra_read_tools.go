@@ -575,16 +575,18 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 		}
 
 		categories := parseGroupCategoriesJSON(group.CategoriesJson)
+		categoryIcons := parseGroupCategoryIconsJSON(group.CategoryIconsJson, categories)
 		tags := rankSuggestions(tagCounts, maxGroupSuggestions)
 
 		payload = map[string]any{
-			"group_id":   group.ID,
-			"group_name": group.Name,
-			"categories": categories,
-			"tags":       tags,
-			"payees":     payees,
-			"mcp_window": win.Meta(),
-			"url":        mcpGroupLedgerURL(s.publicURL, group.ID),
+			"group_id":       group.ID,
+			"group_name":     group.Name,
+			"categories":     categories,
+			"category_icons": categoryIcons,
+			"tags":           tags,
+			"payees":         payees,
+			"mcp_window":     win.Meta(),
+			"url":            mcpGroupLedgerURL(s.publicURL, group.ID),
 		}
 
 		if payeeQuery != "" || descQuery != "" {
@@ -606,6 +608,7 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 			}
 			payload["suggested"] = map[string]any{
 				"category": sugCat,
+				"icon":     ledger.ResolveCategoryIcon("", sugCat, categoryIcons),
 				"tags":     sugTags,
 			}
 		}

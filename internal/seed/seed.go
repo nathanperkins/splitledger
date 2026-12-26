@@ -427,8 +427,11 @@ func seedHousehold(ctx context.Context, c *apiClient, alex, sam sqlc.User) (stri
 
 	// Add custom category "Pets" to Household.
 	hhCats := append(ledger.DefaultCategories(), "Pets")
+	hhIcons := ledger.StarterCategoryIcons()
+	hhIcons["Pets"] = "🐾"
 	if err := c.do(ctx, alex.ID, http.MethodPatch, base, map[string]any{
-		"categories": hhCats,
+		"categories":     hhCats,
+		"category_icons": hhIcons,
 	}, http.StatusOK, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Household custom category Pets: %w", err)
 	}
@@ -1302,8 +1305,11 @@ func seedCostaRicaTrip(ctx context.Context, c *apiClient, alex, sam, jordan, tay
 
 	// Add custom category "Excursions".
 	crCats := append(ledger.DefaultCategories(), "Excursions")
+	crIcons := ledger.StarterCategoryIcons()
+	crIcons["Excursions"] = "🌋"
 	if err := c.do(ctx, alex.ID, http.MethodPatch, base, map[string]any{
-		"categories": crCats,
+		"categories":     crCats,
+		"category_icons": crIcons,
 	}, http.StatusOK, nil); err != nil {
 		return grp.ID, fmt.Errorf("seed Costa Rica custom category Excursions: %w", err)
 	}

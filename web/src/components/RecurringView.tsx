@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { GroupDetailDTO, RecurringRuleDTO } from '../api/client';
+import { resolveItemIcon } from '../lib/categories';
 import { formatDateWithYear } from '../lib/dates';
 import { splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatMinor, normalizeCurrency } from '../lib/money';
@@ -104,7 +105,10 @@ export function RecurringView({
                 >
                   <div className="card-title-row">
                     <span>
-                      <span aria-hidden="true">{rule.icon || '🔁'}</span> {primary}
+                      <span aria-hidden="true">
+                        {resolveItemIcon(rule.icon, rule.category, group.category_icons)}
+                      </span>{' '}
+                      {primary}
                       {secondary && (
                         <span className="card-meta" style={{ fontWeight: 500 }}>
                           {' '}
@@ -176,7 +180,10 @@ export function RecurringView({
                 >
                   <div className="card-title-row">
                     <span>
-                      <span aria-hidden="true">{rule.icon || '🔁'}</span> {primary}
+                      <span aria-hidden="true">
+                        {resolveItemIcon(rule.icon, rule.category, group.category_icons)}
+                      </span>{' '}
+                      {primary}
                       {secondary && (
                         <span className="card-meta" style={{ fontWeight: 500 }}>
                           {' '}
@@ -208,6 +215,7 @@ export function RecurringView({
         defaultSplitLabel={defaultSplitRatioLabel(group)}
         members={group.members}
         groupCategories={group.categories}
+        groupCategoryIcons={group.category_icons}
         suggestedTags={suggestedTags}
         currentUserId={currentUserId}
         onCreated={() => {

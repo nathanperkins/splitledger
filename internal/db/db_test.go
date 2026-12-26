@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -3318,4 +3319,179 @@ func TestMigration025ActivityLogsAgentSourceUpgrade(t *testing.T) {
 		t.Fatal("expected 0 foreign_key_check violations after migration 025")
 	}
 	_ = fkRows.Close()
+}
+
+func TestMigration026CategoryIconsUpgrade(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_026.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-026 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "026_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO groups (id, name, categories_json, created_at) VALUES ('g_1', 'Household', '["Groceries","Dining","Pets","Other"]', '` + now + `')`,
+		// Exact starter defaults -> cleared to ''
+		`INSERT INTO expenses (id, group_id, description, icon, category, tags_json, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_groc_def', 'g_1', 'Trader Joes', '🛒', 'Groceries', '[]', '2026-12-01', 5000, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, icon, category, tags_json, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_din_case', 'g_1', 'Bistro', ' 🍽️ ', ' dining ', '[]', '2026-12-02', 4000, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, icon, category, tags_json, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_other_def', 'g_1', 'Misc', '🧾', 'Other', '[]', '2026-12-03', 1000, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		// Custom overrides -> MUST be preserved
+		`INSERT INTO expenses (id, group_id, description, icon, category, tags_json, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_din_pizza', 'g_1', 'Pizza Night', '🍕', 'Dining', '[]', '2026-12-04', 2500, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, icon, category, tags_json, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_din_coffee', 'g_1', 'Blue Bottle', '☕', 'Dining', '[]', '2026-12-05', 700, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, icon, category, tags_json, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_din_novs16', 'g_1', 'Cafe', '🍽', 'Dining', '[]', '2026-12-07', 1200, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, icon, category, tags_json, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_pets_receipt', 'g_1', 'Vet Bill', '🧾', 'Pets', '[]', '2026-12-06', 9000, 'u_alex', 'equal', 'u_alex', '` + now + `', '` + now + `')`,
+		// Recurring rules: exact default cleared, custom preserved
+		`INSERT INTO recurring_rules (id, group_id, description, icon, category, tags_json, amount_minor, paid_by_user_id, split_mode, day_of_month, next_run_date, active, created_by, created_at, updated_at) VALUES ('rr_util_def', 'g_1', 'PG&E', '⚡', 'Utilities', '[]', 12000, 'u_alex', 'default', 1, '2026-12-01', 1, 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO recurring_rules (id, group_id, description, icon, category, tags_json, amount_minor, paid_by_user_id, split_mode, day_of_month, next_run_date, active, created_by, created_at, updated_at) VALUES ('rr_util_custom', 'g_1', 'Fiber', '🌐', 'Utilities', '[]', 6000, 'u_alex', 'default', 1, '2026-12-01', 1, 'u_alex', '` + now + `', '` + now + `')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-026 stmt %q: %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-026 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db to 026 via db.Open: %v", err)
+	}
+	assertMigrationApplied(t, ctx, upgraded, "026_category_icons.sql")
+
+	var rawIcons string
+	if err := upgraded.QueryRowContext(ctx, `SELECT category_icons_json FROM groups WHERE id = 'g_1'`).Scan(&rawIcons); err != nil {
+		_ = upgraded.Close()
+		t.Fatalf("query category_icons_json: %v", err)
+	}
+	var icons map[string]string
+	if err := json.Unmarshal([]byte(rawIcons), &icons); err != nil {
+		_ = upgraded.Close()
+		t.Fatalf("unmarshal category_icons_json %q: %v", rawIcons, err)
+	}
+	wantIcons := map[string]string{
+		"Groceries": "🛒",
+		"Dining":    "🍽️",
+		"Pets":      "🧾",
+		"Other":     "🧾",
+	}
+	if len(icons) != len(wantIcons) {
+		_ = upgraded.Close()
+		t.Fatalf("backfilled icons = %+v, want %+v", icons, wantIcons)
+	}
+	for k, want := range wantIcons {
+		if icons[k] != want {
+			_ = upgraded.Close()
+			t.Fatalf("backfilled icons[%q] = %q, want %q", k, icons[k], want)
+		}
+	}
+
+	wantExpIcons := map[string]string{
+		"e_groc_def":     "",
+		"e_din_case":     "",
+		"e_other_def":    "",
+		"e_din_pizza":    "🍕",
+		"e_din_coffee":   "☕",
+		"e_din_novs16":   "🍽",
+		"e_pets_receipt": "🧾",
+	}
+	for id, want := range wantExpIcons {
+		var got string
+		if err := upgraded.QueryRowContext(ctx, `SELECT icon FROM expenses WHERE id = ?`, id).Scan(&got); err != nil {
+			_ = upgraded.Close()
+			t.Fatalf("query expense %s icon: %v", id, err)
+		}
+		if got != want {
+			_ = upgraded.Close()
+			t.Fatalf("expense %s icon = %q, want %q", id, got, want)
+		}
+	}
+
+	wantRRIcons := map[string]string{
+		"rr_util_def":    "",
+		"rr_util_custom": "🌐",
+	}
+	for id, want := range wantRRIcons {
+		var got string
+		if err := upgraded.QueryRowContext(ctx, `SELECT icon FROM recurring_rules WHERE id = ?`, id).Scan(&got); err != nil {
+			_ = upgraded.Close()
+			t.Fatalf("query recurring_rule %s icon: %v", id, err)
+		}
+		if got != want {
+			_ = upgraded.Close()
+			t.Fatalf("recurring_rule %s icon = %q, want %q", id, got, want)
+		}
+	}
+
+	if err := upgraded.Close(); err != nil {
+		t.Fatalf("close upgraded db: %v", err)
+	}
+
+	// Re-open / re-migrate idempotency.
+	reopened, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("reopen upgraded db: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+	var gotPizza, gotRRDef, gotIconsReopen string
+	if err := reopened.QueryRowContext(ctx, `SELECT icon FROM expenses WHERE id = 'e_din_pizza'`).Scan(&gotPizza); err != nil {
+		t.Fatalf("re-query pizza icon: %v", err)
+	}
+	if gotPizza != "🍕" {
+		t.Fatalf("reopened pizza icon = %q, want 🍕", gotPizza)
+	}
+	if err := reopened.QueryRowContext(ctx, `SELECT icon FROM recurring_rules WHERE id = 'rr_util_def'`).Scan(&gotRRDef); err != nil {
+		t.Fatalf("re-query rr_util_def icon: %v", err)
+	}
+	if gotRRDef != "" {
+		t.Fatalf("reopened rr_util_def icon = %q, want empty", gotRRDef)
+	}
+	if err := reopened.QueryRowContext(ctx, `SELECT category_icons_json FROM groups WHERE id = 'g_1'`).Scan(&gotIconsReopen); err != nil {
+		t.Fatalf("re-query category_icons_json: %v", err)
+	}
+	if gotIconsReopen != rawIcons {
+		t.Fatalf("reopened category_icons_json = %q, want %q", gotIconsReopen, rawIcons)
+	}
 }

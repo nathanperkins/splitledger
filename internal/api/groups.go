@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -41,6 +42,7 @@ type GroupSummaryDTO struct {
 	SimplifyDebts      bool                  `json:"simplify_debts" doc:"Whether Simplify Debts is enabled"`
 	Currency           string                `json:"currency" enum:"USD,JPY" doc:"Primary ledger currency (USD or JPY)"`
 	Categories         []string              `json:"categories" doc:"Ordered list of exclusive categories available in this group"`
+	CategoryIcons      map[string]string     `json:"category_icons" doc:"Default emoji icon mapped to each category name in this group"`
 	CreatedAt          string                `json:"created_at" doc:"Creation timestamp (RFC3339)"`
 }
 
@@ -111,11 +113,12 @@ type groupPathInput struct {
 type updateGroupInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		Name          *string   `json:"name,omitempty" maxLength:"120" doc:"Updated group display name"`
-		Icon          *string   `json:"icon,omitempty" maxLength:"32" doc:"Updated optional emoji icon (empty string clears it)"`
-		SimplifyDebts *bool     `json:"simplify_debts,omitempty" doc:"Whether Simplify Debts is enabled"`
-		Currency      *string   `json:"currency,omitempty" maxLength:"8" doc:"Updated primary ledger currency (USD or JPY; allowed only before any financial history exists)"`
-		Categories    *[]string `json:"categories,omitempty" maxItems:"50" doc:"Updated group category list (always includes Other)"`
+		Name          *string            `json:"name,omitempty" maxLength:"120" doc:"Updated group display name"`
+		Icon          *string            `json:"icon,omitempty" maxLength:"32" doc:"Updated optional emoji icon (empty string clears it)"`
+		SimplifyDebts *bool              `json:"simplify_debts,omitempty" doc:"Whether Simplify Debts is enabled"`
+		Currency      *string            `json:"currency,omitempty" maxLength:"8" doc:"Updated primary ledger currency (USD or JPY; allowed only before any financial history exists)"`
+		Categories    *[]string          `json:"categories,omitempty" maxItems:"50" doc:"Updated group category list (always includes Other)"`
+		CategoryIcons *map[string]string `json:"category_icons,omitempty" doc:"Emoji icon map for group categories (non-empty emoji required for every category)"`
 	}
 }
 
@@ -238,6 +241,38 @@ func parseGroupCategoriesJSON(raw string) []string {
 	return cats
 }
 
+func parseGroupCategoryIconsJSON(raw string, categories []string) map[string]string {
+	existing := map[string]string{}
+	if strings.TrimSpace(raw) != "" {
+		_ = json.Unmarshal([]byte(raw), &existing)
+	}
+	lowerExisting := make(map[string]string, len(existing))
+	existingKeys := make([]string, 0, len(existing))
+	for k := range existing {
+		existingKeys = append(existingKeys, k)
+	}
+	slices.Sort(existingKeys)
+	for _, k := range existingKeys {
+		if trimmed := strings.TrimSpace(existing[k]); trimmed != "" {
+			lower := strings.ToLower(strings.TrimSpace(k))
+			if _, exists := lowerExisting[lower]; !exists {
+				lowerExisting[lower] = trimmed
+			}
+		}
+	}
+	out := make(map[string]string, len(categories))
+	for _, cat := range categories {
+		if trimmed := strings.TrimSpace(existing[cat]); trimmed != "" {
+			out[cat] = trimmed
+		} else if v, ok := lowerExisting[strings.ToLower(strings.TrimSpace(cat))]; ok {
+			out[cat] = v
+		} else {
+			out[cat] = ledger.DefaultCategoryIcon(cat)
+		}
+	}
+	return out
+}
+
 func groupSummaryFromModel(g sqlc.Group) GroupSummaryDTO {
 	var cfg DefaultSplitConfigDTO
 	if strings.TrimSpace(g.DefaultSplitConfigJson) != "" {
@@ -247,6 +282,7 @@ func groupSummaryFromModel(g sqlc.Group) GroupSummaryDTO {
 	if currency == "" {
 		currency = ledger.DefaultCurrency
 	}
+	categories := parseGroupCategoriesJSON(g.CategoriesJson)
 	return GroupSummaryDTO{
 		ID:                 g.ID,
 		Name:               g.Name,
@@ -255,7 +291,8 @@ func groupSummaryFromModel(g sqlc.Group) GroupSummaryDTO {
 		DefaultSplitConfig: cfg,
 		SimplifyDebts:      g.SimplifyDebts == 1,
 		Currency:           currency,
-		Categories:         parseGroupCategoriesJSON(g.CategoriesJson),
+		Categories:         categories,
+		CategoryIcons:      parseGroupCategoryIconsJSON(g.CategoryIconsJson, categories),
 		CreatedAt:          g.CreatedAt,
 	}
 }
@@ -407,6 +444,7 @@ func (s *server) handleCreateGroup(ctx context.Context, in *createGroupInput) (*
 		DefaultSplitMode:       mode,
 		DefaultSplitConfigJson: cfgJSON,
 		SimplifyDebts:          simplify,
+		CategoryIconsJson:      marshalJSONString(ledger.StarterCategoryIcons(), "{}"),
 		CreatedAt:              now,
 	})
 	if err != nil {
@@ -487,11 +525,12 @@ func (s *server) handleGetGroup(ctx context.Context, in *groupPathInput) (*group
 }
 
 type groupDetailsAuditState struct {
-	Name          string   `json:"name"`
-	Icon          string   `json:"icon"`
-	SimplifyDebts bool     `json:"simplify_debts"`
-	Currency      string   `json:"currency,omitempty"`
-	Categories    []string `json:"categories,omitempty"`
+	Name          string            `json:"name"`
+	Icon          string            `json:"icon"`
+	SimplifyDebts bool              `json:"simplify_debts"`
+	Currency      string            `json:"currency,omitempty"`
+	Categories    []string          `json:"categories,omitempty"`
+	CategoryIcons map[string]string `json:"category_icons,omitempty"`
 }
 
 func containsControlChar(s string) bool {
@@ -575,12 +614,26 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		validatedCurrency = &curr
 	}
 	var validatedCategories []string
-	if in.Body.Categories != nil {
-		norm, err := ledger.NormalizeGroupCategories(*in.Body.Categories)
+	var validatedCategoryIcons map[string]string
+	if in.Body.Categories != nil && in.Body.CategoryIcons != nil {
+		normCats, normIcons, err := ledger.NormalizeGroupCategoriesWithIcons(*in.Body.Categories, *in.Body.CategoryIcons)
 		if err != nil {
 			return nil, huma.Error422UnprocessableEntity(err.Error())
 		}
-		validatedCategories = norm
+		validatedCategories = normCats
+		validatedCategoryIcons = normIcons
+	} else if in.Body.Categories != nil {
+		normCats, err := ledger.NormalizeGroupCategories(*in.Body.Categories)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		validatedCategories = normCats
+	} else if in.Body.CategoryIcons != nil {
+		normIcons, err := ledger.NormalizeCategoryIconMap(*in.Body.CategoryIcons)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		validatedCategoryIcons = normIcons
 	}
 
 	var (
@@ -621,12 +674,45 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		}
 
 		oldCategories := parseGroupCategoriesJSON(group.CategoriesJson)
+		oldCategoryIcons := parseGroupCategoryIconsJSON(group.CategoryIconsJson, oldCategories)
 		newCategories := oldCategories
-		if in.Body.Categories != nil {
+		newCategoryIcons := oldCategoryIcons
+
+		switch {
+		case in.Body.Categories != nil && in.Body.CategoryIcons != nil:
 			newCategories = validatedCategories
+			newCategoryIcons = validatedCategoryIcons
+		case in.Body.Categories != nil:
+			retainedIcons := make(map[string]string, len(validatedCategories))
+			for _, c := range validatedCategories {
+				if v, ok := oldCategoryIcons[c]; ok {
+					retainedIcons[c] = v
+				}
+			}
+			normCats, normIcons, catErr := ledger.NormalizeGroupCategoriesWithIcons(validatedCategories, retainedIcons)
+			if catErr != nil {
+				return huma.Error422UnprocessableEntity(catErr.Error())
+			}
+			newCategories = normCats
+			newCategoryIcons = normIcons
+		case in.Body.CategoryIcons != nil:
+			merged := ledger.CloneCategoryIcons(oldCategoryIcons)
+			for k, v := range validatedCategoryIcons {
+				resolved, catErr := ledger.ResolveCategory(k, oldCategories)
+				if catErr != nil {
+					return huma.Error422UnprocessableEntity(catErr.Error())
+				}
+				merged[resolved] = v
+			}
+			normCats, normIcons, catErr := ledger.NormalizeGroupCategoriesWithIcons(oldCategories, merged)
+			if catErr != nil {
+				return huma.Error422UnprocessableEntity(catErr.Error())
+			}
+			newCategories = normCats
+			newCategoryIcons = normIcons
 		}
 
-		updated, _, body, err := s.applyGroupDetailsUpdateTx(ctx, conn, q, caller, group, newName, newIcon, newSimplify, newCurrency, newCategories)
+		updated, _, body, err := s.applyGroupDetailsUpdateTx(ctx, conn, q, caller, group, newName, newIcon, newSimplify, newCurrency, newCategories, newCategoryIcons)
 		if err != nil {
 			return err
 		}
@@ -669,6 +755,7 @@ func (s *server) applyGroupDetailsUpdateTx(
 	newSimplify bool,
 	newCurrency string,
 	newCategories []string,
+	newCategoryIcons map[string]string,
 ) (sqlc.Group, bool, string, error) {
 	oldSimplify := group.SimplifyDebts == 1
 	oldCurrency := strings.TrimSpace(group.Currency)
@@ -676,6 +763,10 @@ func (s *server) applyGroupDetailsUpdateTx(
 		oldCurrency = ledger.DefaultCurrency
 	}
 	oldCategories := parseGroupCategoriesJSON(group.CategoriesJson)
+	oldCategoryIcons := parseGroupCategoryIconsJSON(group.CategoryIconsJson, oldCategories)
+
+	catsChanged := !slices.Equal(oldCategories, newCategories)
+	iconsChanged := !maps.Equal(oldCategoryIcons, newCategoryIcons)
 
 	var changedFields []string
 	if newName != group.Name {
@@ -690,7 +781,7 @@ func (s *server) applyGroupDetailsUpdateTx(
 	if newCurrency != oldCurrency {
 		changedFields = append(changedFields, "currency")
 	}
-	if !slices.Equal(oldCategories, newCategories) {
+	if catsChanged || iconsChanged {
 		changedFields = append(changedFields, "categories")
 	}
 
@@ -713,11 +804,12 @@ func (s *server) applyGroupDetailsUpdateTx(
 		simplifyInt = 1
 	}
 	updated, err := q.UpdateGroupDetails(ctx, sqlc.UpdateGroupDetailsParams{
-		Name:           newName,
-		Icon:           newIcon,
-		SimplifyDebts:  simplifyInt,
-		CategoriesJson: marshalJSONString(newCategories, "[]"),
-		ID:             group.ID,
+		Name:              newName,
+		Icon:              newIcon,
+		SimplifyDebts:     simplifyInt,
+		CategoriesJson:    marshalJSONString(newCategories, "[]"),
+		CategoryIconsJson: marshalJSONString(newCategoryIcons, "{}"),
+		ID:                group.ID,
 	})
 	if err != nil {
 		return sqlc.Group{}, false, "", err
@@ -732,19 +824,23 @@ func (s *server) applyGroupDetailsUpdateTx(
 		}
 	}
 
+	afterCats := parseGroupCategoriesJSON(updated.CategoriesJson)
+	afterIcons := parseGroupCategoryIconsJSON(updated.CategoryIconsJson, afterCats)
 	beforeState := groupDetailsAuditState{
 		Name:          group.Name,
 		Icon:          group.Icon,
 		SimplifyDebts: oldSimplify,
 		Currency:      oldCurrency,
 		Categories:    oldCategories,
+		CategoryIcons: oldCategoryIcons,
 	}
 	afterState := groupDetailsAuditState{
 		Name:          updated.Name,
 		Icon:          updated.Icon,
 		SimplifyDebts: updated.SimplifyDebts == 1,
 		Currency:      updated.Currency,
-		Categories:    parseGroupCategoriesJSON(updated.CategoriesJson),
+		Categories:    afterCats,
+		CategoryIcons: afterIcons,
 	}
 	summary := fmt.Sprintf("%s updated group settings (%s)", caller.Name, strings.Join(changedFields, ", "))
 
@@ -760,6 +856,8 @@ func (s *server) applyGroupDetailsUpdateTx(
 		afterState.Currency,
 		oldCategories,
 		afterState.Categories,
+		oldCategoryIcons,
+		afterState.CategoryIcons,
 	)
 
 	if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
@@ -812,7 +910,7 @@ func diffStringSlices(before, after []string) (added, removed []string) {
 	return added, removed
 }
 
-func formatCategoryDiff(oldCats, newCats []string) string {
+func formatCategoryDiff(oldCats, newCats []string, oldIcons, newIcons map[string]string) string {
 	added, removed := diffStringSlices(oldCats, newCats)
 	parts := make([]string, 0, len(added)+len(removed))
 	for _, c := range added {
@@ -822,6 +920,12 @@ func formatCategoryDiff(oldCats, newCats []string) string {
 		parts = append(parts, "-"+c)
 	}
 	if len(parts) == 0 {
+		if !slices.Equal(oldCats, newCats) {
+			return "reordered"
+		}
+		if !maps.Equal(oldIcons, newIcons) {
+			return "updated icons"
+		}
 		return "reordered"
 	}
 	return strings.Join(parts, ", ")
@@ -832,12 +936,13 @@ func formatGroupUpdatedPushBody(
 	oldSimplify, newSimplify bool,
 	oldCurrency, newCurrency string,
 	oldCategories, newCategories []string,
+	oldCategoryIcons, newCategoryIcons map[string]string,
 ) string {
 	nameChanged := newName != oldName
 	iconChanged := newIcon != oldIcon
 	simplifyChanged := newSimplify != oldSimplify
 	currencyChanged := newCurrency != oldCurrency
-	catsChanged := !slices.Equal(oldCategories, newCategories)
+	catsChanged := !slices.Equal(oldCategories, newCategories) || !maps.Equal(oldCategoryIcons, newCategoryIcons)
 
 	parts := make([]string, 0, 5)
 	if nameChanged {
@@ -857,7 +962,7 @@ func formatGroupUpdatedPushBody(
 		parts = append(parts, fmt.Sprintf("currency → %s", newCurrency))
 	}
 	if catsChanged {
-		parts = append(parts, fmt.Sprintf("categories (%s)", formatCategoryDiff(oldCategories, newCategories)))
+		parts = append(parts, fmt.Sprintf("categories (%s)", formatCategoryDiff(oldCategories, newCategories, oldCategoryIcons, newCategoryIcons)))
 	}
 
 	switch len(parts) {
@@ -880,7 +985,7 @@ func formatGroupUpdatedPushBody(
 		case currencyChanged:
 			return fmt.Sprintf("%s changed %s currency from %s to %s", actorName, newName, oldCurrency, newCurrency)
 		case catsChanged:
-			return fmt.Sprintf("%s updated %s categories (%s)", actorName, newName, formatCategoryDiff(oldCategories, newCategories))
+			return fmt.Sprintf("%s updated %s categories (%s)", actorName, newName, formatCategoryDiff(oldCategories, newCategories, oldCategoryIcons, newCategoryIcons))
 		}
 	}
 	return fmt.Sprintf("%s updated %s: %s", actorName, newName, strings.Join(parts, ", "))

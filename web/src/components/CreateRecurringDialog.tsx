@@ -6,6 +6,7 @@ import {
   type GroupMemberDTO,
   type RecurringRuleDTO,
 } from '../api/client';
+import { resolveCategoryIcon } from '../lib/categories';
 import { formatDateWithYear, todayPlainDate } from '../lib/dates';
 import { formatExpenseTitle } from '../lib/expenseLabel';
 import {
@@ -55,6 +56,7 @@ interface CreateRecurringDialogProps {
   defaultSplitLabel?: string;
   members: GroupMemberDTO[];
   groupCategories: string[];
+  groupCategoryIcons?: Record<string, string>;
   suggestedTags?: string[];
   currentUserId: string;
   sourceExpense?: ExpenseDetailDTO | null;
@@ -151,6 +153,7 @@ export function CreateRecurringDialog({
   defaultSplitLabel,
   members,
   groupCategories,
+  groupCategoryIcons,
   suggestedTags = [],
   currentUserId,
   sourceExpense = null,
@@ -226,6 +229,7 @@ export function CreateRecurringDialog({
             defaultSplitLabel={defaultSplitLabel}
             members={members}
             groupCategories={groupCategories}
+            groupCategoryIcons={groupCategoryIcons}
             suggestedTags={suggestedTags}
             currentUserId={currentUserId}
             sourceExpense={sourceExpense}
@@ -261,6 +265,7 @@ function CreateRecurringForm({
   defaultSplitLabel,
   members,
   groupCategories,
+  groupCategoryIcons,
   suggestedTags,
   currentUserId,
   sourceExpense,
@@ -275,6 +280,7 @@ function CreateRecurringForm({
   defaultSplitLabel?: string;
   members: GroupMemberDTO[];
   groupCategories: string[];
+  groupCategoryIcons?: Record<string, string>;
   suggestedTags: string[];
   currentUserId: string;
   sourceExpense: ExpenseDetailDTO | null;
@@ -711,16 +717,27 @@ function CreateRecurringForm({
           </select>
         </div>
 
-        <EmojiField
-          id={iconId}
-          label="Icon (optional emoji)"
-          value={icon}
-          placeholder="🔁"
-          maxLength={32}
-          disabled={submitting || lockedAfterPartialCreate}
-          mode="expense"
-          onChange={setIcon}
-        />
+        {(() => {
+          const effectiveCat = category || 'Other';
+          const inheritedIcon = resolveCategoryIcon(effectiveCat, groupCategoryIcons);
+          return (
+            <EmojiField
+              id={iconId}
+              label="Icon (optional override)"
+              value={icon}
+              placeholder={inheritedIcon}
+              maxLength={128}
+              disabled={submitting || lockedAfterPartialCreate}
+              mode="expense"
+              hint={
+                <span className="hint">
+                  Leave blank to use {effectiveCat} icon ({inheritedIcon}).
+                </span>
+              }
+              onChange={setIcon}
+            />
+          );
+        })()}
       </div>
 
       <div className="field">
