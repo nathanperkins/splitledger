@@ -45,10 +45,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
+        id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - name: Restore Go module cache
+        id: go-mod-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.GOMODCACHE }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.GOCACHE }}
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-std-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-std-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-std-
 
       - name: Check Go formatting
         run: |
@@ -70,6 +90,20 @@ jobs:
           go test -count=1 ./...
           go test -race -count=1 ./internal/auth ./internal/ledger ./internal/push ./internal/receipt ./internal/statement ./internal/storage
 
+      - name: Save Go module cache (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.GOMODCACHE }}
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
+
+      - name: Save Go build cache (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.GOCACHE }}
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
+
   backend-go-race:
     name: Backend (Go -race)
     if: github.event_name != 'pull_request'
@@ -80,13 +114,47 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
+        id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - name: Restore Go module cache
+        id: go-mod-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.GOMODCACHE }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-
+
+      - name: Restore Go race build cache
+        id: go-build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.GOCACHE }}
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-race-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-race-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-race-
 
       - name: Run full Go test suite with -race
         run: go test -race -count=1 ./...
+
+      - name: Save Go module cache (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.GOMODCACHE }}
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
+
+      - name: Save Go race build cache (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.GOCACHE }}
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
   frontend-web:
     name: Frontend (Web)
