@@ -23,14 +23,10 @@ import { UserAvatar } from './UserAvatar';
 export function CreateGroupDialog({
   open,
   onClose,
-  devUsers,
-  currentUserId,
   onCreated,
 }: {
   open: boolean;
   onClose: () => void;
-  devUsers: UserDTO[];
-  currentUserId: string;
   onCreated: (group: GroupDetailDTO) => void;
 }) {
   const [isDirty, setIsDirty] = useState(false);
@@ -70,11 +66,9 @@ export function CreateGroupDialog({
           onClose();
         }}
         title="New Group"
-        subtitle="Create a shared ledger for a household, couple, or trip."
+        subtitle="Create a shared ledger. Add or invite members afterward in Settings → Members & Invite."
       >
         <CreateGroupForm
-          devUsers={devUsers}
-          currentUserId={currentUserId}
           onDirtyChange={setIsDirty}
           onSubmittingChange={setSubmitting}
           onCancel={requestClose}
@@ -100,15 +94,11 @@ export function CreateGroupDialog({
 }
 
 function CreateGroupForm({
-  devUsers,
-  currentUserId,
   onDirtyChange,
   onSubmittingChange,
   onCancel,
   onCreated,
 }: {
-  devUsers: UserDTO[];
-  currentUserId: string;
   onDirtyChange: (dirty: boolean) => void;
   onSubmittingChange: (submitting: boolean) => void;
   onCancel: () => void;
@@ -118,20 +108,14 @@ function CreateGroupForm({
   const [icon, setIcon] = useState('🏡');
   const [currency, setCurrency] = useState<SupportedCurrency>('USD');
   const [simplifyDebts, setSimplifyDebts] = useState(true);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [extraEmails, setExtraEmails] = useState('');
   const [error, setError] = useState('');
-  const [emailLookupError, setEmailLookupError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const emailsInputRef = useRef<HTMLInputElement>(null);
 
   const isDirty =
     name !== '' ||
     icon !== '🏡' ||
     currency !== 'USD' ||
-    !simplifyDebts ||
-    selectedIds.length > 0 ||
-    extraEmails !== '';
+    !simplifyDebts;
 
   useEffect(() => {
     onDirtyChange(isDirty);
@@ -141,20 +125,13 @@ function CreateGroupForm({
     onSubmittingChange(submitting);
   }, [submitting, onSubmittingChange]);
 
-  const otherUsers = devUsers.filter((u) => u.id !== currentUserId);
-
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
-    setEmailLookupError(false);
     if (!name.trim()) {
       setError('Group name is required.');
       return;
     }
-    const memberEmails = extraEmails
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
     setSubmitting(true);
     try {
       const created = await api.createGroup({
@@ -162,17 +139,10 @@ function CreateGroupForm({
         icon: icon.trim() || undefined,
         currency,
         simplify_debts: simplifyDebts,
-        member_ids: selectedIds.length > 0 ? selectedIds : undefined,
-        member_emails: memberEmails.length > 0 ? memberEmails : undefined,
       });
       onCreated(created);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to create group.';
-      setError(message);
-      if (isMemberEmailLookupError(message)) {
-        setEmailLookupError(true);
-        emailsInputRef.current?.focus();
-      }
+      setError(err instanceof Error ? err.message : 'Failed to create group.');
     } finally {
       setSubmitting(false);
     }
@@ -232,57 +202,6 @@ function CreateGroupForm({
         </select>
         <span className="hint">
           All balances and totals use this currency. Cannot be changed after adding expenses, settlements, recurring bills, or imports.
-        </span>
-      </div>
-
-      {otherUsers.length > 0 && (
-        <fieldset className="fieldset-plain field">
-          <legend className="hint" style={{ fontWeight: 650 }}>
-            Add existing users
-          </legend>
-          <div className="checkbox-row">
-            {otherUsers.map((u) => {
-              const checked = selectedIds.includes(u.id);
-              return (
-                <label key={u.id} className="checkbox-pill">
-                  <input
-                    type="checkbox"
-                    aria-invalid="false"
-                    checked={checked}
-                    onChange={() =>
-                      setSelectedIds((prev) =>
-                        checked ? prev.filter((id) => id !== u.id) : [...prev, u.id],
-                      )
-                    }
-                  />
-                  <span>{u.name}</span>
-                </label>
-              );
-            })}
-          </div>
-        </fieldset>
-      )}
-
-      <div className="field">
-        <label htmlFor="new-group-emails">Additional member emails (optional, comma-separated)</label>
-        <input
-          ref={emailsInputRef}
-          id="new-group-emails"
-          type="text"
-          className="input"
-          placeholder="friend@example.com"
-          aria-invalid={emailLookupError ? 'true' : 'false'}
-          aria-describedby="new-group-emails-hint"
-          value={extraEmails}
-          onChange={(e) => {
-            setExtraEmails(e.target.value);
-            if (emailLookupError) {
-              setEmailLookupError(false);
-            }
-          }}
-        />
-        <span id="new-group-emails-hint" className="hint">
-          Only for people who already have a SplitLedger account. To add someone new, create the group first and invite them from Settings → Members → Invite.
         </span>
       </div>
 

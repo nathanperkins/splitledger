@@ -2924,8 +2924,6 @@ export function App() {
       <CreateGroupDialog
         open={newGroupOpen}
         onClose={() => setNewGroupOpen(false)}
-        devUsers={auth.devUsers}
-        currentUserId={user.id}
         onCreated={(created) => {
           setNewGroupOpen(false);
           switchSeqRef.current += 1;
