@@ -257,6 +257,176 @@ func TestRefundAPI_AuthIDORAndSettledImmutability(t *testing.T) {
 	}
 }
 
+func TestRefundAPI_SettledPrefersLiveMetadata(t *testing.T) {
+	ts, sessions, _, alex, sam, eve, _, _ := setupRefundAPITest(t)
+
+	// 3-member group so Eve is a non-participant viewer for the Alex/Sam expense and refund.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":           "Refund Live Meta",
+		"member_ids":     []string{sam.ID, eve.ID},
+		"simplify_debts": false,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create group status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var grp GroupDetailDTO
+	if err := json.Unmarshal(body, &grp); err != nil {
+		t.Fatalf("decode group: %v", err)
+	}
+
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+grp.ID+"/expenses", map[string]any{
+		"payee":           "GearShop",
+		"description":     "JacketPurchase",
+		"expense_date":    "2026-12-01",
+		"amount_minor":    10000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create expense status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var exp ExpenseDetailDTO
+	if err := json.Unmarshal(body, &exp); err != nil {
+		t.Fatalf("decode expense: %v", err)
+	}
+
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+grp.ID+"/expenses/"+exp.ID+"/refunds", map[string]any{
+		"description":         "InitialRefundMemo",
+		"note":                "InitialRefundNote",
+		"refund_date":         "2026-12-04",
+		"mode":                "proportional",
+		"status":              "confirmed",
+		"received_by_user_id": alex.ID,
+		"amount_minor":        2000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var ref RefundDTO
+	if err := json.Unmarshal(body, &ref); err != nil {
+		t.Fatalf("decode refund: %v", err)
+	}
+
+	// Settle $40.00 (Alex paid $100 split 50/50 = $50 owed by Sam, minus $10 refund credit).
+	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+grp.ID+"/settlements", map[string]any{
+		"from_user_id": sam.ID,
+		"to_user_id":   alex.ID,
+		"amount_minor": 4000,
+		"method":       "venmo",
+		"settled_date": "2026-12-10",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("settlement status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var settleResp struct {
+		NewCheckpoints []UserCheckpointDTO `json:"new_checkpoints"`
+	}
+	if err := json.Unmarshal(body, &settleResp); err != nil {
+		t.Fatalf("decode settlement: %v", err)
+	}
+	var alexCPID string
+	for _, cp := range settleResp.NewCheckpoints {
+		if cp.UserID == alex.ID {
+			alexCPID = cp.ID
+		}
+	}
+	if alexCPID == "" {
+		t.Fatalf("expected Alex checkpoint in %+v", settleResp.NewCheckpoints)
+	}
+
+	// Update metadata on the settled refund via PATCH.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+grp.ID+"/refunds/"+ref.ID, map[string]any{
+		"description": "UpdatedRefundMemo",
+		"refund_date": "2026-12-08",
+		"note":        "UpdatedRefundNote",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH settled refund status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	for _, tc := range []struct {
+		name           string
+		userID         string
+		callerInvolved bool
+		wantCredited   int64
+		wantNet        int64
+	}{
+		{name: "caller_involved", userID: alex.ID, callerInvolved: true, wantCredited: 1000, wantNet: -1000},
+		{name: "non_participant", userID: eve.ID, callerInvolved: false, wantCredited: 0, wantNet: 0},
+	} {
+		t.Run("ledger_"+tc.name, func(t *testing.T) {
+			r, b := doRefundReq(t, ts, sessions, tc.userID, http.MethodGet, "/api/groups/"+grp.ID+"/ledger?include_settled=true", nil)
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("GET ledger status=%d body=%s", r.StatusCode, string(b))
+			}
+			var led LedgerResponse
+			if err := json.Unmarshal(b, &led); err != nil {
+				t.Fatalf("decode ledger: %v", err)
+			}
+			if len(led.SettledRefunds) != 1 {
+				t.Fatalf("settled refunds len = %d, want 1 (%+v)", len(led.SettledRefunds), led.SettledRefunds)
+			}
+			got := led.SettledRefunds[0]
+			if got.RefundID != ref.ID || got.Description != "UpdatedRefundMemo" || got.RefundDate != "2026-12-08" {
+				t.Fatalf("settled refund meta = %+v, want UpdatedRefundMemo / 2026-12-08", got)
+			}
+			if got.CallerInvolved != tc.callerInvolved || got.AmountMinor != 2000 || got.ReceivedByUserID != alex.ID ||
+				got.CreditedMinor != tc.wantCredited || got.UserNetMinor != tc.wantNet || len(got.CreditedByUser) != 2 {
+				t.Fatalf("settled refund financials = %+v, want amount=2000 receivedBy=%s credited=%d net=%d splits=2",
+					got, alex.ID, tc.wantCredited, tc.wantNet)
+			}
+
+			for _, qMatch := range []string{"UpdatedRefundMemo", "UpdatedRefundNote"} {
+				qr, qb := doRefundReq(t, ts, sessions, tc.userID, http.MethodGet, "/api/groups/"+grp.ID+"/ledger?include_settled=true&q="+qMatch, nil)
+				if qr.StatusCode != http.StatusOK {
+					t.Fatalf("GET ledger?q=%s status=%d", qMatch, qr.StatusCode)
+				}
+				var ql LedgerResponse
+				if err := json.Unmarshal(qb, &ql); err != nil {
+					t.Fatalf("decode ledger?q=%s: %v", qMatch, err)
+				}
+				if len(ql.SettledRefunds) != 1 || ql.SettledRefunds[0].RefundID != ref.ID {
+					t.Fatalf("ledger?q=%s settled refunds = %+v, want [%s]", qMatch, ql.SettledRefunds, ref.ID)
+				}
+			}
+			for _, qMiss := range []string{"InitialRefundMemo", "InitialRefundNote"} {
+				qr, qb := doRefundReq(t, ts, sessions, tc.userID, http.MethodGet, "/api/groups/"+grp.ID+"/ledger?include_settled=true&q="+qMiss, nil)
+				if qr.StatusCode != http.StatusOK {
+					t.Fatalf("GET ledger?q=%s status=%d", qMiss, qr.StatusCode)
+				}
+				var ql LedgerResponse
+				if err := json.Unmarshal(qb, &ql); err != nil {
+					t.Fatalf("decode ledger?q=%s: %v", qMiss, err)
+				}
+				if len(ql.SettledRefunds) != 0 {
+					t.Fatalf("ledger?q=%s settled refunds = %+v, want empty", qMiss, ql.SettledRefunds)
+				}
+			}
+		})
+	}
+
+	// Checkpoint detail returns live refund description/date and snapshot financials.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+grp.ID+"/settlements/checkpoints/"+alexCPID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET checkpoint detail status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var sd SettlementCheckpointDetailResponse
+	if err := json.Unmarshal(body, &sd); err != nil {
+		t.Fatalf("decode checkpoint detail: %v", err)
+	}
+	if len(sd.Refunds) != 1 {
+		t.Fatalf("checkpoint refunds len = %d, want 1 (%+v)", len(sd.Refunds), sd.Refunds)
+	}
+	gotR := sd.Refunds[0]
+	if gotR.RefundID != ref.ID || gotR.Description != "UpdatedRefundMemo" || gotR.RefundDate != "2026-12-08" {
+		t.Fatalf("checkpoint refund meta = %+v, want UpdatedRefundMemo / 2026-12-08", gotR)
+	}
+	if gotR.AmountMinor != 2000 || gotR.ReceivedByUserID != alex.ID || gotR.CreditedMinor != 1000 || gotR.UserNetMinor != -1000 {
+		t.Fatalf("checkpoint refund financials = %+v, want snapshot values", gotR)
+	}
+}
+
 func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
 

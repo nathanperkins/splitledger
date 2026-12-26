@@ -959,3 +959,352 @@ func TestLedgerShowsAllGroupItemsForNonParticipant(t *testing.T) {
 		t.Fatalf("single-party non-caller settlement must not be in settled_settlements: %+v", jG2.SettledSettlements)
 	}
 }
+
+func TestSettledExpensePrefersLiveMetadata(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	// 3-member group so Jordan is a non-participant viewer for the Alex/Sam expense.
+	g := mustCreateGroup(t, h, "Live Meta Group", []string{"sam@example.com", "jordan@example.com"}, false, h.alex.ID)
+
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	samCookie := h.sessionCookie(t, h.sam.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+
+	// Earlier settled expense (2026-12-01) so we can verify period range & ledger re-sorting when edited expense date moves.
+	anchorExp := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
+		"payee":           "AnchorStore",
+		"description":     "AnchorItem",
+		"expense_date":    "2026-12-01",
+		"amount_minor":    2000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	exp := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
+		"payee":           "OldPayee",
+		"description":     "OldDesc",
+		"icon":            "🧾",
+		"expense_date":    "2026-12-02",
+		"amount_minor":    8000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+
+	// Settle C1: Sam owes Alex $10 + $40 = $50.
+	rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
+		"from_user_id": h.sam.ID,
+		"to_user_id":   h.alex.ID,
+		"amount_minor": 5000,
+		"method":       "venmo",
+		"settled_date": "2026-12-05",
+	}, samCookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create C1 settlement = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var c1Resp struct {
+		NewCheckpoints []api.UserCheckpointDTO `json:"new_checkpoints"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&c1Resp); err != nil {
+		t.Fatalf("decode C1 settlement: %v", err)
+	}
+	var alexCPID string
+	for _, cp := range c1Resp.NewCheckpoints {
+		if cp.UserID == h.alex.ID {
+			alexCPID = cp.ID
+		}
+	}
+	if alexCPID == "" {
+		t.Fatalf("expected Alex checkpoint in %+v", c1Resp.NewCheckpoints)
+	}
+
+	// 1. Metadata-only edit: update payee, description, icon, and expense_date (moved before anchorExp).
+	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), map[string]any{
+		"payee":        "NewPayee",
+		"description":  "NewDesc",
+		"icon":         "🍕",
+		"expense_date": "2026-11-28",
+	}, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH metadata = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Check GET /expenses/{id}: LatestSnapshot stays immutable with original snapshot values.
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), nil, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET expense detail = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var detail api.ExpenseDetailDTO
+	if err := json.NewDecoder(rec.Body).Decode(&detail); err != nil {
+		t.Fatalf("decode expense detail: %v", err)
+	}
+	if detail.LatestSnapshot == nil ||
+		detail.LatestSnapshot.Payee != "OldPayee" ||
+		detail.LatestSnapshot.Description != "OldDesc" ||
+		detail.LatestSnapshot.Icon != "🧾" ||
+		detail.LatestSnapshot.ExpenseDate != "2026-12-02" {
+		t.Fatalf("LatestSnapshot mutated: %+v", detail.LatestSnapshot)
+	}
+
+	// Check GET /ledger?include_settled=true for both caller-involved (Alex) and non-participant (Jordan).
+	for _, tc := range []struct {
+		name           string
+		cookie         *http.Cookie
+		callerInvolved bool
+		wantOwed       int64
+		wantNet        int64
+	}{
+		{name: "caller_involved", cookie: alexCookie, callerInvolved: true, wantOwed: 4000, wantNet: 4000},
+		{name: "non_participant", cookie: jordanCookie, callerInvolved: false, wantOwed: 0, wantNet: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true", g.ID), nil, tc.cookie)
+			if r.Code != http.StatusOK {
+				t.Fatalf("GET ledger = %d (body=%s)", r.Code, r.Body.String())
+			}
+			var led api.LedgerResponse
+			if err := json.NewDecoder(r.Body).Decode(&led); err != nil {
+				t.Fatalf("decode ledger: %v", err)
+			}
+			if len(led.SettledItems) != 2 {
+				t.Fatalf("settled items len = %d, want 2 (%+v)", len(led.SettledItems), led.SettledItems)
+			}
+			// AnchorStore (2026-12-01) must sort before edited exp (live 2026-11-28).
+			if led.SettledItems[0].ExpenseID != anchorExp.ID || led.SettledItems[1].ExpenseID != exp.ID {
+				t.Fatalf("settled order = [%s (%s), %s (%s)], want [%s, %s]",
+					led.SettledItems[0].ExpenseID, led.SettledItems[0].ExpenseDate,
+					led.SettledItems[1].ExpenseID, led.SettledItems[1].ExpenseDate,
+					anchorExp.ID, exp.ID)
+			}
+			got := led.SettledItems[1]
+			if got.Payee != "NewPayee" || got.Description != "NewDesc" || got.Icon != "🍕" || got.ExpenseDate != "2026-11-28" {
+				t.Fatalf("settled item metadata = %+v, want NewPayee/NewDesc/🍕/2026-11-28", got)
+			}
+			if got.CallerInvolved != tc.callerInvolved || got.TotalMinor != 8000 || got.PaidByUserID != h.alex.ID ||
+				got.OwedMinor != tc.wantOwed || got.UserNetMinor != tc.wantNet || len(got.Splits) != 2 {
+				t.Fatalf("settled item financials = %+v, want total=8000 paidBy=%s owed=%d net=%d splits=2",
+					got, h.alex.ID, tc.wantOwed, tc.wantNet)
+			}
+
+			for _, qMatch := range []string{"NewDesc", "NewPayee"} {
+				qr := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true&q=%s", g.ID, qMatch), nil, tc.cookie)
+				if qr.Code != http.StatusOK {
+					t.Fatalf("GET ledger?q=%s = %d", qMatch, qr.Code)
+				}
+				var ql api.LedgerResponse
+				if err := json.NewDecoder(qr.Body).Decode(&ql); err != nil {
+					t.Fatalf("decode ledger?q=%s: %v", qMatch, err)
+				}
+				if len(ql.SettledItems) != 1 || ql.SettledItems[0].ExpenseID != exp.ID {
+					t.Fatalf("ledger?q=%s settled items = %+v, want [%s]", qMatch, ql.SettledItems, exp.ID)
+				}
+			}
+			for _, qMiss := range []string{"OldDesc", "OldPayee"} {
+				qr := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true&q=%s", g.ID, qMiss), nil, tc.cookie)
+				if qr.Code != http.StatusOK {
+					t.Fatalf("GET ledger?q=%s = %d", qMiss, qr.Code)
+				}
+				var ql api.LedgerResponse
+				if err := json.NewDecoder(qr.Body).Decode(&ql); err != nil {
+					t.Fatalf("decode ledger?q=%s: %v", qMiss, err)
+				}
+				if len(ql.SettledItems) != 0 {
+					t.Fatalf("ledger?q=%s settled items = %+v, want empty", qMiss, ql.SettledItems)
+				}
+			}
+		})
+	}
+
+	// Check GET /settlements/checkpoints/{alexCPID}: live metadata, period updated, has_been_edited=false.
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/settlements/checkpoints/%s", g.ID, alexCPID), nil, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET checkpoint detail = %d (body=%s)", rec.Code, rec.Body.String())
+	}
+	var sd api.SettlementCheckpointDetailResponse
+	if err := json.NewDecoder(rec.Body).Decode(&sd); err != nil {
+		t.Fatalf("decode checkpoint detail: %v", err)
+	}
+	if sd.PeriodStartDate != "2026-11-28" || sd.PeriodEndDate != "2026-12-01" {
+		t.Fatalf("checkpoint period = %s..%s, want 2026-11-28..2026-12-01", sd.PeriodStartDate, sd.PeriodEndDate)
+	}
+	var found bool
+	for _, e := range sd.Expenses {
+		if e.ExpenseID == exp.ID {
+			found = true
+			if e.Payee != "NewPayee" || e.Description != "NewDesc" || e.Icon != "🍕" || e.ExpenseDate != "2026-11-28" {
+				t.Fatalf("checkpoint expense meta = %+v, want NewPayee/NewDesc/🍕/2026-11-28", e)
+			}
+			if e.HasBeenEdited {
+				t.Fatalf("checkpoint expense has_been_edited = true on metadata-only edit, want false")
+			}
+			if e.TotalMinor != 8000 || e.PaidByUserID != h.alex.ID || e.OwedMinor != 4000 || e.UserNetMinor != 4000 {
+				t.Fatalf("checkpoint expense financials = %+v, want snapshot values", e)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expense %s not found in checkpoint detail %+v", exp.ID, sd.Expenses)
+	}
+
+	// 2. Clearing description to "" while payee is non-empty must NOT fall back to stale snapshot description.
+	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), map[string]any{
+		"description": "",
+	}, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clear description = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	for _, tc := range []struct {
+		name   string
+		cookie *http.Cookie
+	}{
+		{"caller_involved", alexCookie},
+		{"non_participant", jordanCookie},
+	} {
+		r := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true", g.ID), nil, tc.cookie)
+		if r.Code != http.StatusOK {
+			t.Fatalf("%s GET ledger after clearing description = %d (body=%s)", tc.name, r.Code, r.Body.String())
+		}
+		var led api.LedgerResponse
+		if err := json.NewDecoder(r.Body).Decode(&led); err != nil {
+			t.Fatalf("%s decode ledger after clearing description: %v", tc.name, err)
+		}
+		var got *api.SettledItemDTO
+		for i := range led.SettledItems {
+			if led.SettledItems[i].ExpenseID == exp.ID {
+				got = &led.SettledItems[i]
+			}
+		}
+		if got == nil || got.Payee != "NewPayee" || got.Description != "" {
+			t.Fatalf("%s ledger cleared description = %+v, want payee=NewPayee description=\"\"", tc.name, got)
+		}
+	}
+	for _, qMiss := range []string{"OldDesc", "NewDesc"} {
+		qr := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true&q=%s", g.ID, qMiss), nil, alexCookie)
+		if qr.Code != http.StatusOK {
+			t.Fatalf("GET ledger?q=%s after clearing description = %d (body=%s)", qMiss, qr.Code, qr.Body.String())
+		}
+		var ql api.LedgerResponse
+		if err := json.NewDecoder(qr.Body).Decode(&ql); err != nil {
+			t.Fatalf("decode ledger?q=%s after clearing description: %v", qMiss, err)
+		}
+		if len(ql.SettledItems) != 0 {
+			t.Fatalf("ledger?q=%s after clearing description = %+v, want empty", qMiss, ql.SettledItems)
+		}
+	}
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/settlements/checkpoints/%s", g.ID, alexCPID), nil, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET checkpoint detail after clearing description = %d (body=%s)", rec.Code, rec.Body.String())
+	}
+	var sdClearedDesc api.SettlementCheckpointDetailResponse
+	if err := json.NewDecoder(rec.Body).Decode(&sdClearedDesc); err != nil {
+		t.Fatalf("decode checkpoint detail after clearing description: %v", err)
+	}
+	found = false
+	for _, e := range sdClearedDesc.Expenses {
+		if e.ExpenseID == exp.ID {
+			found = true
+			if e.Payee != "NewPayee" || e.Description != "" || e.HasBeenEdited {
+				t.Fatalf("checkpoint expense after clearing description = %+v, want payee=NewPayee description=\"\" and has_been_edited=false", e)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expense %s not found in checkpoint detail after clearing description %+v", exp.ID, sdClearedDesc.Expenses)
+	}
+
+	// 3. Clearing payee and icon to "" (with description restored) must NOT fall back to stale snapshot values.
+	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), map[string]any{
+		"payee":       "",
+		"icon":        "",
+		"description": "RestoredDesc",
+	}, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clear payee/icon = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	for _, tc := range []struct {
+		name   string
+		cookie *http.Cookie
+	}{
+		{"caller_involved", alexCookie},
+		{"non_participant", jordanCookie},
+	} {
+		r := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true", g.ID), nil, tc.cookie)
+		if r.Code != http.StatusOK {
+			t.Fatalf("%s GET ledger after clearing payee/icon = %d (body=%s)", tc.name, r.Code, r.Body.String())
+		}
+		var led api.LedgerResponse
+		if err := json.NewDecoder(r.Body).Decode(&led); err != nil {
+			t.Fatalf("%s decode ledger after clearing payee/icon: %v", tc.name, err)
+		}
+		var got *api.SettledItemDTO
+		for i := range led.SettledItems {
+			if led.SettledItems[i].ExpenseID == exp.ID {
+				got = &led.SettledItems[i]
+			}
+		}
+		if got == nil || got.Payee != "" || got.Icon != "" || got.Description != "RestoredDesc" {
+			t.Fatalf("%s ledger cleared payee/icon = %+v, want empty payee/icon and RestoredDesc", tc.name, got)
+		}
+	}
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger?include_settled=true&q=OldPayee", g.ID), nil, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET ledger?q=OldPayee after clearing payee = %d (body=%s)", rec.Code, rec.Body.String())
+	}
+	var oldPayeeLed api.LedgerResponse
+	if err := json.NewDecoder(rec.Body).Decode(&oldPayeeLed); err != nil {
+		t.Fatalf("decode ledger?q=OldPayee: %v", err)
+	}
+	if len(oldPayeeLed.SettledItems) != 0 {
+		t.Fatalf("ledger?q=OldPayee after clearing payee = %+v, want empty", oldPayeeLed.SettledItems)
+	}
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/settlements/checkpoints/%s", g.ID, alexCPID), nil, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET checkpoint detail after clearing payee/icon = %d (body=%s)", rec.Code, rec.Body.String())
+	}
+	var sdCleared api.SettlementCheckpointDetailResponse
+	if err := json.NewDecoder(rec.Body).Decode(&sdCleared); err != nil {
+		t.Fatalf("decode checkpoint detail after clearing payee/icon: %v", err)
+	}
+	found = false
+	for _, e := range sdCleared.Expenses {
+		if e.ExpenseID == exp.ID {
+			found = true
+			if e.Payee != "" || e.Icon != "" || e.Description != "RestoredDesc" || e.HasBeenEdited {
+				t.Fatalf("checkpoint expense after clearing payee/icon = %+v, want empty payee/icon, RestoredDesc, and has_been_edited=false", e)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expense %s not found in checkpoint detail after clearing payee/icon %+v", exp.ID, sdCleared.Expenses)
+	}
+
+	// 4. Financial edit flips has_been_edited=true while snapshot financials remain anchored.
+	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, exp.ID), map[string]any{
+		"amount_minor": 10000,
+	}, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH amount = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	rec = h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/settlements/checkpoints/%s", g.ID, alexCPID), nil, alexCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET checkpoint detail after financial edit = %d (body=%s)", rec.Code, rec.Body.String())
+	}
+	var sdEdited api.SettlementCheckpointDetailResponse
+	if err := json.NewDecoder(rec.Body).Decode(&sdEdited); err != nil {
+		t.Fatalf("decode checkpoint detail after financial edit: %v", err)
+	}
+	found = false
+	for _, e := range sdEdited.Expenses {
+		if e.ExpenseID == exp.ID {
+			found = true
+			if !e.HasBeenEdited {
+				t.Fatalf("checkpoint expense has_been_edited = false after financial edit, want true")
+			}
+			if e.TotalMinor != 8000 || e.OwedMinor != 4000 || e.UserNetMinor != 4000 {
+				t.Fatalf("checkpoint expense financials changed after financial edit: %+v", e)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expense %s not found in checkpoint detail after financial edit %+v", exp.ID, sdEdited.Expenses)
+	}
+}
