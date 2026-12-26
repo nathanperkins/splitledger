@@ -122,3 +122,110 @@ export function buildCategoryIconsMap(
   }
   return out;
 }
+
+export interface CategorySliceSummary {
+  category: string;
+  amount_minor: number;
+}
+
+function allocateIntegerWeights(
+  totalMinor: number,
+  weights: Readonly<Record<string, number>>,
+): Record<string, number> {
+  const entries = Object.entries(weights);
+  if (entries.length === 0) {
+    return {};
+  }
+  let sumW = 0n;
+  for (const [, w] of entries) {
+    if (w > 0) {
+      sumW += BigInt(Math.round(w));
+    }
+  }
+  if (sumW <= 0n || totalMinor <= 0) {
+    return Object.fromEntries(entries.map(([k]) => [k, 0]));
+  }
+  const totalBig = BigInt(totalMinor);
+  const out: Record<string, number> = {};
+  const remainders: Array<{ key: string; rem: bigint }> = [];
+  let assigned = 0n;
+  for (const [key, w] of entries) {
+    const wBig = w > 0 ? BigInt(Math.round(w)) : 0n;
+    const num = totalBig * wBig;
+    const q = num / sumW;
+    const r = num % sumW;
+    out[key] = Number(q);
+    assigned += q;
+    remainders.push({ key, rem: r });
+  }
+  remainders.sort((a, b) => {
+    if (b.rem !== a.rem) {
+      return b.rem > a.rem ? 1 : -1;
+    }
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  });
+  const leftover = Number(totalBig - assigned);
+  for (let i = 0; i < leftover; i += 1) {
+    out[remainders[i].key] = (out[remainders[i].key] ?? 0) + 1;
+  }
+  return out;
+}
+
+/**
+ * Computes exact per-category slices (with proportional tax & tip allocation via
+ * largest-remainder rounding matching the Go backend) for a draft list of line items.
+ * Returns an empty array unless the items span 2+ categories.
+ */
+export function computeDraftCategoryBreakdown(
+  items: readonly { amountMinor: number; category?: string | null }[],
+  taxMinor: number,
+  tipMinor: number,
+  parentCategory?: string | null,
+): CategorySliceSummary[] {
+  if (items.length === 0) {
+    return [];
+  }
+  const effParent = (parentCategory ?? '').trim() || 'Other';
+  const canonByLower = new Map<string, string>();
+  const subByCat: Record<string, number> = {};
+  const countByCat: Record<string, number> = {};
+  let subSum = 0;
+
+  for (const it of items) {
+    if (!Number.isFinite(it.amountMinor) || it.amountMinor < 0) {
+      return [];
+    }
+    const rawCat = (it.category ?? '').trim() || effParent;
+    const low = rawCat.toLowerCase();
+    let canon = canonByLower.get(low);
+    if (!canon) {
+      canon = rawCat;
+      canonByLower.set(low, canon);
+    }
+    subByCat[canon] = (subByCat[canon] ?? 0) + it.amountMinor;
+    countByCat[canon] = (countByCat[canon] ?? 0) + 1;
+    subSum += it.amountMinor;
+  }
+
+  const cats = Object.keys(subByCat);
+  if (cats.length <= 1) {
+    return [];
+  }
+  const weights = subSum > 0 ? subByCat : countByCat;
+  const taxAlloc = allocateIntegerWeights(Math.max(0, taxMinor), weights);
+  const tipAlloc = allocateIntegerWeights(Math.max(0, tipMinor), weights);
+
+  return cats
+    .map((cat) => ({
+      category: cat,
+      amount_minor: (subByCat[cat] ?? 0) + (taxAlloc[cat] ?? 0) + (tipAlloc[cat] ?? 0),
+    }))
+    .filter((sl) => sl.amount_minor > 0)
+    .sort((a, b) => {
+      if (b.amount_minor !== a.amount_minor) {
+        return b.amount_minor - a.amount_minor;
+      }
+      return a.category.toLowerCase().localeCompare(b.category.toLowerCase());
+    });
+}
+

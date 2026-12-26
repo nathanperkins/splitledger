@@ -16,38 +16,40 @@ import (
 
 // SettlementDetailExpenseDTO describes a settled expense snapshot inside a cycle.
 type SettlementDetailExpenseDTO struct {
-	SnapshotID    string   `json:"snapshot_id"`
-	ExpenseID     string   `json:"expense_id"`
-	Payee         string   `json:"payee"`
-	Description   string   `json:"description"`
-	Icon          string   `json:"icon"`
-	Category      string   `json:"category"`
-	Tags          []string `json:"tags"`
-	ExpenseDate   string   `json:"expense_date"`
-	TotalMinor    int64    `json:"total_minor"`
-	PaidByUserID  string   `json:"paid_by_user_id"`
-	PaidByName    string   `json:"paid_by_name"`
-	OwedMinor     int64    `json:"owed_minor"`
-	UserNetMinor  int64    `json:"user_net_minor"`
-	HasBeenEdited bool     `json:"has_been_edited"`
+	SnapshotID        string                    `json:"snapshot_id"`
+	ExpenseID         string                    `json:"expense_id"`
+	Payee             string                    `json:"payee"`
+	Description       string                    `json:"description"`
+	Icon              string                    `json:"icon"`
+	Category          string                    `json:"category"`
+	CategoryBreakdown []ExpenseCategorySliceDTO `json:"category_breakdown,omitempty"`
+	Tags              []string                  `json:"tags"`
+	ExpenseDate       string                    `json:"expense_date"`
+	TotalMinor        int64                     `json:"total_minor"`
+	PaidByUserID      string                    `json:"paid_by_user_id"`
+	PaidByName        string                    `json:"paid_by_name"`
+	OwedMinor         int64                     `json:"owed_minor"`
+	UserNetMinor      int64                     `json:"user_net_minor"`
+	HasBeenEdited     bool                      `json:"has_been_edited"`
 }
 
 // SettlementDetailRefundDTO describes a settled refund snapshot inside a cycle.
 type SettlementDetailRefundDTO struct {
-	SnapshotID        string   `json:"snapshot_id"`
-	RefundID          string   `json:"refund_id"`
-	ExpenseID         string   `json:"expense_id"`
-	ParentDescription string   `json:"parent_description"`
-	Description       string   `json:"description"`
-	Category          string   `json:"category"`
-	Tags              []string `json:"tags"`
-	RefundDate        string   `json:"refund_date"`
-	AmountMinor       int64    `json:"amount_minor"`
-	ReceivedByUserID  string   `json:"received_by_user_id"`
-	ReceivedByName    string   `json:"received_by_name"`
-	CreditedMinor     int64    `json:"credited_minor"`
-	UserNetMinor      int64    `json:"user_net_minor"`
-	Status            string   `json:"status"`
+	SnapshotID        string                    `json:"snapshot_id"`
+	RefundID          string                    `json:"refund_id"`
+	ExpenseID         string                    `json:"expense_id"`
+	ParentDescription string                    `json:"parent_description"`
+	Description       string                    `json:"description"`
+	Category          string                    `json:"category"`
+	CategoryBreakdown []ExpenseCategorySliceDTO `json:"category_breakdown,omitempty"`
+	Tags              []string                  `json:"tags"`
+	RefundDate        string                    `json:"refund_date"`
+	AmountMinor       int64                     `json:"amount_minor"`
+	ReceivedByUserID  string                    `json:"received_by_user_id"`
+	ReceivedByName    string                    `json:"received_by_name"`
+	CreditedMinor     int64                     `json:"credited_minor"`
+	UserNetMinor      int64                     `json:"user_net_minor"`
+	Status            string                    `json:"status"`
 }
 
 // SettlementDetailAdjustmentDTO describes a post-settlement adjustment closed in a cycle.
@@ -217,6 +219,11 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 		for _, e := range expRows {
 			expByID[e.ID] = e
 		}
+		itemRows, err := q.ListGroupExpenseItems(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		itemsByExp := groupItemsByExpense(itemRows)
 
 		refundRows, err := q.ListGroupRefunds(ctx, group.ID)
 		if err != nil {
@@ -357,6 +364,24 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			if tags == nil {
 				tags = []string{}
 			}
+			expAlloc := map[string]int64{cat: sn.TotalMinor}
+			if hasLive && len(itemsByExp[sn.ExpenseID]) > 0 {
+				if exp.AmountMinor == sn.TotalMinor {
+					expAlloc = allocateExpenseCategoriesWithLog(exp, itemsByExp[sn.ExpenseID], canonicalCat)
+				} else if sn.TotalMinor > 0 {
+					liveAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[sn.ExpenseID], canonicalCat)
+					if len(liveAlloc) > 1 {
+						if scaled, allocErr := ledger.AllocateExactWeights(sn.TotalMinor, liveAlloc); allocErr == nil {
+							expAlloc = scaled
+						}
+					}
+				}
+			}
+			for sliceCat, sliceMinor := range expAlloc {
+				if sliceMinor != 0 {
+					recordAvailable(sliceCat, nil)
+				}
+			}
 			recordAvailable(cat, tags)
 
 			hasBeenEdited := false
@@ -370,20 +395,21 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 
 			expCreatedAt[sn.ID] = firstNonEmpty(exp.CreatedAt, sn.CreatedAt)
 			expenses = append(expenses, SettlementDetailExpenseDTO{
-				SnapshotID:    sn.ID,
-				ExpenseID:     sn.ExpenseID,
-				Payee:         payee,
-				Description:   description,
-				Icon:          icon,
-				Category:      cat,
-				Tags:          tags,
-				ExpenseDate:   expenseDate,
-				TotalMinor:    sn.TotalMinor,
-				PaidByUserID:  sn.PaidByUserID,
-				PaidByName:    members.Names[sn.PaidByUserID],
-				OwedMinor:     sn.OwedMinor,
-				UserNetMinor:  sn.UserNetMinor,
-				HasBeenEdited: hasBeenEdited,
+				SnapshotID:        sn.ID,
+				ExpenseID:         sn.ExpenseID,
+				Payee:             payee,
+				Description:       description,
+				Icon:              icon,
+				Category:          cat,
+				CategoryBreakdown: categorySlicesToDTO(expAlloc, cat),
+				Tags:              tags,
+				ExpenseDate:       expenseDate,
+				TotalMinor:        sn.TotalMinor,
+				PaidByUserID:      sn.PaidByUserID,
+				PaidByName:        members.Names[sn.PaidByUserID],
+				OwedMinor:         sn.OwedMinor,
+				UserNetMinor:      sn.UserNetMinor,
+				HasBeenEdited:     hasBeenEdited,
 			})
 			netSettledMinor += sn.UserNetMinor
 
@@ -396,11 +422,23 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				}
 			}
 
-			if matchesCategoryFilter(cat, filterCategory) && matchesTagFilter(tags, filterTag) {
-				grossSpend += sn.TotalMinor
-				ensureCat(cat).GrossSpendMinor += sn.TotalMinor
+			if matchesAnyCategorySlice(expAlloc, filterCategory) && matchesTagFilter(tags, filterTag) {
+				matchedMinor := sn.TotalMinor
+				if filterCategory != "" {
+					matchedMinor = matchedCategorySliceAmount(expAlloc, filterCategory)
+				}
+				grossSpend += matchedMinor
+				for sliceCat, sliceMinor := range expAlloc {
+					if sliceMinor == 0 {
+						continue
+					}
+					if filterCategory != "" && !matchesCategoryFilter(sliceCat, filterCategory) {
+						continue
+					}
+					ensureCat(sliceCat).GrossSpendMinor += sliceMinor
+				}
 				for _, tag := range tags {
-					ensureTag(tag).GrossSpendMinor += sn.TotalMinor
+					ensureTag(tag).GrossSpendMinor += matchedMinor
 				}
 			}
 		}
@@ -418,20 +456,43 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			cat := ledger.DefaultFallbackCategory
 			var tags []string
 			parentDesc := ""
+			var parentItems []ledger.ExpenseItem
+			var parentAmount, parentTax, parentTip int64
 			if hasParent {
 				cat = canonicalCat(parent.Category)
 				tags = parseTagsJSON(parent.TagsJson)
 				parentDesc = expenseDisplayTitle(parent.Payee, parent.Description)
+				parentItems = expenseItemsSQLToDomain(itemsByExp[rs.ExpenseID])
+				parentAmount = parent.AmountMinor
+				parentTax = parent.TaxMinor
+				parentTip = parent.TipMinor
 			}
 			if tags == nil {
 				tags = []string{}
 			}
 			liveR, hasLiveRefund := refundByID[rs.RefundID]
 			status := string(ledger.RefundConfirmed)
-			if hasLiveRefund && liveR.Status != "" {
-				status = liveR.Status
+			var domR ledger.Refund
+			if hasLiveRefund {
+				if liveR.Status != "" {
+					status = liveR.Status
+				}
+				domR = refundModelToDomain(liveR)
+				domR.AmountMinor = rs.AmountMinor
+			} else {
+				domR = ledger.Refund{
+					ID:          rs.RefundID,
+					ExpenseID:   rs.ExpenseID,
+					AmountMinor: rs.AmountMinor,
+				}
 			}
+			rAlloc := ledger.AllocateRefundCategories(cat, parentAmount, parentItems, parentTax, parentTip, domR, canonicalCat)
 			description, refundDate := resolveSettledRefundMeta(rs, liveR, hasLiveRefund)
+			for sliceCat, sliceMinor := range rAlloc {
+				if sliceMinor != 0 {
+					recordAvailable(sliceCat, nil)
+				}
+			}
 			recordAvailable(cat, tags)
 
 			refundCreatedAt[rs.ID] = firstNonEmpty(liveR.CreatedAt, rs.CreatedAt)
@@ -442,6 +503,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				ParentDescription: parentDesc,
 				Description:       description,
 				Category:          cat,
+				CategoryBreakdown: categorySlicesToDTO(rAlloc, cat),
 				Tags:              tags,
 				RefundDate:        refundDate,
 				AmountMinor:       rs.AmountMinor,
@@ -453,11 +515,23 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			})
 			netSettledMinor += rs.UserNetMinor
 
-			if matchesCategoryFilter(cat, filterCategory) && matchesTagFilter(tags, filterTag) {
-				confirmedRefunds += rs.AmountMinor
-				ensureCat(cat).ConfirmedRefundsMinor += rs.AmountMinor
+			if matchesAnyCategorySlice(rAlloc, filterCategory) && matchesTagFilter(tags, filterTag) {
+				matchedMinor := rs.AmountMinor
+				if filterCategory != "" {
+					matchedMinor = matchedCategorySliceAmount(rAlloc, filterCategory)
+				}
+				confirmedRefunds += matchedMinor
+				for sliceCat, sliceMinor := range rAlloc {
+					if sliceMinor == 0 {
+						continue
+					}
+					if filterCategory != "" && !matchesCategoryFilter(sliceCat, filterCategory) {
+						continue
+					}
+					ensureCat(sliceCat).ConfirmedRefundsMinor += sliceMinor
+				}
 				for _, tag := range tags {
-					ensureTag(tag).ConfirmedRefundsMinor += rs.AmountMinor
+					ensureTag(tag).ConfirmedRefundsMinor += matchedMinor
 				}
 			}
 		}

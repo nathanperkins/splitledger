@@ -98,4 +98,36 @@ describe('spending helpers', () => {
     assert.equal(isDateOutsideMonth('2026-12-05', '2026-12'), false);
     assert.equal(isDateOutsideMonth(undefined, '2026-12'), false);
   });
+
+  it('uses filtered_category_minor for sliced mixed-category expenses and refunds', () => {
+    assert.deepEqual(
+      computeSpendingItemsTotals([
+        {
+          kind: 'expense',
+          amount_minor: 11000,
+          filtered_category_minor: 2200,
+        },
+        {
+          kind: 'refund',
+          refund_status: 'confirmed',
+          amount_minor: 1100,
+          filtered_category_minor: 220,
+        },
+        {
+          kind: 'refund',
+          refund_status: 'pending',
+          amount_minor: 1000,
+          filtered_category_minor: 200,
+        },
+      ]),
+      {
+        expenseCount: 1,
+        refundCount: 2,
+        grossMinor: 2200,
+        confirmedMinor: 220,
+        netMinor: 1980,
+        pendingMinor: 200,
+      },
+    );
+  });
 });

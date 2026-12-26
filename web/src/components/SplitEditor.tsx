@@ -1,5 +1,9 @@
 import type { ExpenseItemDTO, GroupMemberDTO } from '../api/client';
 import {
+  computeDraftCategoryBreakdown,
+  resolveCategoryIcon,
+} from '../lib/categories';
+import {
   allocateByWeights,
   currencyExponent,
   currencyInputMode,
@@ -13,11 +17,13 @@ import {
 export type SplitMode = 'equal' | 'percent' | 'exact' | 'shares' | 'itemized' | 'personal';
 
 export interface SplitDraftItem {
+  id?: string;
   key: string;
   name: string;
   dollars: string;
   quantity: string;
   assignedUserIds: string[];
+  category?: string;
 }
 
 export interface SplitDraftState {
@@ -48,6 +54,7 @@ export function serializeSplitDraft(draft: SplitDraftState): string {
       dollars: it.dollars,
       quantity: it.quantity,
       assignedUserIds: [...it.assignedUserIds].sort(),
+      category: (it.category ?? '').trim(),
     })),
     taxDollars: draft.taxDollars.trim(),
     tipDollars: draft.tipDollars.trim(),
@@ -119,11 +126,13 @@ export function createInitialSplitDraft(
   const items: SplitDraftItem[] =
     options.items && options.items.length > 0
       ? options.items.map((it, idx) => ({
+          id: it.id || undefined,
           key: it.id || `item-${idx}`,
           name: it.name,
           dollars: minorToInputValue(it.amount_minor, cur),
           quantity: String(it.quantity),
           assignedUserIds: [...it.assigned_user_ids],
+          category: it.category ?? '',
         }))
       : [
           {
@@ -132,6 +141,7 @@ export function createInitialSplitDraft(
             dollars: '',
             quantity: '1',
             assignedUserIds: memberIds.slice(),
+            category: '',
           },
         ];
 
@@ -347,11 +357,14 @@ export function compileSplitDraft(
     if (row.assignedUserIds.length === 0) {
       return { error: `Assign "${name}" to at least one member.` };
     }
+    const itemCat = (row.category ?? '').trim();
     compiledItems.push({
+      ...(row.id ? { id: row.id } : {}),
       name,
       amount_minor: lineMinor,
       quantity: qty,
       assigned_user_ids: row.assignedUserIds,
+      ...(itemCat ? { category: itemCat } : {}),
     });
     const weights: Record<string, number> = {};
     for (const id of row.assignedUserIds) {
@@ -411,6 +424,9 @@ interface SplitEditorProps {
   disableItemized?: boolean;
   disableItemizedReason?: string;
   disabled?: boolean;
+  categories?: string[];
+  parentCategory?: string;
+  categoryIcons?: Readonly<Record<string, string>>;
 }
 
 export function SplitEditor({
@@ -426,6 +442,9 @@ export function SplitEditor({
   disableItemized = false,
   disableItemizedReason,
   disabled = false,
+  categories,
+  parentCategory,
+  categoryIcons,
 }: SplitEditorProps) {
   const emitChange = (next: SplitDraftState) => {
     if (!disabled) {
@@ -726,34 +745,68 @@ export function SplitEditor({
                   <legend className="visually-hidden">
                     Assignees for {itemLabel}
                   </legend>
-                  <div className="checkbox-row">
-                    <span className="hint" aria-hidden="true">
-                      Assigned:
-                    </span>
-                    {members.map((m) => {
-                      const assigned = row.assignedUserIds.includes(m.id);
+                  <div className="itemized-row-footer">
+                    <div className="checkbox-row">
+                      <span className="hint" aria-hidden="true">
+                        Assigned:
+                      </span>
+                      {members.map((m) => {
+                        const assigned = row.assignedUserIds.includes(m.id);
+                        return (
+                          <label key={m.id} className="checkbox-pill">
+                            <input
+                              type="checkbox"
+                              aria-invalid="false"
+                              checked={assigned}
+                              onChange={() => {
+                                const nextIds = assigned
+                                  ? row.assignedUserIds.filter((id) => id !== m.id)
+                                  : [...row.assignedUserIds, m.id];
+                                const next = draft.items.map((r) =>
+                                  r.key === row.key
+                                    ? { ...r, assignedUserIds: nextIds }
+                                    : r,
+                                );
+                                emitChange({ ...draft, items: next });
+                              }}
+                            />
+                            <span>{m.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {categories && categories.length > 0 && (() => {
+                      const parentLabel = (parentCategory ?? '').trim() || 'Other';
+                      const rowCat = (row.category ?? '').trim();
+                      const isArchivedCat =
+                        Boolean(rowCat) &&
+                        !categories.some((c) => c.toLowerCase() === rowCat.toLowerCase());
                       return (
-                        <label key={m.id} className="checkbox-pill">
-                          <input
-                            type="checkbox"
-                            aria-invalid="false"
-                            checked={assigned}
-                            onChange={() => {
-                              const nextIds = assigned
-                                ? row.assignedUserIds.filter((id) => id !== m.id)
-                                : [...row.assignedUserIds, m.id];
-                              const next = draft.items.map((r) =>
-                                r.key === row.key
-                                  ? { ...r, assignedUserIds: nextIds }
-                                  : r,
-                              );
-                              emitChange({ ...draft, items: next });
-                            }}
-                          />
-                          <span>{m.name}</span>
-                        </label>
+                        <select
+                          className="input input-compact item-category-select"
+                          aria-label={`Category for ${itemLabel}`}
+                          value={rowCat}
+                          onChange={(e) => {
+                            const next = draft.items.map((r) =>
+                              r.key === row.key ? { ...r, category: e.target.value } : r,
+                            );
+                            emitChange({ ...draft, items: next });
+                          }}
+                        >
+                          <option value="">Same as receipt ({parentLabel})</option>
+                          {isArchivedCat && (
+                            <option value={rowCat}>{rowCat} (archived)</option>
+                          )}
+                          {categories
+                            .filter((c) => c.toLowerCase() !== parentLabel.toLowerCase())
+                            .map((cat) => (
+                              <option key={cat} value={cat}>
+                                {resolveCategoryIcon(cat, categoryIcons)} {cat}
+                              </option>
+                            ))}
+                        </select>
                       );
-                    })}
+                    })()}
                   </div>
                 </fieldset>
               </div>
@@ -774,6 +827,7 @@ export function SplitEditor({
                       dollars: '',
                       quantity: '1',
                       assignedUserIds: members.map((m) => m.id),
+                      category: '',
                     },
                   ],
                 })
@@ -814,6 +868,35 @@ export function SplitEditor({
               />
             </div>
           </div>
+          {categories && categories.length > 0 && (() => {
+            const taxM = parseDecimalToMinor(draft.taxDollars || '0', currency) ?? 0;
+            const tipM = parseDecimalToMinor(draft.tipDollars || '0', currency) ?? 0;
+            const parsedSliceItems = draft.items
+              .map((r) => ({
+                amountMinor: parseDecimalToMinor(r.dollars || '0', currency) ?? 0,
+                category: r.category,
+              }));
+            const mixed = computeDraftCategoryBreakdown(
+              parsedSliceItems,
+              taxM,
+              tipM,
+              parentCategory,
+            );
+            if (mixed.length <= 1) {
+              return null;
+            }
+            return (
+              <div className="mixed-category-summary hint tabular" aria-live="polite">
+                <strong>{mixed.length} categories:</strong>{' '}
+                {mixed
+                  .map(
+                    (sl) =>
+                      `${resolveCategoryIcon(sl.category, categoryIcons)} ${sl.category} ${formatMinor(sl.amount_minor, currency)}`,
+                  )
+                  .join(', ')}
+              </div>
+            );
+          })()}
         </div>
       )}
 

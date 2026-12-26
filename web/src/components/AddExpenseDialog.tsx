@@ -1114,7 +1114,27 @@ function AddExpenseForm({
             className="input"
             aria-invalid="false"
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e) => {
+              const nextCat = e.target.value;
+              setCategory(nextCat);
+              const trimmed = nextCat.trim();
+              if (trimmed) {
+                setSplitDraft((prev) =>
+                  prev.items.some(
+                    (it) => (it.category ?? '').trim().toLowerCase() === trimmed.toLowerCase(),
+                  )
+                    ? {
+                        ...prev,
+                        items: prev.items.map((it) =>
+                          (it.category ?? '').trim().toLowerCase() === trimmed.toLowerCase()
+                            ? { ...it, category: '' }
+                            : it,
+                        ),
+                      }
+                    : prev,
+                );
+              }
+            }}
           >
             <option value="">
               {suggestedCategory
@@ -1250,6 +1270,9 @@ function AddExpenseForm({
                 idPrefix="add-exp-split"
                 disableItemized={isForeign}
                 disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
+                categories={group.categories}
+                parentCategory={category || suggestedCategory || 'Other'}
+                categoryIcons={group.category_icons}
               />
             )}
 

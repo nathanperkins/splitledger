@@ -822,6 +822,7 @@ func (s *server) buildJSONBackupTx(
 			AmountMinor:     it.AmountMinor,
 			Quantity:        int(it.Quantity),
 			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
+			Category:        it.Category,
 		})
 		if itemNamesByExp[it.ExpenseID] == nil {
 			itemNamesByExp[it.ExpenseID] = make(map[string]string)

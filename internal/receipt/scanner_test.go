@@ -257,3 +257,56 @@ func TestScannerBadJSONAndNegativeTotals(t *testing.T) {
 		t.Fatalf("expected warnings for clamped negative totals, got %v", clamped.Warnings)
 	}
 }
+
+func TestScannerItemCategoryNormalizationAndSchema(t *testing.T) {
+	allowed := []string{"Groceries", "Gaming", "Household", "Other"}
+	schema := receiptResponseSchema(allowed)
+	catProp := schema.Properties["items"].Items.Properties["category"]
+	if catProp == nil {
+		t.Fatal("expected category property in receipt response schema items")
+	}
+	if !slices.Equal(catProp.Enum, allowed) {
+		t.Fatalf("schema category enum = %v, want %v", catProp.Enum, allowed)
+	}
+
+	s := NewScanner("fake-api-key", "")
+	s.generateFn = func(_ context.Context, _ string, _ ExtractRequest) ([]byte, error) {
+		return []byte(`{
+			"merchant": "Costco",
+			"date": "2026-12-20",
+			"icon": "🛒",
+			"suggested_tags": ["costco"],
+			"items": [
+				{"name": "Kirkland Milk", "amount_minor": 1000, "quantity": 1, "category": "groceries"},
+				{"name": "Switch Controller", "amount_minor": 6000, "quantity": 1, "category": "gaming"},
+				{"name": "Mystery Box", "amount_minor": 500, "quantity": 1, "category": "InvalidCategory"}
+			],
+			"tax_minor": 500,
+			"tip_minor": 0,
+			"total_minor": 8000
+		}`), nil
+	}
+
+	res, err := s.Extract(context.Background(), ExtractRequest{
+		Data:        []byte("img"),
+		ContentType: "image/jpeg",
+		Categories:  allowed,
+	})
+	if err != nil {
+		t.Fatalf("Extract failed: %v", err)
+	}
+	if res.Items[0].Category != "Groceries" || res.Items[1].Category != "Gaming" || res.Items[2].Category != "" {
+		t.Fatalf("unexpected extracted item categories: %+v", res.Items)
+	}
+
+	collapsed := NormalizeAndCheckWithCategories(res, nil, allowed, "Groceries")
+	if collapsed.Items[0].Category != "" {
+		t.Fatalf("expected item matching parent Groceries to collapse to empty string, got %q", collapsed.Items[0].Category)
+	}
+	if collapsed.Items[1].Category != "Gaming" {
+		t.Fatalf("expected Gaming override preserved, got %q", collapsed.Items[1].Category)
+	}
+	if collapsed.Items[2].Category != "" {
+		t.Fatalf("expected invalid category cleared, got %q", collapsed.Items[2].Category)
+	}
+}

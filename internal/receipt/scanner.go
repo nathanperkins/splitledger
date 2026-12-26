@@ -50,6 +50,7 @@ type LineItem struct {
 	Name        string `json:"name"`
 	AmountMinor int64  `json:"amount_minor"`
 	Quantity    int    `json:"quantity"`
+	Category    string `json:"category,omitempty"`
 }
 
 // ExtractionResult is the structured output returned by a receipt extractor.
@@ -67,12 +68,13 @@ type ExtractionResult struct {
 }
 
 // ExtractRequest provides image bytes, sniffed MIME type, optional client filename hint,
-// and group merchant history for tag suggestions.
+// group merchant history for tag suggestions, and allowed group categories for per-item categorization.
 type ExtractRequest struct {
 	Data            []byte
 	ContentType     string
 	Filename        string
 	MerchantHistory map[string][]string
+	Categories      []string
 }
 
 // Extractor parses a receipt image into structured line items, totals, tags, and warnings.
@@ -132,7 +134,7 @@ func (s *Scanner) Extract(ctx context.Context, req ExtractRequest) (ExtractionRe
 		if s != nil && s.nowFn != nil {
 			now = s.nowFn()
 		}
-		return NormalizeAndCheck(mockExtract(req.Filename, now), req.MerchantHistory), nil
+		return NormalizeAndCheckWithCategories(mockExtract(req.Filename, now), req.MerchantHistory, req.Categories, ""), nil
 	}
 
 	extractCtx, cancel := context.WithTimeout(ctx, extractTimeout)
@@ -156,7 +158,7 @@ func (s *Scanner) Extract(ctx context.Context, req ExtractRequest) (ExtractionRe
 		return ExtractionResult{}, err
 	}
 	parsed.ParserMode = ModeGemini
-	return NormalizeAndCheck(parsed, req.MerchantHistory), nil
+	return NormalizeAndCheckWithCategories(parsed, req.MerchantHistory, req.Categories, ""), nil
 }
 
 func (s *Scanner) getClient() (*genai.Client, error) {
@@ -177,9 +179,17 @@ func (s *Scanner) getClient() (*genai.Client, error) {
 	return client, nil
 }
 
-func receiptResponseSchema() *genai.Schema {
+func receiptResponseSchema(allowedCategories []string) *genai.Schema {
 	minZero := 0.0
 	minOne := 1.0
+	itemCatSchema := &genai.Schema{
+		Type:        genai.TypeString,
+		Description: "Optional category for this line item (omit or leave empty if same as receipt category).",
+	}
+	if len(allowedCategories) > 0 {
+		itemCatSchema.Enum = append([]string(nil), allowedCategories...)
+		itemCatSchema.Description = "Category for this line item chosen strictly from the allowed group categories list."
+	}
 	return &genai.Schema{
 		Type: genai.TypeObject,
 		Properties: map[string]*genai.Schema{
@@ -220,6 +230,7 @@ func receiptResponseSchema() *genai.Schema {
 							Minimum:     &minOne,
 							Description: "Item quantity (integer >= 1).",
 						},
+						"category": itemCatSchema,
 					},
 					Required: []string{"name", "amount_minor", "quantity"},
 				},
@@ -251,7 +262,10 @@ func (s *Scanner) callGemini(ctx context.Context, req ExtractRequest) ([]byte, e
 	}
 
 	autoCont := false
-	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from this receipt image. Do not invent tax or tip if absent; use 0."
+	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from this receipt image. Do not invent tax or tip if absent; use 0. Ensure sum(items.amount_minor) + tax_minor + tip_minor matches total_minor (apply printed line-item discounts directly to the corresponding item amounts)."
+	if len(req.Categories) > 0 {
+		prompt += " For each line item, suggest a category chosen strictly from these allowed group categories: " + strings.Join(req.Categories, ", ") + "."
+	}
 	contents := []*genai.Content{
 		genai.NewContentFromParts([]*genai.Part{
 			genai.NewPartFromText(prompt),
@@ -260,7 +274,7 @@ func (s *Scanner) callGemini(ctx context.Context, req ExtractRequest) ([]byte, e
 	}
 	cfg := &genai.GenerateContentConfig{
 		ResponseMIMEType:      "application/json",
-		ResponseSchema:        receiptResponseSchema(),
+		ResponseSchema:        receiptResponseSchema(req.Categories),
 		AutomaticContinuation: &autoCont,
 	}
 
@@ -321,8 +335,8 @@ func mockExtract(filename string, now time.Time) ExtractionResult {
 		Icon:          "🛒",
 		SuggestedTags: []string{"groceries", "household"},
 		Items: []LineItem{
-			{Name: "Dish Soap", AmountMinor: 1000, Quantity: 1},
-			{Name: "Running Hat", AmountMinor: 3000, Quantity: 1},
+			{Name: "Dish Soap", AmountMinor: 1000, Quantity: 1, Category: "Household"},
+			{Name: "Running Hat", AmountMinor: 3000, Quantity: 1, Category: "Shopping"},
 		},
 		TaxMinor:   400,
 		TipMinor:   0,
@@ -338,6 +352,13 @@ func mockExtract(filename string, now time.Time) ExtractionResult {
 // slices, and appends a mismatch warning whenever sum(items) + tax + tip differs from
 // printed total_minor. It is idempotent so both Scanner and HTTP handlers can safely call it.
 func NormalizeAndCheck(res ExtractionResult, history map[string][]string) ExtractionResult {
+	return NormalizeAndCheckWithCategories(res, history, nil, "")
+}
+
+// NormalizeAndCheckWithCategories behaves like NormalizeAndCheck and additionally
+// validates each extracted line item's suggested category against groupCategories
+// (falling back to "" when omitted, invalid, or matching parentCategory case-insensitively).
+func NormalizeAndCheckWithCategories(res ExtractionResult, history map[string][]string, groupCategories []string, parentCategory string) ExtractionResult {
 	res.Merchant = truncateUTF8Bytes(strings.TrimSpace(res.Merchant), maxMerchantLen)
 	if res.Merchant == "" {
 		res.Merchant = "Receipt"
@@ -390,10 +411,21 @@ func NormalizeAndCheck(res ExtractionResult, history map[string][]string) Extrac
 			warnings = appendUnique(warnings, fmt.Sprintf("Line item %q quantity exceeded %d and was capped.", name, maxItemQuantity))
 			qty = maxItemQuantity
 		}
+		itemCat := ""
+		if strings.TrimSpace(it.Category) != "" {
+			if len(groupCategories) > 0 {
+				if resolved, err := ledger.CanonicalizeItemCategory(it.Category, parentCategory, groupCategories); err == nil {
+					itemCat = resolved
+				}
+			} else if resolved, err := ledger.CanonicalizeItemCategory(it.Category, parentCategory, ledger.DefaultCategories()); err == nil {
+				itemCat = resolved
+			}
+		}
 		cleanItems = append(cleanItems, LineItem{
 			Name:        name,
 			AmountMinor: amt,
 			Quantity:    qty,
+			Category:    itemCat,
 		})
 		itemSum.Add(itemSum, big.NewInt(amt))
 	}

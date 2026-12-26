@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -28,6 +29,13 @@ type ExpenseSplitDTO struct {
 	ShareValue float64 `json:"share_value"`
 }
 
+// ExpenseCategorySliceDTO represents one category's exact allocated minor-unit share
+// of an expense or refund (including proportionally allocated tax/tip).
+type ExpenseCategorySliceDTO struct {
+	Category    string `json:"category"`
+	AmountMinor int64  `json:"amount_minor"`
+}
+
 // ExpenseItemDTO represents a line item attached to an expense.
 type ExpenseItemDTO struct {
 	ID              string   `json:"id,omitempty" maxLength:"128"`
@@ -35,6 +43,7 @@ type ExpenseItemDTO struct {
 	AmountMinor     int64    `json:"amount_minor" minimum:"0"`
 	Quantity        int      `json:"quantity" minimum:"1"`
 	AssignedUserIDs []string `json:"assigned_user_ids" maxItems:"50" required:"false"`
+	Category        string   `json:"category,omitempty" maxLength:"40" doc:"Optional category override matching the group's categories (empty inherits parent expense category)"`
 }
 
 // ReactionGroupDTO aggregates reactions of a single emoji on an expense or comment.
@@ -143,48 +152,49 @@ type HistoryEntryDTO struct {
 
 // ExpenseDetailDTO is the full unified view of an expense returned by CRUD and detail endpoints.
 type ExpenseDetailDTO struct {
-	ID                      string              `json:"id"`
-	GroupID                 string              `json:"group_id"`
-	Payee                   string              `json:"payee"`
-	Description             string              `json:"description"`
-	Icon                    string              `json:"icon"`
-	Category                string              `json:"category"`
-	Tags                    []string            `json:"tags"`
-	Metadata                map[string]string   `json:"metadata"`
-	ExpenseDate             string              `json:"expense_date"`
-	AmountMinor             int64               `json:"amount_minor"`
-	Currency                string              `json:"currency"`
-	OriginalAmountMinor     *int64              `json:"original_amount_minor,omitempty"`
-	OriginalCurrency        string              `json:"original_currency,omitempty"`
-	FXRate                  string              `json:"fx_rate,omitempty"`
-	FXRateDate              string              `json:"fx_rate_date,omitempty"`
-	FXSource                string              `json:"fx_source,omitempty"`
-	PaidByUserID            string              `json:"paid_by_user_id"`
-	PaidByName              string              `json:"paid_by_name"`
-	SplitMode               string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized,personal"`
-	TaxMinor                int64               `json:"tax_minor"`
-	TipMinor                int64               `json:"tip_minor"`
-	ReceiptURI              string              `json:"receipt_uri,omitempty"`
-	DeletedAt               string              `json:"deleted_at,omitempty"`
-	CreatedBy               string              `json:"created_by"`
-	CreatedAt               string              `json:"created_at"`
-	UpdatedAt               string              `json:"updated_at"`
-	UserNetMinor            int64               `json:"user_net_minor"`
-	Splits                  []ExpenseSplitDTO   `json:"splits"`
-	Items                   []ExpenseItemDTO    `json:"items"`
-	Comments                []ExpenseCommentDTO `json:"comments"`
-	Reactions               []ReactionGroupDTO  `json:"reactions"`
-	LatestSnapshot          *ExpenseSnapshotDTO `json:"latest_snapshot,omitempty"`
-	CallerIsParticipant     bool                `json:"caller_is_participant"`
-	SettlementStatus        string              `json:"settlement_status" enum:"settled,partially_settled,open"`
-	SettledParticipantNames []string            `json:"settled_participant_names,omitempty"`
-	OpenParticipantNames    []string            `json:"open_participant_names,omitempty"`
-	OpenAdjustment          *AdjustmentDTO      `json:"open_adjustment,omitempty"`
-	Adjustments             []AdjustmentDTO     `json:"adjustments"`
-	Refunds                 []RefundDTO         `json:"refunds"`
-	RefundableItems         []RefundableItemDTO `json:"refundable_items"`
-	History                 []HistoryEntryDTO   `json:"history"`
-	RecurringRuleID         string              `json:"recurring_rule_id,omitempty"`
+	ID                      string                    `json:"id"`
+	GroupID                 string                    `json:"group_id"`
+	Payee                   string                    `json:"payee"`
+	Description             string                    `json:"description"`
+	Icon                    string                    `json:"icon"`
+	Category                string                    `json:"category"`
+	CategoryBreakdown       []ExpenseCategorySliceDTO `json:"category_breakdown,omitempty" doc:"Exact per-category allocation when an expense spans multiple categories"`
+	Tags                    []string                  `json:"tags"`
+	Metadata                map[string]string         `json:"metadata"`
+	ExpenseDate             string                    `json:"expense_date"`
+	AmountMinor             int64                     `json:"amount_minor"`
+	Currency                string                    `json:"currency"`
+	OriginalAmountMinor     *int64                    `json:"original_amount_minor,omitempty"`
+	OriginalCurrency        string                    `json:"original_currency,omitempty"`
+	FXRate                  string                    `json:"fx_rate,omitempty"`
+	FXRateDate              string                    `json:"fx_rate_date,omitempty"`
+	FXSource                string                    `json:"fx_source,omitempty"`
+	PaidByUserID            string                    `json:"paid_by_user_id"`
+	PaidByName              string                    `json:"paid_by_name"`
+	SplitMode               string                    `json:"split_mode" enum:"equal,exact,percent,shares,itemized,personal"`
+	TaxMinor                int64                     `json:"tax_minor"`
+	TipMinor                int64                     `json:"tip_minor"`
+	ReceiptURI              string                    `json:"receipt_uri,omitempty"`
+	DeletedAt               string                    `json:"deleted_at,omitempty"`
+	CreatedBy               string                    `json:"created_by"`
+	CreatedAt               string                    `json:"created_at"`
+	UpdatedAt               string                    `json:"updated_at"`
+	UserNetMinor            int64                     `json:"user_net_minor"`
+	Splits                  []ExpenseSplitDTO         `json:"splits"`
+	Items                   []ExpenseItemDTO          `json:"items"`
+	Comments                []ExpenseCommentDTO       `json:"comments"`
+	Reactions               []ReactionGroupDTO        `json:"reactions"`
+	LatestSnapshot          *ExpenseSnapshotDTO       `json:"latest_snapshot,omitempty"`
+	CallerIsParticipant     bool                      `json:"caller_is_participant"`
+	SettlementStatus        string                    `json:"settlement_status" enum:"settled,partially_settled,open"`
+	SettledParticipantNames []string                  `json:"settled_participant_names,omitempty"`
+	OpenParticipantNames    []string                  `json:"open_participant_names,omitempty"`
+	OpenAdjustment          *AdjustmentDTO            `json:"open_adjustment,omitempty"`
+	Adjustments             []AdjustmentDTO           `json:"adjustments"`
+	Refunds                 []RefundDTO               `json:"refunds"`
+	RefundableItems         []RefundableItemDTO       `json:"refundable_items"`
+	History                 []HistoryEntryDTO         `json:"history"`
+	RecurringRuleID         string                    `json:"recurring_rule_id,omitempty"`
 }
 
 // EditPreviewDTO describes the post-settlement impact of an edit for one affected member.
@@ -693,6 +703,160 @@ func toDomainItems(items []ExpenseItemDTO) ([]ledger.ExpenseItem, []ExpenseItemD
 	return toDomainItemsPreservingIDs(items, nil)
 }
 
+func expenseItemsSQLToDomain(rows []sqlc.ExpenseItem) []ledger.ExpenseItem {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]ledger.ExpenseItem, len(rows))
+	for i, it := range rows {
+		out[i] = ledger.ExpenseItem{
+			ID:              it.ID,
+			Name:            it.Name,
+			AmountMinor:     it.AmountMinor,
+			Quantity:        int(it.Quantity),
+			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
+			Category:        it.Category,
+		}
+	}
+	return out
+}
+
+func groupItemsByExpense(rows []sqlc.ExpenseItem) map[string][]sqlc.ExpenseItem {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make(map[string][]sqlc.ExpenseItem)
+	for _, it := range rows {
+		out[it.ExpenseID] = append(out[it.ExpenseID], it)
+	}
+	return out
+}
+
+// allocateExpenseCategoriesWithLog wraps ledger.AllocateExpenseCategories and logs a
+// non-PII warning whenever a legacy DB row has stored expense_items whose sum plus tax
+// and tip does not equal amount_minor (falling back strictly to the parent category).
+func allocateExpenseCategoriesWithLog(exp sqlc.Expense, itemRows []sqlc.ExpenseItem, canonicalCat func(string) string) map[string]int64 {
+	domItems := expenseItemsSQLToDomain(itemRows)
+	if len(domItems) > 0 && !ledger.ItemsTotalMatches(domItems, exp.TaxMinor, exp.TipMinor, exp.AmountMinor) {
+		log.Printf(
+			"WARN legacy expense items total mismatch (falling back to parent category): group_id=%s expense_id=%s items_plus_tax_tip=%s amount_minor=%d",
+			exp.GroupID,
+			exp.ID,
+			ledger.SumItemsTotalBig(domItems, exp.TaxMinor, exp.TipMinor).String(),
+			exp.AmountMinor,
+		)
+	}
+	return ledger.AllocateExpenseCategories(exp.Category, exp.AmountMinor, domItems, exp.TaxMinor, exp.TipMinor, canonicalCat)
+}
+
+func categorySlicesToDTO(alloc map[string]int64, parentCategory string) []ExpenseCategorySliceDTO {
+	slices := ledger.SortedCategorySlices(alloc)
+	if len(slices) == 0 {
+		return nil
+	}
+	parent := strings.TrimSpace(parentCategory)
+	if parent == "" {
+		parent = ledger.DefaultFallbackCategory
+	}
+	if len(slices) == 1 && strings.EqualFold(slices[0].Category, parent) {
+		return nil
+	}
+	out := make([]ExpenseCategorySliceDTO, len(slices))
+	for i, sl := range slices {
+		out[i] = ExpenseCategorySliceDTO{
+			Category:    sl.Category,
+			AmountMinor: sl.AmountMinor,
+		}
+	}
+	return out
+}
+
+func makeCanonicalCategoryFn(groupCats []string) func(string) string {
+	canonByLower := make(map[string]string, len(groupCats))
+	for _, c := range groupCats {
+		trimmed := strings.TrimSpace(c)
+		if trimmed != "" {
+			canonByLower[strings.ToLower(trimmed)] = trimmed
+		}
+	}
+	return func(raw string) string {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			c = ledger.DefaultFallbackCategory
+		}
+		if canon, ok := canonByLower[strings.ToLower(c)]; ok {
+			return canon
+		}
+		return c
+	}
+}
+
+func matchesAnyCategorySlice(alloc map[string]int64, filterCategory string) bool {
+	if strings.TrimSpace(filterCategory) == "" {
+		return true
+	}
+	for cat, amt := range alloc {
+		if amt != 0 && matchesCategoryFilter(cat, filterCategory) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchedCategorySliceAmount(alloc map[string]int64, filterCategory string) int64 {
+	if strings.TrimSpace(filterCategory) == "" {
+		return 0
+	}
+	var total int64
+	for cat, amt := range alloc {
+		if matchesCategoryFilter(cat, filterCategory) {
+			total += amt
+		}
+	}
+	return total
+}
+
+func resolvePatchedItemCategory(requested, existingItemCat, parentCategory string, groupCats []string) (string, error) {
+	if containsControlChar(requested) {
+		return "", errors.New("item category must not contain control characters")
+	}
+	cleaned := strings.Join(strings.Fields(requested), " ")
+	if cleaned == "" {
+		return "", nil
+	}
+	parent := strings.TrimSpace(parentCategory)
+	if parent != "" && strings.EqualFold(cleaned, parent) {
+		return "", nil
+	}
+	existing := strings.TrimSpace(existingItemCat)
+	if existing != "" && strings.EqualFold(cleaned, existing) {
+		return existing, nil
+	}
+	return ledger.CanonicalizeItemCategory(cleaned, parent, groupCats)
+}
+
+func normalizeExpenseItemCategories(items []ExpenseItemDTO, existingByID map[string]sqlc.ExpenseItem, parentCategory string, groupCats []string) ([]ExpenseItemDTO, error) {
+	if len(items) == 0 {
+		return items, nil
+	}
+	out := make([]ExpenseItemDTO, len(items))
+	for i, it := range items {
+		existingCat := ""
+		if existingByID != nil {
+			if prev, ok := existingByID[it.ID]; ok {
+				existingCat = prev.Category
+			}
+		}
+		resolved, err := resolvePatchedItemCategory(it.Category, existingCat, parentCategory, groupCats)
+		if err != nil {
+			return nil, fmt.Errorf("item %d (%q): %w", i, it.Name, err)
+		}
+		it.Category = resolved
+		out[i] = it
+	}
+	return out, nil
+}
+
 func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[string]struct{}) ([]ledger.ExpenseItem, []ExpenseItemDTO) {
 	outDomain := make([]ledger.ExpenseItem, len(items))
 	outDTO := make([]ExpenseItemDTO, len(items))
@@ -711,6 +875,7 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 			id = db.NewID()
 		}
 		name := strings.TrimSpace(it.Name)
+		cat := strings.TrimSpace(it.Category)
 		assigned := []string{}
 		if len(it.AssignedUserIDs) > 0 {
 			assigned = make([]string, 0, len(it.AssignedUserIDs))
@@ -726,6 +891,7 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 			AmountMinor:     it.AmountMinor,
 			Quantity:        it.Quantity,
 			AssignedUserIDs: assigned,
+			Category:        cat,
 		}
 		outDTO[i] = ExpenseItemDTO{
 			ID:              id,
@@ -733,6 +899,7 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 			AmountMinor:     it.AmountMinor,
 			Quantity:        it.Quantity,
 			AssignedUserIDs: assigned,
+			Category:        cat,
 		}
 	}
 	return outDomain, outDTO
@@ -767,6 +934,9 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 	for i, it := range items {
 		if containsControlChar(it.Name) {
 			return fmt.Errorf("item %d name must not contain control characters", i)
+		}
+		if containsControlChar(it.Category) {
+			return fmt.Errorf("item %d category must not contain control characters", i)
 		}
 		name := strings.TrimSpace(it.Name)
 		if name == "" {
@@ -817,6 +987,11 @@ func computeSplitsForCreate(
 		return "", ledger.SplitResult{}, nil, err
 	}
 
+	groupCurr := strings.TrimSpace(group.Currency)
+	if groupCurr == "" {
+		groupCurr = ledger.DefaultCurrency
+	}
+
 	mode := strings.TrimSpace(splitMode)
 	if mode == "" {
 		if amountMinor <= 0 {
@@ -830,7 +1005,11 @@ func computeSplitsForCreate(
 			if err := validateOptionalStoredItems(items, members.Set); err != nil {
 				return "", ledger.SplitResult{}, nil, err
 			}
-			_, dtoItems = toDomainItems(items)
+			var domainItems []ledger.ExpenseItem
+			domainItems, dtoItems = toDomainItems(items)
+			if err := ledger.ValidateItemsTotal(domainItems, taxMinor, tipMinor, amountMinor, groupCurr); err != nil {
+				return "", ledger.SplitResult{}, nil, err
+			}
 		}
 		var cfgDTO DefaultSplitConfigDTO
 		if strings.TrimSpace(group.DefaultSplitConfigJson) != "" {
@@ -882,7 +1061,10 @@ func computeSplitsForCreate(
 		if err := validateOptionalStoredItems(items, members.Set); err != nil {
 			return "", ledger.SplitResult{}, nil, err
 		}
-		_, dtoItems = toDomainItems(items)
+		domainItems, dtoItems = toDomainItems(items)
+		if err := ledger.ValidateItemsTotal(domainItems, taxMinor, tipMinor, amountMinor, groupCurr); err != nil {
+			return "", ledger.SplitResult{}, nil, err
+		}
 	}
 
 	in := ledger.SplitInput{
@@ -1060,6 +1242,7 @@ func computeSplitsForPatch(
 					AmountMinor:     it.AmountMinor,
 					Quantity:        int(it.Quantity),
 					AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
+					Category:        it.Category,
 				})
 			}
 			in.Items, dtoItems = toDomainItemsPreservingIDs(existingDTO, allowedExistingIDs)
@@ -1070,15 +1253,29 @@ func computeSplitsForPatch(
 		}
 	}
 
-	if lm != ledger.SplitItemized && p.Items != nil {
-		itemsReplaced = true
-		if len(p.Items) > 0 {
-			if err := validateOptionalStoredItems(p.Items, members.Set); err != nil {
+	expCurr := strings.TrimSpace(existing.Currency)
+	if expCurr == "" {
+		expCurr = ledger.DefaultCurrency
+	}
+	if lm != ledger.SplitItemized {
+		if p.Items != nil {
+			itemsReplaced = true
+			if len(p.Items) > 0 {
+				if err := validateOptionalStoredItems(p.Items, members.Set); err != nil {
+					return "", ledger.SplitResult{}, nil, 0, 0, false, err
+				}
+				var domainItems []ledger.ExpenseItem
+				domainItems, dtoItems = toDomainItemsPreservingIDs(p.Items, allowedExistingIDs)
+				if err := ledger.ValidateItemsTotal(domainItems, taxMinor, tipMinor, amount, expCurr); err != nil {
+					return "", ledger.SplitResult{}, nil, 0, 0, false, err
+				}
+			} else {
+				dtoItems = nil
+			}
+		} else if len(existingItems) > 0 && (p.AmountMinor != nil || p.TaxMinor != nil || p.TipMinor != nil) {
+			if err := ledger.ValidateItemsTotal(expenseItemsSQLToDomain(existingItems), taxMinor, tipMinor, amount, expCurr); err != nil {
 				return "", ledger.SplitResult{}, nil, 0, 0, false, err
 			}
-			_, dtoItems = toDomainItemsPreservingIDs(p.Items, allowedExistingIDs)
-		} else {
-			dtoItems = nil
 		}
 	}
 
@@ -1699,6 +1896,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			Name:            it.Name,
 			AmountMinor:     it.AmountMinor,
 			Quantity:        int(it.Quantity),
+			Category:        it.Category,
 			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 		})
 		itemNames[it.ID] = it.Name
@@ -2286,6 +2484,13 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		recurringRuleID = exp.RecurringRuleID.String
 	}
 
+	var canonicalCat func(string) string
+	if grp, err := q.GetGroupByID(ctx, groupID); err == nil {
+		canonicalCat = makeCanonicalCategoryFn(parseGroupCategoriesJSON(grp.CategoriesJson))
+	}
+	catAlloc := allocateExpenseCategoriesWithLog(exp, itemRows, canonicalCat)
+	categoryBreakdown := categorySlicesToDTO(catAlloc, expCategory)
+
 	return ExpenseDetailDTO{
 		ID:                      exp.ID,
 		GroupID:                 exp.GroupID,
@@ -2293,6 +2498,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		Description:             exp.Description,
 		Icon:                    exp.Icon,
 		Category:                expCategory,
+		CategoryBreakdown:       categoryBreakdown,
 		Tags:                    parseTagsJSON(exp.TagsJson),
 		Metadata:                parseMetadataJSON(exp.MetadataJson),
 		ExpenseDate:             exp.ExpenseDate,

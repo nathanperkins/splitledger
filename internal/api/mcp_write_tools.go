@@ -82,6 +82,7 @@ func mcpExpenseItemSchema() map[string]any {
 			"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Line item total decimal amount (NOT unit price; e.g. \"10.00\" for 2x$5.00)."},
 			"quantity":    map[string]any{"type": "integer", "minimum": 1, "description": "Quantity (defaults to 1)."},
 			"assigned_to": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Group members (user_id, email, or unique display name) sharing this item."},
+			"category":    map[string]any{"type": "string", "description": "Optional per-item category override matching the group's configured categories (on update, omit to preserve the item's existing category, or pass \"\" to clear and inherit the parent expense category)."},
 		},
 		"required":             []string{"name", "amount"},
 		"additionalProperties": false,
@@ -405,6 +406,7 @@ type mcpExpenseItemEntry struct {
 	Amount     json.RawMessage `json:"amount"`
 	Quantity   *int            `json:"quantity,omitempty"`
 	AssignedTo []string        `json:"assigned_to,omitempty"`
+	Category   *string         `json:"category,omitempty"`
 }
 
 func isRawJSONSet(raw json.RawMessage) bool {
@@ -640,7 +642,7 @@ func parseMCPSplits(mode string, entries []mcpSplitEntry, members groupMembersDa
 	return out, nil
 }
 
-func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, currency string) ([]ExpenseItemDTO, error) {
+func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, currency string, existingByID map[string]sqlc.ExpenseItem) ([]ExpenseItemDTO, error) {
 	if len(entries) > maxExpenseItems {
 		return nil, fmt.Errorf("at most %d items are allowed per expense", maxExpenseItems)
 	}
@@ -691,12 +693,29 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 			}
 			assigned = append(assigned, m.ID)
 		}
+		var itemCat string
+		if it.Category == nil {
+			if itemID != "" && existingByID != nil {
+				if prev, ok := existingByID[itemID]; ok {
+					itemCat = prev.Category
+				}
+			}
+		} else if *it.Category != "" {
+			if containsControlChar(*it.Category) {
+				return nil, fmt.Errorf("items[%d].category must not contain control characters", i)
+			}
+			itemCat = strings.Join(strings.Fields(*it.Category), " ")
+			if utf8.RuneCountInString(itemCat) > ledger.MaxCategoryRunes {
+				return nil, fmt.Errorf("items[%d].category must be at most %d characters", i, ledger.MaxCategoryRunes)
+			}
+		}
 		out = append(out, ExpenseItemDTO{
 			ID:              itemID,
 			Name:            name,
 			AmountMinor:     amtMinor,
 			Quantity:        qty,
 			AssignedUserIDs: assigned,
+			Category:        itemCat,
 		})
 	}
 	return out, nil
@@ -716,7 +735,7 @@ func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, 
 
 	items := make([]map[string]any, 0, len(detail.Items))
 	for _, it := range detail.Items {
-		items = append(items, map[string]any{
+		entry := map[string]any{
 			"id":                it.ID,
 			"name":              it.Name,
 			"amount_minor":      it.AmountMinor,
@@ -724,7 +743,11 @@ func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, 
 			"quantity":          it.Quantity,
 			"assigned_to":       it.AssignedUserIDs,
 			"assigned_to_names": mcpAssignedUserNames(it.AssignedUserIDs, memberNames),
-		})
+		}
+		if it.Category != "" {
+			entry["category"] = it.Category
+		}
+		items = append(items, entry)
 	}
 
 	payload := map[string]any{
@@ -753,6 +776,9 @@ func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, 
 		"splits":             splits,
 		"items":              items,
 		"url":                mcpExpenseURL(s.publicURL, groupID, detail.ID),
+	}
+	if len(detail.CategoryBreakdown) > 0 {
+		payload["category_breakdown"] = formatMCPCategoryBreakdown(detail.CategoryBreakdown, detail.Currency)
 	}
 	if detail.DeletedAt != "" {
 		payload["deleted_at"] = detail.DeletedAt
@@ -875,7 +901,7 @@ func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcp
 
 	var items []ExpenseItemDTO
 	if hasItems {
-		items, err = parseMCPItems(in.Items, gctx.members, inputCurr)
+		items, err = parseMCPItems(in.Items, gctx.members, inputCurr, nil)
 		if err != nil {
 			return fail("validation_error", err.Error())
 		}
@@ -1225,7 +1251,26 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 
 	// Preserve distinction between omitted items (nil) and explicit clear ([]).
 	if in.Items != nil {
-		items, err := parseMCPItems(in.Items, gctx.members, gctx.groupCurrency)
+		var existingByID map[string]sqlc.ExpenseItem
+		for _, it := range in.Items {
+			if strings.TrimSpace(it.ID) != "" && it.Category == nil {
+				existingByID = make(map[string]sqlc.ExpenseItem)
+				if err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+					rows, err := q.ListExpenseItems(ctx, existing.ID)
+					if err != nil {
+						return err
+					}
+					for _, row := range rows {
+						existingByID[row.ID] = row
+					}
+					return nil
+				}); err != nil {
+					return fail("internal_error", "failed to load existing line items")
+				}
+				break
+			}
+		}
+		items, err := parseMCPItems(in.Items, gctx.members, gctx.groupCurrency, existingByID)
 		if err != nil {
 			return fail("validation_error", err.Error())
 		}

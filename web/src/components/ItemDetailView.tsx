@@ -1155,9 +1155,19 @@ export function ItemDetailView({
                     {detail.split_mode === 'personal' && (
                       <span className="badge">Personal</span>
                     )}
-                    {detail.category && (
+                    {detail.category_breakdown && detail.category_breakdown.length > 1 ? (
+                      detail.category_breakdown.map((sl) => (
+                        <span
+                          key={sl.category}
+                          className="badge badge-category tabular"
+                        >
+                          {resolveItemIcon('', sl.category, groupCategoryIcons)} {sl.category}{' '}
+                          {formatMinor(sl.amount_minor, detail.currency || groupCurrency)}
+                        </span>
+                      ))
+                    ) : detail.category ? (
                       <span className="badge badge-category">{detail.category}</span>
-                    )}
+                    ) : null}
                     {detail.tags.map((t) => (
                       <span key={t} className="badge">
                         #{t}
@@ -1604,7 +1614,27 @@ export function ItemDetailView({
                   className="input"
                   aria-invalid="false"
                   value={editCategory}
-                  onChange={(e) => setEditCategory(e.target.value)}
+                  onChange={(e) => {
+                    const nextCat = e.target.value;
+                    setEditCategory(nextCat);
+                    const trimmed = nextCat.trim();
+                    if (trimmed) {
+                      setEditSplit((prev) =>
+                        prev.items.some(
+                          (it) => (it.category ?? '').trim().toLowerCase() === trimmed.toLowerCase(),
+                        )
+                          ? {
+                              ...prev,
+                              items: prev.items.map((it) =>
+                                (it.category ?? '').trim().toLowerCase() === trimmed.toLowerCase()
+                                  ? { ...it, category: '' }
+                                  : it,
+                              ),
+                            }
+                          : prev,
+                      );
+                    }
+                  }}
                 >
                   {isArchivedCategory && (
                     <option value={detail.category}>
@@ -1675,6 +1705,9 @@ export function ItemDetailView({
               idPrefix="edit-split"
               disableItemized={editIsForeign}
               disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
+              categories={categoryList}
+              parentCategory={editCategory || detail.category || 'Other'}
+              categoryIcons={groupCategoryIcons}
             />
 
             {previewNote && (
@@ -1836,7 +1869,15 @@ export function ItemDetailView({
                   return (
                     <tr key={it.id ?? idx}>
                       <td>
-                        <div>{it.name}</div>
+                        <div className="flex-wrap">
+                          <span>{it.name}</span>
+                          {it.category &&
+                            it.category.toLowerCase() !== (detail.category || '').toLowerCase() && (
+                              <span className="badge badge-category">
+                                {resolveItemIcon('', it.category, groupCategoryIcons)} {it.category}
+                              </span>
+                            )}
+                        </div>
                         {refInfo && (anyItemRefunded || detail.refunds.length > 0) && (
                           <div style={{ marginTop: '0.2rem' }}>
                             {refInfo.remaining_quantity === 0 ? (

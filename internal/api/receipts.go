@@ -303,12 +303,15 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+
 		// Run extraction before persisting so extractor failures never leave orphan blobs or DB rows.
 		extracted, err = extractor.Extract(r.Context(), receipt.ExtractRequest{
 			Data:            data,
 			ContentType:     sniffedType,
 			Filename:        filenameHint,
 			MerchantHistory: history,
+			Categories:      groupCats,
 		})
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
@@ -323,9 +326,6 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			writeProblemError(w, http.StatusBadGateway, "receipt scanning failed; please try again or enter items manually")
 			return
 		}
-		extracted = receipt.NormalizeAndCheck(extracted, history)
-
-		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
 		suggestedCategory, _ = ledger.SuggestCategoryFromFields(
 			extracted.Merchant,
 			"",
@@ -333,6 +333,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			buildCategoryHistory(activeExps),
 			groupCats,
 		)
+		extracted = receipt.NormalizeAndCheckWithCategories(extracted, history, groupCats, suggestedCategory)
 	} else {
 		extracted = receipt.ExtractionResult{
 			Icon:          "",

@@ -9,6 +9,10 @@ import {
   type ReceiptConfigDTO,
   type ScanReceiptResponse,
 } from '../api/client';
+import {
+  computeDraftCategoryBreakdown,
+  resolveCategoryIcon,
+} from '../lib/categories';
 import { todayPlainDate } from '../lib/dates';
 import { formatExpenseTitle } from '../lib/expenseLabel';
 import {
@@ -62,6 +66,7 @@ interface DraftReceiptItem {
   dollars: string;
   quantity: string;
   assignedUserIds: string[];
+  category: string;
 }
 
 function buildGroupDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
@@ -328,6 +333,7 @@ function ScanReceiptFlow({
         dollars: it.dollars,
         quantity: it.quantity,
         assignedUserIds: [...it.assignedUserIds].sort(),
+        category: it.category,
       })),
     });
 
@@ -434,13 +440,24 @@ function ScanReceiptFlow({
     setAmountDollars(initialTotal > 0 ? minorToInputValue(initialTotal, groupCurrency) : '');
 
     setItems(
-      res.items.map((it) => ({
-        key: makeItemKey(),
-        name: it.name,
-        dollars: minorToInputValue(it.amount_minor, groupCurrency),
-        quantity: String(it.quantity || 1),
-        assignedUserIds: memberIds.slice(),
-      })),
+      res.items.map((it) => {
+        const rawItemCat = (it.category ?? '').trim();
+        const matchedItemCat = rawItemCat
+          ? group.categories.find((c) => c.toLowerCase() === rawItemCat.toLowerCase()) ?? ''
+          : '';
+        const collapsedCat =
+          matchedItemCat && matchedCat && matchedItemCat.toLowerCase() === matchedCat.toLowerCase()
+            ? ''
+            : matchedItemCat;
+        return {
+          key: makeItemKey(),
+          name: it.name,
+          dollars: minorToInputValue(it.amount_minor, groupCurrency),
+          quantity: String(it.quantity || 1),
+          assignedUserIds: memberIds.slice(),
+          category: collapsedCat,
+        };
+      }),
     );
   };
 
@@ -531,6 +548,7 @@ function ScanReceiptFlow({
           dollars: '',
           quantity: '1',
           assignedUserIds: memberIds.slice(),
+          category: '',
         },
       ]);
     }
@@ -590,6 +608,7 @@ function ScanReceiptFlow({
         dollars: '',
         quantity: '1',
         assignedUserIds: memberIds.slice(),
+        category: '',
       },
     ]);
   };
@@ -606,6 +625,7 @@ function ScanReceiptFlow({
     amountMinor: number;
     quantity: number;
     assignedUserIds: string[];
+    category: string;
   }> = [];
 
   if (scan) {
@@ -640,6 +660,7 @@ function ScanReceiptFlow({
         amountMinor: cents,
         quantity: Number.parseInt(qtyRaw, 10),
         assignedUserIds: isItemizedMode ? row.assignedUserIds : [],
+        category: row.category.trim(),
       });
     }
   }
@@ -684,6 +705,14 @@ function ScanReceiptFlow({
       validationError = `Enter a total amount greater than ${formatMinor(0, groupCurrency)}.`;
     } else if (compiledNonItemized?.error) {
       validationError = compiledNonItemized.error;
+    } else if (parsedItems.length > 0 && parsedTaxMinor !== null && parsedTipMinor !== null) {
+      const itemsPlusExtra =
+        parsedItems.reduce((acc, it) => acc + it.amountMinor, 0) +
+        parsedTaxMinor +
+        parsedTipMinor;
+      if (splitDraft.mode !== 'personal' && itemsPlusExtra !== parsedAmountMinor) {
+        validationError = `Line items + tax + tip (${formatMinor(itemsPlusExtra, groupCurrency)}) must match total amount (${formatMinor(parsedAmountMinor, groupCurrency)}). Adjust item amounts to reflect discounts/coupons, or remove line items.`;
+      }
     }
   }
 
@@ -744,6 +773,7 @@ function ScanReceiptFlow({
           amount_minor: it.amountMinor,
           quantity: it.quantity,
           assigned_user_ids: it.assignedUserIds,
+          ...(it.category ? { category: it.category } : {}),
         })),
       };
     }
@@ -772,6 +802,7 @@ function ScanReceiptFlow({
         amount_minor: it.amountMinor,
         quantity: it.quantity,
         assigned_user_ids: [],
+        ...(it.category ? { category: it.category } : {}),
       })),
     };
   };
@@ -1484,7 +1515,24 @@ function ScanReceiptFlow({
                 className="input"
                 disabled={saving || scanning}
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  setCategory(nextCat);
+                  const trimmed = (nextCat || scan?.suggested_category || '').trim();
+                  if (trimmed) {
+                    setItems((prev) =>
+                      prev.some(
+                        (r) => (r.category ?? '').trim().toLowerCase() === trimmed.toLowerCase(),
+                      )
+                        ? prev.map((r) =>
+                            (r.category ?? '').trim().toLowerCase() === trimmed.toLowerCase()
+                              ? { ...r, category: '' }
+                              : r,
+                          )
+                        : prev,
+                    );
+                  }
+                }}
               >
                 <option value="">Auto (suggest)</option>
                 {group.categories.map((cat) => (
@@ -1622,36 +1670,65 @@ function ScanReceiptFlow({
                         </button>
                       </div>
 
-                      <div className="receipt-chip-row" role="group" aria-label={`Assign ${itemLabel}`}>
-                        <span className="hint" aria-hidden="true">
-                          Split:
-                        </span>
-                        {group.members.map((m) => {
-                          const pressed = row.assignedUserIds.includes(m.id);
-                          return (
+                      <div className="itemized-row-footer">
+                        <div className="receipt-chip-row" role="group" aria-label={`Assign ${itemLabel}`}>
+                          <span className="hint" aria-hidden="true">
+                            Split:
+                          </span>
+                          {group.members.map((m) => {
+                            const pressed = row.assignedUserIds.includes(m.id);
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                className="chip"
+                                aria-pressed={pressed}
+                                disabled={saving || scanning}
+                                onClick={() => toggleMember(row.key, m.id)}
+                              >
+                                {m.name}
+                              </button>
+                            );
+                          })}
+                          {group.members.length > 1 && (
                             <button
-                              key={m.id}
                               type="button"
                               className="chip"
-                              aria-pressed={pressed}
+                              aria-pressed={allSelected}
                               disabled={saving || scanning}
-                              onClick={() => toggleMember(row.key, m.id)}
+                              onClick={() => toggleSharedAll(row.key)}
                             >
-                              {m.name}
+                              Shared
                             </button>
+                          )}
+                        </div>
+                        {group.categories.length > 0 && (() => {
+                          const parentLabel = category || scan?.suggested_category || 'Other';
+                          return (
+                            <select
+                              className="input input-compact item-category-select"
+                              aria-label={`Category for ${itemLabel}`}
+                              disabled={saving || scanning}
+                              value={row.category}
+                              onChange={(e) =>
+                                setItems((prev) =>
+                                  prev.map((r) =>
+                                    r.key === row.key ? { ...r, category: e.target.value } : r,
+                                  ),
+                                )
+                              }
+                            >
+                              <option value="">Same as receipt ({parentLabel})</option>
+                              {group.categories
+                                .filter((c) => c.toLowerCase() !== parentLabel.toLowerCase())
+                                .map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {resolveCategoryIcon(cat, group.category_icons)} {cat}
+                                  </option>
+                                ))}
+                            </select>
                           );
-                        })}
-                        {group.members.length > 1 && (
-                          <button
-                            type="button"
-                            className="chip"
-                            aria-pressed={allSelected}
-                            disabled={saving || scanning}
-                            onClick={() => toggleSharedAll(row.key)}
-                          >
-                            Shared
-                          </button>
-                        )}
+                        })()}
                       </div>
                     </fieldset>
                   );
@@ -1691,6 +1768,29 @@ function ScanReceiptFlow({
                   />
                 </div>
               </div>
+
+              {(() => {
+                const mixed = computeDraftCategoryBreakdown(
+                  parsedItems,
+                  parsedTaxMinor ?? 0,
+                  parsedTipMinor ?? 0,
+                  category || scan?.suggested_category || 'Other',
+                );
+                if (mixed.length <= 1) {
+                  return null;
+                }
+                return (
+                  <div className="mixed-category-summary hint tabular" aria-live="polite">
+                    <strong>{mixed.length} categories:</strong>{' '}
+                    {mixed
+                      .map(
+                        (sl) =>
+                          `${resolveCategoryIcon(sl.category, group.category_icons)} ${sl.category} ${formatMinor(sl.amount_minor, groupCurrency)}`,
+                      )
+                      .join(', ')}
+                  </div>
+                );
+              })()}
 
               {validationError ? (
                 <div className="alert alert-danger" role="alert">
@@ -1824,11 +1924,64 @@ function ScanReceiptFlow({
                             ×
                           </button>
                         </div>
+                        {splitDraft.mode !== 'personal' && group.categories.length > 0 && (() => {
+                          const parentLabel = category || scan?.suggested_category || 'Other';
+                          return (
+                            <div className="itemized-row-footer">
+                              <span className="hint" aria-hidden="true">Category:</span>
+                              <select
+                                className="input input-compact item-category-select"
+                                aria-label={`Category for ${itemLabel}`}
+                                disabled={saving || scanning}
+                                value={row.category}
+                                onChange={(e) =>
+                                  setItems((prev) =>
+                                    prev.map((r) =>
+                                      r.key === row.key ? { ...r, category: e.target.value } : r,
+                                    ),
+                                  )
+                                }
+                              >
+                                <option value="">Same as receipt ({parentLabel})</option>
+                                {group.categories
+                                  .filter((c) => c.toLowerCase() !== parentLabel.toLowerCase())
+                                  .map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {resolveCategoryIcon(cat, group.category_icons)} {cat}
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}
                 </div>
               )}
+
+              {splitDraft.mode !== 'personal' && (() => {
+                const mixed = computeDraftCategoryBreakdown(
+                  parsedItems,
+                  parsedTaxMinor ?? 0,
+                  parsedTipMinor ?? 0,
+                  category || scan?.suggested_category || 'Other',
+                );
+                if (mixed.length <= 1) {
+                  return null;
+                }
+                return (
+                  <div className="mixed-category-summary hint tabular" aria-live="polite">
+                    <strong>{mixed.length} categories:</strong>{' '}
+                    {mixed
+                      .map(
+                        (sl) =>
+                          `${resolveCategoryIcon(sl.category, group.category_icons)} ${sl.category} ${formatMinor(sl.amount_minor, groupCurrency)}`,
+                      )
+                      .join(', ')}
+                  </div>
+                );
+              })()}
 
               {(items.length > 0 ||
                 parsedTaxMinor === null ||

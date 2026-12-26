@@ -1886,6 +1886,23 @@
         },
         "type": "object"
       },
+      "ExpenseCategorySliceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "amount_minor"
+        ],
+        "type": "object"
+      },
       "ExpenseCommentDTO": {
         "additionalProperties": false,
         "properties": {
@@ -1967,6 +1984,16 @@
           },
           "category": {
             "type": "string"
+          },
+          "category_breakdown": {
+            "description": "Exact per-category allocation when an expense spans multiple categories",
+            "items": {
+              "$ref": "#/components/schemas/ExpenseCategorySliceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "comments": {
             "items": {
@@ -2352,6 +2379,11 @@
               "array",
               "null"
             ]
+          },
+          "category": {
+            "description": "Optional category override matching the group's categories (empty inherits parent expense category)",
+            "maxLength": 40,
+            "type": "string"
           },
           "id": {
             "maxLength": 128,
@@ -4162,6 +4194,15 @@
           "category": {
             "type": "string"
           },
+          "category_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseCategorySliceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "comment_count": {
             "format": "int64",
             "type": "integer"
@@ -5365,6 +5406,15 @@
           "category": {
             "type": "string"
           },
+          "category_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseCategorySliceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "checkpoint_id": {
             "type": "string"
           },
@@ -6044,6 +6094,15 @@
           "category": {
             "type": "string"
           },
+          "category_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseCategorySliceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "description": {
             "type": "string"
           },
@@ -6120,6 +6179,15 @@
           },
           "category": {
             "type": "string"
+          },
+          "category_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseCategorySliceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "credited_minor": {
             "format": "int64",
@@ -6218,6 +6286,16 @@
           "category": {
             "type": "string"
           },
+          "category_breakdown": {
+            "description": "Exact per-category allocation when an expense or refund spans multiple categories",
+            "items": {
+              "$ref": "#/components/schemas/ExpenseCategorySliceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "confirmed_refunds_minor": {
             "format": "int64",
             "type": "integer"
@@ -6236,6 +6314,11 @@
           },
           "expense_id": {
             "type": "string"
+          },
+          "filtered_category_minor": {
+            "description": "Exact minor-unit slice matching active_category when this item spans multiple categories",
+            "format": "int64",
+            "type": "integer"
           },
           "fx_rate": {
             "type": "string"

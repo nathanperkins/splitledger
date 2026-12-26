@@ -878,14 +878,14 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 	for i := range tooMany {
 		tooMany[i] = mcpExpenseItemEntry{Name: "x", Amount: json.RawMessage(`"1.00"`)}
 	}
-	if _, err := parseMCPItems(tooMany, members, "USD"); err == nil {
+	if _, err := parseMCPItems(tooMany, members, "USD", nil); err == nil {
 		t.Fatalf("expected error for > maxExpenseItems items")
 	}
 	bigQty := maxExpenseItemQty + 1
-	if _, err := parseMCPItems([]mcpExpenseItemEntry{{Name: "x", Amount: json.RawMessage(`"1.00"`), Quantity: &bigQty}}, members, "USD"); err == nil {
+	if _, err := parseMCPItems([]mcpExpenseItemEntry{{Name: "x", Amount: json.RawMessage(`"1.00"`), Quantity: &bigQty}}, members, "USD", nil); err == nil {
 		t.Fatalf("expected error for quantity > maxExpenseItemQty")
 	}
-	if _, err := parseMCPItems([]mcpExpenseItemEntry{{Name: "bad\x00name", Amount: json.RawMessage(`"1.00"`)}}, members, "USD"); err == nil {
+	if _, err := parseMCPItems([]mcpExpenseItemEntry{{Name: "bad\x00name", Amount: json.RawMessage(`"1.00"`)}}, members, "USD", nil); err == nil {
 		t.Fatalf("expected error for control char in item name")
 	}
 

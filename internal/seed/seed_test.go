@@ -251,7 +251,7 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		if l.SettledCount != 13 {
 			t.Errorf("Household %s settled_count = %d, want 13", name, l.SettledCount)
 		}
-		// Costco non-itemized receipt with stored line items summing to 9000 + 800 tax - 1000 coupon = 8800.
+		// Costco non-itemized receipt with stored line items summing to 8000 + 800 tax = 8800.
 		if name == "Alex" {
 			var costcoID string
 			for _, exp := range l.OpenExpenses {
@@ -277,8 +277,8 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 				for _, it := range detail.Items {
 					itemSum += it.AmountMinor
 				}
-				if itemSum != 9000 {
-					t.Errorf("Costco item sum = %d, want 9000", itemSum)
+				if itemSum != 8000 {
+					t.Errorf("Costco item sum = %d, want 8000", itemSum)
 				}
 			}
 		}

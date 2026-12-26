@@ -623,39 +623,76 @@ type mcpSearchExpenseFilter struct {
 	Cursor         *mcpCursorPayload
 }
 
+type mcpCategoryBreakdownEntry struct {
+	Category        string `json:"category"`
+	AmountMinor     int64  `json:"amount_minor"`
+	AmountFormatted string `json:"amount_formatted"`
+}
+
+func formatMCPCategoryBreakdown(slices []ExpenseCategorySliceDTO, currency string) []mcpCategoryBreakdownEntry {
+	if len(slices) == 0 {
+		return nil
+	}
+	out := make([]mcpCategoryBreakdownEntry, len(slices))
+	for i, sl := range slices {
+		out[i] = mcpCategoryBreakdownEntry{
+			Category:        sl.Category,
+			AmountMinor:     sl.AmountMinor,
+			AmountFormatted: formatMCPMoney(sl.AmountMinor, currency),
+		}
+	}
+	return out
+}
+
+func (item mcpSearchItem) categorySlicesOrDefault() []ExpenseCategorySliceDTO {
+	if len(item.CategoryBreakdown) > 0 {
+		out := make([]ExpenseCategorySliceDTO, len(item.CategoryBreakdown))
+		for i, sl := range item.CategoryBreakdown {
+			out[i] = ExpenseCategorySliceDTO{Category: sl.Category, AmountMinor: sl.AmountMinor}
+		}
+		return out
+	}
+	cat := strings.TrimSpace(item.Category)
+	if cat == "" {
+		cat = ledger.DefaultFallbackCategory
+	}
+	return []ExpenseCategorySliceDTO{{Category: cat, AmountMinor: item.AmountMinor}}
+}
+
 type mcpSearchItem struct {
-	ItemType                     string   `json:"item_type"`
-	ID                           string   `json:"id"`
-	ParentExpenseID              string   `json:"parent_expense_id,omitempty"`
-	Date                         string   `json:"date"`
-	Payee                        string   `json:"payee,omitempty"`
-	Description                  string   `json:"description,omitempty"`
-	Note                         string   `json:"note,omitempty"`
-	Title                        string   `json:"title"`
-	Category                     string   `json:"category"`
-	Tags                         []string `json:"tags"`
-	AmountMinor                  int64    `json:"amount_minor"`
-	Currency                     string   `json:"currency"`
-	AmountFormatted              string   `json:"amount_formatted"`
-	OriginalAmountMinor          *int64   `json:"original_amount_minor,omitempty"`
-	OriginalCurrency             string   `json:"original_currency,omitempty"`
-	PaidByUserID                 string   `json:"paid_by_user_id"`
-	PaidByName                   string   `json:"paid_by_name"`
-	SplitMode                    string   `json:"split_mode,omitempty"`
-	Status                       string   `json:"status,omitempty"`
-	RefundStatus                 string   `json:"refund_status,omitempty"`
-	HasReceipt                   *bool    `json:"has_receipt,omitempty"`
-	CommentCount                 *int     `json:"comment_count,omitempty"`
-	RefundCount                  *int     `json:"refund_count,omitempty"`
-	RecurringRuleID              string   `json:"recurring_rule_id,omitempty"`
-	UserNetMinor                 int64    `json:"user_net_minor"`
-	UserNetFormatted             string   `json:"user_net_formatted"`
-	Settled                      bool     `json:"settled"`
-	HasOpenAdjustment            bool     `json:"has_open_adjustment,omitempty"`
-	OpenAdjustmentDeltaMinor     int64    `json:"open_adjustment_delta_minor,omitempty"`
-	OpenAdjustmentDeltaFormatted string   `json:"open_adjustment_delta_formatted,omitempty"`
-	CreatedAt                    string   `json:"created_at"`
-	URL                          string   `json:"url,omitempty"`
+	ItemType                     string                      `json:"item_type"`
+	ID                           string                      `json:"id"`
+	ParentExpenseID              string                      `json:"parent_expense_id,omitempty"`
+	Date                         string                      `json:"date"`
+	Payee                        string                      `json:"payee,omitempty"`
+	Description                  string                      `json:"description,omitempty"`
+	Note                         string                      `json:"note,omitempty"`
+	Title                        string                      `json:"title"`
+	Category                     string                      `json:"category"`
+	CategoryBreakdown            []mcpCategoryBreakdownEntry `json:"category_breakdown,omitempty"`
+	Tags                         []string                    `json:"tags"`
+	AmountMinor                  int64                       `json:"amount_minor"`
+	Currency                     string                      `json:"currency"`
+	AmountFormatted              string                      `json:"amount_formatted"`
+	OriginalAmountMinor          *int64                      `json:"original_amount_minor,omitempty"`
+	OriginalCurrency             string                      `json:"original_currency,omitempty"`
+	PaidByUserID                 string                      `json:"paid_by_user_id"`
+	PaidByName                   string                      `json:"paid_by_name"`
+	SplitMode                    string                      `json:"split_mode,omitempty"`
+	Status                       string                      `json:"status,omitempty"`
+	RefundStatus                 string                      `json:"refund_status,omitempty"`
+	HasReceipt                   *bool                       `json:"has_receipt,omitempty"`
+	CommentCount                 *int                        `json:"comment_count,omitempty"`
+	RefundCount                  *int                        `json:"refund_count,omitempty"`
+	RecurringRuleID              string                      `json:"recurring_rule_id,omitempty"`
+	UserNetMinor                 int64                       `json:"user_net_minor"`
+	UserNetFormatted             string                      `json:"user_net_formatted"`
+	Settled                      bool                        `json:"settled"`
+	HasOpenAdjustment            bool                        `json:"has_open_adjustment,omitempty"`
+	OpenAdjustmentDeltaMinor     int64                       `json:"open_adjustment_delta_minor,omitempty"`
+	OpenAdjustmentDeltaFormatted string                      `json:"open_adjustment_delta_formatted,omitempty"`
+	CreatedAt                    string                      `json:"created_at"`
+	URL                          string                      `json:"url,omitempty"`
 }
 
 type mcpSearchCategorySummary struct {
@@ -690,7 +727,7 @@ type mcpSearchSummary struct {
 	ByPayer                  []mcpSearchPayerSummary    `json:"by_payer"`
 }
 
-func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr string) mcpSearchSummary {
+func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr, filterCategory string) mcpSearchSummary {
 	var (
 		expenseCount        int
 		refundCount         int
@@ -698,6 +735,7 @@ func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr string) mcpSearc
 		confirmedRefunds    int64
 		pendingRefundsMinor int64
 	)
+	filterCat := strings.TrimSpace(filterCategory)
 
 	type catEntry struct {
 		category   string
@@ -732,32 +770,43 @@ func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr string) mcpSearc
 	}
 
 	for _, item := range matched {
+		allSlices := item.categorySlicesOrDefault()
+		var itemSlices []ExpenseCategorySliceDTO
+		var matchedMinor int64
+		if filterCat != "" {
+			for _, sl := range allSlices {
+				if matchesCategoryFilter(sl.Category, filterCat) {
+					itemSlices = append(itemSlices, sl)
+					matchedMinor += sl.AmountMinor
+				}
+			}
+		} else {
+			itemSlices = allSlices
+			matchedMinor = item.AmountMinor
+		}
+
 		if item.ItemType == "expense" {
 			expenseCount++
-			grossMinor += item.AmountMinor
-			cat := strings.TrimSpace(item.Category)
-			if cat == "" {
-				cat = ledger.DefaultFallbackCategory
+			grossMinor += matchedMinor
+			for _, sl := range itemSlices {
+				ce := ensureCat(sl.Category)
+				ce.count++
+				ce.totalMinor += sl.AmountMinor
 			}
-			ce := ensureCat(cat)
-			ce.count++
-			ce.totalMinor += item.AmountMinor
 
 			pe := ensurePayer(item.PaidByUserID, item.PaidByName)
 			pe.count++
-			pe.totalMinor += item.AmountMinor
+			pe.totalMinor += matchedMinor
 		} else if item.ItemType == "refund" {
 			refundCount++
 			if item.Status == string(ledger.RefundPending) {
-				pendingRefundsMinor += item.AmountMinor
+				pendingRefundsMinor += matchedMinor
 			} else {
-				confirmedRefunds += item.AmountMinor
-				cat := strings.TrimSpace(item.Category)
-				if cat == "" {
-					cat = ledger.DefaultFallbackCategory
+				confirmedRefunds += matchedMinor
+				for _, sl := range itemSlices {
+					ce := ensureCat(sl.Category)
+					ce.totalMinor -= sl.AmountMinor
 				}
-				ce := ensureCat(cat)
-				ce.totalMinor -= item.AmountMinor
 			}
 		}
 	}
@@ -950,6 +999,25 @@ func (s *server) searchGroupItemsMCPTx(
 	if err != nil {
 		return nil, 0, mcpSearchSummary{}, "", false, nil, err
 	}
+	allItemRows, err := q.ListGroupExpenseItems(ctx, group.ID)
+	if err != nil {
+		return nil, 0, mcpSearchSummary{}, "", false, nil, err
+	}
+	itemsByExp := groupItemsByExpense(allItemRows)
+	groupCatCanonical := make(map[string]string)
+	for _, c := range parseGroupCategoriesJSON(group.CategoriesJson) {
+		groupCatCanonical[strings.ToLower(c)] = c
+	}
+	canonicalCat := func(raw string) string {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			c = ledger.DefaultFallbackCategory
+		}
+		if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
+			return canon
+		}
+		return c
+	}
 	win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, callerID, now)
 	if err != nil {
 		return nil, 0, mcpSearchSummary{}, "", false, nil, err
@@ -1013,11 +1081,9 @@ func (s *server) searchGroupItemsMCPTx(
 		if f.DateTo != "" && exp.ExpenseDate > f.DateTo {
 			continue
 		}
-		cat := strings.TrimSpace(exp.Category)
-		if cat == "" {
-			cat = ledger.DefaultFallbackCategory
-		}
-		if !matchesCategoryFilter(cat, f.Category) {
+		cat := canonicalCat(exp.Category)
+		expAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
+		if !matchesAnyCategorySlice(expAlloc, f.Category) {
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
@@ -1026,6 +1092,11 @@ func (s *server) searchGroupItemsMCPTx(
 		}
 		if f.Query != "" {
 			fields := append([]string{exp.Payee, exp.Description, cat}, commentsByExp[exp.ID]...)
+			for sliceCat := range expAlloc {
+				if !strings.EqualFold(sliceCat, cat) {
+					fields = append(fields, sliceCat)
+				}
+			}
 			fields = appendAmountSearchCandidates(fields, exp.AmountMinor, exp.Currency)
 			fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
 			if !matchesQueryFilter(f.Query, fields...) {
@@ -1064,6 +1135,7 @@ func (s *server) searchGroupItemsMCPTx(
 			Description:         exp.Description,
 			Title:               expenseDisplayTitle(exp.Payee, exp.Description),
 			Category:            cat,
+			CategoryBreakdown:   formatMCPCategoryBreakdown(categorySlicesToDTO(expAlloc, cat), exp.Currency),
 			Tags:                tags,
 			AmountMinor:         exp.AmountMinor,
 			Currency:            exp.Currency,
@@ -1120,18 +1192,26 @@ func (s *server) searchGroupItemsMCPTx(
 			parentVisible := hasParent && !parent.DeletedAt.Valid && expStateByID[r.ExpenseID].visible
 			var parentExpID, parentPayee, parentDesc, cat, itemURL string
 			var tags []string
+			var rAlloc map[string]int64
+			domR := refundModelToDomain(r)
 			if parentVisible {
 				parentExpID = r.ExpenseID
 				parentPayee = parent.Payee
 				parentDesc = parent.Description
-				cat = strings.TrimSpace(parent.Category)
-				if cat == "" {
-					cat = ledger.DefaultFallbackCategory
-				}
+				cat = canonicalCat(parent.Category)
 				tags = parseTagsJSON(parent.TagsJson)
 				itemURL = mcpExpenseURL(s.publicURL, group.ID, r.ExpenseID)
+				rAlloc = ledger.AllocateRefundCategories(
+					cat,
+					parent.AmountMinor,
+					expenseItemsSQLToDomain(itemsByExp[r.ExpenseID]),
+					parent.TaxMinor,
+					parent.TipMinor,
+					domR,
+					canonicalCat,
+				)
 			}
-			if f.Category != "" && (!parentVisible || !matchesCategoryFilter(cat, f.Category)) {
+			if f.Category != "" && (!parentVisible || !matchesAnyCategorySlice(rAlloc, f.Category)) {
 				continue
 			}
 			if f.Tag != "" && (!parentVisible || !matchesTagFilter(tags, f.Tag)) {
@@ -1148,7 +1228,6 @@ func (s *server) searchGroupItemsMCPTx(
 				}
 			}
 
-			domR := refundModelToDomain(r)
 			var userNet int64
 			if domR.ReceivedByUserID == callerID || domR.CreditedByUser[callerID] != 0 {
 				userNet = ledger.RefundUserNet(domR, callerID)
@@ -1156,34 +1235,39 @@ func (s *server) searchGroupItemsMCPTx(
 			if tags == nil {
 				tags = []string{}
 			}
+			var refBreakdown []mcpCategoryBreakdownEntry
+			if parentVisible {
+				refBreakdown = formatMCPCategoryBreakdown(categorySlicesToDTO(rAlloc, cat), r.Currency)
+			}
 			matched = append(matched, mcpSearchItem{
-				ItemType:         "refund",
-				ID:               r.ID,
-				ParentExpenseID:  parentExpID,
-				Date:             r.RefundDate,
-				Payee:            parentPayee,
-				Description:      r.Description,
-				Note:             r.Note,
-				Title:            r.Description,
-				Category:         cat,
-				Tags:             tags,
-				AmountMinor:      r.AmountMinor,
-				Currency:         r.Currency,
-				AmountFormatted:  formatMCPMoney(r.AmountMinor, r.Currency),
-				PaidByUserID:     r.ReceivedByUserID,
-				PaidByName:       members.Names[r.ReceivedByUserID],
-				Status:           r.Status,
-				RefundStatus:     r.Status,
-				UserNetMinor:     userNet,
-				UserNetFormatted: formatMCPSignedMoney(userNet, r.Currency),
-				Settled:          settled,
-				CreatedAt:        r.CreatedAt,
-				URL:              itemURL,
+				ItemType:          "refund",
+				CategoryBreakdown: refBreakdown,
+				ID:                r.ID,
+				ParentExpenseID:   parentExpID,
+				Date:              r.RefundDate,
+				Payee:             parentPayee,
+				Description:       r.Description,
+				Note:              r.Note,
+				Title:             r.Description,
+				Category:          cat,
+				Tags:              tags,
+				AmountMinor:       r.AmountMinor,
+				Currency:          r.Currency,
+				AmountFormatted:   formatMCPMoney(r.AmountMinor, r.Currency),
+				PaidByUserID:      r.ReceivedByUserID,
+				PaidByName:        members.Names[r.ReceivedByUserID],
+				Status:            r.Status,
+				RefundStatus:      r.Status,
+				UserNetMinor:      userNet,
+				UserNetFormatted:  formatMCPSignedMoney(userNet, r.Currency),
+				Settled:           settled,
+				CreatedAt:         r.CreatedAt,
+				URL:               itemURL,
 			})
 		}
 	}
 
-	summary := computeMCPSearchSummary(matched, groupCurr)
+	summary := computeMCPSearchSummary(matched, groupCurr, f.Category)
 
 	if f.SortBy == "amount" {
 		slices.SortFunc(matched, func(a, b mcpSearchItem) int {
@@ -1319,7 +1403,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 
 		items := make([]map[string]any, 0, len(detail.Items))
 		for _, it := range detail.Items {
-			items = append(items, map[string]any{
+			entry := map[string]any{
 				"id":                it.ID,
 				"name":              it.Name,
 				"amount_minor":      it.AmountMinor,
@@ -1327,7 +1411,11 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 				"quantity":          it.Quantity,
 				"assigned_to":       it.AssignedUserIDs,
 				"assigned_to_names": mcpAssignedUserNames(it.AssignedUserIDs, members.Names),
-			})
+			}
+			if it.Category != "" {
+				entry["category"] = it.Category
+			}
+			items = append(items, entry)
 		}
 
 		refunds := make([]map[string]any, 0, len(detail.Refunds))
@@ -1390,6 +1478,9 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 			"updated_at":                detail.UpdatedAt,
 			"mcp_window":                win.Meta(),
 			"url":                       mcpExpenseURL(s.publicURL, group.ID, detail.ID),
+		}
+		if len(detail.CategoryBreakdown) > 0 {
+			payload["category_breakdown"] = formatMCPCategoryBreakdown(detail.CategoryBreakdown, detail.Currency)
 		}
 		if detail.OriginalAmountMinor != nil && detail.OriginalCurrency != "" {
 			payload["original_amount_minor"] = *detail.OriginalAmountMinor
@@ -1592,6 +1683,11 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 		if err != nil {
 			return err
 		}
+		itemRows, err := q.ListGroupExpenseItems(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		itemsByExp := groupItemsByExpense(itemRows)
 		refunds, err := q.ListGroupRefunds(ctx, group.ID)
 		if err != nil {
 			return err
@@ -1612,7 +1708,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 		monthEntries := make([]map[string]any, 0, len(monthList))
 		for _, ym := range monthList {
 			allMonthSet[ym] = struct{}{}
-			ms := computeSpendingSummaryFromRows(group, exps, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag, involvement)
+			ms := computeSpendingSummaryFromRows(group, exps, itemsByExp, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag, involvement)
 			monthEntries = append(monthEntries, map[string]any{
 				"month":                       ym,
 				"gross_spend_minor":           ms.GrossSpendMinor,
@@ -1632,7 +1728,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			})
 		}
 
-		totalSum := computeSpendingSummaryFromRows(group, exps, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag, involvement)
+		totalSum := computeSpendingSummaryFromRows(group, exps, itemsByExp, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag, involvement)
 		payload = map[string]any{
 			"group_id":             group.ID,
 			"group_name":           group.Name,

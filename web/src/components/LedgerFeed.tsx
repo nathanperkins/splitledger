@@ -827,9 +827,23 @@ export function LedgerFeed({
             {exp.split_mode === 'personal' && (
               <span className="badge">Personal</span>
             )}
-            {exp.category && (
+            {exp.category_breakdown && exp.category_breakdown.length > 1 ? (
+              <span
+                className="badge badge-category badge-category-mixed"
+                title={exp.category_breakdown
+                  .map(
+                    (sl) =>
+                      `${sl.category} ${formatMinor(sl.amount_minor, exp.currency || groupCurrency)}`,
+                  )
+                  .join(' · ')}
+              >
+                {exp.category_breakdown
+                  .map((sl) => `${resolveItemIcon('', sl.category, groupCategoryIcons)} ${sl.category}`)
+                  .join(' · ')}
+              </span>
+            ) : exp.category ? (
               <span className="badge badge-category">{exp.category}</span>
-            )}
+            ) : null}
             {exp.comment_count > 0 && (() => {
               const commentLabel = `${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`;
               return (
@@ -1010,9 +1024,23 @@ export function LedgerFeed({
               Object.values(item.splits ?? {}).filter((v) => v > 0).length <= 1 && (
                 <span className="badge">Personal</span>
               )}
-            {item.category && (
+            {item.category_breakdown && item.category_breakdown.length > 1 ? (
+              <span
+                className="badge badge-category badge-category-mixed"
+                title={item.category_breakdown
+                  .map(
+                    (sl) =>
+                      `${sl.category} ${formatMinor(sl.amount_minor, groupCurrency)}`,
+                  )
+                  .join(' · ')}
+              >
+                {item.category_breakdown
+                  .map((sl) => `${resolveItemIcon('', sl.category, groupCategoryIcons)} ${sl.category}`)
+                  .join(' · ')}
+              </span>
+            ) : item.category ? (
               <span className="badge badge-category">{item.category}</span>
-            )}
+            ) : null}
             {item.removed_above_line ? (
               <span className="badge badge-danger">Removed above line</span>
             ) : hasAdj ? (
