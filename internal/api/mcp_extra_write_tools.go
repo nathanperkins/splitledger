@@ -509,7 +509,7 @@ WHERE id = ? AND group_id = ? AND deleted_at IS NULL`,
 		}
 		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
 		afterState := buildRefundAuditState(updated, splitRes.CreditedByUser)
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -1016,7 +1016,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 			"note":          targetSt.Note,
 			"checkpoints":   cpLabels,
 		}
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "settlement",

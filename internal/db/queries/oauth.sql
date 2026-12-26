@@ -120,10 +120,16 @@ WHERE (revoked_at IS NOT NULL AND revoked_at <= ?)
 -- name: DeleteUnusedOAuthClients :execrows
 DELETE FROM oauth_clients
 WHERE last_used_at IS NULL
-  AND created_at <= ?
+  AND oauth_clients.created_at <= ?
   AND NOT EXISTS (
       SELECT 1 FROM oauth_pending_auths p
       WHERE p.client_id = oauth_clients.id AND p.expires_at > ?
   )
   AND NOT EXISTS (SELECT 1 FROM oauth_auth_codes c WHERE c.client_id = oauth_clients.id)
   AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.client_id = oauth_clients.id);
+
+-- name: GetOAuthClientNameByGrantID :one
+SELECT c.client_name
+FROM oauth_tokens t
+INNER JOIN oauth_clients c ON c.id = t.client_id
+WHERE t.id = ?;

@@ -1020,7 +1020,7 @@ func (s *server) handleUpdateRecurringRule(ctx context.Context, in *updateRecurr
 		updatedRule = recurringRuleToDTO(updated, members.Names, asOf)
 		updatedRule.InstanceCount = counts[updated.ID]
 
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "recurring",
@@ -1319,7 +1319,7 @@ func (s *server) handleAttachExpenseToRecurring(ctx context.Context, in *attachE
 			RecurringRuleTitle:    ruleTitle,
 			PreviousRecurringRule: prevRuleID,
 		}
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -1517,7 +1517,7 @@ func (s *server) handleBulkAttachExpensesToRecurring(ctx context.Context, in *bu
 				RecurringRuleTitle:    ruleTitle,
 				PreviousRecurringRule: p.prevRuleID,
 			}
-			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "expense",
@@ -1539,7 +1539,7 @@ func (s *server) handleBulkAttachExpensesToRecurring(ctx context.Context, in *bu
 				ReassignedCount:    reassignedCount,
 				Expenses:           bulkItems,
 			}
-			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "recurring",
@@ -1649,7 +1649,7 @@ func (s *server) handleDetachExpenseFromRecurring(ctx context.Context, in *detac
 			ExpenseID:             exp.ID,
 			PreviousRecurringRule: rule.ID,
 		}
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -1788,7 +1788,7 @@ func (s *server) handleBulkDetachExpensesFromRecurring(ctx context.Context, in *
 				ExpenseID:             exp.ID,
 				PreviousRecurringRule: rule.ID,
 			}
-			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "expense",
@@ -1809,7 +1809,7 @@ func (s *server) handleBulkDetachExpensesFromRecurring(ctx context.Context, in *
 				Count:              len(pending),
 				Expenses:           bulkItems,
 			}
-			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "recurring",
@@ -2033,7 +2033,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			return err
 		}
 
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "recurring",
@@ -2232,7 +2232,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 		}
 		summary := fmt.Sprintf("%s confirmed recurring %s (%s)", caller.Name, expenseDisplayTitle(rule.Payee, rule.Description), ledger.FormatMinorCurrency(splitRes.TotalMinor, rule.Currency))
 		pushBody = summary
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -2258,7 +2258,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			}); err != nil {
 				return err
 			}
-			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "expense",
@@ -2373,7 +2373,7 @@ func (s *server) handleSkipRecurring(ctx context.Context, in *skipRecurringInput
 		beforeRule.InstanceCount = counts[rule.ID]
 		updatedRule = recurringRuleToDTO(advanced, members.Names, asOf)
 		updatedRule.InstanceCount = counts[advanced.ID]
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "recurring",
@@ -2453,7 +2453,7 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 		beforeRule.InstanceCount = counts[rule.ID]
 		updatedRule = recurringRuleToDTO(stopped, members.Names, asOf)
 		updatedRule.InstanceCount = counts[stopped.ID]
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "recurring",

@@ -381,6 +381,12 @@ func (s *server) mcpListActivityEvents(ctx context.Context, _ *mcp.CallToolReque
 					"summary":       l.Summary,
 					"created_at":    l.CreatedAt,
 				}
+				if l.Source.Valid && l.Source.String != "" {
+					ev["source"] = l.Source.String
+				}
+				if l.OauthClientName.Valid && l.OauthClientName.String != "" {
+					ev["oauth_client_name"] = l.OauthClientName.String
+				}
 				if beforeStr != "" {
 					ev["before_json"] = beforeStr
 				}

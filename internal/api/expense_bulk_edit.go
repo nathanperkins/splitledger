@@ -544,7 +544,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 				afterState.Category = p.nextCategory
 				afterState.Tags = p.nextTags
 				afterState.Metadata = p.nextMeta
-				if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+				if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 					ID:          db.NewID(),
 					GroupID:     group.ID,
 					EntityType:  "expense",
@@ -578,7 +578,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 						PreviousRecurringRule: prevRuleID,
 					}
 					recurringSummary = fmt.Sprintf("%s linked %s to recurring %s", caller.Name, expTitle, targetRuleTitle)
-					if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+					if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 						ID:          db.NewID(),
 						GroupID:     group.ID,
 						EntityType:  "expense",
@@ -607,7 +607,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 						label = "recurring bill"
 					}
 					recurringSummary = fmt.Sprintf("%s unlinked %s from recurring %s", caller.Name, expTitle, label)
-					if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+					if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 						ID:          db.NewID(),
 						GroupID:     group.ID,
 						EntityType:  "expense",
@@ -726,7 +726,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 				RecurringRuleTitle: targetRuleTitle,
 				Expenses:           bulkItems,
 			}
-			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "expense",

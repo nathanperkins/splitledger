@@ -78,6 +78,12 @@
           "id": {
             "type": "string"
           },
+          "oauth_client_name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
           "summary": {
             "type": "string"
           }
@@ -7464,6 +7470,17 @@
             "schema": {
               "description": "Year-month filter (YYYY-MM)",
               "maxLength": 7,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Activity source filter (all, web, mcp)",
+            "explode": false,
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "description": "Activity source filter (all, web, mcp)",
+              "maxLength": 16,
               "type": "string"
             }
           },

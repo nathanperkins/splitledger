@@ -17,12 +17,12 @@ export type ActivityGroupActionBucket =
   | 'comment_created';
 
 /**
- * Activity item shape accepted by the grouper. Optional `source` and `agent_name`
- * fields are reserved for Issue #225 so manual vs. AI edits stay cleanly separated.
+ * Activity item shape accepted by the grouper. Optional `source` and
+ * `oauth_client_name` fields keep manual vs. AI agent edits cleanly separated.
  */
 export type GroupableActivity = ActivityLogDTO & {
   source?: string | null;
-  agent_name?: string | null;
+  oauth_client_name?: string | null;
 };
 
 export interface ActivityFeedSingleEntry {
@@ -37,6 +37,8 @@ export interface ActivityFeedGroupEntry {
   group_id: string;
   actor_user_id: string;
   actor_name: string;
+  source?: string;
+  oauth_client_name?: string;
   action_bucket: ActivityGroupActionBucket;
   action_label: string;
   badge_class: string;
@@ -207,9 +209,24 @@ export function getGroupableActionBucket(
 }
 
 /**
+ * Returns a compact provenance label (`via <ClientName>` or `via AI`) for
+ * activity entries created by an AI agent over MCP/OAuth, or null otherwise.
+ */
+export function formatActivityAgentLabel(item: {
+  source?: string | null;
+  oauth_client_name?: string | null;
+}): string | null {
+  if ((item.source ?? '').trim().toLowerCase() !== 'mcp') {
+    return null;
+  }
+  const clientName = (item.oauth_client_name ?? '').trim();
+  return clientName ? `via ${clientName}` : 'via AI';
+}
+
+/**
  * Builds the grouping key for consecutive burst coalescing.
- * Includes optional `source` and `agent_name` fields (Issue #225) so manual
- * vs. AI agent activity automatically stays in separate groups when present.
+ * Includes `source` and `oauth_client_name` fields (Issue #225) so manual
+ * vs. AI agent activity (and distinct OAuth clients) stay in separate groups.
  */
 export function buildActivityGroupKey(
   item: GroupableActivity,
@@ -217,14 +234,14 @@ export function buildActivityGroupKey(
   yearMonth: string,
 ): string {
   const source = (item.source ?? '').trim().toLowerCase();
-  const agentName = (item.agent_name ?? '').trim().toLowerCase();
+  const clientName = (item.oauth_client_name ?? '').trim().toLowerCase();
   return [
     item.group_id.trim(),
     item.actor_user_id.trim(),
     actionBucket,
     yearMonth,
     source,
-    agentName,
+    clientName,
   ].join('\0');
 }
 
@@ -407,6 +424,12 @@ function flushBurst(
     oldest_created_at: oldest.created_at,
     items: burst.items,
   };
+  if (newest.source && newest.source.trim()) {
+    entry.source = newest.source.trim();
+  }
+  if (newest.oauth_client_name && newest.oauth_client_name.trim()) {
+    entry.oauth_client_name = newest.oauth_client_name.trim();
+  }
   if (sharedHighlight) {
     entry.shared_highlight = sharedHighlight;
   }

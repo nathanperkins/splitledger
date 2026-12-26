@@ -9,16 +9,18 @@ import (
 )
 
 type ActivityLog struct {
-	ID          string         `json:"id"`
-	GroupID     string         `json:"group_id"`
-	EntityType  string         `json:"entity_type"`
-	EntityID    string         `json:"entity_id"`
-	Action      string         `json:"action"`
-	ActorUserID string         `json:"actor_user_id"`
-	Summary     string         `json:"summary"`
-	BeforeJson  sql.NullString `json:"before_json"`
-	AfterJson   sql.NullString `json:"after_json"`
-	CreatedAt   string         `json:"created_at"`
+	ID              string         `json:"id"`
+	GroupID         string         `json:"group_id"`
+	EntityType      string         `json:"entity_type"`
+	EntityID        string         `json:"entity_id"`
+	Action          string         `json:"action"`
+	ActorUserID     string         `json:"actor_user_id"`
+	Summary         string         `json:"summary"`
+	BeforeJson      sql.NullString `json:"before_json"`
+	AfterJson       sql.NullString `json:"after_json"`
+	CreatedAt       string         `json:"created_at"`
+	Source          sql.NullString `json:"source"`
+	OauthClientName sql.NullString `json:"oauth_client_name"`
 }
 
 type Adjustment struct {
@@ -278,6 +280,21 @@ type OauthToken struct {
 	RevokedAt        sql.NullString `json:"revoked_at"`
 	CreatedAt        string         `json:"created_at"`
 	LastUsedAt       sql.NullString `json:"last_used_at"`
+}
+
+type PendingPushNotification struct {
+	GroupID      string         `json:"group_id"`
+	ActorUserID  string         `json:"actor_user_id"`
+	FirstAt      string         `json:"first_at"`
+	SendAfter    string         `json:"send_after"`
+	EventCount   int64          `json:"event_count"`
+	ActorName    string         `json:"actor_name"`
+	GroupName    string         `json:"group_name"`
+	Title        string         `json:"title"`
+	Body         string         `json:"body"`
+	Url          string         `json:"url"`
+	Tag          string         `json:"tag"`
+	UserUrlsJson sql.NullString `json:"user_urls_json"`
 }
 
 type PushSubscription struct {

@@ -762,7 +762,7 @@ func (s *server) applyGroupDetailsUpdateTx(
 		afterState.Categories,
 	)
 
-	if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+	if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 		ID:          db.NewID(),
 		GroupID:     group.ID,
 		EntityType:  "group",
@@ -956,7 +956,7 @@ func (s *server) handleUpdateGroupDefaultSplit(ctx context.Context, in *updateDe
 		groupName = updated.Name
 		pushBody = fmt.Sprintf("%s changed %s default split to %s", caller.Name, updated.Name, newDesc)
 
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "group",
