@@ -32,9 +32,10 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		"add_refund",
 		"record_settlement",
 		"confirm_recurring_bill",
+		"update_group_categories",
 	}
 
-	// 1. Read-write token exposes all 9 write tools with expected annotations.
+	// 1. Read-write token exposes all 10 write tools with expected annotations.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -103,7 +104,7 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		t.Fatalf("found %d write tools (%v), want %d", len(foundWrite), foundWrite, len(allWriteTools))
 	}
 
-	// 2. Read-only token omits ALL 9 write tools from tools/list.
+	// 2. Read-only token omits ALL 10 write tools from tools/list.
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 	roRec := h.postMCP(t, roTok, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
@@ -748,6 +749,7 @@ func TestMCPWriteToolsRejectNonMemberGroup(t *testing.T) {
 		{"add_refund", map[string]any{"group_id": privateGroup, "expense_id": expID, "mode": "full"}},
 		{"record_settlement", map[string]any{"group_id": privateGroup, "from_member": "Sam", "to_member": "Alex", "amount": "10.00"}},
 		{"confirm_recurring_bill", map[string]any{"group_id": privateGroup, "rule_id": "r1", "expected_run_date": "2026-12-15"}},
+		{"update_group_categories", map[string]any{"group_id": privateGroup, "add": []string{"Pets"}}},
 	}
 
 	for _, tc := range cases {

@@ -279,6 +279,13 @@ func mcpGroupLedgerURL(publicURL, groupID string) string {
 	return publicURL + "/groups/" + url.PathEscape(groupID) + "/ledger"
 }
 
+func mcpGroupSettingsURL(publicURL, groupID string) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + groupSettingsURL(groupID)
+}
+
 func mcpExpenseURL(publicURL, groupID, expenseID string) string {
 	if publicURL == "" {
 		return ""
