@@ -885,7 +885,7 @@ export function LedgerFeed({
             received
           </span>
           <span
-            className={`card-amount tabular${notInvolved ? ' muted' : isPending ? ' tone-warn' : ''}`}
+            className={`card-amount tabular${notInvolved || isPending ? ' muted' : ''}`}
             aria-hidden="true"
           >
             {amountLabel}

@@ -2972,11 +2972,6 @@ dialog::backdrop {
 }
 
 /* Linked Refund Cards (Ledger & Item Detail) */
-.ledger-card-refund-pending {
-  border: 1.5px dashed var(--color-warn-border);
-  background-color: var(--color-surface);
-}
-
 .ledger-card-refund-confirmed {
   border: 1.5px solid var(--color-ok-border);
   background-color: var(--color-surface);
@@ -3060,6 +3055,75 @@ dialog::backdrop {
   font-weight: 750;
 }
 
+.ledger-card.ledger-card-refund-pending {
+  background-color: var(--color-surface-subtle);
+  border-width: 1px;
+  border-color: var(--color-border);
+  border-style: dashed;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .date-badge {
+  opacity: 0.86;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row {
+  font-weight: 550;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row > span:first-child {
+  opacity: 0.72;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-left > .card-meta,
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-ledger-verb,
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .refund-card-footer .card-meta {
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .badge:where(:not(.badge-warn)) {
+  background-color: transparent;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .badge-warn {
+  background-color: var(--color-warn-bg);
+  border-color: color-mix(in srgb, var(--color-warn-border) 55%, var(--color-border));
+  color: var(--color-warn-fg);
+  font-weight: 550;
+  opacity: 0.92;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .user-avatar {
+  opacity: 0.68;
+  filter: grayscale(0.5);
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-amount {
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-refund-pending:hover,
+.ledger-card.ledger-card-refund-pending:has(:focus-visible) {
+  background-color: var(--color-surface);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.ledger-card.ledger-card-refund-pending.ledger-card-selected {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.ledger-card.ledger-card-refund-pending:is(:hover, :has(:focus-visible), .ledger-card-selected) .card-amount {
+  color: var(--color-text);
+  font-weight: 750;
+}
+
 .card-non-participant-label {
   font-family: var(--font-sans);
   font-size: 0.75rem;
@@ -3081,7 +3145,53 @@ dialog::backdrop {
 }
 
 .refund-detail-pending {
-  border: 1.5px dashed var(--color-warn-border);
+  background-color: var(--color-surface-subtle);
+  border: 1px dashed var(--color-border);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-title-row {
+  font-weight: 550;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-title-row > span:first-child {
+  opacity: 0.72;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-left > .card-meta,
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-net {
+  opacity: 0.9;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .badge:where(:not(.badge-warn)) {
+  background-color: transparent;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .badge-warn {
+  border-color: color-mix(in srgb, var(--color-warn-border) 55%, var(--color-border));
+  font-weight: 550;
+  opacity: 0.92;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-amount {
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.refund-detail-pending:hover,
+.refund-detail-pending:has(:focus-visible) {
+  background-color: var(--color-bg);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.refund-detail-pending:is(:hover, :has(:focus-visible)) .card-amount {
+  color: var(--color-text);
+  font-weight: 750;
 }
 
 .refund-detail-confirmed {
@@ -3095,6 +3205,14 @@ dialog::backdrop {
   gap: 0.4rem;
   padding-top: 0.4rem;
   border-top: 1px solid var(--color-border);
+}
+
+.refund-detail-pending .refund-detail-actions {
+  border-top-style: dashed;
+}
+
+.refund-detail-pending:is(:hover, :has(:focus-visible)) .refund-detail-actions {
+  border-top-style: solid;
 }
 
 /* Add Refund Dialog */
@@ -5404,6 +5522,7 @@ dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .btn,
   .ledger-card,
+  .refund-detail-pending,
   .ledger-view-toggle-btn,
   .settlement-pill-btn,
   .spending-bar-fill,
@@ -5779,6 +5898,11 @@ dialog::backdrop {
 @media (forced-colors: active) {
   .card,
   .ledger-card,
+  .ledger-card.ledger-card-non-participant,
+  .ledger-card.ledger-card-refund-pending,
+  .refund-detail-card,
+  .refund-detail-pending,
+  .refund-detail-confirmed,
   .top-header,
   .app-menu-trigger,
   .app-menu-panel,
@@ -5806,6 +5930,11 @@ dialog::backdrop {
   .activity-source-track,
   dialog {
     border-color: CanvasText;
+  }
+  .ledger-card.ledger-card-non-participant:is(:hover, :has(:focus-visible)),
+  .ledger-card.ledger-card-refund-pending:is(:hover, :has(:focus-visible)),
+  .refund-detail-pending:is(:hover, :has(:focus-visible)) {
+    border-color: Highlight;
   }
   .activity-batch-item-btn:hover {
     border-color: ButtonText;
@@ -5851,7 +5980,22 @@ dialog::backdrop {
   .ledger-card.ledger-card-non-participant .badge,
   .ledger-card.ledger-card-non-participant .user-avatar,
   .ledger-card.ledger-card-non-participant .card-amount,
-  .ledger-card.ledger-card-non-participant .reaction-pill {
+  .ledger-card.ledger-card-non-participant .reaction-pill,
+  .ledger-card.ledger-card-refund-pending .date-badge,
+  .ledger-card.ledger-card-refund-pending .card-title-row > span:first-child,
+  .ledger-card.ledger-card-refund-pending .card-left > .card-meta,
+  .ledger-card.ledger-card-refund-pending .card-ledger-verb,
+  .ledger-card.ledger-card-refund-pending .refund-card-footer .card-meta,
+  .ledger-card.ledger-card-refund-pending .badge,
+  .ledger-card.ledger-card-refund-pending .badge-warn,
+  .ledger-card.ledger-card-refund-pending .user-avatar,
+  .ledger-card.ledger-card-refund-pending .card-amount,
+  .refund-detail-pending .card-title-row > span:first-child,
+  .refund-detail-pending .card-left > .card-meta,
+  .refund-detail-pending .card-net,
+  .refund-detail-pending .badge,
+  .refund-detail-pending .badge-warn,
+  .refund-detail-pending .card-amount {
     opacity: 1;
     filter: none;
   }
@@ -6326,7 +6470,8 @@ dialog::backdrop {
 @media (forced-colors: active) {
   .bulk-action-bar,
   .ledger-card-selected,
-  .ledger-card.ledger-card-non-participant.ledger-card-selected {
+  .ledger-card.ledger-card-non-participant.ledger-card-selected,
+  .ledger-card.ledger-card-refund-pending.ledger-card-selected {
     border-color: Highlight;
   }
 }
