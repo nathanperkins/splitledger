@@ -163,7 +163,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mpage.get_by_role("button", name="← Back").click()
             expect(m_rec).to_be_visible()
 
-            # Mobile Spending view check (Export buttons only; Recurring Bills moved to Settings)
+            # Mobile Spending view check (Export buttons only; Recurring Bills moved to Recurring tab)
             mpage.get_by_role("tab", name="Spending").click()
             expect(mpage.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             navigate_spending_to_month(mpage, "2026-12")
@@ -172,10 +172,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(mpage.locator("#recurring-bills-section")).to_have_count(0)
             assert_no_horizontal_overflow(mpage, "mobile-spending-export")
 
-            mpage.get_by_role("tab", name="Settings").click()
+            mpage.get_by_role("tab", name="Recurring").click()
+            expect(mpage.locator("#panel-recurring")).to_be_visible()
             expect(mpage.locator("#recurring-bills-section")).to_be_visible()
             expect(mpage.locator(".recurring-row").filter(has_text="Fiber Internet")).to_be_visible()
-            assert_no_horizontal_overflow(mpage, "mobile-settings-recurring")
+            assert_no_horizontal_overflow(mpage, "mobile-recurring")
             maybe_shot(mpage, shot_dir, "mobile-spending-export-recurring.png", full_page=True)
             mctx.close()
 
@@ -432,9 +433,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 f"Expected >= 3 recurring_rules in backup, got {len(backup['recurring_rules'])}"
             )
 
-            # --- 5. Settings tab: Recurring Bills list & "Stop repeating" confirmation modal ---
-            page.get_by_role("tab", name="Settings").click()
-            expect(page.locator("#panel-settings")).to_be_visible()
+            # --- 5. Recurring tab: Recurring Bills list & "Stop repeating" confirmation modal ---
+            page.get_by_role("tab", name="Recurring").click()
+            expect(page.locator("#panel-recurring")).to_be_visible()
             expect(page.get_by_role("heading", name="Recurring Bills")).to_be_visible()
             sonic_row = page.locator(".recurring-row").filter(has_text="Fiber Internet")
             water_row = page.locator(".recurring-row").filter(has_text="Water Bill")

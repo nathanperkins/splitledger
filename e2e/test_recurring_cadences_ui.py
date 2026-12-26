@@ -181,8 +181,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(biweekly_panel).not_to_contain_text("Day ")
             expect(biweekly_panel).not_to_contain_text("Every month")
 
-            # 6. Navigate to Group Settings -> Recurring Bills and verify persistence across reload.
-            page.get_by_role("tab", name="Settings").click()
+            # 6. Navigate to Recurring tab -> Recurring Bills and verify persistence across reload.
+            page.get_by_role("tab", name="Recurring").click()
+            expect(page.locator("#panel-recurring")).to_be_visible()
             recurring_section = page.locator("#recurring-bills-section")
             expect(recurring_section).to_be_visible()
             water_row = recurring_section.locator(".recurring-row").filter(has_text="City Water District")
@@ -211,13 +212,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(reloaded_lawn.locator(".badge", has_text="Biweekly")).to_be_visible()
             expect(reloaded_lawn).to_contain_text(f"Every other {today_weekday}")
 
-            assert_no_horizontal_overflow(page, "desktop-settings-recurring-light")
+            assert_no_horizontal_overflow(page, "desktop-recurring-light")
             maybe_shot(page, shot_dir, "desktop-recurring-weekday-light.png", full_page=True)
 
-            # Dark mode desktop screenshot of Group Settings recurring bills.
+            # Dark mode desktop screenshot of Recurring Bills tab.
             page.emulate_media(color_scheme="dark")
             page.evaluate("() => document.documentElement.setAttribute('data-theme', 'dark')")
-            assert_no_horizontal_overflow(page, "desktop-settings-recurring-dark")
+            assert_no_horizontal_overflow(page, "desktop-recurring-dark")
             maybe_shot(page, shot_dir, "desktop-recurring-settings-dark.png", full_page=True)
             maybe_shot(page, shot_dir, "desktop-recurring-weekday-dark.png", full_page=True)
 
@@ -231,7 +232,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mobile_page = mobile_ctx.new_page()
             attach_error_listeners(mobile_page, console_errors, page_errors)
             sign_in_demo_alex(mobile_page, base_url)
-            mobile_page.get_by_role("tab", name="Settings").click()
+            mobile_page.get_by_role("tab", name="Recurring").click()
+            expect(mobile_page.locator("#panel-recurring")).to_be_visible()
             mobile_rec = mobile_page.locator("#recurring-bills-section")
             expect(mobile_rec).to_be_visible()
             expect(mobile_rec.locator(".recurring-row").filter(has_text="City Water District")).to_be_visible()
@@ -241,7 +243,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mobile_lawn = mobile_rec.locator(".recurring-row").filter(has_text="Lawn Crew")
             expect(mobile_lawn).to_be_visible()
             expect(mobile_lawn).to_contain_text(f"Every other {today_weekday}")
-            assert_no_horizontal_overflow(mobile_page, "mobile-settings-recurring")
+            assert_no_horizontal_overflow(mobile_page, "mobile-recurring")
             maybe_shot(mobile_page, shot_dir, "mobile-recurring-settings.png", full_page=True)
             mobile_ctx.close()
 

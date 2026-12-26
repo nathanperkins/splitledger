@@ -7,24 +7,14 @@ import {
   type RecurringRuleDTO,
 } from '../api/client';
 import type { components } from '../api/schema';
-import { formatDateWithYear } from '../lib/dates';
-import { splitExpenseDisplay } from '../lib/expenseLabel';
 import {
   currencyLabel,
-  formatMinor,
   formatNum,
   normalizeCurrency,
   SUPPORTED_CURRENCIES,
   type SupportedCurrency,
 } from '../lib/money';
-import {
-  formatFrequencyBadge,
-  formatFrequencyWeekdayLabel,
-  isDayOfMonthAnchored,
-} from '../lib/recurring';
-import { defaultSplitRatioLabel } from './BalanceCard';
 import { ConfirmDialog } from './ConfirmDialog';
-import { CreateRecurringDialog } from './CreateRecurringDialog';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import {
@@ -41,17 +31,10 @@ interface GroupSettingsViewProps {
   group: GroupDetailDTO;
   currentUserId: string;
   hasFinancialHistory?: boolean;
-  suggestedTags?: string[];
+  recurringRules?: RecurringRuleDTO[];
   onGroupUpdated: (group: GroupDetailDTO) => void;
   onOpenInvite: () => void;
   onOpenAddMember: () => void;
-  recurringRules: RecurringRuleDTO[];
-  recurringLoading: boolean;
-  recurringError: string;
-  onOpenRecurring: (ruleId: string, options?: { edit?: boolean }) => void;
-  onStopRecurring: (rule: RecurringRuleDTO) => void;
-  onRecurringCreated: () => void;
-  busyRecurringIds: ReadonlySet<string>;
 }
 
 function canonicalSplitSignature(group: GroupDetailDTO): string {
@@ -86,25 +69,14 @@ export function GroupSettingsView({
   group,
   currentUserId,
   hasFinancialHistory = false,
-  suggestedTags = [],
+  recurringRules = [],
   onGroupUpdated,
   onOpenInvite,
   onOpenAddMember,
-  recurringRules,
-  recurringLoading,
-  recurringError,
-  onOpenRecurring,
-  onStopRecurring,
-  onRecurringCreated,
-  busyRecurringIds,
 }: GroupSettingsViewProps) {
-  const groupCurrency = normalizeCurrency(group.currency);
-  const activeRecurring = recurringRules.filter((r) => r.active);
-  const stoppedRecurring = recurringRules.filter((r) => !r.active);
   const isOwner = group.members.some((m) => m.id === currentUserId && m.role === 'owner');
   const realMembers = group.members.filter((m) => !m.is_stub);
   const [mergeStub, setMergeStub] = useState<GroupMemberDTO | null>(null);
-  const [createRecurringOpen, setCreateRecurringOpen] = useState(false);
 
   return (
     <section className="stack-md" aria-label="Group settings">
@@ -218,172 +190,6 @@ export function GroupSettingsView({
           }}
         />
       )}
-
-      <section
-        id="recurring-bills-section"
-        className="card stack-sm"
-        aria-labelledby="recurring-bills-heading"
-        tabIndex={-1}
-      >
-        <div className="flex-between">
-          <h2 id="recurring-bills-heading" className="settings-heading">
-            Recurring Bills
-          </h2>
-          <div className="flex-wrap" style={{ gap: '0.5rem', alignItems: 'center' }}>
-            <span className="hint tabular">
-              {activeRecurring.length} active
-            </span>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => setCreateRecurringOpen(true)}
-            >
-              + New Recurring Bill
-            </button>
-          </div>
-        </div>
-
-        {recurringError && (
-          <div className="alert alert-danger" role="alert">
-            {recurringError}
-          </div>
-        )}
-
-        {recurringLoading && recurringRules.length === 0 ? (
-          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            Loading recurring bills…
-          </p>
-        ) : activeRecurring.length === 0 ? (
-          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            No active recurring bills yet. Click &ldquo;+ New Recurring Bill&rdquo; above or check &ldquo;Repeat&rdquo; when adding an expense to schedule one.
-          </p>
-        ) : (
-          <div className="recurring-list">
-            {activeRecurring.map((rule) => {
-              const busy = busyRecurringIds.has(rule.id);
-              const showAnchorDay = isDayOfMonthAnchored(rule.frequency);
-              const weekdayLabel = !showAnchorDay
-                ? formatFrequencyWeekdayLabel(rule.frequency, rule.next_run_date)
-                : '';
-              const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
-              const ruleLabel = secondary ? `${primary} — ${secondary}` : primary;
-              return (
-                <div key={rule.id} className="recurring-row recurring-row-clickable">
-                  <button
-                    type="button"
-                    className="recurring-row-main recurring-row-trigger"
-                    onClick={() => onOpenRecurring(rule.id)}
-                  >
-                    <div className="card-title-row">
-                      <span>
-                        <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
-                        {primary}
-                        {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
-                      </span>
-                      <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
-                      {rule.is_due && (
-                        <span className="badge badge-accent">Due now</span>
-                      )}
-                      {rule.instance_count > 0 && (
-                        <span className="badge tabular">{rule.instance_count} linked</span>
-                      )}
-                      {rule.category && (
-                        <span className="badge badge-category">{rule.category}</span>
-                      )}
-                    </div>
-                    <div className="card-meta">
-                      {formatMinor(rule.amount_minor, groupCurrency)} · Paid by {rule.paid_by_name}
-                      {showAnchorDay
-                        ? ` · Day ${rule.day_of_month}`
-                        : weekdayLabel
-                          ? ` · ${weekdayLabel}`
-                          : ''}{' '}
-                      · Next: {formatDateWithYear(rule.next_run_date)}
-                    </div>
-                  </button>
-                  <div className="recurring-row-actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-label={`Edit ${ruleLabel}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenRecurring(rule.id, { edit: true });
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      disabled={busy}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onStopRecurring(rule);
-                      }}
-                    >
-                      {busy ? 'Stopping…' : 'Stop repeating'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {stoppedRecurring.length > 0 && (
-          <div className="recurring-stopped-section stack-sm">
-            <h3 className="recurring-stopped-heading">
-              Stopped Recurring Bills ({stoppedRecurring.length})
-            </h3>
-            <div className="recurring-list">
-              {stoppedRecurring.map((rule) => {
-                const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
-                return (
-                  <button
-                    key={rule.id}
-                    type="button"
-                    className="recurring-stopped-row recurring-row-trigger"
-                    onClick={() => onOpenRecurring(rule.id)}
-                  >
-                    <div className="card-title-row">
-                      <span>
-                        <span aria-hidden="true">{rule.icon || '🔁'}</span>{' '}
-                        {primary}
-                        {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
-                      </span>
-                      <span className="badge badge-warn">Stopped</span>
-                      <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
-                      {rule.instance_count > 0 && (
-                        <span className="badge tabular">{rule.instance_count} linked</span>
-                      )}
-                    </div>
-                    <div className="card-meta">
-                      {formatMinor(rule.amount_minor, groupCurrency)} · Paid by {rule.paid_by_name}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </section>
-
-      <CreateRecurringDialog
-        open={createRecurringOpen}
-        onClose={() => setCreateRecurringOpen(false)}
-        groupId={group.id}
-        groupCurrency={groupCurrency}
-        defaultSplitLabel={defaultSplitRatioLabel(group)}
-        members={group.members}
-        groupCategories={group.categories}
-        suggestedTags={suggestedTags}
-        currentUserId={currentUserId}
-        onCreated={() => {
-          setCreateRecurringOpen(false);
-          onRecurringCreated();
-        }}
-      />
     </section>
   );
 }

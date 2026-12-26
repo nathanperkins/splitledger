@@ -3,8 +3,10 @@ import { describe, it } from 'node:test';
 
 import {
   buildRoutePath,
+  makeHistoryState,
   parseBoolQueryParam,
   parseLocation,
+  readHistoryBackTo,
 } from './router.ts';
 
 describe('router spending involvement query params', () => {
@@ -83,5 +85,106 @@ describe('router spending involvement query params', () => {
       }),
       '/groups/grp-1/spending',
     );
+  });
+});
+
+describe('router', () => {
+  it('parses and builds the recurring tab route separately from recurring rule detail', () => {
+    const tabRoute = parseLocation({ pathname: '/groups/grp-1/recurring', search: '' });
+    assert.deepEqual(tabRoute, { kind: 'tab', groupId: 'grp-1', tab: 'recurring' });
+    assert.equal(buildRoutePath(tabRoute), '/groups/grp-1/recurring');
+
+    const tabTrailingSlash = parseLocation({ pathname: '/groups/grp-1/recurring/', search: '' });
+    assert.deepEqual(tabTrailingSlash, { kind: 'tab', groupId: 'grp-1', tab: 'recurring' });
+
+    const detailRoute = parseLocation({
+      pathname: '/groups/grp-1/recurring/rule-42',
+      search: '',
+    });
+    assert.deepEqual(detailRoute, {
+      kind: 'recurring',
+      groupId: 'grp-1',
+      ruleId: 'rule-42',
+    });
+    assert.equal(buildRoutePath(detailRoute), '/groups/grp-1/recurring/rule-42');
+
+    const detailTrailingSlash = parseLocation({
+      pathname: '/groups/grp-1/recurring/rule-42/',
+      search: '',
+    });
+    assert.deepEqual(detailTrailingSlash, {
+      kind: 'recurring',
+      groupId: 'grp-1',
+      ruleId: 'rule-42',
+    });
+  });
+
+  it('decodes and encodes segments for recurring tab and detail routes', () => {
+    const encoded = parseLocation({
+      pathname: '/groups/my%20group/recurring/rule%2F1',
+      search: '',
+    });
+    assert.deepEqual(encoded, {
+      kind: 'recurring',
+      groupId: 'my group',
+      ruleId: 'rule/1',
+    });
+    assert.equal(buildRoutePath(encoded), '/groups/my%20group/recurring/rule%2F1');
+
+    const encodedTab = parseLocation({
+      pathname: '/groups/my%20group/recurring',
+      search: '',
+    });
+    assert.deepEqual(encodedTab, {
+      kind: 'tab',
+      groupId: 'my group',
+      tab: 'recurring',
+    });
+    assert.equal(buildRoutePath(encodedTab), '/groups/my%20group/recurring');
+  });
+
+  it('rejects malformed recurring paths safely back to root', () => {
+    assert.deepEqual(parseLocation({ pathname: '/groups/grp-1/recurring//', search: '' }), {
+      kind: 'root',
+    });
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/recurring/rule-1/extra', search: '' }),
+      { kind: 'root' },
+    );
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/recurring/%E0%A4%A', search: '' }),
+      { kind: 'root' },
+    );
+    assert.deepEqual(parseLocation({ pathname: '/groups/grp-1/recurring/..', search: '' }), {
+      kind: 'root',
+    });
+  });
+
+  it('continues parsing all other group tabs and backTo origin', () => {
+    for (const tab of ['ledger', 'spending', 'activity', 'import', 'recurring', 'settings'] as const) {
+      const route = parseLocation({ pathname: `/groups/grp-1/${tab}`, search: '' });
+      assert.deepEqual(route, { kind: 'tab', groupId: 'grp-1', tab });
+      assert.equal(buildRoutePath(route), `/groups/grp-1/${tab}`);
+    }
+
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/spending', search: '?month=2026-11' }),
+      { kind: 'tab', groupId: 'grp-1', tab: 'spending', month: '2026-11' },
+    );
+
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/recurring', search: '?foo=bar' }),
+      { kind: 'tab', groupId: 'grp-1', tab: 'recurring' },
+    );
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/recurring/rule-42', search: '?edit=1' }),
+      { kind: 'recurring', groupId: 'grp-1', ruleId: 'rule-42' },
+    );
+
+    const state = makeHistoryState(1, 'recurring');
+    assert.equal(readHistoryBackTo(state), 'recurring');
+
+    const legacySettingsState = makeHistoryState(1, 'settings');
+    assert.equal(readHistoryBackTo(legacySettingsState), 'settings');
   });
 });
