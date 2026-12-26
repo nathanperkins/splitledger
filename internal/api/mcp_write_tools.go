@@ -85,7 +85,12 @@ func mcpExpenseItemSchema() map[string]any {
 	}
 }
 
-func (s *server) registerMCPWriteTools(srv *mcp.Server) {
+func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
+	var expenseUIMeta mcp.Meta
+	if hasRead {
+		expenseUIMeta = mcpUIToolMeta(mcpUIExpenseConfirmationURI)
+	}
+
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "add_expense",
 		Title:       "Add Expense",
@@ -115,6 +120,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 			"additionalProperties": false,
 		},
 		Annotations: mcpWriteDestructiveAnnotations("Add Expense"),
+		Meta:        expenseUIMeta,
 	}, s.mcpAddExpense)
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -146,6 +152,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 			"additionalProperties": false,
 		},
 		Annotations: mcpWriteDestructiveAnnotations("Update Expense"),
+		Meta:        expenseUIMeta,
 	}, s.mcpUpdateExpense)
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -228,6 +235,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 			"additionalProperties": false,
 		},
 		Annotations: mcpWriteDestructiveAnnotations("Add Refund"),
+		Meta:        expenseUIMeta,
 	}, s.mcpAddRefund)
 
 	mcp.AddTool(srv, &mcp.Tool{

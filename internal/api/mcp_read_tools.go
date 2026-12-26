@@ -42,6 +42,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 		Name:        "get_group_summary",
 		Title:       "Get Group Summary",
 		Description: "Returns exact per-member net balances, suggested debt-simplifying transfers, mcp_window metadata, and recent open-cycle ledger items visible within the caller's MCP visibility window (default limit 25, max 100).",
+		Meta:        mcpUIToolMeta(mcpUIBalanceSummaryURI),
 		Annotations: mcpReadOnlyAnnotations("Get Group Summary"),
 	}, s.mcpGetGroupSummary)
 
@@ -63,6 +64,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 		Name:        "get_monthly_spending",
 		Title:       "Get Monthly Spending",
 		Description: "Returns unrestricted aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for any YYYY-MM month. Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
+		Meta:        mcpUIToolMeta(mcpUIMonthlySpendingURI),
 		Annotations: mcpReadOnlyAnnotations("Get Monthly Spending"),
 	}, s.mcpGetMonthlySpending)
 

@@ -367,6 +367,14 @@
             "description": "Whether the local dev user switcher is enabled",
             "type": "boolean"
           },
+          "mcp_enabled": {
+            "description": "Whether the remote MCP server is enabled",
+            "type": "boolean"
+          },
+          "mcp_url": {
+            "description": "Remote MCP endpoint URL when MCP is enabled",
+            "type": "string"
+          },
           "oauth_enabled": {
             "description": "Whether Google OAuth login is configured",
             "type": "boolean"
@@ -379,7 +387,8 @@
         "required": [
           "authenticated",
           "dev_auth_enabled",
-          "oauth_enabled"
+          "oauth_enabled",
+          "mcp_enabled"
         ],
         "type": "object"
       },

@@ -1,0 +1,42 @@
+---
+name: splitledger-log-receipt
+description: Extract merchant, date, line items, tax, and tip from a pasted receipt photo, ask for split assignments, check for duplicate expenses in SplitLedger, and log or prepare the entry cleanly.
+---
+
+# SplitLedger Log a Receipt Photo
+
+Turn a receipt photo pasted into Gemini into a verified, duplicate-checked SplitLedger expense.
+
+## Workflow
+
+1. **Extract receipt fields from the image**
+   - Read and present:
+     - `payee` (merchant name)
+     - `date` (`YYYY-MM-DD`)
+     - `currency` (e.g. `USD`, `JPY`)
+     - `items[]` (each line item `name`, `quantity`, and decimal `amount` as the **line total**, not unit price)
+     - `tax` (decimal string)
+     - `tip` (decimal string)
+     - Total `amount` (human-readable decimal string such as `"42.50"` for USD or `"1500"` for JPY; never convert to cents/minor units)
+   - If any number, date, or line item is blurry or ambiguous, highlight it and ask the user to confirm before proceeding.
+
+2. **Resolve group, payer, and split assignments**
+   - Call `list_groups` to list the user's groups (`id`, `name`, `primary_currency`, `default_split`, `categories`, `members`, `url`).
+   - Ask the user (in one concise prompt) to confirm or choose:
+     - Target **group**
+     - **Who paid** (`paid_by`)
+     - **Split mode / assignments**: group default split, `equal`, `exact`, `percent`, `shares`, `personal` (100% owed by the payer), or `itemized` assignment of each extracted line item to specific members (noting that `items[]`, `tax`, and `tip` are group-currency only, and tax/tip are split proportionally across items).
+     - Optional **category** (from the group's `categories`) and **tags**.
+
+3. **Check for duplicates**
+   - Once you have `group_id`, `date`, `amount`, and `payee`, call `check_duplicate_expenses`:
+     - `currency` must match the target group's `primary_currency` (`check_duplicate_expenses` only accepts the group's primary currency; if the receipt is in a foreign currency, skip `check_duplicate_expenses` or note that FX conversion happens when creating the expense).
+   - If `has_duplicates` is `true`, show every returned match (including `{ "outside_mcp_window": true }` if a match falls outside the MCP visibility window) and ask whether to continue or cancel.
+
+4. **Log the expense (or hand off for read-only connections)**
+   - **If `add_expense` is available (`ledger:write` scope granted):**
+     - Summarize the final payload (`group`, `payee`, `date`, `amount`, `currency`, `paid_by`, `split_mode` / itemized `items[]` + `tax` + `tip`, `category`, `tags`) and ask for explicit confirmation before calling `add_expense`.
+     - If `add_expense` returns `status: "possible_duplicate"`, surface the matches and only retry with `force: true` after explicit user confirmation.
+   - **If the connection is read-only (`ledger:read` only):**
+     - State clearly that this connection does not have `ledger:write` permission to create expenses directly.
+     - Present a clean, copy-ready summary of the extracted expense, split math / per-person shares, category/tags, and duplicate-check result, plus the group's SplitLedger `url` from `list_groups` so the user can enter it directly in the app.

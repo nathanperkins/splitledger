@@ -1281,6 +1281,10 @@ export interface components {
             authenticated: boolean;
             /** @description Whether the local dev user switcher is enabled */
             dev_auth_enabled: boolean;
+            /** @description Whether the remote MCP server is enabled */
+            mcp_enabled: boolean;
+            /** @description Remote MCP endpoint URL when MCP is enabled */
+            mcp_url?: string;
             /** @description Whether Google OAuth login is configured */
             oauth_enabled: boolean;
             /** @description Authenticated user profile when signed in */

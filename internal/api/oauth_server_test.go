@@ -1232,3 +1232,65 @@ func TestOAuthOpportunisticCleanupAndCheckConstraints(t *testing.T) {
 		t.Fatalf("expected active token kept, err=%v", err)
 	}
 }
+
+func TestAuthSessionMCPFields(t *testing.T) {
+	t.Run("disabled omits mcp_url", func(t *testing.T) {
+		h := newOAuthTestHarness(t, "production", false, "https://ledger.example.com", nil, auth.OAuthConfig{})
+		req := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("session status = %d, want 200", rec.Code)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode session JSON: %v", err)
+		}
+		if enabled, ok := raw["mcp_enabled"].(bool); !ok || enabled {
+			t.Fatalf("mcp_enabled = %#v, want false", raw["mcp_enabled"])
+		}
+		if _, exists := raw["mcp_url"]; exists {
+			t.Fatalf("expected mcp_url omitted when disabled, got %#v", raw["mcp_url"])
+		}
+	})
+
+	t.Run("enabled returns normalized publicURL plus /mcp", func(t *testing.T) {
+		h := newOAuthTestHarness(t, "production", true, "https://ledger.example.com/", nil, auth.OAuthConfig{})
+		req := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("session status = %d, want 200", rec.Code)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode session JSON: %v", err)
+		}
+		if enabled, ok := raw["mcp_enabled"].(bool); !ok || !enabled {
+			t.Fatalf("mcp_enabled = %#v, want true", raw["mcp_enabled"])
+		}
+		if got, _ := raw["mcp_url"].(string); got != "https://ledger.example.com/mcp" {
+			t.Fatalf("mcp_url = %#v, want %q", raw["mcp_url"], "https://ledger.example.com/mcp")
+		}
+	})
+
+	t.Run("enabled with empty publicURL omits mcp_url", func(t *testing.T) {
+		h := newOAuthTestHarness(t, "development", true, "", nil, auth.OAuthConfig{})
+		req := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("session status = %d, want 200", rec.Code)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode session JSON: %v", err)
+		}
+		if enabled, ok := raw["mcp_enabled"].(bool); !ok || !enabled {
+			t.Fatalf("mcp_enabled = %#v, want true", raw["mcp_enabled"])
+		}
+		if _, exists := raw["mcp_url"]; exists {
+			t.Fatalf("expected mcp_url omitted when publicURL is empty, got %#v", raw["mcp_url"])
+		}
+	})
+}

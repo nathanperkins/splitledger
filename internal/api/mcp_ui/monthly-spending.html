@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SplitLedger — Monthly Spending</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg-light: #faf7f2;
+  --bg-dark: #161412;
+  --surface-light: #ffffff;
+  --surface-dark: #211e1a;
+  --subtle-light: #f3ede3;
+  --subtle-dark: #2b2621;
+  --text-light: #1e1b18;
+  --text-dark: #f5efe8;
+  --muted-light: #5c534a;
+  --muted-dark: #c4b9ad;
+  --border-light: #d7cec2;
+  --border-dark: #433c34;
+  --emerald-light: #155e4d;
+  --emerald-dark: #5eead4;
+  --emerald-soft-light: #e7f3ef;
+  --emerald-soft-dark: #16302a;
+  --on-emerald-light: #ffffff;
+  --on-emerald-dark: #0f2922;
+  --gold-bar-light: #a66f14;
+  --gold-bar-dark: #e8b86d;
+  --gold-soft-light: #fdf6e7;
+  --gold-soft-dark: #302412;
+  --gold-text-light: #7c470b;
+  --gold-text-dark: #f3cf8e;
+  --terra-light: #a63d2b;
+  --terra-dark: #f29d8b;
+  --terra-soft-light: #fcf0ed;
+  --terra-soft-dark: #331f1b;
+
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --subtle: var(--subtle-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --border: var(--border-light);
+  --emerald: var(--emerald-light);
+  --emerald-soft: var(--emerald-soft-light);
+  --on-emerald: var(--on-emerald-light);
+  --gold-bar: var(--gold-bar-light);
+  --gold-soft: var(--gold-soft-light);
+  --gold-text: var(--gold-text-light);
+  --terra: var(--terra-light);
+  --terra-soft: var(--terra-soft-light);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--bg-dark);
+    --surface: var(--surface-dark);
+    --subtle: var(--subtle-dark);
+    --text: var(--text-dark);
+    --muted: var(--muted-dark);
+    --border: var(--border-dark);
+    --emerald: var(--emerald-dark);
+    --emerald-soft: var(--emerald-soft-dark);
+    --on-emerald: var(--on-emerald-dark);
+    --gold-bar: var(--gold-bar-dark);
+    --gold-soft: var(--gold-soft-dark);
+    --gold-text: var(--gold-text-dark);
+    --terra: var(--terra-dark);
+    --terra-soft: var(--terra-soft-dark);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --subtle: var(--subtle-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --border: var(--border-light);
+  --emerald: var(--emerald-light);
+  --emerald-soft: var(--emerald-soft-light);
+  --on-emerald: var(--on-emerald-light);
+  --gold-bar: var(--gold-bar-light);
+  --gold-soft: var(--gold-soft-light);
+  --gold-text: var(--gold-text-light);
+  --terra: var(--terra-light);
+  --terra-soft: var(--terra-soft-light);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--bg-dark);
+  --surface: var(--surface-dark);
+  --subtle: var(--subtle-dark);
+  --text: var(--text-dark);
+  --muted: var(--muted-dark);
+  --border: var(--border-dark);
+  --emerald: var(--emerald-dark);
+  --emerald-soft: var(--emerald-soft-dark);
+  --on-emerald: var(--on-emerald-dark);
+  --gold-bar: var(--gold-bar-dark);
+  --gold-soft: var(--gold-soft-dark);
+  --gold-text: var(--gold-text-dark);
+  --terra: var(--terra-dark);
+  --terra-soft: var(--terra-soft-dark);
+}
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg: light-dark(var(--bg-light), var(--bg-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --subtle: light-dark(var(--subtle-light), var(--subtle-dark));
+    --text: light-dark(var(--text-light), var(--text-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --emerald: light-dark(var(--emerald-light), var(--emerald-dark));
+    --emerald-soft: light-dark(var(--emerald-soft-light), var(--emerald-soft-dark));
+    --on-emerald: light-dark(var(--on-emerald-light), var(--on-emerald-dark));
+    --gold-bar: light-dark(var(--gold-bar-light), var(--gold-bar-dark));
+    --gold-soft: light-dark(var(--gold-soft-light), var(--gold-soft-dark));
+    --gold-text: light-dark(var(--gold-text-light), var(--gold-text-dark));
+    --terra: light-dark(var(--terra-light), var(--terra-dark));
+    --terra-soft: light-dark(var(--terra-soft-light), var(--terra-soft-dark));
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  line-height: 1.45;
+}
+body { padding: 8px; }
+.card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  max-width: 560px;
+  margin: 0 auto;
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 7px;
+}
+.title-wrap { min-width: 0; }
+.eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.month-title {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.month-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.summary-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.net-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.net-total {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--emerald);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.sub-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stat-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.stat-pill.pending {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border-color: var(--gold-bar);
+}
+.section-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 0 0 8px 0;
+}
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bar-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.bar-name {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar-val {
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.bar-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--subtle);
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--emerald);
+}
+.bar-fill.gold { background: var(--gold-bar); }
+.bar-fill.neg { background: var(--terra); }
+.empty-small {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+}
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.window-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+.cta-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--on-emerald);
+  background: var(--emerald);
+  text-decoration: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+.cta-link:hover { opacity: 0.92; }
+.cta-link:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.placeholder, .error-box {
+  padding: 20px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.error-box {
+  color: var(--terra);
+  background: var(--terra-soft);
+  border-radius: 10px;
+  border: 1px solid var(--terra);
+  text-align: left;
+  padding: 12px;
+}
+@media (forced-colors: active) {
+  .card, .summary-box, .bar-track, .cta-link { border: 1px solid CanvasText; }
+  .bar-fill, .bar-fill.gold, .bar-fill.neg { background: Highlight; }
+}
+@media (max-width: 380px) {
+  .header, .body, .footer { padding-left: 12px; padding-right: 12px; }
+  .net-total { font-size: 22px; }
+}
+</style>
+</head>
+<body>
+<main class="card" id="app" aria-live="polite">
+  <header class="header">
+    <div class="brand">
+      <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SplitLedger">
+        <rect width="512" height="512" rx="128" fill="#155e4d"/>
+        <rect x="104" y="120" width="128" height="272" rx="32" fill="#faf7f2"/>
+        <rect x="280" y="120" width="128" height="272" rx="32" fill="#e8b86d"/>
+        <path d="M256 96v320" stroke="#155e4d" stroke-width="16" stroke-dasharray="24 24"/>
+      </svg>
+      <div class="title-wrap">
+        <div class="eyebrow" id="eyebrow">SplitLedger &middot; Monthly Spending</div>
+        <h1 class="month-title" id="month-title">Monthly Spending</h1>
+      </div>
+    </div>
+    <span class="month-chip" id="month-chip" hidden></span>
+  </header>
+  <section class="body" id="content">
+    <p class="placeholder">Waiting for SplitLedger monthly spending data&hellip;</p>
+  </section>
+  <footer class="footer" id="footer" hidden></footer>
+</main>
+<script>
+(function () {
+  'use strict';
+
+  var appEl = document.getElementById('app');
+  var eyebrowEl = document.getElementById('eyebrow');
+  var titleEl = document.getElementById('month-title');
+  var chipEl = document.getElementById('month-chip');
+  var contentEl = document.getElementById('content');
+  var footerEl = document.getElementById('footer');
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    var trimmed = raw.trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+    try {
+      var u = new URL(trimmed);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      return u.href;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function makeLink(href, label) {
+    var valid = safeHttpUrl(href);
+    if (!valid) return null;
+    var a = el('a', 'cta-link', label);
+    a.setAttribute('href', valid);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+    return a;
+  }
+
+  function formatMonthLabel(ym) {
+    if (typeof ym !== 'string' || !/^\d{4}-\d{2}$/.test(ym)) return ym || 'Monthly Spending';
+    var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    var parts = ym.split('-');
+    var idx = Number(parts[1]) - 1;
+    if (idx < 0 || idx > 11) return ym;
+    return months[idx] + ' ' + parts[0];
+  }
+
+  function parsePayload(params) {
+    if (!params || typeof params !== 'object') return null;
+    if (params.structuredContent && typeof params.structuredContent === 'object') {
+      return params.structuredContent;
+    }
+    if (Array.isArray(params.content)) {
+      for (var i = 0; i < params.content.length; i++) {
+        var part = params.content[i];
+        if (part && part.type === 'text' && typeof part.text === 'string') {
+          try {
+            return JSON.parse(part.text);
+          } catch (_) {
+            return { error: 'invalid_json', message: part.text };
+          }
+        }
+      }
+    }
+    if (params.month || Array.isArray(params.by_category) || params.error) {
+      return params;
+    }
+    return null;
+  }
+
+  function renderBars(heading, items, labelKey, isGold, prefix) {
+    var wrap = el('div');
+    wrap.appendChild(el('div', 'section-label', heading));
+    var sorted = items.slice().sort(function (a, b) {
+      return (Number(b && b.net_spend_minor) || 0) - (Number(a && a.net_spend_minor) || 0);
+    });
+    if (sorted.length === 0) {
+      wrap.appendChild(el('p', 'empty-small', 'No entries for this period.'));
+      return wrap;
+    }
+    var maxVal = 0;
+    for (var i = 0; i < sorted.length; i++) {
+      var v = Math.abs(Number(sorted[i] && sorted[i].net_spend_minor) || 0);
+      if (v > maxVal) maxVal = v;
+    }
+    var list = el('div', 'bar-list');
+    for (var j = 0; j < sorted.length; j++) {
+      var item = sorted[j] || {};
+      var amtMinor = Number(item.net_spend_minor) || 0;
+      var pct = maxVal > 0 ? Math.max(0, Math.min(100, (Math.abs(amtMinor) / maxVal) * 100)) : 0;
+      var row = el('div', 'bar-row');
+
+      var head = el('div', 'bar-head');
+      var nameText = (prefix || '') + (item[labelKey] || 'Other');
+      head.appendChild(el('span', 'bar-name', nameText));
+      head.appendChild(el('span', 'bar-val', item.net_spend_formatted || String(amtMinor)));
+
+      var track = el('div', 'bar-track');
+      var fillCls = 'bar-fill' + (amtMinor < 0 ? ' neg' : (isGold ? ' gold' : ''));
+      var fill = el('div', fillCls);
+      fill.style.width = pct.toFixed(1) + '%';
+      if (pct > 0) fill.style.minWidth = '3px';
+      track.appendChild(fill);
+
+      row.appendChild(head);
+      row.appendChild(track);
+      list.appendChild(row);
+    }
+    wrap.appendChild(list);
+    return wrap;
+  }
+
+  function renderError(msg) {
+    clear(contentEl);
+    clear(footerEl);
+    footerEl.hidden = true;
+    contentEl.appendChild(el('div', 'error-box', msg || 'Unable to load monthly spending.'));
+    notifySize();
+  }
+
+  function render(data) {
+    if (!data || typeof data !== 'object') {
+      renderError('Received empty monthly spending data.');
+      return;
+    }
+    if (data.error) {
+      renderError(data.message || data.error);
+      return;
+    }
+
+    eyebrowEl.textContent = typeof data.group_name === 'string' && data.group_name.trim()
+      ? 'SplitLedger \u00b7 ' + data.group_name.trim()
+      : 'SplitLedger \u00b7 Monthly Spending';
+    titleEl.textContent = formatMonthLabel(data.month);
+    if (typeof data.month === 'string' && data.month) {
+      chipEl.textContent = data.month + (data.currency ? ' \u00b7 ' + data.currency : '');
+      chipEl.hidden = false;
+    } else {
+      chipEl.hidden = true;
+    }
+
+    clear(contentEl);
+
+    var summary = el('div', 'summary-box');
+    var left = el('div');
+    left.appendChild(el('div', 'net-label', 'Net Spending'));
+    left.appendChild(el('div', 'net-total', data.net_spend_formatted || '0'));
+    summary.appendChild(left);
+
+    var stats = el('div', 'sub-totals');
+    if (data.gross_spend_formatted && Number(data.confirmed_refunds_minor) > 0) {
+      stats.appendChild(el('span', 'stat-pill', 'Gross: ' + data.gross_spend_formatted));
+      stats.appendChild(el('span', 'stat-pill', 'Refunds: \u2212' + data.confirmed_refunds_formatted));
+    }
+    if (Number(data.pending_refunds_minor) > 0 && data.pending_refunds_formatted) {
+      stats.appendChild(el('span', 'stat-pill pending', 'Pending refunds: ' + data.pending_refunds_formatted));
+    }
+    if (stats.childNodes.length > 0) summary.appendChild(stats);
+    contentEl.appendChild(summary);
+
+    var cats = Array.isArray(data.by_category) ? data.by_category : [];
+    var tags = Array.isArray(data.by_tag) ? data.by_tag : [];
+    contentEl.appendChild(renderBars('By Category', cats, 'category', false, ''));
+    if (tags.length > 0) {
+      contentEl.appendChild(renderBars('By Tag', tags, 'tag', true, '#'));
+    }
+
+    clear(footerEl);
+    var filters = [];
+    if (typeof data.active_category === 'string' && data.active_category.trim()) {
+      filters.push('Category: ' + data.active_category.trim());
+    }
+    if (typeof data.active_tag === 'string' && data.active_tag.trim()) {
+      filters.push('Tag: #' + data.active_tag.trim());
+    }
+    footerEl.appendChild(el('span', 'window-badge', filters.length ? filters.join(' \u00b7 ') : 'Aggregate totals (no history limit)'));
+
+    var link = makeLink(data.url, 'Open in SplitLedger \u2197');
+    if (link) footerEl.appendChild(link);
+    footerEl.hidden = false;
+
+    notifySize();
+  }
+
+  var isEmbedded = false;
+  try { isEmbedded = window.parent && window.parent !== window; } catch (_) {}
+
+  function postHost(msg) {
+    if (!isEmbedded) return;
+    try { window.parent.postMessage(msg, '*'); } catch (_) {}
+  }
+
+  var lastHeight = 0;
+  function notifySize() {
+    if (!isEmbedded) return;
+    var rect = appEl.getBoundingClientRect();
+    var h = Math.ceil(rect.height + 16);
+    var w = Math.ceil(rect.width + 16);
+    if (h > 0 && h !== lastHeight) {
+      lastHeight = h;
+      postHost({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/size-changed',
+        params: { width: w, height: h }
+      });
+    }
+  }
+
+  window.addEventListener('message', function (event) {
+    if (!isEmbedded || event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.id === 1 && msg.result && !msg.method) {
+      if (msg.result.hostContext && typeof msg.result.hostContext.theme === 'string') {
+        applyTheme(msg.result.hostContext.theme);
+      }
+      postHost({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} });
+      notifySize();
+      return;
+    }
+    if (msg.method === 'ui/notifications/tool-result') {
+      var payload = parsePayload(msg.params);
+      if (payload) render(payload);
+      return;
+    }
+    if (msg.method === 'ui/notifications/host-context-changed' && msg.params && typeof msg.params.theme === 'string') {
+      applyTheme(msg.params.theme);
+    }
+  });
+
+  function applyTheme(theme) {
+    if (theme === 'dark' || theme === 'light') {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    var ro = new ResizeObserver(notifySize);
+    ro.observe(appEl);
+  }
+
+  if (isEmbedded) {
+    postHost({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'ui/initialize',
+      params: {
+        protocolVersion: '2026-01-26',
+        appInfo: { name: 'SplitLedger Monthly Spending', version: '0.1.0' },
+        appCapabilities: {}
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

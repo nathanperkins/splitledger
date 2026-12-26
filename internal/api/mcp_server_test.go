@@ -374,8 +374,20 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 	if logoIcon.Src != testMCPPublicURL+"/logo.svg" || logoIcon.MIMEType != "image/svg+xml" || len(logoIcon.Sizes) != 1 || logoIcon.Sizes[0] != "512x512" {
 		t.Fatalf("primary server icon = %+v, want src=%q mimeType=image/svg+xml sizes=[512x512]", logoIcon, testMCPPublicURL+"/logo.svg")
 	}
-	if !strings.Contains(initRes.Instructions, "mcp_window") {
-		t.Fatalf("instructions should mention mcp_window, got: %q", initRes.Instructions)
+	for _, wantHint := range []string{
+		"list_groups",
+		"mcp_window",
+		"get_monthly_spending",
+		"get_venmo_settle_link",
+		"check_duplicate_expenses",
+		"possible_duplicate",
+	} {
+		if !strings.Contains(initRes.Instructions, wantHint) {
+			t.Fatalf("instructions should mention %s, got: %q", wantHint, initRes.Instructions)
+		}
+	}
+	if len(initRes.Instructions) > 1200 {
+		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
 	// 2. tools/list lists all 8 read tools + 7 write tools (15 total) for a read+write token, and NO excluded surfaces.
