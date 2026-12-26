@@ -116,14 +116,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             expect(pending_card).to_be_visible()
             expect(pending_card.get_by_text("Pending credit")).to_be_visible()
-            expect(pending_card.get_by_text("-$44.00")).to_be_visible()
+            expect(pending_card.get_by_text("You received $44.00")).to_be_attached()
             expect(pending_card.get_by_text("$0.00 impact")).to_be_visible()
             expect(pending_card.get_by_role("button", name="Confirm credit")).to_be_visible()
 
             expect(confirmed_card).to_be_visible()
             expect(confirmed_card.get_by_text("Linked refund")).to_be_visible()
-            expect(confirmed_card.get_by_text("-$18.00")).to_be_visible()
-            expect(confirmed_card.get_by_text("You: -$9.00")).to_be_visible()
+            expect(confirmed_card.get_by_text("You received $18.00")).to_be_attached()
+            expect(confirmed_card.get_by_text("You owe $9.00")).to_be_attached()
 
             # Verify both refunds appear visually above the settlement line
             settlement_sep = page.locator(".settlement-line").first
@@ -172,7 +172,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             expect(confirmed_yoga).to_be_visible()
             expect(confirmed_yoga.get_by_text("Linked refund")).to_be_visible()
-            expect(confirmed_yoga.get_by_text("You: -$44.00")).to_be_visible()
+            expect(confirmed_yoga.get_by_text("You owe $44.00")).to_be_attached()
             expect(page.locator(".ledger-card-refund-pending")).to_have_count(0)
 
             # --- 3. Open Amazon Order -> inspect Linked Refund + remaining qtys -> Add Refund (Soap Refill qty 1) ---
