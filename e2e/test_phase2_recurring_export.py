@@ -337,6 +337,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(dialog).to_be_visible()
 
             # Verify Repeat is disabled when itemized split mode is selected
+            dialog.get_by_role("button", name="More options").click()
             dialog.get_by_label("Override group default split").check()
             dialog.get_by_role("button", name="Itemized").click()
             repeat_cb = dialog.get_by_label("Repeat")

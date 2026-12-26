@@ -101,6 +101,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             exp_dialog.locator("#add-exp-desc").fill("Trash Service")
             exp_dialog.locator("#add-exp-date").fill("2026-12-18")
             exp_dialog.locator("#add-exp-amount").fill("45.00")
+            exp_dialog.get_by_role("button", name="More options").click()
             exp_dialog.locator("#add-exp-repeat-monthly").check()
             exp_dialog.get_by_role("button", name="Add Expense").click()
             expect(exp_dialog).to_have_count(0)

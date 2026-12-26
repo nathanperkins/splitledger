@@ -99,6 +99,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         dlg.locator("#add-exp-desc").fill("Bulk run")
         dlg.locator("#add-exp-date").fill(today_iso)
         dlg.locator("#add-exp-amount").fill("120.00")
+        dlg.get_by_role("button", name="More options").click()
         dlg.get_by_role("button", name="+ Add pair").click()
         dlg.get_by_label("Metadata key 1").fill("receipt_ref")
         dlg.get_by_label("Metadata value 1").fill("ORIG-REF")

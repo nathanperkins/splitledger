@@ -124,7 +124,7 @@ export function AddExpenseDialog({
           }
         }}
         title="Add Expense"
-        subtitle={`Group default: ${defaultSplitRatioLabel(group)} (can override below)`}
+        subtitle={`Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`}
         wide
       >
         <AddExpenseForm
@@ -197,6 +197,7 @@ function AddExpenseForm({
   const [metadataPairs, setMetadataPairs] = useState<MetadataPairRow[]>([]);
   const [repeatMonthly, setRepeatMonthly] = useState(false);
   const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>('monthly');
+  const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [missingNameError, setMissingNameError] = useState(false);
@@ -210,6 +211,16 @@ function AddExpenseForm({
     submitError: string;
   } | null>(null);
 
+  const expandIfHiddenFieldError = (message: string) => {
+    if (
+      /(?:^|[^a-z0-9])(?:currency|exchange rate|fx|fx_rate(?:_date)?|icon|emoji|tags?|split|percents?|shares?|exact|itemized|items?|tax|tip|tax_minor|tip_minor|amount_minor|assignees?|comment|metadata|repeat|repeat_monthly|recurring|recurring_frequency|frequency)(?:$|[^a-z0-9])/i.test(
+        message,
+      )
+    ) {
+      setMoreOptionsOpen(true);
+    }
+  };
+
   const isForeign = currency !== groupCurrency;
   const fx = useFxRate(currency, groupCurrency, expenseDate, isForeign);
 
@@ -219,8 +230,64 @@ function AddExpenseForm({
   const replaceAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const payeeInputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const moreOptionsPanelRef = useRef<HTMLDivElement>(null);
+  const pendingInvalidTargetRef = useRef<
+    HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null
+  >(null);
   const activeGroupIdRef = useRef(group.id);
   activeGroupIdRef.current = group.id;
+
+  useEffect(() => {
+    if (!moreOptionsOpen) {
+      return;
+    }
+    const target = pendingInvalidTargetRef.current;
+    if (!target) {
+      return;
+    }
+    pendingInvalidTargetRef.current = null;
+    if (!moreOptionsPanelRef.current?.contains(target)) {
+      return;
+    }
+    target.focus();
+    target.reportValidity();
+  }, [moreOptionsOpen]);
+
+  const handleFormInvalidCapture = (e: FormEvent<HTMLFormElement>) => {
+    if (moreOptionsOpen) {
+      return;
+    }
+    const target = e.target;
+    const panel = moreOptionsPanelRef.current;
+    if (
+      !(
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLSelectElement ||
+        target instanceof HTMLTextAreaElement
+      ) ||
+      !panel?.contains(target)
+    ) {
+      return;
+    }
+    // Suppress browser "An invalid form control is not focusable" failure on hidden controls.
+    e.preventDefault();
+    const form = formRef.current;
+    const hasVisibleInvalid = form
+      ? Array.from(form.elements).some(
+          (el) =>
+            !panel.contains(el) &&
+            'willValidate' in el &&
+            (el as HTMLInputElement).willValidate &&
+            !(el as HTMLInputElement).validity.valid,
+        )
+      : false;
+    if (hasVisibleInvalid || pendingInvalidTargetRef.current) {
+      return;
+    }
+    pendingInvalidTargetRef.current = target;
+    setMoreOptionsOpen(true);
+  };
 
   useEffect(() => {
     onSubmittingChange(submitting);
@@ -459,6 +526,7 @@ function AddExpenseForm({
     }
     const fxValidationError = validateForeignRate();
     if (fxValidationError) {
+      setMoreOptionsOpen(true);
       setError(fxValidationError);
       return;
     }
@@ -467,6 +535,7 @@ function AddExpenseForm({
 
     const compiledMeta = compileMetadataDraft(metadataPairs);
     if (compiledMeta.error) {
+      setMoreOptionsOpen(true);
       setError(compiledMeta.error);
       return;
     }
@@ -510,7 +579,9 @@ function AddExpenseForm({
         onCreated();
       } catch (err) {
         if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
-          setError(err instanceof Error ? err.message : 'Failed to create expense.');
+          const message = err instanceof Error ? err.message : 'Failed to create expense.';
+          expandIfHiddenFieldError(message);
+          setError(message);
         }
       } finally {
         submittingRef.current = false;
@@ -529,6 +600,7 @@ function AddExpenseForm({
       paidBy,
     );
     if (compiled.error || !compiled.payload) {
+      setMoreOptionsOpen(true);
       setError(compiled.error ?? 'Invalid split configuration.');
       return;
     }
@@ -570,7 +642,9 @@ function AddExpenseForm({
       onCreated();
     } catch (err) {
       if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
-        setError(err instanceof Error ? err.message : 'Failed to create expense.');
+        const message = err instanceof Error ? err.message : 'Failed to create expense.';
+        expandIfHiddenFieldError(message);
+        setError(message);
       }
     } finally {
       submittingRef.current = false;
@@ -602,6 +676,7 @@ function AddExpenseForm({
     }
     const fxValidationError = validateForeignRate();
     if (fxValidationError) {
+      setMoreOptionsOpen(true);
       setError(fxValidationError);
       return;
     }
@@ -616,6 +691,7 @@ function AddExpenseForm({
         paidBy,
       );
       if (compiled.error || !compiled.payload) {
+        setMoreOptionsOpen(true);
         setError(compiled.error ?? 'Invalid split configuration.');
         return;
       }
@@ -624,6 +700,7 @@ function AddExpenseForm({
 
     const compiledMeta = compileMetadataDraft(metadataPairs);
     if (compiledMeta.error) {
+      setMoreOptionsOpen(true);
       setError(compiledMeta.error);
       return;
     }
@@ -848,8 +925,43 @@ function AddExpenseForm({
     );
   }
 
+  const activeTags = parseTagsText(tagsText);
+  const filledMetaCount = metadataPairs.filter(
+    (row) => row.key.trim() !== '' || row.value.trim() !== '',
+  ).length;
+  const moreOptionsSummaryItems: string[] = [];
+  if (isForeign) {
+    moreOptionsSummaryItems.push(currency);
+  }
+  if (icon.trim() !== '') {
+    moreOptionsSummaryItems.push(icon.trim());
+  }
+  if (activeTags.length > 0) {
+    moreOptionsSummaryItems.push(
+      `${activeTags.length} ${activeTags.length === 1 ? 'tag' : 'tags'}`,
+    );
+  }
+  if (overrideSplit) {
+    moreOptionsSummaryItems.push(isItemized ? 'itemized split' : 'custom split');
+  }
+  if (comment.trim() !== '') {
+    moreOptionsSummaryItems.push('comment');
+  }
+  if (filledMetaCount > 0) {
+    moreOptionsSummaryItems.push(`${filledMetaCount} meta`);
+  }
+  if (!isItemized && !isForeign && repeatMonthly) {
+    moreOptionsSummaryItems.push(`repeats ${repeatFrequency}`);
+  }
+  const moreOptionsSummary = moreOptionsSummaryItems.join(' · ');
+
   return (
-    <form className="form-stack" onSubmit={handleSubmit}>
+    <form
+      ref={formRef}
+      className="form-stack"
+      onSubmit={handleSubmit}
+      onInvalidCapture={handleFormInvalidCapture}
+    >
       {error && (
         <div className="alert alert-danger" role="alert">
           {error}
@@ -911,38 +1023,22 @@ function AddExpenseForm({
         Enter a payee, a description, or both. Description guides auto-category first.
       </p>
 
-      <div className="field">
-        <label htmlFor="add-exp-date">Date</label>
-        <input
-          id="add-exp-date"
-          type="date"
-          className="input"
-          required
-          aria-invalid="false"
-          data-error="add-exp-date-err"
-          value={expenseDate}
-          onChange={(e) => setExpenseDate(e.target.value)}
-        />
-        <div id="add-exp-date-err" className="error-msg">
-          Please choose a valid calendar date.
-        </div>
-      </div>
-
-      <div className="form-row-currency">
+      <div className="form-row-2">
         <div className="field">
-          <label htmlFor="add-exp-currency">Currency</label>
-          <select
-            id="add-exp-currency"
+          <label htmlFor="add-exp-date">Date</label>
+          <input
+            id="add-exp-date"
+            type="date"
             className="input"
-            value={currency}
-            onChange={(e) => handleCurrencyChange(e.target.value as SupportedCurrency)}
-          >
-            {SUPPORTED_CURRENCIES.map((code) => (
-              <option key={code} value={code}>
-                {currencyLabel(code)}
-              </option>
-            ))}
-          </select>
+            required
+            aria-invalid="false"
+            data-error="add-exp-date-err"
+            value={expenseDate}
+            onChange={(e) => setExpenseDate(e.target.value)}
+          />
+          <div id="add-exp-date-err" className="error-msg">
+            Please choose a valid calendar date.
+          </div>
         </div>
 
         <div className="field">
@@ -993,25 +1089,25 @@ function AddExpenseForm({
         />
       )}
 
-      <div className="field">
-        <label htmlFor="add-exp-paid-by">Paid by</label>
-        <select
-          id="add-exp-paid-by"
-          className="input"
-          aria-invalid="false"
-          value={paidBy}
-          onChange={(e) => setPaidBy(e.target.value)}
-        >
-          {group.members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-              {m.id === currentUserId ? ' (You)' : ''}
-            </option>
-          ))}
-        </select>
-      </div>
-
       <div className="form-row-2">
+        <div className="field">
+          <label htmlFor="add-exp-paid-by">Paid by</label>
+          <select
+            id="add-exp-paid-by"
+            className="input"
+            aria-invalid="false"
+            value={paidBy}
+            onChange={(e) => setPaidBy(e.target.value)}
+          >
+            {group.members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+                {m.id === currentUserId ? ' (You)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className="field">
           <label htmlFor="add-exp-category">Category</label>
           <select
@@ -1034,155 +1130,212 @@ function AddExpenseForm({
             ))}
           </select>
         </div>
-
-        <EmojiField
-          id="add-exp-icon"
-          label="Icon (optional emoji)"
-          value={icon}
-          placeholder="🛒"
-          maxLength={32}
-          disabled={submitting}
-          mode="expense"
-          onChange={(next) => {
-            setIconTouched(true);
-            setIcon(next);
-          }}
-        />
       </div>
 
-      <div className="field">
-        <TagsAutocompleteInput
-          id="add-exp-tags"
-          label="Tags (optional, comma-separated)"
-          value={tagsText}
-          availableTags={suggestedTags}
-          disabled={submitting}
-          onChange={(next) => {
-            setTagsTouched(true);
-            setTagsText(next);
-          }}
-        />
-      </div>
-
-      <div className="field">
-        <label className="checkbox-pill">
-          <input
-            type="checkbox"
-            checked={overrideSplit}
-            onChange={(e) => setOverrideSplit(e.target.checked)}
-          />
-          <span>
-            Override group default split ({defaultSplitRatioLabel(group)})
-          </span>
-        </label>
-      </div>
-
-      {overrideSplit && (
-        <SplitEditor
-          members={group.members}
-          draft={splitDraft}
-          onChange={setSplitDraft}
-          amountMinor={canonicalAmountMinor}
-          currency={groupCurrency}
-          paidByUserId={paidBy}
-          idPrefix="add-exp-split"
-          disableItemized={isForeign}
-          disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
-        />
-      )}
-
-      <div className="field">
-        <label htmlFor="add-exp-comment">Initial comment (optional)</label>
-        <input
-          id="add-exp-comment"
-          type="text"
-          className="input"
-          placeholder="Note for the group…"
-          aria-invalid="false"
-          value={comment}
-          onChange={(e) => setComment(e.target.value)}
-        />
-      </div>
-
-      <MetadataPairsEditor
-        pairs={metadataPairs}
-        onChange={setMetadataPairs}
-        existingKeys={suggestedMetadataKeys}
-        idPrefix="add-exp-meta"
-        disabled={submitting}
-      />
-
-      <div className="field">
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: '0.75rem',
-          }}
-        >
-          <label className="checkbox-pill" htmlFor="add-exp-repeat-monthly">
-            <input
-              id="add-exp-repeat-monthly"
-              name="repeat_monthly"
-              type="checkbox"
-              checked={!isItemized && !isForeign && repeatMonthly}
-              disabled={isItemized || isForeign}
-              aria-describedby="add-exp-repeat-hint"
-              onChange={(e) => setRepeatMonthly(e.target.checked)}
-            />
-            <span>Repeat</span>
-          </label>
-          {!isItemized && !isForeign && repeatMonthly && (
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-              }}
+      <div className="more-options-section">
+        <div className="more-options-bar">
+          <button
+            type="button"
+            className="more-options-toggle"
+            aria-expanded={moreOptionsOpen}
+            aria-controls="add-exp-more-options"
+            aria-describedby={
+              !moreOptionsOpen && moreOptionsSummary
+                ? 'add-exp-more-options-summary'
+                : undefined
+            }
+            onClick={() => setMoreOptionsOpen((open) => !open)}
+          >
+            <span>More options</span>
+            <span aria-hidden="true">{moreOptionsOpen ? '▴' : '▾'}</span>
+          </button>
+          {!moreOptionsOpen && moreOptionsSummary && (
+            <span
+              id="add-exp-more-options-summary"
+              className="more-options-summary"
             >
-              <label
-                htmlFor="add-exp-repeat-frequency"
-                style={{ fontSize: '0.82rem', fontWeight: 600 }}
-              >
-                Frequency
-              </label>
-              <select
-                id="add-exp-repeat-frequency"
-                name="recurring_frequency"
-                className="input input-compact"
-                style={{ width: 'auto' }}
-                value={repeatFrequency}
-                onChange={(e) =>
-                  setRepeatFrequency(e.target.value as RecurringFrequency)
-                }
-              >
-                {RECURRING_FREQUENCY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+              {moreOptionsSummary}
+            </span>
           )}
         </div>
-        <span id="add-exp-repeat-hint" className="hint">
-          {isForeign
-            ? `Recurring bills are only supported in the group's primary currency (${groupCurrency}).`
-            : isItemized
-              ? 'Itemized receipts cannot repeat automatically.'
-              : repeatMonthly
-                ? (() => {
-                    const weekday = formatWeekdayFromISO(expenseDate);
-                    const weekdayNote =
-                      weekday &&
-                      (repeatFrequency === 'weekly' || repeatFrequency === 'biweekly')
-                        ? ` · ${formatFrequencyWeekdayLabel(repeatFrequency, expenseDate)}`
-                        : '';
-                    return `Surfaces as a suggested bill ${formatFrequencyNextHint(repeatFrequency)}${weekdayNote} (${formatMinor(0, groupCurrency)} balance impact until confirmed).`;
-                  })()
-                : 'Optional: schedule a recurring reminder card you can confirm or adjust when due.'}
-        </span>
+
+        <div
+          ref={moreOptionsPanelRef}
+          id="add-exp-more-options"
+          className="more-options-panel"
+          hidden={!moreOptionsOpen}
+        >
+          <div className="form-stack">
+            <div className="form-row-2">
+              <div className="field">
+                <label htmlFor="add-exp-currency">Currency</label>
+                <select
+                  id="add-exp-currency"
+                  className="input"
+                  value={currency}
+                  onChange={(e) =>
+                    handleCurrencyChange(e.target.value as SupportedCurrency)
+                  }
+                >
+                  {SUPPORTED_CURRENCIES.map((code) => (
+                    <option key={code} value={code}>
+                      {currencyLabel(code)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <EmojiField
+                id="add-exp-icon"
+                label="Icon (optional emoji)"
+                value={icon}
+                placeholder="🛒"
+                maxLength={32}
+                disabled={submitting}
+                mode="expense"
+                onChange={(next) => {
+                  setIconTouched(true);
+                  setIcon(next);
+                }}
+              />
+            </div>
+
+            <div className="field">
+              <TagsAutocompleteInput
+                id="add-exp-tags"
+                label="Tags (optional, comma-separated)"
+                value={tagsText}
+                availableTags={suggestedTags}
+                disabled={submitting}
+                onChange={(next) => {
+                  setTagsTouched(true);
+                  setTagsText(next);
+                }}
+              />
+            </div>
+
+            <div className="field">
+              <label className="checkbox-pill">
+                <input
+                  type="checkbox"
+                  checked={overrideSplit}
+                  onChange={(e) => setOverrideSplit(e.target.checked)}
+                />
+                <span>
+                  Override group default split ({defaultSplitRatioLabel(group)})
+                </span>
+              </label>
+            </div>
+
+            {overrideSplit && (
+              <SplitEditor
+                members={group.members}
+                draft={splitDraft}
+                onChange={setSplitDraft}
+                amountMinor={canonicalAmountMinor}
+                currency={groupCurrency}
+                paidByUserId={paidBy}
+                idPrefix="add-exp-split"
+                disableItemized={isForeign}
+                disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
+              />
+            )}
+
+            <div className="field">
+              <label htmlFor="add-exp-comment">Initial comment (optional)</label>
+              <input
+                id="add-exp-comment"
+                type="text"
+                className="input"
+                placeholder="Note for the group…"
+                aria-invalid="false"
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+              />
+            </div>
+
+            <MetadataPairsEditor
+              pairs={metadataPairs}
+              onChange={setMetadataPairs}
+              existingKeys={suggestedMetadataKeys}
+              idPrefix="add-exp-meta"
+              disabled={submitting}
+            />
+
+            <div className="field">
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                }}
+              >
+                <label className="checkbox-pill" htmlFor="add-exp-repeat-monthly">
+                  <input
+                    id="add-exp-repeat-monthly"
+                    name="repeat_monthly"
+                    type="checkbox"
+                    checked={!isItemized && !isForeign && repeatMonthly}
+                    disabled={isItemized || isForeign}
+                    aria-describedby="add-exp-repeat-hint"
+                    onChange={(e) => setRepeatMonthly(e.target.checked)}
+                  />
+                  <span>Repeat</span>
+                </label>
+                {!isItemized && !isForeign && repeatMonthly && (
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                    }}
+                  >
+                    <label
+                      htmlFor="add-exp-repeat-frequency"
+                      style={{ fontSize: '0.82rem', fontWeight: 600 }}
+                    >
+                      Frequency
+                    </label>
+                    <select
+                      id="add-exp-repeat-frequency"
+                      name="recurring_frequency"
+                      className="input input-compact"
+                      style={{ width: 'auto' }}
+                      value={repeatFrequency}
+                      onChange={(e) =>
+                        setRepeatFrequency(e.target.value as RecurringFrequency)
+                      }
+                    >
+                      {RECURRING_FREQUENCY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+              <span id="add-exp-repeat-hint" className="hint">
+                {isForeign
+                  ? `Recurring bills are only supported in the group's primary currency (${groupCurrency}).`
+                  : isItemized
+                    ? 'Itemized receipts cannot repeat automatically.'
+                    : repeatMonthly
+                      ? (() => {
+                          const weekday = formatWeekdayFromISO(expenseDate);
+                          const weekdayNote =
+                            weekday &&
+                            (repeatFrequency === 'weekly' || repeatFrequency === 'biweekly')
+                              ? ` · ${formatFrequencyWeekdayLabel(repeatFrequency, expenseDate)}`
+                              : '';
+                          return `Surfaces as a suggested bill ${formatFrequencyNextHint(repeatFrequency)}${weekdayNote} (${formatMinor(0, groupCurrency)} balance impact until confirmed).`;
+                        })()
+                      : 'Optional: schedule a recurring reminder card you can confirm or adjust when due.'}
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
 
       <DuplicateWarningBanner

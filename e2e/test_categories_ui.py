@@ -168,6 +168,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             add_dialog.get_by_label("Description").fill("Watercolor Paint Kit")
             add_dialog.get_by_label("Amount ($)").fill("65.00")
             add_dialog.locator("#add-exp-category").select_option("Hobbies")
+            add_dialog.get_by_role("button", name="More options").click()
             add_dialog.get_by_label("Tags (optional, comma-separated)").fill("paint")
             add_dialog.get_by_role("button", name="Add Expense").click()
             expect(add_dialog).to_have_count(0)
