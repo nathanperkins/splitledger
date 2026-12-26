@@ -916,6 +916,9 @@ export function LedgerFeed({
             {exp.split_mode === 'itemized' && (
               <span className="badge badge-accent">Itemized</span>
             )}
+            {exp.split_mode === 'personal' && (
+              <span className="badge">Personal</span>
+            )}
             {exp.category && (
               <span className="badge badge-category">{exp.category}</span>
             )}
@@ -1078,6 +1081,10 @@ export function LedgerFeed({
                 </span>
               );
             })()}
+            {item.split_mode === 'personal' &&
+              Object.values(item.splits ?? {}).filter((v) => v > 0).length <= 1 && (
+                <span className="badge">Personal</span>
+              )}
             {item.category && (
               <span className="badge badge-category">{item.category}</span>
             )}

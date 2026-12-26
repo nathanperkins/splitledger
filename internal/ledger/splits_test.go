@@ -7,7 +7,7 @@ import (
 )
 
 func TestSplitModeValid(t *testing.T) {
-	for _, m := range []SplitMode{SplitEqual, SplitExact, SplitPercent, SplitShares, SplitItemized} {
+	for _, m := range []SplitMode{SplitEqual, SplitExact, SplitPercent, SplitShares, SplitItemized, SplitPersonal} {
 		if !m.Valid() {
 			t.Errorf("expected %q to be valid", m)
 		}
@@ -289,5 +289,84 @@ func TestSplitsValidationEdgeCases(t *testing.T) {
 		if err := ValidateDefaultSplitConfig(DefaultSplitConfig{Mode: SplitItemized}, []string{"Alex", "Sam"}); err == nil {
 			t.Error("expected error for itemized default split")
 		}
+		if err := ValidateDefaultSplitConfig(DefaultSplitConfig{Mode: SplitPersonal}, []string{"Alex", "Sam"}); err == nil {
+			t.Error("expected error for personal default split")
+		}
 	})
+}
+
+func TestSplitPersonal(t *testing.T) {
+	allowed := map[string]struct{}{"Alex": {}, "Sam": {}}
+
+	res, err := ComputeSplits(SplitInput{
+		Mode:           SplitPersonal,
+		AmountMinor:    3250,
+		PaidByUserID:   "Alex",
+		AllowedMembers: allowed,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.TotalMinor != 3250 || len(res.OwedByUser) != 1 || res.OwedByUser["Alex"] != 3250 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	exp := Expense{ID: "p1", AmountMinor: 3250, PaidByUserID: "Alex", OwedByUser: res.OwedByUser}
+	if net := ExpenseUserNet(exp, "Alex"); net != 0 {
+		t.Fatalf("payer net = %d, want 0", net)
+	}
+	if net := ExpenseUserNet(exp, "Sam"); net != 0 {
+		t.Fatalf("other member net = %d, want 0", net)
+	}
+	bals := ComputeLifetimeBalances([]string{"Alex", "Sam"}, []Expense{exp}, nil)
+	if bals["Alex"] != 0 || bals["Sam"] != 0 {
+		t.Fatalf("balances = %v, want 0/0", bals)
+	}
+
+	// Single payer listed in Participants is accepted.
+	if _, err := ComputeSplits(SplitInput{
+		Mode:           SplitPersonal,
+		AmountMinor:    1000,
+		PaidByUserID:   "Alex",
+		Participants:   []string{"Alex"},
+		AllowedMembers: allowed,
+	}); err != nil {
+		t.Fatalf("expected single payer participant to pass: %v", err)
+	}
+
+	// Rejects missing payer, non-member payer, and conflicting split inputs.
+	for _, tc := range []struct {
+		name string
+		in   SplitInput
+	}{
+		{"missing payer", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, AllowedMembers: allowed}},
+		{"non-member payer", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Eve", AllowedMembers: allowed}},
+		{"other participant", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Participants: []string{"Sam"}, AllowedMembers: allowed}},
+		{"multiple participants", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Participants: []string{"Alex", "Sam"}, AllowedMembers: allowed}},
+		{"exact_minor set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", ExactMinor: map[string]int64{"Alex": 1000}, AllowedMembers: allowed}},
+		{"percents set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Percents: map[string]float64{"Alex": 100}, AllowedMembers: allowed}},
+		{"shares set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Shares: map[string]float64{"Alex": 1}, AllowedMembers: allowed}},
+		{"items set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 1, AmountMinor: 1000, AssignedUserIDs: []string{"Alex"}}}, AllowedMembers: allowed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ComputeSplits(tc.in); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+
+	// Proportional refund on a personal expense stays 100% with the payer.
+	refRes, err := ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundProportional,
+		AmountMinor:       1000,
+		ParentSplitMode:   SplitPersonal,
+		ParentAmountMinor: 3250,
+		ParentOwedByUser:  res.OwedByUser,
+		AllowedMembers:    allowed,
+	})
+	if err != nil {
+		t.Fatalf("ComputeRefundSplits proportional error: %v", err)
+	}
+	if len(refRes.CreditedByUser) != 1 || refRes.CreditedByUser["Alex"] != 1000 {
+		t.Fatalf("refund credit = %v, want {Alex:1000}", refRes.CreditedByUser)
+	}
 }

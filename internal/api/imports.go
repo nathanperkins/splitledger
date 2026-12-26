@@ -90,7 +90,7 @@ type ImportDraftRowDTO struct {
 	Tags                     []string          `json:"tags"`
 	Metadata                 map[string]string `json:"metadata"`
 	PaidByUserID             string            `json:"paid_by_user_id"`
-	SplitMode                string            `json:"split_mode" enum:"default,equal,exact,percent,shares"`
+	SplitMode                string            `json:"split_mode" enum:"default,equal,exact,percent,shares,personal"`
 	SplitConfig              ImportSplitConfig `json:"split_config"`
 	Fingerprint              string            `json:"fingerprint"`
 	DuplicateOfExpenseID     string            `json:"duplicate_of_expense_id,omitempty"`
@@ -195,7 +195,7 @@ type patchImportDraftRowInput struct {
 		Tags                     []string           `json:"tags,omitempty" maxItems:"20" doc:"Normalized category tags"`
 		Metadata                 map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
 		PaidByUserID             *string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Group member user ID paying (or receiving refund)"`
-		SplitMode                *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Split mode override or 'default' to inherit group default"`
+		SplitMode                *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares,personal" doc:"Split mode override or 'default' to inherit group default"`
 		SplitConfig              *ImportSplitConfig `json:"split_config,omitempty" doc:"Per-row split configuration when split_mode is not 'default'"`
 		ReplaceExisting          *bool              `json:"replace_existing,omitempty" doc:"When true, committing this expense row updates replace_expense_id in place instead of creating a new expense"`
 		ReplaceExpenseID         *string            `json:"replace_expense_id,omitempty" maxLength:"128" doc:"Target existing expense ID to replace on commit (empty string clears)"`
@@ -941,20 +941,20 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			if in.Body.SplitMode != nil {
 				splitMode = strings.TrimSpace(*in.Body.SplitMode)
 				switch splitMode {
-				case "default", "equal", "exact", "percent", "shares":
+				case "default", "equal", "exact", "percent", "shares", "personal":
 				default:
 					return huma.Error422UnprocessableEntity("invalid split_mode")
 				}
-				if splitMode == "default" {
+				if splitMode == "default" || splitMode == "personal" {
 					if in.Body.SplitConfig != nil && !in.Body.SplitConfig.isEmpty() {
-						return huma.Error422UnprocessableEntity("split_config must be empty when split_mode is 'default'")
+						return huma.Error422UnprocessableEntity(fmt.Sprintf("split_config must be empty when split_mode is '%s'", splitMode))
 					}
 					splitCfg = ImportSplitConfig{}
 				}
 			}
 			if in.Body.SplitConfig != nil {
-				if splitMode == "default" && !in.Body.SplitConfig.isEmpty() {
-					return huma.Error422UnprocessableEntity("split_config must be empty when split_mode is 'default'")
+				if (splitMode == "default" || splitMode == "personal") && !in.Body.SplitConfig.isEmpty() {
+					return huma.Error422UnprocessableEntity(fmt.Sprintf("split_config must be empty when split_mode is '%s'", splitMode))
 				}
 				splitCfg = pruneImportSplitConfig(splitMode, *in.Body.SplitConfig)
 			} else if splitMode != "default" {
@@ -962,10 +962,11 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 			}
 		}
 
-		if !isSettlement && splitMode != "default" && (in.Body.SplitMode != nil || in.Body.SplitConfig != nil || in.Body.AmountMinor != nil) {
+		if !isSettlement && splitMode != "default" && (in.Body.SplitMode != nil || in.Body.SplitConfig != nil || in.Body.AmountMinor != nil || in.Body.PaidByUserID != nil) {
 			if _, vErr := ledger.ComputeSplits(ledger.SplitInput{
 				Mode:           ledger.SplitMode(splitMode),
 				AmountMinor:    amountMinor,
+				PaidByUserID:   paidBy,
 				Participants:   splitCfg.Participants,
 				ExactMinor:     splitCfg.ExactMinor,
 				Percents:       splitCfg.Percents,
@@ -1769,7 +1770,7 @@ func (s *server) commitImportExpenseRowTx(
 	cfg := parseImportSplitConfig(row.SplitConfigJson)
 	mode, splitRes, _, err := computeSplitsForCreate(
 		group, members,
-		row.AmountMinor, splitModeArg,
+		row.AmountMinor, row.PaidByUserID, splitModeArg,
 		cfg.Participants, cfg.ExactMinor, cfg.Percents, cfg.Shares,
 		nil, 0, 0,
 	)

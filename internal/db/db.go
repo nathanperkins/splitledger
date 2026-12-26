@@ -84,16 +84,6 @@ func Migrate(ctx context.Context, sqlDB *sql.DB) error {
 	}
 	defer func() { _ = conn.Close() }()
 
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return fmt.Errorf("begin immediate migration tx: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		}
-	}()
-
 	if _, err := conn.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
@@ -103,6 +93,7 @@ func Migrate(ctx context.Context, sqlDB *sql.DB) error {
 		return fmt.Errorf("ensure schema_migrations table: %w", err)
 	}
 
+	var pending []string
 	for _, version := range versions {
 		var exists int
 		err := conn.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, version).Scan(&exists)
@@ -112,24 +103,92 @@ func Migrate(ctx context.Context, sqlDB *sql.DB) error {
 		if err != sql.ErrNoRows {
 			return fmt.Errorf("check migration %s: %w", version, err)
 		}
+		pending = append(pending, version)
+	}
+	if len(pending) == 0 {
+		return nil
+	}
 
+	applyBatch := func(batch []string, disableFKs bool) error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if disableFKs {
+			if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF;"); err != nil {
+				return fmt.Errorf("disable foreign_keys: %w", err)
+			}
+			defer func() {
+				_, _ = conn.ExecContext(context.Background(), "PRAGMA foreign_keys = ON;")
+			}()
+		}
+
+		if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+			return fmt.Errorf("begin immediate migration tx: %w", err)
+		}
+		committed := false
+		defer func() {
+			if !committed {
+				_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+			}
+		}()
+
+		for _, version := range batch {
+			sqlBytes, err := fs.ReadFile(migrationsFS, "migrations/"+version)
+			if err != nil {
+				return fmt.Errorf("read migration %s: %w", version, err)
+			}
+			if _, err := conn.ExecContext(ctx, string(sqlBytes)); err != nil {
+				return fmt.Errorf("execute migration %s: %w", version, err)
+			}
+			if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, NowRFC3339()); err != nil {
+				return fmt.Errorf("record migration %s: %w", version, err)
+			}
+		}
+
+		if disableFKs {
+			rows, err := conn.QueryContext(ctx, "PRAGMA foreign_key_check;")
+			if err != nil {
+				return fmt.Errorf("foreign_key_check: %w", err)
+			}
+			hasViolation := rows.Next()
+			var tbl, parent string
+			var rowID int64
+			var fkIdx int
+			if hasViolation {
+				_ = rows.Scan(&tbl, &rowID, &parent, &fkIdx)
+			}
+			_ = rows.Close()
+			if hasViolation {
+				return fmt.Errorf("foreign_key_check failed on %s row %d -> %s (fk %d)", tbl, rowID, parent, fkIdx)
+			}
+		}
+
+		if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+			return fmt.Errorf("commit migration tx: %w", err)
+		}
+		committed = true
+		return nil
+	}
+
+	var regularBatch []string
+	for _, version := range pending {
 		sqlBytes, err := fs.ReadFile(migrationsFS, "migrations/"+version)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", version, err)
 		}
-		if _, err := conn.ExecContext(ctx, string(sqlBytes)); err != nil {
-			return fmt.Errorf("execute migration %s: %w", version, err)
+		if strings.HasPrefix(strings.TrimSpace(string(sqlBytes)), "-- no-foreign-keys") {
+			if err := applyBatch(regularBatch, false); err != nil {
+				return err
+			}
+			regularBatch = nil
+			if err := applyBatch([]string{version}, true); err != nil {
+				return err
+			}
+			continue
 		}
-		if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, NowRFC3339()); err != nil {
-			return fmt.Errorf("record migration %s: %w", version, err)
-		}
+		regularBatch = append(regularBatch, version)
 	}
-
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return fmt.Errorf("commit migration tx: %w", err)
-	}
-	committed = true
-	return nil
+	return applyBatch(regularBatch, false)
 }
 
 // NewID returns a cryptographically random UUIDv4 string.

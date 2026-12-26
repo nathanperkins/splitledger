@@ -45,7 +45,7 @@ type RecurringRuleDTO struct {
 	Currency      string                  `json:"currency"`
 	PaidByUserID  string                  `json:"paid_by_user_id"`
 	PaidByName    string                  `json:"paid_by_name"`
-	SplitMode     string                  `json:"split_mode" enum:"default,equal,exact,percent,shares"`
+	SplitMode     string                  `json:"split_mode" enum:"default,equal,exact,percent,shares,personal"`
 	SplitConfig   RecurringSplitConfigDTO `json:"split_config"`
 	Frequency     string                  `json:"frequency" enum:"weekly,biweekly,monthly,quarterly,yearly"`
 	DayOfMonth    int                     `json:"day_of_month"`
@@ -146,7 +146,7 @@ type updateRecurringInput struct {
 		AmountMinor  *int64             `json:"amount_minor,omitempty" minimum:"1" doc:"Optional updated expected amount in cents"`
 		Currency     *string            `json:"currency,omitempty" maxLength:"8" doc:"Optional updated ISO currency code"`
 		PaidByUserID *string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Optional updated usual payer user ID"`
-		SplitMode    *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Optional updated split mode"`
+		SplitMode    *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares,personal" doc:"Optional updated split mode"`
 		Participants []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
 		ExactMinor   map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
 		Percents     map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
@@ -237,7 +237,7 @@ type createRecurringInput struct {
 		AmountMinor  int64              `json:"amount_minor" minimum:"1" doc:"Expected bill amount in cents"`
 		Currency     *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD)"`
 		PaidByUserID string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the usual payer"`
-		SplitMode    string             `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares" doc:"Split mode (defaults to group default)"`
+		SplitMode    string             `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares,personal" doc:"Split mode (defaults to group default)"`
 		Participants []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
 		ExactMinor   map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
 		Percents     map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
@@ -526,10 +526,11 @@ func computeSplitsForRecurringConfirm(
 	members groupMembersData,
 	rule sqlc.RecurringRule,
 	effectiveAmount int64,
+	effectivePaidBy string,
 ) (string, ledger.SplitResult, error) {
 	if rule.SplitMode == "default" {
 		mode, res, _, err := computeSplitsForCreate(
-			group, members, effectiveAmount, "",
+			group, members, effectiveAmount, effectivePaidBy, "",
 			nil, nil, nil, nil, nil, 0, 0,
 		)
 		return mode, res, err
@@ -545,14 +546,14 @@ func computeSplitsForRecurringConfirm(
 			return "", ledger.SplitResult{}, err
 		}
 		mode, exactRes, _, err := computeSplitsForCreate(
-			group, members, effectiveAmount, string(ledger.SplitExact),
+			group, members, effectiveAmount, effectivePaidBy, string(ledger.SplitExact),
 			nil, scaled, nil, nil, nil, 0, 0,
 		)
 		return mode, exactRes, err
 	}
 
 	mode, res, _, err := computeSplitsForCreate(
-		group, members, effectiveAmount, rule.SplitMode,
+		group, members, effectiveAmount, effectivePaidBy, rule.SplitMode,
 		cfg.Participants, cfg.ExactMinor, cfg.Percents, cfg.Shares,
 		nil, 0, 0,
 	)
@@ -943,7 +944,7 @@ func (s *server) handleUpdateRecurringRule(ctx context.Context, in *updateRecurr
 			reqSplitMode = strings.TrimSpace(*in.Body.SplitMode)
 		}
 		switch reqSplitMode {
-		case "default", "equal", "exact", "percent", "shares":
+		case "default", "equal", "exact", "percent", "shares", "personal":
 		default:
 			return huma.Error422UnprocessableEntity(fmt.Sprintf("invalid split_mode %q", reqSplitMode))
 		}
@@ -974,7 +975,7 @@ func (s *server) handleUpdateRecurringRule(ctx context.Context, in *updateRecurr
 				}
 			}
 			resolvedMode, splitRes, _, err := computeSplitsForCreate(
-				group, members, amountMinor, reqSplitMode,
+				group, members, amountMinor, paidBy, reqSplitMode,
 				participants, exactMinor, percents, shares,
 				nil, 0, 0,
 			)
@@ -1900,7 +1901,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 		reqSplitMode = "default"
 	}
 	switch reqSplitMode {
-	case "default", "equal", "exact", "percent", "shares":
+	case "default", "equal", "exact", "percent", "shares", "personal":
 	default:
 		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("invalid split_mode %q", reqSplitMode))
 	}
@@ -1938,7 +1939,7 @@ func (s *server) handleCreateRecurring(ctx context.Context, in *createRecurringI
 			ruleSplitCfg = RecurringSplitConfigDTO{}
 		} else {
 			resolvedMode, splitRes, _, err := computeSplitsForCreate(
-				group, members, in.Body.AmountMinor, reqSplitMode,
+				group, members, in.Body.AmountMinor, paidBy, reqSplitMode,
 				in.Body.Participants, in.Body.ExactMinor, in.Body.Percents, in.Body.Shares,
 				nil, 0, 0,
 			)
@@ -2152,7 +2153,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			return huma.Error422UnprocessableEntity(err.Error())
 		}
 
-		mode, splitRes, err := computeSplitsForRecurringConfirm(group, members, rule, effectiveAmount)
+		mode, splitRes, err := computeSplitsForRecurringConfirm(group, members, rule, effectiveAmount, effectivePaidBy)
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
 		}

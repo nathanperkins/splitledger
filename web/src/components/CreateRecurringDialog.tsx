@@ -99,7 +99,8 @@ function buildInitialSplitState(
     rawMode === 'equal' ||
     rawMode === 'exact' ||
     rawMode === 'percent' ||
-    rawMode === 'shares'
+    rawMode === 'shares' ||
+    rawMode === 'personal'
       ? rawMode
       : 'equal';
 
@@ -122,7 +123,7 @@ function buildInitialSplitState(
   return {
     useDefaultSplit: false,
     splitDraft: createInitialSplitDraft(members, mode, {
-      participants: participants.length > 0 ? participants : undefined,
+      participants: mode === 'equal' && participants.length > 0 ? participants : undefined,
       percents: mode === 'percent' && Object.keys(percents).length > 0 ? percents : undefined,
       shares: mode === 'shares' && Object.keys(shares).length > 0 ? shares : undefined,
       exacts: mode === 'exact' && Object.keys(exacts).length > 0 ? exacts : undefined,
@@ -534,7 +535,7 @@ function CreateRecurringForm({
     if (useDefaultSplit) {
       body.split_mode = 'default';
     } else {
-      const compiled = compileSplitDraft(splitDraft, members, amountMinor, groupCurrency);
+      const compiled = compileSplitDraft(splitDraft, members, amountMinor, groupCurrency, paidBy);
       if (compiled.error || !compiled.payload) {
         setError(compiled.error ?? 'Invalid split configuration.');
         return;
@@ -838,7 +839,8 @@ function CreateRecurringForm({
             onChange={setSplitDraft}
             amountMinor={parsedAmountMinor}
             currency={groupCurrency}
-            allowedModes={['equal', 'exact', 'percent', 'shares']}
+            paidByUserId={paidBy}
+            allowedModes={['equal', 'exact', 'percent', 'shares', 'personal']}
             idPrefix="create-recurring-split"
             disabled={submitting || lockedAfterPartialCreate}
           />

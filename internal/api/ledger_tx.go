@@ -159,7 +159,7 @@ type ExpenseDetailDTO struct {
 	FXSource                string              `json:"fx_source,omitempty"`
 	PaidByUserID            string              `json:"paid_by_user_id"`
 	PaidByName              string              `json:"paid_by_name"`
-	SplitMode               string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized"`
+	SplitMode               string              `json:"split_mode" enum:"equal,exact,percent,shares,itemized,personal"`
 	TaxMinor                int64               `json:"tax_minor"`
 	TipMinor                int64               `json:"tip_minor"`
 	ReceiptURI              string              `json:"receipt_uri,omitempty"`
@@ -801,6 +801,7 @@ func computeSplitsForCreate(
 	group sqlc.Group,
 	members groupMembersData,
 	amountMinor int64,
+	paidByUserID string,
 	splitMode string,
 	participants []string,
 	exactMinor map[string]int64,
@@ -873,6 +874,9 @@ func computeSplitsForCreate(
 		}
 		domainItems, dtoItems = toDomainItems(items)
 	} else if len(items) > 0 {
+		if lm == ledger.SplitPersonal {
+			return "", ledger.SplitResult{}, nil, errors.New("personal split cannot include exact, percent, shares, or itemized split config")
+		}
 		if err := validateOptionalStoredItems(items, members.Set); err != nil {
 			return "", ledger.SplitResult{}, nil, err
 		}
@@ -882,6 +886,7 @@ func computeSplitsForCreate(
 	in := ledger.SplitInput{
 		Mode:           lm,
 		AmountMinor:    amountMinor,
+		PaidByUserID:   strings.TrimSpace(paidByUserID),
 		Participants:   participants,
 		ExactMinor:     exactMinor,
 		Percents:       percents,
@@ -903,6 +908,7 @@ func computeSplitsForCreate(
 
 type splitPatchParams struct {
 	AmountMinor  *int64
+	PaidByUserID *string
 	SplitMode    *string
 	Participants []string
 	ExactMinor   map[string]int64
@@ -944,6 +950,10 @@ func computeSplitsForPatch(
 	if p.AmountMinor != nil {
 		amount = *p.AmountMinor
 	}
+	paidBy := existing.PaidByUserID
+	if p.PaidByUserID != nil && strings.TrimSpace(*p.PaidByUserID) != "" {
+		paidBy = strings.TrimSpace(*p.PaidByUserID)
+	}
 	taxMinor = existing.TaxMinor
 	if p.TaxMinor != nil {
 		taxMinor = *p.TaxMinor
@@ -981,12 +991,21 @@ func computeSplitsForPatch(
 	in := ledger.SplitInput{
 		Mode:           lm,
 		AmountMinor:    amount,
+		PaidByUserID:   paidBy,
 		TaxMinor:       taxMinor,
 		TipMinor:       tipMinor,
 		AllowedMembers: members.Set,
 	}
 
 	switch lm {
+	case ledger.SplitPersonal:
+		in.Participants = p.Participants
+		in.ExactMinor = p.ExactMinor
+		in.Percents = p.Percents
+		in.Shares = p.Shares
+		if len(p.Items) > 0 {
+			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("personal split cannot include exact, percent, shares, or itemized split config")
+		}
 	case ledger.SplitEqual:
 		if p.Participants != nil {
 			in.Participants = p.Participants

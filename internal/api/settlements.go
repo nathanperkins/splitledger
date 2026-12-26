@@ -91,6 +91,7 @@ type SettledItemDTO struct {
 	TotalMinor         int64              `json:"total_minor"`
 	PaidByUserID       string             `json:"paid_by_user_id"`
 	PaidByName         string             `json:"paid_by_name"`
+	SplitMode          string             `json:"split_mode,omitempty"`
 	OwedMinor          int64              `json:"owed_minor"`
 	CallerInvolved     bool               `json:"caller_involved"`
 	UserNetMinor       int64              `json:"user_net_minor"`
@@ -1304,6 +1305,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				TotalMinor:         sn.TotalMinor,
 				PaidByUserID:       sn.PaidByUserID,
 				PaidByName:         members.Names[sn.PaidByUserID],
+				SplitMode:          exp.SplitMode,
 				OwedMinor:          sn.OwedMinor,
 				CallerInvolved:     true,
 				UserNetMinor:       sn.UserNetMinor,
@@ -1371,6 +1373,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 				TotalMinor:         sn.TotalMinor,
 				PaidByUserID:       sn.PaidByUserID,
 				PaidByName:         members.Names[sn.PaidByUserID],
+				SplitMode:          exp.SplitMode,
 				OwedMinor:          0,
 				CallerInvolved:     false,
 				UserNetMinor:       0,
