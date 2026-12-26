@@ -269,9 +269,12 @@ body { padding: 8px; }
 .transfer-pill {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: 14px;
   background: var(--gold-soft);
   color: var(--gold-text);
   border: 1px solid var(--gold-accent);
@@ -585,7 +588,7 @@ body { padding: 8px; }
   }
 
   window.addEventListener('message', function (event) {
-    if (isEmbedded && event.source !== window.parent) return;
+    if (!isEmbedded || event.source !== window.parent) return;
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.id === 1 && msg.result && !msg.method) {

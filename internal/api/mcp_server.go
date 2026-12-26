@@ -127,7 +127,7 @@ func (s *server) newMCPServerForRequest(r *http.Request) *mcp.Server {
 		s.registerMCPUICards(srv)
 	}
 	if hasWrite {
-		s.registerMCPWriteTools(srv)
+		s.registerMCPWriteTools(srv, hasRead)
 	}
 	return srv
 }

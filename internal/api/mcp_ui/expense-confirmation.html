@@ -163,12 +163,16 @@ body { padding: 8px; }
   flex-shrink: 0;
   border-radius: 7px;
 }
+.title-wrap { min-width: 0; }
 .eyebrow {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .card-title {
   font-size: 15px;
@@ -214,6 +218,7 @@ body { padding: 8px; }
   border: 1px solid var(--border);
   border-radius: 12px;
 }
+.hero > div { min-width: 0; overflow-wrap: anywhere; }
 .payee {
   font-size: 16px;
   font-weight: 700;
@@ -284,8 +289,8 @@ body { padding: 8px; }
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.split-name { font-weight: 600; }
-.split-amt { font-weight: 700; color: var(--text); }
+.split-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.split-amt { font-weight: 700; color: var(--text); flex-shrink: 0; }
 .tags {
   display: flex;
   flex-wrap: wrap;
@@ -416,7 +421,7 @@ body { padding: 8px; }
         <rect x="280" y="120" width="128" height="272" rx="32" fill="#e8b86d"/>
         <path d="M256 96v320" stroke="#155e4d" stroke-width="16" stroke-dasharray="24 24"/>
       </svg>
-      <div>
+      <div class="title-wrap">
         <div class="eyebrow" id="eyebrow">SplitLedger &middot; Confirmation</div>
         <h1 class="card-title" id="card-title">Expense Confirmation</h1>
       </div>
@@ -504,13 +509,24 @@ body { padding: 8px; }
     grid.appendChild(item);
   }
 
-  function renderError(msg) {
+  function renderError(msg, data) {
     appEl.classList.remove('is-warning');
+    eyebrowEl.textContent = 'SplitLedger \u00b7 Notice';
+    titleEl.textContent = 'Expense Confirmation';
     badgeEl.hidden = true;
     clear(contentEl);
     clear(footerEl);
-    footerEl.hidden = true;
     contentEl.appendChild(el('div', 'error-box', msg || 'Unable to display confirmation.'));
+    if (data && typeof data === 'object') {
+      var win = data.mcp_window && typeof data.mcp_window === 'object' ? data.mcp_window : null;
+      if (win) {
+        var days = Number(win.history_days);
+        footerEl.appendChild(el('span', 'window-badge', days > 0 ? 'Window: ' + days + 'd + open cycle' : 'Window: open cycle'));
+      }
+      var errLink = makeLink(data.url, 'Open in SplitLedger \u2197');
+      if (errLink) footerEl.appendChild(errLink);
+    }
+    footerEl.hidden = footerEl.childNodes.length === 0;
     notifySize();
   }
 
@@ -675,7 +691,7 @@ body { padding: 8px; }
       return;
     }
     if (data.error) {
-      renderError(data.message || data.error);
+      renderError(data.message || data.error, data);
       return;
     }
     if (data.status === 'possible_duplicate') {
@@ -710,7 +726,7 @@ body { padding: 8px; }
   }
 
   window.addEventListener('message', function (event) {
-    if (isEmbedded && event.source !== window.parent) return;
+    if (!isEmbedded || event.source !== window.parent) return;
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.id === 1 && msg.result && !msg.method) {
