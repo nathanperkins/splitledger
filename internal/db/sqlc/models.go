@@ -228,6 +228,56 @@ type ImportDraftRow struct {
 	SourceUpdatedAt          sql.NullString `json:"source_updated_at"`
 }
 
+type OauthAuthCode struct {
+	CodeHash      string         `json:"code_hash"`
+	ClientID      string         `json:"client_id"`
+	UserID        string         `json:"user_id"`
+	RedirectUri   string         `json:"redirect_uri"`
+	Scope         string         `json:"scope"`
+	CodeChallenge string         `json:"code_challenge"`
+	Resource      sql.NullString `json:"resource"`
+	ExpiresAt     string         `json:"expires_at"`
+	UsedAt        sql.NullString `json:"used_at"`
+	CreatedAt     string         `json:"created_at"`
+}
+
+type OauthClient struct {
+	ID                      string         `json:"id"`
+	ClientName              string         `json:"client_name"`
+	ClientSecretHash        sql.NullString `json:"client_secret_hash"`
+	RedirectUrisJson        string         `json:"redirect_uris_json"`
+	TokenEndpointAuthMethod string         `json:"token_endpoint_auth_method"`
+	CreatedAt               string         `json:"created_at"`
+	LastUsedAt              sql.NullString `json:"last_used_at"`
+}
+
+type OauthPendingAuth struct {
+	ID            string         `json:"id"`
+	ClientID      string         `json:"client_id"`
+	RedirectUri   string         `json:"redirect_uri"`
+	State         string         `json:"state"`
+	Scope         string         `json:"scope"`
+	CodeChallenge string         `json:"code_challenge"`
+	Resource      sql.NullString `json:"resource"`
+	ExpiresAt     string         `json:"expires_at"`
+	CreatedAt     string         `json:"created_at"`
+}
+
+type OauthToken struct {
+	ID               string         `json:"id"`
+	ClientID         string         `json:"client_id"`
+	UserID           string         `json:"user_id"`
+	SourceCodeHash   sql.NullString `json:"source_code_hash"`
+	Scope            string         `json:"scope"`
+	AccessTokenHash  string         `json:"access_token_hash"`
+	RefreshTokenHash string         `json:"refresh_token_hash"`
+	AccessExpiresAt  string         `json:"access_expires_at"`
+	RefreshExpiresAt string         `json:"refresh_expires_at"`
+	RevokedAt        sql.NullString `json:"revoked_at"`
+	CreatedAt        string         `json:"created_at"`
+	LastUsedAt       sql.NullString `json:"last_used_at"`
+}
+
 type PushSubscription struct {
 	ID        string `json:"id"`
 	UserID    string `json:"user_id"`

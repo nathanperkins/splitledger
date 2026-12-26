@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nathanperkins/splitledger/internal/api"
+	"github.com/nathanperkins/splitledger/internal/auth"
 )
 
 func TestMountSPA(t *testing.T) {
@@ -52,6 +53,12 @@ func TestMountSPA(t *testing.T) {
 		{"mcp disabled GET returns 404", http.MethodGet, "/mcp", http.StatusNotFound, "", ""},
 		{"mcp disabled HEAD returns 404", http.MethodHead, "/mcp", http.StatusNotFound, "", ""},
 		{"mcp disabled subpath returns 404", http.MethodGet, "/mcp/foo", http.StatusNotFound, "", ""},
+		{"oauth disabled authorize returns 404", http.MethodGet, "/oauth/authorize", http.StatusNotFound, "", ""},
+		{"oauth disabled root returns 404", http.MethodGet, "/oauth", http.StatusNotFound, "", ""},
+		{"oauth disabled double slash returns 404", http.MethodGet, "//oauth/authorize", http.StatusNotFound, "", ""},
+		{"well-known protected resource disabled returns 404", http.MethodGet, "/.well-known/oauth-protected-resource", http.StatusNotFound, "", ""},
+		{"well-known protected resource mcp disabled returns 404", http.MethodGet, "/.well-known/oauth-protected-resource/mcp", http.StatusNotFound, "", ""},
+		{"well-known auth server disabled returns 404", http.MethodGet, "/.well-known/oauth-authorization-server", http.StatusNotFound, "", ""},
 		{"non-GET route returns 404", http.MethodPost, "/groups/household", http.StatusNotFound, "", ""},
 		{"non-GET group ledger route returns 404", http.MethodPost, "/groups/g1/ledger", http.StatusNotFound, "", ""},
 		{"path traversal cannot escape distDir", http.MethodGet, "/../../etc/passwd", http.StatusOK, "SplitLedger", "text/html"},
@@ -320,4 +327,62 @@ func TestRunServerGracefulShutdown(t *testing.T) {
 			t.Fatal("timed out waiting for shutdown timeout error")
 		}
 	})
+}
+
+func TestResolveMCPConfig(t *testing.T) {
+	configuredOAuth := auth.OAuthConfig{
+		ClientID:     "cid",
+		ClientSecret: "csec",
+		RedirectURL:  "https://ledger.example.com/api/auth/google/callback",
+	}
+
+	cases := []struct {
+		name       string
+		env        string
+		enabled    string
+		publicURL  string
+		history    string
+		oauth      auth.OAuthConfig
+		wantErr    bool
+		wantEnable bool
+		wantURL    string
+		wantDays   int
+	}{
+		{"disabled by default", "production", "", "", "", auth.OAuthConfig{}, false, false, "", 40},
+		{"disabled allows empty public url", "production", "false", "", "", auth.OAuthConfig{}, false, false, "", 40},
+		{"invalid bool fails", "production", "maybe", "", "", auth.OAuthConfig{}, true, false, "", 0},
+		{"invalid history days zero fails", "development", "false", "", "0", auth.OAuthConfig{}, true, false, "", 0},
+		{"invalid history days neg fails", "development", "false", "", "-5", auth.OAuthConfig{}, true, false, "", 0},
+		{"invalid history days non-int fails", "development", "false", "", "abc", auth.OAuthConfig{}, true, false, "", 0},
+		{"prod missing public url fails", "production", "true", "", "", configuredOAuth, true, false, "", 0},
+		{"prod http fails", "production", "true", "http://ledger.example.com", "", configuredOAuth, true, false, "", 0},
+		{"prod localhost http fails", "production", "true", "http://localhost:8080", "", configuredOAuth, true, false, "", 0},
+		{"prod missing google oauth fails", "production", "true", "https://ledger.example.com", "", auth.OAuthConfig{}, true, false, "", 0},
+		{"public url with path fails", "production", "true", "https://ledger.example.com/app", "", configuredOAuth, true, false, "", 0},
+		{"public url with query fails", "production", "true", "https://ledger.example.com?a=1", "", configuredOAuth, true, false, "", 0},
+		{"public url with fragment fails", "production", "true", "https://ledger.example.com#x", "", configuredOAuth, true, false, "", 0},
+		{"public url with userinfo fails", "production", "true", "https://user@ledger.example.com", "", configuredOAuth, true, false, "", 0},
+		{"prod valid trims trailing slash", "production", "true", "https://ledger.example.com/", "60", configuredOAuth, false, true, "https://ledger.example.com", 60},
+		{"dev localhost http allowed", "development", "true", "http://localhost:8080/", "", auth.OAuthConfig{}, false, true, "http://localhost:8080", 40},
+		{"dev 127.0.0.1 http allowed", "development", "true", "http://127.0.0.1:8080", "", auth.OAuthConfig{}, false, true, "http://127.0.0.1:8080", 40},
+		{"dev non-localhost http fails", "development", "true", "http://example.com:8080", "", auth.OAuthConfig{}, true, false, "", 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveMCPConfig(tc.env, tc.enabled, tc.publicURL, tc.history, tc.oauth)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("resolveMCPConfig() error = nil, want error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveMCPConfig() unexpected error: %v", err)
+			}
+			if got.Enabled != tc.wantEnable || got.PublicURL != tc.wantURL || got.HistoryDays != tc.wantDays {
+				t.Fatalf("resolveMCPConfig() = %+v, want enabled=%t url=%q days=%d", got, tc.wantEnable, tc.wantURL, tc.wantDays)
+			}
+		})
+	}
 }

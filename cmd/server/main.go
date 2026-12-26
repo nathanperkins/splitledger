@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path"
@@ -135,21 +136,35 @@ func run() error {
 		log.Printf("WARNING: MCP_SMOKE_TEST=true — temporary unauthenticated /mcp ping endpoint enabled")
 	}
 
+	mcpCfg, err := resolveMCPConfig(
+		env,
+		os.Getenv("MCP_ENABLED"),
+		os.Getenv("PUBLIC_URL"),
+		os.Getenv("MCP_HISTORY_DAYS"),
+		oauthCfg,
+	)
+	if err != nil {
+		return fmt.Errorf("MCP configuration: %w", err)
+	}
+
 	r, _ := api.NewRouter(api.Deps{
-		DB:            dbConn,
-		Queries:       queries,
-		Sessions:      sessions,
-		OAuth:         oauthCfg,
-		AllowedEmails: allowedEmails,
-		AdminEmails:   adminEmails,
-		Storage:       localStore,
-		Receipts:      receiptScanner,
-		StatementPDF:  statementPDF,
-		Push:          pushSvc,
-		FXService:     fx.NewService(queries),
-		Env:           env,
-		DevAuth:       devAuth,
-		MCPSmokeTest:  mcpSmokeTest,
+		DB:             dbConn,
+		Queries:        queries,
+		Sessions:       sessions,
+		OAuth:          oauthCfg,
+		AllowedEmails:  allowedEmails,
+		AdminEmails:    adminEmails,
+		Storage:        localStore,
+		Receipts:       receiptScanner,
+		StatementPDF:   statementPDF,
+		Push:           pushSvc,
+		FXService:      fx.NewService(queries),
+		Env:            env,
+		DevAuth:        devAuth,
+		MCPSmokeTest:   mcpSmokeTest,
+		MCPEnabled:     mcpCfg.Enabled,
+		PublicURL:      mcpCfg.PublicURL,
+		MCPHistoryDays: mcpCfg.HistoryDays,
 	})
 
 	if devAuth {
@@ -352,6 +367,88 @@ func writeOpenAPI(targetPath string, spec any) error {
 	return nil
 }
 
+type mcpConfig struct {
+	Enabled     bool
+	PublicURL   string
+	HistoryDays int
+}
+
+const defaultMCPHistoryDays = 40
+
+func resolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays string, oauthCfg auth.OAuthConfig) (mcpConfig, error) {
+	cfg := mcpConfig{
+		HistoryDays: defaultMCPHistoryDays,
+	}
+
+	if trimmedDays := strings.TrimSpace(rawHistoryDays); trimmedDays != "" {
+		days, err := strconv.Atoi(trimmedDays)
+		if err != nil || days < 1 {
+			return mcpConfig{}, fmt.Errorf("MCP_HISTORY_DAYS must be a positive integer (>= 1)")
+		}
+		cfg.HistoryDays = days
+	}
+
+	trimmedEnabled := strings.TrimSpace(rawEnabled)
+	if trimmedEnabled == "" {
+		return cfg, nil
+	}
+	enabled, err := strconv.ParseBool(trimmedEnabled)
+	if err != nil {
+		return mcpConfig{}, fmt.Errorf("MCP_ENABLED must be a boolean (got %q)", trimmedEnabled)
+	}
+	if !enabled {
+		return cfg, nil
+	}
+	cfg.Enabled = true
+
+	normEnv := strings.ToLower(strings.TrimSpace(env))
+	isProd := normEnv == "production"
+
+	pub := strings.TrimRight(strings.TrimSpace(rawPublicURL), "/")
+	if pub == "" {
+		return mcpConfig{}, fmt.Errorf("PUBLIC_URL is required when MCP_ENABLED=true")
+	}
+	u, err := url.Parse(pub)
+	if err != nil || u.Host == "" || u.Opaque != "" {
+		return mcpConfig{}, fmt.Errorf("PUBLIC_URL must be a valid origin URL")
+	}
+	if u.User != nil {
+		return mcpConfig{}, fmt.Errorf("PUBLIC_URL must not contain userinfo")
+	}
+	if u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
+		return mcpConfig{}, fmt.Errorf("PUBLIC_URL must not contain a path, query, or fragment")
+	}
+
+	switch u.Scheme {
+	case "https":
+		// Allowed in all environments.
+	case "http":
+		if isProd {
+			return mcpConfig{}, fmt.Errorf("PUBLIC_URL must use https:// when ENV=production and MCP_ENABLED=true")
+		}
+		host := u.Hostname()
+		if host != "localhost" && host != "127.0.0.1" {
+			return mcpConfig{}, fmt.Errorf("PUBLIC_URL with http:// is only allowed for localhost or 127.0.0.1 in non-production environments")
+		}
+	default:
+		return mcpConfig{}, fmt.Errorf("PUBLIC_URL must use https:// (or http://localhost / http://127.0.0.1 in non-production)")
+	}
+
+	if port := u.Port(); port != "" {
+		portNum, err := strconv.Atoi(port)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			return mcpConfig{}, fmt.Errorf("PUBLIC_URL has an invalid port")
+		}
+	}
+
+	if isProd && !oauthCfg.Configured() {
+		return mcpConfig{}, fmt.Errorf("Google OAuth (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL) must be configured in production when MCP_ENABLED=true")
+	}
+
+	cfg.PublicURL = u.Scheme + "://" + u.Host
+	return cfg, nil
+}
+
 func mountSPA(r *chi.Mux, distDir string) {
 	distFS := os.DirFS(distDir)
 	fileServer := http.FileServer(http.FS(distFS))
@@ -361,16 +458,25 @@ func mountSPA(r *chi.Mux, distDir string) {
 			http.NotFound(w, req)
 			return
 		}
-		if req.URL.Path == "/api" || strings.HasPrefix(req.URL.Path, "/api/") {
+		cleaned := path.Clean("/" + req.URL.Path)
+		if cleaned == "/api" || strings.HasPrefix(cleaned, "/api/") {
 			http.NotFound(w, req)
 			return
 		}
-		if req.URL.Path == "/mcp" || strings.HasPrefix(req.URL.Path, "/mcp/") {
+		if cleaned == "/mcp" || strings.HasPrefix(cleaned, "/mcp/") {
+			http.NotFound(w, req)
+			return
+		}
+		if cleaned == "/oauth" || strings.HasPrefix(cleaned, "/oauth/") {
+			http.NotFound(w, req)
+			return
+		}
+		if strings.HasPrefix(cleaned, "/.well-known/oauth-") {
 			http.NotFound(w, req)
 			return
 		}
 
-		rel := strings.TrimPrefix(path.Clean("/"+req.URL.Path), "/")
+		rel := strings.TrimPrefix(cleaned, "/")
 		if rel != "" && rel != "index.html" {
 			if info, err := fs.Stat(distFS, rel); err == nil && !info.IsDir() {
 				if rel == "sw.js" {

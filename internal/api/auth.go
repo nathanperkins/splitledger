@@ -227,6 +227,15 @@ func (s *server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to create session", http.StatusInternalServerError)
 		return
 	}
+	if s.deps.MCPEnabled {
+		if pendingCookie, err := r.Cookie(auth.OAuthPendingCookieName); err == nil {
+			auth.ClearPendingAuthCookie(w, s.isProd)
+			if pendingID, verr := s.deps.Sessions.VerifyPendingAuth(pendingCookie.Value); verr == nil {
+				http.Redirect(w, r, "/oauth/authorize?pending="+pendingID, http.StatusFound)
+				return
+			}
+		}
+	}
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
