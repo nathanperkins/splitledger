@@ -340,9 +340,12 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				continue
 			}
 			exp, hasLive := expByID[sn.ExpenseID]
-			snapCatRaw := strings.TrimSpace(sn.Category)
-			if snapCatRaw == "" && hasLive {
+			var snapCatRaw string
+			if hasLive {
 				snapCatRaw = strings.TrimSpace(exp.Category)
+			}
+			if snapCatRaw == "" {
+				snapCatRaw = strings.TrimSpace(sn.Category)
 			}
 			cat := canonicalCat(snapCatRaw)
 			var tags []string
