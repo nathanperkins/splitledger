@@ -31,7 +31,7 @@ Turn a receipt photo pasted into Gemini into a verified, duplicate-checked Split
 3. **Check for duplicates**
    - Once you have `group_id`, `date`, `amount`, and `payee`, call `check_duplicate_expenses` with `candidates: [{ date, amount, currency, payee }]`:
      - `currency` must match the target group's `primary_currency` (`check_duplicate_expenses` only accepts the group's primary currency; if the receipt is in a foreign currency, skip `check_duplicate_expenses` or note that FX conversion happens when creating the expense).
-   - If `has_matches` is `true`, show every returned match (including `{ "outside_mcp_window": true }` if a match falls outside the MCP visibility window) and ask whether to continue or cancel.
+   - If `summary.with_matches > 0` (or any entry in `results[]` has `has_matches: true`), show every returned match (including `{ "outside_mcp_window": true }` if a match falls outside the MCP visibility window) and ask whether to continue or cancel.
 
 4. **Log the expense (or hand off for read-only connections)**
    - **If `add_expenses` is available (`ledger:write` scope granted):**

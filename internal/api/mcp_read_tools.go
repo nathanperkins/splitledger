@@ -49,7 +49,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "search_expenses",
 		Title:       "Search Expenses",
-		Description: "Searches and filters a group's expenses and linked refunds strictly within the caller's MCP visibility window (rolling history days or open cycle). Supports query text or amount, tag, category, date_from/date_to (YYYY-MM-DD), payer (user_id, name, or email), settled status, sort_by (\"date\" or \"amount\"), and cursor pagination. Returns matching items (including recurring_rule_id when linked) plus an exact server-computed summary over all matched visible items.",
+		Description: "Searches and filters a group's expenses and linked refunds strictly within the caller's MCP visibility window (rolling history days or open cycle). Supports query text or amount, tag, category, date_from/date_to (YYYY-MM-DD), payer (user_id, name, or email), settled status, sort_by (\"date\" or \"amount\"), and cursor pagination. Returns matching items (including recurring_rule_id when linked) plus an exact server-computed summary over all matched visible items (with by_payer reflecting gross expense amounts paid by each member).",
 		Annotations: mcpReadOnlyAnnotations("Search Expenses"),
 	}, s.mcpSearchExpenses)
 
@@ -421,9 +421,10 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 			}
 			parent, hasParent := expByID[r.ExpenseID]
 			parentVisible := hasParent && !parent.DeletedAt.Valid && expStateByID[r.ExpenseID].visible
-			var cat, payee, itemURL string
+			var parentExpID, cat, payee, itemURL string
 			var tags []string
 			if parentVisible {
+				parentExpID = r.ExpenseID
 				payee = parent.Payee
 				cat = strings.TrimSpace(parent.Category)
 				if cat == "" {
@@ -435,7 +436,7 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 			recent = append(recent, mcpSummaryLedgerItem{
 				ItemType:         "refund",
 				ID:               r.ID,
-				ParentExpenseID:  r.ExpenseID,
+				ParentExpenseID:  parentExpID,
 				Date:             r.RefundDate,
 				Title:            r.Description,
 				Payee:            payee,
@@ -718,10 +719,12 @@ func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr string) mcpSearc
 				pendingRefundsMinor += item.AmountMinor
 			} else {
 				confirmedRefunds += item.AmountMinor
-				if cat := strings.TrimSpace(item.Category); cat != "" {
-					ce := ensureCat(cat)
-					ce.totalMinor -= item.AmountMinor
+				cat := strings.TrimSpace(item.Category)
+				if cat == "" {
+					cat = ledger.DefaultFallbackCategory
 				}
+				ce := ensureCat(cat)
+				ce.totalMinor -= item.AmountMinor
 			}
 		}
 	}
@@ -930,7 +933,10 @@ func (s *server) searchGroupItemsMCPTx(
 
 	activeRefundCountByExp := make(map[string]int)
 	for _, r := range dd.refundRows {
-		if !r.DeletedAt.Valid {
+		if r.DeletedAt.Valid {
+			continue
+		}
+		if (r.RefundDate != "" && r.RefundDate >= win.rollingCutoffDate) || !win.IsRefundSettledForCaller(r, nil) {
 			activeRefundCountByExp[r.ExpenseID]++
 		}
 	}

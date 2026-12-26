@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -156,18 +157,15 @@ func (s *server) registerMCPExtraWriteTools(srv *mcp.Server) {
 	}, s.mcpAddComments)
 }
 
-func (s *server) mcpParentExpenseWindowGuard(now time.Time, outsideWin **mcpWindowMeta, parentIDOut *string) expenseWindowGuard {
-	return func(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, existing sqlc.Expense, spRows []sqlc.ExpenseSplit) error {
+func (s *server) mcpRefundWindowGuard(now time.Time, outsideWin **mcpWindowMeta) refundWindowGuard {
+	return func(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, existing sqlc.Refund, parent sqlc.Expense, spRows []sqlc.ExpenseSplit) error {
 		win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, caller.ID, now)
 		if err != nil {
 			return err
 		}
-		if !win.IsExpenseVisible(existing, spRows) {
+		if !win.IsExpenseVisible(parent, spRows) || !win.IsRefundVisible(existing, nil) {
 			meta := win.Meta()
 			*outsideWin = &meta
-			if parentIDOut != nil {
-				*parentIDOut = existing.ID
-			}
 			return errMCPOutsideWindow
 		}
 		return nil
@@ -214,18 +212,14 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 			errMessage: msg,
 		}
 	}
-	outside := func(win mcpWindowMeta, parentExpID string) mcpUpdateRefundOutcome {
-		link := mcpGroupLedgerURL(s.publicURL, gctx.group.ID)
-		if parentExpID != "" {
-			link = mcpExpenseURL(s.publicURL, gctx.group.ID, parentExpID)
-		}
+	outside := func(win mcpWindowMeta) mcpUpdateRefundOutcome {
 		return mcpUpdateRefundOutcome{
 			status:     "outside_mcp_window",
 			refundID:   refundID,
 			outsideWin: &win,
 			errCode:    "outside_mcp_window",
 			errMessage: mcpOutsideWindowMessage(win),
-			webURL:     link,
+			webURL:     mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
 		}
 	}
 
@@ -286,11 +280,10 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 		patchIn.Body.Note = notePtr
 
 		var txOutsideWin *mcpWindowMeta
-		var parentExpID string
-		out, err := s.updateRefundWithGuard(ctx, &patchIn, s.mcpParentExpenseWindowGuard(now, &txOutsideWin, &parentExpID))
+		out, err := s.updateRefundWithGuard(ctx, &patchIn, s.mcpRefundWindowGuard(now, &txOutsideWin))
 		if err != nil {
 			if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
-				return outside(*txOutsideWin, parentExpID)
+				return outside(*txOutsideWin)
 			}
 			code, msg := mcpHumaErrorCodeAndMessage(err)
 			return fail(code, msg)
@@ -342,7 +335,6 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 	var (
 		dto          RefundDTO
 		txOutsideWin *mcpWindowMeta
-		parentExpID  string
 		actorID      string
 		groupName    string
 		pushBody     string
@@ -375,8 +367,8 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 		if err != nil {
 			return err
 		}
-		guard := s.mcpParentExpenseWindowGuard(now, &txOutsideWin, &parentExpID)
-		if err := guard(ctx, q, caller, group, parent, splitRows); err != nil {
+		guard := s.mcpRefundWindowGuard(now, &txOutsideWin)
+		if err := guard(ctx, q, caller, group, existing, parent, splitRows); err != nil {
 			return err
 		}
 		if existing.DeletedAt.Valid {
@@ -442,11 +434,14 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 		if hasAmount {
 			reqAmt = parsedAmountMinor
 		} else if hasCustomCredits {
-			var sum int64
+			total := new(big.Int)
 			for _, v := range customCredits {
-				sum += v
+				total.Add(total, big.NewInt(v))
 			}
-			reqAmt = sum
+			if !total.IsInt64() || total.Int64() > ledger.MaxLedgerAmountMinor {
+				return huma.Error422UnprocessableEntity(fmt.Sprintf("custom_credits total exceeds maximum ledger amount %d", ledger.MaxLedgerAmountMinor))
+			}
+			reqAmt = total.Int64()
 		}
 
 		splitRes, err := ledger.ComputeRefundSplits(ledger.RefundSplitInput{
@@ -538,7 +533,7 @@ WHERE id = ? AND group_id = ? AND deleted_at IS NULL`,
 	})
 	if err != nil {
 		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
-			return outside(*txOutsideWin, parentExpID)
+			return outside(*txOutsideWin)
 		}
 		code, msg := mcpHumaErrorCodeAndMessage(err)
 		return fail(code, msg)
@@ -702,18 +697,14 @@ func (s *server) mcpDeleteRefunds(ctx context.Context, _ *mcp.CallToolRequest, i
 
 	for i, refundID := range refundIDs {
 		var txOutsideWin *mcpWindowMeta
-		var parentExpID string
 		out, err := s.deleteRefundWithGuard(ctx, &refundPathInput{
 			GroupID:  gctx.group.ID,
 			RefundID: refundID,
-		}, s.mcpParentExpenseWindowGuard(now, &txOutsideWin, &parentExpID))
+		}, s.mcpRefundWindowGuard(now, &txOutsideWin))
 		if err != nil {
 			if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
 				outsideWindow++
 				link := mcpGroupLedgerURL(s.publicURL, gctx.group.ID)
-				if parentExpID != "" {
-					link = mcpExpenseURL(s.publicURL, gctx.group.ID, parentExpID)
-				}
 				entry := map[string]any{
 					"index":      i,
 					"refund_id":  refundID,
@@ -792,6 +783,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 		payload    map[string]any
 		actorID    string
 		groupName  string
+		resolvedID string
 		pushBody   string
 	)
 	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
@@ -837,6 +829,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 		if !found {
 			return huma.Error404NotFound("settlement not found")
 		}
+		resolvedID = targetSt.ID
 
 		// Enforce Section 7.6 mcp_window BEFORE checking conflicts or returning details:
 		// allow deleting if settlement date/created_at is within rolling window, unsettled,
@@ -1103,7 +1096,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 			Title: groupName,
 			Body:  truncateRunes(pushBody, maxPushBodyRunes),
 			URL:   groupLedgerURL(groupID),
-			Tag:   "settlement-undo-" + targetID,
+			Tag:   "settlement-undo-" + resolvedID,
 		})
 	}
 

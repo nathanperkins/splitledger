@@ -700,11 +700,13 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 	return &refundOutput{Body: dto}, nil
 }
 
+type refundWindowGuard func(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, existing sqlc.Refund, parent sqlc.Expense, spRows []sqlc.ExpenseSplit) error
+
 func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (*refundOutput, error) {
 	return s.updateRefundWithGuard(ctx, in, nil)
 }
 
-func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput, guard expenseWindowGuard) (*refundOutput, error) {
+func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput, guard refundWindowGuard) (*refundOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -745,7 +747,7 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 			if err != nil {
 				return err
 			}
-			if err := guard(ctx, q, caller, group, parent, splitRows); err != nil {
+			if err := guard(ctx, q, caller, group, existing, parent, splitRows); err != nil {
 				return err
 			}
 		}
@@ -889,7 +891,7 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 	return s.deleteRefundWithGuard(ctx, in, nil)
 }
 
-func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput, guard expenseWindowGuard) (*refundOutput, error) {
+func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput, guard refundWindowGuard) (*refundOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -930,7 +932,7 @@ func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput,
 			if err != nil {
 				return err
 			}
-			if err := guard(ctx, q, caller, group, parent, splitRows); err != nil {
+			if err := guard(ctx, q, caller, group, existing, parent, splitRows); err != nil {
 				return err
 			}
 		}
@@ -1189,7 +1191,7 @@ func computeSpendingSummaryFromRows(
 	}
 
 	matchesMonth := func(isoDate string) bool {
-		if len(isoDate) < 7 {
+		if len(isoDate) < 7 || (len(isoDate) != 7 && isoDate[7] != '-') {
 			return false
 		}
 		_, ok := monthSet[isoDate[:7]]

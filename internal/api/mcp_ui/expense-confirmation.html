@@ -475,6 +475,7 @@ body { padding: 8px; }
   color: var(--emerald);
   font-variant-numeric: tabular-nums;
 }
+.batch-row-amt.is-refund { color: var(--gold-text); }
 .batch-row-sub {
   font-size: 12px;
   color: var(--muted);
@@ -806,34 +807,62 @@ body { padding: 8px; }
   function renderBatch(data) {
     var results = Array.isArray(data.results) ? data.results : [];
     var sum = (data.summary && typeof data.summary === 'object') ? data.summary : {};
-    var hasWarn = Number(sum.possible_duplicate) > 0 || Number(sum.outside_mcp_window) > 0 || Number(sum.failed) > 0;
+    var createdCnt = Number(sum.created) || 0;
+    var updatedCnt = Number(sum.updated) || 0;
+    var dupCnt = Number(sum.possible_duplicate) || 0;
+    var outsideCnt = Number(sum.outside_mcp_window) || 0;
+    var failedCnt = Number(sum.failed) || 0;
+    var hasWarn = dupCnt > 0 || outsideCnt > 0 || failedCnt > 0;
+    var allFailed = createdCnt === 0 && updatedCnt === 0 && dupCnt === 0 && (failedCnt > 0 || outsideCnt > 0);
     appEl.classList.toggle('is-warning', hasWarn);
 
     var isRefundBatch = results.some(function (r) { return r && (r.refund || r.refund_id); });
-    var isUpdateBatch = Number(sum.updated) > 0 || results.some(function (r) { return r && r.status === 'updated'; });
+    var isUpdateBatch = updatedCnt > 0 || results.some(function (r) { return r && r.status === 'updated'; });
     eyebrowEl.textContent = isRefundBatch ? 'SplitLedger \u00b7 Refunds' : 'SplitLedger \u00b7 Batch Summary';
-    titleEl.textContent = isRefundBatch
-      ? (results.length + ' Refunds Processed')
-      : (isUpdateBatch ? (results.length + ' Expenses Updated') : (results.length + ' Expenses Processed'));
+    if (isRefundBatch) {
+      if (failedCnt > 0) {
+        var rfOk = createdCnt + updatedCnt;
+        titleEl.textContent = rfOk > 0
+          ? (rfOk + ' Refund' + (rfOk === 1 ? '' : 's') + ' Saved, ' + failedCnt + ' Failed')
+          : 'Refund Batch Results';
+      } else {
+        titleEl.textContent = results.length + ' Refunds Processed';
+      }
+    } else if (isUpdateBatch) {
+      if (failedCnt > 0 || outsideCnt > 0) {
+        titleEl.textContent = updatedCnt > 0
+          ? (updatedCnt + ' Expense' + (updatedCnt === 1 ? '' : 's') + ' Updated, ' + (failedCnt + outsideCnt) + ' Failed')
+          : 'Expense Update Results';
+      } else {
+        titleEl.textContent = results.length + ' Expenses Updated';
+      }
+    } else if (failedCnt > 0) {
+      titleEl.textContent = createdCnt > 0
+        ? (createdCnt + ' Expense' + (createdCnt === 1 ? '' : 's') + ' Saved, ' + failedCnt + ' Failed')
+        : 'Expense Batch Results';
+    } else {
+      titleEl.textContent = results.length + ' Expenses Processed';
+    }
 
     badgeEl.className = 'status-badge ' + (hasWarn ? 'status-warn' : 'status-ok');
-    badgeEl.textContent = hasWarn ? '\u26a0 Partial' : ('\u2713 ' + results.length + ' Saved');
+    badgeEl.textContent = allFailed ? '\u26a0 Failed' : (hasWarn ? '\u26a0 Partial' : ('\u2713 ' + results.length + ' Saved'));
     badgeEl.hidden = false;
 
     clear(contentEl);
 
     var pills = el('div', 'batch-pills');
-    if (Number(sum.created) > 0) pills.appendChild(el('span', 'batch-pill pill-ok', sum.created + ' created'));
-    if (Number(sum.updated) > 0) pills.appendChild(el('span', 'batch-pill pill-ok', sum.updated + ' updated'));
-    if (Number(sum.possible_duplicate) > 0) pills.appendChild(el('span', 'batch-pill pill-warn', sum.possible_duplicate + ' possible duplicate'));
-    if (Number(sum.outside_mcp_window) > 0) pills.appendChild(el('span', 'batch-pill pill-warn', sum.outside_mcp_window + ' outside window'));
-    if (Number(sum.failed) > 0) pills.appendChild(el('span', 'batch-pill pill-err', sum.failed + ' failed'));
+    if (createdCnt > 0) pills.appendChild(el('span', 'batch-pill pill-ok', createdCnt + ' created'));
+    if (updatedCnt > 0) pills.appendChild(el('span', 'batch-pill pill-ok', updatedCnt + ' updated'));
+    if (dupCnt > 0) pills.appendChild(el('span', 'batch-pill pill-warn', dupCnt + ' possible duplicate'));
+    if (outsideCnt > 0) pills.appendChild(el('span', 'batch-pill pill-warn', outsideCnt + ' outside window'));
+    if (failedCnt > 0) pills.appendChild(el('span', 'batch-pill pill-err', failedCnt + ' failed'));
     if (pills.childNodes.length > 0) contentEl.appendChild(pills);
 
     var list = el('ul', 'batch-list');
     for (var i = 0; i < results.length; i++) {
       var r = results[i] || {};
       var detail = r.expense || r.refund || null;
+      var isRefundRow = Boolean(r.refund || r.refund_id);
       var li = el('li', 'batch-row');
       var top = el('div', 'batch-row-top');
 
@@ -843,7 +872,7 @@ body { padding: 8px; }
 
       var right = el('div', 'batch-row-right');
       if (detail && detail.amount_formatted) {
-        right.appendChild(el('span', 'batch-row-amt', detail.amount_formatted));
+        right.appendChild(el('span', 'batch-row-amt' + (isRefundRow ? ' is-refund' : ''), detail.amount_formatted));
       }
       var stInfo = batchStatusInfo(r.status);
       right.appendChild(el('span', 'batch-pill ' + stInfo.cls, stInfo.label));
@@ -913,10 +942,12 @@ body { padding: 8px; }
 
   var isEmbedded = false;
   try { isEmbedded = window.parent && window.parent !== window; } catch (_) {}
+  var hostOrigin = null;
 
   function postHost(msg) {
     if (!isEmbedded) return;
-    try { window.parent.postMessage(msg, '*'); } catch (_) {}
+    var target = (hostOrigin && hostOrigin !== 'null') ? hostOrigin : '*';
+    try { window.parent.postMessage(msg, target); } catch (_) {}
   }
 
   var lastHeight = 0;
@@ -940,6 +971,18 @@ body { padding: 8px; }
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.id === 1 && msg.result && !msg.method) {
+      if (hostOrigin === null) {
+        if (event.origin === 'null') {
+          if (document.referrer !== '') return;
+          hostOrigin = 'null';
+        } else if (typeof event.origin === 'string' && event.origin) {
+          hostOrigin = event.origin;
+        } else {
+          return;
+        }
+      } else if (event.origin !== hostOrigin) {
+        return;
+      }
       if (msg.result.hostContext && typeof msg.result.hostContext.theme === 'string') {
         applyTheme(msg.result.hostContext.theme);
       }
@@ -947,6 +990,8 @@ body { padding: 8px; }
       notifySize();
       return;
     }
+    if (hostOrigin !== null && event.origin !== hostOrigin) return;
+    if (hostOrigin === null && event.origin === 'null' && document.referrer !== '') return;
     if (msg.method === 'ui/notifications/tool-result') {
       var payload = parsePayload(msg.params);
       if (payload) render(payload);
