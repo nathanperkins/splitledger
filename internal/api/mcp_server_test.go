@@ -436,6 +436,15 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		}
 	}
 
+	// 1b. notifications/initialized is accepted (HTTP 202) in stateless mode.
+	notifRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "notifications/initialized",
+	}, nil)
+	if notifRec.Code != http.StatusAccepted {
+		t.Fatalf("notifications/initialized: got %d, want 202 body=%s", notifRec.Code, notifRec.Body.String())
+	}
+
 	// 3. GET /mcp returns 405 Method Not Allowed in stateless mode.
 	getReq := httptest.NewRequest(http.MethodGet, "/mcp", nil)
 	getReq.Host = "ledger.example.com"
@@ -917,5 +926,334 @@ func TestMCPReadToolsAndVisibilityWindow(t *testing.T) {
 	})
 	if res.IsError || int64(body["amount_minor"].(float64)) != 2550 || body["amount_formatted"] != "$25.50" {
 		t.Fatalf("unexpected venmo link result: isError=%v body=%+v", res.IsError, body)
+	}
+}
+
+func TestMCPReviewHardeningAndEdgeCases(t *testing.T) {
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	today := time.Now().UTC()
+	d := func(daysAgo int) string {
+		return today.AddDate(0, 0, -daysAgo).Format("2006-01-02")
+	}
+
+	// 1. Sec-Fetch-Site: cross-site and multi-value Origin rejected with 403.
+	rec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, map[string]string{
+		"Sec-Fetch-Site": "cross-site",
+	})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("Sec-Fetch-Site cross-site: got %d, want 403", rec.Code)
+	}
+	multiReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	multiReq.Host = "ledger.example.com"
+	multiReq.Header.Set("Content-Type", "application/json")
+	multiReq.Header.Set("Accept", "application/json, text/event-stream")
+	multiReq.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+	multiReq.Header.Set("Authorization", "Bearer "+h.alexToken)
+	multiReq.Header.Add("Origin", testMCPPublicURL)
+	multiReq.Header.Add("Origin", "https://evil.example.com")
+	multiRec := httptest.NewRecorder()
+	h.router.ServeHTTP(multiRec, multiReq)
+	if multiRec.Code != http.StatusForbidden {
+		t.Fatalf("multi-value Origin: got %d, want 403", multiRec.Code)
+	}
+
+	// 2. JSON-RPC array batch rejected with 400.
+	batchReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`[{"jsonrpc":"2.0","id":1,"method":"tools/list"}]`))
+	batchReq.Host = "ledger.example.com"
+	batchReq.Header.Set("Content-Type", "application/json")
+	batchReq.Header.Set("Accept", "application/json, text/event-stream")
+	batchReq.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+	batchReq.Header.Set("Authorization", "Bearer "+h.alexToken)
+	batchRec := httptest.NewRecorder()
+	h.router.ServeHTTP(batchRec, batchReq)
+	if batchRec.Code != http.StatusBadRequest {
+		t.Fatalf("JSON-RPC batch: got %d, want 400 body=%s", batchRec.Code, batchRec.Body.String())
+	}
+
+	// 3. parseMCPAmountRaw rejects huge digit strings cleanly.
+	if _, _, err := parseMCPAmountRaw(strings.Repeat("9", 100), "USD", false); err == nil {
+		t.Fatal("expected parseMCPAmountRaw to reject 100-digit string")
+	}
+	if _, _, err := parseMCPAmountRaw(strings.Repeat("9", 20), "USD", false); err == nil {
+		t.Fatal("expected parseMCPAmountRaw to reject 20-digit integer")
+	}
+	if _, _, err := parseMCPAmountRaw(json.RawMessage(`"`+strings.Repeat("9", 200)+`"`), "USD", false); err == nil {
+		t.Fatal("expected parseMCPAmountRaw to reject oversized json.RawMessage")
+	}
+
+	// 4. Write-only token calling a read tool gets insufficient_scope.
+	_, woTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:write", time.Now().UTC().Add(time.Hour))
+	res, body := h.callTool(t, woTok, "list_groups", map[string]any{})
+	if !res.IsError || body["error"] != "insufficient_scope" {
+		t.Fatalf("write-only calling list_groups: expected insufficient_scope, got isError=%v body=%+v", res.IsError, body)
+	}
+
+	// 5. last_used_at is NOT updated by GET 405, and IS updated again after >= 1 minute.
+	freshGrantID, freshTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
+	getReq := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	getReq.Host = "ledger.example.com"
+	getReq.Header.Set("Authorization", "Bearer "+freshTok)
+	getRec := httptest.NewRecorder()
+	h.router.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /mcp: got %d, want 405", getRec.Code)
+	}
+	grAfterGet, err := h.queries.GetOAuthTokenByID(context.Background(), freshGrantID)
+	if err != nil {
+		t.Fatalf("get grant after GET: %v", err)
+	}
+	if grAfterGet.LastUsedAt.Valid && grAfterGet.LastUsedAt.String != "" {
+		t.Fatalf("GET 405 should not touch last_used_at, got %q", grAfterGet.LastUsedAt.String)
+	}
+	// First POST populates last_used_at; backdating both DB and debounce map by 2m lets next POST refresh it.
+	_, _ = h.callTool(t, freshTok, "list_groups", map[string]any{})
+	twoMinAgo := time.Now().UTC().Add(-2 * time.Minute).Format(db.FixedWidthRFC3339Layout)
+	_, err = h.srvDB.Exec(`UPDATE oauth_tokens SET last_used_at = ? WHERE id = ?`, twoMinAgo, freshGrantID)
+	if err != nil {
+		t.Fatalf("backdate last_used_at: %v", err)
+	}
+	// Trigger via a second harness router sharing the same DB (simulates elapsed 1m without sharing in-memory debounce map).
+	r2, _ := NewRouter(Deps{
+		DB:             h.srvDB,
+		Queries:        h.queries,
+		Sessions:       h.sessions,
+		AllowedEmails:  []string{"alex@example.com", "sam@example.com"},
+		Env:            "test",
+		MCPEnabled:     true,
+		PublicURL:      testMCPPublicURL,
+		MCPHistoryDays: 40,
+	})
+	post2 := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	post2.Host = "ledger.example.com"
+	post2.Header.Set("Content-Type", "application/json")
+	post2.Header.Set("Accept", "application/json, text/event-stream")
+	post2.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+	post2.Header.Set("Authorization", "Bearer "+freshTok)
+	post2Rec := httptest.NewRecorder()
+	r2.ServeHTTP(post2Rec, post2)
+	if post2Rec.Code != http.StatusOK {
+		t.Fatalf("post2 tools/list: got %d body=%s", post2Rec.Code, post2Rec.Body.String())
+	}
+	grRefreshed, _ := h.queries.GetOAuthTokenByID(context.Background(), freshGrantID)
+	if grRefreshed.LastUsedAt.String == twoMinAgo || grRefreshed.LastUsedAt.String == "" {
+		t.Fatalf("expected last_used_at to refresh after >= 1m, got %q", grRefreshed.LastUsedAt.String)
+	}
+
+	// Setup group for data/security/cursor tests.
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Hardening Group", "USD", []string{h.sam.ID})
+
+	// 6. get_monthly_spending rejects invalid YYYY-MM.
+	res, body = h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id": groupID,
+		"month":    "2026-13",
+	})
+	if !res.IsError || body["error"] != "validation_error" {
+		t.Fatalf("invalid YYYY-MM: expected validation_error, got isError=%v body=%+v", res.IsError, body)
+	}
+
+	// 7. receipt_uri scrubbed from get_expense_detail history[] (captured by the real PATCH audit log path).
+	secretReceiptURI := "local://receipt-secret-audit-123.jpg"
+	receiptExpID := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Receipt Store",
+		"expense_date":    d(2),
+		"amount_minor":    2500,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	if _, err := h.srvDB.Exec(`UPDATE expenses SET receipt_uri = ? WHERE id = ?`, secretReceiptURI, receiptExpID); err != nil {
+		t.Fatalf("set receipt_uri on expense: %v", err)
+	}
+	// Patch description so the real audit log path captures before_json/after_json containing receipt_uri.
+	patchBody, _ := json.Marshal(map[string]any{"description": "Updated receipt note"})
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/groups/"+groupID+"/expenses/"+receiptExpID, bytes.NewReader(patchBody))
+	patchReq.Host = "ledger.example.com"
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq.AddCookie(h.sessionCookie(t, h.alex.ID))
+	patchRec := httptest.NewRecorder()
+	h.router.ServeHTTP(patchRec, patchReq)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("patch receipt expense: HTTP %d body=%s", patchRec.Code, patchRec.Body.String())
+	}
+	// Confirm activity_logs actually recorded receipt_uri before verifying MCP scrubs it.
+	var auditContains int
+	if err := h.srvDB.QueryRow(`SELECT COUNT(*) FROM activity_logs WHERE entity_id = ? AND (before_json LIKE ? OR after_json LIKE ?)`, receiptExpID, "%"+secretReceiptURI+"%", "%"+secretReceiptURI+"%").Scan(&auditContains); err != nil {
+		t.Fatalf("check activity_logs for receipt_uri: %v", err)
+	}
+	if auditContains == 0 {
+		t.Fatal("expected PATCH audit log to contain receipt_uri before MCP scrubbing")
+	}
+	res, body = h.callTool(t, h.alexToken, "get_expense_detail", map[string]any{
+		"group_id":   groupID,
+		"expense_id": receiptExpID,
+	})
+	if res.IsError {
+		t.Fatalf("get_expense_detail receipt expense failed: %+v", body)
+	}
+	if body["has_receipt"] != true {
+		t.Fatalf("expected has_receipt=true, got %+v", body["has_receipt"])
+	}
+	if strings.Contains(res.Content[0].Text, secretReceiptURI) || strings.Contains(res.Content[0].Text, `"receipt_uri"`) {
+		t.Fatalf("receipt_uri leaked in get_expense_detail output: %s", res.Content[0].Text)
+	}
+
+	// 8. Out-of-window parent expense leak via visible refund + query probe blocked.
+	oldParentID := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "SecretMerchantXYZ",
+		"description":     "HiddenOldPurchase",
+		"category":        "Travel",
+		"tags":            []string{"secret-tag"},
+		"expense_date":    d(60),
+		"amount_minor":    10000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	mustSettle(t, h, h.sam.ID, groupID, h.sam.ID, h.alex.ID, 6250, d(50)) // settles oldParent (5000) + receiptExp (1250)
+	// Create a recent refund linked to the settled 60d-old parent expense.
+	refRec := h.apiPost(t, h.alex.ID, "/api/groups/"+groupID+"/expenses/"+oldParentID+"/refunds", map[string]any{
+		"description":         "Recent refund",
+		"refund_date":         d(3),
+		"amount_minor":        1000,
+		"received_by_user_id": h.alex.ID,
+		"mode":                "proportional",
+		"status":              "confirmed",
+	})
+	if refRec.Code != http.StatusCreated {
+		t.Fatalf("create refund: HTTP %d body=%s", refRec.Code, refRec.Body.String())
+	}
+	// search_expenses must show the refund WITHOUT leaking SecretMerchantXYZ, HiddenOldPurchase, Travel, or secret-tag.
+	res, body = h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": groupID})
+	if res.IsError {
+		t.Fatalf("search_expenses with refund failed: %+v", body)
+	}
+	if !strings.Contains(res.Content[0].Text, "Recent refund") {
+		t.Fatalf("expected Recent refund to be visible, got: %s", res.Content[0].Text)
+	}
+	for _, secret := range []string{"SecretMerchantXYZ", "HiddenOldPurchase", "secret-tag"} {
+		if strings.Contains(res.Content[0].Text, secret) {
+			t.Fatalf("out-of-window parent field %q leaked via refund in search_expenses: %s", secret, res.Content[0].Text)
+		}
+	}
+	// Query/category/tag probing must NOT match the hidden parent expense.
+	res, body = h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": groupID, "query": "SecretMerchantXYZ"})
+	if res.IsError || int(body["total_count"].(float64)) != 0 {
+		t.Fatalf("query probe matched hidden parent expense via refund: %+v", body)
+	}
+	res, body = h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": groupID, "tag": "secret-tag"})
+	if res.IsError || int(body["total_count"].(float64)) != 0 {
+		t.Fatalf("tag probe matched hidden parent expense via refund: %+v", body)
+	}
+	res, body = h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": groupID, "category": "Travel"})
+	if res.IsError || int(body["total_count"].(float64)) != 0 {
+		t.Fatalf("category probe matched hidden parent expense via refund: %+v", body)
+	}
+	// get_group_summary must also not leak parent payee/category/tags via refund.
+	res, body = h.callTool(t, h.alexToken, "get_group_summary", map[string]any{"group_id": groupID})
+	if res.IsError {
+		t.Fatalf("get_group_summary with refund failed: %+v", body)
+	}
+	if strings.Contains(res.Content[0].Text, "SecretMerchantXYZ") || strings.Contains(res.Content[0].Text, "secret-tag") {
+		t.Fatalf("out-of-window parent leaked via refund in get_group_summary: %s", res.Content[0].Text)
+	}
+
+	// 9. check_duplicate_expenses exclude_expense_id must NOT suppress redacted out-of-window match.
+	res, body = h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
+		"group_id":           groupID,
+		"date":               d(60),
+		"amount":             "100.00",
+		"currency":           "USD",
+		"payee":              "SecretMerchantXYZ",
+		"exclude_expense_id": oldParentID,
+	})
+	if res.IsError {
+		t.Fatalf("check_duplicate_expenses with exclude_expense_id failed: %+v", body)
+	}
+	dupMatches := body["matches"].([]any)
+	if len(dupMatches) != 1 || dupMatches[0].(map[string]any)["outside_mcp_window"] != true {
+		t.Fatalf("expected exclude_expense_id not to suppress redacted out-of-window match, got: %+v", body)
+	}
+
+	// 10. Post-settlement adjustment card stays above settlement line & exposes has_open_adjustment + delta.
+	adjPatch, _ := json.Marshal(map[string]any{"amount_minor": 14000})
+	adjReq := httptest.NewRequest(http.MethodPatch, "/api/groups/"+groupID+"/expenses/"+oldParentID, bytes.NewReader(adjPatch))
+	adjReq.Host = "ledger.example.com"
+	adjReq.Header.Set("Content-Type", "application/json")
+	adjReq.AddCookie(h.sessionCookie(t, h.alex.ID))
+	adjRec := httptest.NewRecorder()
+	h.router.ServeHTTP(adjRec, adjReq)
+	if adjRec.Code != http.StatusOK {
+		t.Fatalf("post-settlement edit: HTTP %d body=%s", adjRec.Code, adjRec.Body.String())
+	}
+	res, body = h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": groupID, "include_refunds": false})
+	if res.IsError {
+		t.Fatalf("search_expenses after adjustment failed: %+v", body)
+	}
+	var foundAdjItem bool
+	for _, rawIt := range body["items"].([]any) {
+		it := rawIt.(map[string]any)
+		if it["id"] == oldParentID {
+			foundAdjItem = true
+			if it["has_open_adjustment"] != true || int64(it["open_adjustment_delta_minor"].(float64)) == 0 {
+				t.Fatalf("expected has_open_adjustment=true and non-zero delta, got: %+v", it)
+			}
+		}
+	}
+	if !foundAdjItem {
+		t.Fatalf("expected adjusted 60d-old expense to remain visible above settlement line, got: %s", res.Content[0].Text)
+	}
+
+	// 11. Open/unsettled partial settlement older than 40d remains visible in get_group_summary.
+	partialGroupID := mustCreateGroup(t, h, h.alex.ID, "Partial Settlement Group", "USD", []string{h.sam.ID})
+	mustCreateExpense(t, h, h.alex.ID, partialGroupID, map[string]any{
+		"payee":           "Big Trip",
+		"expense_date":    d(90),
+		"amount_minor":    10000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	// Partial settlement 60 days ago (does NOT close balance / create checkpoint).
+	mustSettle(t, h, h.sam.ID, partialGroupID, h.sam.ID, h.alex.ID, 1000, d(60))
+	res, body = h.callTool(t, h.alexToken, "get_group_summary", map[string]any{"group_id": partialGroupID})
+	if res.IsError {
+		t.Fatalf("partial settlement get_group_summary failed: %+v", body)
+	}
+	var foundPartialSt bool
+	for _, rawIt := range body["recent_items"].([]any) {
+		it := rawIt.(map[string]any)
+		if it["item_type"] == "settlement" {
+			foundPartialSt = true
+			if it["settled"] != false {
+				t.Fatalf("expected open partial settlement settled=false, got: %+v", it)
+			}
+		}
+	}
+	if !foundPartialSt {
+		t.Fatalf("expected open partial settlement older than 40d to remain visible, got: %s", res.Content[0].Text)
+	}
+
+	// 12. Multi-page keyset cursor: has_more=false / next_cursor="" on last page + malformed cursor rejected.
+	pageGroupID := mustCreateGroup(t, h, h.alex.ID, "Cursor Group", "USD", []string{h.sam.ID})
+	for i := 1; i <= 3; i++ {
+		mustCreateExpense(t, h, h.alex.ID, pageGroupID, map[string]any{
+			"payee":           fmt.Sprintf("Item %d", i),
+			"expense_date":    d(i),
+			"amount_minor":    int64(1000 * i),
+			"paid_by_user_id": h.alex.ID,
+			"split_mode":      "equal",
+		})
+	}
+	res1, p1 := h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": pageGroupID, "limit": 2})
+	if res1.IsError || p1["has_more"] != true || p1["next_cursor"] == "" {
+		t.Fatalf("expected page 1 has_more=true with cursor, got: %+v", p1)
+	}
+	res2, p2 := h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": pageGroupID, "limit": 2, "cursor": p1["next_cursor"]})
+	if res2.IsError || p2["has_more"] != false || p2["next_cursor"] != "" {
+		t.Fatalf("expected final page has_more=false & empty next_cursor, got: %+v", p2)
+	}
+	if len(p2["items"].([]any)) != 1 {
+		t.Fatalf("expected 1 item on page 2, got: %+v", p2["items"])
+	}
+	resBad, badBody := h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": pageGroupID, "cursor": "not-valid-base64!!!"})
+	if !resBad.IsError || badBody["error"] != "validation_error" {
+		t.Fatalf("expected validation_error for malformed cursor, got isError=%v body=%+v", resBad.IsError, badBody)
 	}
 }

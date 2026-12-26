@@ -71,6 +71,8 @@ type server struct {
 	oauthAuthorizeLimiter *receiptRateLimiter
 	oauthTokenLimiter     *receiptRateLimiter
 	mcpLimiter            *receiptRateLimiter
+	mcpLastUsedMu         sync.Mutex
+	mcpLastUsedAt         map[string]time.Time
 	oauthCleanupMu        sync.Mutex
 	oauthCleanupRunning   bool
 	lastOAuthCleanup      time.Time
@@ -145,6 +147,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		oauthAuthorizeLimiter: newReceiptRateLimiter(maxOAuthAuthorizeReqsPerMin, oauthAuthorizeRateWindow),
 		oauthTokenLimiter:     newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
 		mcpLimiter:            newReceiptRateLimiter(maxMCPReqsPerMin, mcpRateWindow),
+		mcpLastUsedAt:         make(map[string]time.Time),
 	}
 
 	r := chi.NewRouter()
