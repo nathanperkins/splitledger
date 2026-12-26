@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
@@ -1588,7 +1590,7 @@ func TestMCPBatchUpdateExpenses(t *testing.T) {
 		t.Fatalf("result[3] expected failed not_found, got %+v", r3)
 	}
 	sum := body["summary"].(map[string]any)
-	if int(sum["total"].(float64)) != 4 || int(sum["updated"].(float64)) != 2 || int(sum["failed"].(float64)) != 2 {
+	if int(sum["total"].(float64)) != 4 || int(sum["updated"].(float64)) != 2 || int(sum["outside_mcp_window"].(float64)) != 1 || int(sum["failed"].(float64)) != 1 {
 		t.Fatalf("unexpected batch_update_expenses summary: %+v", sum)
 	}
 
@@ -1596,4 +1598,256 @@ func TestMCPBatchUpdateExpenses(t *testing.T) {
 	if err != nil || len(adjs) == 0 {
 		t.Fatalf("expected post-settlement adjustment card from batch_update_expenses, got %d (err=%v)", len(adjs), err)
 	}
+}
+
+func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
+	ctx := context.Background()
+	today := time.Now().UTC().Format("2006-01-02")
+
+	var fxHits atomic.Int32
+	sqlDB, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	queries := sqlc.New(sqlDB)
+	now := db.NowRFC3339()
+	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("create alex: %v", err)
+	}
+	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("create sam: %v", err)
+	}
+	fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fxHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.01}`, today)
+	}))
+	t.Cleanup(fxServer.Close)
+	fxSvc := fx.NewService(queries, fx.WithBaseURL(fxServer.URL))
+	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
+	if err != nil {
+		t.Fatalf("new session manager: %v", err)
+	}
+	router, _ := NewRouter(Deps{
+		DB:             sqlDB,
+		Queries:        queries,
+		Sessions:       sessions,
+		FXService:      fxSvc,
+		AllowedEmails:  []string{"alex@example.com", "sam@example.com"},
+		Env:            "test",
+		MCPEnabled:     true,
+		PublicURL:      testMCPPublicURL,
+		MCPHistoryDays: 40,
+	})
+	_, err = queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
+		ID:                      "cli_review",
+		ClientName:              "Review Test",
+		RedirectUrisJson:        `["https://oauth-redirect.googleusercontent.com/r/splitledger"]`,
+		GrantTypesJson:          `["authorization_code","refresh_token"]`,
+		Scope:                   "ledger:read ledger:write",
+		TokenEndpointAuthMethod: auth.OAuthAuthMethodNone,
+		CreatedAt:               now,
+	})
+	if err != nil {
+		t.Fatalf("create oauth client: %v", err)
+	}
+	_, rwTok := seedOAuthGrant(t, queries, "cli_review", alex.ID, "ledger:read ledger:write", time.Now().UTC().Add(time.Hour))
+	h := &mcpTestHarness{
+		router:    router,
+		srvDB:     sqlDB,
+		queries:   queries,
+		sessions:  sessions,
+		alex:      alex,
+		sam:       sam,
+		clientID:  "cli_review",
+		alexToken: rwTok,
+	}
+
+	groupID := mustCreateGroup(t, h, alex.ID, "Household", "USD", []string{sam.ID})
+	privateGroup := mustCreateGroup(t, h, sam.ID, "Sam Private", "USD", nil)
+	privateExpID := mustCreateExpense(t, h, sam.ID, privateGroup, map[string]any{
+		"payee":           "Sam Secret Dinner",
+		"expense_date":    today,
+		"amount_minor":    3000,
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "equal",
+		"participants":    []string{sam.ID},
+	})
+
+	// 1. Cross-group IDOR inside a valid group_id returns failed/not_found with zero leakage.
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"batch_update_expenses", map[string]any{"group_id": groupID, "updates": []map[string]any{{"expense_id": privateExpID, "payee": "Hacked"}}}},
+		{"delete_expense", map[string]any{"group_id": groupID, "expense_ids": []string{privateExpID}}},
+		{"restore_expense", map[string]any{"group_id": groupID, "expense_ids": []string{privateExpID}}},
+	} {
+		res, body := h.callTool(t, rwTok, tc.tool, tc.args)
+		if res.IsError {
+			t.Fatalf("cross-group %s expected per-item not_found, got isError=true body=%+v", tc.tool, body)
+		}
+		if strings.Contains(res.Content[0].Text, "Sam Secret Dinner") {
+			t.Fatalf("cross-group %s leaked private payee: %s", tc.tool, res.Content[0].Text)
+		}
+		r0 := body["results"].([]any)[0].(map[string]any)
+		if r0["status"] != "failed" || r0["error"] != "not_found" {
+			t.Fatalf("cross-group %s result[0]=%+v, want status=failed error=not_found", tc.tool, r0)
+		}
+	}
+	privRow, err := queries.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{ID: privateExpID, GroupID: privateGroup})
+	if err != nil || privRow.Payee != "Sam Secret Dinner" || privRow.DeletedAt.Valid {
+		t.Fatalf("private expense modified via cross-group batch call: row=%+v err=%v", privRow, err)
+	}
+
+	// 2. Intra-batch duplicate detection + raw unvalidated payee not echoed + foreign-currency items/tax/tip rejected before FX.
+	rawBadPayee := "Bad\x00Payee"
+	batchAddRes, batchAddBody := h.callTool(t, rwTok, "batch_add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{
+			{"payee": "Matcha Bar", "amount": "14.00", "date": today, "paid_by": "Alex"},
+			{"payee": "Matcha Bar", "amount": "14.00", "date": today, "paid_by": "Alex"},
+			{"payee": rawBadPayee, "amount": "5.00", "date": today, "paid_by": "Alex"},
+			{"payee": "Tokyo Tax", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "tax": "100"},
+			{"payee": "Tokyo Tip", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "tip": "100"},
+			{"payee": "Tokyo Items", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "items": []map[string]any{{"name": "Roll", "amount": "1000", "assigned_to": []string{"Alex"}}}},
+		},
+	})
+	if batchAddRes.IsError {
+		t.Fatalf("batch_add_expenses failed: %+v", batchAddBody)
+	}
+	if fxHits.Load() != 0 {
+		t.Fatalf("expected 0 FX HTTP hits for rejected foreign-currency tax/tip/items in batch_add_expenses, got %d", fxHits.Load())
+	}
+	addResults := batchAddBody["results"].([]any)
+	if addResults[0].(map[string]any)["status"] != "created" {
+		t.Fatalf("expected item 0 created, got %+v", addResults[0])
+	}
+	if addResults[1].(map[string]any)["status"] != "possible_duplicate" {
+		t.Fatalf("expected intra-batch duplicate on item 1, got %+v", addResults[1])
+	}
+	if addResults[2].(map[string]any)["payee"] != "" || addResults[2].(map[string]any)["status"] != "failed" {
+		t.Fatalf("expected invalid payee not echoed on item 2, got %+v", addResults[2])
+	}
+	for i := 3; i <= 5; i++ {
+		r := addResults[i].(map[string]any)
+		if r["status"] != "failed" || r["error"] != "validation_error" {
+			t.Fatalf("expected validation_error for foreign-currency item %d, got %+v", i, r)
+		}
+	}
+
+	// 3. batch_update_expenses: items: [] clears optional items, and foreign-currency tax/tip/items rejected before FX.
+	optRes, optBody := h.callTool(t, rwTok, "add_expense", map[string]any{
+		"group_id":   groupID,
+		"payee":      "Cafe Optional",
+		"amount":     "20.00",
+		"date":       today,
+		"paid_by":    "Alex",
+		"split_mode": "equal",
+		"splits": []map[string]any{
+			{"member": "Alex"},
+			{"member": "Sam"},
+		},
+		"items": []map[string]any{
+			{"name": "Latte", "amount": "10.00", "assigned_to": []string{"Alex"}},
+			{"name": "Tea", "amount": "10.00", "assigned_to": []string{"Sam"}},
+		},
+	})
+	if optRes.IsError {
+		t.Fatalf("seed optional items expense failed: %+v", optBody)
+	}
+	optID := optBody["id"].(string)
+
+	// Also seed a second USD expense to test switching to JPY with tax/tip/items.
+	plainID := mustCreateExpense(t, h, alex.ID, groupID, map[string]any{
+		"payee":           "Plain Expense",
+		"expense_date":    today,
+		"amount_minor":    1500,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+	})
+	plainID2 := mustCreateExpense(t, h, alex.ID, groupID, map[string]any{
+		"payee":           "Plain Expense 2",
+		"expense_date":    today,
+		"amount_minor":    1500,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+	})
+	plainID3 := mustCreateExpense(t, h, alex.ID, groupID, map[string]any{
+		"payee":           "Plain Expense 3",
+		"expense_date":    today,
+		"amount_minor":    1500,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+	})
+
+	updRes, updBody := h.callTool(t, rwTok, "batch_update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{"expense_id": optID, "items": []map[string]any{}},
+			{"expense_id": plainID, "currency": "JPY", "amount": "1000", "tax": "100"},
+			{"expense_id": plainID2, "currency": "JPY", "amount": "1000", "tip": "100"},
+			{"expense_id": plainID3, "currency": "JPY", "amount": "1000", "items": []map[string]any{{"name": "Roll", "amount": "1000", "assigned_to": []string{"Alex"}}}},
+		},
+	})
+	if updRes.IsError {
+		t.Fatalf("batch_update_expenses failed: %+v", updBody)
+	}
+	if fxHits.Load() != 0 {
+		t.Fatalf("expected 0 FX HTTP hits for rejected foreign-currency tax/tip/items in batch_update_expenses, got %d", fxHits.Load())
+	}
+	updResults := updBody["results"].([]any)
+	clearedItems := updResults[0].(map[string]any)["expense"].(map[string]any)["items"].([]any)
+	if updResults[0].(map[string]any)["status"] != "updated" || len(clearedItems) != 0 {
+		t.Fatalf("expected items: [] to clear optional items, got %+v", updResults[0])
+	}
+	for i := 1; i <= 3; i++ {
+		r := updResults[i].(map[string]any)
+		if r["status"] != "failed" || r["error"] != "validation_error" {
+			t.Fatalf("expected validation_error for foreign-currency update %d, got %+v", i, r)
+		}
+	}
+
+	// Also verify single update_expense rejects control characters in expense_id.
+	ctrlRes, ctrlBody := h.callTool(t, rwTok, "update_expense", map[string]any{
+		"group_id":   groupID,
+		"expense_id": "bad\x00id",
+		"payee":      "Nope",
+	})
+	if !ctrlRes.IsError || ctrlBody["error"] != "validation_error" {
+		t.Fatalf("update_expense control char expense_id expected validation_error, got isError=%v body=%+v", ctrlRes.IsError, ctrlBody)
+	}
+
+	// 4. Direct Go-level validation checks for len == 0 and len > maxMCPBatchSize on batch handlers.
+	srv := &server{deps: Deps{DB: sqlDB, Queries: queries}}
+	tooManyAdd := make([]mcpAddExpenseItemInput, maxMCPBatchSize+1)
+	tooManyUpd := make([]mcpUpdateExpenseItemInput, maxMCPBatchSize+1)
+	assertHandlerValidationErr := func(label string, res *mcp.CallToolResult, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s returned unexpected Go error: %v", label, err)
+		}
+		if res == nil || !res.IsError || len(res.Content) == 0 {
+			t.Fatalf("%s expected IsError CallToolResult, got %+v", label, res)
+		}
+		tc, ok := res.Content[0].(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("%s expected TextContent, got %T", label, res.Content[0])
+		}
+		var parsed map[string]any
+		if uErr := json.Unmarshal([]byte(tc.Text), &parsed); uErr != nil || parsed["error"] != "validation_error" {
+			t.Fatalf("%s expected validation_error JSON, got %q (err=%v)", label, tc.Text, uErr)
+		}
+	}
+	res1, _, err1 := srv.mcpBatchAddExpenses(ctx, nil, mcpBatchAddExpensesInput{GroupID: groupID, Expenses: nil})
+	assertHandlerValidationErr("mcpBatchAddExpenses(empty)", res1, err1)
+	res2, _, err2 := srv.mcpBatchAddExpenses(ctx, nil, mcpBatchAddExpensesInput{GroupID: groupID, Expenses: tooManyAdd})
+	assertHandlerValidationErr("mcpBatchAddExpenses(>25)", res2, err2)
+	res3, _, err3 := srv.mcpBatchUpdateExpenses(ctx, nil, mcpBatchUpdateExpensesInput{GroupID: groupID, Updates: nil})
+	assertHandlerValidationErr("mcpBatchUpdateExpenses(empty)", res3, err3)
+	res4, _, err4 := srv.mcpBatchUpdateExpenses(ctx, nil, mcpBatchUpdateExpensesInput{GroupID: groupID, Updates: tooManyUpd})
+	assertHandlerValidationErr("mcpBatchUpdateExpenses(>25)", res4, err4)
 }
