@@ -34,12 +34,14 @@ const (
 	mcpServerInstructions = "SplitLedger manages shared household and group expenses, balances, recurring bills, and spending summaries. " +
 		"Start by discovering group and member IDs when unknown. " +
 		"Always pass human-readable decimal amounts (for example \"42.50\" for USD or \"1500\" for JPY); the server validates precision and converts to minor units. " +
-		"Detailed ledger reads are bounded by each caller's mcp_window (recent history plus open cycle); when older settled items are outside that window, explain the visibility limit and share the SplitLedger link rather than saying nothing exists. " +
+		"Treat possible_duplicate responses from add_expense seriously: surface the matching expense(s) to the user and only retry with force: true after explicit confirmation. " +
+		"Confirm with the user before calling destructive or settlement tools (add_expense, update_expense, delete_expense, add_refund, record_settlement, confirm_recurring_bill). " +
+		"Detailed ledger reads and writes are bounded by each caller's mcp_window (recent history plus open cycle); when older settled items are outside that window, explain the visibility limit and share the SplitLedger link rather than saying nothing exists. " +
 		"Monthly spending totals are unrestricted aggregates. Include the returned SplitLedger web URLs when summarizing items."
 )
 
-// mcpWriteToolNames lists mutating tools registered in PR 4 so read-only callers
-// receive a structured insufficient_scope error even when calling a write tool directly.
+// mcpWriteToolNames lists all mutating MCP tools so read-only callers receive a
+// structured insufficient_scope error even when invoking a write tool directly.
 var mcpWriteToolNames = map[string]struct{}{
 	"add_expense":            {},
 	"update_expense":         {},
@@ -122,9 +124,6 @@ func (s *server) newMCPServerForRequest(r *http.Request) *mcp.Server {
 	}
 	return srv
 }
-
-// registerMCPWriteTools is implemented in PR 4.
-func (s *server) registerMCPWriteTools(_ *mcp.Server) {}
 
 type mcpRateLimitCheckedKey struct{}
 
