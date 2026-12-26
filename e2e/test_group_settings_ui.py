@@ -88,8 +88,15 @@ def assert_single_row_tab_bar(page: Page, label: str) -> None:
             };
         }"""
     )
-    assert info is not None and info["count"] == 5, f"{label}: expected 5 tabs, got {info}"
+    assert info is not None and info["count"] == 6, f"{label}: expected 6 tabs, got {info}"
     assert info["flexWrap"] == "nowrap", f"{label}: expected nowrap tab bar, got {info}"
+    assert info["overflowX"] == "auto", f"{label}: expected overflow-x: auto tab bar, got {info}"
+    expected_labels = ["Ledger", "Spending", "Activity", "Import", "Recurring", "Settings"]
+    actual_labels = [
+        re.sub(r"\d+.*$", "", r["text"] or "").strip() if (r["text"] or "").startswith("Import") else r["text"]
+        for r in info["rects"]
+    ]
+    assert actual_labels == expected_labels, f"{label}: expected tab order {expected_labels}, got {actual_labels}"
     tops = {r["top"] for r in info["rects"]}
     assert len(tops) == 1, f"{label}: tabs wrapped onto multiple rows: {info['rects']}"
 
@@ -152,7 +159,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             household_id = next(g["id"] for g in groups if g["name"] == "Household")
 
-            # Verify Home/End keyboard navigation across the 5-tab bar.
+            # Verify Home/End keyboard navigation across the 6-tab bar.
             ledger_tab = page.get_by_role("tab", name="Ledger")
             ledger_tab.focus()
             page.keyboard.press("End")
@@ -160,7 +167,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.keyboard.press("Home")
             expect(ledger_tab).to_have_attribute("aria-selected", "true")
 
-            # Open Settings tab and verify URL, title, and all 4 sections.
+            # Verify Recurring tab canonical URL and title before renaming Household.
+            page.get_by_role("tab", name="Recurring").click()
+            expect(page).to_have_url(f"{base_url}/groups/{household_id}/recurring")
+            expect(page).to_have_title("Recurring · Household · SplitLedger")
+            expect(page.locator("#panel-recurring")).to_be_visible()
+            expect(page.locator("#recurring-bills-section")).to_be_visible()
+            assert_single_row_tab_bar(page, "desktop-light-recurring")
+            assert_no_horizontal_overflow(page, "desktop-light-recurring")
+
+            # Open Settings tab and verify URL, title, and all 3 settings sections (Recurring Bills moved to its own tab).
             page.get_by_role("tab", name="Settings").click()
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/settings")
             expect(page).to_have_title("Settings · Household · SplitLedger")
@@ -168,10 +184,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(settings_panel.get_by_role("heading", name="General")).to_be_visible()
             expect(settings_panel.get_by_role("heading", name="Default Split")).to_be_visible()
             expect(settings_panel.get_by_role("heading", name="Members & Invite")).to_be_visible()
-            expect(settings_panel.get_by_role("heading", name="Recurring Bills")).to_be_visible()
-
-            # Verify active recurring bill appears on Settings (and not on Spending).
-            expect(settings_panel.locator(".recurring-row").filter(has_text="Fiber Internet")).to_be_visible()
+            expect(settings_panel.locator("#recurring-bills-section")).to_have_count(0)
 
             assert_single_row_tab_bar(page, "desktop-light-settings")
             assert_no_horizontal_overflow(page, "desktop-light-settings")
@@ -191,9 +204,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(name_input).to_have_attribute("aria-invalid", "true")
             expect(name_input).to_be_focused()
 
-            # Edit group name, icon preset, and Simplify Debts -> updates pill & persists across reload.
+            # Edit group name, icon (via emoji picker), and Simplify Debts -> updates pill & persists across reload.
             name_input.fill("Home Sweet Home")
-            settings_panel.get_by_role("button", name="Use icon ✈️").click()
+            settings_panel.get_by_role("button", name=re.compile(r"^Choose emoji")).click()
+            emoji_picker = page.get_by_role("dialog", name="Choose icon emoji")
+            expect(emoji_picker).to_be_visible()
+            emoji_picker.get_by_role("group", name="Common expense icon presets").locator("button", has_text="✈️").click()
+            expect(emoji_picker).to_be_hidden()
             simplify_cb = settings_panel.get_by_label("Simplify Debts")
             expect(simplify_cb).to_be_checked()
             simplify_cb.uncheck()
@@ -278,10 +295,18 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             mob_page.get_by_role("tab", name="Settings").click()
             expect(mob_page.locator("#panel-settings")).to_be_visible()
-            expect(mob_page.locator("#recurring-bills-section")).to_be_visible()
+            expect(mob_page.locator("#recurring-bills-section")).to_have_count(0)
             assert_single_row_tab_bar(mob_page, "mobile-settings")
             assert_no_horizontal_overflow(mob_page, "mobile-settings")
             maybe_shot(mob_page, shot_dir, "mobile-group-settings.png", full_page=True)
+
+            mob_page.get_by_role("tab", name="Recurring").click()
+            expect(mob_page.locator("#panel-recurring")).to_be_visible()
+            expect(mob_page).to_have_url(f"{base_url}/groups/{household_id}/recurring")
+            expect(mob_page).to_have_title("Recurring · Home Sweet Home · SplitLedger")
+            expect(mob_page.locator("#recurring-bills-section")).to_be_visible()
+            assert_single_row_tab_bar(mob_page, "mobile-recurring")
+            assert_no_horizontal_overflow(mob_page, "mobile-recurring")
             mob_ctx.close()
         finally:
             browser.close()

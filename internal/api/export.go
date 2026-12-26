@@ -1105,18 +1105,20 @@ func (s *server) buildJSONBackupTx(
 			afterStr = a.AfterJson.String
 		}
 		backupActs = append(backupActs, ActivityLogDTO{
-			ID:          a.ID,
-			GroupID:     a.GroupID,
-			EntityType:  a.EntityType,
-			EntityID:    a.EntityID,
-			Action:      a.Action,
-			ActorUserID: a.ActorUserID,
-			ActorName:   memberNames[a.ActorUserID],
-			Summary:     a.Summary,
-			BeforeJSON:  beforeStr,
-			AfterJSON:   afterStr,
-			CanRestore:  false,
-			CreatedAt:   a.CreatedAt,
+			ID:              a.ID,
+			GroupID:         a.GroupID,
+			EntityType:      a.EntityType,
+			EntityID:        a.EntityID,
+			Action:          a.Action,
+			ActorUserID:     a.ActorUserID,
+			ActorName:       memberNames[a.ActorUserID],
+			Source:          nullStringValue(a.Source),
+			OAuthClientName: nullStringValue(a.OauthClientName),
+			Summary:         a.Summary,
+			BeforeJSON:      beforeStr,
+			AfterJSON:       afterStr,
+			CanRestore:      false,
+			CreatedAt:       a.CreatedAt,
 		})
 	}
 

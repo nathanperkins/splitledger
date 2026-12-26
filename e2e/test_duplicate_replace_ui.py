@@ -87,6 +87,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         dialog.locator("#add-exp-desc").fill("Weekly groceries")
         dialog.locator("#add-exp-date").fill(today_iso)
         dialog.locator("#add-exp-amount").fill("100.00")
+        dialog.get_by_role("button", name="More options").click()
         dialog.locator("#add-exp-comment").fill("Keep this receipt note")
         dialog.get_by_role("button", name="+ Add pair").click()
         dialog.get_by_label("Metadata key 1").fill("note")

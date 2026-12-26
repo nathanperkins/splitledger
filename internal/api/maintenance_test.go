@@ -35,11 +35,7 @@ func newMaintenanceHarness(t *testing.T, env string, devAuth bool, adminEmails [
 	t.Helper()
 	ctx := context.Background()
 
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := api.OpenTestDB(t)
 
 	store, err := storage.NewLocalStorage(t.TempDir())
 	if err != nil {

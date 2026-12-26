@@ -35,11 +35,7 @@ func newTestHarness(t *testing.T, env string, devAuth bool, oauth auth.OAuthConf
 	t.Helper()
 	ctx := context.Background()
 
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := api.OpenTestDB(t)
 
 	store, err := storage.NewLocalStorage(t.TempDir())
 	if err != nil {
@@ -233,12 +229,7 @@ func TestGoogleOAuthCallbackSetsSecureCookieAndLinksVerifiedUser(t *testing.T) {
 func TestGoogleOAuthAllowedEmails(t *testing.T) {
 	newOAuthHarness := func(t *testing.T, allowed []string) *testHarness {
 		t.Helper()
-		ctx := context.Background()
-		sqlDB, err := db.Open(ctx, ":memory:")
-		if err != nil {
-			t.Fatalf("open db: %v", err)
-		}
-		t.Cleanup(func() { _ = sqlDB.Close() })
+		sqlDB := api.OpenTestDB(t)
 
 		store, err := storage.NewLocalStorage(t.TempDir())
 		if err != nil {

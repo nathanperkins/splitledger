@@ -759,7 +759,7 @@ func (s *server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		scope = validatedScope
 	}
 
-	clientName := truncateRunes(strings.TrimSpace(req.ClientName), auth.MaxOAuthClientNameRunes)
+	clientName := sanitizeOAuthClientName(req.ClientName)
 	if clientName == "" {
 		clientName = "Connected App"
 	}

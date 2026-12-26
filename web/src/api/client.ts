@@ -16,7 +16,9 @@ type RawCreateSettlementResponse = components['schemas']['CreateSettlementOutput
 type RawRefundDTO = components['schemas']['RefundDTO'];
 type RawRefundableItemDTO = components['schemas']['RefundableItemDTO'];
 type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
+type RawSpendingItemDTO = components['schemas']['SpendingItemDTO'];
 type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
+type RawSpendingTrendsDTO = components['schemas']['SpendingTrendsDTO'];
 type RawSettlementCheckpointDetailResponse =
   components['schemas']['SettlementCheckpointDetailResponse'];
 type RawSettlementDetailExpenseDTO =
@@ -290,14 +292,22 @@ export type RefundDTO = Omit<RawRefundDTO, 'refunded_items'> & {
 export type RefundableItemDTO = Omit<RawRefundableItemDTO, 'assigned_user_ids'> & {
   assigned_user_ids: string[];
 };
+export type SpendingItemDTO = Omit<RawSpendingItemDTO, 'tags'> & {
+  tags: string[];
+};
 export type SpendingSummaryDTO = Omit<
   RawSpendingSummaryDTO,
-  'available_categories' | 'available_tags' | 'by_category' | 'by_tag'
+  'available_categories' | 'available_tags' | 'by_category' | 'by_tag' | 'items'
 > & {
   available_categories: string[];
   available_tags: string[];
   by_category: CategorySpendingDTO[];
   by_tag: TagSpendingDTO[];
+  items?: SpendingItemDTO[];
+};
+export type SpendingTrendPointDTO = components['schemas']['SpendingTrendPointDTO'];
+export type SpendingTrendsDTO = Omit<RawSpendingTrendsDTO, 'points'> & {
+  points: SpendingTrendPointDTO[];
 };
 export type SettlementDetailExpenseDTO = Omit<RawSettlementDetailExpenseDTO, 'tags'> & {
   tags: string[];
@@ -462,6 +472,17 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   available_tags: raw.available_tags ?? [],
   by_category: raw.by_category ?? [],
   by_tag: raw.by_tag ?? [],
+  items: raw.items
+    ? raw.items.map((item) => ({
+        ...item,
+        tags: item.tags ?? [],
+      }))
+    : undefined,
+});
+
+const normSpendingTrends = (raw: RawSpendingTrendsDTO): SpendingTrendsDTO => ({
+  ...raw,
+  points: raw.points ?? [],
 });
 
 const normSettlementDetail = (
@@ -514,6 +535,7 @@ const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
   settled_adjustments: raw.settled_adjustments ?? [],
   settled_has_more: Boolean(raw.settled_has_more),
   settled_cycles: raw.settled_cycles ?? [],
+  chronological_has_more: Boolean(raw.chronological_has_more),
 });
 
 const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({
@@ -795,6 +817,9 @@ export const api = {
       q?: string;
       category?: string;
       tag?: string;
+      view?: 'grouped' | 'chronological';
+      limit?: number;
+      cursor?: string;
       includeSettled?: boolean;
       settledCyclesLimit?: number;
       settledItemsLimit?: number;
@@ -813,7 +838,15 @@ export const api = {
     if (params.tag && params.tag.trim() && params.tag !== 'all') {
       qs.set('tag', params.tag.trim());
     }
-    if (params.includeSettled) {
+    if (params.view === 'chronological') {
+      qs.set('view', 'chronological');
+      if (params.limit && params.limit > 0) {
+        qs.set('limit', String(params.limit));
+      }
+      if (params.cursor && params.cursor.trim()) {
+        qs.set('cursor', params.cursor.trim());
+      }
+    } else if (params.includeSettled) {
       qs.set('include_settled', 'true');
       if (params.settledCyclesLimit && params.settledCyclesLimit > 0) {
         qs.set('settled_cycles_limit', String(params.settledCyclesLimit));
@@ -1043,6 +1076,7 @@ export const api = {
           category?: string;
           actorUserId?: string;
           month?: string;
+          source?: 'all' | 'web' | 'mcp';
           tz?: string;
         },
     maybeSignal?: AbortSignal,
@@ -1069,6 +1103,9 @@ export const api = {
     }
     if (params.month && params.month !== 'all') {
       qs.set('month', params.month);
+    }
+    if (params.source && params.source !== 'all') {
+      qs.set('source', params.source);
     }
     if (params.tz && params.tz.trim()) {
       qs.set('tz', params.tz.trim());
@@ -1160,7 +1197,12 @@ export const api = {
   getSpending: async (
     groupId: string,
     month: string,
-    params: { category?: string; tag?: string } = {},
+    params: {
+      category?: string;
+      tag?: string;
+      involvedOnly?: boolean;
+      includeItems?: boolean;
+    } = {},
     signal?: AbortSignal,
   ): Promise<SpendingSummaryDTO> => {
     const qs = new URLSearchParams({ month });
@@ -1170,9 +1212,47 @@ export const api = {
     if (params.tag && params.tag.trim()) {
       qs.set('tag', params.tag.trim());
     }
+    if (params.involvedOnly) {
+      qs.set('involved_only', 'true');
+    }
+    if (params.includeItems) {
+      qs.set('include_items', 'true');
+    }
     return normSpending(
       await request<RawSpendingSummaryDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/spending?${qs.toString()}`,
+        { signal },
+      ),
+    );
+  },
+
+  getSpendingTrends: async (
+    groupId: string,
+    month: string,
+    params: {
+      months?: number;
+      category?: string;
+      tag?: string;
+      involvedOnly?: boolean;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<SpendingTrendsDTO> => {
+    const qs = new URLSearchParams({
+      month,
+      months: String(params.months ?? 3),
+    });
+    if (params.category && params.category.trim()) {
+      qs.set('category', params.category.trim());
+    }
+    if (params.tag && params.tag.trim()) {
+      qs.set('tag', params.tag.trim());
+    }
+    if (params.involvedOnly) {
+      qs.set('involved_only', 'true');
+    }
+    return normSpendingTrends(
+      await request<RawSpendingTrendsDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/spending/trends?${qs.toString()}`,
         { signal },
       ),
     );

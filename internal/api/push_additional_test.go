@@ -54,6 +54,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 
 	e1 := createExp("Coffee", 1200)
 	e2 := createExp("Lunch", 2400)
+	env.flushPush(t)
 
 	// 1. Multi-expense bulk edit sends exactly one summary push to Sam (not Alex).
 	env.sender.reset()
@@ -64,6 +65,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("bulk edit failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got := env.sender.events()
 	if len(got) != 1 {
 		t.Fatalf("expected 1 summary push, got %d: %+v", len(got), got)
@@ -93,6 +95,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("no-op bulk edit failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 0 {
 		t.Fatalf("expected 0 pushes on no-op bulk edit, got %+v", got)
 	}
@@ -106,6 +109,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("single bulk edit failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got = env.sender.events()
 	if len(got) != 1 {
 		t.Fatalf("expected 1 push for single-expense bulk edit, got %d: %+v", len(got), got)
@@ -145,6 +149,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("mixed bulk edit failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got = env.sender.events()
 	if len(got) != 1 || got[0].msg.Body != "Alex bulk-edited 2 expenses (set metadata project · linked to Monthly Club)" {
 		t.Fatalf("unexpected mixed bulk edit push: %+v", got)
@@ -163,6 +168,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("long-tags bulk edit failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got = env.sender.events()
 	if len(got) != 1 {
 		t.Fatalf("expected 1 push for long-tags bulk edit, got %d", len(got))
@@ -179,6 +185,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 on empty bulk edit, got %d", resp.StatusCode)
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 0 {
 		t.Fatalf("expected 0 pushes on 422 bulk edit, got %+v", got)
 	}
@@ -188,6 +195,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete e3 failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	env.sender.reset()
 	resp, _ = env.do(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/bulk", env.group.ID), map[string]any{
 		"expense_ids": []string{e3.ID},
@@ -196,6 +204,7 @@ func TestBulkEditPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 on bulk editing deleted expense, got %d", resp.StatusCode)
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 0 {
 		t.Fatalf("expected 0 pushes on 409 bulk edit, got %+v", got)
 	}
@@ -229,11 +238,13 @@ func TestRestoreExpensePushNotification(t *testing.T) {
 	}
 
 	// Restoring deleted expense notifies Sam (not actor Alex).
+	env.flushPush(t)
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/restore", env.group.ID, exp.ID), nil, env.alex.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("restore expense failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got := env.sender.events()
 	if len(got) != 1 {
 		t.Fatalf("expected 1 push on restore, got %d: %+v", len(got), got)
@@ -259,6 +270,7 @@ func TestRestoreExpensePushNotification(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 on active expense restore, got %d", resp.StatusCode)
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 0 {
 		t.Fatalf("expected 0 pushes on 409 restore, got %+v", got)
 	}
@@ -278,11 +290,13 @@ func TestRestoreExpensePushNotification(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete settled expense failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/restore", env.group.ID, exp.ID), nil, env.alex.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("restore settled expense failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || got[0].msg.Body != wantBody {
 		t.Fatalf("unexpected settled restore push events: %+v", got)
 	}
@@ -298,11 +312,13 @@ func TestRestoreExpensePushNotification(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete modified settled expense failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/restore", env.group.ID, exp.ID), nil, env.alex.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("restore modified settled expense failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || !strings.Contains(strings.ToLower(got[0].msg.Body), "post-settlement adjustment") {
 		t.Fatalf("expected post-settlement adjustment push on modified restore, got %+v", got)
 	}
@@ -346,11 +362,13 @@ func TestDeleteRefundPushNotification(t *testing.T) {
 	}
 
 	// Deleting refund notifies Sam (not actor Alex) and deep-links to parent expense.
+	env.flushPush(t)
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodDelete, fmt.Sprintf("/api/groups/%s/refunds/%s", env.group.ID, ref.ID), nil, env.alex.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete refund failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got := env.sender.events()
 	if len(got) != 1 {
 		t.Fatalf("expected 1 push on refund delete, got %d: %+v", len(got), got)
@@ -376,6 +394,7 @@ func TestDeleteRefundPushNotification(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 on double delete refund, got %d", resp.StatusCode)
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 0 {
 		t.Fatalf("expected 0 pushes on 409 refund delete, got %+v", got)
 	}
@@ -423,11 +442,13 @@ func TestDeleteRefundPushNotification(t *testing.T) {
 	if err := json.Unmarshal(body, &jpyRef); err != nil {
 		t.Fatalf("decode JPY refund: %v", err)
 	}
+	env.flushPush(t)
 	env.sender.reset()
 	resp, body = env.do(t, http.MethodDelete, fmt.Sprintf("/api/groups/%s/refunds/%s", jpyGrp.ID, jpyRef.ID), nil, env.alex.ID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete JPY refund failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got = env.sender.events()
 	if len(got) != 1 || got[0].msg.Body != "Alex deleted a ¥1,500 refund on Shinjuku — Ramen" {
 		t.Fatalf("unexpected JPY refund delete push: %+v", got)
@@ -454,6 +475,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("update default split failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got := env.sender.events()
 	if len(got) != 1 {
 		t.Fatalf("expected 1 push on default split update, got %d: %+v", len(got), got)
@@ -478,6 +500,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("no-op default split failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 0 {
 		t.Fatalf("expected 0 pushes on no-op default split, got %+v", got)
 	}
@@ -490,6 +513,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("rename group failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got = env.sender.events()
 	if len(got) != 1 || got[0].msg.Title != "Little Family" || got[0].msg.Body != "Alex renamed group to Little Family" {
 		t.Fatalf("unexpected rename push: %+v", got)
@@ -503,6 +527,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("set icon failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || got[0].msg.Body != "Alex changed Little Family icon to 🏡" {
 		t.Fatalf("unexpected set icon push: %+v", got)
 	}
@@ -513,6 +538,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("clear icon failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || got[0].msg.Body != "Alex cleared Little Family icon" {
 		t.Fatalf("unexpected clear icon push: %+v", got)
 	}
@@ -525,6 +551,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("no-op group update failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 0 {
 		t.Fatalf("expected 0 pushes on no-op group update, got %+v", got)
 	}
@@ -542,6 +569,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("add category failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || got[0].msg.Body != "Alex updated Little Family categories (+Pets)" {
 		t.Fatalf("unexpected categories add push: %+v", got)
 	}
@@ -555,6 +583,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("reorder categories failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || got[0].msg.Body != "Alex updated Little Family categories (reordered)" {
 		t.Fatalf("unexpected categories reorder push: %+v", got)
 	}
@@ -566,6 +595,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("remove category failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || got[0].msg.Body != "Alex updated Little Family categories (-Pets)" {
 		t.Fatalf("unexpected categories remove push: %+v", got)
 	}
@@ -582,6 +612,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("large categories update failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got = env.sender.events()
 	if len(got) != 1 {
 		t.Fatalf("expected 1 push for large categories update, got %d", len(got))
@@ -598,6 +629,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("update simplify debts failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || got[0].msg.Body != "Alex turned off Simplify Debts for Little Family" {
 		t.Fatalf("unexpected simplify debts push: %+v", got)
 	}
@@ -611,6 +643,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("multi update group failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 1 || got[0].msg.Body != "Alex updated Household: renamed, simplify debts on" {
 		t.Fatalf("unexpected multi group update push: %+v", got)
 	}
@@ -627,6 +660,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("seed expense failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	env.sender.reset()
 	resp, _ = env.do(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s", env.group.ID), map[string]any{
 		"currency": "JPY",
@@ -634,6 +668,7 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 on currency change with history, got %d", resp.StatusCode)
 	}
+	env.flushPush(t)
 	if got := env.sender.events(); len(got) != 0 {
 		t.Fatalf("expected 0 pushes on 409 currency update, got %+v", got)
 	}
@@ -725,6 +760,7 @@ func TestInviteAcceptAndMergeStubPushNotifications(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("merge stub failed (%d): %s", resp.StatusCode, string(body))
 	}
+	env.flushPush(t)
 	got = env.sender.events()
 	if len(got) != 2 {
 		t.Fatalf("expected 2 pushes (Sam + Jordan) on merge stub, got %d: %+v", len(got), got)

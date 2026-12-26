@@ -104,8 +104,21 @@ def run() -> None:
                 dlg.get_by_label("Description").fill("New strings")
                 dlg.get_by_label(re.compile(r"Amount")).fill("40.00")
 
+                # Verify invalid hidden SplitEditor input (percent > 100) auto-expands More options instead of failing silently.
+                dlg.get_by_role("button", name="More options").click()
                 override_cb = dlg.get_by_label(re.compile(r"Override group default split"))
                 override_cb.check()
+                dlg.get_by_role("button", name="Percent").click()
+                pct_input = dlg.locator("input[type='number']").first
+                pct_input.fill("120")
+                more_toggle = dlg.get_by_role("button", name="More options")
+                more_toggle.click()
+                expect(more_toggle).to_have_attribute("aria-expanded", "false")
+                expect(dlg.locator("#add-exp-more-options")).to_be_hidden()
+                dlg.get_by_role("button", name="Add Expense").click()
+                expect(dlg).to_be_visible()
+                expect(more_toggle).to_have_attribute("aria-expanded", "true")
+                expect(pct_input).to_be_focused()
 
                 personal_btn = dlg.get_by_role("button", name="Personal")
                 expect(personal_btn).to_be_visible()

@@ -111,11 +111,7 @@ func newReceiptTestHarnessWithStorage(t *testing.T, ext receipt.Extractor, adapt
 	t.Helper()
 	ctx := context.Background()
 
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := api.OpenTestDB(t)
 
 	local, err := storage.NewLocalStorage(t.TempDir())
 	if err != nil {

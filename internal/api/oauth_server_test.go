@@ -34,11 +34,7 @@ type oauthTestHarness struct {
 func newOAuthTestHarness(t *testing.T, env string, mcpEnabled bool, publicURL string, allowedEmails []string, oauthCfg auth.OAuthConfig) *oauthTestHarness {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := openTestDB(t)
 
 	queries := sqlc.New(sqlDB)
 	now := db.NowRFC3339()

@@ -294,11 +294,7 @@ func TestMCPGetFXRateOutsideDBLock(t *testing.T) {
 	today := time.Now().UTC().Format("2006-01-02")
 
 	var fxHits atomic.Int32
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := openTestDB(t)
 	queries := sqlc.New(sqlDB)
 	now := db.NowRFC3339()
 	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
@@ -2204,4 +2200,209 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 			t.Fatalf("expected Alex balance +6000 after undoing S2 & S1, got isError=%v body=%+v", sumRes.IsError, sumBody)
 		}
 	})
+}
+
+func TestMCPGetMonthlySpendingInvolvementFilter(t *testing.T) {
+	ctx := context.Background()
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com", "eve@example.com"}, nil, 40)
+	eve, err := h.queries.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:          db.NewID(),
+		Email:       "eve@example.com",
+		Name:        "Eve",
+		VenmoHandle: "eve-v",
+		CreatedAt:   db.NowRFC3339(),
+	})
+	if err != nil {
+		t.Fatalf("create eve user: %v", err)
+	}
+	groupID := mustCreateGroup(t, h, h.alex.ID, "House MCP", "USD", []string{h.sam.ID, eve.ID})
+	mustRef := func(actor, expID string, rfBody map[string]any) {
+		t.Helper()
+		rec := h.apiPost(t, actor, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", groupID, expID), rfBody)
+		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+			t.Fatalf("seed refund failed: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// Jan: Alex personal ($25, Dining, #alex-jan) + Sam personal ($40, Shopping, #sam-jan) + confirmed refund ($10) on Sam personal.
+	_ = mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Secret Alex Shop",
+		"category":        "Dining",
+		"tags":            []string{"alex-jan"},
+		"expense_date":    "2026-01-10",
+		"amount_minor":    2500,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "personal",
+	})
+	samJanID := mustCreateExpense(t, h, h.sam.ID, groupID, map[string]any{
+		"payee":           "Secret Sam Store",
+		"category":        "Shopping",
+		"tags":            []string{"sam-jan"},
+		"expense_date":    "2026-01-12",
+		"amount_minor":    4000,
+		"paid_by_user_id": h.sam.ID,
+		"split_mode":      "personal",
+	})
+	mustRef(h.sam.ID, samJanID, map[string]any{
+		"refund_date":  "2026-01-15",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_minor": 1000,
+	})
+
+	// Feb: Sam+Eve shared ($50, Travel, #sam-eve-feb) + Alex+Eve shared ($60, Groceries, #alex-eve-feb) + pending refund ($15) on Alex+Eve.
+	_ = mustCreateExpense(t, h, h.sam.ID, groupID, map[string]any{
+		"payee":           "Secret Sam Eve Flight",
+		"category":        "Travel",
+		"tags":            []string{"sam-eve-feb"},
+		"expense_date":    "2026-02-05",
+		"amount_minor":    5000,
+		"paid_by_user_id": h.sam.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.sam.ID, eve.ID},
+	})
+	alexEveID := mustCreateExpense(t, h, eve.ID, groupID, map[string]any{
+		"payee":           "Secret Alex Eve Market",
+		"category":        "Groceries",
+		"tags":            []string{"alex-eve-feb"},
+		"expense_date":    "2026-02-08",
+		"amount_minor":    6000,
+		"paid_by_user_id": eve.ID,
+		"split_mode":      "equal",
+		"participants":    []string{eve.ID, h.alex.ID},
+	})
+	mustRef(eve.ID, alexEveID, map[string]any{
+		"refund_date":  "2026-02-12",
+		"mode":         "proportional",
+		"status":       "pending",
+		"amount_minor": 1500,
+	})
+
+	// 1. Single-month default (all group spending).
+	res, allJan := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id": groupID,
+		"month":    "2026-01",
+	})
+	if res.IsError {
+		t.Fatalf("get_monthly_spending all Jan failed: %+v", allJan)
+	}
+	if allJan["involved_only"] != false || int64(allJan["gross_spend_minor"].(float64)) != 6500 || int64(allJan["confirmed_refunds_minor"].(float64)) != 1000 || int64(allJan["net_spend_minor"].(float64)) != 5500 {
+		t.Fatalf("unexpected all Jan payload: %+v", allJan)
+	}
+	if urlStr, _ := allJan["url"].(string); strings.Contains(urlStr, "involved_only") {
+		t.Fatalf("default URL should omit involved_only, got %q", urlStr)
+	}
+
+	// 2. Single-month involved_only=true for Alex.
+	res, invJan := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id":      groupID,
+		"month":         "2026-01",
+		"involved_only": true,
+	})
+	if res.IsError {
+		t.Fatalf("get_monthly_spending involved Jan failed: %+v", invJan)
+	}
+	if invJan["involved_only"] != true || int64(invJan["gross_spend_minor"].(float64)) != 2500 || int64(invJan["confirmed_refunds_minor"].(float64)) != 0 || int64(invJan["net_spend_minor"].(float64)) != 2500 {
+		t.Fatalf("unexpected involved Jan payload: %+v", invJan)
+	}
+	if urlStr, _ := invJan["url"].(string); !strings.Contains(urlStr, "involved_only=true") {
+		t.Fatalf("involved URL should contain involved_only=true, got %q", urlStr)
+	}
+	if cats := invJan["available_categories"].([]any); len(cats) != 1 || cats[0] != "Dining" {
+		t.Fatalf("unexpected involved Jan available_categories: %+v", cats)
+	}
+	if tags := invJan["available_tags"].([]any); len(tags) != 1 || tags[0] != "alex-jan" {
+		t.Fatalf("unexpected involved Jan available_tags: %+v", tags)
+	}
+	if strings.Contains(res.Content[0].Text, "Secret ") {
+		t.Fatalf("MCP spending leaked line-item details: %s", res.Content[0].Text)
+	}
+
+	// 3. Multi-month range involved_only=true for Alex (Jan..Feb: gross 2500+6000=8500, confirmed 0, net 8500, pending 1500).
+	res, invRange := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id":      groupID,
+		"from_month":    "2026-01",
+		"to_month":      "2026-02",
+		"involved_only": true,
+	})
+	if res.IsError {
+		t.Fatalf("get_monthly_spending involved range failed: %+v", invRange)
+	}
+	if invRange["involved_only"] != true {
+		t.Fatalf("expected involved_only=true on range response: %+v", invRange)
+	}
+	if urlStr, _ := invRange["url"].(string); !strings.Contains(urlStr, "involved_only=true") {
+		t.Fatalf("involved range URL should contain involved_only=true, got %q", urlStr)
+	}
+	totals := invRange["totals"].(map[string]any)
+	if int64(totals["gross_spend_minor"].(float64)) != 8500 || int64(totals["confirmed_refunds_minor"].(float64)) != 0 || int64(totals["net_spend_minor"].(float64)) != 8500 || int64(totals["pending_refunds_minor"].(float64)) != 1500 {
+		t.Fatalf("unexpected involved range totals: %+v", totals)
+	}
+	wantRangeCats := map[string]bool{"Dining": true, "Groceries": true}
+	rangeCats := invRange["available_categories"].([]any)
+	if len(rangeCats) != len(wantRangeCats) {
+		t.Fatalf("unexpected involved range available_categories: %+v", rangeCats)
+	}
+	for _, c := range rangeCats {
+		if !wantRangeCats[c.(string)] {
+			t.Fatalf("unexpected category %q in involved range available_categories: %+v", c, rangeCats)
+		}
+	}
+	wantRangeTags := map[string]bool{"alex-jan": true, "alex-eve-feb": true}
+	rangeTags := invRange["available_tags"].([]any)
+	if len(rangeTags) != len(wantRangeTags) {
+		t.Fatalf("unexpected involved range available_tags: %+v", rangeTags)
+	}
+	for _, tg := range rangeTags {
+		if !wantRangeTags[tg.(string)] {
+			t.Fatalf("unexpected tag %q in involved range available_tags: %+v", tg, rangeTags)
+		}
+	}
+	totalByCat := totals["by_category"].([]any)
+	if len(totalByCat) != 2 {
+		t.Fatalf("unexpected involved range totals.by_category: %+v", totalByCat)
+	}
+	for _, raw := range totalByCat {
+		entry := raw.(map[string]any)
+		if !wantRangeCats[entry["category"].(string)] {
+			t.Fatalf("unexpected category in totals.by_category: %+v", entry)
+		}
+	}
+	totalByTag := totals["by_tag"].([]any)
+	if len(totalByTag) != 2 {
+		t.Fatalf("unexpected involved range totals.by_tag: %+v", totalByTag)
+	}
+	for _, raw := range totalByTag {
+		entry := raw.(map[string]any)
+		if !wantRangeTags[entry["tag"].(string)] {
+			t.Fatalf("unexpected tag in totals.by_tag: %+v", entry)
+		}
+	}
+	months := invRange["months"].([]any)
+	if len(months) != 2 {
+		t.Fatalf("expected 2 months in range, got %d", len(months))
+	}
+	mJan := months[0].(map[string]any)
+	if mJan["month"] != "2026-01" || int64(mJan["gross_spend_minor"].(float64)) != 2500 || int64(mJan["confirmed_refunds_minor"].(float64)) != 0 || int64(mJan["net_spend_minor"].(float64)) != 2500 || int64(mJan["pending_refunds_minor"].(float64)) != 0 {
+		t.Fatalf("unexpected Jan entry in involved range: %+v", mJan)
+	}
+	if janCats := mJan["by_category"].([]any); len(janCats) != 1 || janCats[0].(map[string]any)["category"] != "Dining" {
+		t.Fatalf("unexpected Jan by_category in involved range: %+v", janCats)
+	}
+	if janTags := mJan["by_tag"].([]any); len(janTags) != 1 || janTags[0].(map[string]any)["tag"] != "alex-jan" {
+		t.Fatalf("unexpected Jan by_tag in involved range: %+v", janTags)
+	}
+	mFeb := months[1].(map[string]any)
+	if mFeb["month"] != "2026-02" || int64(mFeb["gross_spend_minor"].(float64)) != 6000 || int64(mFeb["confirmed_refunds_minor"].(float64)) != 0 || int64(mFeb["net_spend_minor"].(float64)) != 6000 || int64(mFeb["pending_refunds_minor"].(float64)) != 1500 {
+		t.Fatalf("unexpected Feb entry in involved range: %+v", mFeb)
+	}
+	if febCats := mFeb["by_category"].([]any); len(febCats) != 1 || febCats[0].(map[string]any)["category"] != "Groceries" {
+		t.Fatalf("unexpected Feb by_category in involved range: %+v", febCats)
+	}
+	if febTags := mFeb["by_tag"].([]any); len(febTags) != 1 || febTags[0].(map[string]any)["tag"] != "alex-eve-feb" {
+		t.Fatalf("unexpected Feb by_tag in involved range: %+v", febTags)
+	}
+	if strings.Contains(res.Content[0].Text, "Secret ") {
+		t.Fatalf("MCP spending range leaked line-item details: %s", res.Content[0].Text)
+	}
 }

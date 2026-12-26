@@ -109,7 +109,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         assert_no_horizontal_overflow(alex_page, "desktop-alex-ledger")
 
         # Open Profile dialog & verify Notifications section + iOS Home Screen hint.
-        profile_dialog = open_profile(alex_page, "Alex (@alex-demo)")
+        profile_dialog = open_profile(alex_page, "Alex")
         expect(profile_dialog.get_by_role("heading", name="Notifications")).to_be_visible()
         expect(profile_dialog.get_by_text("Server push not configured")).to_be_visible()
         expect(profile_dialog.get_by_role("button", name="Enable Notifications")).to_be_disabled()
@@ -199,7 +199,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         attach_error_listeners(mobile_page, console_errors, page_errors)
         mobile_page.goto(base_url, wait_until="networkidle")
         mobile_page.get_by_role("button", name="Alex", exact=False).first.click()
-        mobile_profile_dialog = open_profile(mobile_page, "Alex (@alex-demo)")
+        mobile_profile_dialog = open_profile(mobile_page, "Alex")
         expect(mobile_profile_dialog.get_by_role("heading", name="Notifications")).to_be_visible()
         assert_no_horizontal_overflow(mobile_page, "mobile-profile-notifications")
         mobile_profile_dialog.get_by_role("button", name="Close").click()
@@ -218,7 +218,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         mobile_page.locator("dialog[open]").get_by_role("button", name="Done").click()
 
         # Sign out so Jordan can preview the valid invite at 390x844.
-        open_profile(mobile_page, "Alex (@alex-demo)").get_by_role("button", name="Sign Out").click()
+        open_profile(mobile_page, "Alex").get_by_role("button", name="Sign Out").click()
         mobile_page.goto(invite_url, wait_until="networkidle")
         mobile_page.get_by_role("button", name="Jordan", exact=False).click()
         expect(mobile_page.get_by_role("heading", name="Group Invite")).to_be_visible()

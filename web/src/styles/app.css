@@ -848,6 +848,87 @@ body {
   min-inline-size: 0;
 }
 
+.ledger-view-toggle {
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  gap: 2px;
+}
+
+.ledger-view-toggle-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0.42rem 0.68rem;
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.ledger-view-toggle-btn:hover {
+  color: var(--color-text);
+}
+
+.ledger-view-toggle-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.ledger-view-toggle-btn[aria-pressed='true'] {
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-accent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+
+.badge-status-open {
+  background-color: var(--color-accent-soft);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  color: var(--color-accent);
+}
+
+.badge-status-settled {
+  background-color: var(--color-ok-bg);
+  border-color: var(--color-ok-border);
+  color: var(--color-ok-fg);
+}
+
+@media (max-width: 520px) {
+  .ledger-view-toggle {
+    flex: 1 1 auto;
+  }
+
+  .ledger-view-toggle-btn {
+    flex: 1 1 0;
+    text-align: center;
+    padding-inline: 0.5rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .ledger-view-toggle-btn {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .ledger-view-toggle-btn[aria-pressed='true'] {
+    border-color: Highlight;
+    color: HighlightText;
+    background-color: Highlight;
+  }
+}
+
 .tag-row {
   display: flex;
   flex-wrap: wrap;
@@ -944,7 +1025,7 @@ body {
   border-radius: var(--radius-lg);
   padding: clamp(0.75rem, 2.5vw, 0.875rem) clamp(0.75rem, 3vw, 1rem);
   box-shadow: var(--shadow-card);
-  transition: border-color 120ms ease;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .ledger-card:hover {
@@ -1177,19 +1258,6 @@ body {
 
   .adj-col-delta {
     display: none;
-  }
-
-  .recurring-card-footer.card-footer {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.55rem;
-  }
-
-  .recurring-card-footer .recurring-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    inline-size: 100%;
-    gap: 0.45rem;
   }
 
   .refund-card-footer .btn {
@@ -2046,6 +2114,71 @@ body {
   }
 }
 
+/* Collapsible secondary options disclosure inside Add Expense form */
+.more-options-section {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.more-options-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+
+.more-options-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.more-options-toggle:hover {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.more-options-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.more-options-summary {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.more-options-panel {
+  padding-top: 0.15rem;
+}
+
+.more-options-panel[hidden] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .more-options-toggle {
+    min-block-size: 2.75rem;
+  }
+}
+
 .field {
   display: grid;
   gap: 0.25rem;
@@ -2421,6 +2554,45 @@ dialog::backdrop {
   align-items: center;
 }
 
+.activity-source-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+.activity-source-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.activity-source-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.15rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+}
+
+.activity-source-chip {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.72rem;
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.activity-source-chip:hover:not(:disabled):not([aria-pressed='true']) {
+  border-color: transparent;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
 .activity-filter-status {
   display: inline-flex;
   align-items: center;
@@ -2500,9 +2672,86 @@ dialog::backdrop {
 }
 
 .activity-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.35rem;
   font-size: 0.74rem;
   color: var(--color-muted);
   overflow-wrap: anywhere;
+}
+
+.activity-agent-badge {
+  display: inline-block;
+  max-inline-size: min(100%, 16rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  padding: 0.08rem 0.42rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  background-color: var(--color-category-bg);
+  border-color: var(--color-category-border);
+  color: var(--color-category-fg);
+}
+
+.activity-group-card {
+  border-inline-start: 3px solid var(--color-accent);
+  min-inline-size: 0;
+}
+
+.activity-group-highlight {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  max-inline-size: 100%;
+  margin-top: 0.15rem;
+  padding: 0.12rem 0.48rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
+  font-size: 0.75rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.activity-group-toggle {
+  white-space: nowrap;
+}
+
+.activity-group-children {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.6rem;
+  padding-inline-start: 0.75rem;
+  border-top: 1px solid var(--color-border);
+  border-inline-start: 2px solid var(--color-border);
+  margin-inline-start: 0.25rem;
+  min-inline-size: 0;
+}
+
+.activity-group-child {
+  min-inline-size: 0;
+}
+
+.activity-row-nested {
+  padding: 0.65rem 0.75rem;
+  background-color: var(--color-surface-subtle);
+}
+
+@media (max-width: 480px) {
+  .activity-group-children {
+    padding-inline-start: 0.5rem;
+    margin-inline-start: 0.1rem;
+  }
+
+  .activity-row-nested {
+    padding: 0.6rem 0.65rem;
+  }
 }
 
 #recurring-bills-section:focus {
@@ -2775,11 +3024,6 @@ dialog::backdrop {
 }
 
 /* Linked Refund Cards (Ledger & Item Detail) */
-.ledger-card-refund-pending {
-  border: 1.5px dashed var(--color-warn-border);
-  background-color: var(--color-surface);
-}
-
 .ledger-card-refund-confirmed {
   border: 1.5px solid var(--color-ok-border);
   background-color: var(--color-surface);
@@ -2787,12 +3031,149 @@ dialog::backdrop {
 
 .ledger-card.ledger-card-non-participant {
   background-color: var(--color-surface-subtle);
+  border-width: 1px;
   border-color: var(--color-border);
   border-style: dashed;
 }
 
-.ledger-card.ledger-card-non-participant:hover {
+.ledger-card.ledger-card-settled.ledger-card-non-participant {
+  opacity: 1;
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .date-badge {
+  opacity: 0.86;
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row {
+  font-weight: 550;
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row > span:first-child {
+  opacity: 0.72;
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row .card-meta {
+  color: var(--color-text);
+  opacity: 0.92;
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-left > .card-meta,
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-ledger-verb,
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-payment-arrow,
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .refund-card-footer .card-meta {
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .badge {
+  background-color: transparent;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .user-avatar {
+  opacity: 0.68;
+  filter: grayscale(0.5);
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-amount {
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-non-participant:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .reaction-pill:where(:not([aria-pressed='true'])) {
+  background-color: transparent;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  opacity: 0.88;
+}
+
+.ledger-card.ledger-card-non-participant:hover,
+.ledger-card.ledger-card-non-participant:has(:focus-visible) {
+  background-color: var(--color-surface);
   border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.ledger-card.ledger-card-non-participant.ledger-card-selected {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.ledger-card.ledger-card-non-participant:is(:hover, :has(:focus-visible), .ledger-card-selected) .card-amount {
+  color: var(--color-text);
+  font-weight: 750;
+}
+
+.ledger-card.ledger-card-refund-pending {
+  background-color: var(--color-surface-subtle);
+  border-width: 1px;
+  border-color: var(--color-border);
+  border-style: dashed;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .date-badge {
+  opacity: 0.86;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row {
+  font-weight: 550;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-title-row > span:first-child {
+  opacity: 0.72;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-left > .card-meta,
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-ledger-verb,
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .refund-card-footer .card-meta {
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .badge:where(:not(.badge-warn)) {
+  background-color: transparent;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .badge-warn {
+  background-color: var(--color-warn-bg);
+  border-color: color-mix(in srgb, var(--color-warn-border) 55%, var(--color-border));
+  color: var(--color-warn-fg);
+  font-weight: 550;
+  opacity: 0.92;
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .user-avatar {
+  opacity: 0.68;
+  filter: grayscale(0.5);
+}
+
+.ledger-card.ledger-card-refund-pending:where(:not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)) .card-amount {
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-refund-pending:hover,
+.ledger-card.ledger-card-refund-pending:has(:focus-visible) {
+  background-color: var(--color-surface);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.ledger-card.ledger-card-refund-pending.ledger-card-selected {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.ledger-card.ledger-card-refund-pending:is(:hover, :has(:focus-visible), .ledger-card-selected) .card-amount {
+  color: var(--color-text);
+  font-weight: 750;
 }
 
 .card-non-participant-label {
@@ -2816,7 +3197,53 @@ dialog::backdrop {
 }
 
 .refund-detail-pending {
-  border: 1.5px dashed var(--color-warn-border);
+  background-color: var(--color-surface-subtle);
+  border: 1px dashed var(--color-border);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-title-row {
+  font-weight: 550;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-title-row > span:first-child {
+  opacity: 0.72;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-left > .card-meta,
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-net {
+  opacity: 0.9;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .badge:where(:not(.badge-warn)) {
+  background-color: transparent;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .badge-warn {
+  border-color: color-mix(in srgb, var(--color-warn-border) 55%, var(--color-border));
+  font-weight: 550;
+  opacity: 0.92;
+}
+
+.refund-detail-pending:where(:not(:hover):not(:has(:focus-visible))) .card-amount {
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.refund-detail-pending:hover,
+.refund-detail-pending:has(:focus-visible) {
+  background-color: var(--color-bg);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.refund-detail-pending:is(:hover, :has(:focus-visible)) .card-amount {
+  color: var(--color-text);
+  font-weight: 750;
 }
 
 .refund-detail-confirmed {
@@ -2830,6 +3257,14 @@ dialog::backdrop {
   gap: 0.4rem;
   padding-top: 0.4rem;
   border-top: 1px solid var(--color-border);
+}
+
+.refund-detail-pending .refund-detail-actions {
+  border-top-style: dashed;
+}
+
+.refund-detail-pending:is(:hover, :has(:focus-visible)) .refund-detail-actions {
+  border-top-style: solid;
 }
 
 /* Add Refund Dialog */
@@ -3078,6 +3513,293 @@ dialog::backdrop {
   transition: inline-size 160ms ease;
 }
 
+/* Multi-month Spending Trends */
+.spending-trends-card {
+  padding: clamp(0.75rem, 2.5vw, 1rem);
+  transition: opacity 150ms ease;
+}
+
+.spending-trends-card.is-refreshing {
+  opacity: 0.72;
+}
+
+.spending-trends-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.spending-trends-range {
+  margin: 0.1rem 0 0;
+  font-size: 0.78rem;
+}
+
+.spending-trends-window {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.spending-trends-window-btn {
+  min-block-size: 2rem;
+  min-inline-size: 2.5rem;
+  justify-content: center;
+  padding: 0.25rem 0.6rem;
+}
+
+.spending-trends-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.85rem;
+  font-size: 0.85rem;
+}
+
+.spending-trends-avg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.spending-trends-delta {
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.spending-trends-empty,
+.spending-trends-zero-note {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.spending-trends-figure {
+  margin: 0;
+}
+
+.spending-trends-chart {
+  display: grid;
+  align-items: stretch;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-block-start: 0.25rem;
+}
+
+.spending-trends-chart-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.spending-trends-chart-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.375rem;
+}
+
+.spending-trends-chart-12 {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.2rem;
+}
+
+.spending-trend-col {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  min-inline-size: 0;
+  padding: 0.4rem 0.25rem 0.35rem;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.spending-trend-col:hover {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border);
+}
+
+.spending-trend-col:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.spending-trend-col.is-selected {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.spending-trend-value {
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spending-trend-col.is-selected .spending-trend-value {
+  color: var(--color-accent);
+  font-weight: 800;
+}
+
+.spending-trend-plot {
+  display: flex;
+  flex-direction: column;
+  block-size: 7.25rem;
+  min-inline-size: 0;
+}
+
+.spending-trend-pos-zone {
+  display: flex;
+  flex-basis: 0;
+  align-items: flex-end;
+  justify-content: center;
+  min-block-size: 0;
+  border-block-end: 1px solid var(--color-border-strong);
+}
+
+.spending-trend-neg-zone {
+  display: flex;
+  flex-basis: 0;
+  align-items: flex-start;
+  justify-content: center;
+  min-block-size: 0;
+}
+
+.spending-trend-bar {
+  display: block;
+  inline-size: min(100%, 2.5rem);
+  transition: block-size 180ms ease, background-color 120ms ease;
+}
+
+.spending-trend-bar-pos {
+  border-radius: 0.3rem 0.3rem 0 0;
+  min-block-size: 0.2rem;
+  background-color: var(--color-border-strong);
+  border: 1px solid transparent;
+  border-block-end: 0;
+}
+
+.spending-trend-col:hover .spending-trend-bar-pos {
+  background-color: var(--color-accent);
+  opacity: 0.85;
+}
+
+.spending-trend-col.is-selected .spending-trend-bar-pos {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  opacity: 1;
+}
+
+.spending-trend-bar-neg {
+  border-radius: 0 0 0.3rem 0.3rem;
+  min-block-size: 0.2rem;
+  background-color: var(--color-ok-bg);
+  border: 1.5px dashed var(--color-ok-border);
+  border-block-start: 0;
+}
+
+.spending-trend-col.is-selected .spending-trend-bar-neg {
+  background-color: var(--color-ok-border);
+  border-style: solid;
+}
+
+.spending-trend-bar-zero {
+  block-size: 2px;
+  background-color: var(--color-border);
+}
+
+.spending-trend-bar-zero-mid {
+  block-size: 2px;
+  background-color: transparent;
+}
+
+.spending-trend-month {
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spending-trend-col.is-selected .spending-trend-month {
+  color: var(--color-text);
+  font-weight: 800;
+  text-decoration: underline;
+  text-decoration-color: var(--color-accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18rem;
+}
+
+.spending-trend-month-compact {
+  display: none;
+}
+
+@media (max-width: 520px) {
+  .spending-trends-chart-6 {
+    gap: 0.2rem;
+  }
+
+  .spending-trends-chart-6 .spending-trend-col {
+    padding: 0.35rem 0.125rem 0.3rem;
+  }
+
+  .spending-trends-chart-6 .spending-trend-value {
+    font-size: 0.65rem;
+  }
+
+  .spending-trends-chart-6 .spending-trend-month {
+    font-size: 0.68rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .spending-trends-chart-12 {
+    gap: 0.125rem;
+  }
+
+  .spending-trends-chart-12 .spending-trend-col {
+    padding: 0.35rem 0.08rem 0.3rem;
+  }
+
+  .spending-trends-chart-12 .spending-trend-value {
+    display: none;
+  }
+
+  .spending-trends-chart-12 .spending-trend-month-full {
+    display: none;
+  }
+
+  .spending-trends-chart-12 .spending-trend-month-compact {
+    display: inline;
+  }
+
+  .spending-trends-chart-12 .spending-trend-bar {
+    inline-size: 100%;
+    border-radius: 0.2rem 0.2rem 0 0;
+  }
+
+  .spending-trends-chart-12 .spending-trend-bar-neg {
+    border-radius: 0 0 0.2rem 0.2rem;
+  }
+
+  .spending-trends-chart-12 .spending-trend-month {
+    font-size: 0.7rem;
+  }
+}
+
 /* Suggested Recurring Bills (Ledger & Spending) */
 .checkbox-pill:has(input:disabled) {
   cursor: not-allowed;
@@ -3088,49 +3810,125 @@ dialog::backdrop {
   display: block;
 }
 
-.ledger-card-recurring {
-  border: 1.5px dashed var(--color-accent);
-  background-color: var(--color-surface);
+.ledger-card.ledger-card-recurring {
+  background-color: var(--color-surface-subtle);
+  border: 1px dashed var(--color-border);
 }
 
-.recurring-card-footer {
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .date-badge {
+  opacity: 0.86;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row {
+  font-weight: 550;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row > span:first-child {
+  opacity: 0.72;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row .card-meta {
+  color: var(--color-text);
+  opacity: 0.92;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-left > .card-meta,
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-ledger-verb,
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-ledger-status {
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .badge-accent {
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .badge:where(:not(.badge-accent)) {
+  background-color: transparent;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .user-avatar {
+  opacity: 0.68;
+  filter: grayscale(0.5);
+}
+
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-amount {
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.ledger-card.ledger-card-recurring:hover,
+.ledger-card.ledger-card-recurring:has(:focus-visible) {
+  background-color: var(--color-surface);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+.ledger-card.ledger-card-recurring:is(:hover, :has(:focus-visible)) .card-amount {
+  color: var(--color-text);
+  font-weight: 750;
+}
+
+.recurring-due-panel {
+  border: 1.5px dashed var(--color-accent);
+  background-color: var(--color-bg);
+  border-radius: var(--radius-md);
+  padding: 0.85rem 1rem;
+}
+
+.recurring-due-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.recurring-due-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.recurring-due-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.5rem 0.75rem;
-  padding-top: 0.55rem;
-  border-top: 1px dashed var(--color-border);
+  gap: 0.65rem 1rem;
 }
 
-.recurring-amount-field {
+.recurring-due-amount-field {
   display: inline-flex;
   align-items: flex-start;
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
-.recurring-amount-label {
-  font-size: 0.75rem;
+.recurring-due-amount-label {
+  font-size: 0.8rem;
   font-weight: 650;
   color: var(--color-muted);
   white-space: nowrap;
   padding-top: 0.4rem;
 }
 
-.recurring-amount-control {
+.recurring-due-amount-control {
   display: grid;
-  gap: 0.15rem;
+  gap: 0.2rem;
 }
 
-.recurring-amount-input {
-  inline-size: 6.25rem;
+.recurring-due-amount-input {
+  inline-size: 6.75rem;
 }
 
-.recurring-actions {
+.recurring-due-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
 .spending-header-controls {
@@ -3232,29 +4030,6 @@ dialog::backdrop {
 .recurring-stopped-row:hover {
   opacity: 1;
   border-color: var(--color-accent);
-}
-
-.recurring-card-title-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  margin: 0;
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  text-align: start;
-  cursor: pointer;
-}
-
-.recurring-card-title-btn:hover {
-  text-decoration: underline;
-}
-
-.recurring-card-title-btn:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 4px;
 }
 
 .recurring-edit-schedule-grid {
@@ -3678,6 +4453,16 @@ dialog::backdrop {
 }
 
 @media (max-width: 480px) {
+  .recurring-due-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .recurring-due-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .recurring-instances-batch-bar {
     inline-size: 100%;
     justify-content: space-between;
@@ -4620,22 +5405,6 @@ dialog::backdrop {
   gap: 0.65rem 0.75rem;
 }
 
-.emoji-preset-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-.emoji-preset-btn {
-  min-inline-size: 2.25rem;
-  min-block-size: 2.1rem;
-  justify-content: center;
-  padding: 0.25rem 0.45rem;
-  font-size: 1rem;
-  line-height: 1;
-}
-
 .settings-toggle-row {
   display: flex;
   align-items: flex-start;
@@ -4893,6 +5662,67 @@ dialog::backdrop {
 
 .spending-bar-fill-category {
   background-color: var(--color-category-bar);
+}
+
+.spending-matching-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.spending-matching-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.875rem;
+}
+
+.spending-match-list {
+  transition: opacity 120ms ease;
+}
+
+.spending-match-list.is-refreshing {
+  opacity: 0.6;
+}
+
+.spending-stale-region {
+  transition: opacity 120ms ease;
+}
+
+.spending-stale-region.is-loading {
+  opacity: 0.6;
+}
+
+.spending-match-card .badge {
+  max-inline-size: 100%;
+  white-space: normal;
+  text-align: start;
+}
+
+.spending-match-meta {
+  line-height: 1.4;
+}
+
+.spending-match-inline-note {
+  white-space: nowrap;
+}
+
+.spending-match-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.2rem;
+}
+
+.spending-match-tag {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--color-muted);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
 }
 
 /* Settlement Details Page */
@@ -5155,8 +5985,15 @@ dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .btn,
   .ledger-card,
+  .refund-detail-pending,
+  .ledger-view-toggle-btn,
   .settlement-pill-btn,
   .spending-bar-fill,
+  .spending-match-list,
+  .spending-stale-region,
+  .spending-trends-card,
+  .spending-trend-col,
+  .spending-trend-bar,
   .receipt-dropzone,
   .detail-receipt-thumb-btn {
     transition: none;
@@ -5529,6 +6366,11 @@ dialog::backdrop {
 @media (forced-colors: active) {
   .card,
   .ledger-card,
+  .ledger-card.ledger-card-non-participant,
+  .ledger-card.ledger-card-refund-pending,
+  .refund-detail-card,
+  .refund-detail-pending,
+  .refund-detail-confirmed,
   .top-header,
   .app-menu-trigger,
   .app-menu-panel,
@@ -5552,8 +6394,16 @@ dialog::backdrop {
   .receipt-optin-card,
   .receipt-stored-items,
   .activity-batch-item,
+  .activity-agent-badge,
+  .activity-source-track,
+  .spending-match-tag,
   dialog {
     border-color: CanvasText;
+  }
+  .ledger-card.ledger-card-non-participant:is(:hover, :has(:focus-visible)),
+  .ledger-card.ledger-card-refund-pending:is(:hover, :has(:focus-visible)),
+  .refund-detail-pending:is(:hover, :has(:focus-visible)) {
+    border-color: Highlight;
   }
   .activity-batch-item-btn:hover {
     border-color: ButtonText;
@@ -5588,6 +6438,75 @@ dialog::backdrop {
   }
   .spending-bar-btn.is-selected .spending-bar-track {
     border-color: HighlightText;
+  }
+  .spending-trend-pos-zone {
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-pos {
+    background-color: CanvasText;
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-neg {
+    background-color: Canvas;
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-zero {
+    background-color: GrayText;
+  }
+  .spending-trend-col.is-selected {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
+  .spending-trend-col:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .spending-trend-col.is-selected .spending-trend-bar-pos,
+  .spending-trend-col.is-selected .spending-trend-bar-neg {
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+  .spending-trend-col.is-selected .spending-trend-month {
+    text-decoration-color: Highlight;
+  }
+  .ledger-card.ledger-card-non-participant .date-badge,
+  .ledger-card.ledger-card-non-participant .card-title-row > span:first-child,
+  .ledger-card.ledger-card-non-participant .card-title-row .card-meta,
+  .ledger-card.ledger-card-non-participant .card-left > .card-meta,
+  .ledger-card.ledger-card-non-participant .card-ledger-verb,
+  .ledger-card.ledger-card-non-participant .card-payment-arrow,
+  .ledger-card.ledger-card-non-participant .refund-card-footer .card-meta,
+  .ledger-card.ledger-card-non-participant .badge,
+  .ledger-card.ledger-card-non-participant .user-avatar,
+  .ledger-card.ledger-card-non-participant .card-amount,
+  .ledger-card.ledger-card-non-participant .reaction-pill,
+  .ledger-card.ledger-card-refund-pending .date-badge,
+  .ledger-card.ledger-card-refund-pending .card-title-row > span:first-child,
+  .ledger-card.ledger-card-refund-pending .card-left > .card-meta,
+  .ledger-card.ledger-card-refund-pending .card-ledger-verb,
+  .ledger-card.ledger-card-refund-pending .refund-card-footer .card-meta,
+  .ledger-card.ledger-card-refund-pending .badge,
+  .ledger-card.ledger-card-refund-pending .badge-warn,
+  .ledger-card.ledger-card-refund-pending .user-avatar,
+  .ledger-card.ledger-card-refund-pending .card-amount,
+  .refund-detail-pending .card-title-row > span:first-child,
+  .refund-detail-pending .card-left > .card-meta,
+  .refund-detail-pending .card-net,
+  .refund-detail-pending .badge,
+  .refund-detail-pending .badge-warn,
+  .refund-detail-pending .card-amount,
+  .ledger-card.ledger-card-recurring .date-badge,
+  .ledger-card.ledger-card-recurring .card-title-row > span:first-child,
+  .ledger-card.ledger-card-recurring .card-title-row .card-meta,
+  .ledger-card.ledger-card-recurring .card-left > .card-meta,
+  .ledger-card.ledger-card-recurring .card-ledger-verb,
+  .ledger-card.ledger-card-recurring .card-ledger-status,
+  .ledger-card.ledger-card-recurring .badge,
+  .ledger-card.ledger-card-recurring .user-avatar,
+  .ledger-card.ledger-card-recurring .card-amount {
+    opacity: 1;
+    filter: none;
   }
 }
 
@@ -6059,7 +6978,9 @@ dialog::backdrop {
 
 @media (forced-colors: active) {
   .bulk-action-bar,
-  .ledger-card-selected {
+  .ledger-card-selected,
+  .ledger-card.ledger-card-non-participant.ledger-card-selected,
+  .ledger-card.ledger-card-refund-pending.ledger-card-selected {
     border-color: Highlight;
   }
 }

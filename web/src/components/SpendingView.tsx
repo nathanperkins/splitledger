@@ -1,39 +1,80 @@
-import { useEffect, useState } from 'react';
-import { api, type SpendingSummaryDTO } from '../api/client';
-import { formatYearMonth, shiftYearMonth } from '../lib/dates';
-import { formatMinor } from '../lib/money';
+import { useEffect, useRef, useState } from 'react';
+import {
+  api,
+  type SpendingItemDTO,
+  type SpendingSummaryDTO,
+  type SpendingTrendsDTO,
+} from '../api/client';
+import { formatDateWithYear, formatYearMonth, shiftYearMonth } from '../lib/dates';
+import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
+import { formatForeignBadge, formatMinor } from '../lib/money';
+import {
+  doesSpendingSummaryMatchFilters,
+  formatSpendingItemsCount,
+  isDateOutsideMonth,
+} from '../lib/spending';
+import {
+  TREND_WINDOW_OPTIONS,
+  type TrendWindowMonths,
+  buildTrendBarAriaLabel,
+  computeTrendBarScale,
+  formatCompactTrendAmount,
+  formatTrendDelta,
+  parseTrendMonthLabel,
+} from '../lib/spendingTrends';
+import { DateBadge } from './DateBadge';
 
 interface SpendingViewProps {
   groupId: string | null;
   groupCurrency?: string;
+  currentUserId?: string;
   month: string;
   onChangeMonth: (nextMonth: string) => void;
+  involvedOnly: boolean;
+  onChangeInvolvedOnly: (next: boolean) => void;
   activeCategory: string;
   activeTag: string;
   onSelectCategory: (category: string) => void;
   onSelectTag: (tag: string) => void;
   onClearFilters: () => void;
+  onOpenExpense: (expenseId: string) => void;
   summary: SpendingSummaryDTO | null;
   loading: boolean;
   error: string;
+  trendMonths: TrendWindowMonths;
+  onChangeTrendMonths: (next: TrendWindowMonths) => void;
+  trends: SpendingTrendsDTO | null;
+  trendsLoading: boolean;
+  trendsError: string;
 }
 
 export function SpendingView({
   groupId,
   groupCurrency = 'USD',
+  currentUserId,
   month,
   onChangeMonth,
+  involvedOnly,
+  onChangeInvolvedOnly,
   activeCategory,
   activeTag,
   onSelectCategory,
   onSelectTag,
   onClearFilters,
+  onOpenExpense,
   summary,
   loading,
   error,
+  trendMonths,
+  onChangeTrendMonths,
+  trends,
+  trendsLoading,
+  trendsError,
 }: SpendingViewProps) {
   const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
   const [exportError, setExportError] = useState('');
+  const matchingSectionRef = useRef<HTMLElement | null>(null);
+  const pendingScrollToMatchingRef = useRef(false);
 
   useEffect(() => {
     setExportError('');
@@ -88,18 +129,288 @@ export function SpendingView({
     ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
   );
 
-  const hasActiveFilter = Boolean(activeCategory || activeTag);
+  const hasBreakdownFilter = Boolean(activeCategory || activeTag);
+  const hasActiveFilter = Boolean(activeCategory || activeTag || involvedOnly);
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
-  const showFilterCard =
-    summary !== null &&
-    (availableCategories.length > 0 || availableTags.length > 0 || hasActiveFilter);
-
+  const displayedCategories =
+    activeCategory &&
+    !availableCategories.some(
+      (cat) => cat.toLowerCase() === activeCategory.toLowerCase(),
+    )
+      ? [activeCategory, ...availableCategories]
+      : availableCategories;
+  const displayedTags =
+    activeTag && !availableTags.includes(activeTag)
+      ? [activeTag, ...availableTags]
+      : availableTags;
+  const summaryMatchesFilters = doesSpendingSummaryMatchFilters(
+    summary,
+    month,
+    activeCategory,
+    activeTag,
+    involvedOnly,
+  );
+  const matchingItems =
+    summaryMatchesFilters && Array.isArray(summary?.items)
+      ? summary.items
+      : null;
   const isEmptyMonth =
     summary !== null &&
+    summaryMatchesFilters &&
     summary.gross_spend_minor === 0 &&
     summary.confirmed_refunds_minor === 0 &&
     summary.pending_refunds_minor === 0;
+  const showFilterCard =
+    (summary !== null &&
+      (displayedCategories.length > 0 ||
+        displayedTags.length > 0 ||
+        hasActiveFilter ||
+        !isEmptyMonth)) ||
+    hasActiveFilter ||
+    Boolean(error) ||
+    loading;
+
+  useEffect(() => {
+    if (!hasBreakdownFilter || !pendingScrollToMatchingRef.current) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const el = matchingSectionRef.current;
+      if (!el) {
+        if (summaryMatchesFilters) {
+          pendingScrollToMatchingRef.current = false;
+        }
+        return;
+      }
+      pendingScrollToMatchingRef.current = false;
+      const rect = el.getBoundingClientRect();
+      const inView = rect.top >= 0 && rect.top <= window.innerHeight * 0.7;
+      if (!inView) {
+        const reduced =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [hasBreakdownFilter, activeCategory, activeTag, isEmptyMonth, summaryMatchesFilters]);
+
+  const handleBarSelectCategory = (category: string) => {
+    const isSelected = activeCategory.toLowerCase() === category.toLowerCase();
+    if (!isSelected) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    onSelectCategory(isSelected ? '' : category);
+  };
+
+  const handleBarSelectTag = (tag: string) => {
+    const isSelected = activeTag === tag;
+    if (!isSelected) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    onSelectTag(isSelected ? '' : tag);
+  };
+
+  const activeFilterParts: string[] = [];
+  if (activeCategory) {
+    activeFilterParts.push(summaryMatchesFilters && summary?.active_category ? summary.active_category : activeCategory);
+  }
+  if (activeTag) {
+    activeFilterParts.push(`#${summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag}`);
+  }
+  if (involvedOnly) {
+    activeFilterParts.push('Involving you');
+  }
+  const activeFilterLabel = activeFilterParts.join(' · ');
+
+  const renderMatchingItemRow = (item: SpendingItemDTO) => {
+    const itemCurrency = item.currency || groupCurrency;
+    const isRefund = item.kind === 'refund';
+    const isConfirmedRefund = isRefund && item.refund_status === 'confirmed';
+    const isPendingRefund = isRefund && item.refund_status === 'pending';
+
+    const actorLabel = isRefund
+      ? item.paid_by_user_id && item.paid_by_user_id === currentUserId
+        ? 'Received by you'
+        : `Received by ${item.paid_by_name || 'Someone'}`
+      : item.paid_by_user_id && item.paid_by_user_id === currentUserId
+        ? 'Paid by you'
+        : `Paid by ${item.paid_by_name || 'Someone'}`;
+
+    const fxBadge = !isRefund
+      ? formatForeignBadge(
+          item.original_amount_minor,
+          item.original_currency,
+          item.amount_minor,
+          itemCurrency,
+        )
+      : null;
+
+    const parentOutsideMonth =
+      isRefund && isDateOutsideMonth(item.parent_date, month);
+    const hasExpenseConfirmedRefund = !isRefund && (item.confirmed_refunds_minor ?? 0) > 0;
+    const hasExpensePendingRefund = !isRefund && (item.pending_refunds_minor ?? 0) > 0;
+
+    return (
+      <article
+        key={`${item.kind}-${item.id}`}
+        className={`ledger-card spending-match-card${
+          isConfirmedRefund
+            ? ' ledger-card-refund-confirmed'
+            : isPendingRefund
+              ? ' ledger-card-refund-pending'
+              : ''
+        }`}
+      >
+        <button
+          type="button"
+          className="card-click"
+          onClick={() => onOpenExpense(item.expense_id)}
+        >
+          <div className="card-main card-main-expense">
+            <DateBadge date={item.date} />
+            <div className="card-left">
+              <div className="card-title-row">
+                {isRefund ? (
+                  <span>
+                    <span aria-hidden="true">↩</span>{' '}
+                    {formatRefundTitle(item.description, item.parent_description)}
+                  </span>
+                ) : (
+                  (() => {
+                    const { primary, secondary } = splitExpenseDisplay(
+                      item.payee,
+                      item.description,
+                    );
+                    return (
+                      <span>
+                        {item.icon ? `${item.icon} ` : ''}
+                        {primary}
+                        {secondary && (
+                          <span className="card-meta" style={{ fontWeight: 500 }}>
+                            {' '}· {secondary}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })()
+                )}
+                {isConfirmedRefund && (
+                  <span className="badge badge-ok">Confirmed refund</span>
+                )}
+                {isPendingRefund && (
+                  <span className="badge badge-warn">Pending return</span>
+                )}
+                {isRefund && item.parent_deleted && (
+                  <span className="badge badge-danger">Parent deleted</span>
+                )}
+                {fxBadge && (
+                  <span
+                    className="badge badge-fx tabular"
+                    title={
+                      item.fx_rate
+                        ? `Rate: 1 ${item.original_currency} = ${item.fx_rate} ${itemCurrency}`
+                        : undefined
+                    }
+                  >
+                    {fxBadge}
+                  </span>
+                )}
+                {item.category && (
+                  <span className="badge badge-category">{item.category}</span>
+                )}
+              </div>
+
+              <div className="card-meta spending-match-meta">
+                <span>{actorLabel}</span>
+                {isRefund && item.parent_description && (
+                  <>
+                    {' · '}
+                    <span>
+                      Linked to {item.parent_description}
+                      {parentOutsideMonth && item.parent_date
+                        ? ` (${formatDateWithYear(item.parent_date)})`
+                        : ''}
+                    </span>
+                  </>
+                )}
+                {hasExpenseConfirmedRefund && (
+                  <>
+                    {' · '}
+                    <span className="tone-pos tabular spending-match-inline-note">
+                      -{formatMinor(item.confirmed_refunds_minor ?? 0, itemCurrency)} refunded
+                    </span>
+                  </>
+                )}
+                {hasExpensePendingRefund && (
+                  <>
+                    {' · '}
+                    <span className="tone-warn tabular spending-match-inline-note">
+                      {formatMinor(item.pending_refunds_minor ?? 0, itemCurrency)} pending
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {item.tags.length > 0 && (
+                <div className="spending-match-tags" aria-label="Tags">
+                  {item.tags.map((tg) => (
+                    <span key={tg} className="badge spending-match-tag">
+                      #{tg}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="card-right card-right-expense">
+              <div
+                className={`card-amount tabular${
+                  isConfirmedRefund
+                    ? ' tone-pos'
+                    : isPendingRefund
+                      ? ' tone-warn'
+                      : ''
+                }`}
+              >
+                {isConfirmedRefund
+                  ? `-${formatMinor(item.amount_minor, itemCurrency)}`
+                  : formatMinor(item.amount_minor, itemCurrency)}
+              </div>
+              {isPendingRefund ? (
+                <div className="card-meta">Excluded from net</div>
+              ) : isConfirmedRefund ? (
+                <div className="card-meta">Refund</div>
+              ) : null}
+            </div>
+          </div>
+        </button>
+      </article>
+    );
+  };
+
+  const trendPoints = trends?.points ?? [];
+  const trendScale = computeTrendBarScale(trendPoints);
+  const trendDelta = trends
+    ? formatTrendDelta(
+        trends.delta_vs_prior_minor,
+        trends.delta_vs_prior_pct,
+        groupCurrency,
+      )
+    : null;
+  const trendRangeLabel =
+    trendPoints.length >= 2
+      ? `${parseTrendMonthLabel(trendPoints[0].month, true).short} – ${parseTrendMonthLabel(
+          trendPoints[trendPoints.length - 1].month,
+          true,
+        ).short}`
+      : trendPoints.length === 1
+        ? parseTrendMonthLabel(trendPoints[0].month).full
+        : '';
+
+  const showTrendsCard =
+    Boolean(groupId) && (trendsLoading || Boolean(trendsError) || trends !== null);
 
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
@@ -174,128 +485,217 @@ export function SpendingView({
         </div>
       )}
 
+      {showFilterCard && (
+        <div className="card spending-filters-card stack-sm">
+          <div className="flex-between">
+            <span className="spending-filter-heading">Filter Breakdown</span>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onClearFilters}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+
+          <div className="spending-filter-group">
+            <span className="spending-filter-label">Scope</span>
+            <div
+              className="tag-chips"
+              role="group"
+              aria-label="Filter spending by involvement"
+            >
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={!involvedOnly}
+                onClick={() => onChangeInvolvedOnly(false)}
+              >
+                All group spending
+              </button>
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={involvedOnly}
+                onClick={() => onChangeInvolvedOnly(true)}
+              >
+                Involving me
+              </button>
+            </div>
+          </div>
+
+          {displayedCategories.length > 0 && (
+            <div className="spending-filter-group">
+              <span className="spending-filter-label">Category</span>
+              <div
+                className="tag-chips"
+                role="group"
+                aria-label="Filter spending by category"
+              >
+                {displayedCategories.map((cat) => {
+                  const pressed =
+                    activeCategory.toLowerCase() === cat.toLowerCase();
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      className="chip chip-category"
+                      aria-pressed={pressed}
+                      onClick={() => onSelectCategory(pressed ? '' : cat)}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {displayedTags.length > 0 && (
+            <div className="spending-filter-group">
+              <span className="spending-filter-label">Tags</span>
+              <div
+                className="tag-chips"
+                role="group"
+                aria-label="Filter spending by tag"
+              >
+                {displayedTags.map((tag) => {
+                  const pressed = activeTag === tag;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      className="chip"
+                      aria-pressed={pressed}
+                      onClick={() => onSelectTag(pressed ? '' : tag)}
+                    >
+                      #{tag}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {loading && !summary ? (
         <div className="card">
           <p className="muted" style={{ margin: 0 }}>
             Loading monthly spending…
           </p>
         </div>
-      ) : summary ? (
-        <>
-          {showFilterCard && (
-            <div className="card spending-filters-card stack-sm">
-              <div className="flex-between">
-                <span className="spending-filter-heading">Filter Breakdown</span>
-                {hasActiveFilter && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={onClearFilters}
-                  >
-                    Clear filters
-                  </button>
-                )}
-              </div>
-
-              {availableCategories.length > 0 && (
-                <div className="spending-filter-group">
-                  <span className="spending-filter-label">Category</span>
-                  <div
-                    className="tag-chips"
-                    role="group"
-                    aria-label="Filter spending by category"
-                  >
-                    {availableCategories.map((cat) => {
-                      const pressed =
-                        activeCategory.toLowerCase() === cat.toLowerCase();
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          className="chip chip-category"
-                          aria-pressed={pressed}
-                          onClick={() => onSelectCategory(pressed ? '' : cat)}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {availableTags.length > 0 && (
-                <div className="spending-filter-group">
-                  <span className="spending-filter-label">Tags</span>
-                  <div
-                    className="tag-chips"
-                    role="group"
-                    aria-label="Filter spending by tag"
-                  >
-                    {availableTags.map((tag) => {
-                      const pressed = activeTag === tag;
-                      return (
-                        <button
-                          key={tag}
-                          type="button"
-                          className="chip"
-                          aria-pressed={pressed}
-                          onClick={() => onSelectTag(pressed ? '' : tag)}
-                        >
-                          #{tag}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
+      ) : summary && (summaryMatchesFilters || !error) ? (
+        <div
+          className={`stack-md spending-stale-region${!summaryMatchesFilters && loading ? ' is-loading' : ''}`}
+          aria-busy={!summaryMatchesFilters && loading ? true : undefined}
+        >
           <div className="spending-stat-grid">
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Gross Spend</div>
               <div className="spending-stat-value mono tabular">
                 {formatMinor(summary.gross_spend_minor, groupCurrency)}
               </div>
-              <div className="spending-stat-sub">Non-deleted expenses</div>
+              <div className="spending-stat-sub">
+                {involvedOnly ? 'Expenses involving you' : 'Non-deleted expenses'}
+              </div>
             </article>
 
-            <article className="card spending-stat-card">
-              <div className="spending-stat-label">Confirmed Refunds</div>
-              <div className="spending-stat-value mono tabular tone-pos">
-                {summary.confirmed_refunds_minor > 0
-                  ? `-${formatMinor(summary.confirmed_refunds_minor, groupCurrency)}`
-                  : formatMinor(0, groupCurrency)}
-              </div>
-              <div className="spending-stat-sub">Subtracted from Net Spend</div>
-            </article>
+          <article className="card spending-stat-card">
+            <div className="spending-stat-label">Confirmed Refunds</div>
+            <div className="spending-stat-value mono tabular tone-pos">
+              {summary.confirmed_refunds_minor > 0
+                ? `-${formatMinor(summary.confirmed_refunds_minor, groupCurrency)}`
+                : formatMinor(0, groupCurrency)}
+            </div>
+            <div className="spending-stat-sub">Subtracted from Net Spend</div>
+          </article>
 
-            <article className="card spending-stat-card spending-stat-card-net">
-              <div className="spending-stat-label">Net Spend</div>
-              <div className="spending-stat-value mono tabular">
-                {formatMinor(summary.net_spend_minor, groupCurrency)}
-              </div>
-              <div className="spending-stat-sub">Gross minus Confirmed</div>
-            </article>
+          <article className="card spending-stat-card spending-stat-card-net">
+            <div className="spending-stat-label">Net Spend</div>
+            <div className="spending-stat-value mono tabular">
+              {formatMinor(summary.net_spend_minor, groupCurrency)}
+            </div>
+            <div className="spending-stat-sub">Gross minus Confirmed</div>
+          </article>
 
-            <article className="card spending-stat-card">
-              <div className="spending-stat-label">Pending Returns</div>
-              <div className="spending-stat-value mono tabular tone-warn">
-                {formatMinor(summary.pending_refunds_minor, groupCurrency)}
-              </div>
-              <div className="spending-stat-sub">Excluded from Net Spend</div>
-            </article>
-          </div>
+          <article className="card spending-stat-card">
+            <div className="spending-stat-label">Pending Returns</div>
+            <div className="spending-stat-value mono tabular tone-warn">
+              {formatMinor(summary.pending_refunds_minor, groupCurrency)}
+            </div>
+            <div className="spending-stat-sub">Excluded from Net Spend</div>
+          </article>
+        </div>
 
           {isEmptyMonth ? (
             <div className="empty-cycle">
-              {hasActiveFilter
-                ? `No expenses or refunds match the selected filter in ${monthLabel} (${month}).`
-                : `No expenses or refunds recorded for ${monthLabel} (${month}).`}
+              {involvedOnly && hasBreakdownFilter
+                ? `No expenses or refunds involving you match the selected filter in ${monthLabel} (${month}).`
+                : involvedOnly
+                  ? `No expenses or refunds involving you recorded for ${monthLabel} (${month}).`
+                  : hasBreakdownFilter
+                    ? `No expenses or refunds match the selected filter in ${monthLabel} (${month}).`
+                    : `No expenses or refunds recorded for ${monthLabel} (${month}).`}
             </div>
           ) : (
             <>
+              {hasBreakdownFilter && (
+                <article
+                  id="spending-matching-section"
+                  ref={matchingSectionRef}
+                  className="card stack-md spending-matching-card"
+                  aria-labelledby="spending-matching-heading"
+                >
+                  <div className="spending-matching-header">
+                    <div>
+                      <h3 id="spending-matching-heading" className="history-heading">
+                        Matching Expenses
+                      </h3>
+                      <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+                        {activeFilterLabel} in {monthLabel}
+                      </p>
+                    </div>
+                    {matchingItems && (
+                      <div className="spending-matching-summary mono tabular">
+                        <span className="hint">
+                          {formatSpendingItemsCount(matchingItems)}
+                        </span>
+                        <strong>
+                          Net {formatMinor(summary.net_spend_minor, groupCurrency)}
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+
+                  {!matchingItems ? (
+                    loading ? (
+                      <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                        Loading matching expenses…
+                      </p>
+                    ) : error ? (
+                      <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                        Unable to load matching expenses for the selected filter.
+                      </p>
+                    ) : (
+                      <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                        No matching expenses available.
+                      </p>
+                    )
+                  ) : matchingItems.length === 0 ? (
+                    <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                      No expenses or refunds match {activeFilterLabel} in {monthLabel}.
+                    </p>
+                  ) : (
+                    <div className={`feed-list spending-match-list${loading ? ' is-refreshing' : ''}`}>
+                      {matchingItems.map(renderMatchingItemRow)}
+                    </div>
+                  )}
+                </article>
+              )}
+
               <article className="card stack-md">
                 <div className="flex-between">
                   <h3 className="history-heading">Category Breakdown</h3>
@@ -329,9 +729,7 @@ export function SpendingView({
                           type="button"
                           className={`spending-tag-row spending-bar-btn${isSelected ? ' is-selected' : ''}`}
                           aria-pressed={isSelected}
-                          onClick={() =>
-                            onSelectCategory(isSelected ? '' : item.category)
-                          }
+                          onClick={() => handleBarSelectCategory(item.category)}
                         >
                           <div className="spending-tag-head">
                             <span className="spending-tag-name">
@@ -397,7 +795,7 @@ export function SpendingView({
                           type="button"
                           className={`spending-tag-row spending-bar-btn${isSelected ? ' is-selected' : ''}`}
                           aria-pressed={isSelected}
-                          onClick={() => onSelectTag(isSelected ? '' : item.tag)}
+                          onClick={() => handleBarSelectTag(item.tag)}
                         >
                           <div className="spending-tag-head">
                             <span className="spending-tag-name">#{item.tag}</span>
@@ -433,8 +831,190 @@ export function SpendingView({
               </article>
             </>
           )}
-        </>
+        </div>
       ) : null}
+
+      {showTrendsCard && (
+        <article
+          className={`card stack-sm spending-trends-card${trendsLoading && trends ? ' is-refreshing' : ''}`}
+          aria-labelledby="spending-trends-heading"
+          aria-busy={trendsLoading}
+        >
+          <div className="spending-trends-header">
+            <div>
+              <h3 id="spending-trends-heading" className="history-heading">
+                Spending Trends
+              </h3>
+              {trendRangeLabel && (
+                <p className="spending-trends-range muted">{trendRangeLabel}</p>
+              )}
+            </div>
+
+            <div
+              className="spending-trends-window"
+              role="group"
+              aria-label="Trend window"
+            >
+              {TREND_WINDOW_OPTIONS.map((win) => (
+                <button
+                  key={win}
+                  type="button"
+                  className="chip spending-trends-window-btn"
+                  aria-pressed={trendMonths === win}
+                  onClick={() => onChangeTrendMonths(win)}
+                >
+                  {win}M
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {trendsError && (
+            <div className="alert alert-danger" role="alert">
+              {trendsError}
+            </div>
+          )}
+
+          {trendsLoading && !trends ? (
+            <p className="muted spending-trends-empty">Loading spending trends…</p>
+          ) : trends && trendPoints.length > 0 ? (
+            <>
+              <div className="spending-trends-summary">
+                <span className="spending-trends-avg">
+                  <span className="muted">{trends.months}-month avg:</span>
+                  <strong className="mono tabular">
+                    {formatMinor(trends.average_net_spend_minor, groupCurrency)}
+                  </strong>
+                </span>
+                {trendDelta && (
+                  <span
+                    className={`spending-trends-delta tabular${
+                      trendDelta.direction === 'down'
+                        ? ' tone-pos'
+                        : trendDelta.direction === 'up'
+                          ? ' tone-neg'
+                          : ' muted'
+                    }`}
+                  >
+                    <span aria-hidden="true">{trendDelta.symbol}</span>{' '}
+                    {trendDelta.label}
+                  </span>
+                )}
+              </div>
+
+              {!trendScale.hasAnyValue && (
+                <p className="spending-trends-zero-note muted">
+                  All months in this {trends.months}-month window have{' '}
+                  {formatMinor(0, groupCurrency)} net spend.
+                </p>
+              )}
+
+              <figure className="spending-trends-figure">
+                <figcaption className="visually-hidden">
+                  Monthly net spend for the {trends.months}-month window ending in{' '}
+                  {monthLabel}. Select any month bar to view its breakdown.
+                </figcaption>
+
+                <div
+                  className={`spending-trends-chart spending-trends-chart-${trends.months}${
+                    trendScale.hasNegative ? ' has-negative' : ''
+                  }`}
+                  role="group"
+                  aria-label={`Monthly net spend bar chart (${trends.months} months)`}
+                >
+                  {trendPoints.map((pt, idx) => {
+                    const geom = trendScale.bars[idx];
+                    const isSelected = pt.month === month;
+                    const showYear =
+                      trends.months === 3 &&
+                      (idx === 0 ||
+                        pt.month.endsWith('-01') ||
+                        (idx === trendPoints.length - 1 &&
+                          trendPoints[0]?.month.slice(0, 4) !==
+                            pt.month.slice(0, 4)));
+                    const labelParts = parseTrendMonthLabel(pt.month, showYear);
+                    const compactVal = formatCompactTrendAmount(
+                      pt.net_spend_minor,
+                      groupCurrency,
+                    );
+                    const ariaLabel = buildTrendBarAriaLabel(pt, groupCurrency);
+
+                    return (
+                      <button
+                        key={pt.month}
+                        type="button"
+                        className={`spending-trend-col${isSelected ? ' is-selected' : ''}${
+                          geom.isNegative ? ' is-negative' : ''
+                        }${geom.isZero ? ' is-zero' : ''}`}
+                        aria-pressed={isSelected}
+                        aria-label={ariaLabel}
+                        title={ariaLabel}
+                        onClick={() => onChangeMonth(pt.month)}
+                      >
+                        <span
+                          className="spending-trend-value mono tabular"
+                          aria-hidden="true"
+                        >
+                          {compactVal}
+                        </span>
+
+                        <span className="spending-trend-plot" aria-hidden="true">
+                          <span
+                            className="spending-trend-pos-zone"
+                            style={{ flexGrow: Math.max(0, trendScale.posZonePct) }}
+                          >
+                            {geom.isPositive && (
+                              <span
+                                className="spending-trend-bar spending-trend-bar-pos"
+                                style={{ blockSize: `${geom.posPct}%` }}
+                              />
+                            )}
+                            {!trendScale.hasNegative && geom.isZero && (
+                              <span className="spending-trend-bar spending-trend-bar-zero" />
+                            )}
+                          </span>
+
+                          {trendScale.hasNegative && (
+                            <span
+                              className="spending-trend-neg-zone"
+                              style={{ flexGrow: Math.max(0, trendScale.negZonePct) }}
+                            >
+                              {geom.isNegative && (
+                                <span
+                                  className="spending-trend-bar spending-trend-bar-neg"
+                                  style={{ blockSize: `${geom.negPct}%` }}
+                                />
+                              )}
+                              {geom.isZero && (
+                                <span className="spending-trend-bar spending-trend-bar-zero-mid" />
+                              )}
+                            </span>
+                          )}
+                        </span>
+
+                        <span className="spending-trend-month" aria-hidden="true">
+                          <span className="spending-trend-month-full">
+                            {labelParts.short}
+                          </span>
+                          {trends.months === 12 && (
+                            <span className="spending-trend-month-compact">
+                              {labelParts.initial}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </figure>
+
+              <p className="hint" style={{ margin: 0 }}>
+                Net spend per month (confirmed refunds subtracted). Click any bar to inspect that month.
+              </p>
+            </>
+          ) : null}
+        </article>
+      )}
     </section>
   );
 }

@@ -101,6 +101,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             exp_dialog.locator("#add-exp-desc").fill("Trash Service")
             exp_dialog.locator("#add-exp-date").fill("2026-12-18")
             exp_dialog.locator("#add-exp-amount").fill("45.00")
+            exp_dialog.get_by_role("button", name="More options").click()
             exp_dialog.locator("#add-exp-repeat-monthly").check()
             exp_dialog.get_by_role("button", name="Add Expense").click()
             expect(exp_dialog).to_have_count(0)
@@ -219,7 +220,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator("main")).to_contain_text("$45.00")
             page.get_by_role("button", name="← Back to Activity").click()
 
-            # Re-open Activity tab and click "View Recurring Bills" -> jumps to Settings and focuses Recurring Bills in viewport
+            # Re-open Activity tab and click "View Recurring Bills" -> jumps to Recurring tab and focuses Recurring Bills in viewport
             page.get_by_role("tab", name="Activity").click()
             expect(page.locator("#panel-activity")).to_be_visible()
             rec_row = page.locator(".activity-row").filter(
@@ -229,7 +230,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             rec_row.locator(".activity-detail-panel").get_by_role(
                 "button", name=re.compile(r"^View Recurring Bills for ")
             ).click()
-            expect(page.locator("#panel-settings")).to_be_visible()
+            expect(page.locator("#panel-recurring")).to_be_visible()
             recurring_sec = page.locator("#recurring-bills-section")
             expect(recurring_sec).to_be_visible()
             expect(recurring_sec).to_contain_text("Trash Service")
@@ -268,11 +269,20 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             search_input = page.locator("#activity-search")
             member_select = page.locator("#activity-member-filter")
             month_select = page.locator("#activity-month-filter")
-            all_rows = page.locator(".activity-row")
+            def count_activity_events() -> int:
+                return int(
+                    page.evaluate(
+                        """() => Array.from(document.querySelectorAll('#panel-activity .activity-row:not(.activity-row-nested)'))
+                          .reduce((sum, el) => sum + Number(el.getAttribute('data-activity-count') || '1'), 0)"""
+                    )
+                )
+
+            all_rows = page.locator(".activity-row:not(.activity-row-nested)")
             expect(live_region).to_have_text(re.compile(r"^Showing all \d+ activities$"))
             total_rows = all_rows.count()
+            total_events = count_activity_events()
             assert total_rows >= 4, f"Expected seeded + created activity rows, got {total_rows}"
-            expect(live_region).to_have_text(f"Showing all {total_rows} activities")
+            expect(live_region).to_have_text(f"Showing all {total_events} activities")
             expect(filter_bar.get_by_role("button", name="Clear filters")).to_have_count(0)
 
             # Category pills
@@ -280,12 +290,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(filter_bar.get_by_role("button", name="Refunds", exact=True)).to_have_attribute("aria-pressed", "true")
             expect(live_region).to_have_text(re.compile(r"^Showing [1-9]\d* of [1-9]\d* activit(y|ies)$"))
             refund_count = all_rows.count()
-            assert 0 < refund_count < total_rows, f"Expected filtered refund subset, got {refund_count}/{total_rows}"
+            refund_events = count_activity_events()
+            assert 0 < refund_events < total_events, f"Expected filtered refund subset, got {refund_events}/{total_events}"
             expect(live_region).to_have_text(
-                f"Showing {refund_count} of {refund_count} {'activity' if refund_count == 1 else 'activities'}"
+                f"Showing {refund_events} of {refund_events} {'activity' if refund_events == 1 else 'activities'}"
             )
             for idx in range(refund_count):
                 badge_text = all_rows.nth(idx).locator(".badge").first.inner_text().strip().lower()
+                badge_text = re.sub(r"^\d+×\s+", "", badge_text)
                 assert badge_text.startswith("refund "), f"Unexpected non-refund badge under Refunds pill: {badge_text!r}"
 
             filter_bar.get_by_role("button", name="Settlements", exact=True).click()
@@ -310,16 +322,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(all_rows).to_have_count(total_rows)
             expect(search_input).to_be_focused()
             expect(clear_btn).to_have_count(0)
-            expect(live_region).to_have_text(f"Showing all {total_rows} activities")
+            expect(live_region).to_have_text(f"Showing all {total_events} activities")
 
             # Search: case-insensitive match on summary & no raw JSON key/syntax leakage (past 200ms debounce)
             search_input.fill("trash service")
             expect(all_rows.filter(has_text="changed default split")).to_have_count(0)
             expect(all_rows.filter(has_text="Trash Service").first).to_be_visible()
-            trash_count = all_rows.count()
-            assert 0 < trash_count < total_rows
+            trash_events = count_activity_events()
+            assert 0 < trash_events < total_events
             expect(live_region).to_have_text(
-                f"Showing {trash_count} of {trash_count} {'activity' if trash_count == 1 else 'activities'}"
+                f"Showing {trash_events} of {trash_events} {'activity' if trash_events == 1 else 'activities'}"
             )
 
             search_input.fill("amount_minor")
@@ -425,6 +437,8 @@ def main() -> None:
     base_url = f"http://127.0.0.1:{port}"
 
     with tempfile.TemporaryDirectory(prefix="splitledger-activity-e2e-") as tmp:
+        tmp_path = pathlib.Path(tmp)
+        log_path = tmp_path / "server.log"
         env = os.environ.copy()
         env.update(
             {
@@ -433,31 +447,38 @@ def main() -> None:
                 "DEV_AUTH": "true",
                 "SEED_DEMO": "true",
                 "SESSION_SECRET": "test-session-secret-32-bytes-minimum-1234",
-                "DATABASE_PATH": str(pathlib.Path(tmp) / "activity_e2e.db"),
-                "ATTACHMENTS_DIR": str(pathlib.Path(tmp) / "attachments"),
+                "DATABASE_PATH": str(tmp_path / "activity_e2e.db"),
+                "ATTACHMENTS_DIR": str(tmp_path / "attachments"),
                 "VAPID_PUBLIC_KEY": "",
                 "VAPID_PRIVATE_KEY": "",
             }
         )
-        proc = subprocess.Popen(
-            [str(BINARY)],
-            cwd=str(ROOT),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_for_health(base_url)
-            run_tests(base_url, shot_dir)
-            print("PASS: test_activity_log_ui.py")
-        finally:
-            proc.terminate()
+        with log_path.open("w", encoding="utf-8") as log_file:
+            proc = subprocess.Popen(
+                [str(BINARY)],
+                cwd=str(ROOT),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+                wait_for_health(base_url)
+                run_tests(base_url, shot_dir)
+                print("PASS: test_activity_log_ui.py")
+            except Exception:
+                log_file.flush()
+                if log_path.exists():
+                    tail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
+                    print(f"--- server.log tail ---\n{tail}\n--- end server.log ---")
+                raise
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

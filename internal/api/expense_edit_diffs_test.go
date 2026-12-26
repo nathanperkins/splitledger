@@ -92,10 +92,11 @@ func TestExpenseEditNoOpAndFieldAuditStates(t *testing.T) {
 	if len(initialLogs) != 1 {
 		t.Fatalf("expected 1 activity log after create, got %d", len(initialLogs))
 	}
+	env.flushPush(t)
 	env.sender.reset()
 
-	// EnsureRFC3339 timestamps would differ if updated_at were written.
-	time.Sleep(1100 * time.Millisecond)
+	// Ensure nanosecond RFC3339 timestamps would differ if updated_at were written.
+	time.Sleep(10 * time.Millisecond)
 
 	// 1. No-op PATCH with identical values (including reordered/different-case tags and explicit currency).
 	noopResp, noopBody := env.do(t, http.MethodPatch, "/api/groups/"+env.group.ID+"/expenses/"+created.ID, map[string]any{
@@ -124,6 +125,7 @@ func TestExpenseEditNoOpAndFieldAuditStates(t *testing.T) {
 	if logs := getActivity(); len(logs) != len(initialLogs) {
 		t.Fatalf("no-op PATCH created activity logs: got %d, want %d", len(logs), len(initialLogs))
 	}
+	env.flushPush(t)
 	if events := env.sender.events(); len(events) != 0 {
 		t.Fatalf("no-op PATCH sent %d push notifications, want 0", len(events))
 	}
@@ -152,6 +154,7 @@ func TestExpenseEditNoOpAndFieldAuditStates(t *testing.T) {
 	if catBefore["category"] != "Other" || catAfter["category"] != "Utilities" {
 		t.Fatalf("unexpected category diff: before=%v after=%v", catBefore["category"], catAfter["category"])
 	}
+	env.flushPush(t)
 	if len(env.sender.events()) != 1 {
 		t.Fatalf("expected 1 push after category edit, got %d", len(env.sender.events()))
 	}
@@ -275,7 +278,7 @@ func TestExpenseEditNoOpItemized(t *testing.T) {
 		t.Fatalf("expected 1 item, got %d", len(created.Items))
 	}
 
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(10 * time.Millisecond)
 
 	// Re-send exact same item with reversed assigned_user_ids order -> no-op.
 	patchResp, patchBody := env.do(t, http.MethodPatch, "/api/groups/"+env.group.ID+"/expenses/"+created.ID, map[string]any{

@@ -1545,7 +1545,7 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 			}
 			batchState := buildImportBatchAuditState(draft, groupCurr, committedExpenses, replacedExpenses, committedRefunds, committedSettlements)
 			batchSummary := formatImportBatchSummary(txCaller.Name, batchState)
-			if _, txErr := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, txErr := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "import_batch",
@@ -1924,7 +1924,7 @@ func (s *server) commitImportExpenseRowTx(
 	}
 	if !skipActivityLog {
 		summary := fmt.Sprintf("%s imported %s (%s)", caller.Name, expenseDisplayTitle(row.Payee, row.Description), ledger.FormatMinorCurrencyGrouped(splitRes.TotalMinor, rowFX.canonicalCurrency))
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -2216,7 +2216,7 @@ func (s *server) commitImportRefundRowTx(
 	if !skipActivityLog {
 		summary := fmt.Sprintf("%s imported a %s refund on %s", caller.Name, ledger.FormatMinorCurrencyGrouped(created.AmountMinor, created.Currency), parentTitle)
 		auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",

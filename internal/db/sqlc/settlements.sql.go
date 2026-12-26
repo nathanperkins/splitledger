@@ -13,23 +13,25 @@ import (
 
 const createActivityLog = `-- name: CreateActivityLog :one
 INSERT INTO activity_logs (
-    id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at
+    id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name
 `
 
 type CreateActivityLogParams struct {
-	ID          string         `json:"id"`
-	GroupID     string         `json:"group_id"`
-	EntityType  string         `json:"entity_type"`
-	EntityID    string         `json:"entity_id"`
-	Action      string         `json:"action"`
-	ActorUserID string         `json:"actor_user_id"`
-	Summary     string         `json:"summary"`
-	BeforeJson  sql.NullString `json:"before_json"`
-	AfterJson   sql.NullString `json:"after_json"`
-	CreatedAt   string         `json:"created_at"`
+	ID              string         `json:"id"`
+	GroupID         string         `json:"group_id"`
+	EntityType      string         `json:"entity_type"`
+	EntityID        string         `json:"entity_id"`
+	Action          string         `json:"action"`
+	ActorUserID     string         `json:"actor_user_id"`
+	Summary         string         `json:"summary"`
+	BeforeJson      sql.NullString `json:"before_json"`
+	AfterJson       sql.NullString `json:"after_json"`
+	CreatedAt       string         `json:"created_at"`
+	Source          sql.NullString `json:"source"`
+	OauthClientName sql.NullString `json:"oauth_client_name"`
 }
 
 func (q *Queries) CreateActivityLog(ctx context.Context, arg CreateActivityLogParams) (ActivityLog, error) {
@@ -44,6 +46,8 @@ func (q *Queries) CreateActivityLog(ctx context.Context, arg CreateActivityLogPa
 		arg.BeforeJson,
 		arg.AfterJson,
 		arg.CreatedAt,
+		arg.Source,
+		arg.OauthClientName,
 	)
 	var i ActivityLog
 	err := row.Scan(
@@ -57,6 +61,8 @@ func (q *Queries) CreateActivityLog(ctx context.Context, arg CreateActivityLogPa
 		&i.BeforeJson,
 		&i.AfterJson,
 		&i.CreatedAt,
+		&i.Source,
+		&i.OauthClientName,
 	)
 	return i, err
 }
@@ -592,7 +598,7 @@ func (q *Queries) ListDeletedFlagsForRefunds(ctx context.Context, arg ListDelete
 }
 
 const listEntityActivityLogs = `-- name: ListEntityActivityLogs :many
-SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at FROM activity_logs
+SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name FROM activity_logs
 WHERE group_id = ? AND entity_type = ? AND entity_id = ?
 ORDER BY created_at ASC, rowid ASC
 `
@@ -623,6 +629,8 @@ func (q *Queries) ListEntityActivityLogs(ctx context.Context, arg ListEntityActi
 			&i.BeforeJson,
 			&i.AfterJson,
 			&i.CreatedAt,
+			&i.Source,
+			&i.OauthClientName,
 		); err != nil {
 			return nil, err
 		}
@@ -673,7 +681,7 @@ func (q *Queries) ListGroupActivityActorNames(ctx context.Context, groupID strin
 }
 
 const listGroupActivityLogs = `-- name: ListGroupActivityLogs :many
-SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at FROM activity_logs
+SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name FROM activity_logs
 WHERE group_id = ?
 ORDER BY created_at DESC, rowid DESC
 `
@@ -698,6 +706,8 @@ func (q *Queries) ListGroupActivityLogs(ctx context.Context, groupID string) ([]
 			&i.BeforeJson,
 			&i.AfterJson,
 			&i.CreatedAt,
+			&i.Source,
+			&i.OauthClientName,
 		); err != nil {
 			return nil, err
 		}
@@ -713,7 +723,7 @@ func (q *Queries) ListGroupActivityLogs(ctx context.Context, groupID string) ([]
 }
 
 const listGroupActivityLogsByCreatedDescIDDesc = `-- name: ListGroupActivityLogsByCreatedDescIDDesc :many
-SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at FROM activity_logs
+SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name FROM activity_logs
 WHERE group_id = ?
 ORDER BY created_at DESC, id DESC
 `
@@ -738,6 +748,8 @@ func (q *Queries) ListGroupActivityLogsByCreatedDescIDDesc(ctx context.Context, 
 			&i.BeforeJson,
 			&i.AfterJson,
 			&i.CreatedAt,
+			&i.Source,
+			&i.OauthClientName,
 		); err != nil {
 			return nil, err
 		}
@@ -753,7 +765,7 @@ func (q *Queries) ListGroupActivityLogsByCreatedDescIDDesc(ctx context.Context, 
 }
 
 const listGroupActivityLogsPage = `-- name: ListGroupActivityLogsPage :many
-SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at FROM activity_logs
+SELECT id, group_id, entity_type, entity_id, "action", actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name FROM activity_logs
 WHERE group_id = ?1
   AND (
       CAST(?2 AS TEXT) = ''
@@ -799,6 +811,8 @@ func (q *Queries) ListGroupActivityLogsPage(ctx context.Context, arg ListGroupAc
 			&i.BeforeJson,
 			&i.AfterJson,
 			&i.CreatedAt,
+			&i.Source,
+			&i.OauthClientName,
 		); err != nil {
 			return nil, err
 		}

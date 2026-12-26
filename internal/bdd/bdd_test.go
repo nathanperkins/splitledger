@@ -24,6 +24,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 func newHTTPTestServer(h http.Handler) *httptest.Server {
@@ -332,6 +333,7 @@ type scenarioContext struct {
 	receiptDraftTax       int64
 	receiptDraftTip       int64
 	pushSender            *bddPushSender
+	pushSvc               *push.Service
 }
 
 func newScenarioContext(t *testing.T) *scenarioContext {
@@ -359,7 +361,7 @@ func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth a
 	sc.cleanup()
 	ctx := context.Background()
 
-	sqlDB, err := db.Open(ctx, ":memory:")
+	sqlDB, err := testdb.OpenDB(ctx)
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
@@ -385,6 +387,7 @@ func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth a
 	if pushSender != nil && vapidPublicKey != "" {
 		pushSvc = push.NewService(push.NewSQLCStore(sc.queries), pushSender, vapidPublicKey)
 	}
+	sc.pushSvc = pushSvc
 
 	var stmtPDF statement.PDFExtractor
 	if sc.statementPDFSpy != nil {

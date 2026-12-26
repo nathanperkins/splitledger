@@ -1,0 +1,334 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import {
+  buildRoutePath,
+  makeHistoryState,
+  parseBoolQueryParam,
+  parseLocation,
+  parseValidLedgerView,
+  readHistoryBackTo,
+} from './router.ts';
+
+describe('router spending involvement query params', () => {
+  it('parses boolean query parameter variants strictly', () => {
+    assert.equal(parseBoolQueryParam('true'), true);
+    assert.equal(parseBoolQueryParam('TRUE'), true);
+    assert.equal(parseBoolQueryParam(' 1 '), true);
+    assert.equal(parseBoolQueryParam('false'), false);
+    assert.equal(parseBoolQueryParam('0'), false);
+    assert.equal(parseBoolQueryParam('yes'), false);
+    assert.equal(parseBoolQueryParam(''), false);
+    assert.equal(parseBoolQueryParam(null), false);
+    assert.equal(parseBoolQueryParam(undefined), false);
+  });
+
+  it('defaults spending route to all group spending without involved_only', () => {
+    const parsed = parseLocation({ pathname: '/groups/grp-1/spending', search: '' });
+    assert.deepEqual(parsed, { kind: 'tab', groupId: 'grp-1', tab: 'spending' });
+    assert.equal(buildRoutePath(parsed), '/groups/grp-1/spending');
+  });
+
+  it('parses and formats involved_only alongside optional month', () => {
+    const withBoth = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?month=2026-11&involved_only=true',
+    });
+    assert.deepEqual(withBoth, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      month: '2026-11',
+      involvedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(withBoth),
+      '/groups/grp-1/spending?month=2026-11&involved_only=true',
+    );
+
+    const onlyInvolved = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?involved_only=1',
+    });
+    assert.deepEqual(onlyInvolved, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      involvedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(onlyInvolved),
+      '/groups/grp-1/spending?involved_only=true',
+    );
+  });
+
+  it('omits involved_only from canonical path when false or invalid', () => {
+    const parsedFalse = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?month=2026-12&involved_only=false',
+    });
+    assert.deepEqual(parsedFalse, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      month: '2026-12',
+    });
+    assert.equal(
+      buildRoutePath(parsedFalse),
+      '/groups/grp-1/spending?month=2026-12',
+    );
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'spending',
+        involvedOnly: false,
+      }),
+      '/groups/grp-1/spending',
+    );
+  });
+
+  it('parses and formats spending category and tag alongside month and involved_only', () => {
+    const parsed = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?month=2026-12&category=%20Dining%20%20Out%20&tag=%23WEEKLY&involved_only=true',
+    });
+    assert.deepEqual(parsed, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      month: '2026-12',
+      category: 'Dining Out',
+      tag: 'weekly',
+      involvedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(parsed),
+      '/groups/grp-1/spending?month=2026-12&category=Dining+Out&tag=weekly&involved_only=true',
+    );
+
+    const catOnly = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?category=Groceries&tag=%20%20',
+    });
+    assert.deepEqual(catOnly, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      category: 'Groceries',
+    });
+    assert.equal(
+      buildRoutePath(catOnly),
+      '/groups/grp-1/spending?category=Groceries',
+    );
+  });
+
+  it('accepts spending as a valid ExpenseBackOrigin in history state', () => {
+    const state = makeHistoryState(2, 'spending');
+    assert.equal(readHistoryBackTo(state), 'spending');
+  });
+});
+
+describe('router', () => {
+  it('parses and builds the recurring tab route separately from recurring rule detail', () => {
+    const tabRoute = parseLocation({ pathname: '/groups/grp-1/recurring', search: '' });
+    assert.deepEqual(tabRoute, { kind: 'tab', groupId: 'grp-1', tab: 'recurring' });
+    assert.equal(buildRoutePath(tabRoute), '/groups/grp-1/recurring');
+
+    const tabTrailingSlash = parseLocation({ pathname: '/groups/grp-1/recurring/', search: '' });
+    assert.deepEqual(tabTrailingSlash, { kind: 'tab', groupId: 'grp-1', tab: 'recurring' });
+
+    const detailRoute = parseLocation({
+      pathname: '/groups/grp-1/recurring/rule-42',
+      search: '',
+    });
+    assert.deepEqual(detailRoute, {
+      kind: 'recurring',
+      groupId: 'grp-1',
+      ruleId: 'rule-42',
+    });
+    assert.equal(buildRoutePath(detailRoute), '/groups/grp-1/recurring/rule-42');
+
+    const detailTrailingSlash = parseLocation({
+      pathname: '/groups/grp-1/recurring/rule-42/',
+      search: '',
+    });
+    assert.deepEqual(detailTrailingSlash, {
+      kind: 'recurring',
+      groupId: 'grp-1',
+      ruleId: 'rule-42',
+    });
+  });
+
+  it('decodes and encodes segments for recurring tab and detail routes', () => {
+    const encoded = parseLocation({
+      pathname: '/groups/my%20group/recurring/rule%2F1',
+      search: '',
+    });
+    assert.deepEqual(encoded, {
+      kind: 'recurring',
+      groupId: 'my group',
+      ruleId: 'rule/1',
+    });
+    assert.equal(buildRoutePath(encoded), '/groups/my%20group/recurring/rule%2F1');
+
+    const encodedTab = parseLocation({
+      pathname: '/groups/my%20group/recurring',
+      search: '',
+    });
+    assert.deepEqual(encodedTab, {
+      kind: 'tab',
+      groupId: 'my group',
+      tab: 'recurring',
+    });
+    assert.equal(buildRoutePath(encodedTab), '/groups/my%20group/recurring');
+  });
+
+  it('rejects malformed recurring paths safely back to root', () => {
+    assert.deepEqual(parseLocation({ pathname: '/groups/grp-1/recurring//', search: '' }), {
+      kind: 'root',
+    });
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/recurring/rule-1/extra', search: '' }),
+      { kind: 'root' },
+    );
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/recurring/%E0%A4%A', search: '' }),
+      { kind: 'root' },
+    );
+    assert.deepEqual(parseLocation({ pathname: '/groups/grp-1/recurring/..', search: '' }), {
+      kind: 'root',
+    });
+  });
+
+  it('continues parsing all other group tabs and backTo origin', () => {
+    for (const tab of ['ledger', 'spending', 'activity', 'import', 'recurring', 'settings'] as const) {
+      const route = parseLocation({ pathname: `/groups/grp-1/${tab}`, search: '' });
+      assert.deepEqual(route, { kind: 'tab', groupId: 'grp-1', tab });
+      assert.equal(buildRoutePath(route), `/groups/grp-1/${tab}`);
+    }
+
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/spending', search: '?month=2026-11' }),
+      { kind: 'tab', groupId: 'grp-1', tab: 'spending', month: '2026-11' },
+    );
+
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/recurring', search: '?foo=bar' }),
+      { kind: 'tab', groupId: 'grp-1', tab: 'recurring' },
+    );
+    assert.deepEqual(
+      parseLocation({ pathname: '/groups/grp-1/recurring/rule-42', search: '?edit=1' }),
+      { kind: 'recurring', groupId: 'grp-1', ruleId: 'rule-42' },
+    );
+
+    const state = makeHistoryState(1, 'recurring');
+    assert.equal(readHistoryBackTo(state), 'recurring');
+
+    const legacySettingsState = makeHistoryState(1, 'settings');
+    assert.equal(readHistoryBackTo(legacySettingsState), 'settings');
+  });
+});
+
+describe('router ledger view query persistence', () => {
+  it('parses ?view=chronological on the ledger tab', () => {
+    const parsed = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?view=chronological',
+    });
+    assert.deepEqual(parsed, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+    });
+  });
+
+  it('normalizes case and whitespace for view=chronological', () => {
+    assert.equal(parseValidLedgerView('  Chronological '), 'chronological');
+    assert.equal(parseValidLedgerView('grouped'), undefined);
+    assert.equal(parseValidLedgerView('invalid'), undefined);
+    assert.equal(parseValidLedgerView(''), undefined);
+    assert.equal(parseValidLedgerView(null), undefined);
+
+    const parsed = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?view=Chronological',
+    });
+    assert.deepEqual(parsed, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+    });
+  });
+
+  it('omits ledgerView for default, grouped, or unknown view values', () => {
+    for (const search of ['', '?view=grouped', '?view=unknown', '?foo=bar']) {
+      const parsed = parseLocation({
+        pathname: '/groups/grp-1/ledger',
+        search,
+      });
+      assert.deepEqual(parsed, {
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'ledger',
+      });
+    }
+  });
+
+  it('ignores ?view=chronological on non-ledger tabs', () => {
+    assert.deepEqual(
+      parseLocation({
+        pathname: '/groups/grp-1/activity',
+        search: '?view=chronological',
+      }),
+      {
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'activity',
+      },
+    );
+    assert.deepEqual(
+      parseLocation({
+        pathname: '/groups/grp-1/spending',
+        search: '?month=2026-12&view=chronological',
+      }),
+      {
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'spending',
+        month: '2026-12',
+      },
+    );
+  });
+
+  it('serializes chronological view in buildRoutePath and omits it for grouped', () => {
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp 1',
+        tab: 'ledger',
+        ledgerView: 'chronological',
+      }),
+      '/groups/grp%201/ledger?view=chronological',
+    );
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp 1',
+        tab: 'ledger',
+        ledgerView: 'grouped',
+      }),
+      '/groups/grp%201/ledger',
+    );
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp 1',
+        tab: 'ledger',
+      }),
+      '/groups/grp%201/ledger',
+    );
+  });
+});

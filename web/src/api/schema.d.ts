@@ -453,7 +453,7 @@ export interface paths {
         };
         /**
          * Get group ledger feed
-         * @description Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Search and tag filters never alter balance totals.
+         * @description Returns lifetime balances, simplified transfers, the caller's open cycle, per-user checkpoints, and optional settled items. Pass view=chronological for flat transaction-date DESC ordering and cursor pagination across open and settled items. Search, category, and tag filters never alter balance totals.
          */
         get: operations["get-group-ledger"];
         put?: never;
@@ -833,9 +833,29 @@ export interface paths {
         };
         /**
          * Get monthly net spending summary
-         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and tag rollups for the given YYYY-MM month.
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.
          */
         get: operations["get-group-spending"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/spending/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get multi-month net spending trends
+         * @description Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, and involved_only filters.
+         */
+        get: operations["get-group-spending-trends"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1186,6 +1206,8 @@ export interface components {
             entity_type: string;
             group_id: string;
             id: string;
+            oauth_client_name?: string;
+            source?: string;
             summary: string;
         };
         ActivityOutputBody: {
@@ -1237,6 +1259,7 @@ export interface components {
             /** Format: int64 */
             delta_minor: number;
             description: string;
+            expense_date?: string;
             expense_id: string;
             group_id: string;
             icon: string;
@@ -2314,6 +2337,10 @@ export interface components {
             readonly $schema?: string;
             balances: components["schemas"]["MemberBalanceDTO"][] | null;
             checkpoints: components["schemas"]["UserCheckpointDTO"][] | null;
+            chronological_has_more?: boolean;
+            chronological_next_cursor?: string;
+            /** Format: int64 */
+            chronological_total_count?: number;
             currency: string;
             due_recurring: components["schemas"]["RecurringRuleDTO"][] | null;
             group_id: string;
@@ -2335,6 +2362,7 @@ export interface components {
             settled_settlements: components["schemas"]["SettledSettlementDTO"][] | null;
             simplified_transfers: components["schemas"]["TransferSuggestionDTO"][] | null;
             simplify_debts: boolean;
+            view?: string;
             /** Format: int64 */
             your_balance_minor: number;
         };
@@ -3175,6 +3203,37 @@ export interface components {
             /** @description Required idempotency guard matching the rule's current next_run_date (YYYY-MM-DD) */
             expected_run_date: string;
         };
+        SpendingItemDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            category: string;
+            /** Format: int64 */
+            confirmed_refunds_minor?: number;
+            created_at: string;
+            currency: string;
+            date: string;
+            description: string;
+            expense_id: string;
+            fx_rate?: string;
+            icon?: string;
+            id: string;
+            /** @enum {string} */
+            kind: "expense" | "refund";
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            parent_date?: string;
+            parent_deleted?: boolean;
+            parent_description?: string;
+            payee?: string;
+            /** Format: int64 */
+            pending_refunds_minor?: number;
+            /** @enum {string} */
+            refund_status?: "pending" | "confirmed";
+            tags: string[] | null;
+        };
         SpendingSummaryDTO: {
             /**
              * Format: uri
@@ -3193,11 +3252,46 @@ export interface components {
             /** Format: int64 */
             gross_spend_minor: number;
             group_id: string;
+            involved_only?: boolean;
+            items?: components["schemas"]["SpendingItemDTO"][] | null;
             month: string;
             /** Format: int64 */
             net_spend_minor: number;
             /** Format: int64 */
             pending_refunds_minor: number;
+        };
+        SpendingTrendPointDTO: {
+            /** Format: int64 */
+            confirmed_refunds_minor: number;
+            /** Format: int64 */
+            gross_spend_minor: number;
+            month: string;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            pending_refunds_minor: number;
+        };
+        SpendingTrendsDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SpendingTrendsDTO.json
+             */
+            readonly $schema?: string;
+            active_category?: string;
+            active_tag?: string;
+            /** Format: int64 */
+            average_net_spend_minor: number;
+            /** Format: int64 */
+            delta_vs_prior_minor?: number;
+            /** Format: double */
+            delta_vs_prior_pct?: number;
+            group_id: string;
+            involved_only?: boolean;
+            month: string;
+            /** Format: int64 */
+            months: number;
+            points: components["schemas"]["SpendingTrendPointDTO"][] | null;
         };
         SubscribePushInputBody: {
             /**
@@ -3844,6 +3938,8 @@ export interface operations {
                 actor_user_id?: string;
                 /** @description Year-month filter (YYYY-MM) */
                 month?: string;
+                /** @description Activity source filter (all, web, mcp) */
+                source?: string;
                 /** @description Optional IANA timezone for month bucketing (defaults to UTC) */
                 tz?: string;
             };
@@ -4354,7 +4450,13 @@ export interface operations {
                 category?: string;
                 /** @description Exact tag filter */
                 tag?: string;
-                /** @description Include settled items beneath checkpoints */
+                /** @description Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items) */
+                view?: string;
+                /** @description Max entries per page when view=chronological (default 100, max 300) */
+                limit?: number;
+                /** @description Optional opaque flat date-based pagination cursor returned as chronological_next_cursor when view=chronological */
+                cursor?: string;
+                /** @description Include settled items beneath checkpoints (always included when view=chronological) */
                 include_settled?: boolean;
                 /** @description Max settled cycles per page when include_settled=true (default 5, max 20) */
                 settled_cycles_limit?: number;
@@ -5207,6 +5309,10 @@ export interface operations {
                 category?: string;
                 /** @description Optional exact tag filter */
                 tag?: string;
+                /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
+                involved_only?: boolean;
+                /** @description When true, include matching expenses and linked refunds contributing to the summary */
+                include_items?: boolean;
             };
             header?: never;
             path: {
@@ -5224,6 +5330,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpendingSummaryDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-group-spending-trends": {
+        parameters: {
+            query?: {
+                /** @description Ending month formatted as YYYY-MM */
+                month?: string;
+                /** @description Number of consecutive calendar months ending at month (1-12, default 3) */
+                months?: number;
+                /** @description Optional exact category filter (case-insensitive) */
+                category?: string;
+                /** @description Optional exact tag filter */
+                tag?: string;
+                /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
+                involved_only?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendingTrendsDTO"];
                 };
             };
             /** @description Error */

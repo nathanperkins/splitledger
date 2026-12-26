@@ -737,7 +737,7 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 		}
 		summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, ledger.FormatMinorCurrency(splitRes.TotalMinor, fxRes.canonicalCurrency))
 		pushBody = summary
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -762,7 +762,7 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 				RecurringRuleDTO: ruleDTO,
 				SourceExpenseID:  expID,
 			}
-			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "recurring",
@@ -789,7 +789,7 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 			}); err != nil {
 				return err
 			}
-			if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 				ID:          db.NewID(),
 				GroupID:     group.ID,
 				EntityType:  "expense",
@@ -1712,7 +1712,7 @@ func (s *server) applyExpenseUpdateTx(
 		AdjDetail:           adjDetail,
 	}
 	if !skipActivityLog {
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -1963,7 +1963,7 @@ func (s *server) deleteExpenseWithGuard(ctx context.Context, in *expensePathInpu
 			AdjDeltaMinor: adjDelta,
 			AdjDetail:     adjDetail,
 		}
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -2112,7 +2112,7 @@ func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInp
 			AdjDeltaMinor:       adjDelta,
 			AdjDetail:           adjDetail,
 		}
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",
@@ -2218,7 +2218,7 @@ func (s *server) createCommentWithGuard(ctx context.Context, in *createCommentIn
 		if err != nil {
 			return err
 		}
-		if _, err := q.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
 			EntityType:  "expense",

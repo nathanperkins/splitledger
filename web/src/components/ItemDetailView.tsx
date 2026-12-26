@@ -1931,7 +1931,7 @@ export function ItemDetailView({
                       <div className="card-right">
                         <div
                           className={`card-amount tabular ${
-                            isPending ? 'tone-warn' : 'tone-pos'
+                            isPending ? 'muted' : 'tone-pos'
                           }`}
                         >
                           -{formatMinor(ref.amount_minor, groupCurrency)}

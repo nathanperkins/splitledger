@@ -332,6 +332,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 		}
 
 		expenses := make([]SettlementDetailExpenseDTO, 0, len(snapRows))
+		expCreatedAt := make(map[string]string, len(snapRows))
 		var periodStart, periodEnd string
 		var grossSpend, confirmedRefunds int64
 
@@ -340,9 +341,13 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				continue
 			}
 			exp, hasLive := expByID[sn.ExpenseID]
-			snapCatRaw := strings.TrimSpace(sn.Category)
-			if snapCatRaw == "" && hasLive {
+			payee, description, icon, expenseDate := resolveSettledExpenseMeta(sn, exp, hasLive)
+			var snapCatRaw string
+			if hasLive {
 				snapCatRaw = strings.TrimSpace(exp.Category)
+			}
+			if snapCatRaw == "" {
+				snapCatRaw = strings.TrimSpace(sn.Category)
 			}
 			cat := canonicalCat(snapCatRaw)
 			var tags []string
@@ -359,22 +364,20 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				hasBeenEdited = true
 			} else if expHasAdjustment[sn.ExpenseID] ||
 				exp.AmountMinor != sn.TotalMinor ||
-				exp.Payee != sn.Payee ||
-				exp.Description != sn.Description ||
-				exp.PaidByUserID != sn.PaidByUserID ||
-				exp.ExpenseDate != sn.ExpenseDate {
+				exp.PaidByUserID != sn.PaidByUserID {
 				hasBeenEdited = true
 			}
 
+			expCreatedAt[sn.ID] = firstNonEmpty(exp.CreatedAt, sn.CreatedAt)
 			expenses = append(expenses, SettlementDetailExpenseDTO{
 				SnapshotID:    sn.ID,
 				ExpenseID:     sn.ExpenseID,
-				Payee:         sn.Payee,
-				Description:   sn.Description,
-				Icon:          sn.Icon,
+				Payee:         payee,
+				Description:   description,
+				Icon:          icon,
 				Category:      cat,
 				Tags:          tags,
-				ExpenseDate:   sn.ExpenseDate,
+				ExpenseDate:   expenseDate,
 				TotalMinor:    sn.TotalMinor,
 				PaidByUserID:  sn.PaidByUserID,
 				PaidByName:    members.Names[sn.PaidByUserID],
@@ -384,12 +387,12 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			})
 			netSettledMinor += sn.UserNetMinor
 
-			if sn.ExpenseDate != "" {
-				if periodStart == "" || sn.ExpenseDate < periodStart {
-					periodStart = sn.ExpenseDate
+			if expenseDate != "" {
+				if periodStart == "" || expenseDate < periodStart {
+					periodStart = expenseDate
 				}
-				if periodEnd == "" || sn.ExpenseDate > periodEnd {
-					periodEnd = sn.ExpenseDate
+				if periodEnd == "" || expenseDate > periodEnd {
+					periodEnd = expenseDate
 				}
 			}
 
@@ -401,8 +404,15 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				}
 			}
 		}
+		slices.SortFunc(expenses, func(a, b SettlementDetailExpenseDTO) int {
+			return compareSettledOrderDesc(
+				a.ExpenseDate, expCreatedAt[a.SnapshotID], a.SnapshotID,
+				b.ExpenseDate, expCreatedAt[b.SnapshotID], b.SnapshotID,
+			)
+		})
 
 		refunds := make([]SettlementDetailRefundDTO, 0, len(refundSnapRows))
+		refundCreatedAt := make(map[string]string, len(refundSnapRows))
 		for _, rs := range refundSnapRows {
 			parent, hasParent := expByID[rs.ExpenseID]
 			cat := ledger.DefaultFallbackCategory
@@ -416,21 +426,24 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 			if tags == nil {
 				tags = []string{}
 			}
+			liveR, hasLiveRefund := refundByID[rs.RefundID]
 			status := string(ledger.RefundConfirmed)
-			if liveR, ok := refundByID[rs.RefundID]; ok && liveR.Status != "" {
+			if hasLiveRefund && liveR.Status != "" {
 				status = liveR.Status
 			}
+			description, refundDate := resolveSettledRefundMeta(rs, liveR, hasLiveRefund)
 			recordAvailable(cat, tags)
 
+			refundCreatedAt[rs.ID] = firstNonEmpty(liveR.CreatedAt, rs.CreatedAt)
 			refunds = append(refunds, SettlementDetailRefundDTO{
 				SnapshotID:        rs.ID,
 				RefundID:          rs.RefundID,
 				ExpenseID:         rs.ExpenseID,
 				ParentDescription: parentDesc,
-				Description:       rs.Description,
+				Description:       description,
 				Category:          cat,
 				Tags:              tags,
-				RefundDate:        rs.RefundDate,
+				RefundDate:        refundDate,
 				AmountMinor:       rs.AmountMinor,
 				ReceivedByUserID:  rs.ReceivedByUserID,
 				ReceivedByName:    members.Names[rs.ReceivedByUserID],
@@ -448,6 +461,12 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 				}
 			}
 		}
+		slices.SortFunc(refunds, func(a, b SettlementDetailRefundDTO) int {
+			return compareSettledOrderDesc(
+				a.RefundDate, refundCreatedAt[a.SnapshotID], a.SnapshotID,
+				b.RefundDate, refundCreatedAt[b.SnapshotID], b.SnapshotID,
+			)
+		})
 
 		if periodStart == "" {
 			if prevSettledDate != "" {
@@ -576,4 +595,16 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 	}
 
 	return &getSettlementCheckpointDetailOutput{Body: resp}, nil
+}
+
+// compareSettledOrderDesc orders settled items newest-first by resolved live date,
+// breaking ties by created_at DESC then snapshot id DESC (matching sortSettledTimelineEntries).
+func compareSettledOrderDesc(dateA, createdA, idA, dateB, createdB, idB string) int {
+	if dateA != dateB {
+		return strings.Compare(dateB, dateA)
+	}
+	if createdA != createdB {
+		return strings.Compare(createdB, createdA)
+	}
+	return strings.Compare(idB, idA)
 }

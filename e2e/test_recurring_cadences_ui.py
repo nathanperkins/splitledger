@@ -102,6 +102,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.locator("#add-exp-desc").fill("Quarterly water bill")
             dialog.locator("#add-exp-date").fill(backdated_quarterly)
             dialog.locator("#add-exp-amount").fill("120.00")
+            dialog.get_by_role("button", name="More options").click()
 
             repeat_cb = dialog.get_by_label("Repeat")
             expect(dialog.get_by_label("Frequency")).to_have_count(0)
@@ -126,6 +127,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.locator("#add-exp-desc").fill("Curbside pickup")
             dialog.locator("#add-exp-date").fill(backdated_weekly)
             dialog.locator("#add-exp-amount").fill("22.50")
+            dialog.get_by_role("button", name="More options").click()
             dialog.get_by_label("Repeat").check()
             dialog.get_by_label("Frequency").select_option("weekly")
             expect(
@@ -142,6 +144,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.locator("#add-exp-desc").fill("Mowing service")
             dialog.locator("#add-exp-date").fill(today_iso)
             dialog.locator("#add-exp-amount").fill("35.00")
+            dialog.get_by_role("button", name="More options").click()
             dialog.get_by_label("Repeat").check()
             dialog.get_by_label("Frequency").select_option("biweekly")
             expect(
@@ -162,12 +165,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(trash_due).to_be_visible()
             expect(trash_due).to_contain_text(f"Every {weekly_weekday}")
 
-            water_due.get_by_role("button", name="Stop repeating").click()
+            water_due.locator("button.card-click").click()
+            expect(page.locator(".recurring-detail-view")).to_be_visible()
+            page.get_by_role("button", name="Stop repeating").click()
             stop_dialog = page.locator("dialog[open]")
             expect(stop_dialog.get_by_role("heading", name="Stop repeating quarterly bill?")).to_be_visible()
             expect(stop_dialog).to_contain_text("$120.00/quarter")
             stop_dialog.get_by_role("button", name="Cancel").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
+            page.get_by_role("button", name="← Back to Ledger").click()
 
             # 5. Verify Activity tab displays Frequency + weekday Schedule cleanly on recurring_created entries.
             page.get_by_role("tab", name="Activity").click()
@@ -181,8 +187,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(biweekly_panel).not_to_contain_text("Day ")
             expect(biweekly_panel).not_to_contain_text("Every month")
 
-            # 6. Navigate to Group Settings -> Recurring Bills and verify persistence across reload.
-            page.get_by_role("tab", name="Settings").click()
+            # 6. Navigate to Recurring tab -> Recurring Bills and verify persistence across reload.
+            page.get_by_role("tab", name="Recurring").click()
+            expect(page.locator("#panel-recurring")).to_be_visible()
             recurring_section = page.locator("#recurring-bills-section")
             expect(recurring_section).to_be_visible()
             water_row = recurring_section.locator(".recurring-row").filter(has_text="City Water District")
@@ -211,13 +218,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(reloaded_lawn.locator(".badge", has_text="Biweekly")).to_be_visible()
             expect(reloaded_lawn).to_contain_text(f"Every other {today_weekday}")
 
-            assert_no_horizontal_overflow(page, "desktop-settings-recurring-light")
+            assert_no_horizontal_overflow(page, "desktop-recurring-light")
             maybe_shot(page, shot_dir, "desktop-recurring-weekday-light.png", full_page=True)
 
-            # Dark mode desktop screenshot of Group Settings recurring bills.
+            # Dark mode desktop screenshot of Recurring Bills tab.
             page.emulate_media(color_scheme="dark")
             page.evaluate("() => document.documentElement.setAttribute('data-theme', 'dark')")
-            assert_no_horizontal_overflow(page, "desktop-settings-recurring-dark")
+            assert_no_horizontal_overflow(page, "desktop-recurring-dark")
             maybe_shot(page, shot_dir, "desktop-recurring-settings-dark.png", full_page=True)
             maybe_shot(page, shot_dir, "desktop-recurring-weekday-dark.png", full_page=True)
 
@@ -231,7 +238,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mobile_page = mobile_ctx.new_page()
             attach_error_listeners(mobile_page, console_errors, page_errors)
             sign_in_demo_alex(mobile_page, base_url)
-            mobile_page.get_by_role("tab", name="Settings").click()
+            mobile_page.get_by_role("tab", name="Recurring").click()
+            expect(mobile_page.locator("#panel-recurring")).to_be_visible()
             mobile_rec = mobile_page.locator("#recurring-bills-section")
             expect(mobile_rec).to_be_visible()
             expect(mobile_rec.locator(".recurring-row").filter(has_text="City Water District")).to_be_visible()
@@ -241,7 +249,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mobile_lawn = mobile_rec.locator(".recurring-row").filter(has_text="Lawn Crew")
             expect(mobile_lawn).to_be_visible()
             expect(mobile_lawn).to_contain_text(f"Every other {today_weekday}")
-            assert_no_horizontal_overflow(mobile_page, "mobile-settings-recurring")
+            assert_no_horizontal_overflow(mobile_page, "mobile-recurring")
             maybe_shot(mobile_page, shot_dir, "mobile-recurring-settings.png", full_page=True)
             mobile_ctx.close()
 

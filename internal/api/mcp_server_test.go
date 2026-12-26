@@ -37,11 +37,7 @@ type mcpTestHarness struct {
 func newMCPTestHarness(t *testing.T, allowedEmails []string, adminEmails []string, historyDays int) *mcpTestHarness {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB, err := db.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := openTestDB(t)
 
 	queries := sqlc.New(sqlDB)
 	now := db.NowRFC3339()

@@ -11,6 +11,7 @@ import {
   type MaintenanceState,
   type RecurringRuleDTO,
   type SpendingSummaryDTO,
+  type SpendingTrendsDTO,
   type UserDTO,
 } from './api/client';
 import { currentYearMonth, formatDateWithYear } from './lib/dates';
@@ -32,8 +33,10 @@ import {
   type AppRoute,
   type AppTab,
   type ExpenseBackOrigin,
+  type LedgerViewMode,
 } from './lib/router';
 import { formatExpenseTitle } from './lib/expenseLabel';
+import { normalizeSpendingCategory, normalizeSpendingTag } from './lib/spending';
 import {
   formatFrequencyAdjective,
   formatFrequencyPerUnit,
@@ -62,6 +65,7 @@ import {
 } from './components/MaintenanceMode';
 import { ModalDialog } from './components/ModalDialog';
 import { RecurringDetailView } from './components/RecurringDetailView';
+import { RecurringView } from './components/RecurringView';
 import { SettlementDetailView } from './components/SettlementDetailView';
 import { ScanReceiptDialog } from './components/ScanReceiptDialog';
 import { SettleUpDialog } from './components/SettleUpDialog';
@@ -131,6 +135,9 @@ function computeBackLabel(state: unknown, fallbackLabel = 'Back to Ledger'): str
     return fallbackLabel;
   }
   const backTo = readHistoryBackTo(state);
+  if (backTo === 'spending') {
+    return 'Back to Spending';
+  }
   if (backTo === 'activity') {
     return 'Back to Activity';
   }
@@ -138,7 +145,7 @@ function computeBackLabel(state: unknown, fallbackLabel = 'Back to Ledger'): str
     return 'Back to Settlement';
   }
   if (backTo === 'recurring') {
-    return 'Back to Recurring Bill';
+    return readHistoryBackRuleId(state) ? 'Back to Recurring Bill' : 'Back to Recurring';
   }
   if (backTo === 'settings') {
     return 'Back to Settings';
@@ -195,8 +202,8 @@ export function App() {
   const [recurringRuleTitle, setRecurringRuleTitle] = useState('');
   const [recurringBackLabel, setRecurringBackLabel] = useState<string>(() =>
     typeof window !== 'undefined'
-      ? computeBackLabel(window.history.state, 'Back to Settings')
-      : 'Back to Settings',
+      ? computeBackLabel(window.history.state, 'Back to Recurring')
+      : 'Back to Recurring',
   );
   const [settlementLabel, setSettlementLabel] = useState<string>('');
   const [expenseBackLabel, setExpenseBackLabel] = useState<string>(() =>
@@ -215,6 +222,16 @@ export function App() {
     tags: string[];
     metadataKeys: string[];
   } | null>(null);
+  const [ledgerView, setLedgerView] = useState<LedgerViewMode>(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'ledger' &&
+    initialRoute.ledgerView === 'chronological'
+      ? 'chronological'
+      : 'grouped',
+  );
+  const [chronologicalLoading, setChronologicalLoading] = useState(false);
+  const [chronologicalLoadingMore, setChronologicalLoadingMore] = useState(false);
+  const [chronologicalLoadMoreError, setChronologicalLoadMoreError] = useState('');
   const [showSettled, setShowSettled] = useState(false);
   const [settledLoading, setSettledLoading] = useState(false);
   const [settledLoadingMore, setSettledLoadingMore] = useState(false);
@@ -230,7 +247,7 @@ export function App() {
   const busyRecurringIdsRef = useRef<Set<string>>(new Set());
   const [stopConfirmTarget, setStopConfirmTarget] = useState<{
     rule: RecurringRuleDTO;
-    source: 'ledger' | 'settings' | 'recurring';
+    source: 'ledger' | 'recurring';
   } | null>(null);
   const [skipConfirmTarget, setSkipConfirmTarget] = useState<RecurringRuleDTO | null>(null);
   const [skipConfirmError, setSkipConfirmError] = useState('');
@@ -240,17 +257,39 @@ export function App() {
       ? initialRoute.month
       : currentYearMonth(),
   );
-  const [spendingCategory, setSpendingCategory] = useState('');
-  const [spendingTag, setSpendingTag] = useState('');
+  const [spendingInvolvedOnly, setSpendingInvolvedOnly] = useState(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'spending' &&
+    Boolean(initialRoute.involvedOnly),
+  );
+  const [spendingCategory, setSpendingCategory] = useState(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'spending' &&
+    initialRoute.category
+      ? initialRoute.category
+      : '',
+  );
+  const [spendingTag, setSpendingTag] = useState(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'spending' &&
+    initialRoute.tag
+      ? initialRoute.tag
+      : '',
+  );
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
   const [spendingLoading, setSpendingLoading] = useState(false);
   const [spendingError, setSpendingError] = useState('');
+  const [spendingTrendMonths, setSpendingTrendMonths] = useState<3 | 6 | 12>(3);
+  const [spendingTrends, setSpendingTrends] = useState<SpendingTrendsDTO | null>(null);
+  const [spendingTrendsLoading, setSpendingTrendsLoading] = useState(false);
+  const [spendingTrendsError, setSpendingTrendsError] = useState('');
   const [recurringRulesState, setRecurringRulesState] = useState<{
     groupId: string;
     rules: RecurringRuleDTO[];
   } | null>(null);
   const [recurringLoading, setRecurringLoading] = useState(false);
   const [recurringError, setRecurringError] = useState('');
+  const [recurringStatus, setRecurringStatus] = useState('');
 
   const [importDraftsState, setImportDraftsState] = useState<{
     groupId: string;
@@ -291,8 +330,16 @@ export function App() {
   activeGroupIdRef.current = activeGroupId;
   const tabRef = useRef<ActiveTab>(tab);
   tabRef.current = tab;
+  const ledgerViewRef = useRef<LedgerViewMode>(ledgerView);
+  ledgerViewRef.current = ledgerView;
   const spendingMonthRef = useRef(spendingMonth);
   spendingMonthRef.current = spendingMonth;
+  const spendingInvolvedOnlyRef = useRef(spendingInvolvedOnly);
+  spendingInvolvedOnlyRef.current = spendingInvolvedOnly;
+  const spendingCategoryRef = useRef(spendingCategory);
+  spendingCategoryRef.current = spendingCategory;
+  const spendingTagRef = useRef(spendingTag);
+  spendingTagRef.current = spendingTag;
   const inviteTokenRef = useRef(inviteToken);
   inviteTokenRef.current = inviteToken;
   const groupsRef = useRef(groups);
@@ -307,6 +354,7 @@ export function App() {
   const spendingTabRef = useRef<HTMLButtonElement>(null);
   const activityTabRef = useRef<HTMLButtonElement>(null);
   const importTabRef = useRef<HTMLButtonElement>(null);
+  const recurringTabRef = useRef<HTMLButtonElement>(null);
   const settingsTabRef = useRef<HTMLButtonElement>(null);
 
   const bumpRefresh = useCallback(() => {
@@ -390,10 +438,11 @@ export function App() {
         preserveLedgerErrorRef.current = false;
         setLedgerError('');
       }
-      if (nextTab !== 'settings') {
+      if (nextTab !== 'recurring') {
         pendingScrollToRecurringRef.current = false;
         preserveRecurringErrorRef.current = false;
         setRecurringError('');
+        setRecurringStatus('');
       }
       if (nextTab !== 'import') {
         setImportDraftsError('');
@@ -404,6 +453,39 @@ export function App() {
     [bumpImportDrafts],
   );
 
+  const buildSpendingRoute = useCallback(
+    (
+      groupId: string,
+      overrides?: {
+        month?: string;
+        category?: string;
+        tag?: string;
+        involvedOnly?: boolean;
+      },
+    ): AppRoute => {
+      const month = overrides?.month ?? spendingMonthRef.current;
+      const category = normalizeSpendingCategory(
+        overrides?.category ?? spendingCategoryRef.current,
+      );
+      const tag = normalizeSpendingTag(
+        overrides?.tag ?? spendingTagRef.current,
+      );
+      const involvedOnly =
+        overrides?.involvedOnly ?? spendingInvolvedOnlyRef.current;
+      const hasNonDefaultMonth = month !== currentYearMonth();
+      return {
+        kind: 'tab',
+        groupId,
+        tab: 'spending',
+        ...(hasNonDefaultMonth ? { month } : {}),
+        ...(category ? { category } : {}),
+        ...(tag ? { tag } : {}),
+        ...(involvedOnly ? { involvedOnly: true } : {}),
+      };
+    },
+    [],
+  );
+
   const switchTab = useCallback(
     (nextTab: ActiveTab, options?: { groupId?: string; replace?: boolean }) => {
       applyTabState(nextTab);
@@ -412,17 +494,19 @@ export function App() {
         return;
       }
       const route: AppRoute =
-        nextTab === 'spending' && spendingMonthRef.current !== currentYearMonth()
-          ? {
-              kind: 'tab',
-              groupId: targetGroupId,
-              tab: 'spending',
-              month: spendingMonthRef.current,
-            }
-          : { kind: 'tab', groupId: targetGroupId, tab: nextTab };
+        nextTab === 'spending'
+          ? buildSpendingRoute(targetGroupId)
+          : nextTab === 'ledger' && ledgerViewRef.current === 'chronological'
+            ? {
+                kind: 'tab',
+                groupId: targetGroupId,
+                tab: 'ledger',
+                ledgerView: 'chronological',
+              }
+            : { kind: 'tab', groupId: targetGroupId, tab: nextTab };
       navigate(route, { replace: options?.replace });
     },
-    [applyTabState, navigate],
+    [applyTabState, buildSpendingRoute, navigate],
   );
 
   const handleOpenExpense = useCallback(
@@ -438,15 +522,17 @@ export function App() {
       setSelectedRecurringRuleId(null);
       setRecurringInitialEdit(false);
       setExpenseBackLabel(
-        origin === 'activity'
-          ? 'Back to Activity'
-          : origin === 'settlement'
-            ? 'Back to Settlement'
-            : origin === 'recurring'
-              ? 'Back to Recurring Bill'
-              : origin === 'settings'
-                ? 'Back to Settings'
-                : 'Back to Ledger',
+        origin === 'spending'
+          ? 'Back to Spending'
+          : origin === 'activity'
+            ? 'Back to Activity'
+            : origin === 'settlement'
+              ? 'Back to Settlement'
+              : origin === 'recurring'
+                ? 'Back to Recurring Bill'
+                : origin === 'settings'
+                  ? 'Back to Settings'
+                  : 'Back to Ledger',
       );
       if (gid) {
         navigate(
@@ -478,21 +564,33 @@ export function App() {
     }
     if (backTo === 'recurring' && backRuleId && gid) {
       setSelectedRecurringRuleId(backRuleId);
-      setRecurringBackLabel('Back to Settings');
+      setRecurringBackLabel('Back to Recurring');
       navigate({ kind: 'recurring', groupId: gid, ruleId: backRuleId });
       return;
     }
     const fallbackTab: ActiveTab =
-      backTo === 'activity' ? 'activity' : backTo === 'settings' ? 'settings' : 'ledger';
+      backTo === 'spending'
+        ? 'spending'
+        : backTo === 'activity'
+          ? 'activity'
+          : backTo === 'recurring'
+            ? 'recurring'
+            : backTo === 'settings'
+              ? 'settings'
+              : 'ledger';
     applyTabState(fallbackTab);
     if (gid) {
-      navigate({
-        kind: 'tab',
-        groupId: gid,
-        tab: fallbackTab,
-      });
+      navigate(
+        fallbackTab === 'spending'
+          ? buildSpendingRoute(gid)
+          : {
+              kind: 'tab',
+              groupId: gid,
+              tab: fallbackTab,
+            },
+      );
     }
-  }, [applyTabState, navigate]);
+  }, [applyTabState, buildSpendingRoute, navigate]);
 
   const handleOpenRecurring = useCallback(
     (
@@ -501,21 +599,33 @@ export function App() {
     ) => {
       const gid = activeGroupIdRef.current;
       const origin: ExpenseBackOrigin =
-        options?.origin ?? (tabRef.current === 'activity' ? 'activity' : tabRef.current === 'settings' ? 'settings' : 'ledger');
+        options?.origin ??
+        (tabRef.current === 'activity'
+          ? 'activity'
+          : tabRef.current === 'recurring'
+            ? 'recurring'
+            : tabRef.current === 'settings'
+              ? 'settings'
+              : 'ledger');
       setSelectedExpenseId(null);
       setSelectedCheckpointId(null);
       setSettlementLabel('');
       setSelectedRecurringRuleId(ruleId);
       setRecurringInitialEdit(Boolean(options?.edit));
       setRecurringRuleTitle('');
+      preserveRecurringErrorRef.current = false;
+      setRecurringError('');
+      setRecurringStatus('');
       setRecurringBackLabel(
         origin === 'activity'
           ? 'Back to Activity'
-          : origin === 'settings'
-            ? 'Back to Settings'
-            : origin === 'expense'
-              ? 'Back to Expense'
-              : 'Back to Ledger',
+          : origin === 'recurring'
+            ? 'Back to Recurring'
+            : origin === 'settings'
+              ? 'Back to Settings'
+              : origin === 'expense'
+                ? 'Back to Expense'
+                : 'Back to Ledger',
       );
       if (gid) {
         navigate(
@@ -539,7 +649,8 @@ export function App() {
     setSelectedRecurringRuleId(null);
     setRecurringInitialEdit(false);
     setRecurringRuleTitle('');
-    setRecurringBackLabel('Back to Settings');
+    setRecurringStatus('');
+    setRecurringBackLabel('Back to Recurring');
     if (backTo === 'expense' && backExpenseId && gid) {
       setSelectedExpenseId(backExpenseId);
       setExpenseBackLabel('Back to Ledger');
@@ -547,7 +658,13 @@ export function App() {
       return;
     }
     const fallbackTab: ActiveTab =
-      backTo === 'activity' ? 'activity' : backTo === 'ledger' ? 'ledger' : 'settings';
+      backTo === 'activity'
+        ? 'activity'
+        : backTo === 'ledger'
+          ? 'ledger'
+          : backTo === 'settings'
+            ? 'settings'
+            : 'recurring';
     applyTabState(fallbackTab);
     if (gid) {
       navigate({ kind: 'tab', groupId: gid, tab: fallbackTab });
@@ -614,7 +731,11 @@ export function App() {
     setSettlementBackLabel('Back to Ledger');
     applyTabState('ledger');
     if (gid) {
-      navigate({ kind: 'tab', groupId: gid, tab: 'ledger' });
+      navigate(
+        ledgerViewRef.current === 'chronological'
+          ? { kind: 'tab', groupId: gid, tab: 'ledger', ledgerView: 'chronological' }
+          : { kind: 'tab', groupId: gid, tab: 'ledger' },
+      );
     }
   }, [applyTabState, navigate]);
 
@@ -623,13 +744,93 @@ export function App() {
       const valid = parseValidYearMonth(nextMonth) ?? currentYearMonth();
       setSpendingMonth(valid);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { month: valid }), {
+          replace: true,
+        });
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
+
+  const handleChangeSpendingInvolvedOnly = useCallback(
+    (next: boolean) => {
+      setSpendingInvolvedOnly(next);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
         navigate(
-          {
-            kind: 'tab',
-            groupId: activeGroupIdRef.current,
-            tab: 'spending',
-            month: valid,
-          },
+          buildSpendingRoute(activeGroupIdRef.current, { involvedOnly: next }),
+          { replace: true },
+        );
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
+
+  const handleSelectSpendingCategory = useCallback(
+    (nextCategory: string) => {
+      const normalized = normalizeSpendingCategory(nextCategory);
+      setSpendingCategory(normalized);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(
+          buildSpendingRoute(activeGroupIdRef.current, { category: normalized }),
+          { replace: true },
+        );
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
+
+  const handleSelectSpendingTag = useCallback(
+    (nextTag: string) => {
+      const normalized = normalizeSpendingTag(nextTag);
+      setSpendingTag(normalized);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(
+          buildSpendingRoute(activeGroupIdRef.current, { tag: normalized }),
+          { replace: true },
+        );
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
+
+  const handleClearSpendingFilters = useCallback(() => {
+    setSpendingCategory('');
+    setSpendingTag('');
+    setSpendingInvolvedOnly(false);
+    if (activeGroupIdRef.current && tabRef.current === 'spending') {
+      navigate(
+        buildSpendingRoute(activeGroupIdRef.current, {
+          category: '',
+          tag: '',
+          involvedOnly: false,
+        }),
+        { replace: true },
+      );
+    }
+  }, [buildSpendingRoute, navigate]);
+
+  const handleChangeLedgerView = useCallback(
+    (nextView: LedgerViewMode) => {
+      if (nextView === ledgerViewRef.current) {
+        return;
+      }
+      preserveLedgerErrorRef.current = false;
+      setLedgerError('');
+      setLedgerView(nextView);
+      if (activeGroupIdRef.current && tabRef.current === 'ledger') {
+        navigate(
+          nextView === 'chronological'
+            ? {
+                kind: 'tab',
+                groupId: activeGroupIdRef.current,
+                tab: 'ledger',
+                ledgerView: 'chronological',
+              }
+            : {
+                kind: 'tab',
+                groupId: activeGroupIdRef.current,
+                tab: 'ledger',
+              },
           { replace: true },
         );
       }
@@ -658,7 +859,7 @@ export function App() {
     setRecurringRuleTitle('');
     setSettlementLabel('');
     pendingScrollToRecurringRef.current = true;
-    switchTab('settings');
+    switchTab('recurring');
     window.requestAnimationFrame(() => {
       scrollAndFocusRecurringSection();
     });
@@ -669,7 +870,7 @@ export function App() {
     const hasCurrentRecurring =
       recurringRulesState !== null && recurringRulesState.groupId === activeGroupId;
     if (
-      tab !== 'settings' ||
+      tab !== 'recurring' ||
       !hasCurrentGroup ||
       recurringLoading ||
       (!hasCurrentRecurring && !recurringError) ||
@@ -710,6 +911,7 @@ export function App() {
       spending: spendingTabRef,
       activity: activityTabRef,
       import: importTabRef,
+      recurring: recurringTabRef,
       settings: settingsTabRef,
     };
     const activeTabEl = refs[tab].current;
@@ -723,7 +925,11 @@ export function App() {
     setGroupDetail(null);
     setLedger(null);
     setSpending(null);
+    setSpendingTrends(null);
+    setSpendingTrendsLoading(false);
+    setSpendingTrendsError('');
     setSpendingMonth(currentYearMonth());
+    setSpendingInvolvedOnly(false);
     setSpendingCategory('');
     setSpendingTag('');
     setRecurringRulesState(null);
@@ -738,7 +944,7 @@ export function App() {
     setSettlementLabel('');
     setExpenseBackLabel('Back to Ledger');
     setSettlementBackLabel('Back to Ledger');
-    setRecurringBackLabel('Back to Settings');
+    setRecurringBackLabel('Back to Recurring');
     setStopConfirmTarget(null);
     setSkipConfirmTarget(null);
     setSkipConfirmError('');
@@ -750,6 +956,10 @@ export function App() {
     setActiveTag('all');
     setKnownTags([]);
     setGroupSuggestions(null);
+    setLedgerView('grouped');
+    setChronologicalLoading(false);
+    setChronologicalLoadingMore(false);
+    setChronologicalLoadMoreError('');
     setShowSettled(false);
     settledLoadMoreAbortRef.current?.abort();
     settledLoadMoreAbortRef.current = null;
@@ -765,6 +975,7 @@ export function App() {
     setLedgerError('');
     setSpendingError('');
     setRecurringError('');
+    setRecurringStatus('');
   }, []);
 
   // Initial auth + maintenance bootstrap: single 200 OK session probe avoids 401/403 console errors.
@@ -969,6 +1180,7 @@ export function App() {
             setImportDraftsError('');
           }
           setTab('ledger');
+          setLedgerView('grouped');
           const canonicalUrl = buildRoutePath({
             kind: 'tab',
             groupId: fallbackId,
@@ -984,6 +1196,7 @@ export function App() {
           }
           setActiveGroupId(null);
           setTab('ledger');
+          setLedgerView('grouped');
         }
         return;
       }
@@ -994,6 +1207,10 @@ export function App() {
       let nextCheckpointId: string | null = null;
       let nextRecurringRuleId: string | null = null;
       let nextMonth: string | null = null;
+      let nextSpendingCategory: string | null = null;
+      let nextSpendingTag: string | null = null;
+      let nextInvolvedOnly: boolean | null = null;
+      let nextLedgerView: LedgerViewMode | null = null;
       let canonicalRoute: AppRoute | null = null;
 
       if (parsed.kind === 'group-root') {
@@ -1006,13 +1223,18 @@ export function App() {
         nextCheckpointId = parsed.checkpointId;
         canonicalRoute = parsed;
       } else if (parsed.kind === 'recurring') {
-        nextTab = 'settings';
+        nextTab = 'recurring';
         nextRecurringRuleId = parsed.ruleId;
         canonicalRoute = parsed;
       } else if (parsed.kind === 'tab') {
         nextTab = parsed.tab;
         if (parsed.tab === 'spending') {
           nextMonth = parsed.month ?? currentYearMonth();
+          nextSpendingCategory = parsed.category ?? '';
+          nextSpendingTag = parsed.tag ?? '';
+          nextInvolvedOnly = Boolean(parsed.involvedOnly);
+        } else if (parsed.tab === 'ledger') {
+          nextLedgerView = parsed.ledgerView ?? 'grouped';
         }
         canonicalRoute = parsed;
       } else if (parsed.kind === 'expense') {
@@ -1051,6 +1273,10 @@ export function App() {
           nextCheckpointId = null;
           nextRecurringRuleId = null;
           nextMonth = null;
+          nextSpendingCategory = null;
+          nextSpendingTag = null;
+          nextInvolvedOnly = null;
+          nextLedgerView = 'grouped';
           canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
         }
       }
@@ -1066,6 +1292,7 @@ export function App() {
         pendingScrollToRecurringRef.current = false;
         preserveRecurringErrorRef.current = false;
         setRecurringError('');
+        setRecurringStatus('');
         setSpendingError('');
         setImportDraftsError('');
       }
@@ -1088,14 +1315,26 @@ export function App() {
       }
       if (nextRecurringRuleId) {
         setRecurringBackLabel(
-          computeBackLabel(event.state ?? window.history.state, 'Back to Settings'),
+          computeBackLabel(event.state ?? window.history.state, 'Back to Recurring'),
         );
       } else {
         setRecurringRuleTitle('');
-        setRecurringBackLabel('Back to Settings');
+        setRecurringBackLabel('Back to Recurring');
       }
       if (nextMonth) {
         setSpendingMonth(nextMonth);
+      }
+      if (nextSpendingCategory !== null) {
+        setSpendingCategory(nextSpendingCategory);
+      }
+      if (nextSpendingTag !== null) {
+        setSpendingTag(nextSpendingTag);
+      }
+      if (nextInvolvedOnly !== null) {
+        setSpendingInvolvedOnly(nextInvolvedOnly);
+      }
+      if (nextLedgerView !== null) {
+        setLedgerView(nextLedgerView);
       }
       if (nextTab === 'import') {
         bumpImportDrafts();
@@ -1172,6 +1411,10 @@ export function App() {
         let targetCheckpointId: string | null = null;
         let targetRecurringRuleId: string | null = null;
         let targetMonth: string | undefined;
+        let targetSpendingCategory: string | undefined;
+        let targetSpendingTag: string | undefined;
+        let targetInvolvedOnly: boolean | undefined;
+        let targetLedgerView: LedgerViewMode | undefined;
         let canonicalRoute: AppRoute = {
           kind: 'tab',
           groupId: targetGroupId,
@@ -1207,13 +1450,27 @@ export function App() {
             targetCheckpointId = currentRoute.checkpointId;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'recurring') {
-            targetTab = 'settings';
+            targetTab = 'recurring';
             targetRecurringRuleId = currentRoute.ruleId;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'tab') {
             targetTab = currentRoute.tab;
             targetMonth =
               currentRoute.tab === 'spending' ? currentRoute.month : undefined;
+            targetSpendingCategory =
+              currentRoute.tab === 'spending'
+                ? (currentRoute.category ?? '')
+                : undefined;
+            targetSpendingTag =
+              currentRoute.tab === 'spending'
+                ? (currentRoute.tag ?? '')
+                : undefined;
+            targetInvolvedOnly =
+              currentRoute.tab === 'spending'
+                ? Boolean(currentRoute.involvedOnly)
+                : undefined;
+            targetLedgerView =
+              currentRoute.tab === 'ledger' ? currentRoute.ledgerView : undefined;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'expense') {
             targetTab = 'ledger';
@@ -1248,14 +1505,26 @@ export function App() {
         }
         if (targetRecurringRuleId) {
           setRecurringBackLabel(
-            computeBackLabel(window.history.state, 'Back to Settings'),
+            computeBackLabel(window.history.state, 'Back to Recurring'),
           );
         } else {
           setRecurringRuleTitle('');
-          setRecurringBackLabel('Back to Settings');
+          setRecurringBackLabel('Back to Recurring');
         }
         if (targetMonth !== undefined) {
           setSpendingMonth(targetMonth);
+        }
+        if (targetSpendingCategory !== undefined) {
+          setSpendingCategory(targetSpendingCategory);
+        }
+        if (targetSpendingTag !== undefined) {
+          setSpendingTag(targetSpendingTag);
+        }
+        if (targetInvolvedOnly !== undefined) {
+          setSpendingInvolvedOnly(targetInvolvedOnly);
+        }
+        if (targetLedgerView !== undefined) {
+          setLedgerView(targetLedgerView);
         }
 
         const canonicalUrl = buildRoutePath(canonicalRoute);
@@ -1329,7 +1598,7 @@ export function App() {
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, refreshTick]);
 
-  // Load ledger feed (with optional search/category/tag/include_settled).
+  // Load ledger feed (with optional search/category/tag/view/include_settled).
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId) {
       return;
@@ -1338,8 +1607,13 @@ export function App() {
     settledLoadMoreAbortRef.current = null;
     setSettledLoadingMore(false);
     setSettledLoadMoreError('');
+    setChronologicalLoadingMore(false);
+    setChronologicalLoadMoreError('');
     const controller = new AbortController();
-    if (showSettled) {
+    const isChrono = ledgerView === 'chronological';
+    if (isChrono) {
+      setChronologicalLoading(true);
+    } else if (showSettled) {
       setSettledLoading(true);
     }
     const timer = window.setTimeout(() => {
@@ -1352,7 +1626,8 @@ export function App() {
             q: searchQuery,
             category: activeCategory,
             tag: activeTag,
-            includeSettled: showSettled,
+            view: isChrono ? 'chronological' : undefined,
+            includeSettled: isChrono ? true : showSettled,
           },
           controller.signal,
         )
@@ -1367,6 +1642,7 @@ export function App() {
             setLedgerError('');
           }
           setSettledLoading(false);
+          setChronologicalLoading(false);
           setKnownTags((prev) => {
             const set = new Set(prev);
             for (const r of res.due_recurring) {
@@ -1405,6 +1681,7 @@ export function App() {
             err instanceof Error ? err.message : 'Failed to load ledger.',
           );
           setSettledLoading(false);
+          setChronologicalLoading(false);
         });
     }, searchQuery ? 180 : 0);
 
@@ -1418,6 +1695,7 @@ export function App() {
     searchQuery,
     activeCategory,
     activeTag,
+    ledgerView,
     showSettled,
     refreshTick,
   ]);
@@ -1542,6 +1820,146 @@ export function App() {
     settledLoadingMore,
   ]);
 
+  const handleLoadMoreChronological = useCallback(() => {
+    if (
+      !activeGroupAuthorized ||
+      !activeGroupId ||
+      ledgerView !== 'chronological' ||
+      chronologicalLoading ||
+      !ledger ||
+      ledger.group_id !== activeGroupId ||
+      !ledger.chronological_has_more ||
+      !ledger.chronological_next_cursor ||
+      chronologicalLoadingMore
+    ) {
+      return;
+    }
+    settledLoadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    settledLoadMoreAbortRef.current = controller;
+    setChronologicalLoadingMore(true);
+    setChronologicalLoadMoreError('');
+    const cursor = ledger.chronological_next_cursor;
+    const targetGroupId = activeGroupId;
+    api
+      .getLedger(
+        targetGroupId,
+        {
+          q: searchQuery,
+          category: activeCategory,
+          tag: activeTag,
+          view: 'chronological',
+          cursor,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setLedger((prev) => {
+          if (!prev || prev.group_id !== targetGroupId) {
+            return prev;
+          }
+          const seenOpenExp = new Set(prev.open_expenses.map((e) => e.id));
+          const seenOpenRef = new Set(prev.open_refunds.map((r) => r.id));
+          const seenOpenAdj = new Set(prev.open_adjustments.map((a) => a.id));
+          const seenOpenSt = new Set(prev.open_settlements.map((s) => s.id));
+          const seenItemIds = new Set(prev.settled_items.map((it) => it.snapshot_id));
+          const seenRefundIds = new Set(prev.settled_refunds.map((rf) => rf.snapshot_id));
+          const seenStKeys = new Set(
+            prev.settled_settlements.map((st) => `${st.id}:${st.checkpoint_id || ''}`),
+          );
+          const seenAdjIds = new Set(prev.settled_adjustments.map((adj) => adj.id));
+
+          return {
+            ...prev,
+            chronological_total_count:
+              res.chronological_total_count ?? prev.chronological_total_count,
+            chronological_has_more: res.chronological_has_more,
+            chronological_next_cursor: res.chronological_next_cursor,
+            open_expenses: [
+              ...prev.open_expenses,
+              ...res.open_expenses.filter((e) => !seenOpenExp.has(e.id)),
+            ],
+            open_refunds: [
+              ...prev.open_refunds,
+              ...res.open_refunds.filter((r) => !seenOpenRef.has(r.id)),
+            ],
+            open_adjustments: [
+              ...prev.open_adjustments,
+              ...res.open_adjustments.filter((a) => !seenOpenAdj.has(a.id)),
+            ],
+            open_settlements: [
+              ...prev.open_settlements,
+              ...res.open_settlements.filter((s) => !seenOpenSt.has(s.id)),
+            ],
+            settled_items: [
+              ...prev.settled_items,
+              ...res.settled_items.filter((it) => !seenItemIds.has(it.snapshot_id)),
+            ],
+            settled_refunds: [
+              ...prev.settled_refunds,
+              ...res.settled_refunds.filter((rf) => !seenRefundIds.has(rf.snapshot_id)),
+            ],
+            settled_settlements: [
+              ...prev.settled_settlements,
+              ...res.settled_settlements.filter(
+                (st) => !seenStKeys.has(`${st.id}:${st.checkpoint_id || ''}`),
+              ),
+            ],
+            settled_adjustments: [
+              ...prev.settled_adjustments,
+              ...res.settled_adjustments.filter((adj) => !seenAdjIds.has(adj.id)),
+            ],
+          };
+        });
+        setKnownTags((prev) => {
+          const set = new Set(prev);
+          for (const e of res.open_expenses) {
+            for (const t of e.tags) set.add(t);
+          }
+          for (const s of res.settled_items) {
+            for (const t of s.tags) set.add(t);
+          }
+          return Array.from(set).sort();
+        });
+        setKnownCategories((prev) => {
+          const map = new Map<string, string>();
+          for (const c of prev) {
+            map.set(c.toLowerCase(), c);
+          }
+          for (const e of res.open_expenses) {
+            if (e.category) map.set(e.category.toLowerCase(), e.category);
+          }
+          for (const s of res.settled_items) {
+            if (s.category) map.set(s.category.toLowerCase(), s.category);
+          }
+          return Array.from(map.values());
+        });
+        setChronologicalLoadingMore(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setChronologicalLoadMoreError(
+          err instanceof Error ? err.message : 'Failed to load older items.',
+        );
+        setChronologicalLoadingMore(false);
+      });
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    ledgerView,
+    chronologicalLoading,
+    ledger,
+    searchQuery,
+    activeCategory,
+    activeTag,
+    chronologicalLoadingMore,
+  ]);
+
   // Load monthly net spending summary when Spending tab is active.
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending') {
@@ -1554,7 +1972,12 @@ export function App() {
       .getSpending(
         activeGroupId,
         spendingMonth,
-        { category: spendingCategory, tag: spendingTag },
+        {
+          category: spendingCategory,
+          tag: spendingTag,
+          involvedOnly: spendingInvolvedOnly,
+          includeItems: Boolean(spendingCategory || spendingTag),
+        },
         controller.signal,
       )
       .then((res) => {
@@ -1577,14 +2000,65 @@ export function App() {
     activeGroupId,
     tab,
     spendingMonth,
+    spendingInvolvedOnly,
     spendingCategory,
     spendingTag,
     refreshTick,
   ]);
 
-  // Load recurring bills when Settings tab, expense detail, or recurring detail is active.
+  // Load multi-month net spending trends when Spending tab is active.
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending') {
+      return;
+    }
+    const controller = new AbortController();
+    setSpendingTrendsLoading(true);
+    setSpendingTrendsError('');
+    api
+      .getSpendingTrends(
+        activeGroupId,
+        spendingMonth,
+        {
+          months: spendingTrendMonths,
+          category: spendingCategory,
+          tag: spendingTag,
+          involvedOnly: spendingInvolvedOnly,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSpendingTrends(res);
+          setSpendingTrendsLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setSpendingTrendsError(
+            err instanceof Error
+              ? err.message
+              : 'Failed to load spending trends.',
+          );
+          setSpendingTrendsLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    tab,
+    spendingMonth,
+    spendingTrendMonths,
+    spendingInvolvedOnly,
+    spendingCategory,
+    spendingTag,
+    refreshTick,
+  ]);
+
+  // Load recurring bills when Recurring tab, Settings tab (for currency lock), expense detail, or recurring detail is active.
   useEffect(() => {
     const needsRecurring =
+      tab === 'recurring' ||
       tab === 'settings' ||
       selectedExpenseId !== null ||
       selectedRecurringRuleId !== null;
@@ -1676,8 +2150,7 @@ export function App() {
     if (groupId === activeGroupId) {
       if (selectedExpenseId) {
         setSelectedExpenseId(null);
-        applyTabState('ledger');
-        navigate({ kind: 'tab', groupId, tab: 'ledger' });
+        switchTab('ledger', { groupId });
       }
       return;
     }
@@ -1873,7 +2346,7 @@ export function App() {
 
   const runRecurringAction = async (
     ruleId: string,
-    source: 'ledger' | 'settings' | 'recurring',
+    source: 'ledger' | 'recurring',
     action: (groupId: string) => Promise<void>,
     fallbackMsg: string,
     options?: { onError?: (msg: string) => void },
@@ -1891,6 +2364,7 @@ export function App() {
     } else {
       preserveRecurringErrorRef.current = false;
       setRecurringError('');
+      setRecurringStatus('');
     }
     try {
       await action(targetGroupId);
@@ -1911,9 +2385,9 @@ export function App() {
         if (options?.onError) {
           options.onError(msg);
           if (err instanceof ApiError && err.status === 409) {
-            const routeToSettings =
-              source === 'settings' || source === 'recurring' || tabRef.current === 'settings';
-            if (routeToSettings) {
+            const routeToRecurring =
+              source === 'recurring' || tabRef.current === 'recurring';
+            if (routeToRecurring) {
               preserveRecurringErrorRef.current = true;
             } else {
               preserveLedgerErrorRef.current = true;
@@ -1921,9 +2395,9 @@ export function App() {
             bumpRefresh();
           }
         } else {
-          const routeToSettings =
-            source === 'settings' || source === 'recurring' || tabRef.current === 'settings';
-          if (routeToSettings) {
+          const routeToRecurring =
+            source === 'recurring' || tabRef.current === 'recurring';
+          if (routeToRecurring) {
             setRecurringError(msg);
             if (err instanceof ApiError && err.status === 409) {
               preserveRecurringErrorRef.current = true;
@@ -1950,10 +2424,13 @@ export function App() {
     }
   };
 
-  const handleConfirmRecurring = (rule: RecurringRuleDTO, amountMinor: number) => {
-    void runRecurringAction(
+  const handleConfirmRecurring = (
+    rule: RecurringRuleDTO,
+    amountMinor: number,
+  ): Promise<boolean> =>
+    runRecurringAction(
       rule.id,
-      'ledger',
+      'recurring',
       async (gid) => {
         await api.confirmRecurring(gid, rule.id, {
           expected_run_date: rule.next_run_date,
@@ -1962,7 +2439,6 @@ export function App() {
       },
       'Failed to confirm recurring bill.',
     );
-  };
 
   const handleSkipRecurring = (rule: RecurringRuleDTO) => {
     setSkipConfirmError('');
@@ -1977,7 +2453,7 @@ export function App() {
     setSkipConfirmError('');
     const ok = await runRecurringAction(
       rule.id,
-      'ledger',
+      'recurring',
       async (gid) => {
         await api.skipRecurring(gid, rule.id, rule.next_run_date);
       },
@@ -1987,6 +2463,7 @@ export function App() {
     if (ok) {
       setSkipConfirmTarget(null);
       setSkipConfirmError('');
+      setRecurringStatus(`Skipped occurrence due ${formatDateWithYear(rule.next_run_date)}.`);
     }
   };
 
@@ -2031,12 +2508,13 @@ export function App() {
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const order: ActiveTab[] = ['ledger', 'spending', 'activity', 'import', 'settings'];
+    const order: ActiveTab[] = ['ledger', 'spending', 'activity', 'import', 'recurring', 'settings'];
     const refs: Record<ActiveTab, RefObject<HTMLButtonElement | null>> = {
       ledger: ledgerTabRef,
       spending: spendingTabRef,
       activity: activityTabRef,
       import: importTabRef,
+      recurring: recurringTabRef,
       settings: settingsTabRef,
     };
     const idx = order.indexOf(tab);
@@ -2132,7 +2610,9 @@ export function App() {
                 ? 'Activity'
                 : tab === 'import'
                   ? 'Import'
-                  : 'Settings';
+                  : tab === 'recurring'
+                    ? 'Recurring'
+                    : 'Settings';
     document.title = groupName
       ? `${viewLabel} · ${groupName} · SplitLedger`
       : `${viewLabel} · SplitLedger`;
@@ -2488,11 +2968,15 @@ export function App() {
             onOpenExpense={(expenseId) =>
               handleOpenExpense(expenseId, 'recurring', undefined, selectedRecurringRuleId)
             }
+            onConfirmRecurring={handleConfirmRecurring}
+            onSkipRecurring={handleSkipRecurring}
             onStopRecurring={(rule) =>
               setStopConfirmTarget({ rule, source: 'recurring' })
             }
             busyRecurringIds={busyRecurringIds}
             externalError={recurringError}
+            externalStatus={recurringStatus}
+            onClearExternalStatus={() => setRecurringStatus('')}
             onMutated={bumpRefresh}
             onLoadedTitle={setRecurringRuleTitle}
             refreshTick={refreshTick}
@@ -2581,6 +3065,19 @@ export function App() {
                 )}
               </button>
               <button
+                ref={recurringTabRef}
+                id="tab-recurring"
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={tab === 'recurring'}
+                aria-controls="panel-recurring"
+                tabIndex={tab === 'recurring' ? 0 : -1}
+                onClick={() => switchTab('recurring')}
+              >
+                Recurring
+              </button>
+              <button
                 ref={settingsTabRef}
                 id="tab-settings"
                 type="button"
@@ -2626,6 +3123,14 @@ export function App() {
                     }
                     recurringRules={syncedRecurringRules}
                     onBulkEdited={() => bumpRefresh()}
+                    ledgerView={ledgerView}
+                    onChangeLedgerView={handleChangeLedgerView}
+                    chronologicalLoading={chronologicalLoading}
+                    chronologicalLoadingMore={chronologicalLoadingMore}
+                    chronologicalLoadMoreError={chronologicalLoadMoreError}
+                    onLoadMoreChronological={handleLoadMoreChronological}
+                    ledgerViewError={ledgerError}
+                    onRetryLedger={bumpRefresh}
                     showSettled={showSettled}
                     settledLoading={settledLoading}
                     settledLoadingMore={settledLoadingMore}
@@ -2637,15 +3142,9 @@ export function App() {
                     onToggleReaction={handleToggleFeedReaction}
                     onConfirmRefund={handleConfirmFeedRefund}
                     confirmingRefundIds={confirmingRefundIds}
-                    onConfirmRecurring={handleConfirmRecurring}
-                    onSkipRecurring={handleSkipRecurring}
-                    onStopRecurring={(rule) =>
-                      setStopConfirmTarget({ rule, source: 'ledger' })
-                    }
                     onOpenRecurring={(rid, opts) =>
                       handleOpenRecurring(rid, { ...opts, origin: 'ledger' })
                     }
-                    busyRecurringIds={busyRecurringIds}
                   />
                 ) : (
                   <div className="card">
@@ -2660,25 +3159,61 @@ export function App() {
                 <SpendingView
                   groupId={syncedGroup?.id ?? null}
                   groupCurrency={activeGroupCurrency}
+                  currentUserId={user.id}
                   month={spendingMonth}
                   onChangeMonth={handleChangeSpendingMonth}
+                  involvedOnly={spendingInvolvedOnly}
+                  onChangeInvolvedOnly={handleChangeSpendingInvolvedOnly}
                   activeCategory={spendingCategory}
                   activeTag={spendingTag}
-                  onSelectCategory={setSpendingCategory}
-                  onSelectTag={setSpendingTag}
-                  onClearFilters={() => {
-                    setSpendingCategory('');
-                    setSpendingTag('');
-                  }}
+                  onSelectCategory={handleSelectSpendingCategory}
+                  onSelectTag={handleSelectSpendingTag}
+                  onClearFilters={handleClearSpendingFilters}
+                  onOpenExpense={(id) => handleOpenExpense(id, 'spending')}
                   summary={
                     spending &&
                     spending.group_id === activeGroupId &&
-                    spending.month === spendingMonth
+                    spending.month === spendingMonth &&
+                    Boolean(spending.involved_only) === spendingInvolvedOnly
                       ? spending
                       : null
                   }
                   loading={spendingLoading}
                   error={spendingError}
+                  trendMonths={spendingTrendMonths}
+                  onChangeTrendMonths={setSpendingTrendMonths}
+                  trends={
+                    spendingTrends &&
+                    spendingTrends.group_id === activeGroupId &&
+                    spendingTrends.month === spendingMonth &&
+                    spendingTrends.months === spendingTrendMonths &&
+                    Boolean(spendingTrends.involved_only) === spendingInvolvedOnly &&
+                    (spendingTrends.active_category ?? '')
+                      .trim()
+                      .replace(/\s+/g, ' ')
+                      .toLowerCase() ===
+                      spendingCategory.trim().replace(/\s+/g, ' ').toLowerCase() &&
+                    (spendingTrends.active_tag ?? '')
+                      .trim()
+                      .replace(/^#+/, '')
+                      .trim()
+                      .toLowerCase()
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .join('-') ===
+                      spendingTag
+                        .trim()
+                        .replace(/^#+/, '')
+                        .trim()
+                        .toLowerCase()
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .join('-')
+                      ? spendingTrends
+                      : null
+                  }
+                  trendsLoading={spendingTrendsLoading}
+                  trendsError={spendingTrendsError}
                 />
               </div>
             ) : tab === 'activity' ? (
@@ -2733,18 +3268,45 @@ export function App() {
                   </div>
                 )}
               </div>
-            ) : (
-              <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+            ) : tab === 'recurring' ? (
+              <div id="panel-recurring" role="tabpanel" aria-labelledby="tab-recurring">
                 {syncedGroup ? (
-                  <GroupSettingsView
+                  <RecurringView
                     group={syncedGroup}
-                    hasFinancialHistory={hasFinancialHistory}
                     currentUserId={user.id}
                     suggestedTags={
                       groupSuggestions?.groupId === syncedGroup.id
                         ? groupSuggestions.tags
                         : knownTags
                     }
+                    recurringRules={syncedRecurringRules}
+                    recurringLoading={recurringLoading}
+                    recurringError={recurringError}
+                    onOpenRecurring={(rid, opts) =>
+                      handleOpenRecurring(rid, { ...opts, origin: 'recurring' })
+                    }
+                    onStopRecurring={(rule) =>
+                      setStopConfirmTarget({ rule, source: 'recurring' })
+                    }
+                    onRecurringCreated={bumpRefresh}
+                    busyRecurringIds={busyRecurringIds}
+                  />
+                ) : (
+                  <div className="card">
+                    <p className="muted" style={{ margin: 0 }}>
+                      Loading recurring bills…
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+                {syncedGroup ? (
+                  <GroupSettingsView
+                    group={syncedGroup}
+                    hasFinancialHistory={hasFinancialHistory}
+                    recurringRules={syncedRecurringRules}
+                    currentUserId={user.id}
                     onGroupUpdated={(updated) => {
                       setGroups((prev) =>
                         prev.map((g) => (g.id === updated.id ? updated : g)),
@@ -2756,17 +3318,6 @@ export function App() {
                     }}
                     onOpenInvite={() => setInvitePartnerOpen(true)}
                     onOpenAddMember={() => setAddMemberOpen(true)}
-                    recurringRules={syncedRecurringRules}
-                    recurringLoading={recurringLoading}
-                    recurringError={recurringError}
-                    onOpenRecurring={(rid, opts) =>
-                      handleOpenRecurring(rid, { ...opts, origin: 'settings' })
-                    }
-                    onStopRecurring={(rule) =>
-                      setStopConfirmTarget({ rule, source: 'settings' })
-                    }
-                    onRecurringCreated={bumpRefresh}
-                    busyRecurringIds={busyRecurringIds}
                   />
                 ) : (
                   <div className="card">
@@ -2918,8 +3469,8 @@ export function App() {
               </strong>{' '}
               ({formatMinor(skipConfirmTarget.amount_minor, activeGroupCurrency)}) due{' '}
               <strong>{formatDateWithYear(skipConfirmTarget.next_run_date)}</strong>? This will
-              advance the next due date without recording an expense. You can adjust it in
-              recurring bill settings.
+              advance the next due date without recording an expense. You can adjust it in the
+              Recurring tab.
             </>
           ) : null
         }

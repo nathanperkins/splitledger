@@ -17,6 +17,7 @@ import {
 } from '../lib/dates';
 import {
   ACTIVITY_CATEGORY_OPTIONS,
+  ACTIVITY_SOURCE_OPTIONS,
   DEFAULT_ACTIVITY_FILTERS,
   hasActiveActivityFilters,
   type ActivityFilterState,
@@ -26,6 +27,12 @@ import {
   partitionExpenseDiffLines,
   type ExpenseDiffLine,
 } from '../lib/expenseDiff';
+import {
+  actionBadgeClass,
+  formatActivityAgentLabel,
+  formatActivityGroupSummary,
+  groupActivities,
+} from '../lib/activityGrouping';
 import { formatMinor, formatNum, formatSignedMinor } from '../lib/money';
 import { DateBadge, MonthDivider } from './DateBadge';
 import { UserAvatar } from './UserAvatar';
@@ -55,39 +62,6 @@ interface ActivityViewProps {
 }
 
 type JsonRecord = Record<string, unknown>;
-
-function actionBadgeClass(action: string): string {
-  switch (action) {
-    case 'deleted':
-    case 'refund_deleted':
-    case 'recurring_stopped':
-      return 'badge-danger';
-    case 'settled':
-    case 'refund_confirmed':
-    case 'refund_restored':
-    case 'restored':
-    case 'recurring_created':
-    case 'recurring_linked':
-    case 'member_joined':
-      return 'badge-ok';
-    case 'edited':
-    case 'bulk_edited':
-    case 'refund_created':
-    case 'refund_updated':
-    case 'recurring_skipped':
-    case 'recurring_updated':
-    case 'recurring_unlinked':
-    case 'default_split_updated':
-    case 'group_updated':
-      return 'badge-warn';
-    case 'invite_created':
-    case 'member_merged':
-    case 'imported':
-      return 'badge-accent';
-    default:
-      return '';
-  }
-}
 
 function parseJsonRecord(raw: string | undefined): JsonRecord | null {
   if (!raw || !raw.trim()) {
@@ -1468,6 +1442,18 @@ function ActivityDetailPanel({
       { key: 'summary', label: 'Summary', value: activity.summary },
     ];
   }
+  const agentLabel = formatActivityAgentLabel(activity);
+  if (agentLabel) {
+    const clientName = (activity.oauth_client_name ?? '').trim();
+    rows = [
+      ...rows,
+      {
+        key: 'activity_source',
+        label: 'Recorded via',
+        value: clientName ? `AI agent (${clientName})` : 'AI agent (MCP)',
+      },
+    ];
+  }
 
   return (
     <div id={panelId} className="activity-detail-panel">
@@ -1847,6 +1833,7 @@ export function ActivityView({
   const restoringIdsRef = useRef<Set<string>>(new Set());
   const [restoreError, setRestoreError] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState<Set<string>>(() => new Set());
   const [showAllChangesIds, setShowAllChangesIds] = useState<Set<string>>(() => new Set());
   const [filters, setFilters] = useState<ActivityFilterState>(DEFAULT_ACTIVITY_FILTERS);
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -1896,7 +1883,8 @@ export function ActivityView({
       debouncedQuery !== '' ||
       filters.category !== 'all' ||
       filters.actorId !== 'all' ||
-      filters.month !== 'all';
+      filters.month !== 'all' ||
+      filters.source !== 'all';
 
     const controller = new AbortController();
     setLoading(true);
@@ -1910,6 +1898,7 @@ export function ActivityView({
           category: filters.category !== 'all' ? filters.category : undefined,
           actorUserId: filters.actorId !== 'all' ? filters.actorId : undefined,
           month: filters.month !== 'all' ? filters.month : undefined,
+          source: filters.source !== 'all' ? filters.source : undefined,
           tz: currentTimeZoneId(),
         },
         controller.signal,
@@ -1957,6 +1946,7 @@ export function ActivityView({
     filters.category,
     filters.actorId,
     filters.month,
+    filters.source,
   ]);
 
   useEffect(() => {
@@ -2047,6 +2037,15 @@ export function ActivityView({
     return serverMonthOptions;
   }, [serverMonthOptions, filters.month]);
 
+  const feedEntries = useMemo(
+    () =>
+      groupActivities(activities, {
+        members: memberNames,
+        groupCurrency,
+      }),
+    [activities, memberNames, groupCurrency],
+  );
+
   const isFiltered = hasActiveActivityFilters(filters);
 
   if (!hasLoadedOnce && loading) {
@@ -2101,6 +2100,7 @@ export function ActivityView({
           category: filters.category !== 'all' ? filters.category : undefined,
           actorUserId: filters.actorId !== 'all' ? filters.actorId : undefined,
           month: filters.month !== 'all' ? filters.month : undefined,
+          source: filters.source !== 'all' ? filters.source : undefined,
           tz: currentTimeZoneId(),
         },
         controller.signal,
@@ -2147,6 +2147,18 @@ export function ActivityView({
         next.delete(id);
       } else {
         next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleGroupExpanded = (groupKey: string) => {
+    setExpandedGroupKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) {
+        next.delete(groupKey);
+      } else {
+        next.add(groupKey);
       }
       return next;
     });
@@ -2263,6 +2275,30 @@ export function ActivityView({
               </button>
             ))}
           </div>
+          <div
+            className="activity-source-filter"
+            role="group"
+            aria-label="Filter by source"
+          >
+            <span className="activity-source-label" aria-hidden="true">
+              Source
+            </span>
+            <div className="activity-source-track">
+              {ACTIVITY_SOURCE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className="chip activity-source-chip"
+                  aria-pressed={filters.source === opt.value}
+                  onClick={() =>
+                    setFilters((prev) => ({ ...prev, source: opt.value }))
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <span className="visually-hidden" role="status" aria-live="polite">
             {liveStatusMessage}
           </span>
@@ -2327,77 +2363,78 @@ export function ActivityView({
         </div>
       ) : (
         (() => {
-          let prevYearMonth = '';
-          return activities.map((a) => {
-          const ym = getEventYearMonth(a.created_at);
-          const showMonthDivider = ym !== '' && ym !== prevYearMonth;
-          if (ym) {
-            prevYearMonth = ym;
-          }
-          const badgeClass = actionBadgeClass(a.action);
-          const isRestoring = restoringIds.has(a.id);
-          const isExpanded = expandedIds.has(a.id);
-          const panelId = `activity-details-${a.id}`;
-          const isRefund = isRefundActivity(a);
-          const isBulkEdited = a.entity_type === 'expense' && a.action === 'bulk_edited';
-          const isExpense = a.entity_type === 'expense' && !isRefund && !isBulkEdited;
-          const isExpenseEdited = isExpense && a.action === 'edited';
-          const isImportBatch = isImportBatchActivity(a);
-          const hasAuditJson = Boolean(
-            (a.before_json && a.before_json.trim()) ||
-              (a.after_json && a.after_json.trim()),
-          );
-          const inlineDiffLines = isExpenseEdited
-            ? buildExpenseDiffLines(a.before_json, a.after_json, {
-                members: memberNames,
-                groupCurrency,
-                headline: a.summary,
-              })
-            : [];
-          const inlineDiffPartition =
-            inlineDiffLines.length > 0 ? partitionExpenseDiffLines(inlineDiffLines) : null;
-          const showAllChanges = showAllChangesIds.has(a.id);
-          const diffMoreId = `activity-diff-more-${a.id}`;
-          const refundParentId = isRefund
-            ? extractParentExpenseId(
-                a,
-                parseJsonRecord(a.before_json),
-                parseJsonRecord(a.after_json),
-              )
-            : null;
-          const rowLeadContent = (
-            <span className="activity-lead">
-              <DateBadge date={a.created_at} />
-              <span className="activity-main">
-                <span className="flex-wrap">
-                  <span className={`badge ${badgeClass}`}>
-                    {a.action.replaceAll('_', ' ')}
+          const renderActivityRow = (a: ActivityLogDTO, isNested = false) => {
+            const badgeClass = actionBadgeClass(a.action);
+            const isRestoring = restoringIds.has(a.id);
+            const isExpanded = expandedIds.has(a.id);
+            const panelId = `activity-details-${a.id}`;
+            const isRefund = isRefundActivity(a);
+            const isBulkEdited = a.entity_type === 'expense' && a.action === 'bulk_edited';
+            const isExpense = a.entity_type === 'expense' && !isRefund && !isBulkEdited;
+            const isExpenseEdited = isExpense && a.action === 'edited';
+            const isImportBatch = isImportBatchActivity(a);
+            const hasAuditJson = Boolean(
+              (a.before_json && a.before_json.trim()) ||
+                (a.after_json && a.after_json.trim()),
+            );
+            const inlineDiffLines = isExpenseEdited
+              ? buildExpenseDiffLines(a.before_json, a.after_json, {
+                  members: memberNames,
+                  groupCurrency,
+                  headline: a.summary,
+                })
+              : [];
+            const inlineDiffPartition =
+              inlineDiffLines.length > 0 ? partitionExpenseDiffLines(inlineDiffLines) : null;
+            const showAllChanges = showAllChangesIds.has(a.id);
+            const diffMoreId = `activity-diff-more-${a.id}`;
+            const refundParentId = isRefund
+              ? extractParentExpenseId(
+                  a,
+                  parseJsonRecord(a.before_json),
+                  parseJsonRecord(a.after_json),
+                )
+              : null;
+            const agentLabel = formatActivityAgentLabel(a);
+            const rowLeadContent = (
+              <span className="activity-lead">
+                <DateBadge date={a.created_at} />
+                <span className="activity-main">
+                  <span className="flex-wrap">
+                    <span className={`badge ${badgeClass}`}>
+                      {a.action.replaceAll('_', ' ')}
+                    </span>
+                    <span className="activity-summary">{a.summary}</span>
                   </span>
-                  <span className="activity-summary">{a.summary}</span>
-                </span>
-                <span className="activity-meta">
-                  by{' '}
-                  <span className="avatar-inline-meta">
-                    <UserAvatar
-                      size="sm"
-                      user={
-                        membersById.get(a.actor_user_id) ?? {
-                          id: a.actor_user_id,
-                          name: a.actor_name || 'Member',
+                  <span className="activity-meta">
+                    by{' '}
+                    <span className="avatar-inline-meta">
+                      <UserAvatar
+                        size="sm"
+                        user={
+                          membersById.get(a.actor_user_id) ?? {
+                            id: a.actor_user_id,
+                            name: a.actor_name || 'Member',
+                          }
                         }
-                      }
-                    />
-                    <span>{a.actor_name || 'Member'}</span>
+                      />
+                      <span>{a.actor_name || 'Member'}</span>
+                    </span>
+                    {agentLabel && (
+                      <span
+                        className="badge activity-agent-badge"
+                        title={agentLabel}
+                      >
+                        {agentLabel}
+                      </span>
+                    )}
                   </span>
                 </span>
               </span>
-            </span>
-          );
+            );
 
-          return (
-            <Fragment key={a.id}>
-              {showMonthDivider && <MonthDivider yearMonth={ym} />}
-              <article className="activity-row">
+            return (
+              <article className={`activity-row${isNested ? ' activity-row-nested' : ''}`}>
                 {isImportBatch ? (
                   <button
                     type="button"
@@ -2520,28 +2557,130 @@ export function ActivityView({
                     )}
                   </div>
                 )}
-            {isExpanded && (
-              <ActivityDetailPanel
-                groupId={groupId}
-                activity={a}
-                panelId={panelId}
-                groupCurrency={groupCurrency}
-                memberNames={memberNames}
-                totalMemberCount={members.length}
-                settlementsById={settlementsById}
-                checkpointsBySettlementId={checkpointsBySettlementId}
-                onOpenExpense={onOpenExpense}
-                onOpenSettlement={onOpenSettlement}
-                onViewLedger={onViewLedger}
-                onViewRecurring={onViewRecurring}
-                onOpenRecurring={onOpenRecurring}
-              />
-            )}
+                {isExpanded && (
+                  <ActivityDetailPanel
+                    groupId={groupId}
+                    activity={a}
+                    panelId={panelId}
+                    groupCurrency={groupCurrency}
+                    memberNames={memberNames}
+                    totalMemberCount={members.length}
+                    settlementsById={settlementsById}
+                    checkpointsBySettlementId={checkpointsBySettlementId}
+                    onOpenExpense={onOpenExpense}
+                    onOpenSettlement={onOpenSettlement}
+                    onViewLedger={onViewLedger}
+                    onViewRecurring={onViewRecurring}
+                    onOpenRecurring={onOpenRecurring}
+                  />
+                )}
               </article>
-            </Fragment>
-          );
-        });
-      })()
+            );
+          };
+
+          let prevYearMonth = '';
+          return feedEntries.map((entry) => {
+            const entryDate =
+              entry.kind === 'group' ? entry.newest_created_at : entry.item.created_at;
+            const ym = getEventYearMonth(entryDate);
+            const showMonthDivider = ym !== '' && ym !== prevYearMonth;
+            if (ym) {
+              prevYearMonth = ym;
+            }
+
+            if (entry.kind === 'single') {
+              return (
+                <Fragment key={entry.key}>
+                  {showMonthDivider && <MonthDivider yearMonth={ym} />}
+                  {renderActivityRow(entry.item)}
+                </Fragment>
+              );
+            }
+
+            const isGroupExpanded = expandedGroupKeys.has(entry.key);
+            const groupListId = `activity-group-items-${entry.items[0].id}`;
+            const groupSummary = formatActivityGroupSummary(entry);
+            const groupAgentLabel = formatActivityAgentLabel(entry);
+
+            return (
+              <Fragment key={entry.key}>
+                {showMonthDivider && <MonthDivider yearMonth={ym} />}
+                <article
+                  className="activity-row activity-group-card"
+                  data-activity-count={entry.count}
+                >
+                  <div className="activity-top">
+                    <span className="activity-lead">
+                      <DateBadge date={entry.newest_created_at} />
+                      <span className="activity-main">
+                        <span className="flex-wrap">
+                          <span className={`badge ${entry.badge_class}`}>
+                            {entry.count}× {entry.action_label}
+                          </span>
+                          <span className="activity-summary">{groupSummary}</span>
+                        </span>
+                        <span className="activity-meta">
+                          by{' '}
+                          <span className="avatar-inline-meta">
+                            <UserAvatar
+                              size="sm"
+                              user={
+                                membersById.get(entry.actor_user_id) ?? {
+                                  id: entry.actor_user_id,
+                                  name: entry.actor_name,
+                                }
+                              }
+                            />
+                            <span>{entry.actor_name}</span>
+                          </span>
+                          {groupAgentLabel && (
+                            <span
+                              className="badge activity-agent-badge"
+                              title={groupAgentLabel}
+                            >
+                              {groupAgentLabel}
+                            </span>
+                          )}
+                        </span>
+                        {entry.shared_highlight && (
+                          <span className="activity-group-highlight">
+                            {entry.shared_highlight}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    <div className="activity-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm activity-group-toggle"
+                        aria-expanded={isGroupExpanded}
+                        aria-controls={groupListId}
+                        aria-label={`${isGroupExpanded ? 'Hide' : `Show ${entry.count}`} items for ${groupSummary}`}
+                        onClick={() => toggleGroupExpanded(entry.key)}
+                      >
+                        {isGroupExpanded ? 'Hide items' : `Show ${entry.count} items`}
+                      </button>
+                    </div>
+                  </div>
+                  {isGroupExpanded && (
+                    <div
+                      id={groupListId}
+                      className="activity-group-children"
+                      role="list"
+                      aria-label={`${entry.count} grouped activity items`}
+                    >
+                      {entry.items.map((child) => (
+                        <div key={child.id} className="activity-group-child" role="listitem">
+                          {renderActivityRow(child, true)}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </article>
+              </Fragment>
+            );
+          });
+        })()
       )}
       {hasMore && !loading && (
         <div className="activity-load-more-wrap">

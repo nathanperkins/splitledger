@@ -303,7 +303,18 @@ func (s *Service) NotifyGroup(ctx context.Context, groupID, actorUserID string, 
 // NotifyGroupWithURL delivers msg to every push subscription owned by members of groupID
 // except actorUserID (never self-notifies). When urlForUser is non-nil, each recipient's
 // click target URL is resolved dynamically and validated as same-origin relative.
+// It detaches from caller cancellation so post-commit pushes still finish reliably while staying bounded.
 func (s *Service) NotifyGroupWithURL(ctx context.Context, groupID, actorUserID string, msg Message, urlForUser func(userID string) string) {
+	s.notifyGroupWithURL(ctx, groupID, actorUserID, msg, urlForUser, true)
+}
+
+// NotifyGroupWithURLContext behaves like NotifyGroupWithURL but respects ctx cancellation
+// and deadlines while still applying the service's per-call timeout upper bound.
+func (s *Service) NotifyGroupWithURLContext(ctx context.Context, groupID, actorUserID string, msg Message, urlForUser func(userID string) string) {
+	s.notifyGroupWithURL(ctx, groupID, actorUserID, msg, urlForUser, false)
+}
+
+func (s *Service) notifyGroupWithURL(ctx context.Context, groupID, actorUserID string, msg Message, urlForUser func(userID string) string, detachCancel bool) {
 	if !s.Enabled() {
 		return
 	}
@@ -312,8 +323,11 @@ func (s *Service) NotifyGroupWithURL(ctx context.Context, groupID, actorUserID s
 	}
 	overallTimeout, perSubTimeout, deleteTimeout := s.timeouts()
 
-	// Detach from caller cancellation so post-commit pushes still finish reliably while staying bounded.
-	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), overallTimeout)
+	baseCtx := ctx
+	if detachCancel {
+		baseCtx = context.WithoutCancel(ctx)
+	}
+	notifyCtx, cancel := context.WithTimeout(baseCtx, overallTimeout)
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {

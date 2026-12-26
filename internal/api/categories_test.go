@@ -337,6 +337,212 @@ func TestExpenseCategoriesAutoSuggestPatchInvariantAndLedgerFilter(t *testing.T)
 	}
 }
 
+func TestSettledExpenseCategoryEditDisplayAndRollups(t *testing.T) {
+	ts, sessions, _, alex, sam, eve, _, _ := setupRefundAPITest(t)
+
+	// Create a 3-member group (Alex, Sam, Eve) so we can test both caller-involved and non-caller settled views.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":           "Track Crew",
+		"member_ids":     []string{sam.ID, eve.ID},
+		"simplify_debts": false,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create 3-member group = %d body=%s", resp.StatusCode, string(body))
+	}
+	var grp GroupDetailDTO
+	if err := json.Unmarshal(body, &grp); err != nil {
+		t.Fatalf("decode group: %v", err)
+	}
+
+	// Add custom category "Racing".
+	withRacing := append(ledger.DefaultCategories(), "Racing")
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+grp.ID, map[string]any{
+		"categories": withRacing,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("add Racing category = %d body=%s", resp.StatusCode, string(body))
+	}
+
+	// Create an expense between Alex and Sam only (Eve is not involved) with initial category "Other".
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+grp.ID+"/expenses", map[string]any{
+		"description":     "Track Day Registration",
+		"category":        "Other",
+		"expense_date":    "2026-12-01",
+		"amount_minor":    10000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create expense = %d body=%s", resp.StatusCode, string(body))
+	}
+	var exp ExpenseDetailDTO
+	if err := json.Unmarshal(body, &exp); err != nil {
+		t.Fatalf("decode expense: %v", err)
+	}
+
+	// Settle up between Sam and Alex so Alex gets a checkpoint snapshot with Category "Other".
+	resp, body = doRefundReq(t, ts, sessions, sam.ID, http.MethodPost, "/api/groups/"+grp.ID+"/settlements", map[string]any{
+		"from_user_id": sam.ID,
+		"to_user_id":   alex.ID,
+		"amount_minor": 5000,
+		"method":       "venmo",
+		"settled_date": "2026-12-05",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("settle status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var settleResp struct {
+		NewCheckpoints []UserCheckpointDTO `json:"new_checkpoints"`
+	}
+	if err := json.Unmarshal(body, &settleResp); err != nil {
+		t.Fatalf("decode settlement response: %v", err)
+	}
+	var alexCPID string
+	for _, cp := range settleResp.NewCheckpoints {
+		if cp.UserID == alex.ID {
+			alexCPID = cp.ID
+		}
+	}
+	if alexCPID == "" {
+		t.Fatalf("expected Alex checkpoint in %+v", settleResp.NewCheckpoints)
+	}
+
+	// Edit the settled expense's category from "Other" to "Racing" via single-item PATCH.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+grp.ID+"/expenses/"+exp.ID, map[string]any{
+		"category": "Racing",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH settled expense category = %d body=%s", resp.StatusCode, string(body))
+	}
+
+	// 1. ItemDetailView reflects live Category="Racing" while preserving immutable LatestSnapshot.Category="Other".
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+grp.ID+"/expenses/"+exp.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET expense detail = %d body=%s", resp.StatusCode, string(body))
+	}
+	var detail ExpenseDetailDTO
+	if err := json.Unmarshal(body, &detail); err != nil {
+		t.Fatalf("decode expense detail: %v", err)
+	}
+	if detail.Category != "Racing" {
+		t.Fatalf("expense detail Category = %q, want Racing", detail.Category)
+	}
+	if detail.LatestSnapshot == nil || detail.LatestSnapshot.Category != "Other" {
+		t.Fatalf("LatestSnapshot.Category = %+v, want immutable snapshot category Other", detail.LatestSnapshot)
+	}
+
+	// 2. LedgerFeed for involved caller (Alex) and non-participant (Eve) both show "Racing" and filter/search cleanly.
+	for _, tc := range []struct {
+		name           string
+		userID         string
+		callerInvolved bool
+	}{
+		{name: "caller_involved", userID: alex.ID, callerInvolved: true},
+		{name: "non_participant", userID: eve.ID, callerInvolved: false},
+	} {
+		t.Run("ledger_"+tc.name, func(t *testing.T) {
+			r, b := doRefundReq(t, ts, sessions, tc.userID, http.MethodGet, "/api/groups/"+grp.ID+"/ledger?include_settled=true", nil)
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("GET ledger = %d body=%s", r.StatusCode, string(b))
+			}
+			var led LedgerResponse
+			if err := json.Unmarshal(b, &led); err != nil {
+				t.Fatalf("decode ledger: %v", err)
+			}
+			if len(led.SettledItems) != 1 {
+				t.Fatalf("settled items len = %d, want 1 (%+v)", len(led.SettledItems), led.SettledItems)
+			}
+			item := led.SettledItems[0]
+			if item.ExpenseID != exp.ID || item.Category != "Racing" || item.CallerInvolved != tc.callerInvolved {
+				t.Fatalf("unexpected settled item: %+v (want expense=%s category=Racing callerInvolved=%v)", item, exp.ID, tc.callerInvolved)
+			}
+
+			// ?category=Racing matches
+			r, b = doRefundReq(t, ts, sessions, tc.userID, http.MethodGet, "/api/groups/"+grp.ID+"/ledger?include_settled=true&category=Racing", nil)
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("GET ledger?category=Racing = %d body=%s", r.StatusCode, string(b))
+			}
+			var ledCatRacing LedgerResponse
+			if err := json.Unmarshal(b, &ledCatRacing); err != nil {
+				t.Fatalf("decode ledger?category=Racing: %v", err)
+			}
+			if len(ledCatRacing.SettledItems) != 1 || ledCatRacing.SettledItems[0].ExpenseID != exp.ID {
+				t.Fatalf("ledger?category=Racing settled items = %+v, want [%s]", ledCatRacing.SettledItems, exp.ID)
+			}
+
+			// ?category=Other does not match
+			r, b = doRefundReq(t, ts, sessions, tc.userID, http.MethodGet, "/api/groups/"+grp.ID+"/ledger?include_settled=true&category=Other", nil)
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("GET ledger?category=Other = %d body=%s", r.StatusCode, string(b))
+			}
+			var ledCatOther LedgerResponse
+			if err := json.Unmarshal(b, &ledCatOther); err != nil {
+				t.Fatalf("decode ledger?category=Other: %v", err)
+			}
+			if len(ledCatOther.SettledItems) != 0 {
+				t.Fatalf("ledger?category=Other settled items = %+v, want empty", ledCatOther.SettledItems)
+			}
+
+			// ?q=Racing matches
+			r, b = doRefundReq(t, ts, sessions, tc.userID, http.MethodGet, "/api/groups/"+grp.ID+"/ledger?include_settled=true&q=Racing", nil)
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("GET ledger?q=Racing = %d body=%s", r.StatusCode, string(b))
+			}
+			var ledQRacing LedgerResponse
+			if err := json.Unmarshal(b, &ledQRacing); err != nil {
+				t.Fatalf("decode ledger?q=Racing: %v", err)
+			}
+			if len(ledQRacing.SettledItems) != 1 || ledQRacing.SettledItems[0].ExpenseID != exp.ID {
+				t.Fatalf("ledger?q=Racing settled items = %+v, want [%s]", ledQRacing.SettledItems, exp.ID)
+			}
+		})
+	}
+
+	// 3. SettlementDetailView returns updated category on Expenses and in Spending rollups.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+grp.ID+"/settlements/checkpoints/"+alexCPID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET settlement detail = %d body=%s", resp.StatusCode, string(body))
+	}
+	var sd SettlementCheckpointDetailResponse
+	if err := json.Unmarshal(body, &sd); err != nil {
+		t.Fatalf("decode settlement detail: %v", err)
+	}
+	if len(sd.Expenses) != 1 || sd.Expenses[0].ExpenseID != exp.ID || sd.Expenses[0].Category != "Racing" {
+		t.Fatalf("settlement detail expenses = %+v, want 1 Racing expense (%s)", sd.Expenses, exp.ID)
+	}
+	if !slices.Equal(sd.Spending.AvailableCategories, []string{"Racing"}) {
+		t.Fatalf("settlement detail AvailableCategories = %v, want [Racing]", sd.Spending.AvailableCategories)
+	}
+	if len(sd.Spending.ByCategory) != 1 || sd.Spending.ByCategory[0].Category != "Racing" || sd.Spending.ByCategory[0].NetSpendMinor != 10000 {
+		t.Fatalf("settlement detail ByCategory = %+v, want [{Category:Racing NetSpendMinor:10000}]", sd.Spending.ByCategory)
+	}
+
+	// ?category=Racing filter on settlement detail matches, ?category=Other yields zero spend.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+grp.ID+"/settlements/checkpoints/"+alexCPID+"?category=Racing", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET settlement detail?category=Racing = %d body=%s", resp.StatusCode, string(body))
+	}
+	var sdRacing SettlementCheckpointDetailResponse
+	if err := json.Unmarshal(body, &sdRacing); err != nil {
+		t.Fatalf("decode settlement detail?category=Racing: %v", err)
+	}
+	if sdRacing.Spending.GrossSpendMinor != 10000 {
+		t.Fatalf("settlement detail?category=Racing GrossSpendMinor = %d, want 10000", sdRacing.Spending.GrossSpendMinor)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+grp.ID+"/settlements/checkpoints/"+alexCPID+"?category=Other", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET settlement detail?category=Other = %d body=%s", resp.StatusCode, string(body))
+	}
+	var sdOther SettlementCheckpointDetailResponse
+	if err := json.Unmarshal(body, &sdOther); err != nil {
+		t.Fatalf("decode settlement detail?category=Other: %v", err)
+	}
+	if sdOther.Spending.GrossSpendMinor != 0 {
+		t.Fatalf("settlement detail?category=Other GrossSpendMinor = %d, want 0", sdOther.Spending.GrossSpendMinor)
+	}
+}
+
 func TestSpendingByCategoryAndInteractiveFilters(t *testing.T) {
 	ts, sessions, _, alex, _, _, gA, _ := setupRefundAPITest(t)
 

@@ -29,11 +29,25 @@ export const ACTIVITY_CATEGORY_OPTIONS: readonly ActivityCategoryOption[] = [
   { value: 'comments', label: 'Comments' },
 ] as const;
 
+export type ActivitySourceFilter = 'all' | 'web' | 'mcp';
+
+export interface ActivitySourceOption {
+  value: ActivitySourceFilter;
+  label: string;
+}
+
+export const ACTIVITY_SOURCE_OPTIONS: readonly ActivitySourceOption[] = [
+  { value: 'all', label: 'All' },
+  { value: 'web', label: 'Manual' },
+  { value: 'mcp', label: 'AI' },
+] as const;
+
 export interface ActivityFilterState {
   query: string;
   category: ActivityCategory;
   actorId: string;
   month: string;
+  source: ActivitySourceFilter;
 }
 
 export const DEFAULT_ACTIVITY_FILTERS: ActivityFilterState = {
@@ -41,6 +55,7 @@ export const DEFAULT_ACTIVITY_FILTERS: ActivityFilterState = {
   category: 'all',
   actorId: 'all',
   month: 'all',
+  source: 'all',
 };
 
 export interface ActivityMemberOption {
@@ -140,7 +155,8 @@ export function hasActiveActivityFilters(filters: ActivityFilterState): boolean 
     filters.query.trim() !== '' ||
     filters.category !== 'all' ||
     filters.actorId !== 'all' ||
-    filters.month !== 'all'
+    filters.month !== 'all' ||
+    filters.source !== 'all'
   );
 }
 
@@ -241,7 +257,7 @@ function buildActivitySearchText(
   activity: Pick<
     ActivityLogDTO,
     'summary' | 'actor_name' | 'action' | 'before_json' | 'after_json'
-  >,
+  > & { oauth_client_name?: string | null },
 ): string {
   const parts: string[] = [];
   if (activity.summary) {
@@ -252,6 +268,9 @@ function buildActivitySearchText(
   }
   if (activity.action) {
     parts.push(activity.action.replaceAll('_', ' ').toLowerCase());
+  }
+  if (activity.oauth_client_name && activity.oauth_client_name.trim()) {
+    parts.push(activity.oauth_client_name.trim().toLowerCase());
   }
   appendSafeJsonSearchParts(activity.after_json, parts);
   appendSafeJsonSearchParts(activity.before_json, parts);
@@ -279,8 +298,9 @@ export function filterIndexedActivities(
   const hasActor = filters.actorId !== 'all';
   const targetActorId = filters.actorId.trim();
   const hasMonth = filters.month !== 'all';
+  const hasSource = filters.source !== 'all';
 
-  if (!needle && !hasCategory && !hasActor && !hasMonth) {
+  if (!needle && !hasCategory && !hasActor && !hasMonth && !hasSource) {
     return indexed.map((entry) => entry.activity);
   }
 
@@ -295,6 +315,15 @@ export function filterIndexedActivities(
     if (hasMonth && entry.yearMonth !== filters.month) {
       continue;
     }
+    if (hasSource) {
+      const rawSource = (entry.activity.source ?? '').trim().toLowerCase();
+      if (filters.source === 'mcp' && rawSource !== 'mcp') {
+        continue;
+      }
+      if (filters.source === 'web' && rawSource !== 'web' && rawSource !== '') {
+        continue;
+      }
+    }
     if (needle && !entry.searchText.includes(needle)) {
       continue;
     }
@@ -307,7 +336,7 @@ export function matchesActivitySearch(
   activity: Pick<
     ActivityLogDTO,
     'summary' | 'actor_name' | 'action' | 'before_json' | 'after_json'
-  >,
+  > & { oauth_client_name?: string | null },
   rawQuery: string,
 ): boolean {
   const needle = rawQuery.trim().toLowerCase();
