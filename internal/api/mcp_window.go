@@ -42,6 +42,7 @@ type mcpVisibilityWindow struct {
 	historyDays             int
 	rollingCutoffDate       string
 	hasSettlementLine       bool
+	callerLatestCP          *sqlc.UserCheckpoint
 	callerLatestExpSnap     map[string]sqlc.ExpenseUserSnapshot
 	callerLatestRefundSnap  map[string]sqlc.RefundUserSnapshot
 	allExpSnapsByExpUser    map[string]map[string]sqlc.ExpenseUserSnapshot
@@ -81,6 +82,11 @@ func (s *server) loadMCPVisibilityWindowTx(
 	})
 	if err != nil {
 		return nil, err
+	}
+	var callerLatestCP *sqlc.UserCheckpoint
+	if len(cpRows) > 0 {
+		latest := cpRows[0]
+		callerLatestCP = &latest
 	}
 	allGroupCPs, err := q.ListGroupCheckpoints(ctx, groupID)
 	if err != nil {
@@ -166,6 +172,7 @@ func (s *server) loadMCPVisibilityWindowTx(
 		historyDays:             days,
 		rollingCutoffDate:       cutoff,
 		hasSettlementLine:       len(cpRows) > 0,
+		callerLatestCP:          callerLatestCP,
 		callerLatestExpSnap:     callerLatestExpSnap,
 		callerLatestRefundSnap:  callerLatestRefundSnap,
 		allExpSnapsByExpUser:    allExpSnapsByExpUser,
@@ -277,6 +284,13 @@ func mcpGroupLedgerURL(publicURL, groupID string) string {
 		return ""
 	}
 	return publicURL + "/groups/" + url.PathEscape(groupID) + "/ledger"
+}
+
+func mcpGroupActivityURL(publicURL, groupID string) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + "/groups/" + url.PathEscape(groupID) + "/activity"
 }
 
 func mcpGroupSettingsURL(publicURL, groupID string) string {
@@ -404,6 +418,16 @@ func mcpOutsideWindowResult(publicURL, groupID, expenseID string, win mcpWindowM
 		extra["url"] = link
 	}
 	return mcpErrorResult("outside_mcp_window", mcpOutsideWindowMessage(win), extra)
+}
+
+func mcpOutsideWindowLedgerResult(publicURL, groupID, msg string, win mcpWindowMeta) (*mcp.CallToolResult, any, error) {
+	extra := map[string]any{
+		"mcp_window": win,
+	}
+	if link := mcpGroupLedgerURL(publicURL, groupID); link != "" {
+		extra["url"] = link
+	}
+	return mcpErrorResult("outside_mcp_window", msg, extra)
 }
 
 func mcpInsufficientScopeResult(requiredScope string) (*mcp.CallToolResult, any, error) {
@@ -613,9 +637,11 @@ func normalizeMCPLimit(limit int) int {
 }
 
 type mcpCursorPayload struct {
-	Date      string `json:"d"`
-	CreatedAt string `json:"c"`
-	ID        string `json:"i"`
+	SortBy      string `json:"s,omitempty"`
+	AmountMinor *int64 `json:"a,omitempty"`
+	Date        string `json:"d"`
+	CreatedAt   string `json:"c"`
+	ID          string `json:"i"`
 }
 
 func encodeMCPCursor(date, createdAt, id string) string {
@@ -627,7 +653,23 @@ func encodeMCPCursor(date, createdAt, id string) string {
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
+func encodeMCPAmountCursor(amountMinor int64, date, createdAt, id string) string {
+	amt := amountMinor
+	raw, _ := json.Marshal(mcpCursorPayload{
+		SortBy:      "amount",
+		AmountMinor: &amt,
+		Date:        date,
+		CreatedAt:   createdAt,
+		ID:          id,
+	})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
 func decodeMCPCursor(cursor string) (*mcpCursorPayload, error) {
+	return decodeMCPCursorForSort(cursor, "date")
+}
+
+func decodeMCPCursorForSort(cursor, sortBy string) (*mcpCursorPayload, error) {
 	trimmed := strings.TrimSpace(cursor)
 	if trimmed == "" {
 		return nil, nil
@@ -639,6 +681,15 @@ func decodeMCPCursor(cursor string) (*mcpCursorPayload, error) {
 	var payload mcpCursorPayload
 	if err := json.Unmarshal(raw, &payload); err != nil || payload.Date == "" || payload.CreatedAt == "" || payload.ID == "" {
 		return nil, errors.New("invalid pagination cursor")
+	}
+	if sortBy == "amount" {
+		if payload.SortBy != "amount" || payload.AmountMinor == nil {
+			return nil, errors.New("pagination cursor does not match sort_by=\"amount\"")
+		}
+	} else {
+		if (payload.SortBy != "" && payload.SortBy != "date") || payload.AmountMinor != nil {
+			return nil, errors.New("pagination cursor does not match sort_by=\"date\"")
+		}
 	}
 	return &payload, nil
 }
@@ -653,6 +704,47 @@ func cmpMCPKeyset(date, createdAt, id string, cur *mcpCursorPayload) int {
 		return strings.Compare(createdAt, cur.CreatedAt)
 	}
 	return strings.Compare(id, cur.ID)
+}
+
+// cmpMCPAmountKeyset compares an item's (amount_minor, date, created_at, id) against an amount cursor key
+// in descending sort order: returns <0 when item comes strictly AFTER cursor.
+func cmpMCPAmountKeyset(amountMinor int64, date, createdAt, id string, cur *mcpCursorPayload) int {
+	if cur.AmountMinor != nil && amountMinor != *cur.AmountMinor {
+		if amountMinor < *cur.AmountMinor {
+			return -1
+		}
+		return 1
+	}
+	return cmpMCPKeyset(date, createdAt, id, cur)
+}
+
+type mcpActivityCursorPayload struct {
+	CreatedAt string `json:"c"`
+	ID        string `json:"i"`
+}
+
+func encodeMCPActivityCursor(createdAt, id string) string {
+	raw, _ := json.Marshal(mcpActivityCursorPayload{
+		CreatedAt: createdAt,
+		ID:        id,
+	})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeMCPActivityCursor(cursor string) (*mcpActivityCursorPayload, error) {
+	trimmed := strings.TrimSpace(cursor)
+	if trimmed == "" {
+		return nil, nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(trimmed)
+	if err != nil {
+		return nil, errors.New("invalid pagination cursor")
+	}
+	var payload mcpActivityCursorPayload
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.CreatedAt == "" || payload.ID == "" {
+		return nil, errors.New("invalid pagination cursor")
+	}
+	return &payload, nil
 }
 
 // sanitizeMCPHistory strips receipt_uri keys recursively from before_json/after_json

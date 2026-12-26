@@ -77,9 +77,9 @@ func TestMCPUICardsToolMetaAndResources(t *testing.T) {
 	wantBindings := map[string]string{
 		"get_group_summary":    "ui://splitledger/balance-summary.html",
 		"get_monthly_spending": "ui://splitledger/monthly-spending.html",
-		"add_expense":          "ui://splitledger/expense-confirmation.html",
-		"update_expense":       "ui://splitledger/expense-confirmation.html",
-		"add_refund":           "ui://splitledger/expense-confirmation.html",
+		"add_expenses":         "ui://splitledger/expense-confirmation.html",
+		"update_expenses":      "ui://splitledger/expense-confirmation.html",
+		"add_refunds":          "ui://splitledger/expense-confirmation.html",
 	}
 	seenBound := map[string]bool{}
 	for _, tool := range toolsRes.Tools {
@@ -378,41 +378,54 @@ func TestMCPUIBoundToolsPreserveJSONTextContent(t *testing.T) {
 	today := time.Now().UTC().Format("2006-01-02")
 	month := today[:7]
 
-	// 1. add_expense (callTool asserts structuredContent is nil/empty and Content[0] is valid JSON TextContent).
-	_, added := h.callTool(t, h.alexToken, "add_expense", map[string]any{
+	// 1. add_expenses (callTool asserts structuredContent is nil/empty and Content[0] is valid JSON TextContent).
+	_, added := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
 		"group_id": groupResp.ID,
-		"payee":    "Corner Bakery",
-		"amount":   "24.00",
-		"paid_by":  "Alex",
-		"date":     today,
-		"category": "Dining",
-		"tags":     []string{"breakfast"},
+		"expenses": []map[string]any{{
+			"payee":    "Corner Bakery",
+			"amount":   "24.00",
+			"paid_by":  "Alex",
+			"date":     today,
+			"category": "Dining",
+			"tags":     []string{"breakfast"},
+		}},
 	})
-	expID, _ := added["id"].(string)
-	if added["status"] != "created" || expID == "" {
-		t.Fatalf("add_expense unexpected payload: %+v", added)
+	addResults, _ := added["results"].([]any)
+	if len(addResults) != 1 {
+		t.Fatalf("add_expenses unexpected payload: %+v", added)
+	}
+	addItem := addResults[0].(map[string]any)
+	expID, _ := addItem["expense_id"].(string)
+	if addItem["status"] != "created" || expID == "" {
+		t.Fatalf("add_expenses unexpected result item: %+v", addItem)
 	}
 
-	// 2. update_expense
-	_, updated := h.callTool(t, h.alexToken, "update_expense", map[string]any{
-		"group_id":    groupResp.ID,
-		"expense_id":  expID,
-		"description": "Pastries and coffee",
+	// 2. update_expenses
+	_, updated := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupResp.ID,
+		"updates": []map[string]any{{
+			"expense_id":  expID,
+			"description": "Pastries and coffee",
+		}},
 	})
-	if updated["status"] != "updated" || updated["id"] != expID {
-		t.Fatalf("update_expense unexpected payload: %+v", updated)
+	updResults, _ := updated["results"].([]any)
+	if len(updResults) != 1 || updResults[0].(map[string]any)["status"] != "updated" || updResults[0].(map[string]any)["expense_id"] != expID {
+		t.Fatalf("update_expenses unexpected payload: %+v", updated)
 	}
 
-	// 3. add_refund
-	_, refunded := h.callTool(t, h.alexToken, "add_refund", map[string]any{
-		"group_id":   groupResp.ID,
-		"expense_id": expID,
-		"mode":       "proportional",
-		"amount":     "6.00",
-		"date":       today,
+	// 3. add_refunds
+	_, refunded := h.callTool(t, h.alexToken, "add_refunds", map[string]any{
+		"group_id": groupResp.ID,
+		"refunds": []map[string]any{{
+			"expense_id": expID,
+			"mode":       "proportional",
+			"amount":     "6.00",
+			"date":       today,
+		}},
 	})
-	if refunded["status"] != "created" || refunded["expense_id"] != expID {
-		t.Fatalf("add_refund unexpected payload: %+v", refunded)
+	refResults, _ := refunded["results"].([]any)
+	if len(refResults) != 1 || refResults[0].(map[string]any)["status"] != "created" || refResults[0].(map[string]any)["expense_id"] != expID {
+		t.Fatalf("add_refunds unexpected payload: %+v", refunded)
 	}
 
 	// 4. get_group_summary

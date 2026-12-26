@@ -45,7 +45,7 @@ func mcpUICardSpecs() []mcpUICardSpec {
 			URI:         mcpUIExpenseConfirmationURI,
 			Name:        "expense-confirmation",
 			Title:       "SplitLedger Expense Confirmation",
-			Description: "Self-contained confirmation and duplicate-warning card for add_expense, update_expense, and add_refund results.",
+			Description: "Self-contained confirmation and duplicate-warning card for add_expenses, update_expenses, and add_refunds results.",
 			HTML:        mcpUIExpenseConfirmationHTML,
 		},
 		{

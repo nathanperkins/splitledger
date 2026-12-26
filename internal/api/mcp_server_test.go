@@ -295,12 +295,17 @@ func mustSettle(t *testing.T, h *mcpTestHarness, actorID, groupID, fromID, toID 
 		t.Fatalf("create settlement: HTTP %d body=%s", rec.Code, rec.Body.String())
 	}
 	var resp struct {
-		ID string `json:"id"`
+		Settlement struct {
+			ID string `json:"id"`
+		} `json:"settlement"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode settlement: %v", err)
 	}
-	return resp.ID
+	if resp.Settlement.ID == "" {
+		t.Fatalf("expected non-empty settlement.id in %s", rec.Body.String())
+	}
+	return resp.Settlement.ID
 }
 
 func TestMCPDisabledReturns404(t *testing.T) {
@@ -394,7 +399,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 8 read tools + 10 write tools (18 total) for a read+write token, and NO excluded surfaces.
+	// 2. tools/list lists all 11 read tools + 13 write tools (24 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -431,18 +436,24 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"list_recurring_bills":     true,
 		"check_duplicate_expenses": true,
 		"get_venmo_settle_link":    true,
+		"list_activity_events":     true,
+		"list_suggestions":         true,
+		"get_fx_rate":              true,
 	}
 	wantWrite := map[string]bool{
-		"add_expense":             true,
-		"batch_add_expenses":      true,
-		"update_expense":          true,
-		"batch_update_expenses":   true,
-		"delete_expense":          true,
-		"restore_expense":         true,
-		"add_refund":              true,
+		"add_expenses":            true,
+		"update_expenses":         true,
+		"delete_expenses":         true,
+		"restore_expenses":        true,
+		"add_refunds":             true,
+		"update_refunds":          true,
+		"delete_refunds":          true,
 		"record_settlement":       true,
+		"delete_settlement":       true,
 		"confirm_recurring_bill":  true,
+		"skip_recurring_bill":     true,
 		"update_group_categories": true,
+		"add_comments":            true,
 	}
 	if len(listRes.Tools) != len(wantRead)+len(wantWrite) {
 		t.Fatalf("got %d tools (%+v), want %d", len(listRes.Tools), listRes.Tools, len(wantRead)+len(wantWrite))
@@ -464,12 +475,12 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
 				t.Fatalf("read tool %q expected destructiveHint=false", tool.Name)
 			}
-		} else if tool.Name == "restore_expense" {
+		} else if tool.Name == "restore_expenses" {
 			if tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
-				t.Fatalf("restore_expense expected readOnlyHint=false & idempotentHint=true, got %+v", tool.Annotations)
+				t.Fatalf("restore_expenses expected readOnlyHint=false & idempotentHint=true, got %+v", tool.Annotations)
 			}
 			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
-				t.Fatalf("restore_expense expected destructiveHint=false")
+				t.Fatalf("restore_expenses expected destructiveHint=false")
 			}
 		} else {
 			if tool.Annotations.ReadOnlyHint || tool.Annotations.IdempotentHint {
@@ -560,7 +571,7 @@ func TestMCPSecurityMiddleware(t *testing.T) {
 
 	// 6. Read-only token calling a write tool name directly gets insufficient_scope.
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
-	res, errBody := h.callTool(t, roTok, "add_expense", map[string]any{"group_id": "g1"})
+	res, errBody := h.callTool(t, roTok, "add_expenses", map[string]any{"group_id": "g1"})
 	if !res.IsError || errBody["error"] != "insufficient_scope" {
 		t.Fatalf("expected insufficient_scope error, got isError=%v body=%+v", res.IsError, errBody)
 	}
@@ -806,15 +817,18 @@ func TestMCPReadToolsAndVisibilityWindow(t *testing.T) {
 	// 7. check_duplicate_expenses redacts out-of-window match to { outside_mcp_window: true }.
 	res, body = h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
 		"group_id": householdID,
-		"date":     d(60),
-		"amount":   "1000.00",
-		"currency": "USD",
-		"payee":    "Old Rent",
+		"candidates": []map[string]any{{
+			"date":     d(60),
+			"amount":   "1000.00",
+			"currency": "USD",
+			"payee":    "Old Rent",
+		}},
 	})
 	if res.IsError {
 		t.Fatalf("check_duplicate_expenses failed: %+v", body)
 	}
-	matches := body["matches"].([]any)
+	dupRes0 := body["results"].([]any)[0].(map[string]any)
+	matches := dupRes0["matches"].([]any)
 	if len(matches) != 1 {
 		t.Fatalf("expected 1 redacted match, got %+v", body)
 	}
@@ -931,33 +945,32 @@ func TestMCPReadToolsAndVisibilityWindow(t *testing.T) {
 	// 12. JPY decimal precision rejection & Venmo USD-only guard.
 	res, body = h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
 		"group_id": tokyoID,
-		"date":     d(1),
-		"amount":   "1000.5",
-		"currency": "JPY",
-		"payee":    "Ramen",
+		"candidates": []map[string]any{
+			{"date": d(1), "amount": "1000.5", "currency": "JPY", "payee": "Ramen"},
+			{"date": d(1), "amount": 1000.5, "currency": "JPY", "payee": "Ramen"},
+		},
 	})
-	if !res.IsError || body["error"] != "validation_error" {
-		t.Fatalf("expected JPY decimal rejection, got isError=%v body=%+v", res.IsError, body)
+	if res.IsError {
+		t.Fatalf("expected batch response with per-item validation failures for JPY decimals, got isError=true body=%+v", body)
 	}
-	res, body = h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
-		"group_id": tokyoID,
-		"date":     d(1),
-		"amount":   1000.5,
-		"currency": "JPY",
-		"payee":    "Ramen",
-	})
-	if !res.IsError || body["error"] != "validation_error" {
-		t.Fatalf("expected numeric JPY decimal rejection, got isError=%v body=%+v", res.IsError, body)
+	jpyRes := body["results"].([]any)
+	if len(jpyRes) != 2 || jpyRes[0].(map[string]any)["error"] != "validation_error" || jpyRes[1].(map[string]any)["error"] != "validation_error" {
+		t.Fatalf("expected JPY decimal rejections in results, got body=%+v", body)
 	}
 	res, body = h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
 		"group_id": householdID,
-		"date":     d(1),
-		"amount":   "10.123",
-		"currency": "USD",
-		"payee":    "Coffee",
+		"candidates": []map[string]any{{
+			"date":     d(1),
+			"amount":   "10.123",
+			"currency": "USD",
+			"payee":    "Coffee",
+		}},
 	})
-	if !res.IsError || body["error"] != "validation_error" {
-		t.Fatalf("expected USD 3-decimal rejection, got isError=%v body=%+v", res.IsError, body)
+	if res.IsError {
+		t.Fatalf("expected batch response with per-item validation failure for USD 3-decimal, got isError=true body=%+v", body)
+	}
+	if body["results"].([]any)[0].(map[string]any)["error"] != "validation_error" {
+		t.Fatalf("expected USD 3-decimal rejection, got body=%+v", body)
 	}
 	res, body = h.callTool(t, h.alexToken, "get_venmo_settle_link", map[string]any{
 		"group_id":  tokyoID,
@@ -1207,17 +1220,19 @@ func TestMCPReviewHardeningAndEdgeCases(t *testing.T) {
 
 	// 9. check_duplicate_expenses exclude_expense_id must NOT suppress redacted out-of-window match.
 	res, body = h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
-		"group_id":           groupID,
-		"date":               d(60),
-		"amount":             "100.00",
-		"currency":           "USD",
-		"payee":              "SecretMerchantXYZ",
-		"exclude_expense_id": oldParentID,
+		"group_id": groupID,
+		"candidates": []map[string]any{{
+			"date":               d(60),
+			"amount":             "100.00",
+			"currency":           "USD",
+			"payee":              "SecretMerchantXYZ",
+			"exclude_expense_id": oldParentID,
+		}},
 	})
 	if res.IsError {
 		t.Fatalf("check_duplicate_expenses with exclude_expense_id failed: %+v", body)
 	}
-	dupMatches := body["matches"].([]any)
+	dupMatches := body["results"].([]any)[0].(map[string]any)["matches"].([]any)
 	if len(dupMatches) != 1 || dupMatches[0].(map[string]any)["outside_mcp_window"] != true {
 		t.Fatalf("expected exclude_expense_id not to suppress redacted out-of-window match, got: %+v", body)
 	}

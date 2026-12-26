@@ -701,6 +701,10 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 }
 
 func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (*refundOutput, error) {
+	return s.updateRefundWithGuard(ctx, in, nil)
+}
+
+func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput, guard expenseWindowGuard) (*refundOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -728,19 +732,28 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 			}
 			return err
 		}
-		if existing.DeletedAt.Valid {
-			return huma.Error409Conflict("cannot edit a deleted refund")
-		}
-
-		snapCount, err := q.CountRefundSnapshots(ctx, existing.ID)
-		if err != nil {
-			return err
-		}
 
 		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      existing.ExpenseID,
 			GroupID: group.ID,
 		})
+		if err != nil {
+			return err
+		}
+		if guard != nil {
+			splitRows, err := q.ListExpenseSplits(ctx, parent.ID)
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, q, caller, group, parent, splitRows); err != nil {
+				return err
+			}
+		}
+		if existing.DeletedAt.Valid {
+			return huma.Error409Conflict("cannot edit a deleted refund")
+		}
+
+		snapCount, err := q.CountRefundSnapshots(ctx, existing.ID)
 		if err != nil {
 			return err
 		}
@@ -849,6 +862,9 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
@@ -870,6 +886,10 @@ func (s *server) handleUpdateRefund(ctx context.Context, in *patchRefundInput) (
 }
 
 func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*refundOutput, error) {
+	return s.deleteRefundWithGuard(ctx, in, nil)
+}
+
+func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput, guard expenseWindowGuard) (*refundOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -898,6 +918,22 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 			}
 			return err
 		}
+		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      existing.ExpenseID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if guard != nil {
+			splitRows, err := q.ListExpenseSplits(ctx, parent.ID)
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, q, caller, group, parent, splitRows); err != nil {
+				return err
+			}
+		}
 		if existing.DeletedAt.Valid {
 			return huma.Error409Conflict("refund is already deleted")
 		}
@@ -923,13 +959,6 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 			return err
 		}
 
-		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
-			ID:      deleted.ExpenseID,
-			GroupID: group.ID,
-		})
-		if err != nil {
-			return err
-		}
 		parentExpenseID = parent.ID
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
@@ -975,6 +1004,9 @@ func (s *server) handleDeleteRefund(ctx context.Context, in *refundPathInput) (*
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) {
+			return nil, err
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
@@ -1138,6 +1170,221 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 	return &refundOutput{Body: dto}, nil
 }
 
+func computeSpendingSummaryFromRows(
+	group sqlc.Group,
+	exps []sqlc.Expense,
+	refunds []sqlc.Refund,
+	monthSet map[string]struct{},
+	monthLabel string,
+	filterCategory string,
+	filterTag string,
+) SpendingSummaryDTO {
+	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+	groupCatIndex := make(map[string]int, len(groupCats))
+	groupCatCanonical := make(map[string]string, len(groupCats))
+	for idx, c := range groupCats {
+		low := strings.ToLower(c)
+		groupCatIndex[low] = idx
+		groupCatCanonical[low] = c
+	}
+
+	matchesMonth := func(isoDate string) bool {
+		if len(isoDate) < 7 {
+			return false
+		}
+		_, ok := monthSet[isoDate[:7]]
+		return ok
+	}
+
+	expByID := make(map[string]sqlc.Expense, len(exps))
+	availCatMap := make(map[string]string)
+	availTagSet := make(map[string]struct{})
+	catAgg := make(map[string]*CategorySpendingDTO)
+	tagAgg := make(map[string]*TagSpendingDTO)
+
+	canonicalCat := func(raw string) string {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			c = ledger.DefaultFallbackCategory
+		}
+		if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
+			return canon
+		}
+		return c
+	}
+	ensureCat := func(cat string) *CategorySpendingDTO {
+		key := strings.ToLower(cat)
+		entry, ok := catAgg[key]
+		if !ok {
+			entry = &CategorySpendingDTO{Category: cat}
+			catAgg[key] = entry
+		}
+		return entry
+	}
+	ensureTag := func(tag string) *TagSpendingDTO {
+		entry, ok := tagAgg[tag]
+		if !ok {
+			entry = &TagSpendingDTO{Tag: tag}
+			tagAgg[tag] = entry
+		}
+		return entry
+	}
+
+	var gross, confirmed, pending int64
+	for _, exp := range exps {
+		expByID[exp.ID] = exp
+		if exp.DeletedAt.Valid {
+			continue
+		}
+		if !matchesMonth(exp.ExpenseDate) {
+			continue
+		}
+		expCat := canonicalCat(exp.Category)
+		tags := parseTagsJSON(exp.TagsJson)
+
+		lowCat := strings.ToLower(expCat)
+		if _, exists := availCatMap[lowCat]; !exists {
+			availCatMap[lowCat] = expCat
+		}
+		for _, tag := range tags {
+			availTagSet[tag] = struct{}{}
+		}
+
+		if !matchesCategoryFilter(expCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+			continue
+		}
+
+		gross += exp.AmountMinor
+		ensureCat(expCat).GrossSpendMinor += exp.AmountMinor
+		for _, tag := range tags {
+			ensureTag(tag).GrossSpendMinor += exp.AmountMinor
+		}
+	}
+
+	for _, r := range refunds {
+		if r.DeletedAt.Valid {
+			continue
+		}
+		if !matchesMonth(r.RefundDate) {
+			continue
+		}
+		parentCat := ledger.DefaultFallbackCategory
+		var tags []string
+		if parent, ok := expByID[r.ExpenseID]; ok {
+			parentCat = canonicalCat(parent.Category)
+			tags = parseTagsJSON(parent.TagsJson)
+		}
+
+		lowCat := strings.ToLower(parentCat)
+		if _, exists := availCatMap[lowCat]; !exists {
+			availCatMap[lowCat] = parentCat
+		}
+		for _, tag := range tags {
+			availTagSet[tag] = struct{}{}
+		}
+
+		if !matchesCategoryFilter(parentCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
+			continue
+		}
+
+		if r.Status == string(ledger.RefundConfirmed) {
+			confirmed += r.AmountMinor
+			ensureCat(parentCat).ConfirmedRefundsMinor += r.AmountMinor
+			for _, tag := range tags {
+				ensureTag(tag).ConfirmedRefundsMinor += r.AmountMinor
+			}
+		} else if r.Status == string(ledger.RefundPending) {
+			pending += r.AmountMinor
+			ensureCat(parentCat).PendingRefundsMinor += r.AmountMinor
+			for _, tag := range tags {
+				ensureTag(tag).PendingRefundsMinor += r.AmountMinor
+			}
+		}
+	}
+
+	availableCategories := make([]string, 0, len(availCatMap))
+	for _, c := range availCatMap {
+		availableCategories = append(availableCategories, c)
+	}
+	slices.SortFunc(availableCategories, func(a, b string) int {
+		idxA, okA := groupCatIndex[strings.ToLower(a)]
+		idxB, okB := groupCatIndex[strings.ToLower(b)]
+		if okA && okB {
+			return idxA - idxB
+		}
+		if okA {
+			return -1
+		}
+		if okB {
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
+
+	availableTags := make([]string, 0, len(availTagSet))
+	for tag := range availTagSet {
+		availableTags = append(availableTags, tag)
+	}
+	slices.Sort(availableTags)
+
+	byCategory := make([]CategorySpendingDTO, 0, len(catAgg))
+	for _, entry := range catAgg {
+		entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
+		byCategory = append(byCategory, *entry)
+	}
+	slices.SortFunc(byCategory, func(a, b CategorySpendingDTO) int {
+		if a.NetSpendMinor != b.NetSpendMinor {
+			if a.NetSpendMinor > b.NetSpendMinor {
+				return -1
+			}
+			return 1
+		}
+		if a.GrossSpendMinor != b.GrossSpendMinor {
+			if a.GrossSpendMinor > b.GrossSpendMinor {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category))
+	})
+
+	byTag := make([]TagSpendingDTO, 0, len(tagAgg))
+	for _, entry := range tagAgg {
+		entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
+		byTag = append(byTag, *entry)
+	}
+	slices.SortFunc(byTag, func(a, b TagSpendingDTO) int {
+		return strings.Compare(a.Tag, b.Tag)
+	})
+
+	activeCategory := ""
+	if filterCategory != "" {
+		lowFilter := strings.ToLower(filterCategory)
+		if canon, ok := groupCatCanonical[lowFilter]; ok {
+			activeCategory = canon
+		} else if avail, ok := availCatMap[lowFilter]; ok {
+			activeCategory = avail
+		} else {
+			activeCategory = filterCategory
+		}
+	}
+
+	return SpendingSummaryDTO{
+		GroupID:               group.ID,
+		Month:                 monthLabel,
+		ActiveCategory:        activeCategory,
+		ActiveTag:             filterTag,
+		AvailableCategories:   availableCategories,
+		AvailableTags:         availableTags,
+		GrossSpendMinor:       gross,
+		ConfirmedRefundsMinor: confirmed,
+		NetSpendMinor:         gross - confirmed,
+		PendingRefundsMinor:   pending,
+		ByCategory:            byCategory,
+		ByTag:                 byTag,
+	}
+}
+
 func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spendingOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
@@ -1170,204 +1417,15 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 		if err != nil {
 			return err
 		}
-
-		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
-		groupCatIndex := make(map[string]int, len(groupCats))
-		groupCatCanonical := make(map[string]string, len(groupCats))
-		for idx, c := range groupCats {
-			low := strings.ToLower(c)
-			groupCatIndex[low] = idx
-			groupCatCanonical[low] = c
-		}
-
-		prefix := month + "-"
-		expByID := make(map[string]sqlc.Expense, len(exps))
-		availCatMap := make(map[string]string)
-		availTagSet := make(map[string]struct{})
-		catAgg := make(map[string]*CategorySpendingDTO)
-		tagAgg := make(map[string]*TagSpendingDTO)
-
-		canonicalCat := func(raw string) string {
-			c := strings.TrimSpace(raw)
-			if c == "" {
-				c = ledger.DefaultFallbackCategory
-			}
-			if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
-				return canon
-			}
-			return c
-		}
-		ensureCat := func(cat string) *CategorySpendingDTO {
-			key := strings.ToLower(cat)
-			entry, ok := catAgg[key]
-			if !ok {
-				entry = &CategorySpendingDTO{Category: cat}
-				catAgg[key] = entry
-			}
-			return entry
-		}
-		ensureTag := func(tag string) *TagSpendingDTO {
-			entry, ok := tagAgg[tag]
-			if !ok {
-				entry = &TagSpendingDTO{Tag: tag}
-				tagAgg[tag] = entry
-			}
-			return entry
-		}
-
-		var gross, confirmed, pending int64
-		for _, exp := range exps {
-			expByID[exp.ID] = exp
-			if exp.DeletedAt.Valid {
-				continue
-			}
-			if !strings.HasPrefix(exp.ExpenseDate, prefix) {
-				continue
-			}
-			expCat := canonicalCat(exp.Category)
-			tags := parseTagsJSON(exp.TagsJson)
-
-			lowCat := strings.ToLower(expCat)
-			if _, exists := availCatMap[lowCat]; !exists {
-				availCatMap[lowCat] = expCat
-			}
-			for _, tag := range tags {
-				availTagSet[tag] = struct{}{}
-			}
-
-			if !matchesCategoryFilter(expCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
-				continue
-			}
-
-			gross += exp.AmountMinor
-			ensureCat(expCat).GrossSpendMinor += exp.AmountMinor
-			for _, tag := range tags {
-				ensureTag(tag).GrossSpendMinor += exp.AmountMinor
-			}
-		}
-
-		for _, r := range refunds {
-			if r.DeletedAt.Valid {
-				continue
-			}
-			if !strings.HasPrefix(r.RefundDate, prefix) {
-				continue
-			}
-			parentCat := ledger.DefaultFallbackCategory
-			var tags []string
-			if parent, ok := expByID[r.ExpenseID]; ok {
-				parentCat = canonicalCat(parent.Category)
-				tags = parseTagsJSON(parent.TagsJson)
-			}
-
-			lowCat := strings.ToLower(parentCat)
-			if _, exists := availCatMap[lowCat]; !exists {
-				availCatMap[lowCat] = parentCat
-			}
-			for _, tag := range tags {
-				availTagSet[tag] = struct{}{}
-			}
-
-			if !matchesCategoryFilter(parentCat, filterCategory) || !matchesTagFilter(tags, filterTag) {
-				continue
-			}
-
-			if r.Status == string(ledger.RefundConfirmed) {
-				confirmed += r.AmountMinor
-				ensureCat(parentCat).ConfirmedRefundsMinor += r.AmountMinor
-				for _, tag := range tags {
-					ensureTag(tag).ConfirmedRefundsMinor += r.AmountMinor
-				}
-			} else if r.Status == string(ledger.RefundPending) {
-				pending += r.AmountMinor
-				ensureCat(parentCat).PendingRefundsMinor += r.AmountMinor
-				for _, tag := range tags {
-					ensureTag(tag).PendingRefundsMinor += r.AmountMinor
-				}
-			}
-		}
-
-		availableCategories := make([]string, 0, len(availCatMap))
-		for _, c := range availCatMap {
-			availableCategories = append(availableCategories, c)
-		}
-		slices.SortFunc(availableCategories, func(a, b string) int {
-			idxA, okA := groupCatIndex[strings.ToLower(a)]
-			idxB, okB := groupCatIndex[strings.ToLower(b)]
-			if okA && okB {
-				return idxA - idxB
-			}
-			if okA {
-				return -1
-			}
-			if okB {
-				return 1
-			}
-			return strings.Compare(strings.ToLower(a), strings.ToLower(b))
-		})
-
-		availableTags := make([]string, 0, len(availTagSet))
-		for tag := range availTagSet {
-			availableTags = append(availableTags, tag)
-		}
-		slices.Sort(availableTags)
-
-		byCategory := make([]CategorySpendingDTO, 0, len(catAgg))
-		for _, entry := range catAgg {
-			entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
-			byCategory = append(byCategory, *entry)
-		}
-		slices.SortFunc(byCategory, func(a, b CategorySpendingDTO) int {
-			if a.NetSpendMinor != b.NetSpendMinor {
-				if a.NetSpendMinor > b.NetSpendMinor {
-					return -1
-				}
-				return 1
-			}
-			if a.GrossSpendMinor != b.GrossSpendMinor {
-				if a.GrossSpendMinor > b.GrossSpendMinor {
-					return -1
-				}
-				return 1
-			}
-			return strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category))
-		})
-
-		byTag := make([]TagSpendingDTO, 0, len(tagAgg))
-		for _, entry := range tagAgg {
-			entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
-			byTag = append(byTag, *entry)
-		}
-		slices.SortFunc(byTag, func(a, b TagSpendingDTO) int {
-			return strings.Compare(a.Tag, b.Tag)
-		})
-
-		activeCategory := ""
-		if filterCategory != "" {
-			lowFilter := strings.ToLower(filterCategory)
-			if canon, ok := groupCatCanonical[lowFilter]; ok {
-				activeCategory = canon
-			} else if avail, ok := availCatMap[lowFilter]; ok {
-				activeCategory = avail
-			} else {
-				activeCategory = filterCategory
-			}
-		}
-
-		summary = SpendingSummaryDTO{
-			GroupID:               group.ID,
-			Month:                 month,
-			ActiveCategory:        activeCategory,
-			ActiveTag:             filterTag,
-			AvailableCategories:   availableCategories,
-			AvailableTags:         availableTags,
-			GrossSpendMinor:       gross,
-			ConfirmedRefundsMinor: confirmed,
-			NetSpendMinor:         gross - confirmed,
-			PendingRefundsMinor:   pending,
-			ByCategory:            byCategory,
-			ByTag:                 byTag,
-		}
+		summary = computeSpendingSummaryFromRows(
+			group,
+			exps,
+			refunds,
+			map[string]struct{}{month: {}},
+			month,
+			filterCategory,
+			filterTag,
+		)
 		return nil
 	})
 	if err != nil {

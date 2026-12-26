@@ -265,14 +265,16 @@ Shipped in v1 alongside OAuth (with a small "Connected AI Apps" + "Copy MCP URL"
 
 ## 7. Curated MCP Tool Surface
 
-Rather than dumping all 50+ REST endpoints from `api/openapi.json`, `/mcp` exposes a curated set of **15 semantic tools** implemented as thin wrappers inside `internal/api` calling existing `*server` handler methods with `auth.WithUser(ctx, user)` (adding a focused query helper where needed for `search_expenses` filtering/pagination).
+Rather than dumping all 50+ REST endpoints from `api/openapi.json`, `/mcp` exposes a curated set of **24 semantic tools** (**11 read + 13 write**) focused strictly on evaluating and managing expenses, implemented as thin wrappers inside `internal/api` calling existing `*server` handler methods with `auth.WithUser(ctx, user)`.
 
 ### 7.1 Server Instructions
 At initialization, the MCP server advertises explicit `Instructions` guiding models to:
 - Call `list_groups` first when group IDs or member IDs/names are unknown.
 - Pass human-readable decimal amounts (never pre-multiply into cents/minor units); the server handles exact conversion for `USD` (2 decimals) and `JPY` (0 decimals).
-- Treat `possible_duplicate` responses from `add_expense` seriously — surface the matching expense(s) to the user and only retry with `force: true` after confirmation.
-- Confirm before calling destructive or settlement tools (`add_expense`, `update_expense`, `delete_expense`, `add_refund`, `record_settlement`, `confirm_recurring_bill`).
+- Use `get_monthly_spending` (`month` or 1–12 month `from_month`/`to_month`) for unrestricted trend analysis and `search_expenses` (`sort_by`, server-computed `summary`, metadata-audit fields) for in-window item evaluation.
+- For statement reconciliation, follow `list_recurring_bills` → `search_expenses` → `check_duplicate_expenses` (batch `candidates`, 1–25) → `confirm_recurring_bill` / `add_refunds` / `add_expenses`.
+- Treat `possible_duplicate` responses from `add_expenses` seriously — surface the matching expense(s) to the user and only retry with `force: true` after confirmation.
+- Confirm before calling destructive or settlement tools (`add_expenses`, `update_expenses`, `delete_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `record_settlement`, `delete_settlement`, `confirm_recurring_bill`, `skip_recurring_bill`, `update_group_categories`, `add_comments`).
 - Respect `mcp_window` metadata when summarizing results — if a user asks for older line-item details outside the window, explain the MCP history limit and link them to the PWA rather than claiming no expenses exist.
 - Include clickable SplitLedger web URLs returned in tool results when summarizing items.
 
@@ -286,28 +288,37 @@ At initialization, the MCP server advertises explicit `Instructions` guiding mod
 
 | Tool | Purpose & Notes |
 |---|---|
-| `list_groups` | Lists all groups the caller belongs to with `id`, `name`, `primary_currency`, `default_split`, and member list (`id`, `name`, `email`, `is_stub`). |
+| `list_groups` | Lists all groups the caller belongs to with `id`, `name`, `primary_currency`, `default_split`, `categories`, and member list (`id`, `name`, `email`, `is_stub`). |
 | `get_group_summary` | Returns exact per-member net balances (`OpenCycleNet == LifetimeNet`), suggested transfers, `mcp_window` metadata, and recent open-cycle ledger items within the [Section 7.6](#76-data-visibility-window) window (capped limit, default 25, max 100). |
-| `search_expenses` | Searches/filters a group's expenses & refunds **within the [Section 7.6](#76-data-visibility-window) window** by query text/amount, tag, category, `date_from`/`date_to`, `payer`, or `settled` status, with pagination (`limit`, `cursor`) and `mcp_window` metadata. *(Backed by a dedicated filter/pagination helper rather than `getLedgerInput`, which only supports basic feed reads.)* |
+| `search_expenses` | Searches/filters a group's expenses & refunds **within the [Section 7.6](#76-data-visibility-window) window** by query text/amount, tag, category, `date_from`/`date_to`, `payer`, or `settled` status, with `sort_by` (`"date"` or `"amount"`), keyset pagination (`limit`, `cursor`), exact server-computed `summary` rollups (`gross_total`, `refunds_total`, `net_total`, `by_category`, `by_payer`) over all matched visible items, metadata-audit fields (`has_receipt`, `comment_count`, `refund_count`, `recurring_rule_id`), and `mcp_window` metadata. |
 | `get_expense_detail` | Full detail for one expense **within the [Section 7.6](#76-data-visibility-window) window** (returns `outside_mcp_window` + PWA deep link if outside) including splits, optional `items[]`/`tax`/`tip`, linked refunds, comments, reactions, FX metadata, and chronological edit history. Excludes raw receipt image bytes. |
-| `get_monthly_spending` | **Unrestricted aggregated trends:** tag- and category-based net spending totals for any requested `month` (`YYYY-MM`). Returns aggregate totals only — never individual line-item payees, descriptions, notes, or merchants. |
+| `get_monthly_spending` | **Unrestricted aggregated trends:** tag- and category-based net spending totals for either a single `month` (`YYYY-MM`) or an inclusive 1–12 month range (`from_month` + `to_month`). Returns aggregate totals only — never individual line-item payees, descriptions, notes, or merchants. |
 | `list_recurring_bills` | Lists active recurring rules and current due/upcoming/linked status for a group (any linked historical expense details respect [Section 7.6](#76-data-visibility-window)). |
-| `check_duplicate_expenses` | Runs SplitLedger's duplicate detector for a candidate `{ date, amount, currency, payee, description }`. Matches outside the [Section 7.6](#76-data-visibility-window) window never expose item details. |
+| `check_duplicate_expenses` | Batch-checks 1–25 candidate charges (`candidates[]`: `{ date, amount, currency?, payee?, description?, exclude_expense_id? }`) against a single group snapshot. Matches outside the [Section 7.6](#76-data-visibility-window) window return `{ outside_mcp_window: true }` without exposing item details. |
 | `get_venmo_settle_link` | Generates a Venmo settle-up link for a `USD` group (returns a clear error explaining Venmo is `USD`-only for non-`USD` groups, matching [multi-currency-fx.md](./multi-currency-fx.md)). |
+| `list_activity_events` | Lists recent group activity events with cursor pagination, strictly filtered by [Section 7.6](#76-data-visibility-window) (excludes out-of-window expense/refund events and excluded surfaces like `import_batch`/`invite_created`, and recursively scrubs `receipt_uri` from `before_json`/`after_json`). |
+| `list_suggestions` | Returns the group's configured `categories`, frequent `tags`, and recent `payees` (plus optional contextual `suggested` category/tags for a candidate `payee`/`description`), computed strictly from expenses inside the caller's [Section 7.6](#76-data-visibility-window) window. |
+| `get_fx_rate` | Returns cached or live historical FX rates between supported currencies (`USD`, `JPY`) for an optional `YYYY-MM-DD` date (outbound HTTP runs strictly outside SQLite write locks). |
 
 ### 7.4 Write Tools (`scope: ledger:write`, `readOnlyHint: false`)
 
-All write tools record standard `activity_logs` entries attributed to the authenticated user and preserve all settlement-line and zero-sum invariants.
+All write tools record standard `activity_logs` entries attributed to the authenticated user, preserve all settlement-line and zero-sum invariants, and run batch items (1–25 per call) independently in atomic transactions so one invalid or out-of-window item never poisons valid entries.
 
 | Tool | Annotations | Purpose & Notes |
 |---|---|---|
-| `add_expense` | `destructiveHint: true` | Creates an expense. Inputs: `group_id`, `payee`, `amount`, `currency`, `paid_by`, optional `description`, `date` (defaults to server UTC today when omitted), `split_mode` (defaults to group default split when omitted), `splits[]` (`{ member, amount \| percent \| shares }`), `tags[]`, `category`, `fx_rate` (manual FX override for foreign-currency expenses), optional `items[]` (`{ name, amount, quantity (default 1), assigned_to[] }`), `tax`, `tip`, and `force` (boolean). **Duplicate guard:** automatically runs duplicate detection before insert; if a likely duplicate exists and `force` is not `true`, does **not** create the expense and returns `{ status: "possible_duplicate", matches: [...] }` (redacting any out-of-window match details). |
-| `update_expense` | `destructiveHint: true` | Edits an existing expense **within the [Section 7.6](#76-data-visibility-window) window** (returns `outside_mcp_window` + PWA deep link if outside; same optional field contracts as `add_expense`; supports post-settlement edits generating adjustment cards, just like the PWA). |
-| `delete_expense` | `destructiveHint: true` | Soft-deletes an expense **within the [Section 7.6](#76-data-visibility-window) window** (recoverable via `restore_expense`). Hard delete is never exposed. |
-| `restore_expense` | `destructiveHint: false`, `idempotentHint: true` | Restores a soft-deleted expense **within the [Section 7.6](#76-data-visibility-window) window**. The MCP wrapper treats an already-active expense as a successful no-op (instead of surfacing `handleRestoreExpense`'s `409 Conflict`). |
-| `add_refund` | `destructiveHint: true` | Creates a linked full, proportional, or custom/itemized refund against an existing expense **within the [Section 7.6](#76-data-visibility-window) window** (including pending/confirmed status and non-payer recipient support). |
+| `add_expenses` | `destructiveHint: true` | Creates 1–25 expenses (`expenses[]`, optional top-level `force` with per-item override). Each item accepts `payee`, `amount`, `currency`, `paid_by`, optional `description`, `date` (defaults to server UTC today), `split_mode` (defaults to group default split), `splits[]`, `tags[]`, `category`, `fx_rate`, optional group-currency `items[]`/`tax`/`tip`, and `force`. **Duplicate guard:** automatically checks duplicates before insert; if likely duplicate and not forced, returns `status: "possible_duplicate"` with `matches` (redacting out-of-window matches). |
+| `update_expenses` | `destructiveHint: true` | Edits 1–25 existing expenses (`updates[]`, unique `expense_id`s) **within the [Section 7.6](#76-data-visibility-window) window** (returns `outside_mcp_window` + PWA deep link if outside; supports post-settlement edits generating adjustment cards and `item.id` preservation). |
+| `delete_expenses` | `destructiveHint: true` | Soft-deletes 1–25 expenses (`expense_ids[]`, deduplicated in order) **within the [Section 7.6](#76-data-visibility-window) window** (recoverable via `restore_expenses`). Hard delete is never exposed. |
+| `restore_expenses` | `destructiveHint: false`, `idempotentHint: true` | Restores 1–25 soft-deleted expenses (`expense_ids[]`, deduplicated in order) **within the [Section 7.6](#76-data-visibility-window) window**, treating already-active expenses as `already_active` no-ops. |
+| `add_refunds` | `destructiveHint: true` | Creates 1–25 linked full, proportional, or custom/itemized refunds (`refunds[]`) against existing expenses **within the [Section 7.6](#76-data-visibility-window) window** (including pending/confirmed status and non-payer recipient support). |
+| `update_refunds` | `destructiveHint: true` | Updates 1–25 existing refunds (`updates[]`, unique `refund_id`s) **within the [Section 7.6](#76-data-visibility-window) window** (checked against parent expense), supporting status (`pending`/`confirmed`), description, date, note, and decimal `amount` (`+ custom_credits`) on unsnapshotted proportional/custom refunds. |
+| `delete_refunds` | `destructiveHint: true` | Soft-deletes 1–25 unsnapshotted refunds (`refund_ids[]`, deduplicated in order) **within the [Section 7.6](#76-data-visibility-window) window** (checked against parent expense). |
 | `record_settlement` | `destructiveHint: true` | Records a partial or full settlement between group members, advancing settlement checkpoints cleanly. |
-| `confirm_recurring_bill` | `destructiveHint: true` | Confirms a due recurring bill instance. Inputs: `group_id`, `rule_id`, `expected_run_date` (required `YYYY-MM-DD` to prevent double-confirming a cycle), and optional overrides (`amount`, `date`, `paid_by`, `note`). |
+| `delete_settlement` | `destructiveHint: true` | Undoes a recent or open-cycle settlement (and any latest settlement checkpoints it stamped), restoring member balances and reconciling post-settlement adjustments. Rejects older historical checkpoints outside [Section 7.6](#76-data-visibility-window) with `outside_mcp_window`. |
+| `confirm_recurring_bill` | `destructiveHint: true` | Confirms a due recurring bill instance. Inputs: `group_id`, `rule_id`, `expected_run_date` (`YYYY-MM-DD` idempotency guard), and optional overrides (`amount`, `date`, `paid_by`, `note`). |
+| `skip_recurring_bill` | `destructiveHint: true` | Skips the current occurrence of an active recurring bill rule and advances `next_run_date` (optional `expected_run_date` idempotency guard). |
+| `update_group_categories` | `destructiveHint: true` | Adds, renames, or removes custom expense categories for a group (`add`, `rename`, `remove`). |
+| `add_comments` | `destructiveHint: true` | Adds 1–25 comments (`comments[]`: `{ expense_id, body }`) onto active expenses **within the [Section 7.6](#76-data-visibility-window) window**. |
 
 *(When `ledger:write` is not present on the caller's token, `tools/list` omits write tools and direct write calls return an `insufficient_scope` error.)*
 
@@ -317,7 +328,8 @@ To minimize data exposure and prompt-injection blast radius, the following never
 - Receipt image binary downloads (`/api/attachments/*`) and uploads.
 - User profile avatar uploads/management.
 - Web Push subscriptions and VAPID config.
-- Group creation, deletion, member merge, or invite token creation/acceptance.
+- Group creation, deletion, settings updates, member merge, or invite token creation/acceptance.
+- Niche recurring rule CRUD/linking, emoji reactions, and refund restore.
 - Admin/maintenance endpoints (`/api/admin/*`).
 - Any hard-delete operation.
 
@@ -329,10 +341,10 @@ To prevent MCP clients from dumping full historical ledgers into external AI cha
   1. Its calendar `date` is `>= server_utc_today - MCP_HISTORY_DAYS` (default **40 days**, inclusive), **OR**
   2. It sits **above the caller's most recent settlement line** (the caller's open cycle, including any post-settlement adjustment cards).
 - **Groups with no settlement line yet:** Treat the beginning of the group as the caller's last settlement line — all unsettled items remain visible (still paginated and capped per call).
-- **Server-side enforcement (reads & writes):** `search_expenses`, `get_expense_detail`, `update_expense`, `delete_expense`, `restore_expense`, and `add_refund` all enforce this rule server-side. Direct-ID calls targeting an out-of-window item fail with structured error code `outside_mcp_window` and the item's PWA deep link (`<PUBLIC_URL>/groups/{groupId}/expenses/{expenseId}`) — without exposing item fields.
+- **Server-side enforcement (reads & writes):** `search_expenses`, `get_expense_detail`, `list_activity_events`, `list_suggestions`, `update_expenses`, `delete_expenses`, `restore_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `delete_settlement`, and `add_comments` all enforce this rule server-side. Direct-ID calls targeting an out-of-window item fail with structured error code `outside_mcp_window` and the item's PWA deep link (`<PUBLIC_URL>/groups/{groupId}/expenses/{expenseId}` or `<PUBLIC_URL>/groups/{groupId}/ledger`) — without exposing item fields.
 - **Unrestricted aggregates (no item leakage):**
   - `get_group_summary` always returns exact aggregate per-member net balances (`OpenCycleNet == LifetimeNet`).
-  - `get_monthly_spending` has **no history limit** because it returns aggregated tag/category totals only (no payees, descriptions, merchants, or notes).
+  - `get_monthly_spending` has **no history limit** (single month or 1–12 month range) because it returns aggregated tag/category totals only (no payees, descriptions, merchants, or notes).
 - **Response transparency:** Listing and summary responses include:
   ```json
   "mcp_window": {
@@ -343,7 +355,7 @@ To prevent MCP clients from dumping full historical ledgers into external AI cha
   }
   ```
   so models know their exact visibility boundary instead of assuming older months are empty.
-- **Duplicate checks:** `check_duplicate_expenses` and `add_expense`'s built-in duplicate guard run server-side without returning payee/description details for any match outside the caller's visibility window (returning only `{ outside_mcp_window: true }` if a rare out-of-window match occurs).
+- **Duplicate checks:** `check_duplicate_expenses` and `add_expenses`'s built-in duplicate guard run server-side without returning payee/description details for any match outside the caller's visibility window (returning only `{ outside_mcp_window: true }` if a rare out-of-window match occurs).
 
 ---
 
@@ -354,7 +366,7 @@ To prevent MCP clients from dumping full historical ledgers into external AI cha
 - **Allowlist enforcement at every step:** `ALLOWED_EMAILS` is checked during Google login, authorization code exchange, token refresh, **and** every `/mcp` request — removing an email immediately cuts off existing MCP tokens.
 - **No confused deputy / prompt injection containment:**
   - Read (`ledger:read`) and write (`ledger:write`) scopes are separated and user-selectable at consent time.
-  - All mutating/irreversible write tools (except idempotent `restore_expense`) carry `destructiveHint: true` (triggering Gemini's explicit user confirmation prompt).
+  - All mutating/irreversible write tools (except idempotent `restore_expenses`) carry `destructiveHint: true` (triggering Gemini's explicit user confirmation prompt).
   - Sensitive banking/statement drafts and hard deletes are completely unreachable from MCP.
   - Detailed item reads and writes are bounded to the [Section 7.6](#76-data-visibility-window) window (`MCP_HISTORY_DAYS`, default `40`, or back to the caller's latest settlement line); aggregated trends (`get_monthly_spending`, net balances) remain unrestricted.
 - **Redirect URI pinning:** `POST /oauth/register` strictly rejects any redirect URI outside the allowlist (Section 4.2).
@@ -384,8 +396,8 @@ Gemini Custom Connected Apps require a **personal** Google Account (US, English,
 
 1. **PR 1 (this spec):** `docs/specs/mcp-integration.md`, `specs/09_mcp_integration.feature`, and `docs/specs/README.md` update.
 2. **PR 2 (OAuth 2.1 + migration):** `022_oauth_mcp.sql`, `MCP_ENABLED`/`PUBLIC_URL`/`MCP_HISTORY_DAYS` startup validation, `mountSPA` `404` guards, scoped `csrfOriginMiddleware`, discovery metadata, DCR, server-side pending-auth Google login integration, consent UI, token/refresh/revoke endpoints, `/api/auth/oauth-apps` management endpoints, trusted-proxy IP rate limits, and unit/BDD security tests.
-3. **PR 3 (MCP server + read tools):** `modelcontextprotocol/go-sdk/mcp` stateless `/mcp` handler, Bearer middleware (ignoring cookie user + enforcing maintenance mode), `Origin` validation, `tools/list` scope filtering, [Section 7.6](#76-data-visibility-window) window helper, and the 8 read tools (including `search_expenses` filter/pagination helper and unrestricted aggregated `get_monthly_spending`) + BDD tests.
-4. **PR 4 (MCP write tools + itemized `add_expense`):** The 7 write tools (`add_expense` with default split, auto-duplicate guard, optional `items[]`/`tax`/`tip`/`fx_rate`; `update_expense`; `delete_expense`; idempotent `restore_expense`; `add_refund`; `record_settlement`; `confirm_recurring_bill` with `expected_run_date`) enforcing the visibility window on target item IDs + BDD tests.
+3. **PR 3 (MCP server + read tools):** `modelcontextprotocol/go-sdk/mcp` stateless `/mcp` handler, Bearer middleware (ignoring cookie user + enforcing maintenance mode), `Origin` validation, `tools/list` scope filtering, [Section 7.6](#76-data-visibility-window) window helper, and the core read tools + BDD tests.
+4. **PR 4 (MCP write tools + itemized expenses + batch/reconciliation expansion):** The unified 24-tool surface (11 read + 13 write) with plural 1–25 batch operations (`add_expenses`, `update_expenses`, `delete_expenses`, `restore_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `add_comments`, batch `check_duplicate_expenses`), multi-month `get_monthly_spending`, `search_expenses` amount sorting + summary rollups + metadata-audit fields, `list_activity_events`, `list_suggestions`, `get_fx_rate`, `delete_settlement`, `skip_recurring_bill`, and `update_group_categories`.
 5. **Follow-up PR (optional lightweight UI):** "Connected AI Apps" list with Revoke button and a 1-click "Copy Gemini MCP link" + 3-step setup helper in SplitLedger Settings.
 
 ### Rollout Validation
