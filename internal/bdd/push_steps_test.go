@@ -9,6 +9,7 @@ import (
 
 	"github.com/cucumber/godog"
 
+	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/push"
 )
 
@@ -120,6 +121,7 @@ func (sc *scenarioContext) whenUserAddsEqualExpenseForPush(actorName, desc, amtS
 		return fmt.Errorf("create expense %q failed (%d): %s", desc, code, string(body))
 	}
 	sc.expensesByDesc[desc] = created.ID
+	_ = api.FlushPendingPushNotifications(context.Background(), sc.sqlDB, sc.pushSvc, true)
 	return nil
 }
 
@@ -223,6 +225,7 @@ func (sc *scenarioContext) whenUserEditsSettledExpenseCreatingAdjustment(actorNa
 	if code != http.StatusOK {
 		return fmt.Errorf("edit settled expense failed (%d): %s", code, string(body))
 	}
+	_ = api.FlushPendingPushNotifications(context.Background(), sc.sqlDB, sc.pushSvc, true)
 	return nil
 }
 

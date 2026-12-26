@@ -332,6 +332,7 @@ type scenarioContext struct {
 	receiptDraftTax       int64
 	receiptDraftTip       int64
 	pushSender            *bddPushSender
+	pushSvc               *push.Service
 }
 
 func newScenarioContext(t *testing.T) *scenarioContext {
@@ -385,6 +386,7 @@ func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth a
 	if pushSender != nil && vapidPublicKey != "" {
 		pushSvc = push.NewService(push.NewSQLCStore(sc.queries), pushSender, vapidPublicKey)
 	}
+	sc.pushSvc = pushSvc
 
 	var stmtPDF statement.PDFExtractor
 	if sc.statementPDFSpy != nil {
