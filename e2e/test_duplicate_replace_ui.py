@@ -222,7 +222,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         review_card.get_by_role("button", name="Commit Selected", exact=False).click()
         confirm_modal = page.locator("dialog[open]")
         expect(confirm_modal).to_be_visible()
-        expect(confirm_modal).to_contain_text("0 new expenses, 1 replacement, 0 refunds")
+        expect(confirm_modal).to_contain_text("1 replacement")
+        expect(confirm_modal).not_to_contain_text("0 new expenses")
         confirm_modal.get_by_role("button", name="Confirm Commit").click()
         expect(confirm_modal).to_be_hidden()
 

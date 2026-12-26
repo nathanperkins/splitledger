@@ -195,7 +195,8 @@ function RecurringSuggestionCard({
               {formatMinor(rule.amount_minor, currency)}
             </span>
             <span className="visually-hidden">
-              {payerName} pays {formatMinor(rule.amount_minor, currency)}
+              {payerName === 'You' ? 'You pay' : `${payerName} pays`}{' '}
+              {formatMinor(rule.amount_minor, currency)}
             </span>
           </div>
           <div className="card-meta card-ledger-status tabular">
@@ -802,6 +803,7 @@ export function LedgerFeed({
     amountMinor,
     userNetMinor,
     isPending,
+    isSettled = false,
     notInvolved,
   }: {
     receivedByUserId: string;
@@ -809,6 +811,7 @@ export function LedgerFeed({
     amountMinor: number;
     userNetMinor: number;
     isPending: boolean;
+    isSettled?: boolean;
     notInvolved: boolean;
   }) => {
     const amountLabel = formatMinor(amountMinor, groupCurrency);
@@ -819,11 +822,11 @@ export function LedgerFeed({
     const receiverAvatarUser = resolveAvatarUser(receivedByUserId, receivedByName);
     const currentAvatarUser = resolveAvatarUser(currentUserId, 'You');
     const netAbsLabel = formatMinor(Math.abs(userNetMinor), groupCurrency);
-    const netVerb = userNetMinor > 0 ? 'credited' : 'owe';
+    const netVerb = userNetMinor > 0 ? 'credited' : isSettled ? 'owed' : 'owe';
     const netSrLabel =
       userNetMinor > 0
         ? `You were credited ${netAbsLabel}`
-        : `You owe ${netAbsLabel}`;
+        : `You ${isSettled ? 'owed' : 'owe'} ${netAbsLabel}`;
 
     return (
       <div className="card-right card-right-expense">
@@ -1162,6 +1165,7 @@ export function LedgerFeed({
               amountMinor: sr.amount_minor,
               userNetMinor: sr.user_net_minor,
               isPending: false,
+              isSettled: true,
               notInvolved,
             })}
           </div>

@@ -115,7 +115,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(profile_dialog.get_by_role("button", name="Enable Notifications")).to_be_disabled()
         expect(
             profile_dialog.get_by_text("On iPhone/iPad, tap Share → Add to Home Screen first")
-        ).to_be_visible()
+        ).to_have_count(0)
         maybe_shot(alex_page, shot_dir, "desktop-profile-notifications.png", full_page=False)
         profile_dialog.get_by_role("button", name="Close").click()
         expect(profile_dialog).to_be_hidden()
