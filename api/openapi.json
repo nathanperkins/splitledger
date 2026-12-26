@@ -6189,6 +6189,113 @@
         ],
         "type": "object"
       },
+      "SpendingItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "fx_rate": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "expense",
+              "refund"
+            ],
+            "type": "string"
+          },
+          "original_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
+            "type": "string"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "parent_date": {
+            "type": "string"
+          },
+          "parent_deleted": {
+            "type": "boolean"
+          },
+          "parent_description": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          },
+          "pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "refund_status": {
+            "enum": [
+              "pending",
+              "confirmed"
+            ],
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "expense_id",
+          "date",
+          "description",
+          "category",
+          "tags",
+          "amount_minor",
+          "currency",
+          "paid_by_user_id",
+          "paid_by_name",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "SpendingSummaryDTO": {
         "additionalProperties": false,
         "properties": {
@@ -6256,6 +6363,15 @@
           },
           "involved_only": {
             "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SpendingItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "month": {
             "type": "string"
@@ -9754,7 +9870,7 @@
     },
     "/api/groups/{groupId}/spending": {
       "get": {
-        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller.",
+        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.",
         "operationId": "get-group-spending",
         "parameters": [
           {
@@ -9807,6 +9923,16 @@
             "name": "involved_only",
             "schema": {
               "description": "When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When true, include matching expenses and linked refunds contributing to the summary",
+            "explode": false,
+            "in": "query",
+            "name": "include_items",
+            "schema": {
+              "description": "When true, include matching expenses and linked refunds contributing to the summary",
               "type": "boolean"
             }
           }

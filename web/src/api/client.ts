@@ -16,6 +16,7 @@ type RawCreateSettlementResponse = components['schemas']['CreateSettlementOutput
 type RawRefundDTO = components['schemas']['RefundDTO'];
 type RawRefundableItemDTO = components['schemas']['RefundableItemDTO'];
 type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
+type RawSpendingItemDTO = components['schemas']['SpendingItemDTO'];
 type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
 type RawSettlementCheckpointDetailResponse =
   components['schemas']['SettlementCheckpointDetailResponse'];
@@ -290,14 +291,18 @@ export type RefundDTO = Omit<RawRefundDTO, 'refunded_items'> & {
 export type RefundableItemDTO = Omit<RawRefundableItemDTO, 'assigned_user_ids'> & {
   assigned_user_ids: string[];
 };
+export type SpendingItemDTO = Omit<RawSpendingItemDTO, 'tags'> & {
+  tags: string[];
+};
 export type SpendingSummaryDTO = Omit<
   RawSpendingSummaryDTO,
-  'available_categories' | 'available_tags' | 'by_category' | 'by_tag'
+  'available_categories' | 'available_tags' | 'by_category' | 'by_tag' | 'items'
 > & {
   available_categories: string[];
   available_tags: string[];
   by_category: CategorySpendingDTO[];
   by_tag: TagSpendingDTO[];
+  items?: SpendingItemDTO[];
 };
 export type SettlementDetailExpenseDTO = Omit<RawSettlementDetailExpenseDTO, 'tags'> & {
   tags: string[];
@@ -462,6 +467,12 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   available_tags: raw.available_tags ?? [],
   by_category: raw.by_category ?? [],
   by_tag: raw.by_tag ?? [],
+  items: raw.items
+    ? raw.items.map((item) => ({
+        ...item,
+        tags: item.tags ?? [],
+      }))
+    : undefined,
 });
 
 const normSettlementDetail = (
@@ -1176,7 +1187,12 @@ export const api = {
   getSpending: async (
     groupId: string,
     month: string,
-    params: { category?: string; tag?: string; involvedOnly?: boolean } = {},
+    params: {
+      category?: string;
+      tag?: string;
+      involvedOnly?: boolean;
+      includeItems?: boolean;
+    } = {},
     signal?: AbortSignal,
   ): Promise<SpendingSummaryDTO> => {
     const qs = new URLSearchParams({ month });
@@ -1188,6 +1204,9 @@ export const api = {
     }
     if (params.involvedOnly) {
       qs.set('involved_only', 'true');
+    }
+    if (params.includeItems) {
+      qs.set('include_items', 'true');
     }
     return normSpending(
       await request<RawSpendingSummaryDTO>(

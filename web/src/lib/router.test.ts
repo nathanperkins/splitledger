@@ -87,6 +87,46 @@ describe('router spending involvement query params', () => {
       '/groups/grp-1/spending',
     );
   });
+
+  it('parses and formats spending category and tag alongside month and involved_only', () => {
+    const parsed = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?month=2026-12&category=%20Dining%20%20Out%20&tag=%23WEEKLY&involved_only=true',
+    });
+    assert.deepEqual(parsed, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      month: '2026-12',
+      category: 'Dining Out',
+      tag: 'weekly',
+      involvedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(parsed),
+      '/groups/grp-1/spending?month=2026-12&category=Dining+Out&tag=weekly&involved_only=true',
+    );
+
+    const catOnly = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?category=Groceries&tag=%20%20',
+    });
+    assert.deepEqual(catOnly, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      category: 'Groceries',
+    });
+    assert.equal(
+      buildRoutePath(catOnly),
+      '/groups/grp-1/spending?category=Groceries',
+    );
+  });
+
+  it('accepts spending as a valid ExpenseBackOrigin in history state', () => {
+    const state = makeHistoryState(2, 'spending');
+    assert.equal(readHistoryBackTo(state), 'spending');
+  });
 });
 
 describe('router', () => {

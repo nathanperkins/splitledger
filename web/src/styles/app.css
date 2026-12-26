@@ -5377,6 +5377,67 @@ dialog::backdrop {
   background-color: var(--color-category-bar);
 }
 
+.spending-matching-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.spending-matching-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.875rem;
+}
+
+.spending-match-list {
+  transition: opacity 120ms ease;
+}
+
+.spending-match-list.is-refreshing {
+  opacity: 0.6;
+}
+
+.spending-stale-region {
+  transition: opacity 120ms ease;
+}
+
+.spending-stale-region.is-loading {
+  opacity: 0.6;
+}
+
+.spending-match-card .badge {
+  max-inline-size: 100%;
+  white-space: normal;
+  text-align: start;
+}
+
+.spending-match-meta {
+  line-height: 1.4;
+}
+
+.spending-match-inline-note {
+  white-space: nowrap;
+}
+
+.spending-match-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.2rem;
+}
+
+.spending-match-tag {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--color-muted);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+}
+
 /* Settlement Details Page */
 .settlement-pill-btn {
   appearance: none;
@@ -5641,6 +5702,8 @@ dialog::backdrop {
   .ledger-view-toggle-btn,
   .settlement-pill-btn,
   .spending-bar-fill,
+  .spending-match-list,
+  .spending-stale-region,
   .receipt-dropzone,
   .detail-receipt-thumb-btn {
     transition: none;
@@ -6043,6 +6106,7 @@ dialog::backdrop {
   .activity-batch-item,
   .activity-agent-badge,
   .activity-source-track,
+  .spending-match-tag,
   dialog {
     border-color: CanvasText;
   }

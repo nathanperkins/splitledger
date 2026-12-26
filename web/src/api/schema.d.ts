@@ -833,7 +833,7 @@ export interface paths {
         };
         /**
          * Get monthly net spending summary
-         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller.
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.
          */
         get: operations["get-group-spending"];
         put?: never;
@@ -3183,6 +3183,37 @@ export interface components {
             /** @description Required idempotency guard matching the rule's current next_run_date (YYYY-MM-DD) */
             expected_run_date: string;
         };
+        SpendingItemDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            category: string;
+            /** Format: int64 */
+            confirmed_refunds_minor?: number;
+            created_at: string;
+            currency: string;
+            date: string;
+            description: string;
+            expense_id: string;
+            fx_rate?: string;
+            icon?: string;
+            id: string;
+            /** @enum {string} */
+            kind: "expense" | "refund";
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            parent_date?: string;
+            parent_deleted?: boolean;
+            parent_description?: string;
+            payee?: string;
+            /** Format: int64 */
+            pending_refunds_minor?: number;
+            /** @enum {string} */
+            refund_status?: "pending" | "confirmed";
+            tags: string[] | null;
+        };
         SpendingSummaryDTO: {
             /**
              * Format: uri
@@ -3202,6 +3233,7 @@ export interface components {
             gross_spend_minor: number;
             group_id: string;
             involved_only?: boolean;
+            items?: components["schemas"]["SpendingItemDTO"][] | null;
             month: string;
             /** Format: int64 */
             net_spend_minor: number;
@@ -5226,6 +5258,8 @@ export interface operations {
                 tag?: string;
                 /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
+                /** @description When true, include matching expenses and linked refunds contributing to the summary */
+                include_items?: boolean;
             };
             header?: never;
             path: {
