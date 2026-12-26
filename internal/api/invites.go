@@ -394,7 +394,7 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 	}
 
 	if pushBody != "" {
-		s.notifyGroup(ctx, groupID, actorID, push.Message{
+		s.notifyGroupImmediate(ctx, groupID, actorID, push.Message{
 			Title: groupName,
 			Body:  truncateRunes(pushBody, maxPushBodyRunes),
 			URL:   groupSettingsURL(groupID),
