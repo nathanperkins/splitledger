@@ -348,7 +348,9 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 			Title      string `json:"title"`
 			WebsiteURL string `json:"websiteUrl"`
 			Icons      []struct {
-				Src string `json:"src"`
+				Src      string   `json:"src"`
+				MIMEType string   `json:"mimeType"`
+				Sizes    []string `json:"sizes"`
 			} `json:"icons"`
 		} `json:"serverInfo"`
 		Instructions string `json:"instructions"`
@@ -367,6 +369,10 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 	}
 	if len(initRes.ServerInfo.Icons) != 3 {
 		t.Fatalf("expected 3 server icons, got %+v", initRes.ServerInfo.Icons)
+	}
+	logoIcon := initRes.ServerInfo.Icons[0]
+	if logoIcon.Src != testMCPPublicURL+"/logo.svg" || logoIcon.MIMEType != "image/svg+xml" || len(logoIcon.Sizes) != 1 || logoIcon.Sizes[0] != "512x512" {
+		t.Fatalf("primary server icon = %+v, want src=%q mimeType=image/svg+xml sizes=[512x512]", logoIcon, testMCPPublicURL+"/logo.svg")
 	}
 	if !strings.Contains(initRes.Instructions, "mcp_window") {
 		t.Fatalf("instructions should mention mcp_window, got: %q", initRes.Instructions)

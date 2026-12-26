@@ -82,9 +82,9 @@ func (s *server) mcpImplementation() *mcp.Implementation {
 		impl.WebsiteURL = s.publicURL
 		impl.Icons = []mcp.Icon{
 			{
-				Source:   s.publicURL + "/icon.svg",
+				Source:   s.publicURL + "/logo.svg",
 				MIMEType: "image/svg+xml",
-				Sizes:    []string{"any"},
+				Sizes:    []string{"512x512"},
 			},
 			{
 				Source:   s.publicURL + "/icon-192.png",
