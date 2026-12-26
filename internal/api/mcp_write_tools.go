@@ -89,7 +89,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "add_expense",
 		Title:       "Add Expense",
-		Description: "Creates a shared expense with decimal amounts (never pre-multiply to cents). Automatically checks for likely duplicates atomically before insert; if found and force is not true, returns status \"possible_duplicate\" without inserting. Supports group default split, equal/exact/percent/shares/itemized splits, manual FX rate override, and optional line items/tax/tip (group currency only).",
+		Description: "Creates a shared expense with decimal amounts (never pre-multiply to cents). Automatically checks for likely duplicates atomically before insert; if found and force is not true, returns status \"possible_duplicate\" without inserting. Supports group default split, equal/exact/percent/shares/itemized/personal splits, manual FX rate override, and optional line items/tax/tip (group currency only).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -100,7 +100,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 				"paid_by":      map[string]any{"type": "string", "description": "Payer user_id, email, or unique display name within the group."},
 				"description":  map[string]any{"type": "string", "description": "Optional expense description or note."},
 				"date":         map[string]any{"type": "string", "description": "Optional ISO calendar date (YYYY-MM-DD). Defaults to server UTC today."},
-				"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized"}, "description": "Optional split mode. Omit to apply the group's default split rule."},
+				"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional split mode. Omit to apply the group's default split rule. Use \"personal\" for an unsplit expense owed 100% by the payer."},
 				"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit splits matching split_mode."},
 				"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
 				"category":     map[string]any{"type": "string", "description": "Optional exclusive category."},
@@ -132,7 +132,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server) {
 				"amount":       map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal amount."},
 				"currency":     map[string]any{"type": "string", "description": "Optional ISO currency code (USD or JPY)."},
 				"paid_by":      map[string]any{"type": "string", "description": "Optional updated payer user_id, email, or unique display name."},
-				"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized"}, "description": "Optional updated split mode."},
+				"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional updated split mode."},
 				"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations."},
 				"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list."},
 				"category":     map[string]any{"type": "string", "description": "Optional updated category."},
@@ -520,6 +520,8 @@ func parseMCPSplits(mode string, entries []mcpSplitEntry, members groupMembersDa
 		}
 	case ledger.SplitItemized:
 		return out, errors.New("itemized mode uses items[] (with assigned_to[]) rather than splits[]")
+	case ledger.SplitPersonal:
+		return out, errors.New("personal mode assigns 100% to paid_by and does not accept splits[]")
 	default:
 		return out, fmt.Errorf("invalid split_mode %q", trimmedMode)
 	}
