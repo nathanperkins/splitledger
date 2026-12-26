@@ -37,6 +37,7 @@ These documents are **living specifications** describing the target design of th
 | Ephemeral Statement Import & Private Drafts | [statement-import.md](./statement-import.md) | [05_statement_import_drafts.feature](../../specs/05_statement_import_drafts.feature) |
 | Net Spending, Recurring Bills, Export & Web Push | [analytics-recurring-notifications.md](./analytics-recurring-notifications.md) | [06_venmo_recurring_spending_push.feature](../../specs/06_venmo_recurring_spending_push.feature) |
 | Multi-Currency & Historical FX Conversion | [multi-currency-fx.md](./multi-currency-fx.md) | [08_multi_currency_fx.feature](../../specs/08_multi_currency_fx.feature) |
+| Remote MCP Server & Gemini Connected Apps | [mcp-integration.md](./mcp-integration.md) | [09_mcp_integration.feature](../../specs/09_mcp_integration.feature) |
 
 ---
 
@@ -49,3 +50,4 @@ These documents are **living specifications** describing the target design of th
 | **Phase 3 — AI Receipt Scanning & Push** | Camera/upload receipt photos via `receipt_uri`, Gemini Flash itemized OCR + offline mock mode, tap-to-assign with proportional tax/tip, AI-suggested tags, PWA Web Push notifications. | `04`, `06` (Web Push) |
 | **Phase 4 — Ephemeral Statement Import & Drafts** | In-memory CSV (USAA, Citi, US Bank, Bilt, Splitwise, generic) and privacy-first PDF parsing, opt-in transient Gemini PDF fallback, duplicate & refund matching, private persistent drafts. | `05` |
 | **Phase 5 — Multi-Currency & Historical FX** | Group primary currency (`USD`/`JPY`), cached Frankfurter v2 historical FX conversion, manual rate overrides, Venmo USD-only guard, Splitwise JSON `JPY` import, and currency-aware UI/exports. | `08` |
+| **Phase 6 — Remote MCP Server & Gemini Connected Apps** | Opt-in stateless Streamable HTTP `/mcp` server, OAuth 2.1 + PKCE + RFC 7591 DCR (Google redirect URI allowlist, non-rotating refresh tokens), scoped read/write tools with `destructiveHint`, duplicate guard, and Connected AI Apps revocation API. | `09` |
