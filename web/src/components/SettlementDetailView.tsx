@@ -332,8 +332,18 @@ export function SettlementDetailView({
                     : ''
               }`}
             >
-              {formatSignedMinor(detail.net_settled_minor, groupCurrency)}
+              {formatMinor(Math.abs(detail.net_settled_minor), groupCurrency)}
+              {detail.net_settled_minor !== 0 && (
+                <span className="visually-hidden">
+                  {detail.net_settled_minor > 0 ? ' you received' : ' you paid'}
+                </span>
+              )}
             </div>
+            {detail.net_settled_minor !== 0 && (
+              <div className="spending-stat-sub" aria-hidden="true">
+                {detail.net_settled_minor > 0 ? 'You received' : 'You paid'}
+              </div>
+            )}
           </div>
         </div>
 

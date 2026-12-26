@@ -104,7 +104,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.goto(base_url, wait_until="networkidle")
             page.get_by_role("button", name="Alex").click()
 
-            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+            expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
             expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
 
             # Both seeded open refunds appear above the Dec 15 settlement line
@@ -146,7 +146,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_role("heading", name="🛒 Groceries")).to_be_visible()
             expect(page.get_by_role("heading", name="Linked Refunds (1)")).to_be_visible()
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+            expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
 
             # Check Spending BEFORE confirming Yoga Mat -> Pending Returns shows $44.00
             page.get_by_role("tab", name="Spending").click()
@@ -165,7 +165,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # --- 2. One-tap Confirm credit on pending Yoga Mat refund ($44.00) ---
             pending_card.get_by_role("button", name="Confirm credit").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$114.10")
+            expect(page.locator(".balance-amount")).to_have_text("$114.10 owed to you")
             expect(page.get_by_text("Open sum: +$114.10 ✓ matches balance")).to_be_visible()
             confirmed_yoga = page.locator(".ledger-card-refund-confirmed").filter(
                 has_text="Refund: Yoga Mat (Amazon Order)"
@@ -250,7 +250,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Return to Ledger -> balance updates +$114.10 -> +$103.10
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$103.10")
+            expect(page.locator(".balance-amount")).to_have_text("$103.10 owed to you")
             expect(page.get_by_text("Open sum: +$103.10 ✓ matches balance")).to_be_visible()
 
             # --- 4. Verify Activity Undo for a deleted refund ---
@@ -272,7 +272,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_role("heading", name="Linked Refunds (1)")).to_be_visible()
             expect(soap_row).to_contain_text("2 of 2 remaining")
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$114.10")
+            expect(page.locator(".balance-amount")).to_have_text("$114.10 owed to you")
 
             page.get_by_role("tab", name="Activity").click()
             deleted_refund_row = page.locator(".activity-row").filter(has_text="deleted refund").first
@@ -280,7 +280,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             deleted_refund_row.get_by_role("button", name="Undo").click()
             expect(deleted_refund_row.get_by_role("button", name="Undo")).to_have_count(0)
             page.get_by_role("tab", name="Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$103.10")
+            expect(page.locator(".balance-amount")).to_have_text("$103.10 owed to you")
 
             # --- 5. Spending tab (2026-12) light & dark mode + empty month navigation ---
             page.get_by_role("tab", name="Spending").click()
@@ -325,7 +325,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             attach_error_listeners(mpage, console_errors, page_errors)
             mpage.goto(base_url, wait_until="networkidle")
             mpage.get_by_role("button", name="Alex").click()
-            expect(mpage.locator(".balance-amount")).to_have_text("+$103.10")
+            expect(mpage.locator(".balance-amount")).to_have_text("$103.10 owed to you")
             expect(mpage.locator(".ledger-card-refund-confirmed").first).to_be_visible()
             assert_no_horizontal_overflow(mpage, "mobile-ledger-refunds")
 
@@ -340,7 +340,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # --- 7. Settle up as Sam with confirmed refunds -> verify settled_refunds snapshots below line ---
             page.get_by_role("tab", name="Ledger").click()
             switch_demo_user(page, "Sam")
-            expect(page.locator(".balance-amount")).to_have_text("-$103.10")
+            expect(page.locator(".balance-amount")).to_have_text("$103.10 you owe")
             page.get_by_role("button", name="Settle Up (Venmo)").click()
             settle_dialog = page.locator("dialog[open]")
             expect(settle_dialog).to_be_visible()

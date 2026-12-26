@@ -80,7 +80,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(mmenu.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
             close_app_menu(mpage)
             expect(mpage.get_by_text("Your Balance ·")).to_be_visible()
-            expect(mpage.locator(".balance-amount")).to_have_text("-$158.10")
+            expect(mpage.locator(".balance-amount")).to_have_text("$158.10 you owe")
+            expect(mpage.locator(".balance-amount.tone-neg")).to_be_visible()
+            expect(mpage.locator(".balance-note")).to_contain_text("You owe Alex")
             expect(mpage.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
             expect(mpage.get_by_text("Adjustment · 🍣 Rintaro — Sushi Dinner")).to_be_visible()
             assert_no_horizontal_overflow(mpage, "mobile-household-sam")
@@ -112,8 +114,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(dmenu.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
             close_app_menu(page)
             expect(page.get_by_text("Your Balance ·")).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+            expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
+            expect(page.locator(".balance-amount.tone-pos")).to_be_visible()
+            expect(page.locator(".balance-note")).to_contain_text("Sam owes you")
             expect(page.get_by_text("Open sum: +$158.10 ✓ matches balance")).to_be_visible()
+            expect(page.locator(".open-sum-badge .tone-pos")).to_have_text("+$158.10")
             expect(page.get_by_role("button", name="Record Payment")).to_be_visible()
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_have_count(0)
             target_card = page.locator(".ledger-card").filter(has_text="Target").first
@@ -193,7 +198,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.get_by_role("button", name="Add Expense").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
             expect(page.get_by_text("E2E Bakery Run")).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("+$163.10")
+            expect(page.locator(".balance-amount")).to_have_text("$163.10 owed to you")
             page.get_by_role("button", name="E2E Bakery Run").click()
             page.get_by_role("button", name="Delete").click()
             confirm = page.get_by_role("dialog", name="Delete expense?")
@@ -208,7 +213,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(confirm).to_be_hidden()
             expect(page.get_by_role("button", name="Restore")).to_be_visible()
             page.get_by_role("button", name="← Back to Ledger").click()
-            expect(page.locator(".balance-amount")).to_have_text("+$158.10")
+            expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
 
             # Scenario 4: Click Trader Joe's Weekly Run -> read-only detail (NO slider!) + comment composer order
             page.get_by_role("button", name="Weekly Run").click()
@@ -252,7 +257,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Verify ledger updated and settled snapshot stays locked below line at $100.00
             page.get_by_role("button", name="← Back to Ledger").click()
             expect(page.get_by_text("-$2.00").first).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("+$148.10")
+            expect(page.locator(".balance-amount")).to_have_text("$148.10 owed to you")
             expect(page.get_by_text("Adjusted +$20.00 above line")).to_be_visible()
 
             # Revert Sushi Dinner back to $100.00 baseline -> clears Adjustment card
@@ -314,7 +319,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(discard_dlg).to_be_visible()
             discard_dlg.get_by_role("button", name="Discard changes").click()
             expect(page.get_by_text("Adjustment · 🍣 Rintaro — Sushi Dinner")).to_have_count(0)
-            expect(page.locator(".balance-amount")).to_have_text("+$150.10")
+            expect(page.locator(".balance-amount")).to_have_text("$150.10 owed to you")
 
             # Add Expense unsaved-changes guard: clean close, Escape, backdrop, revert-to-clean.
             page.get_by_role("button", name="+ Add Expense").click()
@@ -357,7 +362,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_role("button", name="Restore")).to_be_visible()
             page.get_by_role("button", name="← Back to Ledger").click()
             expect(page.get_by_text("Parking Ticket")).to_have_count(0)
-            expect(page.locator(".balance-amount")).to_have_text("+$140.10")
+            expect(page.locator(".balance-amount")).to_have_text("$140.10 owed to you")
 
             page.get_by_role("tab", name="Activity").click()
             parking_row = page.locator(".activity-row").filter(has_text="Parking Ticket").first
@@ -366,7 +371,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(parking_row.get_by_role("button", name="Undo")).to_have_count(0)
             page.get_by_role("tab", name="Ledger").click()
             expect(page.get_by_text("Parking Ticket")).to_be_visible()
-            expect(page.locator(".balance-amount")).to_have_text("+$150.10")
+            expect(page.locator(".balance-amount")).to_have_text("$150.10 owed to you")
 
             # Scenario 2: Switch to Tahoe Trip -> Sam -> All settled up & personal settlement line
             select_group(page, "Tahoe Trip")
@@ -378,7 +383,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Switch back to Household as Sam for Settle Up Venmo check
             select_group(page, "Household")
-            expect(page.locator(".balance-amount")).to_have_text("-$150.10")
+            expect(page.locator(".balance-amount")).to_have_text("$150.10 you owe")
+            expect(page.locator(".balance-amount.tone-neg")).to_be_visible()
+            expect(page.locator(".balance-note")).to_contain_text("You owe Alex")
             expect(page.get_by_role("button", name="Settle Up (Venmo)")).to_be_visible()
 
             # Scenario 7: Settle Up (Venmo) dialog shows prefilled amount, deep link, desktop fallback + rel

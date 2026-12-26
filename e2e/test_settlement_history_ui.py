@@ -79,7 +79,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             menu_panel = open_app_menu(page)
             expect(menu_panel.get_by_role("group", name="Groups").get_by_role("button", name="Household")).to_be_visible()
             close_app_menu(page)
-            expect(page.locator(".balance-amount")).to_have_text("-$158.10")
+            expect(page.locator(".balance-amount")).to_have_text("$158.10 you owe")
 
             # Verify C3 top settlement line already shows its triggering payment summary and is not masked by role="separator".
             top_line = page.locator(".settlement-line").first
@@ -99,7 +99,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.locator("#settle-note").fill("Partial Zelle transfer")
             dialog.get_by_role("button", name="Mark as Settled").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
-            expect(page.locator(".balance-amount")).to_have_text("-$100.00")
+            expect(page.locator(".balance-amount")).to_have_text("$100.00 you owe")
             open_zelle = page.locator(".ledger-card-settlement").filter(has_text="$58.10")
             expect(open_zelle).to_be_visible()
             expect(open_zelle).not_to_contain_text("Partial Zelle transfer")
