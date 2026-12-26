@@ -1,0 +1,760 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SplitLedger — Expense Confirmation</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg-light: #faf7f2;
+  --bg-dark: #161412;
+  --surface-light: #ffffff;
+  --surface-dark: #211e1a;
+  --subtle-light: #f3ede3;
+  --subtle-dark: #2b2621;
+  --text-light: #1e1b18;
+  --text-dark: #f5efe8;
+  --muted-light: #5c534a;
+  --muted-dark: #c4b9ad;
+  --border-light: #d7cec2;
+  --border-dark: #433c34;
+  --emerald-light: #155e4d;
+  --emerald-dark: #5eead4;
+  --emerald-soft-light: #e7f3ef;
+  --emerald-soft-dark: #16302a;
+  --on-emerald-light: #ffffff;
+  --on-emerald-dark: #0f2922;
+  --gold-accent: #e8b86d;
+  --gold-soft-light: #fdf6e7;
+  --gold-soft-dark: #302412;
+  --gold-text-light: #7c470b;
+  --gold-text-dark: #fcd34d;
+  --warn-border-light: #d97706;
+  --warn-border-dark: #b45309;
+  --terra-light: #a63d2b;
+  --terra-dark: #f29d8b;
+  --terra-soft-light: #fcf0ed;
+  --terra-soft-dark: #331f1b;
+
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --subtle: var(--subtle-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --border: var(--border-light);
+  --emerald: var(--emerald-light);
+  --emerald-soft: var(--emerald-soft-light);
+  --on-emerald: var(--on-emerald-light);
+  --gold-soft: var(--gold-soft-light);
+  --gold-text: var(--gold-text-light);
+  --warn-border: var(--warn-border-light);
+  --terra: var(--terra-light);
+  --terra-soft: var(--terra-soft-light);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--bg-dark);
+    --surface: var(--surface-dark);
+    --subtle: var(--subtle-dark);
+    --text: var(--text-dark);
+    --muted: var(--muted-dark);
+    --border: var(--border-dark);
+    --emerald: var(--emerald-dark);
+    --emerald-soft: var(--emerald-soft-dark);
+    --on-emerald: var(--on-emerald-dark);
+    --gold-soft: var(--gold-soft-dark);
+    --gold-text: var(--gold-text-dark);
+    --warn-border: var(--warn-border-dark);
+    --terra: var(--terra-dark);
+    --terra-soft: var(--terra-soft-dark);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --subtle: var(--subtle-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --border: var(--border-light);
+  --emerald: var(--emerald-light);
+  --emerald-soft: var(--emerald-soft-light);
+  --on-emerald: var(--on-emerald-light);
+  --gold-soft: var(--gold-soft-light);
+  --gold-text: var(--gold-text-light);
+  --warn-border: var(--warn-border-light);
+  --terra: var(--terra-light);
+  --terra-soft: var(--terra-soft-light);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--bg-dark);
+  --surface: var(--surface-dark);
+  --subtle: var(--subtle-dark);
+  --text: var(--text-dark);
+  --muted: var(--muted-dark);
+  --border: var(--border-dark);
+  --emerald: var(--emerald-dark);
+  --emerald-soft: var(--emerald-soft-dark);
+  --on-emerald: var(--on-emerald-dark);
+  --gold-soft: var(--gold-soft-dark);
+  --gold-text: var(--gold-text-dark);
+  --warn-border: var(--warn-border-dark);
+  --terra: var(--terra-dark);
+  --terra-soft: var(--terra-soft-dark);
+}
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg: light-dark(var(--bg-light), var(--bg-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --subtle: light-dark(var(--subtle-light), var(--subtle-dark));
+    --text: light-dark(var(--text-light), var(--text-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --emerald: light-dark(var(--emerald-light), var(--emerald-dark));
+    --emerald-soft: light-dark(var(--emerald-soft-light), var(--emerald-soft-dark));
+    --on-emerald: light-dark(var(--on-emerald-light), var(--on-emerald-dark));
+    --gold-soft: light-dark(var(--gold-soft-light), var(--gold-soft-dark));
+    --gold-text: light-dark(var(--gold-text-light), var(--gold-text-dark));
+    --warn-border: light-dark(var(--warn-border-light), var(--warn-border-dark));
+    --terra: light-dark(var(--terra-light), var(--terra-dark));
+    --terra-soft: light-dark(var(--terra-soft-light), var(--terra-soft-dark));
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  line-height: 1.45;
+}
+body { padding: 8px; }
+.card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  max-width: 560px;
+  margin: 0 auto;
+}
+.card.is-warning { border-color: var(--warn-border); }
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 7px;
+}
+.eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.card-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.status-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+.status-ok {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: var(--emerald);
+}
+.status-warn {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border-color: var(--warn-border);
+}
+.body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.payee {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+.sub-desc {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.amount {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--emerald);
+  font-variant-numeric: tabular-nums;
+}
+.amount.is-refund { color: var(--gold-text); }
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+.meta-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.meta-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.meta-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-top: 2px;
+  word-break: break-word;
+}
+.section-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 0 0 6px 0;
+}
+.split-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.split-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.split-name { font-weight: 600; }
+.split-amt { font-weight: 700; color: var(--text); }
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tag-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.warn-banner {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border: 1px solid var(--warn-border);
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.match-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.match-card {
+  background: var(--surface);
+  border: 1px solid var(--warn-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.match-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.match-title { font-size: 14px; font-weight: 700; }
+.match-amt { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.match-meta { font-size: 12px; color: var(--muted); }
+.redacted-note {
+  font-size: 12px;
+  color: var(--muted);
+  font-style: italic;
+}
+.inline-link {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--emerald);
+  text-decoration: none;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.inline-link:hover { text-decoration: underline; }
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.window-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+.cta-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--on-emerald);
+  background: var(--emerald);
+  text-decoration: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+.cta-link:hover { opacity: 0.92; }
+.cta-link:focus-visible, .inline-link:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.placeholder, .error-box {
+  padding: 20px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.error-box {
+  color: var(--terra);
+  background: var(--terra-soft);
+  border-radius: 10px;
+  border: 1px solid var(--terra);
+  text-align: left;
+  padding: 12px;
+}
+@media (forced-colors: active) {
+  .card, .hero, .meta-item, .split-row, .match-card, .warn-banner, .cta-link { border: 1px solid CanvasText; }
+}
+@media (max-width: 380px) {
+  .header, .body, .footer { padding-left: 12px; padding-right: 12px; }
+  .amount { font-size: 19px; }
+}
+</style>
+</head>
+<body>
+<main class="card" id="app" aria-live="polite">
+  <header class="header">
+    <div class="brand">
+      <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SplitLedger">
+        <rect width="512" height="512" rx="128" fill="#155e4d"/>
+        <rect x="104" y="120" width="128" height="272" rx="32" fill="#faf7f2"/>
+        <rect x="280" y="120" width="128" height="272" rx="32" fill="#e8b86d"/>
+        <path d="M256 96v320" stroke="#155e4d" stroke-width="16" stroke-dasharray="24 24"/>
+      </svg>
+      <div>
+        <div class="eyebrow" id="eyebrow">SplitLedger &middot; Confirmation</div>
+        <h1 class="card-title" id="card-title">Expense Confirmation</h1>
+      </div>
+    </div>
+    <span class="status-badge status-ok" id="status-badge" hidden></span>
+  </header>
+  <section class="body" id="content">
+    <p class="placeholder">Waiting for SplitLedger confirmation details&hellip;</p>
+  </section>
+  <footer class="footer" id="footer" hidden></footer>
+</main>
+<script>
+(function () {
+  'use strict';
+
+  var appEl = document.getElementById('app');
+  var eyebrowEl = document.getElementById('eyebrow');
+  var titleEl = document.getElementById('card-title');
+  var badgeEl = document.getElementById('status-badge');
+  var contentEl = document.getElementById('content');
+  var footerEl = document.getElementById('footer');
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    var trimmed = raw.trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+    try {
+      var u = new URL(trimmed);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      return u.href;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function makeLink(href, label, cls) {
+    var valid = safeHttpUrl(href);
+    if (!valid) return null;
+    var a = el('a', cls || 'cta-link', label);
+    a.setAttribute('href', valid);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+    return a;
+  }
+
+  function parsePayload(params) {
+    if (!params || typeof params !== 'object') return null;
+    if (params.structuredContent && typeof params.structuredContent === 'object') {
+      return params.structuredContent;
+    }
+    if (Array.isArray(params.content)) {
+      for (var i = 0; i < params.content.length; i++) {
+        var part = params.content[i];
+        if (part && part.type === 'text' && typeof part.text === 'string') {
+          try {
+            return JSON.parse(part.text);
+          } catch (_) {
+            return { error: 'invalid_json', message: part.text };
+          }
+        }
+      }
+    }
+    if (params.status || params.amount_formatted || params.error) {
+      return params;
+    }
+    return null;
+  }
+
+  function addMetaItem(grid, label, value) {
+    if (value === undefined || value === null || String(value).trim() === '') return;
+    var item = el('div', 'meta-item');
+    item.appendChild(el('div', 'meta-label', label));
+    item.appendChild(el('div', 'meta-value', value));
+    grid.appendChild(item);
+  }
+
+  function renderError(msg) {
+    appEl.classList.remove('is-warning');
+    badgeEl.hidden = true;
+    clear(contentEl);
+    clear(footerEl);
+    footerEl.hidden = true;
+    contentEl.appendChild(el('div', 'error-box', msg || 'Unable to display confirmation.'));
+    notifySize();
+  }
+
+  function renderDuplicate(data) {
+    appEl.classList.add('is-warning');
+    eyebrowEl.textContent = 'SplitLedger \u00b7 Duplicate Check';
+    titleEl.textContent = 'Possible Duplicate';
+    badgeEl.className = 'status-badge status-warn';
+    badgeEl.textContent = '\u26a0 Review';
+    badgeEl.hidden = false;
+
+    clear(contentEl);
+    var bannerText = typeof data.message === 'string' && data.message.trim()
+      ? data.message
+      : 'Possible duplicate expense found. No expense was created.';
+    contentEl.appendChild(el('div', 'warn-banner', bannerText));
+
+    var matches = Array.isArray(data.matches) ? data.matches : [];
+    if (matches.length > 0) {
+      var wrap = el('div');
+      wrap.appendChild(el('div', 'section-label', 'Matching Entries (' + matches.length + ')'));
+      var list = el('ul', 'match-list');
+      for (var i = 0; i < matches.length; i++) {
+        var m = matches[i] || {};
+        var li = el('li', 'match-card');
+        if (m.outside_mcp_window === true) {
+          li.appendChild(el('div', 'match-title', 'Existing expense outside MCP window'));
+          li.appendChild(el('div', 'redacted-note', 'A likely matching expense exists outside your current visibility window. Details are hidden for privacy — check SplitLedger directly before retrying.'));
+        } else {
+          var top = el('div', 'match-top');
+          top.appendChild(el('span', 'match-title', m.payee || m.description || 'Existing expense'));
+          if (m.amount_formatted) top.appendChild(el('span', 'match-amt', m.amount_formatted));
+          li.appendChild(top);
+          var parts = [];
+          if (m.expense_date) parts.push(m.expense_date);
+          if (m.paid_by_name) parts.push('Paid by ' + m.paid_by_name);
+          if (m.reason_label) parts.push(m.reason_label);
+          if (parts.length) li.appendChild(el('div', 'match-meta', parts.join(' \u00b7 ')));
+          if (m.description && m.payee) li.appendChild(el('div', 'match-meta', m.description));
+          var mLink = makeLink(m.url, 'View existing item \u2197', 'inline-link');
+          if (mLink) li.appendChild(mLink);
+        }
+        list.appendChild(li);
+      }
+      wrap.appendChild(list);
+      contentEl.appendChild(wrap);
+    }
+
+    clear(footerEl);
+    var win = data.mcp_window && typeof data.mcp_window === 'object' ? data.mcp_window : null;
+    if (win) {
+      var days = Number(win.history_days);
+      footerEl.appendChild(el('span', 'window-badge', days > 0 ? 'Window: ' + days + 'd + open cycle' : 'Window: open cycle'));
+    }
+    var urlLink = makeLink(data.url, 'Open in SplitLedger \u2197');
+    if (urlLink) footerEl.appendChild(urlLink);
+    footerEl.hidden = footerEl.childNodes.length === 0;
+    notifySize();
+  }
+
+  function renderConfirmation(data) {
+    appEl.classList.remove('is-warning');
+    var isRefund = Boolean(data.refund_date || data.received_by_name || Array.isArray(data.credits) || data.refund_status);
+    var status = typeof data.status === 'string' ? data.status.toLowerCase() : 'created';
+
+    if (isRefund) {
+      eyebrowEl.textContent = 'SplitLedger \u00b7 Refund';
+      titleEl.textContent = 'Refund Recorded';
+      badgeEl.className = 'status-badge status-warn';
+      badgeEl.textContent = data.refund_status ? 'Refund \u00b7 ' + data.refund_status : 'Refund';
+    } else if (status === 'updated') {
+      eyebrowEl.textContent = 'SplitLedger \u00b7 Updated';
+      titleEl.textContent = 'Expense Updated';
+      badgeEl.className = 'status-badge status-ok';
+      badgeEl.textContent = '\u2713 Updated';
+    } else {
+      eyebrowEl.textContent = 'SplitLedger \u00b7 Saved';
+      titleEl.textContent = 'Expense Saved';
+      badgeEl.className = 'status-badge status-ok';
+      badgeEl.textContent = '\u2713 Created';
+    }
+    badgeEl.hidden = false;
+
+    clear(contentEl);
+
+    var hero = el('div', 'hero');
+    var left = el('div');
+    var primaryTitle = isRefund
+      ? (data.description || data.expense_description || 'Refund')
+      : (data.payee || data.description || 'Expense');
+    left.appendChild(el('div', 'payee', primaryTitle));
+    var subText = isRefund
+      ? (data.expense_description && data.description ? 'For: ' + data.expense_description : (data.note || ''))
+      : (data.payee && data.description ? data.description : '');
+    if (subText) left.appendChild(el('div', 'sub-desc', subText));
+    hero.appendChild(left);
+    var amtEl = el('div', 'amount' + (isRefund ? ' is-refund' : ''), data.amount_formatted || '');
+    hero.appendChild(amtEl);
+    contentEl.appendChild(hero);
+
+    var grid = el('div', 'meta-grid');
+    if (isRefund) {
+      addMetaItem(grid, 'Received by', data.received_by_name);
+      addMetaItem(grid, 'Date', data.refund_date);
+      addMetaItem(grid, 'Mode', data.mode);
+      addMetaItem(grid, 'Your net', data.user_net_formatted);
+    } else {
+      addMetaItem(grid, 'Paid by', data.paid_by_name);
+      addMetaItem(grid, 'Date', data.expense_date);
+      addMetaItem(grid, 'Split mode', data.split_mode);
+      addMetaItem(grid, 'Category', data.category);
+      if (data.original_amount_formatted && data.original_currency) {
+        addMetaItem(grid, 'Original', data.original_amount_formatted + ' ' + data.original_currency);
+      }
+      addMetaItem(grid, 'Your net', data.user_net_formatted);
+    }
+    if (grid.childNodes.length > 0) contentEl.appendChild(grid);
+
+    var breakdown = isRefund
+      ? (Array.isArray(data.credits) ? data.credits : [])
+      : (Array.isArray(data.splits) ? data.splits : []);
+    if (breakdown.length > 0) {
+      var wrap = el('div');
+      wrap.appendChild(el('div', 'section-label', isRefund ? 'Credits by Member' : 'Split Breakdown'));
+      var list = el('ul', 'split-list');
+      for (var i = 0; i < breakdown.length; i++) {
+        var entry = breakdown[i] || {};
+        var row = el('li', 'split-row');
+        row.appendChild(el('span', 'split-name', entry.user_name || entry.user_id || 'Member'));
+        var fmt = isRefund ? entry.credited_formatted : entry.owed_formatted;
+        row.appendChild(el('span', 'split-amt', fmt || ''));
+        list.appendChild(row);
+      }
+      wrap.appendChild(list);
+      contentEl.appendChild(wrap);
+    }
+
+    var tags = Array.isArray(data.tags) ? data.tags.filter(function (t) { return typeof t === 'string' && t.trim(); }) : [];
+    if (tags.length > 0) {
+      var tagWrap = el('div', 'tags');
+      for (var j = 0; j < tags.length; j++) {
+        tagWrap.appendChild(el('span', 'tag-pill', '#' + tags[j].trim()));
+      }
+      contentEl.appendChild(tagWrap);
+    }
+
+    clear(footerEl);
+    if (typeof data.settlement_status === 'string' && data.settlement_status) {
+      footerEl.appendChild(el('span', 'window-badge', 'Status: ' + data.settlement_status));
+    } else if (isRefund && data.refund_status) {
+      footerEl.appendChild(el('span', 'window-badge', 'Refund: ' + data.refund_status));
+    }
+    var link = makeLink(data.url, 'Open in SplitLedger \u2197');
+    if (link) footerEl.appendChild(link);
+    footerEl.hidden = footerEl.childNodes.length === 0;
+    notifySize();
+  }
+
+  function render(data) {
+    if (!data || typeof data !== 'object') {
+      renderError('Received empty confirmation payload.');
+      return;
+    }
+    if (data.error) {
+      renderError(data.message || data.error);
+      return;
+    }
+    if (data.status === 'possible_duplicate') {
+      renderDuplicate(data);
+      return;
+    }
+    renderConfirmation(data);
+  }
+
+  var isEmbedded = false;
+  try { isEmbedded = window.parent && window.parent !== window; } catch (_) {}
+
+  function postHost(msg) {
+    if (!isEmbedded) return;
+    try { window.parent.postMessage(msg, '*'); } catch (_) {}
+  }
+
+  var lastHeight = 0;
+  function notifySize() {
+    if (!isEmbedded) return;
+    var rect = appEl.getBoundingClientRect();
+    var h = Math.ceil(rect.height + 16);
+    var w = Math.ceil(rect.width + 16);
+    if (h > 0 && h !== lastHeight) {
+      lastHeight = h;
+      postHost({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/size-changed',
+        params: { width: w, height: h }
+      });
+    }
+  }
+
+  window.addEventListener('message', function (event) {
+    if (isEmbedded && event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.id === 1 && msg.result && !msg.method) {
+      if (msg.result.hostContext && typeof msg.result.hostContext.theme === 'string') {
+        applyTheme(msg.result.hostContext.theme);
+      }
+      postHost({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} });
+      notifySize();
+      return;
+    }
+    if (msg.method === 'ui/notifications/tool-result') {
+      var payload = parsePayload(msg.params);
+      if (payload) render(payload);
+      return;
+    }
+    if (msg.method === 'ui/notifications/host-context-changed' && msg.params && typeof msg.params.theme === 'string') {
+      applyTheme(msg.params.theme);
+    }
+  });
+
+  function applyTheme(theme) {
+    if (theme === 'dark' || theme === 'light') {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    var ro = new ResizeObserver(notifySize);
+    ro.observe(appEl);
+  }
+
+  if (isEmbedded) {
+    postHost({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'ui/initialize',
+      params: {
+        protocolVersion: '2026-01-26',
+        appInfo: { name: 'SplitLedger Expense Confirmation', version: '0.1.0' },
+        appCapabilities: {}
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>
