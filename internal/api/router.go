@@ -240,29 +240,17 @@ func csrfOriginMiddlewareWithOptions(mcpEnabled bool) func(http.Handler) http.Ha
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 				secFetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
 				origin := strings.TrimSpace(r.Header.Get("Origin"))
-				// Temporarily log-only on POST /oauth/authorize/decision while diagnosing live
-				// browser/proxy headers; handleOAuthAuthorizeDecision still enforces the
-				// double-submit HttpOnly HMAC CSRF cookie bound to user_id and pending_auth_id.
-				logOnlyConsent := mcpEnabled && r.Method == http.MethodPost && r.URL.Path == "/oauth/authorize/decision"
 				if strings.EqualFold(secFetchSite, "cross-site") {
-					if logOnlyConsent {
-						log.Printf("csrf audit (allowed): method=%s path=%s host=%q origin=%q sec_fetch_site=%q reason=cross_site", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
-					} else {
-						log.Printf("csrf rejected: method=%s path=%s host=%q origin=%q sec_fetch_site=%q reason=cross_site", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
-						http.Error(w, "cross-site request forbidden", http.StatusForbidden)
-						return
-					}
+					log.Printf("csrf rejected: method=%s path=%s host=%q origin=%q sec_fetch_site=%q reason=cross_site", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
+					http.Error(w, "cross-site request forbidden", http.StatusForbidden)
+					return
 				}
 				if origin != "" {
 					u, err := url.Parse(origin)
 					if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
-						if logOnlyConsent {
-							log.Printf("csrf audit (allowed): method=%s path=%s host=%q origin=%q sec_fetch_site=%q reason=origin_mismatch", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
-						} else {
-							log.Printf("csrf rejected: method=%s path=%s host=%q origin=%q sec_fetch_site=%q reason=origin_mismatch", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
-							http.Error(w, "cross-origin request forbidden", http.StatusForbidden)
-							return
-						}
+						log.Printf("csrf rejected: method=%s path=%s host=%q origin=%q sec_fetch_site=%q reason=origin_mismatch", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
+						http.Error(w, "cross-origin request forbidden", http.StatusForbidden)
+						return
 					}
 				}
 			}
