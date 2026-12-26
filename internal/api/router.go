@@ -47,6 +47,7 @@ type Deps struct {
 	MCPEnabled     bool
 	PublicURL      string
 	MCPHistoryDays int
+	MCPIconURL     string
 }
 
 type server struct {
@@ -54,6 +55,7 @@ type server struct {
 	devAuthEnabled        bool
 	isProd                bool
 	publicURL             string
+	mcpIconURL            string
 	mcpHistoryDays        int
 	mcpSchemaCache        *mcp.SchemaCache
 	allowedEmails         map[string]struct{}
@@ -130,6 +132,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		devAuthEnabled:        deps.DevAuth && IsDevEnv(normEnv),
 		isProd:                isProd,
 		publicURL:             publicURL,
+		mcpIconURL:            strings.TrimSpace(deps.MCPIconURL),
 		mcpHistoryDays:        mcpHistoryDays,
 		mcpSchemaCache:        mcp.NewSchemaCache(),
 		allowedEmails:         normalizeEmailSet(deps.AllowedEmails),

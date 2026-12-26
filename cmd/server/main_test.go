@@ -386,3 +386,39 @@ func TestResolveMCPConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveMCPIconURL(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{"empty allowed", "", "", false},
+		{"whitespace allowed", "   ", "", false},
+		{"google drive direct url", "https://lh3.googleusercontent.com/d/abc123", "https://lh3.googleusercontent.com/d/abc123", false},
+		{"gcs url", "https://storage.googleapis.com/my-bucket/icon-512.png", "https://storage.googleapis.com/my-bucket/icon-512.png", false},
+		{"http rejected", "http://example.com/icon.png", "", true},
+		{"data uri rejected", "data:image/png;base64,AAAA", "", true},
+		{"userinfo rejected", "https://user@example.com/icon.png", "", true},
+		{"fragment rejected", "https://example.com/icon.png#x", "", true},
+		{"internal space rejected", "https://example.com/my icon.png", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveMCPIconURL(tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("resolveMCPIconURL(%q) error = nil, want error", tc.raw)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveMCPIconURL(%q) unexpected error: %v", tc.raw, err)
+			}
+			if got != tc.want {
+				t.Fatalf("resolveMCPIconURL(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
