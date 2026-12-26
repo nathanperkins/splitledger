@@ -628,6 +628,7 @@ func mountSPA(r *chi.Mux, distDir string) {
 			modTime = info.ModTime()
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, req, "index.html", modTime, bytes.NewReader(indexBytes))
 	})
 }

@@ -14,7 +14,14 @@ export type ActivityGroupActionBucket =
   | 'refund_updated'
   | 'refund_deleted'
   | 'refund_restored'
-  | 'comment_created';
+  | 'comment_created'
+  | 'recurring_created'
+  | 'recurring_linked'
+  | 'recurring_created_and_linked'
+  | 'recurring_updated'
+  | 'recurring_stopped'
+  | 'recurring_unlinked'
+  | 'recurring_skipped';
 
 /**
  * Activity item shape accepted by the grouper. Optional `source` and
@@ -119,6 +126,48 @@ const ACTION_BUCKET_META: Readonly<Record<ActivityGroupActionBucket, ActionBucke
     verb: 'commented on',
     nounPlural: 'expenses',
   },
+  recurring_created: {
+    label: 'recurring created',
+    badgeClass: 'badge-ok',
+    verb: 'created',
+    nounPlural: 'recurring bills',
+  },
+  recurring_linked: {
+    label: 'recurring linked',
+    badgeClass: 'badge-ok',
+    verb: 'linked',
+    nounPlural: 'recurring bill links',
+  },
+  recurring_created_and_linked: {
+    label: 'recurring',
+    badgeClass: 'badge-ok',
+    verb: 'created and linked',
+    nounPlural: 'recurring items',
+  },
+  recurring_updated: {
+    label: 'recurring updated',
+    badgeClass: 'badge-warn',
+    verb: 'updated',
+    nounPlural: 'recurring bills',
+  },
+  recurring_stopped: {
+    label: 'recurring stopped',
+    badgeClass: 'badge-danger',
+    verb: 'stopped',
+    nounPlural: 'recurring bills',
+  },
+  recurring_unlinked: {
+    label: 'recurring unlinked',
+    badgeClass: 'badge-warn',
+    verb: 'unlinked',
+    nounPlural: 'recurring bill unlinks',
+  },
+  recurring_skipped: {
+    label: 'recurring skipped',
+    badgeClass: 'badge-warn',
+    verb: 'skipped',
+    nounPlural: 'recurring bills',
+  },
 };
 
 export function actionBadgeClass(action: string): string {
@@ -180,6 +229,10 @@ export function getGroupableActionBucket(
         return 'refund_deleted';
       case 'refund_restored':
         return 'refund_restored';
+      case 'recurring_linked':
+        return 'recurring_linked';
+      case 'recurring_unlinked':
+        return 'recurring_unlinked';
       default:
         return null;
     }
@@ -205,7 +258,41 @@ export function getGroupableActionBucket(
     }
   }
 
+  if (entityType === 'recurring') {
+    switch (action) {
+      case 'recurring_created':
+        return 'recurring_created';
+      case 'recurring_linked':
+        return 'recurring_linked';
+      case 'recurring_updated':
+        return 'recurring_updated';
+      case 'recurring_stopped':
+        return 'recurring_stopped';
+      case 'recurring_unlinked':
+        return 'recurring_unlinked';
+      case 'recurring_skipped':
+        return 'recurring_skipped';
+      default:
+        return null;
+    }
+  }
+
   return null;
+}
+
+function isRecurringSetupBucket(bucket: ActivityGroupActionBucket): boolean {
+  return (
+    bucket === 'recurring_created' ||
+    bucket === 'recurring_linked' ||
+    bucket === 'recurring_created_and_linked'
+  );
+}
+
+function getBurstCoalesceBucket(bucket: ActivityGroupActionBucket): string {
+  // create_recurring_bills with link_expense_ids emits alternating
+  // recurring_created and recurring_linked rows per bill; coalesce them into
+  // one burst so they collapse into a single card.
+  return isRecurringSetupBucket(bucket) ? 'recurring_setup' : bucket;
 }
 
 /**
@@ -238,18 +325,92 @@ export function buildActivityGroupKey(
   return [
     item.group_id.trim(),
     item.actor_user_id.trim(),
-    actionBucket,
+    getBurstCoalesceBucket(actionBucket),
     yearMonth,
     source,
     clientName,
   ].join('\0');
 }
 
+function countRecurringLinkExpenses(
+  items: readonly ActivityLogDTO[],
+  targetAction: 'recurring_linked' | 'recurring_unlinked',
+): { rows: number; expenses: number | null } {
+  let rows = 0;
+  let expenses: number | null = 0;
+
+  for (const item of items) {
+    if (item.action.trim().toLowerCase() !== targetAction) {
+      continue;
+    }
+    rows += 1;
+    if (expenses === null) {
+      continue;
+    }
+    const entityType = item.entity_type.trim().toLowerCase();
+    if (entityType === 'expense') {
+      expenses += 1;
+      continue;
+    }
+    if (entityType === 'recurring') {
+      const parsed = parseJsonObject(item.after_json);
+      const count = parsed?.count;
+      if (typeof count === 'number' && Number.isInteger(count) && count > 0) {
+        expenses += count;
+        continue;
+      }
+    }
+    expenses = null;
+  }
+
+  return { rows, expenses };
+}
+
 export function formatActivityGroupSummary(
-  entry: Pick<ActivityFeedGroupEntry, 'actor_name' | 'action_bucket' | 'count'>,
+  entry: Pick<ActivityFeedGroupEntry, 'actor_name' | 'action_bucket' | 'count'> & {
+    items?: readonly ActivityLogDTO[];
+  },
 ): string {
-  const meta = ACTION_BUCKET_META[entry.action_bucket];
   const actor = entry.actor_name.trim() || 'Member';
+  if (entry.action_bucket === 'recurring_created_and_linked') {
+    if (entry.items) {
+      let created = 0;
+      for (const item of entry.items) {
+        if (item.action.trim().toLowerCase() === 'recurring_created') {
+          created += 1;
+        }
+      }
+      const linked = countRecurringLinkExpenses(entry.items, 'recurring_linked');
+      if (created > 0 && linked.rows > 0) {
+        const billWord = created === 1 ? 'bill' : 'bills';
+        const linkedPart =
+          linked.expenses !== null
+            ? `${linked.expenses} ${linked.expenses === 1 ? 'expense' : 'expenses'}`
+            : 'expenses';
+        return `${actor} created ${created} recurring ${billWord} and linked ${linkedPart}`;
+      }
+    }
+    return `${actor} created and linked ${entry.count} recurring items`;
+  }
+  if (entry.action_bucket === 'recurring_linked') {
+    if (entry.items) {
+      const linked = countRecurringLinkExpenses(entry.items, 'recurring_linked');
+      if (linked.expenses !== null && linked.expenses > 0) {
+        return `${actor} linked ${linked.expenses} ${linked.expenses === 1 ? 'expense' : 'expenses'} to recurring bills`;
+      }
+    }
+    return `${actor} linked expenses to recurring bills`;
+  }
+  if (entry.action_bucket === 'recurring_unlinked') {
+    if (entry.items) {
+      const unlinked = countRecurringLinkExpenses(entry.items, 'recurring_unlinked');
+      if (unlinked.expenses !== null && unlinked.expenses > 0) {
+        return `${actor} unlinked ${unlinked.expenses} ${unlinked.expenses === 1 ? 'expense' : 'expenses'} from recurring bills`;
+      }
+    }
+    return `${actor} unlinked expenses from recurring bills`;
+  }
+  const meta = ACTION_BUCKET_META[entry.action_bucket];
   return `${actor} ${meta.verb} ${entry.count} ${meta.nounPlural}`;
 }
 
@@ -407,8 +568,31 @@ function flushBurst(
 
   const newest = burst.items[0];
   const oldest = burst.items[burst.items.length - 1];
-  const meta = ACTION_BUCKET_META[burst.actionBucket];
-  const sharedHighlight = computeSharedHighlight(burst.items, burst.actionBucket, options);
+  let resolvedBucket = burst.actionBucket;
+  if (isRecurringSetupBucket(burst.actionBucket)) {
+    let hasCreated = false;
+    let hasLinked = false;
+    for (const item of burst.items) {
+      const action = item.action.trim().toLowerCase();
+      if (action === 'recurring_created') {
+        hasCreated = true;
+      } else if (action === 'recurring_linked') {
+        hasLinked = true;
+      }
+      if (hasCreated && hasLinked) {
+        break;
+      }
+    }
+    if (hasCreated && hasLinked) {
+      resolvedBucket = 'recurring_created_and_linked';
+    } else if (hasCreated) {
+      resolvedBucket = 'recurring_created';
+    } else if (hasLinked) {
+      resolvedBucket = 'recurring_linked';
+    }
+  }
+  const meta = ACTION_BUCKET_META[resolvedBucket];
+  const sharedHighlight = computeSharedHighlight(burst.items, resolvedBucket, options);
 
   const entry: ActivityFeedGroupEntry = {
     kind: 'group',
@@ -416,7 +600,7 @@ function flushBurst(
     group_id: newest.group_id,
     actor_user_id: newest.actor_user_id,
     actor_name: newest.actor_name || 'Member',
-    action_bucket: burst.actionBucket,
+    action_bucket: resolvedBucket,
     action_label: meta.label,
     badge_class: meta.badgeClass,
     count: burst.items.length,
@@ -438,9 +622,10 @@ function flushBurst(
 
 /**
  * Coalesces consecutive newest-first activity rows into compact burst groups
- * when they share the same group, actor, groupable action bucket, calendar
- * month (and optional source/agent provenance), within a 5-minute sliding gap
- * and a 10-minute total span cap.
+ * when they share the same group, actor, groupable action bucket (coalescing
+ * interleaved recurring_created + recurring_linked bursts), calendar month
+ * (and optional source/agent provenance), within a 5-minute sliding gap and a
+ * 10-minute total span cap.
  */
 export function groupActivities(
   activities: readonly GroupableActivity[],
