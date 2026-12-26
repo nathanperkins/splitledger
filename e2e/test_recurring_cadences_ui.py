@@ -102,6 +102,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.locator("#add-exp-desc").fill("Quarterly water bill")
             dialog.locator("#add-exp-date").fill(backdated_quarterly)
             dialog.locator("#add-exp-amount").fill("120.00")
+            dialog.get_by_role("button", name="More options").click()
 
             repeat_cb = dialog.get_by_label("Repeat")
             expect(dialog.get_by_label("Frequency")).to_have_count(0)
@@ -126,6 +127,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.locator("#add-exp-desc").fill("Curbside pickup")
             dialog.locator("#add-exp-date").fill(backdated_weekly)
             dialog.locator("#add-exp-amount").fill("22.50")
+            dialog.get_by_role("button", name="More options").click()
             dialog.get_by_label("Repeat").check()
             dialog.get_by_label("Frequency").select_option("weekly")
             expect(
@@ -142,6 +144,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             dialog.locator("#add-exp-desc").fill("Mowing service")
             dialog.locator("#add-exp-date").fill(today_iso)
             dialog.locator("#add-exp-amount").fill("35.00")
+            dialog.get_by_role("button", name="More options").click()
             dialog.get_by_label("Repeat").check()
             dialog.get_by_label("Frequency").select_option("biweekly")
             expect(

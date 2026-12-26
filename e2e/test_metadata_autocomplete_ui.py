@@ -97,6 +97,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         seed_dlg.locator("#add-exp-desc").fill("Tools and supplies")
         seed_dlg.locator("#add-exp-date").fill(today_iso)
         seed_dlg.locator("#add-exp-amount").fill("25.00")
+        more_toggle_seed = seed_dlg.get_by_role("button", name="More options")
+        expect(more_toggle_seed).to_have_attribute("aria-expanded", "false")
+        expect(seed_dlg.locator("#add-exp-more-options")).to_be_hidden()
+        more_toggle_seed.click()
+        expect(more_toggle_seed).to_have_attribute("aria-expanded", "true")
         seed_dlg.locator("#add-exp-tags").fill("diy-project")
         seed_dlg.get_by_role("button", name="+ Add pair").click()
         seed_dlg.get_by_label("Metadata key 1").fill("order_id")
@@ -110,10 +115,17 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         # 2. Open second Add Expense dialog: verify group tag + metadata key autocomplete, duplicate-key validation, and 3 pairs.
         page.get_by_role("button", name="Add Expense").click()
         dialog = page.locator("dialog[open]")
+        # Reopening resets More options back to collapsed.
+        more_toggle = dialog.get_by_role("button", name="More options")
+        expect(more_toggle).to_have_attribute("aria-expanded", "false")
+        expect(dialog.locator("#add-exp-more-options")).to_be_hidden()
         dialog.locator("#add-exp-payee").fill("Costco Wholesale")
         dialog.locator("#add-exp-desc").fill("Bulk household run")
         dialog.locator("#add-exp-date").fill(today_iso)
         dialog.locator("#add-exp-amount").fill("142.50")
+
+        more_toggle.click()
+        expect(more_toggle).to_have_attribute("aria-expanded", "true")
 
         # Verify tag autocomplete shows existing group tag "diy-project" and clicking chip inserts it cleanly.
         tags_input = dialog.locator("#add-exp-tags")
@@ -146,9 +158,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(dup_alert).to_contain_text('Duplicate metadata key "order_id"')
         expect(dialog.locator(".metadata-count")).to_have_text("3/30")
 
-        # Attempt submit while duplicate exists -> must remain open and keep validation alert.
+        # Collapse More options, verify concise summary preserves values, and submit auto-expands on hidden error.
+        more_toggle.click()
+        expect(more_toggle).to_have_attribute("aria-expanded", "false")
+        expect(dialog.locator("#add-exp-more-options-summary")).to_contain_text("2 tags")
+        expect(dialog.locator("#add-exp-more-options-summary")).to_contain_text("3 meta")
         dialog.get_by_role("button", name="Add Expense", exact=True).click()
         expect(dialog).to_be_visible()
+        expect(more_toggle).to_have_attribute("aria-expanded", "true")
         expect(dup_alert).to_be_visible()
 
         # Also test blank-key validation when a value is entered.
@@ -245,9 +262,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         page.get_by_role("tab", name="Ledger").click()
         page.get_by_role("button", name="Add Expense").click()
         dlg2 = page.locator("dialog[open]")
+        dlg2.get_by_role("button", name="More options").click()
         expect(dlg2.locator("#add-exp-meta-datalist option[value='warranty_ref']")).to_have_count(1)
         expect(dlg2.get_by_role("button", name="Add metadata key warranty_ref")).to_be_visible()
-        dlg2.get_by_role("button", name="Cancel").click()
+        dlg2.locator("#add-exp-comment").fill("Collapsed draft note")
+        dlg2.get_by_role("button", name="More options").click()
+        expect(dlg2.locator("#add-exp-more-options-summary")).to_contain_text("comment")
+        page.keyboard.press("Escape")
+        discard_dlg = page.get_by_role("dialog", name="Discard unsaved changes?")
+        expect(discard_dlg).to_be_visible()
+        discard_dlg.get_by_role("button", name="Discard changes").click()
         expect(dlg2).to_be_hidden()
 
         # 5. Mobile viewport (390x844) layout & zero horizontal overflow.
@@ -259,6 +283,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(mpage.get_by_role("button", name="Add Expense")).to_be_visible()
         mpage.get_by_role("button", name="Add Expense").click()
         mdialog = mpage.locator("dialog[open]")
+        mdialog.get_by_role("button", name="More options").click()
         mdialog.locator("#add-exp-tags").fill("diy")
         expect(mdialog.get_by_role("button", name="Add tag diy-project")).to_be_visible()
         mdialog.get_by_role("button", name="Add metadata key order_id").click()
