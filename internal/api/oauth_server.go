@@ -501,18 +501,22 @@ func (s *server) registerOAuthRoutes(r *chi.Mux, humaAPI huma.API) {
 func (s *server) handleOAuthProtectedResourceMetadata(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", oauthMetadataCacheControl)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	payload := map[string]any{
 		"resource":                 s.publicURL + "/mcp",
 		"authorization_servers":    []string{s.publicURL},
 		"scopes_supported":         []string{auth.OAuthScopeRead, auth.OAuthScopeWrite},
 		"bearer_methods_supported": []string{"header"},
-	})
+	}
+	if logoURI := s.primaryMCPIconURL(); logoURI != "" {
+		payload["logo_uri"] = logoURI
+	}
+	_ = json.NewEncoder(w).Encode(payload)
 }
 
 func (s *server) handleOAuthAuthorizationServerMetadata(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", oauthMetadataCacheControl)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	payload := map[string]any{
 		"issuer":                                s.publicURL,
 		"authorization_endpoint":                s.publicURL + "/oauth/authorize",
 		"token_endpoint":                        s.publicURL + "/oauth/token",
@@ -523,7 +527,11 @@ func (s *server) handleOAuthAuthorizationServerMetadata(w http.ResponseWriter, _
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{auth.OAuthAuthMethodNone, auth.OAuthAuthMethodPost, auth.OAuthAuthMethodBasic},
 		"scopes_supported":                      []string{auth.OAuthScopeRead, auth.OAuthScopeWrite},
-	})
+	}
+	if logoURI := s.primaryMCPIconURL(); logoURI != "" {
+		payload["logo_uri"] = logoURI
+	}
+	_ = json.NewEncoder(w).Encode(payload)
 }
 
 // isAllowlistedNonProdCORSOrigin permits only exact localhost/127.0.0.1 HTTP origins in non-prod.

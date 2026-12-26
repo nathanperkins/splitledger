@@ -370,9 +370,13 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 	if len(initRes.ServerInfo.Icons) != 3 {
 		t.Fatalf("expected 3 server icons, got %+v", initRes.ServerInfo.Icons)
 	}
-	logoIcon := initRes.ServerInfo.Icons[0]
-	if logoIcon.Src != testMCPPublicURL+"/logo.svg" || logoIcon.MIMEType != "image/svg+xml" || len(logoIcon.Sizes) != 1 || logoIcon.Sizes[0] != "512x512" {
-		t.Fatalf("primary server icon = %+v, want src=%q mimeType=image/svg+xml sizes=[512x512]", logoIcon, testMCPPublicURL+"/logo.svg")
+	primaryIcon := initRes.ServerInfo.Icons[0]
+	if primaryIcon.Src != testMCPPublicURL+"/icon-512.png" || primaryIcon.MIMEType != "image/png" || len(primaryIcon.Sizes) != 1 || primaryIcon.Sizes[0] != "512x512" {
+		t.Fatalf("primary server icon = %+v, want src=%q mimeType=image/png sizes=[512x512]", primaryIcon, testMCPPublicURL+"/icon-512.png")
+	}
+	svgIcon := initRes.ServerInfo.Icons[2]
+	if svgIcon.Src != testMCPPublicURL+"/logo.svg" || svgIcon.MIMEType != "image/svg+xml" || len(svgIcon.Sizes) != 1 || svgIcon.Sizes[0] != "any" {
+		t.Fatalf("svg fallback icon = %+v, want src=%q mimeType=image/svg+xml sizes=[any]", svgIcon, testMCPPublicURL+"/logo.svg")
 	}
 	for _, wantHint := range []string{
 		"list_groups",
@@ -1298,5 +1302,97 @@ func TestMCPReviewHardeningAndEdgeCases(t *testing.T) {
 	resBad, badBody := h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": pageGroupID, "cursor": "not-valid-base64!!!"})
 	if !resBad.IsError || badBody["error"] != "validation_error" {
 		t.Fatalf("expected validation_error for malformed cursor, got isError=%v body=%+v", resBad.IsError, badBody)
+	}
+}
+
+func TestMCPIconURLAndOAuthLogoURI(t *testing.T) {
+	if got := inferMCPIconMIMEType("https://lh3.googleusercontent.com/d/abc123"); got != "image/png" {
+		t.Fatalf("drive URL mime = %q, want image/png", got)
+	}
+	if got := inferMCPIconMIMEType("https://example.com/logo.svg?v=2"); got != "image/svg+xml" {
+		t.Fatalf("svg URL mime = %q, want image/svg+xml", got)
+	}
+	if got := inferMCPIconMIMEType("https://example.com/logo.jpg"); got != "image/jpeg" {
+		t.Fatalf("jpg URL mime = %q, want image/jpeg", got)
+	}
+	if got := inferMCPIconMIMEType("https://example.com/logo.webp"); got != "image/webp" {
+		t.Fatalf("webp URL mime = %q, want image/webp", got)
+	}
+
+	const customIconURL = "https://lh3.googleusercontent.com/d/test-file-id"
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	router, _ := NewRouter(Deps{
+		DB:             h.srvDB,
+		Queries:        h.queries,
+		Sessions:       h.sessions,
+		AllowedEmails:  []string{"alex@example.com", "sam@example.com"},
+		Env:            "test",
+		MCPEnabled:     true,
+		PublicURL:      testMCPPublicURL,
+		MCPHistoryDays: 40,
+		MCPIconURL:     customIconURL,
+	})
+
+	// Both well-known metadata endpoints advertise logo_uri pointing to MCP_ICON_URL.
+	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "ledger.example.com"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: got %d body=%s", path, rec.Code, rec.Body.String())
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		if meta["logo_uri"] != customIconURL {
+			t.Fatalf("%s logo_uri = %v, want %q", path, meta["logo_uri"], customIconURL)
+		}
+	}
+
+	// MCP initialize puts customIconURL at serverInfo.icons[0] ahead of local PNG/SVG fallbacks.
+	initReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{
+		"jsonrpc":"2.0",
+		"id":1,
+		"method":"initialize",
+		"params":{
+			"protocolVersion":"2025-11-25",
+			"capabilities":{},
+			"clientInfo":{"name":"test-client","version":"1.0"}
+		}
+	}`))
+	initReq.Host = "ledger.example.com"
+	initReq.Header.Set("Content-Type", "application/json")
+	initReq.Header.Set("Accept", "application/json, text/event-stream")
+	initReq.Header.Set("Authorization", "Bearer "+h.alexToken)
+	initRec := httptest.NewRecorder()
+	router.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusOK {
+		t.Fatalf("initialize: got %d body=%s", initRec.Code, initRec.Body.String())
+	}
+	var rpc struct {
+		Result struct {
+			ServerInfo struct {
+				Icons []struct {
+					Src      string   `json:"src"`
+					MIMEType string   `json:"mimeType"`
+					Sizes    []string `json:"sizes"`
+				} `json:"icons"`
+			} `json:"serverInfo"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(initRec.Body.Bytes(), &rpc); err != nil {
+		t.Fatalf("decode initialize response: %v", err)
+	}
+	icons := rpc.Result.ServerInfo.Icons
+	if len(icons) != 4 {
+		t.Fatalf("expected 4 icons with custom MCP_ICON_URL, got %+v", icons)
+	}
+	if icons[0].Src != customIconURL || icons[0].MIMEType != "image/png" || len(icons[0].Sizes) != 1 || icons[0].Sizes[0] != "512x512" {
+		t.Fatalf("icons[0] = %+v, want %q image/png [512x512]", icons[0], customIconURL)
+	}
+	if icons[1].Src != testMCPPublicURL+"/icon-512.png" || icons[2].Src != testMCPPublicURL+"/icon-192.png" || icons[3].Src != testMCPPublicURL+"/logo.svg" {
+		t.Fatalf("unexpected fallback icon order: %+v", icons)
 	}
 }

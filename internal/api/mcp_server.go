@@ -72,6 +72,34 @@ func (s *server) registerMCPRoutes(r *chi.Mux) {
 	r.Handle("/mcp/", protected)
 }
 
+func inferMCPIconMIMEType(iconURL string) string {
+	u, err := url.Parse(iconURL)
+	pathLower := strings.ToLower(iconURL)
+	if err == nil {
+		pathLower = strings.ToLower(u.Path)
+	}
+	switch {
+	case strings.HasSuffix(pathLower, ".svg"):
+		return "image/svg+xml"
+	case strings.HasSuffix(pathLower, ".jpg"), strings.HasSuffix(pathLower, ".jpeg"):
+		return "image/jpeg"
+	case strings.HasSuffix(pathLower, ".webp"):
+		return "image/webp"
+	default:
+		return "image/png"
+	}
+}
+
+func (s *server) primaryMCPIconURL() string {
+	if s.mcpIconURL != "" {
+		return s.mcpIconURL
+	}
+	if s.publicURL != "" {
+		return s.publicURL + "/icon-512.png"
+	}
+	return ""
+}
+
 func (s *server) mcpImplementation() *mcp.Implementation {
 	impl := &mcp.Implementation{
 		Name:        "SplitLedger",
@@ -81,23 +109,44 @@ func (s *server) mcpImplementation() *mcp.Implementation {
 	}
 	if s.publicURL != "" {
 		impl.WebsiteURL = s.publicURL
-		impl.Icons = []mcp.Icon{
-			{
-				Source:   s.publicURL + "/logo.svg",
-				MIMEType: "image/svg+xml",
+	}
+	var icons []mcp.Icon
+	if s.mcpIconURL != "" {
+		mimeType := inferMCPIconMIMEType(s.mcpIconURL)
+		sizes := []string{"512x512"}
+		if mimeType == "image/svg+xml" {
+			sizes = []string{"any"}
+		}
+		icons = append(icons, mcp.Icon{
+			Source:   s.mcpIconURL,
+			MIMEType: mimeType,
+			Sizes:    sizes,
+		})
+	}
+	if s.publicURL != "" {
+		png512 := s.publicURL + "/icon-512.png"
+		if png512 != s.mcpIconURL {
+			icons = append(icons, mcp.Icon{
+				Source:   png512,
+				MIMEType: "image/png",
 				Sizes:    []string{"512x512"},
-			},
-			{
+			})
+		}
+		icons = append(icons,
+			mcp.Icon{
 				Source:   s.publicURL + "/icon-192.png",
 				MIMEType: "image/png",
 				Sizes:    []string{"192x192"},
 			},
-			{
-				Source:   s.publicURL + "/icon-512.png",
-				MIMEType: "image/png",
-				Sizes:    []string{"512x512"},
+			mcp.Icon{
+				Source:   s.publicURL + "/logo.svg",
+				MIMEType: "image/svg+xml",
+				Sizes:    []string{"any"},
 			},
-		}
+		)
+	}
+	if len(icons) > 0 {
+		impl.Icons = icons
 	}
 	return impl
 }

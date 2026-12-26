@@ -141,6 +141,13 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("MCP configuration: %w", err)
 	}
+	var mcpIconURL string
+	if mcpCfg.Enabled {
+		mcpIconURL, err = resolveMCPIconURL(os.Getenv("MCP_ICON_URL"))
+		if err != nil {
+			return fmt.Errorf("MCP configuration: %w", err)
+		}
+	}
 
 	r, _ := api.NewRouter(api.Deps{
 		DB:             dbConn,
@@ -159,6 +166,7 @@ func run() error {
 		MCPEnabled:     mcpCfg.Enabled,
 		PublicURL:      mcpCfg.PublicURL,
 		MCPHistoryDays: mcpCfg.HistoryDays,
+		MCPIconURL:     mcpIconURL,
 	})
 
 	if devAuth {
@@ -441,6 +449,32 @@ func resolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays string, oaut
 
 	cfg.PublicURL = u.Scheme + "://" + u.Host
 	return cfg, nil
+}
+
+func resolveMCPIconURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] <= 0x20 || trimmed[i] == 0x7f {
+			return "", fmt.Errorf("MCP_ICON_URL must not contain whitespace or control characters")
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" || u.Opaque != "" {
+		return "", fmt.Errorf("MCP_ICON_URL must be a valid https:// URL")
+	}
+	if u.Scheme != "https" {
+		return "", fmt.Errorf("MCP_ICON_URL must use https://")
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("MCP_ICON_URL must not contain userinfo")
+	}
+	if u.Fragment != "" || u.RawFragment != "" {
+		return "", fmt.Errorf("MCP_ICON_URL must not contain a fragment")
+	}
+	return u.String(), nil
 }
 
 func mountSPA(r *chi.Mux, distDir string) {
