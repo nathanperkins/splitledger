@@ -14,6 +14,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
@@ -42,7 +43,6 @@ type Deps struct {
 	FXService      *fx.Service
 	Env            string
 	DevAuth        bool
-	MCPSmokeTest   bool
 	MCPEnabled     bool
 	PublicURL      string
 	MCPHistoryDays int
@@ -53,6 +53,8 @@ type server struct {
 	devAuthEnabled        bool
 	isProd                bool
 	publicURL             string
+	mcpHistoryDays        int
+	mcpSchemaCache        *mcp.SchemaCache
 	allowedEmails         map[string]struct{}
 	adminEmails           map[string]struct{}
 	receiptSem            chan struct{}
@@ -68,6 +70,7 @@ type server struct {
 	oauthRegisterLimiter  *receiptRateLimiter
 	oauthAuthorizeLimiter *receiptRateLimiter
 	oauthTokenLimiter     *receiptRateLimiter
+	mcpLimiter            *receiptRateLimiter
 	oauthCleanupMu        sync.Mutex
 	oauthCleanupRunning   bool
 	lastOAuthCleanup      time.Time
@@ -115,11 +118,17 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	normEnv := strings.ToLower(strings.TrimSpace(deps.Env))
 	isProd := normEnv == "production"
 	publicURL := strings.TrimRight(strings.TrimSpace(deps.PublicURL), "/")
+	mcpHistoryDays := deps.MCPHistoryDays
+	if mcpHistoryDays <= 0 {
+		mcpHistoryDays = defaultMCPHistoryDays
+	}
 	s := &server{
 		deps:                  deps,
 		devAuthEnabled:        deps.DevAuth && IsDevEnv(normEnv),
 		isProd:                isProd,
 		publicURL:             publicURL,
+		mcpHistoryDays:        mcpHistoryDays,
+		mcpSchemaCache:        mcp.NewSchemaCache(),
 		allowedEmails:         normalizeEmailSet(deps.AllowedEmails),
 		adminEmails:           normalizeEmailSet(deps.AdminEmails),
 		receiptSem:            make(chan struct{}, maxConcurrentReceiptScans),
@@ -135,23 +144,20 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		oauthRegisterLimiter:  newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
 		oauthAuthorizeLimiter: newReceiptRateLimiter(maxOAuthAuthorizeReqsPerMin, oauthAuthorizeRateWindow),
 		oauthTokenLimiter:     newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
+		mcpLimiter:            newReceiptRateLimiter(maxMCPReqsPerMin, mcpRateWindow),
 	}
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeadersMiddleware(isProd))
-	r.Use(csrfOriginMiddlewareWithOptions(deps.MCPSmokeTest, deps.MCPEnabled))
+	r.Use(csrfOriginMiddlewareWithOptions(deps.MCPEnabled))
 	r.Use(authCacheHeadersMiddleware)
 	if deps.Sessions != nil && deps.Queries != nil {
 		authMW := auth.AuthMiddleware(deps.Sessions, deps.Queries)
 		r.Use(func(next http.Handler) http.Handler {
 			wrapped := authMW(next)
 			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if deps.MCPSmokeTest && (req.URL.Path == "/mcp" || req.URL.Path == "/mcp/") {
-					next.ServeHTTP(w, req)
-					return
-				}
-				if deps.MCPEnabled && isOAuthMachinePath(req.URL.Path) {
+				if deps.MCPEnabled && (isMCPPath(req.URL.Path) || isOAuthMachinePath(req.URL.Path)) {
 					next.ServeHTTP(w, req)
 					return
 				}
@@ -181,7 +187,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerReceiptRoutes(r, humaAPI)
 	s.registerImportRoutes(r, humaAPI)
 	s.registerAttachmentRoutes(r)
-	s.registerMCPSmokeRoutes(r)
+	s.registerMCPRoutes(r)
 
 	return r, humaAPI
 }
@@ -201,6 +207,10 @@ func securityHeadersMiddleware(isProd bool) func(http.Handler) http.Handler {
 	}
 }
 
+func isMCPPath(p string) bool {
+	return p == "/mcp" || p == "/mcp/"
+}
+
 func isOAuthMachinePath(p string) bool {
 	switch p {
 	case "/oauth/register", "/oauth/token", "/oauth/revoke":
@@ -210,17 +220,13 @@ func isOAuthMachinePath(p string) bool {
 	}
 }
 
-func csrfOriginMiddlewareWithOptions(mcpSmokeTest, mcpEnabled bool) func(http.Handler) http.Handler {
+func csrfOriginMiddlewareWithOptions(mcpEnabled bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Replaced by real Bearer-auth /mcp Origin check in #173.
-			if mcpSmokeTest && (r.URL.Path == "/mcp" || r.URL.Path == "/mcp/") {
-				next.ServeHTTP(w, r)
-				return
-			}
+			// /mcp uses Bearer auth only and enforces exact Origin validation against PUBLIC_URL.
 			// OAuth machine endpoints do not use cookie authentication; they accept
 			// non-browser and allowlisted cross-origin OAuth client calls.
-			if mcpEnabled && isOAuthMachinePath(r.URL.Path) {
+			if mcpEnabled && (isMCPPath(r.URL.Path) || isOAuthMachinePath(r.URL.Path)) {
 				next.ServeHTTP(w, r)
 				return
 			}
