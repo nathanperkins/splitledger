@@ -99,6 +99,8 @@ type authSessionOutput struct {
 		User           *UserDTO `json:"user,omitempty" doc:"Authenticated user profile when signed in"`
 		DevAuthEnabled bool     `json:"dev_auth_enabled" doc:"Whether the local dev user switcher is enabled"`
 		OAuthEnabled   bool     `json:"oauth_enabled" doc:"Whether Google OAuth login is configured"`
+		MCPEnabled     bool     `json:"mcp_enabled" doc:"Whether the remote MCP server is enabled"`
+		MCPURL         string   `json:"mcp_url,omitempty" doc:"Remote MCP endpoint URL when MCP is enabled"`
 	}
 }
 
@@ -395,6 +397,10 @@ func (s *server) handleGetSession(ctx context.Context, _ *struct{}) (*authSessio
 	out := &authSessionOutput{}
 	out.Body.DevAuthEnabled = s.devAuthEnabled
 	out.Body.OAuthEnabled = s.deps.OAuth.Configured()
+	out.Body.MCPEnabled = s.deps.MCPEnabled
+	if s.deps.MCPEnabled && s.publicURL != "" {
+		out.Body.MCPURL = s.publicURL + "/mcp"
+	}
 	if user, ok := auth.UserFromContext(ctx); ok {
 		dto := s.userDTO(*user)
 		out.Body.Authenticated = true

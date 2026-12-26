@@ -243,6 +243,14 @@ export type PushTestResultDTO = components['schemas']['PushTestResultDTO'];
 export type SubscribePushInput = components['schemas']['SubscribePushInputBody'];
 export type GroupInviteCreatedDTO = components['schemas']['GroupInviteCreatedDTO'];
 export type InvitePreviewDTO = components['schemas']['InvitePreviewDTO'];
+export interface OAuthAppDTO {
+  id: string;
+  client_name: string;
+  scope: string;
+  created_at: string;
+  last_used_at: string | null;
+  refresh_expires_at: string;
+}
 export type ErrorModel = components['schemas']['ErrorModel'];
 
 export type GroupSummaryDTO = Omit<RawGroupSummaryDTO, 'default_split_config' | 'categories'> & {
@@ -689,6 +697,18 @@ export const api = {
     }),
 
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  listOAuthApps: async (signal?: AbortSignal) => {
+    const res = await request<{ apps: OAuthAppDTO[] | null }>('/api/auth/oauth-apps', {
+      signal,
+    });
+    return { apps: res.apps ?? [] };
+  },
+
+  revokeOAuthApp: (grantId: string) =>
+    request<{ ok: boolean }>(`/api/auth/oauth-apps/${encodeURIComponent(grantId)}`, {
+      method: 'DELETE',
+    }),
 
   getMaintenanceStatus: (signal?: AbortSignal) =>
     request<MaintenanceStatusDTO>('/api/maintenance', { signal }),
