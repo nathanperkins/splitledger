@@ -8,6 +8,8 @@ interface SpendingViewProps {
   groupCurrency?: string;
   month: string;
   onChangeMonth: (nextMonth: string) => void;
+  involvedOnly: boolean;
+  onChangeInvolvedOnly: (next: boolean) => void;
   activeCategory: string;
   activeTag: string;
   onSelectCategory: (category: string) => void;
@@ -23,6 +25,8 @@ export function SpendingView({
   groupCurrency = 'USD',
   month,
   onChangeMonth,
+  involvedOnly,
+  onChangeInvolvedOnly,
   activeCategory,
   activeTag,
   onSelectCategory,
@@ -88,18 +92,35 @@ export function SpendingView({
     ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
   );
 
-  const hasActiveFilter = Boolean(activeCategory || activeTag);
+  const hasBreakdownFilter = Boolean(activeCategory || activeTag);
+  const hasActiveFilter = Boolean(activeCategory || activeTag || involvedOnly);
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
-  const showFilterCard =
-    summary !== null &&
-    (availableCategories.length > 0 || availableTags.length > 0 || hasActiveFilter);
-
+  const displayedCategories =
+    activeCategory &&
+    !availableCategories.some(
+      (cat) => cat.toLowerCase() === activeCategory.toLowerCase(),
+    )
+      ? [activeCategory, ...availableCategories]
+      : availableCategories;
+  const displayedTags =
+    activeTag && !availableTags.includes(activeTag)
+      ? [activeTag, ...availableTags]
+      : availableTags;
   const isEmptyMonth =
     summary !== null &&
     summary.gross_spend_minor === 0 &&
     summary.confirmed_refunds_minor === 0 &&
     summary.pending_refunds_minor === 0;
+  const showFilterCard =
+    (summary !== null &&
+      (displayedCategories.length > 0 ||
+        displayedTags.length > 0 ||
+        hasActiveFilter ||
+        !isEmptyMonth)) ||
+    hasActiveFilter ||
+    Boolean(error) ||
+    loading;
 
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
@@ -174,6 +195,102 @@ export function SpendingView({
         </div>
       )}
 
+      {showFilterCard && (
+        <div className="card spending-filters-card stack-sm">
+          <div className="flex-between">
+            <span className="spending-filter-heading">Filter Breakdown</span>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onClearFilters}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+
+          <div className="spending-filter-group">
+            <span className="spending-filter-label">Scope</span>
+            <div
+              className="tag-chips"
+              role="group"
+              aria-label="Filter spending by involvement"
+            >
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={!involvedOnly}
+                onClick={() => onChangeInvolvedOnly(false)}
+              >
+                All group spending
+              </button>
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={involvedOnly}
+                onClick={() => onChangeInvolvedOnly(true)}
+              >
+                Involving me
+              </button>
+            </div>
+          </div>
+
+          {displayedCategories.length > 0 && (
+            <div className="spending-filter-group">
+              <span className="spending-filter-label">Category</span>
+              <div
+                className="tag-chips"
+                role="group"
+                aria-label="Filter spending by category"
+              >
+                {displayedCategories.map((cat) => {
+                  const pressed =
+                    activeCategory.toLowerCase() === cat.toLowerCase();
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      className="chip chip-category"
+                      aria-pressed={pressed}
+                      onClick={() => onSelectCategory(pressed ? '' : cat)}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {displayedTags.length > 0 && (
+            <div className="spending-filter-group">
+              <span className="spending-filter-label">Tags</span>
+              <div
+                className="tag-chips"
+                role="group"
+                aria-label="Filter spending by tag"
+              >
+                {displayedTags.map((tag) => {
+                  const pressed = activeTag === tag;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      className="chip"
+                      aria-pressed={pressed}
+                      onClick={() => onSelectTag(pressed ? '' : tag)}
+                    >
+                      #{tag}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {loading && !summary ? (
         <div className="card">
           <p className="muted" style={{ margin: 0 }}>
@@ -182,83 +299,15 @@ export function SpendingView({
         </div>
       ) : summary ? (
         <>
-          {showFilterCard && (
-            <div className="card spending-filters-card stack-sm">
-              <div className="flex-between">
-                <span className="spending-filter-heading">Filter Breakdown</span>
-                {hasActiveFilter && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={onClearFilters}
-                  >
-                    Clear filters
-                  </button>
-                )}
-              </div>
-
-              {availableCategories.length > 0 && (
-                <div className="spending-filter-group">
-                  <span className="spending-filter-label">Category</span>
-                  <div
-                    className="tag-chips"
-                    role="group"
-                    aria-label="Filter spending by category"
-                  >
-                    {availableCategories.map((cat) => {
-                      const pressed =
-                        activeCategory.toLowerCase() === cat.toLowerCase();
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          className="chip chip-category"
-                          aria-pressed={pressed}
-                          onClick={() => onSelectCategory(pressed ? '' : cat)}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {availableTags.length > 0 && (
-                <div className="spending-filter-group">
-                  <span className="spending-filter-label">Tags</span>
-                  <div
-                    className="tag-chips"
-                    role="group"
-                    aria-label="Filter spending by tag"
-                  >
-                    {availableTags.map((tag) => {
-                      const pressed = activeTag === tag;
-                      return (
-                        <button
-                          key={tag}
-                          type="button"
-                          className="chip"
-                          aria-pressed={pressed}
-                          onClick={() => onSelectTag(pressed ? '' : tag)}
-                        >
-                          #{tag}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
           <div className="spending-stat-grid">
             <article className="card spending-stat-card">
               <div className="spending-stat-label">Gross Spend</div>
               <div className="spending-stat-value mono tabular">
                 {formatMinor(summary.gross_spend_minor, groupCurrency)}
               </div>
-              <div className="spending-stat-sub">Non-deleted expenses</div>
+              <div className="spending-stat-sub">
+                {involvedOnly ? 'Expenses involving you' : 'Non-deleted expenses'}
+              </div>
             </article>
 
             <article className="card spending-stat-card">
@@ -290,9 +339,13 @@ export function SpendingView({
 
           {isEmptyMonth ? (
             <div className="empty-cycle">
-              {hasActiveFilter
-                ? `No expenses or refunds match the selected filter in ${monthLabel} (${month}).`
-                : `No expenses or refunds recorded for ${monthLabel} (${month}).`}
+              {involvedOnly && hasBreakdownFilter
+                ? `No expenses or refunds involving you match the selected filter in ${monthLabel} (${month}).`
+                : involvedOnly
+                  ? `No expenses or refunds involving you recorded for ${monthLabel} (${month}).`
+                  : hasBreakdownFilter
+                    ? `No expenses or refunds match the selected filter in ${monthLabel} (${month}).`
+                    : `No expenses or refunds recorded for ${monthLabel} (${month}).`}
             </div>
           ) : (
             <>

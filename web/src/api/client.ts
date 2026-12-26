@@ -1160,7 +1160,7 @@ export const api = {
   getSpending: async (
     groupId: string,
     month: string,
-    params: { category?: string; tag?: string } = {},
+    params: { category?: string; tag?: string; involvedOnly?: boolean } = {},
     signal?: AbortSignal,
   ): Promise<SpendingSummaryDTO> => {
     const qs = new URLSearchParams({ month });
@@ -1169,6 +1169,9 @@ export const api = {
     }
     if (params.tag && params.tag.trim()) {
       qs.set('tag', params.tag.trim());
+    }
+    if (params.involvedOnly) {
+      qs.set('involved_only', 'true');
     }
     return normSpending(
       await request<RawSpendingSummaryDTO>(
