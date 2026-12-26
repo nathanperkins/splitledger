@@ -4,17 +4,16 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
-	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 type failRoundTripper struct {
@@ -28,12 +27,7 @@ func (f failRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func setupTestEnv(t *testing.T) Options {
 	t.Helper()
-	ctx := context.Background()
-	conn, err := db.Open(ctx, filepath.Join(t.TempDir(), "seed_test.db"))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := testdb.Open(t)
 
 	sessions, err := auth.NewSessionManager([]byte("test-secret-key-at-least-32-bytes-long"), false)
 	if err != nil {

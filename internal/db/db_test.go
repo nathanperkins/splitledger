@@ -12,15 +12,12 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 func openTestDB(t *testing.T) (*sql.DB, *sqlc.Queries) {
 	t.Helper()
-	sqlDB, err := db.Open(context.Background(), ":memory:")
-	if err != nil {
-		t.Fatalf("open test db: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := testdb.Open(t)
 	return sqlDB, sqlc.New(sqlDB)
 }
 

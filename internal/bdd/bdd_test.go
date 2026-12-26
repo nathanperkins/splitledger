@@ -24,6 +24,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 func newHTTPTestServer(h http.Handler) *httptest.Server {
@@ -360,7 +361,7 @@ func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth a
 	sc.cleanup()
 	ctx := context.Background()
 
-	sqlDB, err := db.Open(ctx, ":memory:")
+	sqlDB, err := testdb.OpenDB(ctx)
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
