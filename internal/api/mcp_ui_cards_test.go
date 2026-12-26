@@ -301,6 +301,34 @@ func TestMCPUICardsAuthMaintenanceAndScope(t *testing.T) {
 			t.Fatalf("write-only caller should see 0 resources, got %d", len(res.Resources))
 		}
 	}
+	woToolsRec := h.postMCP(t, writeOnlyTok, "2025-11-25", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      21,
+		"method":  "tools/list",
+	}, nil)
+	if woToolsRec.Code != http.StatusOK {
+		t.Fatalf("write-only tools/list: HTTP %d body=%s", woToolsRec.Code, woToolsRec.Body.String())
+	}
+	var woToolsRPC jsonRPCResp
+	if err := json.Unmarshal(woToolsRec.Body.Bytes(), &woToolsRPC); err != nil {
+		t.Fatalf("decode write-only tools/list rpc: %v", err)
+	}
+	var woToolsRes struct {
+		Tools []struct {
+			Name string         `json:"name"`
+			Meta map[string]any `json:"_meta"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(woToolsRPC.Result, &woToolsRes); err != nil {
+		t.Fatalf("decode write-only tools/list result: %v", err)
+	}
+	for _, tool := range woToolsRes.Tools {
+		if tool.Meta != nil {
+			if _, hasUI := tool.Meta["ui"]; hasUI {
+				t.Fatalf("write-only caller tool %q must not expose _meta.ui, got %+v", tool.Name, tool.Meta)
+			}
+		}
+	}
 
 	// Maintenance mode -> 503 on resources/read even for admin user.
 	_, err := h.queries.UpsertMaintenanceMode(context.Background(), sqlc.UpsertMaintenanceModeParams{

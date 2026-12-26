@@ -26,7 +26,7 @@
   --emerald-soft-dark: #16302a;
   --on-emerald-light: #ffffff;
   --on-emerald-dark: #0f2922;
-  --gold-bar-light: #c98f2c;
+  --gold-bar-light: #a66f14;
   --gold-bar-dark: #e8b86d;
   --gold-soft-light: #fdf6e7;
   --gold-soft-dark: #302412;
@@ -161,18 +161,25 @@ body { padding: 8px; }
   flex-shrink: 0;
   border-radius: 7px;
 }
+.title-wrap { min-width: 0; }
 .eyebrow {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .month-title {
   font-size: 16px;
   font-weight: 700;
   margin: 0;
   color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .month-chip {
   font-size: 11px;
@@ -285,9 +292,9 @@ body { padding: 8px; }
   height: 100%;
   border-radius: 999px;
   background: var(--emerald);
-  min-width: 3px;
 }
 .bar-fill.gold { background: var(--gold-bar); }
+.bar-fill.neg { background: var(--terra); }
 .empty-small {
   font-size: 12px;
   color: var(--muted);
@@ -342,7 +349,7 @@ body { padding: 8px; }
 }
 @media (forced-colors: active) {
   .card, .summary-box, .bar-track, .cta-link { border: 1px solid CanvasText; }
-  .bar-fill, .bar-fill.gold { background: Highlight; }
+  .bar-fill, .bar-fill.gold, .bar-fill.neg { background: Highlight; }
 }
 @media (max-width: 380px) {
   .header, .body, .footer { padding-left: 12px; padding-right: 12px; }
@@ -360,7 +367,7 @@ body { padding: 8px; }
         <rect x="280" y="120" width="128" height="272" rx="32" fill="#e8b86d"/>
         <path d="M256 96v320" stroke="#155e4d" stroke-width="16" stroke-dasharray="24 24"/>
       </svg>
-      <div>
+      <div class="title-wrap">
         <div class="eyebrow" id="eyebrow">SplitLedger &middot; Monthly Spending</div>
         <h1 class="month-title" id="month-title">Monthly Spending</h1>
       </div>
@@ -453,7 +460,7 @@ body { padding: 8px; }
     var wrap = el('div');
     wrap.appendChild(el('div', 'section-label', heading));
     var sorted = items.slice().sort(function (a, b) {
-      return (Number(b.net_spend_minor) || 0) - (Number(a.net_spend_minor) || 0);
+      return (Number(b && b.net_spend_minor) || 0) - (Number(a && a.net_spend_minor) || 0);
     });
     if (sorted.length === 0) {
       wrap.appendChild(el('p', 'empty-small', 'No entries for this period.'));
@@ -461,7 +468,7 @@ body { padding: 8px; }
     }
     var maxVal = 0;
     for (var i = 0; i < sorted.length; i++) {
-      var v = Math.abs(Number(sorted[i].net_spend_minor) || 0);
+      var v = Math.abs(Number(sorted[i] && sorted[i].net_spend_minor) || 0);
       if (v > maxVal) maxVal = v;
     }
     var list = el('div', 'bar-list');
@@ -477,8 +484,10 @@ body { padding: 8px; }
       head.appendChild(el('span', 'bar-val', item.net_spend_formatted || String(amtMinor)));
 
       var track = el('div', 'bar-track');
-      var fill = el('div', 'bar-fill' + (isGold ? ' gold' : ''));
+      var fillCls = 'bar-fill' + (amtMinor < 0 ? ' neg' : (isGold ? ' gold' : ''));
+      var fill = el('div', fillCls);
       fill.style.width = pct.toFixed(1) + '%';
+      if (pct > 0) fill.style.minWidth = '3px';
       track.appendChild(fill);
 
       row.appendChild(head);
@@ -586,7 +595,7 @@ body { padding: 8px; }
   }
 
   window.addEventListener('message', function (event) {
-    if (isEmbedded && event.source !== window.parent) return;
+    if (!isEmbedded || event.source !== window.parent) return;
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.id === 1 && msg.result && !msg.method) {
