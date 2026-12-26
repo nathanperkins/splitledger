@@ -123,6 +123,11 @@ type oauthErrorPageData struct {
 	Message string
 }
 
+type oauthRedirectPageData struct {
+	RedirectURL  string
+	RedirectHost string
+}
+
 var oauthConsentTemplate = template.Must(template.New("oauth_consent").Parse(`<!doctype html>
 <html lang="en">
 <head>
@@ -378,6 +383,70 @@ var oauthErrorTemplate = template.Must(template.New("oauth_error").Parse(`<!doct
 </html>
 `))
 
+var oauthRedirectTemplate = template.Must(template.New("oauth_redirect").Parse(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="refresh" content="0;url={{.RedirectURL}}" />
+  <title>Redirecting — SplitLedger</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: #faf7f2;
+      color: #1c2824;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #ffffff;
+      border: 1px solid #e5dfd3;
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 10px 30px rgba(21, 94, 77, 0.08);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+    .brand-name { font-size: 18px; font-weight: 700; color: #155e4d; }
+    h1 { font-size: 19px; margin: 0 0 8px; }
+    p { margin: 0 0 18px; font-size: 14px; color: #4f5f59; line-height: 1.5; }
+    .btn-continue {
+      display: inline-block;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: #155e4d;
+      color: #ffffff;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .btn-continue:hover { background: #104b3d; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" role="img" aria-label="SplitLedger icon">
+        <rect width="64" height="64" rx="16" fill="#155e4d" />
+        <rect x="13" y="15" width="16" height="34" rx="4" fill="#faf7f2" />
+        <rect x="35" y="15" width="16" height="34" rx="4" fill="#e8b86d" />
+        <path d="M32 12v40" stroke="#155e4d" stroke-width="2" stroke-dasharray="3 3" />
+      </svg>
+      <span class="brand-name">SplitLedger</span>
+    </div>
+    <h1>Redirecting back to {{.RedirectHost}}</h1>
+    <p>If you are not redirected automatically, continue below.</p>
+    <a class="btn-continue" href="{{.RedirectURL}}">Continue</a>
+  </main>
+</body>
+</html>
+`))
+
 func (s *server) registerOAuthRoutes(r *chi.Mux, humaAPI huma.API) {
 	if !s.deps.MCPEnabled {
 		return
@@ -565,13 +634,7 @@ func (s *server) checkOAuthRateLimit(w http.ResponseWriter, r *http.Request, lim
 }
 
 func (s *server) oauthConsentCSP() string {
-	formActions := make([]string, 0, 1+len(auth.AllowedGoogleRedirectOrigins)+2)
-	formActions = append(formActions, "'self'")
-	formActions = append(formActions, auth.AllowedGoogleRedirectOrigins...)
-	if !s.isProd {
-		formActions = append(formActions, "http://localhost:*", "http://127.0.0.1:*")
-	}
-	return "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action " + strings.Join(formActions, " ")
+	return "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 }
 
 func (s *server) renderOAuthErrorPage(w http.ResponseWriter, status int, title, msg string) {
@@ -586,6 +649,21 @@ func (s *server) renderOAuthErrorPage(w http.ResponseWriter, status int, title, 
 	_ = oauthErrorTemplate.Execute(w, oauthErrorPageData{
 		Title:   title,
 		Message: msg,
+	})
+}
+
+func (s *server) renderOAuthRedirectPage(w http.ResponseWriter, redirectURL, redirectHost string) {
+	setOAuthNoStore(w)
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	w.WriteHeader(http.StatusOK)
+	_ = oauthRedirectTemplate.Execute(w, oauthRedirectPageData{
+		RedirectURL:  redirectURL,
+		RedirectHost: redirectHost,
 	})
 }
 
@@ -1020,10 +1098,15 @@ func (s *server) handleOAuthAuthorizeDecision(w http.ResponseWriter, r *http.Req
 		rq.Set("state", pending.State)
 	}
 
+	redirectHost := redirectURL.Host
+	if redirectHost == "" {
+		redirectHost = pending.RedirectUri
+	}
+
 	if r.PostForm.Get("decision") != "allow" {
 		rq.Set("error", "access_denied")
 		redirectURL.RawQuery = rq.Encode()
-		http.Redirect(w, r, redirectURL.String(), http.StatusFound)
+		s.renderOAuthRedirectPage(w, redirectURL.String(), redirectHost)
 		return
 	}
 
@@ -1058,7 +1141,7 @@ func (s *server) handleOAuthAuthorizeDecision(w http.ResponseWriter, r *http.Req
 
 	rq.Set("code", plainCode)
 	redirectURL.RawQuery = rq.Encode()
-	http.Redirect(w, r, redirectURL.String(), http.StatusFound)
+	s.renderOAuthRedirectPage(w, redirectURL.String(), redirectHost)
 }
 
 func (s *server) authenticateOAuthClient(w http.ResponseWriter, r *http.Request) (sqlc.OauthClient, bool) {

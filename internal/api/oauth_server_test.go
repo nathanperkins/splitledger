@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -101,6 +102,8 @@ func (h *oauthTestHarness) registerClient(t *testing.T, payload map[string]any) 
 var (
 	hiddenPendingRe = regexp.MustCompile(`name="pending_auth_id"\s+value="([^"]+)"`)
 	hiddenCSRFRe    = regexp.MustCompile(`name="csrf_token"\s+value="([^"]+)"`)
+	metaRefreshRe   = regexp.MustCompile(`<meta\s+http-equiv="refresh"\s+content="0;url=([^"]+)"`)
+	continueHrefRe  = regexp.MustCompile(`<a\s+class="btn-continue"\s+href="([^"]+)"`)
 )
 
 func extractConsentForm(t *testing.T, body string, cookies []*http.Cookie) (pendingID, csrfToken string, csrfCookie *http.Cookie) {
@@ -120,6 +123,31 @@ func extractConsentForm(t *testing.T, body string, cookies []*http.Cookie) (pend
 		t.Fatal("missing consent CSRF cookie on GET /oauth/authorize")
 	}
 	return pm[1], cm[1], csrfCookie
+}
+
+func extractOAuthRedirectURL(t *testing.T, rec *httptest.ResponseRecorder) *url.URL {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("oauth decision redirect page: got %d, want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Referrer-Policy") != "no-referrer" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("unexpected redirect page security headers: CC=%q RP=%q XFO=%q",
+			rec.Header().Get("Cache-Control"), rec.Header().Get("Referrer-Policy"), rec.Header().Get("X-Frame-Options"))
+	}
+	body := rec.Body.String()
+	mm := metaRefreshRe.FindStringSubmatch(body)
+	am := continueHrefRe.FindStringSubmatch(body)
+	if len(mm) != 2 || len(am) != 2 {
+		t.Fatalf("missing meta-refresh or continue link in redirect page:\n%s", body)
+	}
+	if mm[1] != am[1] {
+		t.Fatalf("meta-refresh URL %q != continue link URL %q", mm[1], am[1])
+	}
+	u, err := url.Parse(html.UnescapeString(mm[1]))
+	if err != nil {
+		t.Fatalf("parse redirect URL %q: %v", mm[1], err)
+	}
+	return u
 }
 
 func TestOAuthDisabledReturns404(t *testing.T) {
@@ -434,11 +462,14 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 		t.Fatalf("unexpected consent security headers: XFO=%q CC=%q", consentRec.Header().Get("X-Frame-Options"), consentRec.Header().Get("Cache-Control"))
 	}
 	csp := consentRec.Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, "form-action 'self' https://oauth-redirect.googleusercontent.com") {
-		t.Fatalf("CSP missing allowlisted form-action: %q", csp)
+	if !strings.Contains(csp, "form-action 'self'") || strings.Contains(csp, "oauth-redirect.googleusercontent.com") {
+		t.Fatalf("expected tightened CSP form-action 'self', got: %q", csp)
+	}
+	if rp := consentRec.Header().Get("Referrer-Policy"); rp != "same-origin" {
+		t.Fatalf("expected Referrer-Policy: same-origin on consent page, got %q", rp)
 	}
 
-	pendingID, _, csrfCookie := extractConsentForm(t, body, consentRec.Result().Cookies())
+	pendingID, csrfToken, csrfCookie := extractConsentForm(t, body, consentRec.Result().Cookies())
 
 	// Invalid CSRF token -> 403.
 	badForm := url.Values{"pending_auth_id": {pendingID}, "csrf_token": {"wrong"}, "decision": {"allow"}}
@@ -452,9 +483,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 		t.Fatalf("invalid consent CSRF: got %d, want 403", badRec.Code)
 	}
 
-	// Cross-origin POST /oauth/authorize/decision is temporarily log-only in middleware
-	// while diagnosing live browser/proxy headers; /api/* still strictly returns 403, and
-	// invalid CSRF token on /oauth/authorize/decision still returns 403.
+	// Cross-origin POST /api/* -> 403.
 	xOrigAPIReq := httptest.NewRequest(http.MethodPost, "https://ledger.example.com/api/auth/logout", nil)
 	xOrigAPIReq.Host = "ledger.example.com"
 	xOrigAPIReq.Header.Set("Origin", "https://evil.example.com")
@@ -464,7 +493,8 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 		t.Fatalf("cross-origin API request: got %d, want 403", xOrigAPIRec.Code)
 	}
 
-	xOrigForm := url.Values{"pending_auth_id": {pendingID}, "csrf_token": {"wrong-csrf"}, "decision": {"allow"}}
+	// Cross-origin POST /oauth/authorize/decision even with valid CSRF token -> 403.
+	xOrigForm := url.Values{"pending_auth_id": {pendingID}, "csrf_token": {csrfToken}, "decision": {"allow"}}
 	xOrigReq := httptest.NewRequest(http.MethodPost, "https://ledger.example.com/oauth/authorize/decision", strings.NewReader(xOrigForm.Encode()))
 	xOrigReq.Host = "ledger.example.com"
 	xOrigReq.Header.Set("Origin", "https://evil.example.com")
@@ -474,7 +504,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 	xOrigRec := httptest.NewRecorder()
 	h.router.ServeHTTP(xOrigRec, xOrigReq)
 	if xOrigRec.Code != http.StatusForbidden {
-		t.Fatalf("cross-origin consent decision with invalid CSRF: got %d, want 403", xOrigRec.Code)
+		t.Fatalf("cross-origin consent decision: got %d, want 403", xOrigRec.Code)
 	}
 }
 
@@ -519,13 +549,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 	decReq.AddCookie(csrfCookie)
 	decRec := httptest.NewRecorder()
 	h.router.ServeHTTP(decRec, decReq)
-	if decRec.Code != http.StatusFound {
-		t.Fatalf("decision allow: got %d body=%s", decRec.Code, decRec.Body.String())
-	}
-	redirURL, err := url.Parse(decRec.Header().Get("Location"))
-	if err != nil {
-		t.Fatalf("parse redirect: %v", err)
-	}
+	redirURL := extractOAuthRedirectURL(t, decRec)
 	code := redirURL.Query().Get("code")
 	if code == "" || redirURL.Query().Get("state") != "xyz" {
 		t.Fatalf("unexpected redirect query: %s", redirURL.String())
@@ -725,7 +749,7 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 	decReq.AddCookie(csrfCookie)
 	decRec := httptest.NewRecorder()
 	h.router.ServeHTTP(decRec, decReq)
-	u, _ := url.Parse(decRec.Header().Get("Location"))
+	u := extractOAuthRedirectURL(t, decRec)
 	code := u.Query().Get("code")
 
 	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(clientA.ClientID)+":"+url.QueryEscape(clientA.ClientSecret)))
@@ -885,7 +909,7 @@ func TestOAuthDCRGrantTypesAndScopeEnforcement(t *testing.T) {
 	decReq.AddCookie(csrfCookie)
 	decRec := httptest.NewRecorder()
 	h.router.ServeHTTP(decRec, decReq)
-	u, _ := url.Parse(decRec.Header().Get("Location"))
+	u := extractOAuthRedirectURL(t, decRec)
 	code := u.Query().Get("code")
 
 	// Token exchange omits refresh_token because refresh_token is not in grant_types_json.
