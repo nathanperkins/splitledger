@@ -26,7 +26,7 @@ import {
   normalizeCurrency,
   parseDecimalToMinor,
 } from '../lib/money';
-import { formatDateWithYear, formatShortDate, getEventYearMonth } from '../lib/dates';
+import { formatShortDate, getEventYearMonth } from '../lib/dates';
 import { resetFieldAriaInvalid } from '../lib/formValidation';
 import { formatFrequencyRepeatDetail } from '../lib/recurring';
 import { BulkEditDialog } from './BulkEditDialog';
@@ -80,7 +80,8 @@ function hasTooManyDecimals(raw: string, currency = 'USD'): boolean {
 function RecurringSuggestionCard({
   rule,
   currency,
-  paidByLabel,
+  payerUser,
+  payerName,
   busy,
   onConfirm,
   onSkip,
@@ -89,7 +90,8 @@ function RecurringSuggestionCard({
 }: {
   rule: RecurringRuleDTO;
   currency: string;
-  paidByLabel: string;
+  payerUser: Parameters<typeof UserAvatar>[0]['user'];
+  payerName: string;
   busy: boolean;
   onConfirm: (rule: RecurringRuleDTO, amountMinor: number) => void;
   onSkip: (rule: RecurringRuleDTO) => void;
@@ -151,7 +153,7 @@ function RecurringSuggestionCard({
       className="ledger-card ledger-card-recurring"
       aria-labelledby={headingId}
     >
-      <div className="card-main recurring-card-main">
+      <div className="card-main card-main-expense recurring-card-main">
         <DateBadge date={rule.next_run_date} />
         <div className="card-left">
           <div className="card-title-row">
@@ -176,7 +178,6 @@ function RecurringSuggestionCard({
             )}
           </div>
           <div className="card-meta">
-            Due {formatDateWithYear(rule.next_run_date)} · {paidByLabel} ·{' '}
             {formatFrequencyRepeatDetail(
               rule.frequency,
               rule.day_of_month,
@@ -184,11 +185,22 @@ function RecurringSuggestionCard({
             )}
           </div>
         </div>
-        <div className="card-right recurring-card-right">
-          <div className="card-amount tabular">
-            {formatMinor(rule.amount_minor, currency)}
+        <div className="card-right card-right-expense recurring-card-right">
+          <div className="card-ledger-row">
+            <UserAvatar size="sm" user={payerUser} className="card-ledger-avatar" />
+            <span className="card-ledger-verb muted" aria-hidden="true">
+              pays
+            </span>
+            <span className="card-amount tabular" aria-hidden="true">
+              {formatMinor(rule.amount_minor, currency)}
+            </span>
+            <span className="visually-hidden">
+              {payerName} pays {formatMinor(rule.amount_minor, currency)}
+            </span>
           </div>
-          <div className="card-meta">{zeroStr} impact until confirmed</div>
+          <div className="card-meta card-ledger-status tabular">
+            {zeroStr} impact until confirmed
+          </div>
         </div>
       </div>
 
@@ -1671,10 +1683,11 @@ export function LedgerFeed({
                   key={rule.id}
                   rule={rule}
                   currency={groupCurrency}
-                  paidByLabel={
+                  payerUser={resolveAvatarUser(rule.paid_by_user_id, rule.paid_by_name)}
+                  payerName={
                     rule.paid_by_user_id === currentUserId
-                      ? 'Paid by you'
-                      : `Paid by ${rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'}`
+                      ? 'You'
+                      : rule.paid_by_name || memberNames[rule.paid_by_user_id] || 'Someone'
                   }
                   busy={busyRecurringIds.has(rule.id)}
                   onConfirm={onConfirmRecurring}
