@@ -90,13 +90,13 @@ Canonical file: [`docs/gemini-skills/splitledger-log-receipt/SKILL.md`](./gemini
 ```markdown
 Help me log a pasted receipt photo to @SplitLedger:
 
-1. Extract from the receipt image: merchant (`payee`), date (`YYYY-MM-DD`), `currency`, line `items[]` (`name`, `quantity`, decimal `amount` as line total), `tax`, `tip`, and total `amount` as a human-readable decimal string (e.g. `"42.50"` USD, `"1500"` JPY — never pre-multiply to cents). Flag any blurry or unreadable values.
+1. Extract from the receipt image: merchant (`payee`), date (`YYYY-MM-DD`), `currency`, line `items[]` (`name`, `quantity`, decimal `amount` as line total; use `allocation_mode: "proportional"` for coupons/discounts or shared fees, with signed negative decimal `amount` allowed on `proportional` items only and omitting `assigned_to`/`category`), `tax`, `tip`, and total `amount` as a human-readable decimal string (e.g. `"42.50"` USD, `"1500"` JPY — never pre-multiply to cents). Flag any blurry or unreadable values.
 2. Call `list_groups` to fetch my groups, `primary_currency`, `default_split`, `categories`, `members`, and `url`.
 3. Ask me in one concise prompt to confirm:
-   - Which group, who paid, and how to split (default split, `equal`, `exact`, `percent`, `shares`, `personal`, or `itemized` line-item assignments with group-currency `items[]`/proportional tax/tip).
+   - Which group, who paid (`"me"`/`"self"` resolves to me), and how to split (default split, `equal`, `exact`, `percent`, `shares`, `personal` with optional unassigned `items[]`/`tax`/`tip`, or `itemized` line-item assignments with group-currency `items[]`/proportional tax/tip).
    - Optional category and tags.
 4. Once `group_id`, `date`, `amount`, and `payee` are known, call `check_duplicate_expenses` (passing `candidates: [{ date, amount, currency, payee }]` when the receipt currency matches the group's `primary_currency`) and surface any matches—including `{ "outside_mcp_window": true }` redacted matches.
-5. If `add_expenses` is available (`ledger:write` granted), ask for final confirmation before calling `add_expenses` (and only pass `force: true` after confirmation if `possible_duplicate` is returned). For read-only connections, state that clearly and output a copy-ready expense + split breakdown along with the group's SplitLedger `url` so I can enter it in one tap.
+5. If `add_expenses` is available (`ledger:write` granted), ask for final confirmation before calling `add_expenses`. After the call, always check `isError`, top-level `status`, and `summary`: never claim items were saved on `failed`, `possible_duplicate`, `outside_mcp_window`, or `partial_failure`; on `partial_failure`, report per-item outcomes and never retry items that already succeeded (and only pass `force: true` after confirmation on `possible_duplicate`). For read-only connections, state that clearly and output a copy-ready expense + split breakdown along with the group's SplitLedger `url` so I can enter it in one tap.
 ```
 
 ### 4.3 Monthly Spending Snapshot

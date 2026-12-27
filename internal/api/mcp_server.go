@@ -32,15 +32,13 @@ const (
 	mcpServerVersion = "0.1.0"
 
 	mcpServerInstructions = "SplitLedger tracks shared expenses, balances, recurring bills, and spending summaries. " +
-		"Fetch group IDs, members, categories, and default splits when unknown. " +
-		"Pass decimal amounts (e.g. \"42.50\" USD, \"1500\" JPY); never pre-multiply. " +
-		"Omit split_mode and splits unless overriding the default (or existing split on update). " +
-		"On updates, field replaces; field_add/field_remove (or field_set) merge. " +
-		"Check duplicates first; on possible_duplicate, show matches and retry with force: true only after confirmation. " +
-		"For recurring bills: spot repeats with search_expenses, check list_recurring_bills, create with create_recurring_bills, and link past charges via link_expenses_to_recurring_bill. " +
-		"Confirm writes with a concise human-readable breakdown (names, decimal amounts, split). " +
-		"Detail is bounded by mcp_window; share SplitLedger links for older settled items and monthly aggregates for full history. " +
-		"Include Venmo links for USD balances and share returned URLs."
+		"Pass decimal amounts (\"42.50\" USD, \"1500\" JPY); never pre-multiply. " +
+		"Omit split_mode and splits to keep defaults/existing (use_default_split: true resets on update). " +
+		"On updates, field replaces; field_add/field_remove/field_set merge. " +
+		"Always check isError, status, and summary after writes: never claim items saved on failed, possible_duplicate, outside_mcp_window, or partial_failure (never retry succeeded items; pass force: true on possible_duplicate only after confirmation). " +
+		"Recurring bills: inspect search_expenses/list_recurring_bills, create with create_recurring_bills, link via link_expenses_to_recurring_bill. " +
+		"Confirm saved writes with a human-readable breakdown (names, amounts, split) and URLs; include Venmo links for USD balances. " +
+		"Detail is bounded by mcp_window."
 )
 
 // mcpWriteToolNames lists all mutating MCP tools so read-only callers receive a
