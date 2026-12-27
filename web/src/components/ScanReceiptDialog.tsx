@@ -28,6 +28,12 @@ import {
   receiptPreviewUrl,
 } from '../lib/money';
 import {
+  applyAttachOnlyPatchGuard,
+  buildReceiptSplitPayload,
+  validateNonItemizedReceiptTotal,
+  type ParsedReceiptItem,
+} from '../lib/receiptSplit';
+import {
   DuplicateWarningBanner,
   ReplaceExpenseConfirmPanel,
   useDuplicateCheck,
@@ -620,13 +626,7 @@ function ScanReceiptFlow({
 
   // Validate line items (assigners required only in itemized mode; optional empty list in non-itemized modes).
   let itemValidationError = '';
-  const parsedItems: Array<{
-    name: string;
-    amountMinor: number;
-    quantity: number;
-    assignedUserIds: string[];
-    category: string;
-  }> = [];
+  const parsedItems: ParsedReceiptItem[] = [];
 
   if (scan) {
     if (isItemizedMode && items.length === 0) {
@@ -705,14 +705,14 @@ function ScanReceiptFlow({
       validationError = `Enter a total amount greater than ${formatMinor(0, groupCurrency)}.`;
     } else if (compiledNonItemized?.error) {
       validationError = compiledNonItemized.error;
-    } else if (parsedItems.length > 0 && parsedTaxMinor !== null && parsedTipMinor !== null) {
-      const itemsPlusExtra =
-        parsedItems.reduce((acc, it) => acc + it.amountMinor, 0) +
-        parsedTaxMinor +
-        parsedTipMinor;
-      if (splitDraft.mode !== 'personal' && itemsPlusExtra !== parsedAmountMinor) {
-        validationError = `Line items + tax + tip (${formatMinor(itemsPlusExtra, groupCurrency)}) must match total amount (${formatMinor(parsedAmountMinor, groupCurrency)}). Adjust item amounts to reflect discounts/coupons, or remove line items.`;
-      }
+    } else {
+      validationError = validateNonItemizedReceiptTotal(
+        parsedItems,
+        parsedTaxMinor,
+        parsedTipMinor,
+        parsedAmountMinor,
+        groupCurrency,
+      );
     }
   }
 
@@ -758,54 +758,16 @@ function ScanReceiptFlow({
     enabled: scan !== null && !validationError,
   });
 
-  const buildExpenseSplitPayload = () => {
-    if (isItemizedMode) {
-      if (!allocation || parsedTaxMinor === null || parsedTipMinor === null) {
-        return null;
-      }
-      return {
-        split_mode: 'itemized' as const,
-        amount_minor: allocation.grandTotalMinor,
-        tax_minor: parsedTaxMinor,
-        tip_minor: parsedTipMinor,
-        items: parsedItems.map((it) => ({
-          name: it.name,
-          amount_minor: it.amountMinor,
-          quantity: it.quantity,
-          assigned_user_ids: it.assignedUserIds,
-          ...(it.category ? { category: it.category } : {}),
-        })),
-      };
-    }
-    if (
-      !compiledNonItemized?.payload ||
-      parsedAmountMinor === null ||
-      parsedAmountMinor <= 0 ||
-      parsedTaxMinor === null ||
-      parsedTipMinor === null
-    ) {
-      return null;
-    }
-    if (splitDraft.mode === 'personal') {
-      return {
-        ...compiledNonItemized.payload,
-        amount_minor: parsedAmountMinor,
-      };
-    }
-    return {
-      ...compiledNonItemized.payload,
-      amount_minor: parsedAmountMinor,
-      tax_minor: parsedTaxMinor,
-      tip_minor: parsedTipMinor,
-      items: parsedItems.map((it) => ({
-        name: it.name,
-        amount_minor: it.amountMinor,
-        quantity: it.quantity,
-        assigned_user_ids: [],
-        ...(it.category ? { category: it.category } : {}),
-      })),
-    };
-  };
+  const buildExpenseSplitPayload = () =>
+    buildReceiptSplitPayload({
+      isItemizedMode,
+      allocationGrandTotalMinor: allocation?.grandTotalMinor ?? null,
+      compiledNonItemizedPayload: compiledNonItemized?.payload,
+      parsedItems,
+      parsedAmountMinor,
+      parsedTaxMinor,
+      parsedTipMinor,
+    });
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -944,18 +906,13 @@ function ScanReceiptFlow({
         paid_by_user_id: paidBy,
         ...splitPayload,
       };
-      if (
-        splitDraft.mode === 'personal' ||
-        (!isItemizedMode &&
-          scan.parser_mode === 'attach_only' &&
-          parsedItems.length === 0 &&
-          parsedTaxMinor === 0 &&
-          parsedTipMinor === 0)
-      ) {
-        delete patchBody.items;
-        delete patchBody.tax_minor;
-        delete patchBody.tip_minor;
-      }
+      applyAttachOnlyPatchGuard(patchBody, {
+        isItemizedMode,
+        parserMode: scan.parser_mode,
+        parsedItemsCount: parsedItems.length,
+        parsedTaxMinor,
+        parsedTipMinor,
+      });
       if (trimmedPayee) {
         patchBody.payee = trimmedPayee;
       } else if (!existing.payee) {
@@ -1924,7 +1881,7 @@ function ScanReceiptFlow({
                             ×
                           </button>
                         </div>
-                        {splitDraft.mode !== 'personal' && group.categories.length > 0 && (() => {
+                        {group.categories.length > 0 && (() => {
                           const parentLabel = category || scan?.suggested_category || 'Other';
                           return (
                             <div className="itemized-row-footer">
@@ -1960,7 +1917,7 @@ function ScanReceiptFlow({
                 </div>
               )}
 
-              {splitDraft.mode !== 'personal' && (() => {
+              {(() => {
                 const mixed = computeDraftCategoryBreakdown(
                   parsedItems,
                   parsedTaxMinor ?? 0,

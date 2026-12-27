@@ -354,6 +354,97 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(cpage.locator(".detail-card")).to_contain_text("$38.00")
 
         cap_ctx.close()
+
+        # --- Personal split mode: scan & replace receipt preserves items[], tax_minor, tip_minor, categories, and validation ---
+        personal_ctx = browser.new_context(viewport={"width": 1280, "height": 860}, color_scheme="light")
+        ppage = personal_ctx.new_page()
+        attach_error_listeners(ppage, console_errors, page_errors)
+        ppage.goto(base_url, wait_until="networkidle")
+        ppage.get_by_role("button", name="Alex", exact=False).first.click()
+        expect(ppage.get_by_role("button", name="Scan Receipt")).to_be_visible()
+
+        bal_banner = ppage.locator(".balance-amount").first
+        expect(bal_banner).to_be_visible()
+        initial_balance = bal_banner.inner_text().strip()
+
+        ppage.get_by_role("button", name="Scan Receipt").click()
+        pdialog = ppage.locator("dialog[open]")
+        expect(pdialog).to_be_visible()
+        pdialog.locator('input[type="checkbox"][name="allow_gemini"]').check()
+        pdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(receipt_jpg))
+        wait_for_img_loaded(ppage, "dialog[open] img.receipt-preview-img")
+
+        pdialog.get_by_role("group", name="Split mode").get_by_role("button", name="Personal").click()
+        expect(pdialog.get_by_text("Stored Line Items (2)")).to_be_visible()
+        expect(pdialog.get_by_label("Category for Dish Soap")).to_be_visible()
+        expect(pdialog.locator(".mixed-category-summary")).to_contain_text("2 categories:")
+
+        # Validation: items + tax + tip != total is enforced in personal mode.
+        pdialog.locator('input[name="payee"]').fill("Solo Market")
+        pdialog.locator('input[name="description"]').fill("Receipt Personal Test")
+        pdialog.locator('input[name="amount"]').fill("45.00")
+        pdialog.get_by_role("button", name="Save Expense ($45.00)").click()
+        expect(pdialog.get_by_role("alert")).to_contain_text(
+            "Line items + tax + tip ($44.00) must match total amount ($45.00)."
+        )
+
+        # Adding $1.00 tip balances $40 items + $4 tax + $1 tip = $45.00.
+        pdialog.locator('input[name="tip"]').fill("1.00")
+        assert_no_horizontal_overflow(ppage, "desktop-receipt-personal-light")
+        maybe_shot(ppage, shot_dir, "desktop-receipt-personal-light.png", full_page=False)
+
+        pdialog.get_by_role("button", name="Save Expense ($45.00)").click()
+        expect(pdialog).to_be_hidden()
+        expect(bal_banner).to_have_text(initial_balance)
+
+        pcard = ppage.locator(".ledger-card").filter(has_text="Receipt Personal Test").first
+        expect(pcard).to_be_visible()
+        pcard.locator("button.card-click").click()
+        expect(ppage.get_by_text("Personal · No balance impact")).to_be_visible()
+        ptable = ppage.locator(".itemized-table")
+        expect(ptable).to_be_visible()
+        expect(ptable).to_contain_text("Dish Soap")
+        expect(ptable).to_contain_text("Running Hat")
+        expect(ptable).to_contain_text("Personal ($0.00 balance impact)")
+        expect(ptable).to_contain_text("Tax (on receipt)")
+        expect(ptable).to_contain_text("Tip (on receipt)")
+
+        # Return to ledger and test Replace in personal mode preserves items, tax, and tip.
+        ppage.get_by_role("button", name="← Back to Ledger").click()
+        ppage.get_by_role("button", name="Scan Receipt").click()
+        rdialog = ppage.locator("dialog[open]")
+        expect(rdialog).to_be_visible()
+        rdialog.locator('input[type="checkbox"][name="allow_gemini"]').check()
+        rdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(receipt_jpg))
+        wait_for_img_loaded(ppage, "dialog[open] img.receipt-preview-img")
+
+        rdialog.get_by_role("group", name="Split mode").get_by_role("button", name="Personal").click()
+        rdialog.locator('input[name="payee"]').fill("Solo Market")
+        rdialog.locator('input[name="description"]').fill("Receipt Personal Replaced")
+        rdialog.locator('input[name="tip"]').fill("1.00")
+        rdialog.locator('input[name="amount"]').fill("45.00")
+
+        dup_banner = rdialog.locator(".dup-warning-banner")
+        expect(dup_banner).to_be_visible()
+        dup_banner.get_by_role("button", name="Replace", exact=False).click()
+        confirm_panel = rdialog.locator(".replace-confirm-panel")
+        expect(confirm_panel).to_be_visible()
+        confirm_panel.get_by_role("button", name="Confirm Replace").click()
+        expect(rdialog).to_be_hidden()
+        expect(bal_banner).to_have_text(initial_balance)
+
+        replaced_card = ppage.locator(".ledger-card").filter(has_text="Receipt Personal Replaced").first
+        expect(replaced_card).to_be_visible()
+        replaced_card.locator("button.card-click").click()
+        expect(ppage.get_by_text("Personal · No balance impact")).to_be_visible()
+        rtable = ppage.locator(".itemized-table")
+        expect(rtable).to_be_visible()
+        expect(rtable).to_contain_text("Dish Soap")
+        expect(rtable).to_contain_text("Running Hat")
+        expect(rtable).to_contain_text("Tax (on receipt)")
+        expect(rtable).to_contain_text("Tip (on receipt)")
+
+        personal_ctx.close()
         browser.close()
 
     assert not console_errors, f"Unexpected console errors: {console_errors}"
