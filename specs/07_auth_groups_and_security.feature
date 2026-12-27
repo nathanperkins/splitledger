@@ -47,3 +47,50 @@ Feature: Auth, Access Control, Responsive PWA Layout, and Accessibility
     When I open "Add Expense"
     Then it opens inside a native "<dialog>" modal with a visible close button and Esc dismissal
     And form validation errors appear only after user interaction (not on initial modal open)
+
+  @api
+  Scenario: Cross-site and mismatched-Origin mutating API requests are rejected with CSRF 403
+    Given a group "Household" containing only "Alex" and "Sam"
+    When "Alex" sends a mutating request to "/api/groups" with Sec-Fetch-Site "cross-site"
+    Then the server responds with HTTP 403 Forbidden
+    When "Alex" sends a mutating request to "/api/groups" with mismatched Origin "https://evil.example.com"
+    Then the server responds with HTTP 403 Forbidden
+
+  @api
+  Scenario: API responses include security and no-store cache headers including HSTS in production
+    Given the server runs with "ENV=production"
+    When a client calls "GET /api/auth/session"
+    Then the response includes security headers "nosniff", "DENY", "no-store", and "Strict-Transport-Security"
+
+  @api
+  Scenario: Non-dev ENV values like staging hard-disable DEV_AUTH
+    Given the server runs with "ENV=staging" and DEV_AUTH enabled
+    When a client calls "POST /api/auth/dev-switch"
+    Then the server responds with HTTP 403 Forbidden
+
+  @api
+  Scenario: Admin RBAC gates maintenance mode and maintenance blocks non-admin API traffic with 503
+    Given a group "Household" containing only "Alex" and "Sam" with admin "alex@example.com"
+    When non-admin "Sam" calls "PUT /api/admin/maintenance"
+    Then the server responds with HTTP 403 Forbidden
+    When admin "Alex" enables maintenance mode
+    Then non-admin "Sam" calling "GET /api/groups" receives HTTP 503 Service Unavailable with Retry-After
+    And admin "Alex" calling "GET /api/groups" still receives HTTP 200 OK
+    And public "GET /api/health" and "GET /api/maintenance" still receive HTTP 200 OK
+
+  @api
+  Scenario: Admin data reconciliation reports clean state and enforces cooldown
+    Given a group "Household" containing only "Alex" and "Sam" with admin "alex@example.com"
+    And "Alex" adds an expense "Clean Groceries" for "$40.00" split equally with "Sam"
+    When admin "Alex" triggers "POST /api/admin/reconciliation/run"
+    Then reconciliation reports status "ok" with 0 open findings
+    When admin "Alex" immediately triggers "POST /api/admin/reconciliation/run" again
+    Then the server responds with HTTP 429 Too Many Requests
+
+  @api
+  Scenario: Admin data reconciliation detects injected split drift with zero PII
+    Given a group "Household" containing only "Alex" and "Sam" with admin "alex@example.com"
+    And "Alex" adds an expense "Secret Merchant" for "$40.00" split equally with "Sam"
+    When split drift is injected into SQLite for "Secret Merchant"
+    And admin "Alex" triggers "POST /api/admin/reconciliation/run"
+    Then reconciliation reports status "findings" containing "expense_splits_sum" with no email or payee PII

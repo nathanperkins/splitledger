@@ -104,3 +104,60 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     And NO Web Push notification is sent to "Alex"
     When "Alex" edits a settled expense creating an adjustment above the line
     Then "Sam" receives a push mentioning the post-settlement adjustment
+
+  @phase2 @api
+  Scenario: Untagged expenses appear in the No tag bucket and filter via untagged=true
+    Given "Alex" adds "Farmers Market" expense of "$40.00" tagged "groceries" in "2026-12"
+    And "Alex" adds "Corner Store" expense of "$25.00" with no tags in "2026-12"
+    Then the "2026-12" spending tag breakdown includes "No tag" with net "$25.00" and has_untagged true
+    When "Alex" filters "2026-12" spending with untagged=true and include_items=true
+    Then only "Corner Store" is returned with Net Spend "$25.00"
+    When "Alex" filters "2026-12" spending with both tag "groceries" and untagged=true
+    Then the spending request is rejected with HTTP 422
+
+  @phase2 @api
+  Scenario: Multi-category receipt line items and item refunds roll up into exact category slices
+    Given "Alex" adds an equal expense "Mixed Cart" in "Groceries" dated "2026-12-20" for "$55.00" with tax "$5.00" and items "Apples" "$30.00" and "Vitamins" "$20.00" in "Health"
+    And "Alex" confirms an items refund of "Vitamins" on "Mixed Cart" in "2026-12"
+    Then the "2026-12" spending category breakdown reports net "$33.00" for "Groceries" and "$0.00" for "Health"
+    When "Alex" filters "2026-12" spending by category "Health" with include_items=true
+    Then the matching items report filtered_category_minor 2200 for "Mixed Cart"
+
+  @phase2 @api
+  Scenario: Multi-month spending trends return chronological window, average, and prior-month delta
+    Given "Alex" adds "Oct Power" expense of "$100.00" tagged "utilities" in "2026-10"
+    And "Alex" adds "Nov Power" expense of "$140.00" tagged "utilities" in "2026-11"
+    And "Alex" adds "Dec Power" expense of "$120.00" tagged "utilities" in "2026-12"
+    When "Alex" requests 3-month spending trends ending "2026-12"
+    Then the trend points are chronological for "2026-10", "2026-11", "2026-12" with average "$120.00" and delta vs prior "-$20.00"
+
+  @phase2 @api
+  Scenario: Bulk attaching and detaching expenses on a recurring rule updates instance stats atomically
+    Given "Alex" adds an expense "Gym" on "2026-10-01" for "$50.00" with "Repeat monthly" enabled
+    And "Alex" adds "Gym" expense of "$50.00" tagged "health" in "2026-11"
+    And "Alex" adds "Gym" expense of "$55.00" tagged "health" in "2026-12"
+    When "Alex" bulk-attaches the 2 unlinked "Gym" expenses to recurring rule "Gym"
+    Then viewing recurring rule "Gym" shows 3 linked instances totaling "$155.00"
+    When "Alex" bulk-detaches those 2 "Gym" expenses from recurring rule "Gym"
+    Then viewing recurring rule "Gym" shows 1 linked instances totaling "$50.00"
+
+  @phase3 @api
+  Scenario: Burst of group actions coalesces into one debounced push while settlement sends immediately
+    Given "Sam" has enabled Web Push notifications on an installed PWA device
+    And "Alex" has enabled Web Push notifications on an installed PWA device
+    When "Alex" adds two expenses "Coffee" and "Bagel" in rapid succession
+    And pending debounced pushes are flushed
+    Then "Sam" receives exactly 1 coalesced Web Push linking to the Activity log
+    And NO Web Push notification is sent to "Alex"
+    When "Alex" records a settlement payment of "$5.00" to "Sam"
+    Then "Sam" immediately receives a settlement Web Push without needing a debounce flush
+
+  @phase3 @api
+  Scenario: Confirming a recurring bill queues a partner push notification
+    Given "Sam" has enabled Web Push notifications on an installed PWA device
+    And "Alex" has enabled Web Push notifications on an installed PWA device
+    And "Alex" adds an expense "Water Bill" on "2026-11-01" for "$40.00" with "Repeat monthly" enabled
+    When "Alex" confirms the due "Water Bill" bill for "2026-12-01"
+    And pending debounced pushes are flushed
+    Then "Sam" receives a Web Push notification for the confirmed "Water Bill"
+    And NO Web Push notification is sent to "Alex"

@@ -129,3 +129,27 @@ Feature: Per-User Settlement Lines and Post-Settlement Edits
       | Updated to        | $120.00 ($60.00)  |
       | Will settle next  | +$10.00           |
     And "Sam" owes "Alex" "$10.00"
+
+  Scenario: Settling a personal expense and toggling personal to equal and back reconciles adjustments cleanly
+    Given "Alex" adds a personal expense "Solo Lunch" for "$24.00" paid by "Alex"
+    And "Sam" settles "$30.00" via "venmo" on "2026-12-15" creating checkpoint "C1"
+    Then "Solo Lunch" below checkpoint "C1" has split_mode "personal" and net impact "$0.00"
+    When "Alex" changes settled "Solo Lunch" split mode to "equal"
+    Then above checkpoint "C1", an adjustment card exists for "Solo Lunch" and "Sam" owes "Alex" "$12.00"
+    When "Alex" changes settled "Solo Lunch" split mode back to "personal"
+    Then zero open adjustment cards exist for "Solo Lunch" and balances are "$0.00"
+
+  Scenario: Settlement details endpoint returns cycle summary and enforces owner isolation
+    Given "Sam" settles "$30.00" via "venmo" on "2026-12-15" creating checkpoint "C1"
+    When "Alex" fetches settlement details for checkpoint "C1"
+    Then the settlement detail reports total_payment_minor 3000, net_settled_minor 3000, and includes "Sushi Dinner"
+    When "Sam" attempts to fetch "Alex"'s checkpoint "C1" details
+    Then the request is rejected with status 403 Forbidden
+
+  Scenario: Bulk metadata edit updates open and settled expenses without creating adjustments
+    Given "Sam" settles "$30.00" via "venmo" on "2026-12-15" creating checkpoint "C1"
+    And "Alex" adds an expense "Coffee Beans" on "2026-12-18" for "$20.00" paid by "Alex" split equally with "Sam"
+    When "Alex" bulk-updates "Sushi Dinner" and "Coffee Beans" to category "Dining" with tags "bulk-checked"
+    Then the bulk update reports updated_count 2
+    And both "Sushi Dinner" and "Coffee Beans" have category "Dining" and tag "bulk-checked"
+    And zero open adjustment cards exist and "Sam" still owes "Alex" "$10.00"

@@ -59,6 +59,13 @@ func registerPushSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^NO Web Push notification is sent to "([^"]*)"$`, sc.thenNoPushSentToUser)
 	ctx.Step(`^"([^"]*)" edits a settled expense creating an adjustment above the line$`, sc.whenUserEditsSettledExpenseCreatingAdjustment)
 	ctx.Step(`^"([^"]*)" receives a push mentioning the post-settlement adjustment$`, sc.thenUserReceivesPostSettlementAdjustmentPush)
+	ctx.Step(`^"([^"]*)" adds two expenses "([^"]*)" and "([^"]*)" in rapid succession$`, sc.whenUserAddsTwoExpensesRapidly)
+	ctx.Step(`^pending debounced pushes are flushed$`, sc.whenFlushPendingDebouncedPushes)
+	ctx.Step(`^"([^"]*)" receives exactly (\d+) coalesced Web Push linking to the Activity log$`, sc.thenUserReceivesCoalescedActivityPush)
+	ctx.Step(`^"([^"]*)" records a settlement payment of "([^"]*)" to "([^"]*)"$`, sc.whenActorRecordsSettlementPaymentPush)
+	ctx.Step(`^"([^"]*)" immediately receives a settlement Web Push without needing a debounce flush$`, sc.thenUserReceivesImmediateSettlementPush)
+	ctx.Step(`^"([^"]*)" confirms the due "([^"]*)" bill for "([^"]*)"$`, sc.whenActorConfirmsDueBillPush)
+	ctx.Step(`^"([^"]*)" receives a Web Push notification for the confirmed "([^"]*)"$`, sc.thenUserReceivesConfirmedRecurringPush)
 }
 
 func (sc *scenarioContext) givenUserEnabledWebPush(userName string) error {
@@ -253,4 +260,126 @@ func (sc *scenarioContext) thenUserReceivesPostSettlementAdjustmentPush(userName
 		}
 	}
 	return fmt.Errorf("no push for %s mentioned post-settlement adjustment (got %+v)", userName, deliveries)
+}
+
+func (sc *scenarioContext) whenUserAddsTwoExpensesRapidly(actorName, d1, d2 string) error {
+	sc.pushSender.reset()
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	participants := make([]string, 0, len(sc.usersByID))
+	for id := range sc.usersByID {
+		participants = append(participants, id)
+	}
+	for _, item := range []struct {
+		desc string
+		amt  int64
+	}{{d1, 500}, {d2, 400}} {
+		code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+			"description":     item.desc,
+			"expense_date":    "2026-12-20",
+			"amount_minor":    item.amt,
+			"paid_by_user_id": actor.ID,
+			"split_mode":      "equal",
+			"participants":    participants,
+		}, actor.ID)
+		if err != nil || code != http.StatusCreated {
+			return fmt.Errorf("create push expense %q failed (%d): %s %v", item.desc, code, string(body), err)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenFlushPendingDebouncedPushes() error {
+	sc.lastPushFlushCount = api.FlushPendingPushNotifications(context.Background(), sc.sqlDB, sc.pushSvc, true)
+	return nil
+}
+
+func (sc *scenarioContext) thenUserReceivesCoalescedActivityPush(userName string, wantCount int) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	deliveries := sc.pushSender.forUser(u.ID)
+	if len(deliveries) != wantCount {
+		return fmt.Errorf("expected %d coalesced pushes for %s, got %d (%+v)", wantCount, userName, len(deliveries), deliveries)
+	}
+	if wantCount > 0 && !strings.Contains(deliveries[0].msg.URL, "/activity") {
+		return fmt.Errorf("expected coalesced push URL to link to activity log, got %q", deliveries[0].msg.URL)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenActorRecordsSettlementPaymentPush(fromName, amtStr, toName string) error {
+	sc.pushSender.reset()
+	from, err := sc.userByName(fromName)
+	if err != nil {
+		return err
+	}
+	to, err := sc.userByName(toName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarMinor(amtStr)
+	if err != nil {
+		return err
+	}
+	code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", sc.activeGroup), map[string]any{
+		"from_user_id": from.ID,
+		"to_user_id":   to.ID,
+		"amount_minor": amt,
+		"method":       "venmo",
+		"settled_date": "2026-12-20",
+	}, from.ID)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("record settlement push failed (%d): %s %v", code, string(body), err)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenUserReceivesImmediateSettlementPush(userName string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	deliveries := sc.pushSender.forUser(u.ID)
+	if len(deliveries) != 1 {
+		return fmt.Errorf("expected 1 immediate settlement push for %s, got %d (%+v)", userName, len(deliveries), deliveries)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenActorConfirmsDueBillPush(actorName, ruleDesc, dueDate string) error {
+	_ = api.FlushPendingPushNotifications(context.Background(), sc.sqlDB, sc.pushSvc, true)
+	sc.pushSender.reset()
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[ruleDesc]
+	code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/confirm", sc.activeGroup, ruleID), map[string]any{
+		"expected_run_date": dueDate,
+	}, actor.ID)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("confirm recurring bill failed (%d): %s %v", code, string(body), err)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenUserReceivesConfirmedRecurringPush(userName, ruleDesc string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	deliveries := sc.pushSender.forUser(u.ID)
+	if len(deliveries) == 0 {
+		return fmt.Errorf("expected push for confirmed recurring bill %q to %s, got none", ruleDesc, userName)
+	}
+	for _, d := range deliveries {
+		if strings.Contains(d.msg.Body, ruleDesc) {
+			return nil
+		}
+	}
+	return fmt.Errorf("no push for %s mentioned %q: %+v", userName, ruleDesc, deliveries)
 }

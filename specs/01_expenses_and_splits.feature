@@ -142,3 +142,63 @@ Feature: Expenses, Default Splits, Split Modes, Tags, Reactions, and Filtering
     Then the expense for "First aid kit" has payee "CVS" and category "Health"
     When "Alex" searches the ledger for "CVS"
     Then only "First aid kit" is visible in the feed
+
+  Scenario: Itemized expense with proportional shipping fee and negative proportional coupon allocates net pool accurately
+    When "Alex" creates an itemized expense "Winter Gear" paid by "Alex" with tax "$5.00", tip "$0.00", and allocation items:
+      | name          | amount | allocation_mode | assigned_to | category |
+      | Jacket        | 60.00  | assigned        | Alex        |          |
+      | Boots         | 40.00  | assigned        | Sam         |          |
+      | Shipping      | 5.00   | proportional    |             |          |
+      | Member Coupon | -15.00 | proportional    |             |          |
+    Then the expense total is "$95.00" with splits:
+      | member | owed   |
+      | Alex   | $57.00 |
+      | Sam    | $38.00 |
+    And "Household" net balances sum strictly to "$0.00"
+
+  Scenario: Validation guards reject invalid proportional and negative line items
+    When "Alex" attempts an itemized expense with a negative "assigned" item "-5.00"
+    Then the request is rejected with status 422
+    When "Alex" attempts an itemized expense with a "proportional" item assigned to "Alex"
+    Then the request is rejected with status 422
+    When "Alex" attempts an itemized expense with a negative "proportional" item carrying explicit category "Shopping"
+    Then the request is rejected with status 422
+    When "Alex" attempts an itemized expense with only a "proportional" item and no positive assigned subtotal
+    Then the request is rejected with status 422
+
+  Scenario: Personal split mode allows unassigned stored line items, tax, and tip with zero balance impact
+    When "Alex" creates a personal expense "Running Shoes" for "$35.00" paid by "Alex" with tax "$2.00" and unassigned stored items:
+      | name     | amount | allocation_mode |
+      | Shoes    | 30.00  | assigned        |
+      | Shipping | 3.00   | proportional    |
+    Then "Running Shoes" has split_mode "personal" and 100% owed by "Alex"
+    And "Household" net balances are all "$0.00"
+    When "Alex" attempts a personal expense with an assigned line item
+    Then the request is rejected with status 422
+    When "Alex" attempts to set "Household" default split mode to "personal"
+    Then the request is rejected with status 422
+
+  Scenario: Per-item category overrides and required category_icons roll up accurately
+    When "Alex" attempts to add custom category "Garden" without an emoji icon
+    Then the request is rejected with status 422
+    When "Alex" adds custom category "Garden" with icon "🌱" to "Household"
+    And "Alex" adds an equal expense "Target Run" for "$55.00" in category "Groceries" with tax "$5.00" and categorized items:
+      | name     | amount | category |
+      | Apples   | 30.00  |          |
+      | Vitamins | 20.00  | Health   |
+    Then "Target Run" has category_breakdown:
+      | category  | amount |
+      | Groceries | $33.00 |
+      | Health    | $22.00 |
+    When "Alex" filters the ledger by category "Health"
+    Then only "Target Run" is visible in the feed
+    And the header balance still reflects the full unfiltered group balance of "+$27.50"
+
+  Scenario: Activity log edit diffs capture items, tax, and tip while no-op saves log nothing
+    Given "Alex" adds an equal expense "Hardware Store" for "$25.00" with tax "$2.00" and unassigned items:
+      | name  | amount |
+      | Nails | 23.00  |
+    When "Alex" edits "Hardware Store" items to "Nails" "$18.00" and "Screws" "$10.00" with tax "$2.00" and tip "$1.00" and total "$31.00"
+    Then the latest "edited" activity log for "Hardware Store" includes items, tax_minor, and tip_minor diffs
+    When "Alex" re-submits an identical no-op edit for "Hardware Store"
+    Then no new activity log entry is created for "Hardware Store"

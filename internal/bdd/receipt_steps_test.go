@@ -74,6 +74,17 @@ func registerReceiptSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^"([^"]+)" saves an equal split expense of "([^"]+)" paid by "([^"]+)" with tax "([^"]+)", tip "([^"]+)", and stored line items:$`, sc.whenSavesEqualExpenseWithStoredItems)
 	ctx.Step(`^"([^"]+)" logs an items refund for "([^"]+)" quantity (\d+)$`, sc.whenLogsItemsRefundByName)
 	ctx.Step(`^the refund amount is "([^"]+)" credited "([^"]+)" to "([^"]+)" and "([^"]+)" to "([^"]+)"$`, sc.thenRefundCreditedAmounts)
+	ctx.Step(`^"([^"]+)" saves a personal receipt expense of "([^"]+)" paid by "([^"]+)" with tax "([^"]+)", tip "([^"]+)", and unassigned items:$`, sc.whenSavePersonalReceiptWithItems)
+	ctx.Step(`^the saved personal receipt expense keeps (\d+) stored items and tax "([^"]+)" with "([^"]+)" balance impact$`, sc.thenPersonalReceiptVerified)
+	ctx.Step(`^"([^"]+)" attempts to save a personal receipt expense with an assigned line item$`, sc.whenAttemptPersonalReceiptAssignedItem)
+	ctx.Step(`^the receipt expense request is rejected with HTTP (\d+)$`, sc.thenReceiptRequestRejectedHTTP)
+	ctx.Step(`^Gemini returns proportional receipt items with a negative coupon carrying category "([^"]+)"$`, sc.givenGeminiProportionalWithNegativeCoupon)
+	ctx.Step(`^the scanned negative proportional coupon has its category stripped to ""$`, sc.thenScannedNegCouponCategoryStripped)
+	ctx.Step(`^"([^"]+)" saves the scanned proportional receipt as an itemized expense$`, sc.whenSaveScannedProportionalReceipt)
+	ctx.Step(`^the saved expense total is "([^"]+)" with Alex owing "([^"]+)" and Sam owing "([^"]+)"$`, sc.thenSavedExpenseTotalAndAlexSamOwed)
+	ctx.Step(`^"([^"]+)" attempts to save an equal expense of "([^"]+)" with tax "([^"]+)" and stored items totaling "([^"]+)"$`, sc.whenAttemptEqualReceiptTotalMismatch)
+	ctx.Step(`^"([^"]+)" adds a negative proportional discount of "([^"]+)" so items plus tax match "([^"]+)"$`, sc.whenAddNegDiscountSoEqualReceiptMatches)
+	ctx.Step(`^the equal expense saves with status (\d+) and preserves (\d+) stored items$`, sc.thenEqualExpenseSavedWithItems)
 }
 
 func (sc *scenarioContext) uploadReceiptAPI(asUserID, filename string, data []byte, allowGemini bool) (*api.ScanReceiptResponse, error) {
@@ -705,6 +716,315 @@ func (sc *scenarioContext) thenRefundCreditedAmounts(totalStr, amt1Str, name1, a
 	}
 	if sc.lastRefund.CreditedByUser[u1.ID] != want1 || sc.lastRefund.CreditedByUser[u2.ID] != want2 {
 		return fmt.Errorf("refund credited = %v, want %s=%d %s=%d", sc.lastRefund.CreditedByUser, name1, want1, name2, want2)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenSavePersonalReceiptWithItems(actorName, totalStr, payerName, taxStr, tipStr string, tbl *godog.Table) error {
+	sc.allowSeedOwed = false
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	payer, err := sc.userByName(payerName)
+	if err != nil {
+		return err
+	}
+	total, err := parseDollarMinor(totalStr)
+	if err != nil {
+		return err
+	}
+	tax, err := parseDollarMinor(taxStr)
+	if err != nil {
+		return err
+	}
+	tip, err := parseDollarMinor(tipStr)
+	if err != nil {
+		return err
+	}
+	items := make([]map[string]any, 0, len(tbl.Rows)-1)
+	for _, row := range tbl.Rows[1:] {
+		price, err := parseDollarMinor(row.Cells[1].Value)
+		if err != nil {
+			return err
+		}
+		qty := 1
+		fmt.Sscanf(strings.TrimSpace(row.Cells[2].Value), "%d", &qty)
+		items = append(items, map[string]any{
+			"name":              strings.TrimSpace(row.Cells[0].Value),
+			"amount_minor":      price,
+			"quantity":          qty,
+			"assigned_user_ids": []string{},
+		})
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     "Personal Receipt",
+		"expense_date":    "2026-12-20",
+		"amount_minor":    total,
+		"paid_by_user_id": payer.ID,
+		"split_mode":      "personal",
+		"tax_minor":       tax,
+		"tip_minor":       tip,
+		"items":           items,
+	}, actor.ID, &detail)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("save personal receipt failed (%d): %s %v", code, string(body), err)
+	}
+	sc.lastExpense = &detail
+	sc.expensesByDesc["Personal Receipt"] = detail.ID
+	return nil
+}
+
+func (sc *scenarioContext) thenPersonalReceiptVerified(wantItems int, taxStr, impactStr string) error {
+	wantTax, err := parseDollarMinor(taxStr)
+	if err != nil {
+		return err
+	}
+	wantImpact, err := parseDollarMinor(impactStr)
+	if err != nil {
+		return err
+	}
+	if sc.lastExpense == nil {
+		return fmt.Errorf("no saved personal expense")
+	}
+	if len(sc.lastExpense.Items) != wantItems || sc.lastExpense.TaxMinor != wantTax {
+		return fmt.Errorf("expected %d items and tax %d, got %d items and tax %d", wantItems, wantTax, len(sc.lastExpense.Items), sc.lastExpense.TaxMinor)
+	}
+	ledgerResp, err := sc.getLedger(sc.activeGroup, sc.activeUserID, false, "", "")
+	if err != nil {
+		return err
+	}
+	for _, mb := range ledgerResp.Balances {
+		if mb.BalanceMinor != wantImpact {
+			return fmt.Errorf("expected balance %d for %s, got %d", wantImpact, mb.Name, mb.BalanceMinor)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenAttemptPersonalReceiptAssignedItem(actorName string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     "Bad Personal Receipt",
+		"expense_date":    "2026-12-20",
+		"amount_minor":    1000,
+		"paid_by_user_id": actor.ID,
+		"split_mode":      "personal",
+		"items": []map[string]any{
+			{"name": "Item", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{actor.ID}},
+		},
+	}, actor.ID)
+	if err != nil {
+		return err
+	}
+	sc.lastStatus, sc.lastBody = code, body
+	return nil
+}
+
+func (sc *scenarioContext) thenReceiptRequestRejectedHTTP(want int) error {
+	if sc.lastStatus != want {
+		return fmt.Errorf("expected HTTP %d, got %d: %s", want, sc.lastStatus, string(sc.lastBody))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenGeminiProportionalWithNegativeCoupon(cat string) error {
+	sc.receiptExtractor = bddStubExtractor{
+		res: receipt.ExtractionResult{
+			Merchant:   "Outdoor Co",
+			Date:       "2026-12-20",
+			ParserMode: receipt.ModeGemini,
+			TaxMinor:   500,
+			TotalMinor: 9500,
+			Items: []receipt.LineItem{
+				{Name: "Jacket", AmountMinor: 6000, Quantity: 1, AllocationMode: "assigned"},
+				{Name: "Boots", AmountMinor: 4000, Quantity: 1, AllocationMode: "assigned"},
+				{Name: "Shipping", AmountMinor: 500, Quantity: 1, AllocationMode: "proportional"},
+				{Name: "Coupon", AmountMinor: -1500, Quantity: 1, AllocationMode: "proportional", Category: cat},
+			},
+		},
+	}
+	return sc.restartRouterKeepingState()
+}
+
+func (sc *scenarioContext) thenScannedNegCouponCategoryStripped() error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan response")
+	}
+	for _, it := range sc.lastScan.Items {
+		if it.Name == "Coupon" {
+			if it.Category != "" {
+				return fmt.Errorf("expected coupon category stripped to \"\", got %q", it.Category)
+			}
+			if it.AllocationMode != "proportional" {
+				return fmt.Errorf("expected coupon allocation_mode \"proportional\", got %q", it.AllocationMode)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("coupon item not found in scan result: %+v", sc.lastScan.Items)
+}
+
+func (sc *scenarioContext) whenSaveScannedProportionalReceipt(actorName string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	sam, err := sc.userByName("Sam")
+	if err != nil {
+		return err
+	}
+	items := make([]map[string]any, 0, len(sc.lastScan.Items))
+	for _, it := range sc.lastScan.Items {
+		assigned := []string{}
+		if it.Name == "Jacket" {
+			assigned = []string{actor.ID}
+		} else if it.Name == "Boots" {
+			assigned = []string{sam.ID}
+		}
+		m := map[string]any{
+			"name":              it.Name,
+			"amount_minor":      it.AmountMinor,
+			"quantity":          it.Quantity,
+			"assigned_user_ids": assigned,
+			"category":          it.Category,
+		}
+		if it.AllocationMode != "" {
+			m["allocation_mode"] = it.AllocationMode
+		}
+		items = append(items, m)
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"payee":           sc.lastScan.Merchant,
+		"description":     "Scanned Prop Receipt",
+		"expense_date":    "2026-12-20",
+		"amount_minor":    sc.lastScan.TotalMinor,
+		"paid_by_user_id": actor.ID,
+		"split_mode":      "itemized",
+		"tax_minor":       sc.lastScan.TaxMinor,
+		"tip_minor":       sc.lastScan.TipMinor,
+		"receipt_uri":     sc.lastScan.ReceiptURI,
+		"items":           items,
+	}, actor.ID, &detail)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("save scanned proportional receipt failed (%d): %s %v", code, string(body), err)
+	}
+	sc.lastExpense = &detail
+	return nil
+}
+
+func (sc *scenarioContext) thenSavedExpenseTotalAndAlexSamOwed(totalStr, alexStr, samStr string) error {
+	wantTotal, err := parseDollarMinor(totalStr)
+	if err != nil {
+		return err
+	}
+	wantAlex, err := parseDollarMinor(alexStr)
+	if err != nil {
+		return err
+	}
+	wantSam, err := parseDollarMinor(samStr)
+	if err != nil {
+		return err
+	}
+	alex, _ := sc.userByName("Alex")
+	sam, _ := sc.userByName("Sam")
+	if sc.lastExpense.AmountMinor != wantTotal {
+		return fmt.Errorf("expected total %d, got %d", wantTotal, sc.lastExpense.AmountMinor)
+	}
+	got := map[string]int64{}
+	for _, sp := range sc.lastExpense.Splits {
+		got[sp.UserID] = sp.OwedMinor
+	}
+	if got[alex.ID] != wantAlex || got[sam.ID] != wantSam {
+		return fmt.Errorf("expected Alex=%d Sam=%d, got %v", wantAlex, wantSam, got)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenAttemptEqualReceiptTotalMismatch(actorName, totalStr, taxStr, itemsSumStr string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	total, _ := parseDollarMinor(totalStr)
+	tax, _ := parseDollarMinor(taxStr)
+	itemsSum, _ := parseDollarMinor(itemsSumStr)
+	half := itemsSum / 2
+	items := []map[string]any{
+		{"name": "Item A", "amount_minor": half, "quantity": 1, "assigned_user_ids": []string{}},
+		{"name": "Item B", "amount_minor": itemsSum - half, "quantity": 1, "assigned_user_ids": []string{}},
+	}
+	sc.lastStoredItems = items
+	sc.lastReceiptTaxMinor = tax
+	code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     "Mismatch Equal Receipt",
+		"expense_date":    "2026-12-20",
+		"amount_minor":    total,
+		"paid_by_user_id": actor.ID,
+		"split_mode":      "equal",
+		"participants":    sc.allActiveGroupUserIDs(),
+		"tax_minor":       tax,
+		"items":           items,
+	}, actor.ID)
+	if err != nil {
+		return err
+	}
+	sc.lastStatus, sc.lastBody = code, body
+	return nil
+}
+
+func (sc *scenarioContext) whenAddNegDiscountSoEqualReceiptMatches(actorName, discStr, totalStr string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	disc, err := sc.parseOptionalSignedMinor(discStr)
+	if err != nil {
+		return err
+	}
+	total, err := parseDollarMinor(totalStr)
+	if err != nil {
+		return err
+	}
+	items := append(append([]map[string]any{}, sc.lastStoredItems...), map[string]any{
+		"name":              "Coupon",
+		"amount_minor":      disc,
+		"quantity":          1,
+		"allocation_mode":   "proportional",
+		"assigned_user_ids": []string{},
+	})
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     "Balanced Equal Receipt",
+		"expense_date":    "2026-12-20",
+		"amount_minor":    total,
+		"paid_by_user_id": actor.ID,
+		"split_mode":      "equal",
+		"participants":    sc.allActiveGroupUserIDs(),
+		"tax_minor":       sc.lastReceiptTaxMinor,
+		"items":           items,
+	}, actor.ID, &detail)
+	if err != nil {
+		return err
+	}
+	sc.lastStatus, sc.lastBody = code, body
+	if code == http.StatusCreated {
+		sc.lastExpense = &detail
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenEqualExpenseSavedWithItems(wantStatus, wantCount int) error {
+	if sc.lastStatus != wantStatus {
+		return fmt.Errorf("expected HTTP %d, got %d: %s", wantStatus, sc.lastStatus, string(sc.lastBody))
+	}
+	if sc.lastExpense == nil || len(sc.lastExpense.Items) != wantCount {
+		return fmt.Errorf("expected %d stored items, got %+v", wantCount, sc.lastExpense)
 	}
 	return nil
 }
