@@ -5,6 +5,7 @@ import {
 } from '../lib/categories';
 import {
   allocateByWeights,
+  allocateSignedExactBigInt,
   currencyExponent,
   currencyInputMode,
   currencySymbol,
@@ -12,6 +13,7 @@ import {
   formatMinor,
   formatNum,
   parseDecimalToMinor,
+  parseSignedDecimalToMinor,
 } from '../lib/money';
 
 export type SplitMode = 'equal' | 'percent' | 'exact' | 'shares' | 'itemized' | 'personal';
@@ -171,7 +173,10 @@ export function computeItemizedGrandTotalMinor(
     if (!raw) {
       continue;
     }
-    const c = parseDecimalToMinor(raw, currency);
+    const c =
+      row.allocationMode === 'proportional'
+        ? parseSignedDecimalToMinor(raw, currency)
+        : parseDecimalToMinor(raw, currency);
     if (c === null) {
       return null;
     }
@@ -348,9 +353,15 @@ export function compileSplitDraft(
     if (!name) {
       return { error: 'Every line item needs a name.' };
     }
-    const lineMinor = parseDecimalToMinor(row.dollars, currency);
-    if (lineMinor === null || lineMinor < 0) {
+    const allocMode = row.allocationMode === 'proportional' ? 'proportional' : 'assigned';
+    const lineMinor = parseSignedDecimalToMinor(row.dollars, currency);
+    if (lineMinor === null) {
       return { error: `Invalid line total for "${name}".` };
+    }
+    if (allocMode === 'assigned' && lineMinor < 0) {
+      return {
+        error: `Negative amounts are only supported on proportional items ("${name}"). Switch allocation mode to Proportional or enter a non-negative amount.`,
+      };
     }
     const qtyRaw = row.quantity.trim();
     if (!/^\d+$/.test(qtyRaw)) {
@@ -360,11 +371,13 @@ export function compileSplitDraft(
     if (!Number.isSafeInteger(qty) || qty < 1) {
       return { error: `Quantity for "${name}" must be at least 1.` };
     }
-    const allocMode = row.allocationMode === 'proportional' ? 'proportional' : 'assigned';
     const itemCat = (row.category ?? '').trim();
     if (allocMode === 'proportional') {
       if (row.assignedUserIds.length > 0) {
         return { error: `Proportional item "${name}" cannot be assigned to specific members.` };
+      }
+      if (lineMinor < 0 && itemCat) {
+        return { error: `Negative proportional item "${name}" cannot have an explicit category.` };
       }
       hasProportional = true;
       propItemsSum += lineMinor;
@@ -418,14 +431,19 @@ export function compileSplitDraft(
 
   // Match Go ledger engine: allocate netted proportional charges (tax + tip + proportional items)
   // once proportionally to assigned subtotals, or equally if subtotal is zero.
-  const propWeights =
+  const propWeights: Record<string, bigint> =
     subtotalSum === 0
-      ? Object.fromEntries(Array.from(allAssigned).map((id) => [id, 1]))
-      : subtotals;
-  const propAlloc = allocateByWeights(propNet, propWeights);
+      ? Object.fromEntries(Array.from(allAssigned).map((id) => [id, 1n]))
+      : Object.fromEntries(Object.entries(subtotals).map(([id, v]) => [id, BigInt(v)]));
+  const propAlloc = allocateSignedExactBigInt(BigInt(propNet), propWeights);
   const breakdown: Record<string, number> = {};
   for (const id of memberIds) {
-    breakdown[id] = (subtotals[id] ?? 0) + (propAlloc[id] ?? 0);
+    const total = (subtotals[id] ?? 0) + Number(propAlloc[id] ?? 0n);
+    if (total < 0) {
+      const mName = members.find((m) => m.id === id)?.name ?? id;
+      return { error: `Proportional discounts push ${mName}'s share negative (${formatMinor(total, currency)}).` };
+    }
+    breakdown[id] = total;
   }
   return {
     payload: {
@@ -722,23 +740,42 @@ export function SplitEditor({
                       emitChange({ ...draft, items: next });
                     }}
                   />
-                  <input
-                    type="number"
-                    inputMode={inputMode}
-                    step={step}
-                    min="0"
-                    className="input input-compact mono tabular"
-                    placeholder={`Total ${symbol}`}
-                    aria-label={`${itemLabel} line total (${currency})`}
-                    aria-invalid="false"
-                    value={row.dollars}
-                    onChange={(e) => {
-                      const next = draft.items.map((r) =>
-                        r.key === row.key ? { ...r, dollars: e.target.value } : r,
-                      );
-                      emitChange({ ...draft, items: next });
-                    }}
-                  />
+                  {(() => {
+                    const isProp = row.allocationMode === 'proportional';
+                    const allowTextInput = isProp || row.dollars.trim().startsWith('-');
+                    return (
+                      <input
+                        type={allowTextInput ? 'text' : 'number'}
+                        inputMode={allowTextInput ? 'text' : inputMode}
+                        step={allowTextInput ? undefined : step}
+                        min={allowTextInput ? undefined : '0'}
+                        className="input input-compact mono tabular"
+                        placeholder={isProp ? `± Total ${symbol}` : `Total ${symbol}`}
+                        aria-label={`${itemLabel} line total (${currency})`}
+                        aria-invalid="false"
+                        value={row.dollars}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          const parsedNext = isProp
+                            ? parseSignedDecimalToMinor(nextVal, currency)
+                            : null;
+                          const next = draft.items.map((r) =>
+                            r.key === row.key
+                              ? {
+                                  ...r,
+                                  dollars: nextVal,
+                                  category:
+                                    isProp && parsedNext !== null && parsedNext < 0
+                                      ? ''
+                                      : r.category,
+                                }
+                              : r,
+                          );
+                          emitChange({ ...draft, items: next });
+                        }}
+                      />
+                    );
+                  })()}
                   <input
                     type="number"
                     step="1"
@@ -791,12 +828,17 @@ export function SplitEditor({
                                 if (r.key !== row.key) {
                                   return r;
                                 }
+                                const parsedRow = parseSignedDecimalToMinor(r.dollars, currency);
                                 const nextCat =
-                                  nextMode === 'assigned' &&
-                                  (r.category ?? '').trim().toLowerCase() ===
-                                    parentLabel.toLowerCase()
+                                  nextMode === 'proportional' &&
+                                  parsedRow !== null &&
+                                  parsedRow < 0
                                     ? ''
-                                    : r.category;
+                                    : nextMode === 'assigned' &&
+                                        (r.category ?? '').trim().toLowerCase() ===
+                                          parentLabel.toLowerCase()
+                                      ? ''
+                                      : r.category;
                                 return {
                                   ...r,
                                   allocationMode: nextMode as 'assigned' | 'proportional',
@@ -850,8 +892,12 @@ export function SplitEditor({
                     })()}
                     {categories && categories.length > 0 && (() => {
                       const isProp = row.allocationMode === 'proportional';
+                      const parsedRowMinor = isProp
+                        ? parseSignedDecimalToMinor(row.dollars, currency)
+                        : null;
+                      const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
                       const parentLabel = (parentCategory ?? '').trim() || 'Other';
-                      const rowCat = (row.category ?? '').trim();
+                      const rowCat = isNegProp ? '' : (row.category ?? '').trim();
                       const isArchivedCat =
                         Boolean(rowCat) &&
                         !categories.some((c) => c.toLowerCase() === rowCat.toLowerCase());
@@ -859,6 +905,7 @@ export function SplitEditor({
                         <select
                           className="input input-compact item-category-select"
                           aria-label={`Category for ${itemLabel}`}
+                          disabled={isNegProp}
                           value={rowCat}
                           onChange={(e) => {
                             const next = draft.items.map((r) =>
@@ -872,18 +919,19 @@ export function SplitEditor({
                               ? 'Spread proportionally'
                               : `Same as receipt (${parentLabel})`}
                           </option>
-                          {isArchivedCat && (
+                          {!isNegProp && isArchivedCat && (
                             <option value={rowCat}>{rowCat} (archived)</option>
                           )}
-                          {categories
-                            .filter(
-                              (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
-                            )
-                            .map((cat) => (
-                              <option key={cat} value={cat}>
-                                {resolveCategoryIcon(cat, categoryIcons)} {cat}
-                              </option>
-                            ))}
+                          {!isNegProp &&
+                            categories
+                              .filter(
+                                (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
+                              )
+                              .map((cat) => (
+                                <option key={cat} value={cat}>
+                                  {resolveCategoryIcon(cat, categoryIcons)} {cat}
+                                </option>
+                              ))}
                         </select>
                       );
                     })()}
@@ -953,13 +1001,19 @@ export function SplitEditor({
             const taxM = parseDecimalToMinor(draft.taxDollars || '0', currency) ?? 0;
             const tipM = parseDecimalToMinor(draft.tipDollars || '0', currency) ?? 0;
             const parsedSliceItems = draft.items
-              .map((r) => ({
-                amountMinor: parseDecimalToMinor(r.dollars || '0', currency) ?? 0,
-                category: r.category,
-                allocationMode: (r.allocationMode === 'proportional'
-                  ? 'proportional'
-                  : 'assigned') as 'assigned' | 'proportional',
-              }));
+              .map((r) => {
+                const isProp = r.allocationMode === 'proportional';
+                return {
+                  amountMinor:
+                    (isProp
+                      ? parseSignedDecimalToMinor(r.dollars || '0', currency)
+                      : parseDecimalToMinor(r.dollars || '0', currency)) ?? 0,
+                  category: r.category,
+                  allocationMode: (isProp ? 'proportional' : 'assigned') as
+                    | 'assigned'
+                    | 'proportional',
+                };
+              });
             const mixed = computeDraftCategoryBreakdown(
               parsedSliceItems,
               taxM,

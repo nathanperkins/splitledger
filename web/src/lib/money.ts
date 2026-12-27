@@ -83,15 +83,17 @@ export function formatSignedMinor(minor: number, currency = 'USD'): string {
 }
 
 export function minorToInputValue(minor: number, currency = 'USD'): string {
-  const abs = Math.abs(Math.trunc(minor));
+  const trunc = Math.trunc(minor);
+  const neg = trunc < 0;
+  const abs = Math.abs(trunc);
   const exp = currencyExponent(currency);
   if (exp === 0) {
-    return String(abs);
+    return `${neg ? '-' : ''}${abs}`;
   }
   const scale = 10 ** exp;
   const whole = Math.floor(abs / scale);
   const rem = abs % scale;
-  return `${whole}.${String(rem).padStart(exp, '0')}`;
+  return `${neg ? '-' : ''}${whole}.${String(rem).padStart(exp, '0')}`;
 }
 
 const STRICT_POSITIVE_DECIMAL_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
@@ -304,6 +306,30 @@ export function parseDecimalToMinor(raw: string, currency = 'USD'): number | nul
 }
 
 /**
+ * Parses a signed decimal currency string into integer minor units (accepting an optional
+ * leading "-" such as "-10.00", "-$10.00", "-¥500"). Normalizes "-0" / "-0.00" to 0.
+ * Returns null if malformed or out of safe integer bounds.
+ */
+export function parseSignedDecimalToMinor(raw: string, currency = 'USD'): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (!trimmed.startsWith('-')) {
+    return parseDecimalToMinor(trimmed, currency);
+  }
+  const rest = trimmed.slice(1).trim();
+  if (!rest) {
+    return null;
+  }
+  const mag = parseDecimalToMinor(rest, currency);
+  if (mag === null) {
+    return null;
+  }
+  return mag === 0 ? 0 : -mag;
+}
+
+/**
  * Deterministic largest-remainder cent allocation matching the Go ledger engine.
  * Tie-breaks remainder cents to sorted user IDs ascending.
  */
@@ -448,6 +474,25 @@ export function allocateExactBigInt(
   return out;
 }
 
+/**
+ * Exact signed BigInt proportional allocation matching Go's ledger.AllocateSignedExactWeights:
+ * for negative totals, returns the exact negation of allocateExactBigInt(-totalMinor, weights).
+ */
+export function allocateSignedExactBigInt(
+  totalMinor: bigint,
+  weights: Record<string, bigint>,
+): Record<string, bigint> {
+  if (totalMinor >= 0n) {
+    return allocateExactBigInt(totalMinor, weights);
+  }
+  const pos = allocateExactBigInt(-totalMinor, weights);
+  const neg: Record<string, bigint> = {};
+  for (const [k, v] of Object.entries(pos)) {
+    neg[k] = v === 0n ? 0n : -v;
+  }
+  return neg;
+}
+
 export interface ItemizedAllocationMember {
   subtotalMinor: number;
   taxMinor: number;
@@ -464,7 +509,7 @@ export interface ItemizedAllocationResult {
 }
 
 /**
- * Computes itemized line-item splits plus single-pass netted proportional allocation
+ * Computes itemized line-item splits plus single-pass netted signed proportional allocation
  * (tax + tip + proportional line items) strictly in BigInt integer cents so previews
  * match the Go backend to the penny.
  */
@@ -474,6 +519,7 @@ export function computeItemizedAllocationBigInt(
     amountMinor: number;
     assignedUserIds: string[];
     allocationMode?: 'assigned' | 'proportional';
+    category?: string;
   }>,
   taxMinor: number,
   tipMinor: number,
@@ -496,8 +542,8 @@ export function computeItemizedAllocationBigInt(
   let hasProportional = false;
 
   for (const item of items) {
-    if (!Number.isSafeInteger(item.amountMinor) || item.amountMinor < 0) {
-      throw new Error('Item amount cents must be a non-negative safe integer.');
+    if (!Number.isSafeInteger(item.amountMinor)) {
+      throw new Error('Item amount cents must be a safe integer.');
     }
     const mode = item.allocationMode ?? 'assigned';
     if (mode !== 'assigned' && mode !== 'proportional') {
@@ -507,9 +553,15 @@ export function computeItemizedAllocationBigInt(
       if (item.assignedUserIds.length > 0) {
         throw new Error('Proportional items cannot be assigned to specific members.');
       }
+      if (item.amountMinor < 0 && (item.category ?? '').trim() !== '') {
+        throw new Error('Negative proportional items cannot have an explicit category.');
+      }
       hasProportional = true;
       propItemsSum += BigInt(item.amountMinor);
       continue;
+    }
+    if (item.amountMinor < 0) {
+      throw new Error('Item amount cents must be a non-negative safe integer.');
     }
     const uniqueAssignees = Array.from(new Set(item.assignedUserIds));
     if (uniqueAssignees.length === 0) {
@@ -538,12 +590,16 @@ export function computeItemizedAllocationBigInt(
   const taxBig = BigInt(taxMinor);
   const tipBig = BigInt(tipMinor);
   const propNetBig = taxBig + tipBig + propItemsSum;
+  const grandTotalBig = subtotalSum + propNetBig;
+  if (grandTotalBig <= 0n) {
+    throw new Error('Itemized grand total must be positive.');
+  }
   const propWeights: Record<string, bigint> =
     subtotalSum === 0n
       ? Object.fromEntries(Array.from(allAssigned).map((uid) => [uid, 1n]))
       : subtotals;
 
-  const propAlloc = allocateExactBigInt(propNetBig, propWeights);
+  const propAlloc = allocateSignedExactBigInt(propNetBig, propWeights);
   const onlyTax = propItemsSum === 0n && tipBig === 0n;
   const onlyTip = propItemsSum === 0n && taxBig === 0n;
 
@@ -551,19 +607,23 @@ export function computeItemizedAllocationBigInt(
   for (const id of memberIds) {
     const sub = subtotals[id] ?? 0n;
     const prop = propAlloc[id] ?? 0n;
+    const total = sub + prop;
+    if (total < 0n) {
+      throw new Error(`Proportional discounts push member "${id}" share negative.`);
+    }
     byUser[id] = {
       subtotalMinor: Number(sub),
       taxMinor: onlyTax ? Number(prop) : 0,
       tipMinor: onlyTip ? Number(prop) : 0,
       propMinor: Number(prop),
-      totalMinor: Number(sub + prop),
+      totalMinor: Number(total),
     };
   }
 
   return {
     subtotalSumMinor: Number(subtotalSum),
     propNetMinor: Number(propNetBig),
-    grandTotalMinor: Number(subtotalSum + propNetBig),
+    grandTotalMinor: Number(grandTotalBig),
     byUser,
   };
 }

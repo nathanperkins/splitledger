@@ -3782,3 +3782,232 @@ func TestMigration029ExpenseItemAllocationModeUpgrade(t *testing.T) {
 		t.Fatalf("upgraded legacy item allocation_mode = %q, want assigned", mode)
 	}
 }
+
+func TestMigration030ProportionalNegativeItems(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "m030.db")
+
+	conn, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	assertMigrationApplied(t, ctx, conn, "030_proportional_negative_items.sql")
+
+	// Negative proportional item succeeds alongside positive assigned item.
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO users (id, email, name, created_at) VALUES ('u1', 'u1@example.com', 'Alex', '2026-12-01T00:00:00Z');
+		INSERT INTO groups (id, name, created_at) VALUES ('g1', 'Home', '2026-12-01T00:00:00Z');
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, category, created_by, created_at, updated_at)
+		VALUES ('e1', 'g1', 'Order', '2026-12-01', 9000, 'u1', 'itemized', 'Shopping', 'u1', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)
+		VALUES ('i_pos', 'e1', 'Lamp', 10000, 1, '["u1"]');
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, allocation_mode)
+		VALUES ('i_neg_prop', 'e1', 'Coupon', -1000, 1, '[]', 'proportional');
+	`); err != nil {
+		t.Fatalf("expected negative proportional item insert to succeed: %v", err)
+	}
+
+	// Negative assigned item fails CHECK constraint.
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, allocation_mode)
+		VALUES ('i_neg_assigned', 'e1', 'Bad Discount', -500, 1, '["u1"]', 'assigned');
+	`); err == nil {
+		t.Fatal("expected CHECK constraint to reject negative assigned item")
+	}
+
+	// Default allocation_mode is 'assigned', so negative item without explicit mode fails CHECK.
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)
+		VALUES ('i_neg_default', 'e1', 'Bad Default', -500, 1, '["u1"]');
+	`); err == nil {
+		t.Fatal("expected CHECK constraint to reject negative default-mode item")
+	}
+
+	// Invalid allocation_mode is still rejected.
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, allocation_mode)
+		VALUES ('i_bad_mode', 'e1', 'Bad Mode', 100, 1, '[]', 'even');
+	`); err == nil {
+		t.Fatal("expected CHECK constraint to reject invalid allocation_mode 'even'")
+	}
+
+	// Index idx_expense_items_expense_id is preserved.
+	var idxName string
+	if err := conn.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'expense_items' AND name = 'idx_expense_items_expense_id'`).Scan(&idxName); err != nil {
+		t.Fatalf("expected idx_expense_items_expense_id index to exist: %v", err)
+	}
+
+	// FK cascade on expense delete is preserved.
+	fkRows, err := conn.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after migration 030")
+	}
+	_ = fkRows.Close()
+
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, category, created_by, created_at, updated_at)
+		VALUES ('e_cascade', 'g1', 'Temp', '2026-12-01', 900, 'u1', 'itemized', 'Shopping', 'u1', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)
+		VALUES ('i_cascade_pos', 'e_cascade', 'Item', 1000, 1, '["u1"]');
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, allocation_mode)
+		VALUES ('i_cascade_neg', 'e_cascade', 'Coupon', -100, 1, '[]', 'proportional');
+		DELETE FROM expenses WHERE id = 'e_cascade';
+	`); err != nil {
+		t.Fatalf("cascade delete check failed: %v", err)
+	}
+	var cascadeRem int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM expense_items WHERE expense_id = 'e_cascade'`).Scan(&cascadeRem); err != nil {
+		t.Fatalf("count cascaded items: %v", err)
+	}
+	if cascadeRem != 0 {
+		t.Fatalf("expected 0 remaining items after expense delete, got %d", cascadeRem)
+	}
+
+	var negAmt int64
+	if err := conn.QueryRowContext(ctx, `SELECT amount_minor FROM expense_items WHERE id = 'i_neg_prop'`).Scan(&negAmt); err != nil {
+		t.Fatalf("query negative proportional item: %v", err)
+	}
+	if negAmt != -1000 {
+		t.Fatalf("got amount_minor=%d, want -1000", negAmt)
+	}
+}
+
+func TestMigration030ProportionalNegativeItemsUpgrade(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_030.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-030 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "030_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, currency, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Costco', '2026-12-20', 8500, 'USD', 'u_alex', 'itemized', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category, allocation_mode) VALUES ('i_assigned', 'e_1', 'Kirkland Milk', 8000, 2, '["u_alex"]', 'Groceries', 'assigned')`,
+		`INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category, allocation_mode) VALUES ('i_prop', 'e_1', 'Delivery', 500, 1, '[]', 'Household', 'proportional')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-030 db (%s): %v", stmt, err)
+		}
+	}
+	// Confirm pre-030 schema rejected negative proportional items.
+	if _, err := preDB.ExecContext(ctx, `
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category, allocation_mode)
+		VALUES ('i_neg', 'e_1', 'Coupon', -500, 1, '[]', '', 'proportional')
+	`); err == nil {
+		_ = preDB.Close()
+		t.Fatal("expected pre-030 schema to reject negative proportional item")
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-030 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db through 030: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	// Existing rows preserved verbatim across rebuild.
+	rows, err := upgraded.QueryContext(ctx, `SELECT id, name, amount_minor, quantity, assigned_user_ids_json, category, allocation_mode FROM expense_items ORDER BY id`)
+	if err != nil {
+		t.Fatalf("query preserved items: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var id, name, assigned, cat, mode string
+		var amt, qty int64
+		if err := rows.Scan(&id, &name, &amt, &qty, &assigned, &cat, &mode); err != nil {
+			t.Fatalf("scan item: %v", err)
+		}
+		got = append(got, id+"|"+name+"|"+assigned+"|"+cat+"|"+mode)
+		if (id == "i_assigned" && (amt != 8000 || qty != 2)) || (id == "i_prop" && (amt != 500 || qty != 1)) {
+			t.Fatalf("unexpected numeric fields for %s: amt=%d qty=%d", id, amt, qty)
+		}
+	}
+	want := []string{
+		`i_assigned|Kirkland Milk|["u_alex"]|Groceries|assigned`,
+		`i_prop|Delivery|[]|Household|proportional`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("preserved items = %v, want %v", got, want)
+	}
+
+	// Negative proportional insert succeeds post-upgrade; negative assigned fails.
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category, allocation_mode)
+		VALUES ('i_neg', 'e_1', 'Coupon', -500, 1, '[]', '', 'proportional')
+	`); err != nil {
+		t.Fatalf("expected post-030 negative proportional insert to succeed: %v", err)
+	}
+	if _, err := upgraded.ExecContext(ctx, `
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category, allocation_mode)
+		VALUES ('i_neg_bad', 'e_1', 'Bad', -100, 1, '["u_alex"]', '', 'assigned')
+	`); err == nil {
+		t.Fatal("expected post-030 negative assigned insert to fail CHECK")
+	}
+
+	// Index and FK integrity preserved.
+	var idxName string
+	if err := upgraded.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'expense_items' AND name = 'idx_expense_items_expense_id'`).Scan(&idxName); err != nil {
+		t.Fatalf("expected idx_expense_items_expense_id index to exist post-upgrade: %v", err)
+	}
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after upgrading to 030")
+	}
+	_ = fkRows.Close()
+}

@@ -2366,7 +2366,7 @@
         "additionalProperties": false,
         "properties": {
           "allocation_mode": {
-            "description": "How the item is allocated: 'assigned' (default, split across assigned_user_ids or group rule) or 'proportional' (fees, shipping, CRV allocated proportionally across assigned items; assigned_user_ids must be empty)",
+            "description": "How the item is allocated: 'assigned' (default, split across assigned_user_ids or group rule) or 'proportional' (fees, shipping, CRV, or negative coupons/discounts allocated proportionally across assigned items; assigned_user_ids must be empty)",
             "enum": [
               "assigned",
               "proportional"
@@ -2374,8 +2374,8 @@
             "type": "string"
           },
           "amount_minor": {
+            "description": "Line total in minor units. Must be non-negative for 'assigned' items; may be negative for 'proportional' discounts/coupons",
             "format": "int64",
-            "minimum": 0,
             "type": "integer"
           },
           "assigned_user_ids": {
@@ -2389,7 +2389,7 @@
             ]
           },
           "category": {
-            "description": "Optional category override matching the group's categories (empty inherits parent expense category)",
+            "description": "Optional category override matching the group's categories (empty inherits parent expense category; must be empty on negative proportional items)",
             "maxLength": 40,
             "type": "string"
           },

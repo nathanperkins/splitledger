@@ -705,13 +705,21 @@ function AddRefundForm({
             <div id="refund-items-amount-err" className="error-msg">
               Enter an amount greater than {zeroStr}.
             </div>
+            {selectedItems.length > 0 &&
+              remainingRefundableMinor > 0 &&
+              (preview.rawDefaultAmountMinor ?? preview.defaultAmountMinor) <= 0 &&
+              !itemsAmountOverridden && (
+                <span className="hint">
+                  Computed refund is {zeroStr} or less due to proportional discounts — enter an explicit refund amount above.
+                </span>
+              )}
             {preview.cappedByRemaining && remainingRefundableMinor > 0 && (
               <span className="hint">
                 Capped at remaining refundable amount ({formatMinor(remainingRefundableMinor, currency)}) because of discount/prior refunds.
               </span>
             )}
             <span className="hint">
-              Auto-calculated from selected items plus proportional tax &amp; tip; editable if a return fee was deducted.
+              Auto-calculated from selected items plus proportional tax, tip &amp; discounts; editable if a return fee was deducted.
             </span>
           </div>
         </div>

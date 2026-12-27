@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // SplitMode identifies how an expense amount is divided across participants.
@@ -60,6 +61,8 @@ func NormalizeItemAllocationMode(m ItemAllocationMode) ItemAllocationMode {
 // ValidateItemAllocationModes enforces allocation_mode invariants across a list of line items:
 // - allocation_mode must be empty, 'assigned', or 'proportional'
 // - proportional items must not have assigned_user_ids
+// - negative amounts are allowed ONLY on proportional items (within ±MaxLedgerAmountMinor)
+// - negative proportional items cannot have an explicit non-empty category
 // - if any proportional item exists, the sum of assigned items must be strictly positive
 func ValidateItemAllocationModes(items []ExpenseItem) error {
 	hasProportional := false
@@ -70,11 +73,20 @@ func ValidateItemAllocationModes(items []ExpenseItem) error {
 			return fmt.Errorf("item %d (%q) has invalid allocation_mode %q", i, item.Name, item.AllocationMode)
 		}
 		if mode == ItemAllocationProportional {
+			if item.AmountMinor < -MaxLedgerAmountMinor || item.AmountMinor > MaxLedgerAmountMinor {
+				return fmt.Errorf("proportional item %d (%q) amount_minor out of allowed range, got %d", i, item.Name, item.AmountMinor)
+			}
 			if len(item.AssignedUserIDs) > 0 {
 				return fmt.Errorf("proportional item %d (%q) cannot include assigned_user_ids", i, item.Name)
 			}
+			if item.AmountMinor < 0 && strings.TrimSpace(item.Category) != "" {
+				return fmt.Errorf("negative proportional item %d (%q) cannot have an explicit category", i, item.Name)
+			}
 			hasProportional = true
 			continue
+		}
+		if item.AmountMinor < 0 {
+			return fmt.Errorf("item %d (%q) amount must be non-negative, got %d", i, item.Name, item.AmountMinor)
 		}
 		if item.AmountMinor > 0 {
 			assignedSum.Add(assignedSum, big.NewInt(item.AmountMinor))
@@ -198,9 +210,6 @@ func computePersonalSplits(in SplitInput) (int64, map[string]int64, map[string]f
 	}
 	if len(in.Items) > 0 {
 		for i, item := range in.Items {
-			if item.AmountMinor < 0 {
-				return 0, nil, nil, fmt.Errorf("item %d (%q) amount must be non-negative, got %d", i, item.Name, item.AmountMinor)
-			}
 			if item.Quantity < 1 {
 				return 0, nil, nil, fmt.Errorf("item %d (%q) quantity must be at least 1, got %d", i, item.Name, item.Quantity)
 			}
@@ -335,9 +344,6 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 	hasProportional := false
 
 	for i, item := range in.Items {
-		if item.AmountMinor < 0 {
-			return 0, nil, nil, fmt.Errorf("item %d (%q) amount must be non-negative, got %d", i, item.Name, item.AmountMinor)
-		}
 		if item.Quantity < 1 {
 			return 0, nil, nil, fmt.Errorf("item %d (%q) quantity must be at least 1, got %d", i, item.Name, item.Quantity)
 		}
@@ -346,12 +352,21 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 			return 0, nil, nil, fmt.Errorf("item %d (%q) has invalid allocation_mode %q", i, item.Name, item.AllocationMode)
 		}
 		if mode == ItemAllocationProportional {
+			if item.AmountMinor < -MaxLedgerAmountMinor || item.AmountMinor > MaxLedgerAmountMinor {
+				return 0, nil, nil, fmt.Errorf("proportional item %d (%q) amount_minor out of allowed range, got %d", i, item.Name, item.AmountMinor)
+			}
 			if len(item.AssignedUserIDs) > 0 {
 				return 0, nil, nil, fmt.Errorf("proportional item %d (%q) cannot include assigned_user_ids", i, item.Name)
+			}
+			if item.AmountMinor < 0 && strings.TrimSpace(item.Category) != "" {
+				return 0, nil, nil, fmt.Errorf("negative proportional item %d (%q) cannot have an explicit category", i, item.Name)
 			}
 			hasProportional = true
 			propItemsBig.Add(propItemsBig, big.NewInt(item.AmountMinor))
 			continue
+		}
+		if item.AmountMinor < 0 {
+			return 0, nil, nil, fmt.Errorf("item %d (%q) amount must be non-negative, got %d", i, item.Name, item.AmountMinor)
 		}
 		if len(item.AssignedUserIDs) == 0 {
 			return 0, nil, nil, fmt.Errorf("item %d (%q) must be assigned to at least one member", i, item.Name)
@@ -376,10 +391,13 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 		if err != nil {
 			return 0, nil, nil, fmt.Errorf("item %d (%q): %w", i, item.Name, err)
 		}
+		subtotalBig.Add(subtotalBig, big.NewInt(item.AmountMinor))
+		if !subtotalBig.IsInt64() {
+			return 0, nil, nil, errors.New("itemized assigned subtotal overflows int64")
+		}
 		for userID, cents := range itemAlloc {
 			preTaxSubtotal[userID] += cents
 		}
-		subtotalBig.Add(subtotalBig, big.NewInt(item.AmountMinor))
 	}
 
 	if hasProportional && subtotalBig.Sign() <= 0 {
@@ -394,6 +412,9 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 	}
 	if !computedTotalBig.IsInt64() {
 		return 0, nil, nil, errors.New("itemized grand total overflows int64")
+	}
+	if !propNetBig.IsInt64() {
+		return 0, nil, nil, errors.New("net proportional total overflows int64")
 	}
 	computedTotal := computedTotalBig.Int64()
 	if in.AmountMinor > 0 && in.AmountMinor != computedTotal {
@@ -410,7 +431,7 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 		}
 	}
 
-	propAlloc, err := AllocateExactWeights(propNetBig.Int64(), propWeights)
+	propAlloc, err := AllocateSignedExactWeights(propNetBig.Int64(), propWeights)
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("proportional allocation: %w", err)
 	}
@@ -418,7 +439,11 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 	owed := make(map[string]int64, len(preTaxSubtotal))
 	shareValues := make(map[string]float64, len(preTaxSubtotal))
 	for userID, sub := range preTaxSubtotal {
-		owed[userID] = sub + propAlloc[userID]
+		finalOwed := sub + propAlloc[userID]
+		if finalOwed < 0 {
+			return 0, nil, nil, fmt.Errorf("proportional discounts push member %q share negative (%s)", userID, FormatMinor(finalOwed))
+		}
+		owed[userID] = finalOwed
 		shareValues[userID] = float64(sub)
 	}
 	return computedTotal, owed, shareValues, nil

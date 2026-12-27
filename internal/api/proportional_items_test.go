@@ -422,3 +422,105 @@ func TestProportionalItemsAPILifecycle(t *testing.T) {
 			gotPropAssigned, gotZeroAssigned, gotRefundProp, dirtyStatus.Findings)
 	}
 }
+
+func TestProportionalNegativeDiscountsAPIAndReconciliation(t *testing.T) {
+	env := newPushInviteEnv(t, false)
+
+	// 1. Create itemized expense with tax + negative proportional coupon.
+	createResp, createBody := env.do(t, http.MethodPost, "/api/groups/"+env.group.ID+"/expenses", map[string]any{
+		"payee":           "REI",
+		"description":     "Gear Order",
+		"expense_date":    "2026-12-27",
+		"amount_minor":    0,
+		"tax_minor":       500,
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "itemized",
+		"category":        "Shopping",
+		"items": []map[string]any{
+			{"name": "Jacket", "amount_minor": 6000, "quantity": 1, "assigned_user_ids": []string{env.alex.ID}},
+			{"name": "Boots", "amount_minor": 4000, "quantity": 1, "assigned_user_ids": []string{env.sam.ID}},
+			{"name": "Member Coupon", "amount_minor": -1500, "quantity": 1, "allocation_mode": "proportional"},
+		},
+	}, env.alex.ID)
+	if createResp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST negative proportional expense = %d, body=%s", createResp.StatusCode, string(createBody))
+	}
+	var exp api.ExpenseDetailDTO
+	if err := json.Unmarshal(createBody, &exp); err != nil {
+		t.Fatalf("unmarshal expense: %v", err)
+	}
+	if exp.AmountMinor != 9000 {
+		t.Fatalf("amount_minor = %d, want 9000", exp.AmountMinor)
+	}
+	owed := map[string]int64{}
+	for _, sp := range exp.Splits {
+		owed[sp.UserID] = sp.OwedMinor
+	}
+	if owed[env.alex.ID] != 5400 || owed[env.sam.ID] != 3600 {
+		t.Fatalf("splits = %v, want alex=5400 sam=3600", owed)
+	}
+
+	// 2. Reject negative assigned item.
+	badAssignedResp, _ := env.do(t, http.MethodPost, "/api/groups/"+env.group.ID+"/expenses", map[string]any{
+		"payee":           "REI",
+		"description":     "Bad",
+		"expense_date":    "2026-12-27",
+		"amount_minor":    0,
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "itemized",
+		"items": []map[string]any{
+			{"name": "Jacket", "amount_minor": 6000, "quantity": 1, "assigned_user_ids": []string{env.alex.ID}},
+			{"name": "Bad", "amount_minor": -500, "quantity": 1, "assigned_user_ids": []string{env.alex.ID}, "allocation_mode": "assigned"},
+		},
+	}, env.alex.ID)
+	if badAssignedResp.StatusCode != http.StatusBadRequest && badAssignedResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 400/422 for negative assigned item, got %d", badAssignedResp.StatusCode)
+	}
+
+	// 3. Reject negative proportional item with explicit category.
+	badCatResp, _ := env.do(t, http.MethodPost, "/api/groups/"+env.group.ID+"/expenses", map[string]any{
+		"payee":           "REI",
+		"description":     "Bad Cat",
+		"expense_date":    "2026-12-27",
+		"amount_minor":    0,
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "itemized",
+		"items": []map[string]any{
+			{"name": "Jacket", "amount_minor": 6000, "quantity": 1, "assigned_user_ids": []string{env.alex.ID}},
+			{"name": "Coupon", "amount_minor": -500, "quantity": 1, "category": "Shopping", "allocation_mode": "proportional"},
+		},
+	}, env.alex.ID)
+	if badCatResp.StatusCode != http.StatusBadRequest && badCatResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 400/422 for negative proportional item with explicit category, got %d", badCatResp.StatusCode)
+	}
+
+	// 4. Reconciliation is clean for the valid negative proportional coupon.
+	cleanStatus, err := api.RunReconciliation(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
+	if err != nil {
+		t.Fatalf("RunReconciliation clean: %v", err)
+	}
+	for _, f := range cleanStatus.Findings {
+		if f.Check == "expense_items_sum" {
+			t.Fatalf("unexpected expense_items_sum finding on valid negative proportional coupon: %+v", f)
+		}
+	}
+
+	// 5. Corrupt DB: give the negative proportional item a non-empty category and verify reconciliation flags it.
+	couponID := exp.Items[2].ID
+	if _, err := env.sqlDB.ExecContext(context.Background(), `UPDATE expense_items SET category = 'Shopping' WHERE id = ?`, couponID); err != nil {
+		t.Fatalf("corrupt negative proportional category: %v", err)
+	}
+	dirtyStatus, err := api.RunReconciliation(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
+	if err != nil {
+		t.Fatalf("RunReconciliation dirty: %v", err)
+	}
+	foundNegCat := false
+	for _, f := range dirtyStatus.Findings {
+		if f.Fingerprint == "expense_items_sum:neg_prop_category:"+couponID && f.Severity == api.ReconciliationSeverityError {
+			foundNegCat = true
+		}
+	}
+	if !foundNegCat {
+		t.Fatalf("expected neg_prop_category reconciliation finding for %s, got %+v", couponID, dirtyStatus.Findings)
+	}
+}

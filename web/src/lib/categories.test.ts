@@ -193,6 +193,37 @@ describe('category icon helpers', () => {
     ]);
 
     assert.deepEqual(computeDraftCategoryBreakdown([], 100, 0, 'Groceries'), []);
+
+    // Negative proportional discount spreads proportionally across assigned categories.
+    const discounted = computeDraftCategoryBreakdown(
+      [
+        { amountMinor: 6000, category: 'Groceries' },
+        { amountMinor: 4000, category: 'Household' },
+        { amountMinor: -1000, category: '', allocationMode: 'proportional' },
+      ],
+      500,
+      0,
+      'Other',
+    );
+    assert.deepEqual(discounted, [
+      { category: 'Groceries', amount_minor: 5700 },
+      { category: 'Household', amount_minor: 3800 },
+    ]);
+
+    // Negative proportional item with explicit category returns [].
+    assert.deepEqual(
+      computeDraftCategoryBreakdown(
+        [
+          { amountMinor: 6000, category: 'Groceries' },
+          { amountMinor: 4000, category: 'Household' },
+          { amountMinor: -1000, category: 'Groceries', allocationMode: 'proportional' },
+        ],
+        0,
+        0,
+        'Other',
+      ),
+      [],
+    );
   });
 });
 

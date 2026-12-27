@@ -79,11 +79,11 @@ func mcpExpenseItemSchema() map[string]any {
 		"properties": map[string]any{
 			"id":              map[string]any{"type": "string", "description": "Optional existing line item ID (preserve when updating an expense with active items-mode refunds)."},
 			"name":            map[string]any{"type": "string", "description": "Line item name."},
-			"amount":          map[string]any{"type": []string{"string", "number"}, "description": "Line item total decimal amount (NOT unit price; e.g. \"10.00\" for 2x$5.00)."},
+			"amount":          map[string]any{"type": []string{"string", "number"}, "description": "Line item total decimal amount (NOT unit price; e.g. \"10.00\" for 2x$5.00). May be negative (e.g. \"-10.00\", \"-$10.00\", \"-¥500\") ONLY when allocation_mode is \"proportional\" (with no category or assigned_to)."},
 			"quantity":        map[string]any{"type": "integer", "minimum": 1, "description": "Quantity (defaults to 1)."},
 			"assigned_to":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Group members (user_id, email, or unique display name) sharing this item (omit for personal expenses)."},
-			"category":        map[string]any{"type": "string", "description": "Optional per-item category override matching the group's configured categories (on update, omit to preserve the item's existing category, or pass \"\" to clear and inherit the parent expense category)."},
-			"allocation_mode": map[string]any{"type": "string", "enum": []string{"assigned", "proportional"}, "description": "Optional allocation mode (defaults to \"assigned\"). Use \"proportional\" for fees, shipping, or CRV allocated proportionally across assigned items (omit assigned_to; on update, omit to preserve existing mode)."},
+			"category":        map[string]any{"type": "string", "description": "Optional per-item category override matching the group's configured categories (on update, omit to preserve the item's existing category, or pass \"\" to clear and inherit the parent expense category; must be empty on negative proportional items)."},
+			"allocation_mode": map[string]any{"type": "string", "enum": []string{"assigned", "proportional"}, "description": "Optional allocation mode (defaults to \"assigned\"). Use \"proportional\" for fees, shipping, CRV, or negative coupons/discounts allocated proportionally across assigned items (omit assigned_to; omit category on negative items; on update, omit to preserve existing mode)."},
 		},
 		"required":             []string{"name", "amount"},
 		"additionalProperties": false,
@@ -685,10 +685,34 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 		if utf8.RuneCountInString(name) > maxExpenseItemName {
 			return nil, fmt.Errorf("items[%d].name must be at most %d characters", i, maxExpenseItemName)
 		}
+		allocMode := ledger.ItemAllocationAssigned
+		if it.AllocationMode == nil {
+			if itemID != "" && existingByID != nil {
+				if prev, ok := existingByID[itemID]; ok {
+					allocMode = ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(prev.AllocationMode)))
+				}
+			}
+		} else {
+			if containsControlChar(*it.AllocationMode) {
+				return nil, fmt.Errorf("items[%d].allocation_mode must not contain control characters", i)
+			}
+			allocMode = ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(*it.AllocationMode)))
+			if !allocMode.Valid() {
+				return nil, fmt.Errorf("items[%d].allocation_mode must be \"assigned\" or \"proportional\"", i)
+			}
+		}
 		if !isRawJSONSet(it.Amount) {
 			return nil, fmt.Errorf("items[%d].amount is required", i)
 		}
-		amtMinor, _, err := parseMCPAmountRaw(it.Amount, currency, true)
+		var (
+			amtMinor int64
+			err      error
+		)
+		if allocMode == ledger.ItemAllocationProportional {
+			amtMinor, _, err = parseMCPSignedAmountRaw(it.Amount, currency, true)
+		} else {
+			amtMinor, _, err = parseMCPAmountRaw(it.Amount, currency, true)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("items[%d].amount: %w", i, err)
 		}
@@ -726,24 +750,11 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 				return nil, fmt.Errorf("items[%d].category must be at most %d characters", i, ledger.MaxCategoryRunes)
 			}
 		}
-		allocMode := ledger.ItemAllocationAssigned
-		if it.AllocationMode == nil {
-			if itemID != "" && existingByID != nil {
-				if prev, ok := existingByID[itemID]; ok {
-					allocMode = ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(prev.AllocationMode)))
-				}
-			}
-		} else {
-			if containsControlChar(*it.AllocationMode) {
-				return nil, fmt.Errorf("items[%d].allocation_mode must not contain control characters", i)
-			}
-			allocMode = ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(*it.AllocationMode)))
-			if !allocMode.Valid() {
-				return nil, fmt.Errorf("items[%d].allocation_mode must be \"assigned\" or \"proportional\"", i)
-			}
-		}
 		if allocMode == ledger.ItemAllocationProportional && len(assigned) > 0 {
 			return nil, fmt.Errorf("items[%d].assigned_to is not allowed for proportional items", i)
+		}
+		if allocMode == ledger.ItemAllocationProportional && amtMinor < 0 && strings.TrimSpace(itemCat) != "" {
+			return nil, fmt.Errorf("items[%d].category is not allowed on negative proportional items", i)
 		}
 		out = append(out, ExpenseItemDTO{
 			ID:              itemID,

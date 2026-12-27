@@ -428,3 +428,41 @@ func TestAllocateFloatWeights(t *testing.T) {
 		}
 	})
 }
+
+func TestAllocateSignedExactWeights(t *testing.T) {
+	t.Run("positive delegates identically", func(t *testing.T) {
+		got, err := AllocateSignedExactWeights(100, map[string]int64{"a": 1, "b": 1, "c": 1})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got["a"] != 34 || got["b"] != 33 || got["c"] != 33 {
+			t.Fatalf("got %v, want a=34 b=33 c=33", got)
+		}
+	})
+
+	t.Run("negative symmetric rounding", func(t *testing.T) {
+		got, err := AllocateSignedExactWeights(-100, map[string]int64{"a": 1, "b": 1, "c": 1})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got["a"] != -34 || got["b"] != -33 || got["c"] != -33 {
+			t.Fatalf("got %v, want a=-34 b=-33 c=-33", got)
+		}
+	})
+
+	t.Run("zero returns zeros", func(t *testing.T) {
+		got, err := AllocateSignedExactWeights(0, map[string]int64{"a": 2, "b": 1})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got["a"] != 0 || got["b"] != 0 {
+			t.Fatalf("got %v, want zeros", got)
+		}
+	})
+
+	t.Run("MinInt64 overflows safely", func(t *testing.T) {
+		if _, err := AllocateSignedExactWeights(math.MinInt64, map[string]int64{"a": 1}); err == nil {
+			t.Fatal("expected overflow error for math.MinInt64")
+		}
+	})
+}

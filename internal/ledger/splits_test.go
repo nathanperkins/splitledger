@@ -588,3 +588,200 @@ func TestProportionalItems(t *testing.T) {
 		})
 	}
 }
+
+func TestProportionalDiscountSplits(t *testing.T) {
+	allowed := map[string]struct{}{"a": {}, "b": {}, "c": {}}
+
+	t.Run("flat coupon spreads proportionally", func(t *testing.T) {
+		res, err := ComputeSplits(SplitInput{
+			Mode: SplitItemized,
+			Items: []ExpenseItem{
+				{Name: "Steak", AmountMinor: 6000, Quantity: 1, AssignedUserIDs: []string{"a"}},
+				{Name: "Salad", AmountMinor: 4000, Quantity: 1, AssignedUserIDs: []string{"b"}},
+				{Name: "Coupon -$10", AmountMinor: -1000, Quantity: 1, AllocationMode: ItemAllocationProportional},
+			},
+			TaxMinor:       500,
+			AllowedMembers: allowed,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		// propNet = 500 - 1000 = -500 -> a: -300 (5700), b: -200 (3800), total: 9500
+		if res.TotalMinor != 9500 || res.OwedByUser["a"] != 5700 || res.OwedByUser["b"] != 3800 {
+			t.Fatalf("got %+v, want total=9500 a=5700 b=3800", res)
+		}
+	})
+
+	t.Run("tax and coupon cancel to exact zero", func(t *testing.T) {
+		res, err := ComputeSplits(SplitInput{
+			Mode: SplitItemized,
+			Items: []ExpenseItem{
+				{Name: "A", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"a"}},
+				{Name: "B", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"b"}},
+				{Name: "C", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"c"}},
+				{Name: "Coupon -$1", AmountMinor: -100, Quantity: 1, AllocationMode: ItemAllocationProportional},
+			},
+			TaxMinor:       100,
+			AllowedMembers: allowed,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.TotalMinor != 3000 || res.OwedByUser["a"] != 1000 || res.OwedByUser["b"] != 1000 || res.OwedByUser["c"] != 1000 {
+			t.Fatalf("got %+v, want total=3000 and 1000 each", res)
+		}
+	})
+
+	t.Run("symmetric rounding on negative coupon", func(t *testing.T) {
+		res, err := ComputeSplits(SplitInput{
+			Mode: SplitItemized,
+			Items: []ExpenseItem{
+				{Name: "A", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"a"}},
+				{Name: "B", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"b"}},
+				{Name: "C", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"c"}},
+				{Name: "Coupon -$1", AmountMinor: -100, Quantity: 1, AllocationMode: ItemAllocationProportional},
+			},
+			AllowedMembers: allowed,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		// -100 across 3 equal -> -34, -33, -33 => 966, 967, 967
+		if res.TotalMinor != 2900 || res.OwedByUser["a"] != 966 || res.OwedByUser["b"] != 967 || res.OwedByUser["c"] != 967 {
+			t.Fatalf("got %+v, want total=2900 a=966 b=967 c=967", res)
+		}
+	})
+
+	t.Run("percent coupon equivalent", func(t *testing.T) {
+		// 20% off $50 subtotal = -$10.00
+		res, err := ComputeSplits(SplitInput{
+			Mode: SplitItemized,
+			Items: []ExpenseItem{
+				{Name: "Entree", AmountMinor: 3000, Quantity: 1, AssignedUserIDs: []string{"a"}},
+				{Name: "Drink", AmountMinor: 2000, Quantity: 1, AssignedUserIDs: []string{"b"}},
+				{Name: "20% Off", AmountMinor: -1000, Quantity: 1, AllocationMode: ItemAllocationProportional},
+			},
+			AllowedMembers: allowed,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.TotalMinor != 4000 || res.OwedByUser["a"] != 2400 || res.OwedByUser["b"] != 1600 {
+			t.Fatalf("got %+v, want total=4000 a=2400 b=1600", res)
+		}
+	})
+
+	t.Run("personal mode allows negative proportional coupon", func(t *testing.T) {
+		res, err := ComputeSplits(SplitInput{
+			Mode:         SplitPersonal,
+			AmountMinor:  4500,
+			PaidByUserID: "a",
+			Items: []ExpenseItem{
+				{Name: "Shoes", AmountMinor: 5000, Quantity: 1},
+				{Name: "Coupon", AmountMinor: -500, Quantity: 1, AllocationMode: ItemAllocationProportional},
+			},
+			AllowedMembers: allowed,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.TotalMinor != 4500 || res.OwedByUser["a"] != 4500 {
+			t.Fatalf("got %+v, want total=4500 a=4500", res)
+		}
+	})
+
+	badCases := []struct {
+		name string
+		in   SplitInput
+		want string
+	}{
+		{
+			name: "negative assigned item rejected",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "Lamp", AmountMinor: 5000, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "Bad Discount", AmountMinor: -500, Quantity: 1, AssignedUserIDs: []string{"a"}, AllocationMode: ItemAllocationAssigned},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "must be non-negative",
+		},
+		{
+			name: "negative proportional item with explicit category rejected",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "Lamp", AmountMinor: 5000, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "Coupon", AmountMinor: -500, Quantity: 1, Category: "Shopping", AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "cannot have an explicit category",
+		},
+		{
+			name: "steep discount pushing grand total to zero rejected",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "Lamp", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "Coupon", AmountMinor: -1000, Quantity: 1, AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "must be positive",
+		},
+		{
+			name: "out-of-range negative proportional item rejected",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "Lamp", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "Huge", AmountMinor: -MaxLedgerAmountMinor - 1, Quantity: 1, AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "out of allowed range",
+		},
+		{
+			name: "personal negative proportional with explicit category rejected",
+			in: SplitInput{
+				Mode:         SplitPersonal,
+				AmountMinor:  4500,
+				PaidByUserID: "a",
+				Items: []ExpenseItem{
+					{Name: "Shoes", AmountMinor: 5000, Quantity: 1},
+					{Name: "Coupon", AmountMinor: -500, Quantity: 1, Category: "Shopping", AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "cannot have an explicit category",
+		},
+		{
+			name: "assigned subtotal overflowing int64 rejected despite offsetting proportional discounts",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "A1", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "A2", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "A3", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "A4", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "A5", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, AssignedUserIDs: []string{"a"}},
+					{Name: "D1", AmountMinor: -MaxLedgerAmountMinor, Quantity: 1, AllocationMode: ItemAllocationProportional},
+					{Name: "D2", AmountMinor: -MaxLedgerAmountMinor, Quantity: 1, AllocationMode: ItemAllocationProportional},
+					{Name: "D3", AmountMinor: -MaxLedgerAmountMinor, Quantity: 1, AllocationMode: ItemAllocationProportional},
+					{Name: "D4", AmountMinor: -MaxLedgerAmountMinor, Quantity: 1, AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "subtotal overflows int64",
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ComputeSplits(tc.in); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

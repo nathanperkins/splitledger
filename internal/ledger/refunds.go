@@ -191,15 +191,15 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		if item.ID == "" {
 			return RefundSplitResult{}, errors.New("parent expense item ID must not be empty")
 		}
-		if item.AmountMinor < 0 {
-			return RefundSplitResult{}, fmt.Errorf("parent item %q amount must be non-negative, got %d", item.Name, item.AmountMinor)
-		}
 		if item.Quantity < 1 {
 			return RefundSplitResult{}, fmt.Errorf("parent item %q quantity must be at least 1, got %d", item.Name, item.Quantity)
 		}
 		mode := NormalizeItemAllocationMode(item.AllocationMode)
 		if !mode.Valid() {
 			return RefundSplitResult{}, fmt.Errorf("parent item %q has invalid allocation_mode %q", item.Name, item.AllocationMode)
+		}
+		if mode != ItemAllocationProportional && item.AmountMinor < 0 {
+			return RefundSplitResult{}, fmt.Errorf("parent item %q amount must be non-negative, got %d", item.Name, item.AmountMinor)
 		}
 		parentByID[item.ID] = item
 		if mode == ItemAllocationProportional {
@@ -297,8 +297,13 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 	parentPropNet := new(big.Int).Add(big.NewInt(in.ParentTaxMinor), big.NewInt(in.ParentTipMinor))
 	parentPropNet.Add(parentPropNet, parentPropItems)
 	extraTotal := new(big.Int)
-	if parentSubtotal.Sign() > 0 && parentPropNet.Sign() > 0 && selectedSubTotal.Sign() > 0 {
-		extraTotal = roundHalfUpBigRatio(parentPropNet, selectedSubTotal, parentSubtotal)
+	if parentSubtotal.Sign() > 0 && parentPropNet.Sign() != 0 && selectedSubTotal.Sign() > 0 {
+		if parentPropNet.Sign() > 0 {
+			extraTotal = roundHalfUpBigRatio(parentPropNet, selectedSubTotal, parentSubtotal)
+		} else {
+			absNet := new(big.Int).Abs(parentPropNet)
+			extraTotal = new(big.Int).Neg(roundHalfUpBigRatio(absNet, selectedSubTotal, parentSubtotal))
+		}
 	}
 	defaultTotalBig := new(big.Int).Add(selectedSubTotal, extraTotal)
 	if !defaultTotalBig.IsInt64() {
@@ -311,17 +316,22 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		if err := checkMaxRefundable(targetAmount, in.MaxRefundableMinor); err != nil {
 			return RefundSplitResult{}, err
 		}
-	} else if in.MaxRefundableMinor != nil {
-		maxCap := *in.MaxRefundableMinor
-		if maxCap < 0 {
-			maxCap = 0
+	} else {
+		if defaultTotalBig.Sign() <= 0 {
+			return RefundSplitResult{}, errors.New("computed item refund total is non-positive due to proportional discounts; specify an explicit refund amount")
 		}
-		if targetAmount > maxCap {
-			if maxCap == 0 {
-				return RefundSplitResult{}, fmt.Errorf("refund amount %s exceeds remaining refundable balance (%s)",
-					FormatMinor(targetAmount), FormatMinor(0))
+		if in.MaxRefundableMinor != nil {
+			maxCap := *in.MaxRefundableMinor
+			if maxCap < 0 {
+				maxCap = 0
 			}
-			targetAmount = maxCap
+			if targetAmount > maxCap {
+				if maxCap == 0 {
+					return RefundSplitResult{}, fmt.Errorf("refund amount %s exceeds remaining refundable balance (%s)",
+						FormatMinor(targetAmount), FormatMinor(0))
+				}
+				targetAmount = maxCap
+			}
 		}
 	}
 	if targetAmount <= 0 {

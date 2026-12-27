@@ -704,3 +704,92 @@ func TestComputeItemRefundSplits_ProportionalItems(t *testing.T) {
 		t.Fatalf("partial qty refund = %+v, want 1100 to Alex", qtyRes)
 	}
 }
+
+func TestItemRefundWithProportionalDiscount(t *testing.T) {
+	allowed := map[string]struct{}{"Alex": {}, "Sam": {}}
+
+	// Parent: $60 Alex + $40 Sam = $100 subtotal, +$5 tax, -$15 coupon -> propNet = -$10 (-10%), total = $90.
+	items := []ExpenseItem{
+		{ID: "a_item", Name: "Jacket", AmountMinor: 6000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+		{ID: "s_item", Name: "Boots", AmountMinor: 4000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+		{ID: "coupon", Name: "Promo -$15", AmountMinor: -1500, Quantity: 1, AllocationMode: ItemAllocationProportional},
+	}
+
+	t.Run("partial refund applies net discount proportionally", func(t *testing.T) {
+		res, err := ComputeRefundSplits(RefundSplitInput{
+			Mode:              RefundItems,
+			ParentSplitMode:   SplitItemized,
+			ParentAmountMinor: 9000,
+			ParentTaxMinor:    500,
+			ParentOwedByUser:  map[string]int64{"Alex": 5400, "Sam": 3600},
+			ParentItems:       items,
+			SelectedItems:     []RefundItemSelection{{ExpenseItemID: "s_item", Quantity: 1}},
+			AllowedMembers:    allowed,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		// 4000 - roundHalfUp(1000 * 4000 / 10000) = 4000 - 400 = 3600
+		if res.AmountMinor != 3600 || res.CreditedByUser["Sam"] != 3600 {
+			t.Fatalf("got %+v, want amount=3600 credited Sam=3600", res)
+		}
+	})
+
+	t.Run("negative assigned parent item still rejected", func(t *testing.T) {
+		badItems := []ExpenseItem{
+			{ID: "a_item", Name: "Jacket", AmountMinor: 6000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+			{ID: "bad", Name: "Bad", AmountMinor: -500, Quantity: 1, AssignedUserIDs: []string{"Alex"}, AllocationMode: ItemAllocationAssigned},
+		}
+		_, err := ComputeRefundSplits(RefundSplitInput{
+			Mode:              RefundItems,
+			ParentSplitMode:   SplitItemized,
+			ParentAmountMinor: 5500,
+			ParentOwedByUser:  map[string]int64{"Alex": 5500},
+			ParentItems:       badItems,
+			SelectedItems:     []RefundItemSelection{{ExpenseItemID: "a_item", Quantity: 1}},
+			AllowedMembers:    allowed,
+		})
+		if err == nil || !strings.Contains(err.Error(), "must be non-negative") {
+			t.Fatalf("got err=%v, want non-negative error", err)
+		}
+	})
+
+	t.Run("steep discount non-positive default total prompts for explicit override", func(t *testing.T) {
+		// Assigned items subtotal = 10000, coupon = -10000 -> propNet = -10000 -> default refund for jacket = 6000 - 6000 = 0.
+		steepItems := []ExpenseItem{
+			{ID: "a_item", Name: "Jacket", AmountMinor: 6000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+			{ID: "s_item", Name: "Boots", AmountMinor: 4000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+			{ID: "coupon", Name: "Full Coupon", AmountMinor: -10000, Quantity: 1, AllocationMode: ItemAllocationProportional},
+		}
+		_, err := ComputeRefundSplits(RefundSplitInput{
+			Mode:              RefundItems,
+			ParentSplitMode:   SplitItemized,
+			ParentAmountMinor: 100,
+			ParentOwedByUser:  map[string]int64{"Alex": 100},
+			ParentItems:       steepItems,
+			SelectedItems:     []RefundItemSelection{{ExpenseItemID: "a_item", Quantity: 1}},
+			AllowedMembers:    allowed,
+		})
+		if err == nil || !strings.Contains(err.Error(), "specify an explicit refund amount") {
+			t.Fatalf("got err=%v, want explicit refund amount message", err)
+		}
+
+		// Explicit override succeeds.
+		res, err := ComputeRefundSplits(RefundSplitInput{
+			Mode:              RefundItems,
+			ParentSplitMode:   SplitItemized,
+			ParentAmountMinor: 100,
+			ParentOwedByUser:  map[string]int64{"Alex": 100},
+			ParentItems:       steepItems,
+			SelectedItems:     []RefundItemSelection{{ExpenseItemID: "a_item", Quantity: 1}},
+			AmountMinor:       50,
+			AllowedMembers:    allowed,
+		})
+		if err != nil {
+			t.Fatalf("expected explicit override to succeed: %v", err)
+		}
+		if res.AmountMinor != 50 || res.CreditedByUser["Alex"] != 50 {
+			t.Fatalf("got %+v, want amount=50 credited Alex=50", res)
+		}
+	})
+}

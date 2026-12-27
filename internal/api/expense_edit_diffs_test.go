@@ -633,3 +633,72 @@ func TestExpenseEditAuditItemsTaxTip(t *testing.T) {
 		t.Fatalf("expected bulk after tags to include date-night, got %v", bulkTagsAfter.Tags)
 	}
 }
+
+func TestExpenseEditAuditAllocationMode(t *testing.T) {
+	env := newPushInviteEnv(t, false)
+
+	createResp, createBody := env.do(t, http.MethodPost, "/api/groups/"+env.group.ID+"/expenses", map[string]any{
+		"payee":           "REI",
+		"description":     "Order",
+		"expense_date":    "2026-12-27",
+		"amount_minor":    0,
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "itemized",
+		"items": []map[string]any{
+			{"name": "Lamp", "amount_minor": 5000, "quantity": 1, "assigned_user_ids": []string{env.alex.ID}},
+			{"name": "Shipping", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{env.sam.ID}, "allocation_mode": "assigned"},
+		},
+	}, env.alex.ID)
+	if createResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create = %d, body=%s", createResp.StatusCode, string(createBody))
+	}
+	var exp api.ExpenseDetailDTO
+	if err := json.Unmarshal(createBody, &exp); err != nil {
+		t.Fatalf("unmarshal exp: %v", err)
+	}
+
+	patchResp, patchBody := env.do(t, http.MethodPatch, "/api/groups/"+env.group.ID+"/expenses/"+exp.ID, map[string]any{
+		"items": []map[string]any{
+			{"id": exp.Items[0].ID, "name": "Lamp", "amount_minor": 5000, "quantity": 1, "assigned_user_ids": []string{env.alex.ID}, "allocation_mode": "assigned"},
+			{"id": exp.Items[1].ID, "name": "Shipping", "amount_minor": 1000, "quantity": 1, "assigned_user_ids": []string{}, "allocation_mode": "proportional"},
+		},
+	}, env.alex.ID)
+	if patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("patch = %d, body=%s", patchResp.StatusCode, string(patchBody))
+	}
+
+	actResp, actBody := env.do(t, http.MethodGet, "/api/groups/"+env.group.ID+"/activity", nil, env.alex.ID)
+	if actResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /activity = %d, body=%s", actResp.StatusCode, string(actBody))
+	}
+	var out struct {
+		Activities []api.ActivityLogDTO `json:"activities"`
+	}
+	if err := json.Unmarshal(actBody, &out); err != nil {
+		t.Fatalf("unmarshal activity: %v", err)
+	}
+	if len(out.Activities) == 0 {
+		t.Fatal("expected activity log entry")
+	}
+	latest := out.Activities[0]
+	type auditPayload struct {
+		Items []struct {
+			Name           string `json:"name"`
+			AllocationMode string `json:"allocation_mode"`
+		} `json:"items"`
+	}
+	var before, after auditPayload
+	if err := json.Unmarshal([]byte(latest.BeforeJSON), &before); err != nil {
+		t.Fatalf("unmarshal before: %v", err)
+	}
+	if err := json.Unmarshal([]byte(latest.AfterJSON), &after); err != nil {
+		t.Fatalf("unmarshal after: %v", err)
+	}
+	// Default "assigned" is omitted from audit JSON; "proportional" is included.
+	if before.Items[0].AllocationMode != "" || before.Items[1].AllocationMode != "" {
+		t.Fatalf("expected default assigned allocation_mode omitted in before JSON, got %+v", before.Items)
+	}
+	if after.Items[0].AllocationMode != "" || after.Items[1].AllocationMode != "proportional" {
+		t.Fatalf("expected after JSON to omit assigned and emit proportional, got %+v", after.Items)
+	}
+}
