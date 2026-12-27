@@ -106,6 +106,7 @@ function buildEditPayload(
     | 'fx_rate'
     | 'fx_rate_date'
     | 'fx_source'
+    | 'items'
   > | null,
 ): { body?: ExpenseEditFields; error?: string } {
   const trimmedPayee = payee.trim();
@@ -122,6 +123,11 @@ function buildEditPayload(
   if (isForeign && draft.mode === 'itemized') {
     return {
       error: `Itemized mode is only available in the group's primary currency (${groupCurrency}).`,
+    };
+  }
+  if (isForeign && draft.includeItems) {
+    return {
+      error: `Clear line items before switching to a foreign currency (line items are only supported in ${groupCurrency}).`,
     };
   }
 
@@ -193,7 +199,14 @@ function buildEditPayload(
     }
   }
 
-  const compiled = compileSplitDraft(draft, members, canonicalAmountMinor, groupCurrency, paidBy);
+  const compiled = compileSplitDraft(
+    draft,
+    members,
+    canonicalAmountMinor,
+    groupCurrency,
+    paidBy,
+    { hadInitialItems: (originalDetail?.items?.length ?? 0) > 0 },
+  );
   if (compiled.error || !compiled.payload) {
     return { error: compiled.error ?? 'Invalid split configuration.' };
   }
@@ -1722,6 +1735,13 @@ export function ItemDetailView({
                   parentCategory={editCategory || detail.category || 'Other'}
                   categoryIcons={groupCategoryIcons}
                   groupDefaultSplit={groupDefaultSplit}
+                  allowNonItemizedItems
+                  disableNonItemizedItems={editIsForeign}
+                  disableNonItemizedItemsReason={`Line items are only available in the group's primary currency (${groupCurrency}).`}
+                  hadInitialItems={detail.items.length > 0}
+                  onSyncTotalMinor={(m) =>
+                    setEditDollars(minorToInputValue(m, groupCurrency))
+                  }
                 />
               );
             })()}
