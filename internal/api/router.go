@@ -31,59 +31,62 @@ import (
 // Deps supplies runtime dependencies for the HTTP API router.
 // All fields may be nil when constructing the router solely to export OpenAPI.
 type Deps struct {
-	DB             *sql.DB
-	Queries        *sqlc.Queries
-	Sessions       *auth.SessionManager
-	OAuth          auth.OAuthConfig
-	AllowedEmails  []string
-	AdminEmails    []string
-	Storage        storage.Adapter
-	Receipts       receipt.Extractor
-	StatementPDF   statement.PDFExtractor
-	Push           *push.Service
-	FXService      *fx.Service
-	Env            string
-	DevAuth        bool
-	MCPEnabled     bool
-	PublicURL      string
-	MCPHistoryDays int
-	MCPIconURL     string
-	Quota          *QuotaConfig
+	DB                  *sql.DB
+	Queries             *sqlc.Queries
+	Sessions            *auth.SessionManager
+	OAuth               auth.OAuthConfig
+	AllowedEmails       []string
+	AdminEmails         []string
+	Storage             storage.Adapter
+	Receipts            receipt.Extractor
+	StatementPDF        statement.PDFExtractor
+	Push                *push.Service
+	FXService           *fx.Service
+	Env                 string
+	DevAuth             bool
+	MCPEnabled          bool
+	PublicURL           string
+	MCPHistoryDays      int
+	MCPIconURL          string
+	Quota               *QuotaConfig
+	ReconciliationGuard *ReconciliationGuard
 }
 
 type server struct {
-	deps                  Deps
-	devAuthEnabled        bool
-	isProd                bool
-	publicURL             string
-	mcpIconURL            string
-	mcpHistoryDays        int
-	mcpSchemaCache        *mcp.SchemaCache
-	allowedEmails         map[string]struct{}
-	adminEmails           map[string]struct{}
-	receiptSem            chan struct{}
-	receiptLimiter        *receiptRateLimiter
-	importSem             chan struct{}
-	importLimiter         *receiptRateLimiter
-	pushSubLimiter        *receiptRateLimiter
-	pushTestLimiter       *receiptRateLimiter
-	inviteCreateLimiter   *receiptRateLimiter
-	inviteAccessLimiter   *receiptRateLimiter
-	dupCheckLimiter       *receiptRateLimiter
-	avatarLimiter         *receiptRateLimiter
-	fxUserLimiter         *receiptRateLimiter
-	oauthRegisterLimiter  *receiptRateLimiter
-	oauthAuthorizeLimiter *receiptRateLimiter
-	oauthTokenLimiter     *receiptRateLimiter
-	mcpLimiter            *receiptRateLimiter
-	geminiQuota           *geminiQuota
-	uploadQuota           *uploadQuota
-	maxAttachmentsBytes   int64
-	mcpLastUsedMu         sync.Mutex
-	mcpLastUsedAt         map[string]time.Time
-	oauthCleanupMu        sync.Mutex
-	oauthCleanupRunning   bool
-	lastOAuthCleanup      time.Time
+	deps                     Deps
+	devAuthEnabled           bool
+	isProd                   bool
+	publicURL                string
+	mcpIconURL               string
+	mcpHistoryDays           int
+	mcpSchemaCache           *mcp.SchemaCache
+	allowedEmails            map[string]struct{}
+	adminEmails              map[string]struct{}
+	receiptSem               chan struct{}
+	receiptLimiter           *receiptRateLimiter
+	importSem                chan struct{}
+	importLimiter            *receiptRateLimiter
+	pushSubLimiter           *receiptRateLimiter
+	pushTestLimiter          *receiptRateLimiter
+	inviteCreateLimiter      *receiptRateLimiter
+	inviteAccessLimiter      *receiptRateLimiter
+	dupCheckLimiter          *receiptRateLimiter
+	avatarLimiter            *receiptRateLimiter
+	fxUserLimiter            *receiptRateLimiter
+	oauthRegisterLimiter     *receiptRateLimiter
+	oauthAuthorizeLimiter    *receiptRateLimiter
+	oauthTokenLimiter        *receiptRateLimiter
+	mcpLimiter               *receiptRateLimiter
+	reconciliationRunLimiter *receiptRateLimiter
+	reconciliationGuard      *ReconciliationGuard
+	geminiQuota              *geminiQuota
+	uploadQuota              *uploadQuota
+	maxAttachmentsBytes      int64
+	mcpLastUsedMu            sync.Mutex
+	mcpLastUsedAt            map[string]time.Time
+	oauthCleanupMu           sync.Mutex
+	oauthCleanupRunning      bool
+	lastOAuthCleanup         time.Time
 }
 
 // HealthResponse describes the JSON payload returned by GET /api/health.
@@ -136,35 +139,41 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	if deps.Quota != nil {
 		quotaCfg = *deps.Quota
 	}
+	reconcileGuard := deps.ReconciliationGuard
+	if reconcileGuard == nil {
+		reconcileGuard = &ReconciliationGuard{}
+	}
 	s := &server{
-		deps:                  deps,
-		devAuthEnabled:        deps.DevAuth && IsDevEnv(normEnv),
-		isProd:                isProd,
-		publicURL:             publicURL,
-		mcpIconURL:            strings.TrimSpace(deps.MCPIconURL),
-		mcpHistoryDays:        mcpHistoryDays,
-		mcpSchemaCache:        mcp.NewSchemaCache(),
-		allowedEmails:         normalizeEmailSet(deps.AllowedEmails),
-		adminEmails:           normalizeEmailSet(deps.AdminEmails),
-		receiptSem:            make(chan struct{}, maxConcurrentReceiptScans),
-		receiptLimiter:        newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
-		importSem:             make(chan struct{}, maxConcurrentImportParses),
-		importLimiter:         newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
-		pushSubLimiter:        newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
-		pushTestLimiter:       newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
-		inviteCreateLimiter:   newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
-		inviteAccessLimiter:   newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
-		dupCheckLimiter:       newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
-		avatarLimiter:         newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
-		fxUserLimiter:         newReceiptRateLimiter(quotaCfg.FXUserPerMinLimit, time.Minute),
-		oauthRegisterLimiter:  newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
-		oauthAuthorizeLimiter: newReceiptRateLimiter(maxOAuthAuthorizeReqsPerMin, oauthAuthorizeRateWindow),
-		oauthTokenLimiter:     newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
-		mcpLimiter:            newReceiptRateLimiter(maxMCPReqsPerMin, mcpRateWindow),
-		geminiQuota:           newGeminiQuota(quotaCfg.GeminiUserHourlyLimit, quotaCfg.GeminiUserDailyLimit, quotaCfg.GeminiGlobalDailyLimit),
-		uploadQuota:           newUploadQuota(quotaCfg.UploadUserHourlyCount, quotaCfg.UploadUserDailyBytes),
-		maxAttachmentsBytes:   quotaCfg.MaxAttachmentsBytes,
-		mcpLastUsedAt:         make(map[string]time.Time),
+		deps:                     deps,
+		devAuthEnabled:           deps.DevAuth && IsDevEnv(normEnv),
+		isProd:                   isProd,
+		publicURL:                publicURL,
+		mcpIconURL:               strings.TrimSpace(deps.MCPIconURL),
+		mcpHistoryDays:           mcpHistoryDays,
+		mcpSchemaCache:           mcp.NewSchemaCache(),
+		allowedEmails:            normalizeEmailSet(deps.AllowedEmails),
+		adminEmails:              normalizeEmailSet(deps.AdminEmails),
+		receiptSem:               make(chan struct{}, maxConcurrentReceiptScans),
+		receiptLimiter:           newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
+		importSem:                make(chan struct{}, maxConcurrentImportParses),
+		importLimiter:            newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
+		pushSubLimiter:           newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
+		pushTestLimiter:          newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
+		inviteCreateLimiter:      newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
+		inviteAccessLimiter:      newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
+		dupCheckLimiter:          newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
+		avatarLimiter:            newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
+		fxUserLimiter:            newReceiptRateLimiter(quotaCfg.FXUserPerMinLimit, time.Minute),
+		oauthRegisterLimiter:     newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
+		oauthAuthorizeLimiter:    newReceiptRateLimiter(maxOAuthAuthorizeReqsPerMin, oauthAuthorizeRateWindow),
+		oauthTokenLimiter:        newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
+		mcpLimiter:               newReceiptRateLimiter(maxMCPReqsPerMin, mcpRateWindow),
+		reconciliationRunLimiter: newReceiptRateLimiter(reconciliationRunLimit, reconciliationRunCooldown),
+		reconciliationGuard:      reconcileGuard,
+		geminiQuota:              newGeminiQuota(quotaCfg.GeminiUserHourlyLimit, quotaCfg.GeminiUserDailyLimit, quotaCfg.GeminiGlobalDailyLimit),
+		uploadQuota:              newUploadQuota(quotaCfg.UploadUserHourlyCount, quotaCfg.UploadUserDailyBytes),
+		maxAttachmentsBytes:      quotaCfg.MaxAttachmentsBytes,
+		mcpLastUsedAt:            make(map[string]time.Time),
 	}
 
 	r := chi.NewRouter()
@@ -192,6 +201,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 
 	s.registerHealthRoutes(humaAPI)
 	s.registerMaintenanceRoutes(humaAPI)
+	s.registerReconciliationRoutes(humaAPI)
 	s.registerAuthRoutes(r, humaAPI)
 	s.registerOAuthRoutes(r, humaAPI)
 	s.registerAvatarRoutes(r)

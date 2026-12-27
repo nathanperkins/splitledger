@@ -159,25 +159,27 @@ func run() error {
 		fx.WithOutboundLimiter(quotaCfg.FXGlobalPerMinLimit, time.Minute),
 	)
 
+	reconcileGuard := &api.ReconciliationGuard{}
 	r, _ := api.NewRouter(api.Deps{
-		DB:             dbConn,
-		Queries:        queries,
-		Sessions:       sessions,
-		OAuth:          oauthCfg,
-		AllowedEmails:  allowedEmails,
-		AdminEmails:    adminEmails,
-		Storage:        localStore,
-		Receipts:       receiptScanner,
-		StatementPDF:   statementPDF,
-		Push:           pushSvc,
-		FXService:      fxSvc,
-		Env:            env,
-		DevAuth:        devAuth,
-		MCPEnabled:     mcpCfg.Enabled,
-		PublicURL:      mcpCfg.PublicURL,
-		MCPHistoryDays: mcpCfg.HistoryDays,
-		MCPIconURL:     mcpIconURL,
-		Quota:          &quotaCfg,
+		DB:                  dbConn,
+		Queries:             queries,
+		Sessions:            sessions,
+		OAuth:               oauthCfg,
+		AllowedEmails:       allowedEmails,
+		AdminEmails:         adminEmails,
+		Storage:             localStore,
+		Receipts:            receiptScanner,
+		StatementPDF:        statementPDF,
+		Push:                pushSvc,
+		FXService:           fxSvc,
+		Env:                 env,
+		DevAuth:             devAuth,
+		MCPEnabled:          mcpCfg.Enabled,
+		PublicURL:           mcpCfg.PublicURL,
+		MCPHistoryDays:      mcpCfg.HistoryDays,
+		MCPIconURL:          mcpIconURL,
+		Quota:               &quotaCfg,
+		ReconciliationGuard: reconcileGuard,
 	})
 
 	if devAuth {
@@ -241,6 +243,17 @@ func run() error {
 		waitGCWorker()
 	}()
 
+	reconcileCtx, stopReconcileWorker := context.WithCancel(context.Background())
+	waitReconcileWorker := api.StartReconciliationWorker(reconcileCtx, dbConn, pushSvc, adminEmails, api.ReconciliationConfig{
+		Interval:     api.DefaultReconciliationInterval,
+		InitialDelay: api.DefaultReconciliationInitialDelay,
+		Guard:        reconcileGuard,
+	})
+	defer func() {
+		stopReconcileWorker()
+		waitReconcileWorker()
+	}()
+
 	var stopPushWorker context.CancelFunc
 	waitPushWorker := func() {}
 	if pushSvc != nil && pushSvc.Enabled() {
@@ -256,6 +269,8 @@ func run() error {
 	serverErr := runServer(ctx, srv, 10*time.Second)
 	stopGCWorker()
 	waitGCWorker()
+	stopReconcileWorker()
+	waitReconcileWorker()
 	if pushSvc != nil && pushSvc.Enabled() {
 		stopPushWorker()
 		waitPushWorker()
