@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/nathanperkins/splitledger/internal/api"
@@ -16,8 +17,9 @@ func TestPersonalSplitModeLifecycle(t *testing.T) {
 
 	// 1. Reject conflicting split config on personal create.
 	badCases := []struct {
-		name string
-		body map[string]any
+		name          string
+		wantErrSubstr string
+		body          map[string]any
 	}{
 		{
 			name: "other participant",
@@ -53,7 +55,8 @@ func TestPersonalSplitModeLifecycle(t *testing.T) {
 			},
 		},
 		{
-			name: "items supplied",
+			name:          "items with payer assigned_user_ids",
+			wantErrSubstr: "assigned_user_ids",
 			body: map[string]any{
 				"payee":           "Solo",
 				"expense_date":    "2026-12-20",
@@ -65,12 +68,29 @@ func TestPersonalSplitModeLifecycle(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:          "items with other assigned_user_ids",
+			wantErrSubstr: "assigned_user_ids",
+			body: map[string]any{
+				"payee":           "Solo",
+				"expense_date":    "2026-12-20",
+				"amount_minor":    2500,
+				"paid_by_user_id": env.alex.ID,
+				"split_mode":      "personal",
+				"items": []map[string]any{
+					{"name": "Strings", "amount_minor": 2500, "quantity": 1, "assigned_user_ids": []string{env.sam.ID}},
+				},
+			},
+		},
 	}
 	for _, tc := range badCases {
 		t.Run("reject "+tc.name, func(t *testing.T) {
 			resp, body := env.do(t, http.MethodPost, "/api/groups/"+env.group.ID+"/expenses", tc.body, env.alex.ID)
 			if resp.StatusCode != http.StatusUnprocessableEntity && resp.StatusCode != http.StatusBadRequest {
 				t.Fatalf("status = %d, want 400/422 (body=%s)", resp.StatusCode, string(body))
+			}
+			if tc.wantErrSubstr != "" && !strings.Contains(string(body), tc.wantErrSubstr) {
+				t.Fatalf("body = %s, want substring %q", string(body), tc.wantErrSubstr)
 			}
 		})
 	}
@@ -148,7 +168,7 @@ func TestPersonalSplitModeLifecycle(t *testing.T) {
 		t.Fatalf("after switching to equal, alex balance = %d, want 1600", got)
 	}
 
-	// Reject explicit items on patch to personal.
+	// Reject items with assigned_user_ids on patch to personal.
 	badPatchResp, badPatchBody := env.do(t, http.MethodPatch, "/api/groups/"+env.group.ID+"/expenses/"+created.ID, map[string]any{
 		"split_mode": "personal",
 		"items": []map[string]any{
@@ -156,7 +176,10 @@ func TestPersonalSplitModeLifecycle(t *testing.T) {
 		},
 	}, env.alex.ID)
 	if badPatchResp.StatusCode != http.StatusUnprocessableEntity && badPatchResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("patch personal with items = %d, want 400/422 (body=%s)", badPatchResp.StatusCode, string(badPatchBody))
+		t.Fatalf("patch personal with assigned items = %d, want 400/422 (body=%s)", badPatchResp.StatusCode, string(badPatchBody))
+	}
+	if !strings.Contains(string(badPatchBody), "assigned_user_ids") {
+		t.Fatalf("patch personal body = %s, want substring %q", string(badPatchBody), "assigned_user_ids")
 	}
 
 	patchBackResp, patchBackBody := env.do(t, http.MethodPatch, "/api/groups/"+env.group.ID+"/expenses/"+created.ID, map[string]any{
@@ -389,5 +412,322 @@ func TestPersonalSplitModeLifecycle(t *testing.T) {
 	}
 	if foundExportPersonal < 3 {
 		t.Fatalf("expected at least 3 personal expenses in export, got %d", foundExportPersonal)
+	}
+}
+
+func TestPersonalExpenseItemsTaxTip(t *testing.T) {
+	env := newPushInviteEnv(t, false)
+	base := "/api/groups/" + env.group.ID + "/expenses"
+
+	getLedger := func(userID string) api.LedgerResponse {
+		t.Helper()
+		resp, body := env.do(t, http.MethodGet, "/api/groups/"+env.group.ID+"/ledger?include_settled=true", nil, userID)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET ledger = %d (body=%s)", resp.StatusCode, string(body))
+		}
+		var out api.LedgerResponse
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatalf("unmarshal ledger: %v", err)
+		}
+		return out
+	}
+
+	// 1. Reject create with mismatched total.
+	mismatchResp, mismatchBody := env.do(t, http.MethodPost, base, map[string]any{
+		"payee":           "24 Hours of Lemons",
+		"expense_date":    "2026-09-25",
+		"amount_minor":    4305,
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "personal",
+		"items": []map[string]any{
+			{"name": "Spectator Ticket", "amount_minor": 4000, "quantity": 1},
+		},
+		"tax_minor": 200,
+	}, env.alex.ID)
+	if mismatchResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("mismatch create = %d, want 422 (body=%s)", mismatchResp.StatusCode, string(mismatchBody))
+	}
+
+	// 2. Create personal expense with unassigned items, tax, and tip matching amount_minor.
+	createResp, createBody := env.do(t, http.MethodPost, base, map[string]any{
+		"payee":           "24 Hours of Lemons",
+		"expense_date":    "2026-09-25",
+		"amount_minor":    4505,
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "personal",
+		"items": []map[string]any{
+			{"name": "Spectator Ticket", "amount_minor": 4000, "quantity": 1},
+			{"name": "Fees", "amount_minor": 305, "quantity": 1},
+		},
+		"tax_minor": 100,
+		"tip_minor": 100,
+	}, env.alex.ID)
+	if createResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create personal with items = %d, want 201 (body=%s)", createResp.StatusCode, string(createBody))
+	}
+	var created api.ExpenseDetailDTO
+	if err := json.Unmarshal(createBody, &created); err != nil {
+		t.Fatalf("unmarshal created: %v", err)
+	}
+	if created.SplitMode != "personal" || len(created.Items) != 2 || created.TaxMinor != 100 || created.TipMinor != 100 {
+		t.Fatalf("unexpected created personal expense: mode=%q items=%d tax=%d tip=%d", created.SplitMode, len(created.Items), created.TaxMinor, created.TipMinor)
+	}
+	if len(created.Splits) != 1 || created.Splits[0].UserID != env.alex.ID || created.Splits[0].OwedMinor != 4505 {
+		t.Fatalf("unexpected splits: %+v", created.Splits)
+	}
+	if got := getLedger(env.alex.ID).YourBalanceMinor; got != 0 {
+		t.Fatalf("alex balance = %d, want 0", got)
+	}
+	if got := getLedger(env.sam.ID).YourBalanceMinor; got != 0 {
+		t.Fatalf("sam balance = %d, want 0", got)
+	}
+
+	// 3. No-op PATCH with identical items (preserving IDs) succeeds cleanly and preserves items/tax/tip/splits.
+	noopResp, noopBody := env.do(t, http.MethodPatch, base+"/"+created.ID, map[string]any{
+		"items": []map[string]any{
+			{"id": created.Items[0].ID, "name": "Spectator Ticket", "amount_minor": 4000, "quantity": 1},
+			{"id": created.Items[1].ID, "name": "Fees", "amount_minor": 305, "quantity": 1},
+		},
+	}, env.alex.ID)
+	if noopResp.StatusCode != http.StatusOK {
+		t.Fatalf("noop patch = %d, want 200 (body=%s)", noopResp.StatusCode, string(noopBody))
+	}
+	var noopDTO api.ExpenseDetailDTO
+	if err := json.Unmarshal(noopBody, &noopDTO); err != nil {
+		t.Fatalf("unmarshal noopDTO: %v", err)
+	}
+	if len(noopDTO.Items) != 2 || noopDTO.Items[0].ID != created.Items[0].ID || noopDTO.Items[1].ID != created.Items[1].ID {
+		t.Fatalf("noop patch did not preserve item IDs: got=%+v want=%+v", noopDTO.Items, created.Items)
+	}
+	if noopDTO.TaxMinor != 100 || noopDTO.TipMinor != 100 {
+		t.Fatalf("noop patch tax/tip = %d/%d, want 100/100", noopDTO.TaxMinor, noopDTO.TipMinor)
+	}
+	if len(noopDTO.Splits) != 1 || noopDTO.Splits[0].UserID != env.alex.ID || noopDTO.Splits[0].OwedMinor != 4505 {
+		t.Fatalf("noop patch splits = %+v, want {alex: 4505}", noopDTO.Splits)
+	}
+
+	// 4. Updating amount_minor without updating items fails total validation.
+	badAmtResp, badAmtBody := env.do(t, http.MethodPatch, base+"/"+created.ID, map[string]any{
+		"amount_minor": 5000,
+	}, env.alex.ID)
+	if badAmtResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("bad amount patch = %d, want 422 (body=%s)", badAmtResp.StatusCode, string(badAmtBody))
+	}
+	if !strings.Contains(string(badAmtBody), "must match") {
+		t.Fatalf("bad amount patch body = %s, want substring %q", string(badAmtBody), "must match")
+	}
+
+	// 4b. Patching tax_minor/tip_minor only on personal expense with stored items: reject mismatch, accept valid rebalance.
+	badTaxResp, badTaxBody := env.do(t, http.MethodPatch, base+"/"+created.ID, map[string]any{
+		"tax_minor": 50,
+	}, env.alex.ID)
+	if badTaxResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("bad tax patch = %d, want 422 (body=%s)", badTaxResp.StatusCode, string(badTaxBody))
+	}
+	if !strings.Contains(string(badTaxBody), "must match") {
+		t.Fatalf("bad tax patch body = %s, want substring %q", string(badTaxBody), "must match")
+	}
+	rebalResp, rebalBody := env.do(t, http.MethodPatch, base+"/"+created.ID, map[string]any{
+		"tax_minor": 200,
+		"tip_minor": 0,
+	}, env.alex.ID)
+	if rebalResp.StatusCode != http.StatusOK {
+		t.Fatalf("rebalance tax/tip patch = %d, want 200 (body=%s)", rebalResp.StatusCode, string(rebalBody))
+	}
+	var rebalanced api.ExpenseDetailDTO
+	if err := json.Unmarshal(rebalBody, &rebalanced); err != nil {
+		t.Fatalf("unmarshal rebalanced: %v", err)
+	}
+	if rebalanced.TaxMinor != 200 || rebalanced.TipMinor != 0 || rebalanced.AmountMinor != 4505 {
+		t.Fatalf("unexpected rebalanced expense: tax=%d tip=%d amount=%d", rebalanced.TaxMinor, rebalanced.TipMinor, rebalanced.AmountMinor)
+	}
+
+	// 4c. Reject negative tax_minor/tip_minor and zero quantity via HTTP on personal create and patch.
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		body   map[string]any
+	}{
+		{"create negative tax", http.MethodPost, base, map[string]any{"payee": "Bad", "expense_date": "2026-09-25", "amount_minor": 1000, "paid_by_user_id": env.alex.ID, "split_mode": "personal", "tax_minor": -10}},
+		{"create negative tip", http.MethodPost, base, map[string]any{"payee": "Bad", "expense_date": "2026-09-25", "amount_minor": 1000, "paid_by_user_id": env.alex.ID, "split_mode": "personal", "tip_minor": -10}},
+		{"create zero quantity", http.MethodPost, base, map[string]any{"payee": "Bad", "expense_date": "2026-09-25", "amount_minor": 1000, "paid_by_user_id": env.alex.ID, "split_mode": "personal", "items": []map[string]any{{"name": "X", "amount_minor": 1000, "quantity": 0}}}},
+		{"patch negative tax", http.MethodPatch, base + "/" + created.ID, map[string]any{"tax_minor": -10}},
+		{"patch negative tip", http.MethodPatch, base + "/" + created.ID, map[string]any{"tip_minor": -10}},
+		{"patch zero quantity", http.MethodPatch, base + "/" + created.ID, map[string]any{"items": []map[string]any{{"name": "X", "amount_minor": 4305, "quantity": 0}}}},
+	} {
+		t.Run("reject "+tc.name, func(t *testing.T) {
+			resp, body := env.do(t, tc.method, tc.path, tc.body, env.alex.ID)
+			if resp.StatusCode != http.StatusUnprocessableEntity {
+				t.Fatalf("%s status = %d, want 422 (body=%s)", tc.name, resp.StatusCode, string(body))
+			}
+		})
+	}
+
+	// 5. Tax/tip without items is accepted on personal expenses.
+	taxOnlyResp, taxOnlyBody := env.do(t, http.MethodPost, base, map[string]any{
+		"payee":           "Solo Cafe",
+		"expense_date":    "2026-09-26",
+		"amount_minor":    1500,
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "personal",
+		"tax_minor":       120,
+		"tip_minor":       200,
+	}, env.alex.ID)
+	if taxOnlyResp.StatusCode != http.StatusCreated {
+		t.Fatalf("tax/tip-only personal = %d, want 201 (body=%s)", taxOnlyResp.StatusCode, string(taxOnlyBody))
+	}
+	var taxOnly api.ExpenseDetailDTO
+	if err := json.Unmarshal(taxOnlyBody, &taxOnly); err != nil {
+		t.Fatalf("unmarshal taxOnly: %v", err)
+	}
+	if taxOnly.TaxMinor != 120 || taxOnly.TipMinor != 200 || len(taxOnly.Items) != 0 {
+		t.Fatalf("unexpected taxOnly expense: %+v", taxOnly)
+	}
+
+	// 6. Attach items to an existing itemless personal expense via PATCH.
+	attachResp, attachBody := env.do(t, http.MethodPatch, base+"/"+taxOnly.ID, map[string]any{
+		"items": []map[string]any{
+			{"name": "Latte", "amount_minor": 1180, "quantity": 1},
+		},
+	}, env.alex.ID)
+	if attachResp.StatusCode != http.StatusOK {
+		t.Fatalf("attach items to personal = %d, want 200 (body=%s)", attachResp.StatusCode, string(attachBody))
+	}
+	var attached api.ExpenseDetailDTO
+	if err := json.Unmarshal(attachBody, &attached); err != nil {
+		t.Fatalf("unmarshal attached: %v", err)
+	}
+	if len(attached.Items) != 1 || attached.Items[0].Name != "Latte" || len(attached.Items[0].AssignedUserIDs) != 0 {
+		t.Fatalf("unexpected attached items: %+v", attached.Items)
+	}
+
+	// 7. Switching personal (with unassigned items) -> itemized without items fails (no assignees).
+	toItemizedResp, toItemizedBody := env.do(t, http.MethodPatch, base+"/"+attached.ID, map[string]any{
+		"split_mode": "itemized",
+	}, env.alex.ID)
+	if toItemizedResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("personal->itemized without assignees = %d, want 422 (body=%s)", toItemizedResp.StatusCode, string(toItemizedBody))
+	}
+
+	// 8. Clear items on personal expense via PATCH items: [].
+	clearResp, clearBody := env.do(t, http.MethodPatch, base+"/"+attached.ID, map[string]any{
+		"items": []map[string]any{},
+	}, env.alex.ID)
+	if clearResp.StatusCode != http.StatusOK {
+		t.Fatalf("clear items on personal = %d, want 200 (body=%s)", clearResp.StatusCode, string(clearBody))
+	}
+	var cleared api.ExpenseDetailDTO
+	if err := json.Unmarshal(clearBody, &cleared); err != nil {
+		t.Fatalf("unmarshal cleared: %v", err)
+	}
+	if len(cleared.Items) != 0 {
+		t.Fatalf("expected 0 items after clear, got %d", len(cleared.Items))
+	}
+
+	// 9. Switching itemized (with assigned items) -> personal preserves stored items when omitted, or clears with items: [].
+	itemizedResp, itemizedBody := env.do(t, http.MethodPost, base, map[string]any{
+		"payee":           "Shared Gear",
+		"expense_date":    "2026-09-27",
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "itemized",
+		"items": []map[string]any{
+			{"name": "Gloves", "amount_minor": 3000, "quantity": 1, "assigned_user_ids": []string{env.alex.ID, env.sam.ID}},
+		},
+	}, env.alex.ID)
+	if itemizedResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create itemized = %d (body=%s)", itemizedResp.StatusCode, string(itemizedBody))
+	}
+	var itemized api.ExpenseDetailDTO
+	if err := json.Unmarshal(itemizedBody, &itemized); err != nil {
+		t.Fatalf("unmarshal itemized: %v", err)
+	}
+	switchResp, switchBody := env.do(t, http.MethodPatch, base+"/"+itemized.ID, map[string]any{
+		"split_mode": "personal",
+	}, env.alex.ID)
+	if switchResp.StatusCode != http.StatusOK {
+		t.Fatalf("itemized->personal omitting items = %d (body=%s)", switchResp.StatusCode, string(switchBody))
+	}
+	var switched api.ExpenseDetailDTO
+	if err := json.Unmarshal(switchBody, &switched); err != nil {
+		t.Fatalf("unmarshal switched: %v", err)
+	}
+	if switched.SplitMode != "personal" || len(switched.Items) != 1 {
+		t.Fatalf("expected personal mode preserving 1 item, got mode=%q items=%d", switched.SplitMode, len(switched.Items))
+	}
+	if len(switched.Items[0].AssignedUserIDs) != 2 {
+		t.Fatalf("expected preserved assigned_user_ids on omitted-items switch, got %+v", switched.Items[0].AssignedUserIDs)
+	}
+	if len(switched.Splits) != 1 || switched.Splits[0].UserID != env.alex.ID || switched.Splits[0].OwedMinor != 3000 {
+		t.Fatalf("unexpected splits after itemized->personal: %+v", switched.Splits)
+	}
+	if got := getLedger(env.alex.ID).YourBalanceMinor; got != 0 {
+		t.Fatalf("alex balance after itemized->personal = %d, want 0", got)
+	}
+
+	// Switching itemized -> personal with items: [] clears stored items.
+	itemized2Resp, itemized2Body := env.do(t, http.MethodPost, base, map[string]any{
+		"payee":           "Shared Gear 2",
+		"expense_date":    "2026-09-27",
+		"paid_by_user_id": env.alex.ID,
+		"split_mode":      "itemized",
+		"items": []map[string]any{
+			{"name": "Helmet", "amount_minor": 5000, "quantity": 1, "assigned_user_ids": []string{env.alex.ID, env.sam.ID}},
+		},
+	}, env.alex.ID)
+	if itemized2Resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create itemized2 = %d (body=%s)", itemized2Resp.StatusCode, string(itemized2Body))
+	}
+	var itemized2 api.ExpenseDetailDTO
+	if err := json.Unmarshal(itemized2Body, &itemized2); err != nil {
+		t.Fatalf("unmarshal itemized2: %v", err)
+	}
+	swClearResp, swClearBody := env.do(t, http.MethodPatch, base+"/"+itemized2.ID, map[string]any{
+		"split_mode": "personal",
+		"items":      []map[string]any{},
+	}, env.alex.ID)
+	if swClearResp.StatusCode != http.StatusOK {
+		t.Fatalf("itemized->personal items:[] = %d (body=%s)", swClearResp.StatusCode, string(swClearBody))
+	}
+	var swCleared api.ExpenseDetailDTO
+	if err := json.Unmarshal(swClearBody, &swCleared); err != nil {
+		t.Fatalf("unmarshal swCleared: %v", err)
+	}
+	if swCleared.SplitMode != "personal" || len(swCleared.Items) != 0 {
+		t.Fatalf("expected personal mode with 0 items, got mode=%q items=%d", swCleared.SplitMode, len(swCleared.Items))
+	}
+	if len(swCleared.Splits) != 1 || swCleared.Splits[0].UserID != env.alex.ID || swCleared.Splits[0].OwedMinor != 5000 {
+		t.Fatalf("unexpected splits after itemized->personal clear: %+v", swCleared.Splits)
+	}
+
+	// 10. Items-mode refund on a personal expense with stored items includes proportional tax/tip and keeps 100% with payer ($0 balance impact).
+	itemRefundResp, itemRefundBody := env.do(t, http.MethodPost, base+"/"+created.ID+"/refunds", map[string]any{
+		"description":         "Refunded fees",
+		"refund_date":         "2026-09-28",
+		"received_by_user_id": env.alex.ID,
+		"mode":                "items",
+		"items": []map[string]any{
+			{"expense_item_id": created.Items[1].ID, "quantity": 1},
+		},
+	}, env.alex.ID)
+	if itemRefundResp.StatusCode != http.StatusCreated {
+		t.Fatalf("items refund on personal = %d (body=%s)", itemRefundResp.StatusCode, string(itemRefundBody))
+	}
+	var refundResp api.RefundDTO
+	if err := json.Unmarshal(itemRefundBody, &refundResp); err != nil {
+		t.Fatalf("unmarshal refundResp: %v", err)
+	}
+	// 305 + roundHalfUp(200 * 305 / 4305) = 305 + 14 = 319.
+	if refundResp.Mode != "items" || refundResp.AmountMinor != 319 {
+		t.Fatalf("unexpected refund DTO: mode=%q amount_minor=%d (want items/319)", refundResp.Mode, refundResp.AmountMinor)
+	}
+	if len(refundResp.CreditedByUser) != 1 || refundResp.CreditedByUser[env.alex.ID] != 319 {
+		t.Fatalf("unexpected refund credited_by_user: %+v (want {%s: 319})", refundResp.CreditedByUser, env.alex.ID)
+	}
+	if got := getLedger(env.alex.ID).YourBalanceMinor; got != 0 {
+		t.Fatalf("alex balance after personal item refund = %d, want 0", got)
+	}
+	if got := getLedger(env.sam.ID).YourBalanceMinor; got != 0 {
+		t.Fatalf("sam balance after personal item refund = %d, want 0", got)
 	}
 }

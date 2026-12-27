@@ -131,8 +131,30 @@ func computePersonalSplits(in SplitInput) (int64, map[string]int64, map[string]f
 	if len(in.Participants) > 0 && (len(in.Participants) != 1 || in.Participants[0] != in.PaidByUserID) {
 		return 0, nil, nil, errors.New("personal split cannot include other participants")
 	}
-	if len(in.ExactMinor) > 0 || len(in.Percents) > 0 || len(in.Shares) > 0 || len(in.Items) > 0 {
-		return 0, nil, nil, errors.New("personal split cannot include exact, percent, shares, or itemized split config")
+	if len(in.ExactMinor) > 0 || len(in.Percents) > 0 || len(in.Shares) > 0 {
+		return 0, nil, nil, errors.New("personal split cannot include exact, percent, or shares split config")
+	}
+	if in.TaxMinor < 0 {
+		return 0, nil, nil, fmt.Errorf("tax cents must be non-negative, got %d", in.TaxMinor)
+	}
+	if in.TipMinor < 0 {
+		return 0, nil, nil, fmt.Errorf("tip cents must be non-negative, got %d", in.TipMinor)
+	}
+	if len(in.Items) > 0 {
+		for i, item := range in.Items {
+			if item.AmountMinor < 0 {
+				return 0, nil, nil, fmt.Errorf("item %d (%q) amount must be non-negative, got %d", i, item.Name, item.AmountMinor)
+			}
+			if item.Quantity < 1 {
+				return 0, nil, nil, fmt.Errorf("item %d (%q) quantity must be at least 1, got %d", i, item.Name, item.Quantity)
+			}
+			if len(item.AssignedUserIDs) > 0 {
+				return 0, nil, nil, fmt.Errorf("personal split item %d (%q) cannot include assigned_user_ids", i, item.Name)
+			}
+		}
+		if err := ValidateItemsTotal(in.Items, in.TaxMinor, in.TipMinor, in.AmountMinor, DefaultCurrency); err != nil {
+			return 0, nil, nil, err
+		}
 	}
 	return in.AmountMinor, map[string]int64{in.PaidByUserID: in.AmountMinor}, map[string]float64{in.PaidByUserID: 1}, nil
 }

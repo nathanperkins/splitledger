@@ -81,7 +81,7 @@ func mcpExpenseItemSchema() map[string]any {
 			"name":        map[string]any{"type": "string", "description": "Line item name."},
 			"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Line item total decimal amount (NOT unit price; e.g. \"10.00\" for 2x$5.00)."},
 			"quantity":    map[string]any{"type": "integer", "minimum": 1, "description": "Quantity (defaults to 1)."},
-			"assigned_to": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Group members (user_id, email, or unique display name) sharing this item."},
+			"assigned_to": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Group members (user_id, email, or unique display name) sharing this item (omit for personal expenses)."},
 			"category":    map[string]any{"type": "string", "description": "Optional per-item category override matching the group's configured categories (on update, omit to preserve the item's existing category, or pass \"\" to clear and inherit the parent expense category)."},
 		},
 		"required":             []string{"name", "amount"},
@@ -106,14 +106,14 @@ func mcpAddExpenseItemProperties() map[string]any {
 		"paid_by":      map[string]any{"type": "string", "description": "Payer user_id, email, or unique display name within the group."},
 		"description":  map[string]any{"type": "string", "description": "Optional expense description or note."},
 		"date":         map[string]any{"type": "string", "description": "Optional ISO calendar date (YYYY-MM-DD). Defaults to server UTC today."},
-		"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional split mode. Omit BOTH split_mode and splits to apply the group's default split rule. Passing \"equal\", \"exact\", \"percent\", or \"shares\" requires splits[] (for equal, pass [{\"member\": \"...\"}]). Use \"personal\" for an unsplit expense owed 100% by paid_by."},
+		"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional split mode. Omit BOTH split_mode and splits to apply the group's default split rule. Passing \"equal\", \"exact\", \"percent\", or \"shares\" requires splits[] (for equal, pass [{\"member\": \"...\"}]). Use \"personal\" for an unsplit expense owed 100% by paid_by (optional receipt items[], tax, and tip are allowed without assigned_to)."},
 		"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations. Requires split_mode; omit both split_mode and splits to use the group's default split rule. For equal mode, pass [{\"member\": \"...\"}]."},
 		"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
 		"metadata":     mcpMetadataSchema("Optional string key/value metadata (up to 30 entries; keys max 64 bytes, values max 500 bytes, e.g. {\"order_id\": \"114-...\"})."),
 		"category":     map[string]any{"type": "string", "description": "Optional category matching one of the group's configured categories. When omitted, auto-suggests from group history or falls back to \"Other\"."},
 		"fx_rate":      map[string]any{"type": "string", "description": "Optional manual FX rate override (1 input currency = rate group currency)."},
 		"fx_rate_date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
-		"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional itemized line items (group currency only; amount is line total, not unit price)."},
+		"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional receipt line items (group currency only; amount is line total, not unit price; must sum with tax/tip to total; omit assigned_to for personal expenses)."},
 		"tax":          map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal tax amount (group currency only)."},
 		"tip":          map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal tip amount (group currency only)."},
 		"force":        map[string]any{"type": "boolean", "description": "Set true only after user confirms creating a likely duplicate expense."},
@@ -129,7 +129,7 @@ func mcpUpdateExpenseItemProperties() map[string]any {
 		"amount":          map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal amount."},
 		"currency":        map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code."},
 		"paid_by":         map[string]any{"type": "string", "description": "Optional updated payer user_id, email, or unique display name."},
-		"split_mode":      map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional updated split mode. Omit BOTH split_mode and splits to preserve the existing split. Switching to equal, exact, percent, or shares requires splits[] (for equal, pass [{\"member\": \"...\"}])."},
+		"split_mode":      map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional updated split mode. Omit BOTH split_mode and splits to preserve the existing split. Switching to equal, exact, percent, or shares requires splits[] (for equal, pass [{\"member\": \"...\"}]). Use \"personal\" for an unsplit expense owed 100% by paid_by (optional receipt items[], tax, and tip are allowed without assigned_to)."},
 		"splits":          map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations. Omit both split_mode and splits to preserve the existing split; required when switching split_mode to equal, exact, percent, or shares."},
 		"tags":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list. Pass [] to clear all tags (omit to preserve existing tags)."},
 		"metadata_set":    mcpMetadataSchema("Optional metadata keys to set or overwrite (MERGE semantics: merged atomically into existing metadata, preserving untouched keys — unlike tags/items/splits which replace the full list). Up to 30 total entries per expense."),
@@ -137,7 +137,7 @@ func mcpUpdateExpenseItemProperties() map[string]any {
 		"category":        map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
 		"fx_rate":         map[string]any{"type": "string", "description": "Optional manual FX rate override."},
 		"fx_rate_date":    map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
-		"items":           map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional replacement line items (pass [] to clear optional items; preserve id on existing items when active items-mode refunds exist)."},
+		"items":           map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional replacement line items (pass [] to clear optional items; preserve id on existing items when active items-mode refunds exist; omit assigned_to for personal expenses)."},
 		"tax":             map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal tax amount."},
 		"tip":             map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal tip amount."},
 	}
@@ -733,6 +733,15 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 	return out, nil
 }
 
+func validateMCPPersonalItems(entries []mcpExpenseItemEntry) error {
+	for i, it := range entries {
+		if len(it.AssignedTo) > 0 {
+			return fmt.Errorf("items[%d].assigned_to is not allowed for personal expenses", i)
+		}
+	}
+	return nil
+}
+
 func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, status string, memberNames map[string]string) map[string]any {
 	splits := make([]map[string]any, 0, len(detail.Splits))
 	for _, sp := range detail.Splits {
@@ -920,6 +929,11 @@ func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcp
 
 	var items []ExpenseItemDTO
 	if hasItems {
+		if splitMode == string(ledger.SplitPersonal) {
+			if err := validateMCPPersonalItems(in.Items); err != nil {
+				return fail("validation_error", err.Error())
+			}
+		}
 		items, err = parseMCPItems(in.Items, gctx.members, inputCurr, nil)
 		if err != nil {
 			return fail("validation_error", err.Error())
@@ -1244,7 +1258,9 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 	if in.SplitMode != nil {
 		sm := strings.TrimSpace(*in.SplitMode)
 		patchIn.Body.SplitMode = &sm
-		effectiveSplitMode = sm
+		if sm != "" {
+			effectiveSplitMode = sm
+		}
 	}
 
 	hasTax := isRawJSONSet(in.Tax)
@@ -1278,6 +1294,11 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 
 	// Preserve distinction between omitted items (nil) and explicit clear ([]).
 	if in.Items != nil {
+		if effectiveSplitMode == string(ledger.SplitPersonal) && len(in.Items) > 0 {
+			if err := validateMCPPersonalItems(in.Items); err != nil {
+				return fail("validation_error", err.Error())
+			}
+		}
 		var existingByID map[string]sqlc.ExpenseItem
 		for _, it := range in.Items {
 			if strings.TrimSpace(it.ID) != "" && it.Category == nil {

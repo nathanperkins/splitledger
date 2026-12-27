@@ -969,6 +969,15 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 	return nil
 }
 
+func validatePersonalItemsUnassigned(items []ledger.ExpenseItem) error {
+	for i, it := range items {
+		if len(it.AssignedUserIDs) > 0 {
+			return fmt.Errorf("personal split item %d (%q) cannot include assigned_user_ids", i, it.Name)
+		}
+	}
+	return nil
+}
+
 func computeSplitsForCreate(
 	group sqlc.Group,
 	members groupMembersData,
@@ -1055,13 +1064,15 @@ func computeSplitsForCreate(
 		}
 		domainItems, dtoItems = toDomainItems(items)
 	} else if len(items) > 0 {
-		if lm == ledger.SplitPersonal {
-			return "", ledger.SplitResult{}, nil, errors.New("personal split cannot include exact, percent, shares, or itemized split config")
-		}
 		if err := validateOptionalStoredItems(items, members.Set); err != nil {
 			return "", ledger.SplitResult{}, nil, err
 		}
 		domainItems, dtoItems = toDomainItems(items)
+		if lm == ledger.SplitPersonal {
+			if err := validatePersonalItemsUnassigned(domainItems); err != nil {
+				return "", ledger.SplitResult{}, nil, err
+			}
+		}
 		if err := ledger.ValidateItemsTotal(domainItems, taxMinor, tipMinor, amountMinor, groupCurr); err != nil {
 			return "", ledger.SplitResult{}, nil, err
 		}
@@ -1187,9 +1198,6 @@ func computeSplitsForPatch(
 		in.ExactMinor = p.ExactMinor
 		in.Percents = p.Percents
 		in.Shares = p.Shares
-		if len(p.Items) > 0 {
-			return "", ledger.SplitResult{}, nil, 0, 0, false, errors.New("personal split cannot include exact, percent, shares, or itemized split config")
-		}
 	case ledger.SplitEqual:
 		if p.Participants != nil {
 			in.Participants = p.Participants
@@ -1266,6 +1274,12 @@ func computeSplitsForPatch(
 				}
 				var domainItems []ledger.ExpenseItem
 				domainItems, dtoItems = toDomainItemsPreservingIDs(p.Items, allowedExistingIDs)
+				if lm == ledger.SplitPersonal {
+					if err := validatePersonalItemsUnassigned(domainItems); err != nil {
+						return "", ledger.SplitResult{}, nil, 0, 0, false, err
+					}
+					in.Items = domainItems
+				}
 				if err := ledger.ValidateItemsTotal(domainItems, taxMinor, tipMinor, amount, expCurr); err != nil {
 					return "", ledger.SplitResult{}, nil, 0, 0, false, err
 				}
