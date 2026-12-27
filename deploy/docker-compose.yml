@@ -24,11 +24,20 @@ services:
     volumes:
       - /var/lib/splitledger:/data
     stop_grace_period: 30s
+    # Ships container stdout/stderr directly to Cloud Logging (auto-discovers GCE metadata; no Ops Agent).
+    # Requires logging.googleapis.com + roles/logging.logWriter (Terraform enable_cloud_logging = true).
+    # If opting out (enable_cloud_logging = false), revert to driver: json-file with max-size: "10m", max-file: "3".
     logging:
-      driver: json-file
+      driver: gcplogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        # Non-blocking ring buffer prevents container stdout stalls if Cloud Logging API hiccups.
+        mode: non-blocking
+        max-buffer-size: "4m"
+        # Keep Docker's bounded local dual-logging cache so `task deploy:logs` and `verify.sh` work via SSH.
+        cache-disabled: "false"
+        cache-max-size: "10m"
+        cache-max-file: "3"
+        cache-compress: "true"
 
   cloudflared:
     # Bump periodically to track Cloudflare Tunnel security updates:
@@ -56,8 +65,13 @@ services:
     depends_on:
       splitledger:
         condition: service_healthy
+    # Ship tunnel logs to Cloud Logging with non-blocking delivery and bounded local dual-logging cache.
     logging:
-      driver: json-file
+      driver: gcplogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        mode: non-blocking
+        max-buffer-size: "4m"
+        cache-disabled: "false"
+        cache-max-size: "10m"
+        cache-max-file: "3"
+        cache-compress: "true"

@@ -416,6 +416,15 @@ tasks:
     cmds:
       - ./deploy/scripts/vm.sh logs "$SERVICE" "$TAIL"
 
+  deploy:cloud-logs:
+    desc: "Read persisted container logs from Cloud Logging (optional SERVICE=splitledger|cloudflared TAIL=50 FRESHNESS=24h)"
+    env:
+      SERVICE: '{{.SERVICE}}'
+      TAIL: '{{.TAIL | default "50"}}'
+      FRESHNESS: '{{.FRESHNESS | default "24h"}}'
+    cmds:
+      - ./deploy/scripts/vm.sh cloud-logs "$SERVICE" "$TAIL" "$FRESHNESS"
+
   deploy:restart:
     desc: "Restart a service on the VM (default SERVICE=splitledger)"
     env:

@@ -91,6 +91,12 @@ variable "enable_oslogin" {
   default     = true
 }
 
+variable "enable_cloud_logging" {
+  description = "Grant roles/logging.logWriter to the VM service account so Docker gcplogs and startup runner logs ship to Cloud Logging (50 GiB/month Always Free)."
+  type        = bool
+  default     = true
+}
+
 variable "billing_account_id" {
   description = "Optional GCP billing account ID (XXXXXX-XXXXXX-XXXXXX) to create a monthly billing budget alert. Leave empty to disable."
   type        = string
