@@ -273,3 +273,56 @@ func TestAllocateExpenseCategoriesProportionalItems(t *testing.T) {
 		t.Fatalf("case-insensitive merge alloc = %+v, want {gaming:1200}", allocCase)
 	}
 }
+
+func TestAllocateExpenseCategoriesWithProportionalDiscount(t *testing.T) {
+	items := []ExpenseItem{
+		{ID: "g1", Name: "Produce", AmountMinor: 6000, Quantity: 1, Category: "Groceries"},
+		{ID: "h1", Name: "Soap", AmountMinor: 4000, Quantity: 1, Category: "Household"},
+		{ID: "c1", Name: "Coupon", AmountMinor: -1000, Quantity: 1, AllocationMode: ItemAllocationProportional},
+	}
+	if !ItemsTotalMatches(items, 500, 0, 9500) {
+		t.Fatal("expected ItemsTotalMatches to allow negative proportional item")
+	}
+	alloc := AllocateExpenseCategories("Other", 9500, items, 500, 0, nil)
+	// propNet = -500 -> Groceries -300 (5700), Household -200 (3800)
+	if alloc["Groceries"] != 5700 || alloc["Household"] != 3800 {
+		t.Fatalf("alloc = %+v, want {Groceries:5700 Household:3800}", alloc)
+	}
+
+	// Negative assigned item rejected by ItemsTotalMatches.
+	badAssigned := []ExpenseItem{
+		{ID: "g1", Name: "Produce", AmountMinor: 6000, Quantity: 1, Category: "Groceries"},
+		{ID: "b1", Name: "Bad", AmountMinor: -1000, Quantity: 1, Category: "Groceries", AllocationMode: ItemAllocationAssigned},
+	}
+	if ItemsTotalMatches(badAssigned, 0, 0, 5000) {
+		t.Fatal("expected ItemsTotalMatches to reject negative assigned item")
+	}
+
+	// Negative proportional item with explicit category falls back cleanly to parent category.
+	negCat := []ExpenseItem{
+		{ID: "g1", Name: "Produce", AmountMinor: 6000, Quantity: 1, Category: "Groceries"},
+		{ID: "h1", Name: "Soap", AmountMinor: 4000, Quantity: 1, Category: "Household"},
+		{ID: "c1", Name: "Coupon", AmountMinor: -1000, Quantity: 1, Category: "Groceries", AllocationMode: ItemAllocationProportional},
+	}
+	fb := AllocateExpenseCategories("Other", 9000, negCat, 0, 0, nil)
+	if len(fb) != 1 || fb["Other"] != 9000 {
+		t.Fatalf("expected fallback to parent category, got %+v", fb)
+	}
+
+	// Large offsetting items that would wrap int64 fall back cleanly to parent category.
+	bigItems := []ExpenseItem{
+		{ID: "a1", Name: "A1", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, Category: "Groceries"},
+		{ID: "a2", Name: "A2", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, Category: "Groceries"},
+		{ID: "a3", Name: "A3", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, Category: "Groceries"},
+		{ID: "a4", Name: "A4", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, Category: "Groceries"},
+		{ID: "a5", Name: "A5", AmountMinor: MaxLedgerAmountMinor, Quantity: 1, Category: "Household"},
+		{ID: "d1", Name: "D1", AmountMinor: -MaxLedgerAmountMinor, Quantity: 1, AllocationMode: ItemAllocationProportional},
+		{ID: "d2", Name: "D2", AmountMinor: -MaxLedgerAmountMinor, Quantity: 1, AllocationMode: ItemAllocationProportional},
+		{ID: "d3", Name: "D3", AmountMinor: -MaxLedgerAmountMinor, Quantity: 1, AllocationMode: ItemAllocationProportional},
+		{ID: "d4", Name: "D4", AmountMinor: -MaxLedgerAmountMinor, Quantity: 1, AllocationMode: ItemAllocationProportional},
+	}
+	bigAlloc := AllocateExpenseCategories("Other", MaxLedgerAmountMinor, bigItems, 0, 0, nil)
+	if len(bigAlloc) != 1 || bigAlloc["Other"] != MaxLedgerAmountMinor {
+		t.Fatalf("expected safe parent fallback on int64 overflow, got %+v", bigAlloc)
+	}
+}

@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { ExpenseDetailDTO } from '../api/client.ts';
-import { computeItemizedAllocationBigInt } from './money.ts';
+import {
+  computeItemizedAllocationBigInt,
+  minorToInputValue,
+  parseSignedDecimalToMinor,
+} from './money.ts';
 import { computeItemsRefundPreview, computeSingleItemDefaultMinor } from './refunds.ts';
 
 describe('proportional line items (propNet parity with Go)', () => {
@@ -145,4 +149,128 @@ describe('proportional line items (propNet parity with Go)', () => {
     assert.equal(preview.amountMinor, 2400);
     assert.deepEqual(preview.creditedByUser, { Alex: 2400 });
   });
+
+  it('preserves negative sign in minorToInputValue and parses signed decimals', () => {
+    assert.equal(minorToInputValue(-1000, 'USD'), '-10.00');
+    assert.equal(minorToInputValue(-500, 'JPY'), '-500');
+    assert.equal(minorToInputValue(0, 'USD'), '0.00');
+    assert.equal(parseSignedDecimalToMinor('-10.00', 'USD'), -1000);
+    assert.equal(parseSignedDecimalToMinor('-$10.00', 'USD'), -1000);
+    assert.equal(parseSignedDecimalToMinor('-¥500', 'JPY'), -500);
+    assert.equal(parseSignedDecimalToMinor('-0.00', 'USD'), 0);
+    assert.equal(parseSignedDecimalToMinor('-0', 'JPY'), 0);
+    assert.equal(parseSignedDecimalToMinor('--10', 'USD'), null);
+    assert.equal(parseSignedDecimalToMinor('-', 'USD'), null);
+  });
+
+  it('supports negative proportional coupons with symmetric rounding and cancellation', () => {
+    const sym = computeItemizedAllocationBigInt(
+      ['a', 'b', 'c'],
+      [
+        { amountMinor: 1000, assignedUserIds: ['a'] },
+        { amountMinor: 1000, assignedUserIds: ['b'] },
+        { amountMinor: 1000, assignedUserIds: ['c'] },
+        { amountMinor: -100, assignedUserIds: [], allocationMode: 'proportional' },
+      ],
+      0,
+      0,
+    );
+    assert.equal(sym.propNetMinor, -100);
+    assert.equal(sym.grandTotalMinor, 2900);
+    assert.equal(sym.byUser.a.totalMinor, 966);
+    assert.equal(sym.byUser.b.totalMinor, 967);
+    assert.equal(sym.byUser.c.totalMinor, 967);
+
+    const cancel = computeItemizedAllocationBigInt(
+      ['a', 'b', 'c'],
+      [
+        { amountMinor: 1000, assignedUserIds: ['a'] },
+        { amountMinor: 1000, assignedUserIds: ['b'] },
+        { amountMinor: 1000, assignedUserIds: ['c'] },
+        { amountMinor: -100, assignedUserIds: [], allocationMode: 'proportional' },
+      ],
+      100,
+      0,
+    );
+    assert.equal(cancel.propNetMinor, 0);
+    assert.equal(cancel.grandTotalMinor, 3000);
+    assert.equal(cancel.byUser.a.totalMinor, 1000);
+    assert.equal(cancel.byUser.b.totalMinor, 1000);
+    assert.equal(cancel.byUser.c.totalMinor, 1000);
+
+    // Reject negative assigned item and negative proportional item with category.
+    assert.throws(
+      () =>
+        computeItemizedAllocationBigInt(
+          ['a'],
+          [
+            { amountMinor: 1000, assignedUserIds: ['a'] },
+            { amountMinor: -100, assignedUserIds: ['a'], allocationMode: 'assigned' },
+          ],
+          0,
+          0,
+        ),
+      /non-negative/i,
+    );
+    assert.throws(
+      () =>
+        computeItemizedAllocationBigInt(
+          ['a'],
+          [
+            { amountMinor: 1000, assignedUserIds: ['a'] },
+            { amountMinor: -100, assignedUserIds: [], allocationMode: 'proportional', category: 'Shopping' },
+          ],
+          0,
+          0,
+        ),
+      /explicit category/i,
+    );
+  });
+
+  it('computes refund previews with net proportional discount and steep discount prompt', () => {
+    const exp = {
+      id: 'e_disc',
+      amount_minor: 9000,
+      currency: 'USD',
+      split_mode: 'itemized',
+      tax_minor: 500,
+      tip_minor: 0,
+      splits: [
+        { user_id: 'Alex', user_name: 'Alex', owed_minor: 5400, share_value: 6000 },
+        { user_id: 'Sam', user_name: 'Sam', owed_minor: 3600, share_value: 4000 },
+      ],
+      items: [
+        { id: 'i1', name: 'Jacket', amount_minor: 6000, quantity: 1, assigned_user_ids: ['Alex'], allocation_mode: 'assigned' },
+        { id: 'i2', name: 'Boots', amount_minor: 4000, quantity: 1, assigned_user_ids: ['Sam'], allocation_mode: 'assigned' },
+        { id: 'c1', name: 'Coupon', amount_minor: -1500, quantity: 1, assigned_user_ids: [], allocation_mode: 'proportional' },
+      ],
+      refundable_items: [
+        { expense_item_id: 'i1', name: 'Jacket', amount_minor: 6000, quantity: 1, refunded_quantity: 0, remaining_quantity: 1, assigned_user_ids: ['Alex'] },
+        { expense_item_id: 'i2', name: 'Boots', amount_minor: 4000, quantity: 1, refunded_quantity: 0, remaining_quantity: 1, assigned_user_ids: ['Sam'] },
+      ],
+      refunds: [],
+    } as unknown as ExpenseDetailDTO;
+
+    assert.equal(computeSingleItemDefaultMinor(exp, exp.refundable_items[1], 1), 3600);
+    const preview = computeItemsRefundPreview(exp, [{ expenseItemId: 'i2', quantity: 1 }], null);
+    assert.equal(preview.error, undefined);
+    assert.equal(preview.amountMinor, 3600);
+
+    const steep = {
+      ...exp,
+      amount_minor: 100,
+      tax_minor: 0,
+      items: [
+        { id: 'i1', name: 'Jacket', amount_minor: 6000, quantity: 1, assigned_user_ids: ['Alex'], allocation_mode: 'assigned' },
+        { id: 'i2', name: 'Boots', amount_minor: 4000, quantity: 1, assigned_user_ids: ['Sam'], allocation_mode: 'assigned' },
+        { id: 'c1', name: 'Full Coupon', amount_minor: -10000, quantity: 1, assigned_user_ids: [], allocation_mode: 'proportional' },
+      ],
+    } as unknown as ExpenseDetailDTO;
+    const steepPreview = computeItemsRefundPreview(steep, [{ expenseItemId: 'i1', quantity: 1 }], null);
+    assert.match(steepPreview.error ?? '', /explicit refund amount/i);
+    const overridePreview = computeItemsRefundPreview(steep, [{ expenseItemId: 'i1', quantity: 1 }], 50);
+    assert.equal(overridePreview.error, undefined);
+    assert.equal(overridePreview.amountMinor, 50);
+  });
 });
+

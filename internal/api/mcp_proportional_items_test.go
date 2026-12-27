@@ -268,3 +268,179 @@ func TestMCPProportionalItemsAddAndUpdate(t *testing.T) {
 		t.Fatalf("switched splits = %v, want alex=2897 sam=3103", swOwed)
 	}
 }
+
+func TestMCPProportionalNegativeDiscounts(t *testing.T) {
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Coupon Group", "USD", []string{h.sam.ID})
+	today := time.Now().UTC().Format("2006-01-02")
+
+	// add_expenses with signed negative decimal string "-$10.00" on proportional item.
+	res, body := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{
+			{
+				"payee":      "REI",
+				"date":       today,
+				"paid_by":    "Alex",
+				"split_mode": "itemized",
+				"tax":        "5.00",
+				"items": []map[string]any{
+					{"name": "Jacket", "amount": "60.00", "assigned_to": []string{"Alex"}},
+					{"name": "Boots", "amount": "40.00", "assigned_to": []string{"Sam"}},
+					{"name": "Coupon", "amount": "-$10.00", "allocation_mode": "proportional"},
+				},
+			},
+		},
+	})
+	rawJSON, _ := json.Marshal(body)
+	if res.IsError {
+		t.Fatalf("add_expenses with negative proportional coupon failed: %s", string(rawJSON))
+	}
+	var addOut struct {
+		Results []struct {
+			Expense struct {
+				ID          string `json:"id"`
+				AmountMinor int64  `json:"amount_minor"`
+				Items       []struct {
+					ID             string `json:"id"`
+					Name           string `json:"name"`
+					AmountMinor    int64  `json:"amount_minor"`
+					AllocationMode string `json:"allocation_mode"`
+				} `json:"items"`
+				Splits []struct {
+					UserID    string `json:"user_id"`
+					OwedMinor int64  `json:"owed_minor"`
+				} `json:"splits"`
+			} `json:"expense"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(rawJSON, &addOut); err != nil {
+		t.Fatalf("unmarshal add_expenses: %v", err)
+	}
+	exp := addOut.Results[0].Expense
+	if exp.AmountMinor != 9500 || exp.Items[2].AmountMinor != -1000 || exp.Items[2].AllocationMode != "proportional" {
+		t.Fatalf("unexpected expense: %+v", exp)
+	}
+	owed := map[string]int64{}
+	for _, sp := range exp.Splits {
+		owed[sp.UserID] = sp.OwedMinor
+	}
+	// propNet = 500 - 1000 = -500 -> Alex: 5700, Sam: 3800
+	if owed[h.alex.ID] != 5700 || owed[h.sam.ID] != 3800 {
+		t.Fatalf("splits = %v, want alex=5700 sam=3800", owed)
+	}
+
+	// update_expenses omitting allocation_mode on existing negative proportional item preserves proportional mode.
+	updRes, updBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{
+				"expense_id": exp.ID,
+				"items": []map[string]any{
+					{"id": exp.Items[0].ID, "name": "Jacket", "amount": "60.00", "assigned_to": []string{"Alex"}},
+					{"id": exp.Items[1].ID, "name": "Boots", "amount": "40.00", "assigned_to": []string{"Sam"}},
+					{"id": exp.Items[2].ID, "name": "Spring Coupon", "amount": "-15.00"},
+				},
+			},
+		},
+	})
+	if updRes.IsError {
+		updJSON, _ := json.Marshal(updBody)
+		t.Fatalf("update_expenses preserving negative proportional mode failed: %s", string(updJSON))
+	}
+
+	// Reject switching proportional -> assigned while keeping negative amount.
+	_, badSwitchBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{
+				"expense_id": exp.ID,
+				"items": []map[string]any{
+					{"id": exp.Items[0].ID, "name": "Jacket", "amount": "60.00", "assigned_to": []string{"Alex"}},
+					{"id": exp.Items[1].ID, "name": "Boots", "amount": "40.00", "assigned_to": []string{"Sam"}},
+					{"id": exp.Items[2].ID, "name": "Spring Coupon", "amount": "-15.00", "allocation_mode": "assigned", "assigned_to": []string{"Alex"}},
+				},
+			},
+		},
+	})
+	badSwitchJSON, _ := json.Marshal(badSwitchBody)
+	if !strings.Contains(string(badSwitchJSON), "non-negative") {
+		t.Fatalf("expected non-negative error switching negative proportional item to assigned, got: %s", string(badSwitchJSON))
+	}
+
+	// Reject explicit category on negative proportional item.
+	_, badCatBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{
+			{
+				"payee":      "REI",
+				"date":       today,
+				"paid_by":    "Alex",
+				"split_mode": "itemized",
+				"items": []map[string]any{
+					{"name": "Jacket", "amount": "60.00", "assigned_to": []string{"Alex"}},
+					{"name": "Coupon", "amount": "-10.00", "allocation_mode": "proportional", "category": "Shopping"},
+				},
+			},
+		},
+	})
+	badCatJSON, _ := json.Marshal(badCatBody)
+	if !strings.Contains(string(badCatJSON), "category") {
+		t.Fatalf("expected error for category on negative proportional item, got: %s", string(badCatJSON))
+	}
+
+	// JPY signed negative amount "-¥500" works cleanly.
+	jpyGroup := mustCreateGroup(t, h, h.alex.ID, "Tokyo Coupon", "JPY", []string{h.sam.ID})
+	jpyRes, jpyBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": jpyGroup,
+		"expenses": []map[string]any{
+			{
+				"payee":      "Uniqlo",
+				"date":       today,
+				"paid_by":    "Alex",
+				"split_mode": "itemized",
+				"items": []map[string]any{
+					{"name": "Shirt", "amount": "3000", "assigned_to": []string{"Alex"}},
+					{"name": "Pants", "amount": "2000", "assigned_to": []string{"Sam"}},
+					{"name": "Coupon", "amount": "-¥500", "allocation_mode": "proportional"},
+				},
+			},
+		},
+	})
+	jpyJSON, _ := json.Marshal(jpyBody)
+	if jpyRes.IsError {
+		t.Fatalf("JPY negative proportional coupon failed: %s", string(jpyJSON))
+	}
+	var jpyOut struct {
+		Results []struct {
+			Expense struct {
+				AmountMinor int64 `json:"amount_minor"`
+				Items       []struct {
+					Name           string `json:"name"`
+					AmountMinor    int64  `json:"amount_minor"`
+					AllocationMode string `json:"allocation_mode"`
+				} `json:"items"`
+				Splits []struct {
+					UserID    string `json:"user_id"`
+					OwedMinor int64  `json:"owed_minor"`
+				} `json:"splits"`
+			} `json:"expense"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(jpyJSON, &jpyOut); err != nil {
+		t.Fatalf("unmarshal JPY add_expenses: %v", err)
+	}
+	jpyExp := jpyOut.Results[0].Expense
+	if jpyExp.AmountMinor != 4500 || len(jpyExp.Items) != 3 ||
+		jpyExp.Items[2].AmountMinor != -500 || jpyExp.Items[2].AllocationMode != "proportional" {
+		t.Fatalf("unexpected JPY expense: %+v", jpyExp)
+	}
+	jpyOwed := map[string]int64{}
+	for _, sp := range jpyExp.Splits {
+		jpyOwed[sp.UserID] = sp.OwedMinor
+	}
+	// -500 across 3000/2000 -> Alex: -300 (2700), Sam: -200 (1800)
+	if jpyOwed[h.alex.ID] != 2700 || jpyOwed[h.sam.ID] != 1800 {
+		t.Fatalf("JPY splits = %v, want alex=2700 sam=1800", jpyOwed)
+	}
+}

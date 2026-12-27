@@ -25,6 +25,7 @@ import {
   formatMinor,
   normalizeCurrency,
   parseDecimalToMinor,
+  parseSignedDecimalToMinor,
   receiptPreviewUrl,
 } from '../lib/money';
 import {
@@ -457,14 +458,15 @@ function ScanReceiptFlow({
             ? ''
             : matchedItemCat;
         const rawAllocMode = (it as { allocation_mode?: string }).allocation_mode;
+        const isProp = rawAllocMode === 'proportional';
         return {
           key: makeItemKey(),
           name: it.name,
           dollars: minorToInputValue(it.amount_minor, groupCurrency),
           quantity: String(it.quantity || 1),
-          assignedUserIds: rawAllocMode === 'proportional' ? [] : memberIds.slice(),
-          category: collapsedCat,
-          allocationMode: rawAllocMode === 'proportional' ? 'proportional' : 'assigned',
+          assignedUserIds: isProp ? [] : memberIds.slice(),
+          category: isProp && it.amount_minor < 0 ? '' : collapsedCat,
+          allocationMode: isProp ? 'proportional' : 'assigned',
         };
       }),
     );
@@ -563,7 +565,10 @@ function ScanReceiptFlow({
     }
     if (next.mode !== 'itemized' && splitDraft.mode === 'itemized' && !amountDollars.trim()) {
       const subtotal = items.reduce((sum, row) => {
-        const c = parseDecimalToMinor(row.dollars, groupCurrency);
+        const c =
+          row.allocationMode === 'proportional'
+            ? parseSignedDecimalToMinor(row.dollars, groupCurrency)
+            : parseDecimalToMinor(row.dollars, groupCurrency);
         return sum + (c ?? 0);
       }, 0);
       const t1 = parseDecimalToMinor(taxDollars.trim() || '0', groupCurrency) ?? 0;
@@ -644,9 +649,19 @@ function ScanReceiptFlow({
         itemValidationError = 'Every line item needs a name.';
         break;
       }
-      const cents = parseDecimalToMinor(row.dollars, groupCurrency);
-      if (cents === null || cents < 0) {
-        itemValidationError = `Enter a valid non-negative price for "${name}".`;
+      const allocMode: 'assigned' | 'proportional' =
+        row.allocationMode === 'proportional' ? 'proportional' : 'assigned';
+      const cents = parseSignedDecimalToMinor(row.dollars, groupCurrency);
+      if (cents === null) {
+        itemValidationError = `Enter a valid price for "${name}".`;
+        break;
+      }
+      if (allocMode === 'assigned' && cents < 0) {
+        itemValidationError = `Negative amounts are only supported on proportional items ("${name}").`;
+        break;
+      }
+      if (allocMode === 'proportional' && cents < 0 && row.category.trim()) {
+        itemValidationError = `Negative proportional item "${name}" cannot have an explicit category.`;
         break;
       }
       const qtyRaw = row.quantity.trim();
@@ -654,8 +669,6 @@ function ScanReceiptFlow({
         itemValidationError = `Quantity for "${name}" must be at least 1.`;
         break;
       }
-      const allocMode: 'assigned' | 'proportional' =
-        row.allocationMode === 'proportional' ? 'proportional' : 'assigned';
       if (isItemizedMode && allocMode === 'assigned' && row.assignedUserIds.length === 0) {
         itemValidationError = `Tap at least one person for "${name}".`;
         break;
@@ -665,7 +678,7 @@ function ScanReceiptFlow({
         amountMinor: cents,
         quantity: Number.parseInt(qtyRaw, 10),
         assignedUserIds: isItemizedMode && allocMode === 'assigned' ? row.assignedUserIds : [],
-        category: row.category.trim(),
+        category: allocMode === 'proportional' && cents < 0 ? '' : row.category.trim(),
         allocationMode: allocMode,
       });
     }
@@ -1583,25 +1596,44 @@ function ScanReceiptFlow({
                             )
                           }
                         />
-                        <input
-                          type="number"
-                          name={`item_price_${idx}`}
-                          inputMode={curInputMode}
-                          step={curStep}
-                          min="0"
-                          className="input input-compact mono tabular"
-                          placeholder={`Price ${curSym}`}
-                          aria-label={`${itemLabel} line total`}
-                          disabled={saving || scanning}
-                          value={row.dollars}
-                          onChange={(e) =>
-                            setItems((prev) =>
-                              prev.map((r) =>
-                                r.key === row.key ? { ...r, dollars: e.target.value } : r,
-                              ),
-                            )
-                          }
-                        />
+                        {(() => {
+                          const isProp = row.allocationMode === 'proportional';
+                          const allowTextInput = isProp || row.dollars.trim().startsWith('-');
+                          return (
+                            <input
+                              type={allowTextInput ? 'text' : 'number'}
+                              name={`item_price_${idx}`}
+                              inputMode={allowTextInput ? 'text' : curInputMode}
+                              step={allowTextInput ? undefined : curStep}
+                              min={allowTextInput ? undefined : '0'}
+                              className="input input-compact mono tabular"
+                              placeholder={isProp ? `± Price ${curSym}` : `Price ${curSym}`}
+                              aria-label={`${itemLabel} line total`}
+                              disabled={saving || scanning}
+                              value={row.dollars}
+                              onChange={(e) => {
+                                const nextVal = e.target.value;
+                                const parsedNext = isProp
+                                  ? parseSignedDecimalToMinor(nextVal, groupCurrency)
+                                  : null;
+                                setItems((prev) =>
+                                  prev.map((r) =>
+                                    r.key === row.key
+                                      ? {
+                                          ...r,
+                                          dollars: nextVal,
+                                          category:
+                                            isProp && parsedNext !== null && parsedNext < 0
+                                              ? ''
+                                              : r.category,
+                                        }
+                                      : r,
+                                  ),
+                                );
+                              }}
+                            />
+                          );
+                        })()}
                         <input
                           type="number"
                           name={`item_qty_${idx}`}
@@ -1674,13 +1706,17 @@ function ScanReceiptFlow({
                         )}
                         {group.categories.length > 0 && (() => {
                           const isProp = row.allocationMode === 'proportional';
+                          const parsedRowMinor = isProp
+                            ? parseSignedDecimalToMinor(row.dollars, groupCurrency)
+                            : null;
+                          const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
                           const parentLabel = category || scan?.suggested_category || 'Other';
                           return (
                             <select
                               className="input input-compact item-category-select"
                               aria-label={`Category for ${itemLabel}`}
-                              disabled={saving || scanning}
-                              value={row.category}
+                              disabled={saving || scanning || isNegProp}
+                              value={isNegProp ? '' : row.category}
                               onChange={(e) =>
                                 setItems((prev) =>
                                   prev.map((r) =>
@@ -1694,15 +1730,16 @@ function ScanReceiptFlow({
                                   ? 'Spread proportionally'
                                   : `Same as receipt (${parentLabel})`}
                               </option>
-                              {group.categories
-                                .filter(
-                                  (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
-                                )
-                                .map((cat) => (
-                                  <option key={cat} value={cat}>
-                                    {resolveCategoryIcon(cat, group.category_icons)} {cat}
-                                  </option>
-                                ))}
+                              {!isNegProp &&
+                                group.categories
+                                  .filter(
+                                    (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
+                                  )
+                                  .map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {resolveCategoryIcon(cat, group.category_icons)} {cat}
+                                    </option>
+                                  ))}
                             </select>
                           );
                         })()}
@@ -1797,7 +1834,9 @@ function ScanReceiptFlow({
                             ? ` + ${formatMinor(share.tipMinor, groupCurrency)} tip`
                             : share.propMinor > 0
                               ? ` + ${formatMinor(share.propMinor, groupCurrency)} tax/tip/fees`
-                              : '';
+                              : share.propMinor < 0
+                                ? ` - ${formatMinor(-share.propMinor, groupCurrency)} discount`
+                                : '';
                       return (
                         <div key={m.id} className="receipt-breakdown-row">
                           <span>

@@ -56,6 +56,7 @@ func SumItemsTotalBig(items []ExpenseItem, taxMinor, tipMinor int64) *big.Int {
 
 // ItemsTotalMatches reports whether sum(items.AmountMinor) + taxMinor + tipMinor
 // equals amountMinor exactly using arbitrary-precision arithmetic.
+// Negative amounts are allowed only on proportional items.
 func ItemsTotalMatches(items []ExpenseItem, taxMinor, tipMinor, amountMinor int64) bool {
 	if len(items) == 0 {
 		return true
@@ -64,7 +65,7 @@ func ItemsTotalMatches(items []ExpenseItem, taxMinor, tipMinor, amountMinor int6
 		return false
 	}
 	for _, it := range items {
-		if it.AmountMinor < 0 {
+		if it.AmountMinor < 0 && NormalizeItemAllocationMode(it.AllocationMode) != ItemAllocationProportional {
 			return false
 		}
 	}
@@ -102,11 +103,14 @@ func resolveCanonicalMapKey(raw string, canonicalByLower map[string]string) stri
 }
 
 // AllocateExpenseCategories distributes an expense's amountMinor across effective item
-// categories (with taxMinor and tipMinor allocated proportionally via largest-remainder
-// rounding to the exact cent). It never double-counts the parent total.
+// categories (with taxMinor, tipMinor, and uncategorized proportional items allocated
+// proportionally via signed largest-remainder rounding to the exact cent). It never
+// double-counts the parent total.
 //
-// If len(items) == 0, or if a legacy DB row has items + tax + tip != amountMinor,
-// it falls back strictly to parentCategory with amountMinor.
+// If len(items) == 0, if a legacy DB row has items + tax + tip != amountMinor, if a
+// negative proportional item carries an explicit category, or if any resulting slice
+// would be negative due to a steep discount, it falls back strictly to parentCategory
+// with amountMinor.
 func AllocateExpenseCategories(
 	parentCategory string,
 	amountMinor int64,
@@ -130,34 +134,66 @@ func AllocateExpenseCategories(
 	}
 
 	canonicalByLower := make(map[string]string)
-	subByCat := make(map[string]int64)
+	subByCatBig := make(map[string]*big.Int)
 	countByCat := make(map[string]int64)
-	explicitPropByCat := make(map[string]int64)
-	var subSum int64
-	var uncatPropSum int64
+	explicitPropByCatBig := make(map[string]*big.Int)
+	subSumBig := new(big.Int)
+	uncatPropSumBig := new(big.Int)
 
 	for _, it := range items {
 		mode := NormalizeItemAllocationMode(it.AllocationMode)
 		if mode == ItemAllocationProportional {
 			if strings.TrimSpace(it.Category) != "" {
+				if it.AmountMinor < 0 {
+					return map[string]int64{effParent: amountMinor}
+				}
 				cat := resolveCanonicalMapKey(canon(strings.TrimSpace(it.Category)), canonicalByLower)
-				explicitPropByCat[cat] += it.AmountMinor
+				if explicitPropByCatBig[cat] == nil {
+					explicitPropByCatBig[cat] = new(big.Int)
+				}
+				explicitPropByCatBig[cat].Add(explicitPropByCatBig[cat], big.NewInt(it.AmountMinor))
 			} else {
-				uncatPropSum += it.AmountMinor
+				uncatPropSumBig.Add(uncatPropSumBig, big.NewInt(it.AmountMinor))
 			}
 			continue
 		}
 		cat := resolveCanonicalMapKey(canon(EffectiveItemCategory(it.Category, effParent)), canonicalByLower)
-		subByCat[cat] += it.AmountMinor
+		if subByCatBig[cat] == nil {
+			subByCatBig[cat] = new(big.Int)
+		}
+		subByCatBig[cat].Add(subByCatBig[cat], big.NewInt(it.AmountMinor))
 		countByCat[cat]++
-		subSum += it.AmountMinor
+		subSumBig.Add(subSumBig, big.NewInt(it.AmountMinor))
 	}
 
-	if len(subByCat) == 0 {
+	if len(subByCatBig) == 0 {
 		return map[string]int64{effParent: amountMinor}
 	}
 
-	propNet := taxMinor + tipMinor + uncatPropSum
+	if !subSumBig.IsInt64() {
+		return map[string]int64{effParent: amountMinor}
+	}
+	subByCat := make(map[string]int64, len(subByCatBig))
+	for cat, v := range subByCatBig {
+		if !v.IsInt64() {
+			return map[string]int64{effParent: amountMinor}
+		}
+		subByCat[cat] = v.Int64()
+	}
+	explicitPropByCat := make(map[string]int64, len(explicitPropByCatBig))
+	for cat, v := range explicitPropByCatBig {
+		if !v.IsInt64() {
+			return map[string]int64{effParent: amountMinor}
+		}
+		explicitPropByCat[cat] = v.Int64()
+	}
+
+	propNetBig := new(big.Int).Add(big.NewInt(taxMinor), big.NewInt(tipMinor))
+	propNetBig.Add(propNetBig, uncatPropSumBig)
+	if !propNetBig.IsInt64() {
+		return map[string]int64{effParent: amountMinor}
+	}
+
 	if len(subByCat) == 1 && len(explicitPropByCat) == 0 {
 		for cat := range subByCat {
 			return map[string]int64{cat: amountMinor}
@@ -165,20 +201,28 @@ func AllocateExpenseCategories(
 	}
 
 	weights := subByCat
-	if subSum == 0 {
+	if subSumBig.Sign() == 0 {
 		weights = countByCat
 	}
-	propAlloc, err := AllocateExactWeights(propNet, weights)
+	propAlloc, err := AllocateSignedExactWeights(propNetBig.Int64(), weights)
 	if err != nil {
 		return map[string]int64{effParent: amountMinor}
 	}
 
 	out := make(map[string]int64, len(subByCat)+len(explicitPropByCat))
 	for cat, sub := range subByCat {
-		out[cat] = sub + propAlloc[cat]
+		val := new(big.Int).Add(big.NewInt(sub), big.NewInt(propAlloc[cat]))
+		if !val.IsInt64() || val.Sign() < 0 {
+			return map[string]int64{effParent: amountMinor}
+		}
+		out[cat] = val.Int64()
 	}
 	for cat, amt := range explicitPropByCat {
-		out[cat] += amt
+		val := new(big.Int).Add(big.NewInt(out[cat]), big.NewInt(amt))
+		if !val.IsInt64() || val.Sign() < 0 {
+			return map[string]int64{effParent: amountMinor}
+		}
+		out[cat] = val.Int64()
 	}
 	return out
 }

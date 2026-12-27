@@ -304,6 +304,28 @@ func AllocateExactWeights(totalMinor int64, weights map[string]int64) (map[strin
 	return result, nil
 }
 
+// AllocateSignedExactWeights splits a positive, zero, or negative totalMinor across
+// keys proportionally to non-negative integer weights using symmetric largest-remainder
+// rounding: for negative totals, it returns the exact negation of
+// AllocateExactWeights(-totalMinor, weights). The returned amounts strictly sum to totalMinor.
+func AllocateSignedExactWeights(totalMinor int64, weights map[string]int64) (map[string]int64, error) {
+	if totalMinor == math.MinInt64 {
+		return nil, fmt.Errorf("total minor units %d overflows signed allocation", totalMinor)
+	}
+	if totalMinor >= 0 {
+		return AllocateExactWeights(totalMinor, weights)
+	}
+	pos, err := AllocateExactWeights(-totalMinor, weights)
+	if err != nil {
+		return nil, err
+	}
+	neg := make(map[string]int64, len(pos))
+	for k, v := range pos {
+		neg[k] = -v
+	}
+	return neg, nil
+}
+
 // AllocateFloatWeights splits totalMinor across keys proportionally to non-negative
 // finite float64 weights using exact big.Rat decimal parsing and largest-remainder
 // rounding. Leftover minor units go to keys with the largest exact remainders,

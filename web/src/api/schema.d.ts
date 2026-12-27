@@ -2044,14 +2044,17 @@ export interface components {
         };
         ExpenseItemDTO: {
             /**
-             * @description How the item is allocated: 'assigned' (default, split across assigned_user_ids or group rule) or 'proportional' (fees, shipping, CRV allocated proportionally across assigned items; assigned_user_ids must be empty)
+             * @description How the item is allocated: 'assigned' (default, split across assigned_user_ids or group rule) or 'proportional' (fees, shipping, CRV, or negative coupons/discounts allocated proportionally across assigned items; assigned_user_ids must be empty)
              * @enum {string}
              */
             allocation_mode?: "assigned" | "proportional";
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Line total in minor units. Must be non-negative for 'assigned' items; may be negative for 'proportional' discounts/coupons
+             */
             amount_minor: number;
             assigned_user_ids?: string[] | null;
-            /** @description Optional category override matching the group's categories (empty inherits parent expense category) */
+            /** @description Optional category override matching the group's categories (empty inherits parent expense category; must be empty on negative proportional items) */
             category?: string;
             id?: string;
             name: string;

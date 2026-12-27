@@ -47,10 +47,11 @@ var maxLedgerBig = big.NewInt(ledger.MaxLedgerAmountMinor)
 
 // LineItem represents a single extracted line item from a receipt image.
 type LineItem struct {
-	Name        string `json:"name"`
-	AmountMinor int64  `json:"amount_minor"`
-	Quantity    int    `json:"quantity"`
-	Category    string `json:"category,omitempty"`
+	Name           string `json:"name"`
+	AmountMinor    int64  `json:"amount_minor"`
+	Quantity       int    `json:"quantity"`
+	Category       string `json:"category,omitempty"`
+	AllocationMode string `json:"allocation_mode,omitempty"`
 }
 
 // ExtractionResult is the structured output returned by a receipt extractor.
@@ -222,8 +223,7 @@ func receiptResponseSchema(allowedCategories []string) *genai.Schema {
 						},
 						"amount_minor": {
 							Type:        genai.TypeInteger,
-							Minimum:     &minZero,
-							Description: "Line total in integer USD cents (non-negative).",
+							Description: "Line total in integer USD cents. Non-negative for regular items; negative ONLY for receipt-wide/cart-wide proportional discounts or coupons (with allocation_mode='proportional' and no category).",
 						},
 						"quantity": {
 							Type:        genai.TypeInteger,
@@ -231,6 +231,11 @@ func receiptResponseSchema(allowedCategories []string) *genai.Schema {
 							Description: "Item quantity (integer >= 1).",
 						},
 						"category": itemCatSchema,
+						"allocation_mode": {
+							Type:        genai.TypeString,
+							Enum:        []string{"assigned", "proportional"},
+							Description: "Use 'assigned' (default) for regular items, or 'proportional' for receipt-wide fees, shipping, or discounts/coupons.",
+						},
 					},
 					Required: []string{"name", "amount_minor", "quantity"},
 				},
@@ -262,9 +267,9 @@ func (s *Scanner) callGemini(ctx context.Context, req ExtractRequest) ([]byte, e
 	}
 
 	autoCont := false
-	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from this receipt image. Do not invent tax or tip if absent; use 0. Ensure sum(items.amount_minor) + tax_minor + tip_minor matches total_minor (apply printed line-item discounts directly to the corresponding item amounts)."
+	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from this receipt image. Do not invent tax or tip if absent; use 0. Ensure sum(items.amount_minor) + tax_minor + tip_minor matches total_minor: keep item-specific discounts folded directly into the corresponding item's amount_minor, and for receipt-wide/cart-wide coupons or discounts emit a negative amount_minor line item with allocation_mode='proportional' and no category. Regular items use allocation_mode='assigned'."
 	if len(req.Categories) > 0 {
-		prompt += " For each line item, suggest a category chosen strictly from these allowed group categories: " + strings.Join(req.Categories, ", ") + "."
+		prompt += " For each non-discount line item, suggest a category chosen strictly from these allowed group categories: " + strings.Join(req.Categories, ", ") + "."
 	}
 	contents := []*genai.Content{
 		genai.NewContentFromParts([]*genai.Part{
@@ -395,7 +400,11 @@ func NormalizeAndCheckWithCategories(res ExtractionResult, history map[string][]
 		if name == "" {
 			name = "Item"
 		}
-		if it.AmountMinor < 0 {
+		mode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))
+		if !mode.Valid() {
+			mode = ledger.ItemAllocationAssigned
+		}
+		if it.AmountMinor < 0 && mode != ledger.ItemAllocationProportional {
 			warnings = appendUnique(warnings, fmt.Sprintf("Skipped negative line item %q (%s) — discounts should be adjusted manually.", name, ledger.FormatMinor(it.AmountMinor)))
 			continue
 		}
@@ -403,6 +412,9 @@ func NormalizeAndCheckWithCategories(res ExtractionResult, history map[string][]
 		if amt > ledger.MaxLedgerAmountMinor {
 			warnings = appendUnique(warnings, fmt.Sprintf("Line item %q amount exceeded maximum ledger limit and was capped.", name))
 			amt = ledger.MaxLedgerAmountMinor
+		} else if amt < -ledger.MaxLedgerAmountMinor {
+			warnings = appendUnique(warnings, fmt.Sprintf("Line item %q discount exceeded maximum ledger limit and was capped.", name))
+			amt = -ledger.MaxLedgerAmountMinor
 		}
 		qty := it.Quantity
 		if qty < 1 {
@@ -412,7 +424,10 @@ func NormalizeAndCheckWithCategories(res ExtractionResult, history map[string][]
 			qty = maxItemQuantity
 		}
 		itemCat := ""
-		if strings.TrimSpace(it.Category) != "" {
+		if amt < 0 {
+			// Negative proportional discounts spread across assigned item categories and cannot carry an explicit category.
+			itemCat = ""
+		} else if strings.TrimSpace(it.Category) != "" {
 			if len(groupCategories) > 0 {
 				if resolved, err := ledger.CanonicalizeItemCategory(it.Category, parentCategory, groupCategories); err == nil {
 					itemCat = resolved
@@ -421,11 +436,16 @@ func NormalizeAndCheckWithCategories(res ExtractionResult, history map[string][]
 				itemCat = resolved
 			}
 		}
+		outAllocMode := ""
+		if mode == ledger.ItemAllocationProportional {
+			outAllocMode = string(ledger.ItemAllocationProportional)
+		}
 		cleanItems = append(cleanItems, LineItem{
-			Name:        name,
-			AmountMinor: amt,
-			Quantity:    qty,
-			Category:    itemCat,
+			Name:           name,
+			AmountMinor:    amt,
+			Quantity:       qty,
+			Category:       itemCat,
+			AllocationMode: outAllocMode,
 		})
 		itemSum.Add(itemSum, big.NewInt(amt))
 	}

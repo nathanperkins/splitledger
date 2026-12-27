@@ -310,3 +310,33 @@ func TestScannerItemCategoryNormalizationAndSchema(t *testing.T) {
 		t.Fatalf("expected invalid category cleared, got %q", collapsed.Items[2].Category)
 	}
 }
+
+func TestNormalizeNegativeProportionalDiscount(t *testing.T) {
+	res := ExtractionResult{
+		Merchant:   "Target",
+		ParserMode: ModeGemini,
+		Items: []LineItem{
+			{Name: "Toaster", AmountMinor: 4000, Quantity: 1, Category: "Household"},
+			{Name: "Cart Coupon", AmountMinor: -1000, Quantity: 1, Category: "Household", AllocationMode: "proportional"},
+			{Name: "Bad Discount", AmountMinor: -500, Quantity: 1, AllocationMode: "assigned"},
+		},
+		TaxMinor:   300,
+		TotalMinor: 3300,
+	}
+	out := NormalizeAndCheckWithCategories(res, nil, []string{"Household", "Groceries"}, "")
+	if len(out.Items) != 2 {
+		t.Fatalf("got %d items (%+v), want 2 (Toaster + proportional Cart Coupon)", len(out.Items), out.Items)
+	}
+	if out.Items[0].AllocationMode != "" {
+		t.Fatalf("expected default assigned allocation_mode omitted on Toaster, got %q", out.Items[0].AllocationMode)
+	}
+	if out.Items[1].Name != "Cart Coupon" || out.Items[1].AmountMinor != -1000 || out.Items[1].AllocationMode != "proportional" || out.Items[1].Category != "" {
+		t.Fatalf("unexpected Cart Coupon item: %+v", out.Items[1])
+	}
+	if !hasWarningSubstring(out.Warnings, "skipped negative line item") {
+		t.Fatalf("expected warning for skipped negative assigned item, got %v", out.Warnings)
+	}
+	if hasWarningSubstring(out.Warnings, "differ from printed total") {
+		t.Fatalf("expected exact total match with Cart Coupon (4000-1000+300=3300), got %v", out.Warnings)
+	}
+}

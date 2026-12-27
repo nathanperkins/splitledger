@@ -1,3 +1,5 @@
+import { allocateSignedExactBigInt } from './money.ts';
+
 export const DEFAULT_TAG_ICON = '🧾';
 
 export const MAX_CATEGORY_ICON_RUNES = 32;
@@ -128,49 +130,6 @@ export interface CategorySliceSummary {
   amount_minor: number;
 }
 
-function allocateIntegerWeights(
-  totalMinor: number,
-  weights: Readonly<Record<string, number>>,
-): Record<string, number> {
-  const entries = Object.entries(weights);
-  if (entries.length === 0) {
-    return {};
-  }
-  let sumW = 0n;
-  for (const [, w] of entries) {
-    if (w > 0) {
-      sumW += BigInt(Math.round(w));
-    }
-  }
-  if (sumW <= 0n || totalMinor <= 0) {
-    return Object.fromEntries(entries.map(([k]) => [k, 0]));
-  }
-  const totalBig = BigInt(totalMinor);
-  const out: Record<string, number> = {};
-  const remainders: Array<{ key: string; rem: bigint }> = [];
-  let assigned = 0n;
-  for (const [key, w] of entries) {
-    const wBig = w > 0 ? BigInt(Math.round(w)) : 0n;
-    const num = totalBig * wBig;
-    const q = num / sumW;
-    const r = num % sumW;
-    out[key] = Number(q);
-    assigned += q;
-    remainders.push({ key, rem: r });
-  }
-  remainders.sort((a, b) => {
-    if (b.rem !== a.rem) {
-      return b.rem > a.rem ? 1 : -1;
-    }
-    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-  });
-  const leftover = Number(totalBig - assigned);
-  for (let i = 0; i < leftover; i += 1) {
-    out[remainders[i].key] = (out[remainders[i].key] ?? 0) + 1;
-  }
-  return out;
-}
-
 /**
  * Computes exact per-category slices (with single-pass netted proportional allocation
  * for tax, tip, and uncategorized proportional items matching the Go backend) for a
@@ -199,12 +158,15 @@ export function computeDraftCategoryBreakdown(
   let uncatPropSum = 0;
 
   for (const it of items) {
-    if (!Number.isFinite(it.amountMinor) || it.amountMinor < 0) {
+    if (!Number.isFinite(it.amountMinor)) {
       return [];
     }
     const mode = it.allocationMode ?? 'assigned';
     if (mode === 'proportional') {
       const rawPropCat = (it.category ?? '').trim();
+      if (it.amountMinor < 0 && rawPropCat) {
+        return [];
+      }
       if (rawPropCat) {
         const low = rawPropCat.toLowerCase();
         let canon = canonByLower.get(low);
@@ -217,6 +179,9 @@ export function computeDraftCategoryBreakdown(
         uncatPropSum += it.amountMinor;
       }
       continue;
+    }
+    if (it.amountMinor < 0) {
+      return [];
     }
     const rawCat = (it.category ?? '').trim() || effParent;
     const low = rawCat.toLowerCase();
@@ -242,14 +207,21 @@ export function computeDraftCategoryBreakdown(
 
   const weights = subSum > 0 ? subByCat : countByCat;
   const propNet = Math.max(0, taxMinor) + Math.max(0, tipMinor) + uncatPropSum;
-  const propAlloc = allocateIntegerWeights(propNet, weights);
+  const bigintWeights: Record<string, bigint> = {};
+  for (const [k, w] of Object.entries(weights)) {
+    bigintWeights[k] = w > 0 ? BigInt(Math.round(w)) : 0n;
+  }
+  const propAlloc = allocateSignedExactBigInt(BigInt(propNet), bigintWeights);
 
-  return allCats
-    .map((cat) => ({
-      category: cat,
-      amount_minor:
-        (subByCat[cat] ?? 0) + (propAlloc[cat] ?? 0) + (explicitPropByCat[cat] ?? 0),
-    }))
+  const slices = allCats.map((cat) => ({
+    category: cat,
+    amount_minor:
+      (subByCat[cat] ?? 0) + Number(propAlloc[cat] ?? 0n) + (explicitPropByCat[cat] ?? 0),
+  }));
+  if (slices.some((sl) => sl.amount_minor < 0)) {
+    return [];
+  }
+  return slices
     .filter((sl) => sl.amount_minor > 0)
     .sort((a, b) => {
       if (b.amount_minor !== a.amount_minor) {

@@ -298,4 +298,62 @@ describe('expenseDiff line items, tax, and tip', () => {
       ['payee', 'description', 'date', 'category'],
     );
   });
+
+  it('diffs allocation_mode changes and treats omitted legacy mode as assigned', () => {
+    const legacyNoDiff = buildExpenseDiffLines(
+      JSON.stringify({
+        amount_minor: 5000,
+        currency: 'USD',
+        items: [{ id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1 }],
+      }),
+      JSON.stringify({
+        amount_minor: 5000,
+        currency: 'USD',
+        items: [{ id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1, allocation_mode: 'assigned' }],
+      }),
+    );
+    assert.equal(legacyNoDiff.length, 0);
+
+    const modeChanged = buildExpenseDiffLines(
+      JSON.stringify({
+        amount_minor: 6000,
+        currency: 'USD',
+        items: [
+          { id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1 },
+          { id: 'i2', name: 'Shipping', amount_minor: 1000, quantity: 1 },
+        ],
+      }),
+      JSON.stringify({
+        amount_minor: 6000,
+        currency: 'USD',
+        items: [
+          { id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1 },
+          { id: 'i2', name: 'Shipping', amount_minor: 1000, quantity: 1, allocation_mode: 'proportional' },
+        ],
+      }),
+    );
+    const itemsLine = modeChanged.find((l) => l.key === 'items');
+    assert.ok(itemsLine);
+    assert.match(itemsLine.value, /Shipping: assigned → proportional/);
+
+    const negCoupon = buildExpenseDiffLines(
+      JSON.stringify({
+        amount_minor: 5000,
+        currency: 'USD',
+        items: [{ id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1 }],
+      }),
+      JSON.stringify({
+        amount_minor: 4000,
+        currency: 'USD',
+        items: [
+          { id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1 },
+          { id: 'c1', name: 'Coupon', amount_minor: -1000, quantity: 1, allocation_mode: 'proportional' },
+        ],
+      }),
+    );
+    const couponLine = negCoupon.find((l) => l.key === 'items');
+    assert.ok(couponLine);
+    assert.match(couponLine.value, /\+Coupon \(-\$10\.00\)/);
+  });
 });
+

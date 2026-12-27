@@ -118,10 +118,13 @@ export function computeSingleItemDefaultMinor(
 ): number {
   const { parentSubtotal, propNet } = splitParentSubtotalAndPropNet(expense);
   const retSub = roundHalfUpRatio(item.amount_minor, returnQty, item.quantity);
-  const extra =
-    parentSubtotal > 0 && propNet > 0 && retSub > 0
-      ? roundHalfUpRatio(propNet, retSub, parentSubtotal)
-      : 0;
+  let extra = 0;
+  if (parentSubtotal > 0 && propNet !== 0 && retSub > 0) {
+    extra =
+      propNet > 0
+        ? roundHalfUpRatio(propNet, retSub, parentSubtotal)
+        : -roundHalfUpRatio(-propNet, retSub, parentSubtotal);
+  }
   return retSub + extra;
 }
 
@@ -165,10 +168,13 @@ export function computeItemsRefundPreview(
   }
 
   const remainingRefundableMinor = computeRemainingRefundableMinor(expense);
-  const extraTotal =
-    parentSubtotal > 0 && propNet > 0 && selectedSubTotal > 0
-      ? roundHalfUpRatio(propNet, selectedSubTotal, parentSubtotal)
-      : 0;
+  let extraTotal = 0;
+  if (parentSubtotal > 0 && propNet !== 0 && selectedSubTotal > 0) {
+    extraTotal =
+      propNet > 0
+        ? roundHalfUpRatio(propNet, selectedSubTotal, parentSubtotal)
+        : -roundHalfUpRatio(-propNet, selectedSubTotal, parentSubtotal);
+  }
   const rawDefaultTotal = selectedSubTotal + extraTotal;
   const cappedByRemaining = rawDefaultTotal > remainingRefundableMinor;
   const defaultTotal = cappedByRemaining ? remainingRefundableMinor : rawDefaultTotal;
@@ -213,6 +219,18 @@ export function computeItemsRefundPreview(
         creditedByUser: {},
         itemAmounts: {},
         error: `Refund amount (${formatMinor(rawDefaultTotal, cur)}) exceeds remaining refundable balance (${zeroStr}).`,
+      };
+    }
+    if (rawDefaultTotal <= 0) {
+      return {
+        amountMinor: 0,
+        defaultAmountMinor: defaultTotal,
+        rawDefaultAmountMinor: rawDefaultTotal,
+        cappedByRemaining,
+        remainingRefundableMinor,
+        creditedByUser: {},
+        itemAmounts: {},
+        error: 'Computed refund is non-positive due to proportional discounts; enter an explicit refund amount.',
       };
     }
     if (targetAmount <= 0) {

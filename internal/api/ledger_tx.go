@@ -40,11 +40,11 @@ type ExpenseCategorySliceDTO struct {
 type ExpenseItemDTO struct {
 	ID              string   `json:"id,omitempty" maxLength:"128"`
 	Name            string   `json:"name" minLength:"1" maxLength:"200"`
-	AmountMinor     int64    `json:"amount_minor" minimum:"0"`
+	AmountMinor     int64    `json:"amount_minor" doc:"Line total in minor units. Must be non-negative for 'assigned' items; may be negative for 'proportional' discounts/coupons"`
 	Quantity        int      `json:"quantity" minimum:"1"`
 	AssignedUserIDs []string `json:"assigned_user_ids" maxItems:"50" required:"false"`
-	Category        string   `json:"category,omitempty" maxLength:"40" doc:"Optional category override matching the group's categories (empty inherits parent expense category)"`
-	AllocationMode  string   `json:"allocation_mode,omitempty" enum:"assigned,proportional" doc:"How the item is allocated: 'assigned' (default, split across assigned_user_ids or group rule) or 'proportional' (fees, shipping, CRV allocated proportionally across assigned items; assigned_user_ids must be empty)"`
+	Category        string   `json:"category,omitempty" maxLength:"40" doc:"Optional category override matching the group's categories (empty inherits parent expense category; must be empty on negative proportional items)"`
+	AllocationMode  string   `json:"allocation_mode,omitempty" enum:"assigned,proportional" doc:"How the item is allocated: 'assigned' (default, split across assigned_user_ids or group rule) or 'proportional' (fees, shipping, CRV, or negative coupons/discounts allocated proportionally across assigned items; assigned_user_ids must be empty)"`
 }
 
 // ReactionGroupDTO aggregates reactions of a single emoji on an expense or comment.
@@ -229,6 +229,7 @@ type expenseAuditItem struct {
 	Quantity        int      `json:"quantity,omitempty"`
 	AssignedUserIDs []string `json:"assigned_user_ids,omitempty"`
 	Category        string   `json:"category,omitempty"`
+	AllocationMode  string   `json:"allocation_mode,omitempty"`
 }
 
 type expenseAuditState struct {
@@ -275,6 +276,14 @@ func normalizeAuditUserIDs(ids []string) []string {
 	return slices.Compact(out)
 }
 
+func auditAllocationMode(raw string) string {
+	norm := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(raw)))
+	if norm == ledger.ItemAllocationAssigned {
+		return ""
+	}
+	return string(norm)
+}
+
 func expenseItemsSQLToAudit(rows []sqlc.ExpenseItem) []expenseAuditItem {
 	if len(rows) == 0 {
 		return nil
@@ -288,6 +297,7 @@ func expenseItemsSQLToAudit(rows []sqlc.ExpenseItem) []expenseAuditItem {
 			Quantity:        int(it.Quantity),
 			AssignedUserIDs: normalizeAuditUserIDs(parseStringSliceJSON(it.AssignedUserIdsJson)),
 			Category:        strings.TrimSpace(it.Category),
+			AllocationMode:  auditAllocationMode(it.AllocationMode),
 		})
 	}
 	return out
@@ -306,6 +316,7 @@ func expenseItemsDTOToAudit(items []ExpenseItemDTO) []expenseAuditItem {
 			Quantity:        it.Quantity,
 			AssignedUserIDs: normalizeAuditUserIDs(it.AssignedUserIDs),
 			Category:        strings.TrimSpace(it.Category),
+			AllocationMode:  auditAllocationMode(it.AllocationMode),
 		})
 	}
 	return out
@@ -1027,6 +1038,26 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 		if utf8.RuneCountInString(name) > maxExpenseItemName {
 			return fmt.Errorf("item %d (%q) name must be at most %d characters", i, name, maxExpenseItemName)
 		}
+		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))
+		if !allocMode.Valid() {
+			return fmt.Errorf("item %d (%q) has invalid allocation_mode %q", i, name, it.AllocationMode)
+		}
+		if allocMode == ledger.ItemAllocationProportional {
+			if it.AmountMinor < -ledger.MaxLedgerAmountMinor || it.AmountMinor > ledger.MaxLedgerAmountMinor {
+				return fmt.Errorf("proportional item %d (%q) amount_minor out of allowed range", i, name)
+			}
+			if len(it.AssignedUserIDs) > 0 {
+				return fmt.Errorf("proportional item %d (%q) cannot include assigned_user_ids", i, name)
+			}
+			if it.AmountMinor < 0 && strings.TrimSpace(it.Category) != "" {
+				return fmt.Errorf("negative proportional item %d (%q) cannot have an explicit category", i, name)
+			}
+			if it.Quantity < 1 || it.Quantity > maxExpenseItemQty {
+				return fmt.Errorf("item %d (%q) quantity must be between 1 and %d", i, name, maxExpenseItemQty)
+			}
+			hasProportional = true
+			continue
+		}
 		if it.AmountMinor < 0 {
 			return fmt.Errorf("item %d (%q) amount_minor must be non-negative, got %d", i, name, it.AmountMinor)
 		}
@@ -1035,17 +1066,6 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 		}
 		if it.Quantity < 1 || it.Quantity > maxExpenseItemQty {
 			return fmt.Errorf("item %d (%q) quantity must be between 1 and %d", i, name, maxExpenseItemQty)
-		}
-		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))
-		if !allocMode.Valid() {
-			return fmt.Errorf("item %d (%q) has invalid allocation_mode %q", i, name, it.AllocationMode)
-		}
-		if allocMode == ledger.ItemAllocationProportional {
-			if len(it.AssignedUserIDs) > 0 {
-				return fmt.Errorf("proportional item %d (%q) cannot include assigned_user_ids", i, name)
-			}
-			hasProportional = true
-			continue
 		}
 		if it.AmountMinor > 0 {
 			assignedOK = true

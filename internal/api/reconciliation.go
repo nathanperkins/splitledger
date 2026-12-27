@@ -1005,7 +1005,7 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 	rows, err := sqlDB.QueryContext(
 		ctx,
 		`SELECT e.id, e.group_id, e.split_mode, e.amount_minor, e.tax_minor, e.tip_minor,
-		        i.id, i.amount_minor, i.quantity, i.allocation_mode, i.assigned_user_ids_json
+		        i.id, i.amount_minor, i.quantity, i.allocation_mode, i.assigned_user_ids_json, i.category
 		 FROM expenses e
 		 INNER JOIN expense_items i ON i.expense_id = e.id
 		 WHERE e.deleted_at IS NULL
@@ -1077,12 +1077,12 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 
 	for rows.Next() {
 		var (
-			expID, groupID, mode, itemID string
-			allocModeRaw, assignedJSON   string
-			amount, tax, tip, itemAmt    int64
-			itemQty                      int64
+			expID, groupID, mode, itemID        string
+			allocModeRaw, assignedJSON, itemCat string
+			amount, tax, tip, itemAmt           int64
+			itemQty                             int64
 		)
-		if err := rows.Scan(&expID, &groupID, &mode, &amount, &tax, &tip, &itemID, &itemAmt, &itemQty, &allocModeRaw, &assignedJSON); err != nil {
+		if err := rows.Scan(&expID, &groupID, &mode, &amount, &tax, &tip, &itemID, &itemAmt, &itemQty, &allocModeRaw, &assignedJSON, &itemCat); err != nil {
 			return ReconciliationCheckResultDTO{}, nil, err
 		}
 		if !hasCur || expID != curExpID {
@@ -1099,7 +1099,9 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 			hasProp = false
 			assignedOK = false
 		}
-		if itemAmt < 0 {
+		rawAllocMode := ledger.ItemAllocationMode(allocModeRaw)
+		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(allocModeRaw)))
+		if itemAmt < 0 && rawAllocMode != ledger.ItemAllocationProportional {
 			hasNeg = true
 			acc.add(reconciliationFinding{
 				fingerprint: "expense_items_sum:negative_item:" + itemID,
@@ -1120,8 +1122,6 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 				actualMinor: int64Ptr(itemQty),
 			})
 		}
-		rawAllocMode := ledger.ItemAllocationMode(allocModeRaw)
-		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(allocModeRaw)))
 		if !rawAllocMode.Valid() {
 			acc.add(reconciliationFinding{
 				fingerprint: "expense_items_sum:invalid_alloc_mode:" + itemID,
@@ -1141,6 +1141,16 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 					summary:     fmt.Sprintf("expense %s proportional item %s has non-empty assigned_user_ids", expID, itemID),
 				})
 			}
+			if itemAmt < 0 && strings.TrimSpace(itemCat) != "" {
+				catHash := shortHash(strings.ToLower(strings.TrimSpace(itemCat)))
+				acc.add(reconciliationFinding{
+					fingerprint: "expense_items_sum:neg_prop_category:" + itemID,
+					severity:    ReconciliationSeverityError,
+					groupID:     strPtr(groupID),
+					entityID:    strPtr(expID),
+					summary:     fmt.Sprintf("expense %s negative proportional item %s has non-empty category (hash=%s)", expID, itemID, catHash),
+				})
+			}
 		} else if itemAmt > 0 {
 			assignedOK = true
 		}
@@ -1148,6 +1158,7 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 			ID:             itemID,
 			AmountMinor:    itemAmt,
 			Quantity:       int(itemQty),
+			Category:       itemCat,
 			AllocationMode: allocMode,
 		})
 	}

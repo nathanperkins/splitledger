@@ -568,6 +568,14 @@ func mcpFromHumaError(err error) (*mcp.CallToolResult, any, error) {
 var mcpDecimalRe = regexp.MustCompile(`^\d+(?:\.\d+)?$`)
 
 func parseMCPAmountRaw(raw any, currency string, allowZero bool) (int64, string, error) {
+	return parseMCPAmountRawInternal(raw, currency, allowZero, false)
+}
+
+func parseMCPSignedAmountRaw(raw any, currency string, allowZero bool) (int64, string, error) {
+	return parseMCPAmountRawInternal(raw, currency, allowZero, true)
+}
+
+func parseMCPAmountRawInternal(raw any, currency string, allowZero, allowNegative bool) (int64, string, error) {
 	curr, err := ledger.ValidateSupportedCurrency(currency)
 	if err != nil {
 		return 0, "", err
@@ -616,12 +624,33 @@ func parseMCPAmountRaw(raw any, currency string, allowZero bool) (int64, string,
 	if len(text) > 64 {
 		return 0, "", errors.New("invalid amount: exceeds maximum length of 64 characters")
 	}
-	if !mcpDecimalRe.MatchString(text) {
+
+	neg := false
+	numText := text
+	if allowNegative {
+		if strings.HasPrefix(numText, "-") {
+			neg = true
+			numText = strings.TrimSpace(numText[1:])
+		}
+		if curr == "JPY" {
+			switch {
+			case strings.HasPrefix(numText, "¥"):
+				numText = strings.TrimSpace(strings.TrimPrefix(numText, "¥"))
+			case strings.HasPrefix(numText, "￥"):
+				numText = strings.TrimSpace(strings.TrimPrefix(numText, "￥"))
+			}
+		} else if strings.HasPrefix(numText, "$") {
+			numText = strings.TrimSpace(strings.TrimPrefix(numText, "$"))
+		}
+		if !mcpDecimalRe.MatchString(numText) {
+			return 0, "", fmt.Errorf("invalid amount %q: must be a decimal number without commas or exponent (leading '-' allowed only for proportional discounts)", text)
+		}
+	} else if !mcpDecimalRe.MatchString(numText) {
 		return 0, "", fmt.Errorf("invalid amount %q: must be a non-negative decimal without sign, commas, or exponent", text)
 	}
 
 	exp := ledger.CurrencyMinorUnitExponent(curr)
-	intPart, fracPart, hasDot := strings.Cut(text, ".")
+	intPart, fracPart, hasDot := strings.Cut(numText, ".")
 	if len(strings.TrimLeft(intPart, "0")) > 18 {
 		return 0, "", fmt.Errorf("invalid amount %q: integer part exceeds maximum of 18 digits", text)
 	}
@@ -647,14 +676,17 @@ func parseMCPAmountRaw(raw any, currency string, allowZero bool) (int64, string,
 		return 0, "", fmt.Errorf("amount %q overflows allowed range", text)
 	}
 	minor := scaledBig.Int64()
-	if allowZero {
-		if minor < 0 || minor > ledger.MaxLedgerAmountMinor {
-			return 0, "", fmt.Errorf("amount %q is out of ledger bounds", text)
-		}
-	} else {
-		if minor <= 0 || minor > ledger.MaxLedgerAmountMinor {
-			return 0, "", fmt.Errorf("amount %q must be greater than zero and within ledger bounds", text)
-		}
+	if minor > ledger.MaxLedgerAmountMinor {
+		return 0, "", fmt.Errorf("amount %q is out of ledger bounds", text)
+	}
+	if neg && minor > 0 {
+		minor = -minor
+	}
+	if !allowZero && minor == 0 {
+		return 0, "", fmt.Errorf("amount %q must be greater than zero and within ledger bounds", text)
+	}
+	if !allowNegative && minor < 0 {
+		return 0, "", fmt.Errorf("amount %q is out of ledger bounds", text)
 	}
 	return minor, curr, nil
 }

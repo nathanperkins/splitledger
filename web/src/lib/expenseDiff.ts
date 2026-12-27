@@ -172,6 +172,7 @@ interface NormalizedAuditItem {
   quantity: number;
   assignedUserIds: string[];
   category: string;
+  allocationMode: 'assigned' | 'proportional';
 }
 
 function normalizeUserIdList(raw: unknown): string[] {
@@ -210,13 +211,16 @@ function normalizeAuditItemList(raw: unknown): NormalizedAuditItem[] {
     const quantity = rawQty !== null && rawQty >= 1 ? Math.trunc(rawQty) : 1;
     const assignedUserIds = normalizeUserIdList(entry.assigned_user_ids);
     const category = nonEmptyStr(entry.category) ?? '';
-    out.push({ id, name, amountMinor, quantity, assignedUserIds, category });
+    const rawAlloc = (nonEmptyStr(entry.allocation_mode) ?? '').toLowerCase();
+    const allocationMode: 'assigned' | 'proportional' =
+      rawAlloc === 'proportional' ? 'proportional' : 'assigned';
+    out.push({ id, name, amountMinor, quantity, assignedUserIds, category, allocationMode });
   }
   return out;
 }
 
 function itemSignature(item: NormalizedAuditItem): string {
-  return `${item.name.toLowerCase()}\0${item.amountMinor}\0${item.quantity}\0${item.category.toLowerCase()}\0${item.assignedUserIds.join(',')}`;
+  return `${item.name.toLowerCase()}\0${item.amountMinor}\0${item.quantity}\0${item.category.toLowerCase()}\0${item.allocationMode}\0${item.assignedUserIds.join(',')}`;
 }
 
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
@@ -376,6 +380,9 @@ function buildItemDiffParts(
     }
     if (b.category !== a.category) {
       changes.push(`category ${formatOrEmpty(b.category, '(none)')} → ${formatOrEmpty(a.category, '(none)')}`);
+    }
+    if (b.allocationMode !== a.allocationMode) {
+      changes.push(`${b.allocationMode} → ${a.allocationMode}`);
     }
     if (!sameStringArray(b.assignedUserIds, a.assignedUserIds)) {
       changes.push(formatAssigneeDiff(b.assignedUserIds, a.assignedUserIds, members));
