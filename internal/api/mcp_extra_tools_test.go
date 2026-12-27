@@ -1013,8 +1013,8 @@ func TestMCPUpdateAndDeleteRefunds(t *testing.T) {
 		"group_id":   groupID,
 		"refund_ids": []string{settledRfID},
 	})
-	if confDelRes.IsError {
-		t.Fatalf("delete_refunds on settled refund expected per-item conflict, got isError=true body=%+v", confDelBody)
+	if !confDelRes.IsError || confDelBody["status"] != "failed" {
+		t.Fatalf("delete_refunds on settled refund expected isError=true status=failed, got isError=%v body=%+v", confDelRes.IsError, confDelBody)
 	}
 	c0 := confDelBody["results"].([]any)[0].(map[string]any)
 	if c0["status"] != "failed" || c0["error"] != "conflict" {
@@ -1598,8 +1598,8 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 			"group_id": groupID,
 			"updates":  []map[string]any{{"refund_id": oldRfID, "note": "should fail window"}},
 		})
-		if updOldRes.IsError {
-			t.Fatalf("update_refunds failed: %+v", updOldBody)
+		if !updOldRes.IsError || updOldBody["status"] != "outside_mcp_window" {
+			t.Fatalf("update_refunds expected isError=true status=outside_mcp_window, got isError=%v body=%+v", updOldRes.IsError, updOldBody)
 		}
 		u0 := updOldBody["results"].([]any)[0].(map[string]any)
 		if u0["status"] != "outside_mcp_window" || u0["url"] != wantLedgerURL {
@@ -1609,8 +1609,8 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 			"group_id":   groupID,
 			"refund_ids": []string{oldRfID},
 		})
-		if delOldRes.IsError {
-			t.Fatalf("delete_refunds failed: %+v", delOldBody)
+		if !delOldRes.IsError || delOldBody["status"] != "outside_mcp_window" {
+			t.Fatalf("delete_refunds expected isError=true status=outside_mcp_window, got isError=%v body=%+v", delOldRes.IsError, delOldBody)
 		}
 		d0 := delOldBody["results"].([]any)[0].(map[string]any)
 		if d0["status"] != "outside_mcp_window" || d0["url"] != wantLedgerURL {
@@ -1675,8 +1675,8 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 				},
 			}},
 		})
-		if misRes.IsError {
-			t.Fatalf("mismatched custom_credits expected per-item failure, got %+v", misBody)
+		if !misRes.IsError || misBody["status"] != "failed" {
+			t.Fatalf("mismatched custom_credits expected isError=true status=failed, got isError=%v body=%+v", misRes.IsError, misBody)
 		}
 		if misR0 := misBody["results"].([]any)[0].(map[string]any); misR0["status"] != "failed" || misR0["error"] != "validation_error" {
 			t.Fatalf("expected validation_error on custom_credits sum mismatch, got %+v", misR0)
@@ -1693,7 +1693,7 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 				},
 			}},
 		})
-		if dupMemRes.IsError {
+		if !dupMemRes.IsError || dupMemBody["status"] != "failed" {
 			t.Fatalf("dup member custom_credits expected per-item failure, got %+v", dupMemBody)
 		}
 		if dmR0 := dupMemBody["results"].([]any)[0].(map[string]any); dmR0["status"] != "failed" || dmR0["error"] != "validation_error" {
@@ -1720,7 +1720,7 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 			"group_id": groupID,
 			"updates":  []map[string]any{{"refund_id": fullRfID, "amount": "10.00"}},
 		})
-		if fullAmtRes.IsError {
+		if !fullAmtRes.IsError || fullAmtBody["status"] != "failed" {
 			t.Fatalf("full refund amount update expected per-item error, got %+v", fullAmtBody)
 		}
 		if faR0 := fullAmtBody["results"].([]any)[0].(map[string]any); faR0["status"] != "failed" || faR0["error"] != "validation_error" {
@@ -1764,7 +1764,7 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 			"group_id": groupID,
 			"updates":  []map[string]any{{"refund_id": itemsRfID, "amount": "3.00"}},
 		})
-		if itemsAmtRes.IsError {
+		if !itemsAmtRes.IsError || itemsAmtBody["status"] != "failed" {
 			t.Fatalf("items refund amount update expected per-item error, got %+v", itemsAmtBody)
 		}
 		if iaR0 := itemsAmtBody["results"].([]any)[0].(map[string]any); iaR0["status"] != "failed" || iaR0["error"] != "validation_error" {
@@ -1801,7 +1801,7 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 			"group_id": groupID,
 			"updates":  []map[string]any{{"refund_id": pendRfID, "status": "confirmed"}},
 		})
-		if confDelParentRes.IsError {
+		if !confDelParentRes.IsError || confDelParentBody["status"] != "failed" {
 			t.Fatalf("confirm refund on deleted parent expected per-item conflict, got %+v", confDelParentBody)
 		}
 		if cdR0 := confDelParentBody["results"].([]any)[0].(map[string]any); cdR0["status"] != "failed" || cdR0["error"] != "conflict" {

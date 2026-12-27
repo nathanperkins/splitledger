@@ -234,8 +234,8 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 			{"rule_id": ruleID, "amount": "90.00"},
 		},
 	})
-	if mismatchRes.IsError {
-		t.Fatalf("expected per-item failure envelope (isError=false), got %+v", mismatchBody)
+	if !mismatchRes.IsError || mismatchBody["status"] != "failed" {
+		t.Fatalf("expected isError=true status=failed envelope, got isError=%v body=%+v", mismatchRes.IsError, mismatchBody)
 	}
 	mismatchItem := firstBatchResult(t, mismatchBody)
 	if mismatchItem["status"] != "failed" || mismatchItem["error"] != "validation_error" {
@@ -353,8 +353,8 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 		"group_id": groupID,
 		"rule_ids": []string{ruleID},
 	})
-	if stopAgainRes.IsError {
-		t.Fatalf("expected per-item conflict envelope, got %+v", stopAgainBody)
+	if !stopAgainRes.IsError || stopAgainBody["status"] != "failed" {
+		t.Fatalf("expected isError=true status=failed envelope, got isError=%v body=%+v", stopAgainRes.IsError, stopAgainBody)
 	}
 	if item := firstBatchResult(t, stopAgainBody); item["status"] != "failed" || item["error"] != "conflict" {
 		t.Fatalf("expected conflict on double stop, got %+v", item)
@@ -365,7 +365,7 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 			{"rule_id": ruleID, "amount": "90.00"},
 		},
 	})
-	if updStoppedRes.IsError {
+	if !updStoppedRes.IsError || updStoppedBody["status"] != "failed" {
 		t.Fatalf("expected per-item conflict envelope, got %+v", updStoppedBody)
 	}
 	if item := firstBatchResult(t, updStoppedBody); item["status"] != "failed" || item["error"] != "conflict" {
@@ -755,8 +755,8 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 			},
 		},
 	})
-	if atomicRes.IsError {
-		t.Fatalf("expected per-item outside_mcp_window envelope, got %+v", atomicBody)
+	if !atomicRes.IsError || atomicBody["status"] != "outside_mcp_window" {
+		t.Fatalf("expected isError=true status=outside_mcp_window envelope, got isError=%v body=%+v", atomicRes.IsError, atomicBody)
 	}
 	if atomicItem := firstBatchResult(t, atomicBody); atomicItem["status"] != "outside_mcp_window" || atomicItem["error"] != "outside_mcp_window" {
 		t.Fatalf("expected outside_mcp_window on create_recurring_bills item, got %+v", atomicItem)
@@ -857,7 +857,7 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 		{"stop_recurring_bills", map[string]any{"group_id": groupID, "rule_ids": []string{privRuleID}}},
 	} {
 		r, b := h.callTool(t, h.alexToken, tc.name, tc.args)
-		if r.IsError {
+		if !r.IsError || b["status"] != "failed" {
 			t.Fatalf("%s expected per-item not_found envelope, got %+v", tc.name, b)
 		}
 		if item := firstBatchResult(t, b); item["status"] != "failed" || item["error"] != "not_found" {
@@ -884,7 +884,7 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 			"group_id": groupID,
 			"bills":    []map[string]any{bill},
 		})
-		if r.IsError {
+		if !r.IsError || b["status"] != "failed" {
 			t.Fatalf("create_recurring_bills(%+v) expected per-item envelope, got isError=true body=%+v", bill, b)
 		}
 		if item := firstBatchResult(t, b); item["status"] != "failed" || item["error"] != "validation_error" {
@@ -946,7 +946,7 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 				},
 			},
 		})
-		if r.IsError {
+		if !r.IsError || b["status"] != "failed" {
 			t.Fatalf("create_recurring_bills %s expected per-item envelope, got %+v", tc.label, b)
 		}
 		if item := firstBatchResult(t, b); item["status"] != "failed" || item["error"] != tc.want {
@@ -1028,7 +1028,7 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 			{"payee": "Gym", "amount": "40.00", "paid_by": "Alex", "next_run_date": nextDue},
 		},
 	})
-	if ambigRes.IsError {
+	if !ambigRes.IsError || ambigBody["status"] != "failed" {
 		t.Fatalf("expected per-item validation_error envelope, got %+v", ambigBody)
 	}
 	ambigItem := firstBatchResult(t, ambigBody)
@@ -1108,8 +1108,8 @@ func TestMCPUpdateRecurringBillsTagSemantics(t *testing.T) {
 			"group_id": groupID,
 			"updates":  []map[string]any{tc.upd},
 		})
-		if r.IsError {
-			t.Fatalf("%s: expected per-item failure envelope, got %+v", tc.name, b)
+		if !r.IsError || b["status"] != "failed" {
+			t.Fatalf("%s: expected isError=true status=failed envelope, got isError=%v body=%+v", tc.name, r.IsError, b)
 		}
 		item := firstBatchResult(t, b)
 		if item["status"] != "failed" || item["error"] != "validation_error" {
@@ -1138,7 +1138,7 @@ func TestMCPUpdateRecurringBillsTagSemantics(t *testing.T) {
 		"group_id": groupID,
 		"updates":  []map[string]any{{"rule_id": fullRule, "tags_add": []string{"r20"}}},
 	})
-	if overRes.IsError {
+	if !overRes.IsError || overBody["status"] != "failed" {
 		t.Fatalf("over-limit tags_add unexpected tool error: %+v", overBody)
 	}
 	overItem := firstBatchResult(t, overBody)

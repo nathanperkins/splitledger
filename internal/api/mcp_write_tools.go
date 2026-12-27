@@ -156,7 +156,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "add_expenses",
 		Title:       "Add Expenses",
-		Description: "Creates 1 to 25 shared SplitLedger expenses in one group atomically per item with built-in duplicate detection (returns status \"possible_duplicate\" unless force is true). Omit both split_mode and splits to apply the group's default split rule; pass both together when overriding (equal mode requires splits[]). Supports optional string key/value metadata. Items/tax/tip require group currency.",
+		Description: "Creates 1 to 25 shared SplitLedger expenses in one group atomically per item with built-in duplicate detection (returns status \"possible_duplicate\" unless force is true; when 0 items are created due to duplicates or errors, isError is true and nothing was saved). Omit both split_mode and splits to apply the group's default split rule; pass both together when overriding (equal mode requires splits[]). Supports optional string key/value metadata. Items/tax/tip require group currency.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -1165,7 +1165,7 @@ func (s *server) mcpAddExpenses(ctx context.Context, _ *mcp.CallToolRequest, in 
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -1175,6 +1175,12 @@ func (s *server) mcpAddExpenses(ctx context.Context, _ *mcp.CallToolRequest, in 
 			"failed":             failed,
 		},
 		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:      "created",
+		succeeded:         created,
+		possibleDuplicate: possibleDup,
+		failed:            failed,
+		total:             len(in.Expenses),
 	})
 }
 
@@ -1506,7 +1512,7 @@ func (s *server) mcpUpdateExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -1516,6 +1522,12 @@ func (s *server) mcpUpdateExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 			"failed":             failed,
 		},
 		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:  "updated",
+		succeeded:     updated,
+		outsideWindow: outsideWindow,
+		failed:        failed,
+		total:         len(in.Updates),
 	})
 }
 
@@ -1618,7 +1630,7 @@ func (s *server) mcpDeleteExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -1628,6 +1640,12 @@ func (s *server) mcpDeleteExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 			"failed":             failed,
 		},
 		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:  "deleted",
+		succeeded:     deleted,
+		outsideWindow: outsideWindow,
+		failed:        failed,
+		total:         len(expenseIDs),
 	})
 }
 
@@ -1785,7 +1803,7 @@ func (s *server) mcpRestoreExpenses(ctx context.Context, _ *mcp.CallToolRequest,
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -1796,6 +1814,12 @@ func (s *server) mcpRestoreExpenses(ctx context.Context, _ *mcp.CallToolRequest,
 			"failed":             failed,
 		},
 		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:  "restored",
+		succeeded:     restored + alreadyActive,
+		outsideWindow: outsideWindow,
+		failed:        failed,
+		total:         len(expenseIDs),
 	})
 }
 
@@ -2094,7 +2118,7 @@ func (s *server) mcpAddRefunds(ctx context.Context, _ *mcp.CallToolRequest, in m
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -2104,6 +2128,12 @@ func (s *server) mcpAddRefunds(ctx context.Context, _ *mcp.CallToolRequest, in m
 			"failed":             failed,
 		},
 		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:  "created",
+		succeeded:     created,
+		outsideWindow: outsideWindow,
+		failed:        failed,
+		total:         len(in.Refunds),
 	})
 }
 
