@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, type GroupDetailDTO, type InvitePreviewDTO } from '../api/client';
-import { formatEventDateWithYear } from '../lib/dates';
+import { formatEventDateTime } from '../lib/dates';
 
 export function InviteAcceptView({
   token,
@@ -137,7 +137,7 @@ export function InviteAcceptView({
                   </div>
                   <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
                     Invited by <strong>{preview.invited_by_name}</strong> · Expires{' '}
-                    {formatEventDateWithYear(preview.expires_at)}
+                    {formatEventDateTime(preview.expires_at)}
                   </p>
                 </div>
 

@@ -1,17 +1,35 @@
 import {
+  formatEventDateTime,
   formatEventDateWithYear,
+  formatEventTimeRange,
   formatYearMonth,
   getDateBadgeParts,
+  isTimestampString,
 } from '../lib/dates';
 
-export function DateBadge({ date }: { date: string }) {
-  const { month, day, isoDate } = getDateBadgeParts(date);
-  const fullLabel = formatEventDateWithYear(date);
+export function DateBadge({
+  date,
+  rangeStart,
+}: {
+  date: string;
+  rangeStart?: string;
+}) {
+  const trimmedDate = date.trim();
+  const { month, day, isoDate } = getDateBadgeParts(trimmedDate);
+  const isTimestamp = isTimestampString(trimmedDate);
+  const trimmedRangeStart = rangeStart?.trim() ?? '';
+  const fullLabel = isTimestamp
+    ? trimmedRangeStart && isTimestampString(trimmedRangeStart)
+      ? formatEventTimeRange(trimmedRangeStart, trimmedDate)
+      : formatEventDateTime(trimmedDate)
+    : formatEventDateWithYear(trimmedDate);
+  const ariaLabel = fullLabel || (month && day ? `${month} ${day}` : trimmedDate);
   return (
     <time
       className="date-badge"
-      dateTime={isoDate || undefined}
-      aria-label={fullLabel || (month && day ? `${month} ${day}` : date)}
+      dateTime={isTimestamp ? trimmedDate : isoDate || undefined}
+      title={fullLabel || undefined}
+      aria-label={ariaLabel || undefined}
     >
       {month && (
         <span className="date-badge-month" aria-hidden="true">

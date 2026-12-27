@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api, type OAuthAppDTO } from '../api/client';
-import { formatEventDateWithYear } from '../lib/dates';
+import { formatEventDateTime } from '../lib/dates';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ModalDialog } from './ModalDialog';
 
@@ -338,19 +338,19 @@ export function ConnectedAppsDialog({
                         <dl className="connected-app-meta">
                           <div className="connected-app-meta-item">
                             <dt>Connected</dt>
-                            <dd>{formatEventDateWithYear(app.created_at)}</dd>
+                            <dd>{formatEventDateTime(app.created_at)}</dd>
                           </div>
                           <div className="connected-app-meta-item">
                             <dt>Last used</dt>
                             <dd>
                               {app.last_used_at
-                                ? formatEventDateWithYear(app.last_used_at)
+                                ? formatEventDateTime(app.last_used_at)
                                 : 'Never'}
                             </dd>
                           </div>
                           <div className="connected-app-meta-item">
                             <dt>Expires</dt>
-                            <dd>{formatEventDateWithYear(app.refresh_expires_at)}</dd>
+                            <dd>{formatEventDateTime(app.refresh_expires_at)}</dd>
                           </div>
                         </dl>
                         <button

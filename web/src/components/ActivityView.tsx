@@ -11,9 +11,10 @@ import {
 import {
   currentTimeZoneId,
   formatDateWithYear,
-  formatEventDateWithYear,
+  formatEventDateTime,
   formatYearMonth,
   getEventYearMonth,
+  isTimestampString,
 } from '../lib/dates';
 import {
   ACTIVITY_CATEGORY_OPTIONS,
@@ -348,7 +349,7 @@ function formatFieldValue(
       return formatDateWithYear(trimmed);
     }
     if (key.endsWith('_at')) {
-      return formatEventDateWithYear(trimmed);
+      return isTimestampString(trimmed) ? formatEventDateTime(trimmed) : trimmed;
     }
     return trimmed;
   }
@@ -1234,7 +1235,7 @@ function ActivityDetailPanel({
     if (settledDate) {
       rows.push({ key: 'settled_date', label: 'Date', value: formatDateWithYear(settledDate) });
     } else {
-      rows.push({ key: 'recorded', label: 'Recorded', value: formatEventDateWithYear(activity.created_at) });
+      rows.push({ key: 'recorded', label: 'Recorded', value: formatEventDateTime(activity.created_at) });
     }
     const note = nonEmptyString(after?.note) ?? nonEmptyString(live?.note);
     if (note) {
@@ -1438,7 +1439,7 @@ function ActivityDetailPanel({
     rows = [
       { key: 'event', label: 'Event', value: activity.action.replaceAll('_', ' ') },
       { key: 'actor', label: 'Actor', value: activity.actor_name || 'Member' },
-      { key: 'date', label: 'Date', value: formatEventDateWithYear(activity.created_at) },
+      { key: 'date', label: 'Date', value: formatEventDateTime(activity.created_at) },
       { key: 'summary', label: 'Summary', value: activity.summary },
     ];
   }
@@ -2611,7 +2612,7 @@ export function ActivityView({
                 >
                   <div className="activity-top">
                     <span className="activity-lead">
-                      <DateBadge date={entry.newest_created_at} />
+                      <DateBadge date={entry.newest_created_at} rangeStart={entry.oldest_created_at} />
                       <span className="activity-main">
                         <span className="flex-wrap">
                           <span className={`badge ${entry.badge_class}`}>

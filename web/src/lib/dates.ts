@@ -22,6 +22,7 @@ interface TemporalPlainYearMonthLike {
 }
 
 interface TemporalInstantLike {
+  readonly epochMilliseconds: number;
   toZonedDateTimeISO(tz: string): {
     toPlainDate(): TemporalPlainDateLike;
     hour: number;
@@ -225,6 +226,172 @@ export function formatEventDateWithYear(rfc3339OrDate: string): string {
     }
   }
   return formatDateWithYear(trimmed.slice(0, 10));
+}
+
+const PLAIN_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const RFC3339_INSTANT_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:[Zz]|([+-])(\d{2}):?(\d{2}))(?:\[[^\]]+\])?$/;
+
+function isValidRfc3339Structure(trimmed: string): boolean {
+  const match = RFC3339_INSTANT_RE.exec(trimmed);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] ? Number(match[6]) : 0;
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  if (hour > 23 || minute > 59 || second > 60) {
+    return false;
+  }
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  if (match[8] !== undefined && match[9] !== undefined) {
+    const offsetHour = Number(match[8]);
+    const offsetMinute = Number(match[9]);
+    if (offsetHour > 23 || offsetMinute > 59) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parseInstantEpochMs(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || PLAIN_DATE_RE.test(trimmed) || !isValidRfc3339Structure(trimmed)) {
+    return null;
+  }
+  const temporal = getTemporal();
+  if (temporal) {
+    try {
+      const ms = temporal.Instant.from(trimmed).epochMilliseconds;
+      if (Number.isFinite(ms)) {
+        return ms;
+      }
+    } catch {
+      // Fall through to Date.parse
+    }
+  }
+  const normalized = trimmed.replace(/\[[^\]]+\]$/, '');
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function isTimestampString(raw: string): boolean {
+  return parseInstantEpochMs(raw) !== null;
+}
+
+export function formatEventDateTime(rfc3339OrDate: string): string {
+  const trimmed = rfc3339OrDate.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (PLAIN_DATE_RE.test(trimmed)) {
+    return formatDateWithYear(trimmed);
+  }
+  const epochMs = parseInstantEpochMs(trimmed);
+  if (epochMs === null) {
+    return trimmed;
+  }
+  const tz = currentTimeZoneId();
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short',
+      timeZone: tz,
+    }).format(epochMs);
+  } catch {
+    return trimmed;
+  }
+}
+
+function resolveLocalCalendarDay(raw: string, epochMs: number, tz: string): string {
+  const temporal = getTemporal();
+  if (temporal) {
+    try {
+      return temporal.Instant.from(raw)
+        .toZonedDateTimeISO(tz)
+        .toPlainDate()
+        .toString()
+        .slice(0, 10);
+    } catch {
+      // Fall through to Intl
+    }
+  }
+  return new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: tz,
+  }).format(epochMs);
+}
+
+export function formatEventTimeRange(oldestRfc3339: string, newestRfc3339: string): string {
+  const oldest = oldestRfc3339.trim();
+  const newest = newestRfc3339.trim();
+  if (!oldest || !newest || oldest === newest) {
+    return formatEventDateTime(newest || oldest);
+  }
+  const oldestFormatted = formatEventDateTime(oldest);
+  const newestFormatted = formatEventDateTime(newest);
+  if (oldestFormatted === newestFormatted) {
+    return oldestFormatted;
+  }
+  const oldestMs = parseInstantEpochMs(oldest);
+  const newestMs = parseInstantEpochMs(newest);
+  if (oldestMs === null || newestMs === null) {
+    return `${oldestFormatted} – ${newestFormatted}`;
+  }
+  const tz = currentTimeZoneId();
+  try {
+    const oldestDay = resolveLocalCalendarDay(oldest, oldestMs, tz);
+    const newestDay = resolveLocalCalendarDay(newest, newestMs, tz);
+    if (oldestDay === newestDay) {
+      const timeTzFmt = new Intl.DateTimeFormat('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZoneName: 'short',
+        timeZone: tz,
+      });
+      const oldestTzAbbr =
+        timeTzFmt.formatToParts(oldestMs).find((p) => p.type === 'timeZoneName')?.value ?? '';
+      const newestTzAbbr =
+        timeTzFmt.formatToParts(newestMs).find((p) => p.type === 'timeZoneName')?.value ?? '';
+      if (oldestTzAbbr && oldestTzAbbr === newestTzAbbr) {
+        const datePart = new Intl.DateTimeFormat('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: tz,
+        }).format(oldestMs);
+        const startTimePart = new Intl.DateTimeFormat('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          timeZone: tz,
+        }).format(oldestMs);
+        return `${datePart}, ${startTimePart} – ${timeTzFmt.format(newestMs)}`;
+      }
+      return `${oldestFormatted} – ${timeTzFmt.format(newestMs)}`;
+    }
+  } catch {
+    // Fall through to full range
+  }
+  return `${oldestFormatted} – ${newestFormatted}`;
 }
 
 function resolvePlainDate(rfc3339OrDate: string): TemporalPlainDateLike | null {
