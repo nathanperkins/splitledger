@@ -61,6 +61,7 @@ export interface StoredLineItemsSectionProps {
   categories?: string[];
   parentCategory?: string;
   categoryIcons?: Readonly<Record<string, string>>;
+  showInlineError?: boolean;
   onSyncTotalMinor?: (totalMinor: number) => void;
 }
 
@@ -77,8 +78,15 @@ export function StoredLineItemsSection({
   categories,
   parentCategory,
   categoryIcons,
+  showInlineError = false,
   onSyncTotalMinor,
 }: StoredLineItemsSectionProps) {
+  const [autoSwitchNote, setAutoSwitchNote] = useState('');
+  const [clearedSnapshot, setClearedSnapshot] = useState<{
+    items: SplitDraftItem[];
+    taxDollars: string;
+    tipDollars: string;
+  } | null>(null);
   const emitChange = (next: SplitDraftState) => {
     if (!disabled) {
       onChange(next);
@@ -91,9 +99,27 @@ export function StoredLineItemsSection({
   const itemsTotalMinor = draft.includeItems
     ? computeItemizedGrandTotalMinor(draft, currency)
     : null;
+  const storedErr =
+    showInlineError && draft.includeItems
+      ? compileStoredItems(draft, currency).error
+      : undefined;
   const sectionDisabled = disabled || Boolean(disableReason);
 
   const clearItems = () => {
+    const hadContent =
+      draft.items.some((r) => r.name.trim() !== '' || r.dollars.trim() !== '') ||
+      (parseDecimalToMinor(draft.taxDollars || '0', currency) ?? 0) > 0 ||
+      (parseDecimalToMinor(draft.tipDollars || '0', currency) ?? 0) > 0;
+    setClearedSnapshot(
+      hadContent
+        ? {
+            items: draft.items,
+            taxDollars: draft.taxDollars,
+            tipDollars: draft.tipDollars,
+          }
+        : null,
+    );
+    setAutoSwitchNote('');
     emitChange({
       ...draft,
       includeItems: false,
@@ -105,14 +131,15 @@ export function StoredLineItemsSection({
 
   if (!draft.includeItems) {
     return (
-      <div className="stack-xs" style={{ marginTop: '0.25rem' }}>
+      <div className="stack-sm" style={{ marginTop: '0.25rem' }}>
         <div className="flex-wrap">
           <button
             type="button"
             className="btn btn-sm"
             disabled={sectionDisabled}
             title={disableReason}
-            onClick={() =>
+            onClick={() => {
+              setClearedSnapshot(null);
               emitChange({
                 ...draft,
                 includeItems: true,
@@ -130,11 +157,31 @@ export function StoredLineItemsSection({
                           allocationMode: 'assigned',
                         },
                       ],
-              })
-            }
+              });
+            }}
           >
             + Add receipt line items (optional)
           </button>
+          {clearedSnapshot && !sectionDisabled && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                const snap = clearedSnapshot;
+                setClearedSnapshot(null);
+                emitChange({
+                  ...draft,
+                  includeItems: true,
+                  items: snap.items,
+                  taxDollars: snap.taxDollars,
+                  tipDollars: snap.tipDollars,
+                });
+              }}
+            >
+              Undo clear ({clearedSnapshot.items.length}{' '}
+              {clearedSnapshot.items.length === 1 ? 'item' : 'items'})
+            </button>
+          )}
           {disableReason && <span className="hint">{disableReason}</span>}
         </div>
       </div>
@@ -208,10 +255,21 @@ export function StoredLineItemsSection({
                 disabled={sectionDisabled}
                 value={row.dollars}
                 onChange={(e) => {
+                  const updatedRow = applyItemAmountInputChange(
+                    row,
+                    e.target.value,
+                    currency,
+                  );
+                  if (
+                    row.allocationMode !== 'proportional' &&
+                    updatedRow.allocationMode === 'proportional'
+                  ) {
+                    setAutoSwitchNote(
+                      `Switched "${itemLabel}" to Proportional and cleared its category.`,
+                    );
+                  }
                   const next = draft.items.map((r) =>
-                    r.key === row.key
-                      ? applyItemAmountInputChange(r, e.target.value, currency)
-                      : r,
+                    r.key === row.key ? updatedRow : r,
                   );
                   emitChange({ ...draft, items: next });
                 }}
@@ -264,6 +322,7 @@ export function StoredLineItemsSection({
                     onChange={(e) => {
                       const nextMode =
                         e.target.value === 'proportional' ? 'proportional' : 'assigned';
+                      setAutoSwitchNote('');
                       const parentLabel = (parentCategory ?? '').trim() || 'Other';
                       const next = draft.items.map((r) => {
                         if (r.key !== row.key) {
@@ -291,8 +350,9 @@ export function StoredLineItemsSection({
                     }}
                   >
                     <option value="assigned">Item</option>
-                    <option value="proportional">Proportional (discount/fee)</option>
+                    <option value="proportional">Proportional</option>
                   </select>
+                  {isProp && <span className="hint">Discount or fee</span>}
                 </div>
                 {categories && categories.length > 0 && (() => {
                   const parsedRowMinor = isProp
@@ -469,17 +529,24 @@ export function StoredLineItemsSection({
         );
       })()}
 
+      {autoSwitchNote && (
+        <div className="hint" role="status" aria-live="polite">
+          {autoSwitchNote}
+        </div>
+      )}
+
       {itemsTotalMinor !== null && (
         <div
           className="flex-between"
-          style={{ gap: '0.5rem', flexWrap: 'wrap' }}
           aria-live="polite"
         >
           <span className={`hint tabular ${mismatch ? 'tone-neg' : ''}`}>
             Items + tax + tip:{' '}
             <strong>{formatMinor(itemsTotalMinor, currency)}</strong>
-            {amountMinor !== null && !mismatch
-              ? ` (matches expense total)`
+            {amountMinor !== null
+              ? mismatch
+                ? ` (differs from expense total ${formatMinor(amountMinor, currency)})`
+                : ' (matches expense total)'
               : ''}
           </span>
           {itemsTotalMinor > 0 &&
@@ -494,6 +561,12 @@ export function StoredLineItemsSection({
                 Sync total to {formatMinor(itemsTotalMinor, currency)}
               </button>
             )}
+        </div>
+      )}
+
+      {showInlineError && storedErr && !mismatch && (
+        <div className="alert alert-danger" role="alert">
+          {storedErr}
         </div>
       )}
     </div>
@@ -1163,9 +1236,11 @@ export function SplitEditor({
       {!(hideItemizedBody && draft.mode === 'itemized') && (
         draft.mode === 'personal' ? (
           compiled.error && amountMinor !== null ? (
-            <div className="alert alert-danger" role="alert">
-              {compiled.error}
-            </div>
+            allowNonItemizedItems && compiled.itemsMismatch ? null : (
+              <div className="alert alert-danger" role="alert">
+                {compiled.error}
+              </div>
+            )
           ) : (
             <div className="split-summary-box tabular">
               100% assigned to {payerName} · {formatMinor(0, currency)} balance impact
@@ -1184,9 +1259,22 @@ export function SplitEditor({
               : ''}
           </div>
         ) : compiled.error && (amountMinor !== null || draft.mode === 'itemized') ? (
-          <div className="alert alert-danger" role="alert">
-            {compiled.error}
-          </div>
+          allowNonItemizedItems && draft.mode !== 'itemized' && compiled.itemsMismatch ? (
+            compiled.breakdown ? (
+              <div className="split-summary-box tabular">
+                {members
+                  .filter(
+                    (m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal',
+                  )
+                  .map((m) => `${m.name}: ${formatMinor(compiled.breakdown?.[m.id] ?? 0, currency)}`)
+                  .join(' · ')}
+              </div>
+            ) : null
+          ) : (
+            <div className="alert alert-danger" role="alert">
+              {compiled.error}
+            </div>
+          )
         ) : null
       )}
       </div>

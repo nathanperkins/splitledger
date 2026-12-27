@@ -2079,6 +2079,7 @@ body {
 
 select.input.item-allocation-select {
   inline-size: auto;
+  max-inline-size: 100%;
   flex: 0 0 auto;
   font-size: 0.78rem;
 }
@@ -2103,6 +2104,13 @@ select.input.item-allocation-select {
   border-radius: var(--radius-sm);
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  select.input.item-allocation-select,
+  .item-category-select {
+    font-size: 1rem;
+  }
 }
 
 @media (max-width: 560px) {

@@ -53,6 +53,7 @@ import {
   createInitialSplitDraft,
   serializeSplitDraft,
   SplitEditor,
+  switchSplitDraftMode,
   type GroupDefaultSplitSpec,
   type SplitDraftState,
   type SplitMode,
@@ -1039,7 +1040,9 @@ export function ItemDetailView({
     setEditManualRate('');
     setActionError('');
     if (nextCurrency !== groupCurrency && editSplit.mode === 'itemized') {
-      setEditSplit((prev) => ({ ...prev, mode: 'equal' }));
+      setEditSplit((prev) =>
+        switchSplitDraftMode(prev, 'equal', members, { currency: groupCurrency }),
+      );
     }
   };
   const memberNameById = Object.fromEntries(members.map((m) => [m.id, m.name]));
@@ -1429,15 +1432,40 @@ export function ItemDetailView({
                       setEditManualRate('');
                       setEditDollars(minorToInputValue(snap.total_minor, groupCurrency));
                       setEditPaidBy(snap.paid_by_user_id);
-                      setEditSplit(
-                        nextSplit ??
-                          createInitialSplitDraft(members, 'exact', {
+                      let clearsItems = false;
+                      let fallbackDraft: SplitDraftState | null = null;
+                      if (!nextSplit) {
+                        const savedHasItems = detail.items.length > 0;
+                        const savedItemsDraft = savedHasItems
+                          ? createInitialSplitDraft(members, 'exact', {
+                              exacts: snapSplits,
+                              items: detail.items,
+                              taxMinor: detail.tax_minor,
+                              tipMinor: detail.tip_minor,
+                              amountMinor: snap.total_minor,
+                              currency: groupCurrency,
+                            })
+                          : null;
+                        const savedItemsTotal = savedItemsDraft
+                          ? computeItemizedGrandTotalMinor(savedItemsDraft, groupCurrency)
+                          : null;
+                        if (savedItemsDraft && savedItemsTotal === snap.total_minor) {
+                          fallbackDraft = savedItemsDraft;
+                        } else {
+                          clearsItems = savedHasItems;
+                          fallbackDraft = createInitialSplitDraft(members, 'exact', {
                             exacts: snapSplits,
                             amountMinor: snap.total_minor,
                             currency: groupCurrency,
-                          }),
+                          });
+                        }
+                      }
+                      setEditSplit(nextSplit ?? fallbackDraft!);
+                      setRevertNotice(
+                        clearsItems
+                          ? 'Restored settled values (line items do not match the settled total and will be cleared) — click Save Changes to apply.'
+                          : 'Restored settled values — click Save Changes to apply.',
                       );
-                      setRevertNotice('Restored settled values — click Save Changes to apply.');
                     }}
                   >
                     Revert to settled ({formatMinor(detail.latest_snapshot.total_minor, groupCurrency)})
