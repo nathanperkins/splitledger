@@ -31,6 +31,7 @@ import {
   type RecurringFrequency,
 } from '../lib/recurring';
 import { ConfirmDialog, DiscardChangesDialog } from './ConfirmDialog';
+import { CopyLinkButton } from './CopyLinkButton';
 import { EmojiField } from './EmojiPicker';
 import { ModalDialog } from './ModalDialog';
 import {
@@ -1017,6 +1018,10 @@ export function RecurringDetailView({
         <button type="button" className="btn btn-sm" disabled={saving} onClick={handleRequestBack}>
           ← {backLabel}
         </button>
+        <CopyLinkButton
+          target={{ kind: 'recurring', groupId, ruleId }}
+          ariaLabel={`Copy link to recurring bill ${fullTitle}`}
+        />
       </div>
 
       {(statusMsg || externalStatus) && (

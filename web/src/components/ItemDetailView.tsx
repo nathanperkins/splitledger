@@ -34,6 +34,7 @@ import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
 import { ConfirmDialog, DiscardChangesDialog } from './ConfirmDialog';
+import { CopyLinkButton } from './CopyLinkButton';
 import { CreateRecurringDialog } from './CreateRecurringDialog';
 import { EmojiField } from './EmojiPicker';
 import { EmojiReactions } from './EmojiReactions';
@@ -64,6 +65,7 @@ interface ItemDetailViewProps {
   groupId: string;
   groupCurrency?: string;
   expenseId: string;
+  focusRefundId?: string;
   members: GroupMemberDTO[];
   groupCategories: string[];
   groupCategoryIcons?: Record<string, string>;
@@ -295,6 +297,7 @@ export function ItemDetailView({
   groupId,
   groupCurrency: groupCurrencyProp,
   expenseId,
+  focusRefundId,
   members,
   groupCategories,
   groupCategoryIcons,
@@ -315,6 +318,35 @@ export function ItemDetailView({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
+
+  const lastScrolledRefundRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!focusRefundId) {
+      lastScrolledRefundRef.current = null;
+      return;
+    }
+    if (!detail) {
+      return;
+    }
+    const targetKey = `${detail.id}:${focusRefundId}`;
+    if (lastScrolledRefundRef.current === targetKey) {
+      return;
+    }
+    const exists = detail.refunds.some((r) => r.id === focusRefundId);
+    if (!exists) {
+      return;
+    }
+    const el = document.getElementById(`refund-${focusRefundId}`);
+    if (!el) {
+      return;
+    }
+    lastScrolledRefundRef.current = targetKey;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' });
+  }, [focusRefundId, detail]);
 
   const groupCurrency = normalizeCurrency(detail?.currency ?? groupCurrencyProp);
 
@@ -1134,10 +1166,14 @@ export function ItemDetailView({
 
   return (
     <div className="stack-md">
-      <div>
+      <div className="detail-nav">
         <button type="button" className="btn btn-sm" disabled={saving} onClick={handleRequestBack}>
           ← {backLabel}
         </button>
+        <CopyLinkButton
+          target={{ kind: 'expense', groupId, expenseId }}
+          ariaLabel={`Copy link to expense ${formatExpenseTitle(detail.payee, detail.description)}`}
+        />
       </div>
 
       <article className="card detail-card">
@@ -2015,6 +2051,8 @@ export function ItemDetailView({
                 return (
                   <div
                     key={ref.id}
+                    id={`refund-${ref.id}`}
+                    data-highlighted={focusRefundId === ref.id ? 'true' : undefined}
                     className={`refund-detail-card ${
                       isPending ? 'refund-detail-pending' : 'refund-detail-confirmed'
                     }`}
@@ -2086,20 +2124,29 @@ export function ItemDetailView({
                       </div>
                     </div>
 
-                    {!ref.is_settled && (
-                      <div className="refund-detail-actions">
-                        {isPending && (
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            disabled={mutatingRefundIds.has(ref.id)}
-                            onClick={() => handleConfirmRefund(ref.id)}
-                          >
-                            {mutatingRefundIds.has(ref.id)
-                              ? 'Working…'
-                              : 'Confirm credit'}
-                          </button>
-                        )}
+                    <div className="refund-detail-actions">
+                      <CopyLinkButton
+                        target={{
+                          kind: 'expense',
+                          groupId,
+                          expenseId,
+                          refundId: ref.id,
+                        }}
+                        ariaLabel={`Copy link to refund ${formatRefundTitle(ref.description, formatExpenseTitle(detail.payee, detail.description))}`}
+                      />
+                      {!ref.is_settled && isPending && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={mutatingRefundIds.has(ref.id)}
+                          onClick={() => handleConfirmRefund(ref.id)}
+                        >
+                          {mutatingRefundIds.has(ref.id)
+                            ? 'Working…'
+                            : 'Confirm credit'}
+                        </button>
+                      )}
+                      {!ref.is_settled && (
                         <button
                           type="button"
                           className="btn btn-danger btn-sm"
@@ -2111,8 +2158,8 @@ export function ItemDetailView({
                         >
                           Delete
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 );
               })}
