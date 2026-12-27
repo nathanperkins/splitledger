@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import type { GroupMemberDTO } from '../api/client.ts';
 import {
   applyGroupDefaultToDraft,
+  applyItemAmountInputChange,
   createInitialSplitDraft,
   isDraftMatchingGroupDefault,
   type GroupDefaultSplitSpec,
@@ -123,5 +124,63 @@ describe('group default split helpers (#321)', () => {
     assert.equal(reset.mode, 'percent');
     assert.deepEqual(reset.percents, { u1: '70', u2: '30' });
     assert.equal(isDraftMatchingGroupDefault(reset, twoMembers, pctDefault), true);
+  });
+});
+
+describe('applyItemAmountInputChange (#322)', () => {
+  it('auto-switches assigned item to proportional and clears assignees/category on negative intent', () => {
+    const row = {
+      key: 'i1',
+      name: 'Coupon',
+      dollars: '5.00',
+      quantity: '1',
+      assignedUserIds: ['u1', 'u2'],
+      category: 'Groceries',
+      allocationMode: 'assigned' as const,
+    };
+    const dashOnly = applyItemAmountInputChange(row, '-', 'USD');
+    assert.equal(dashOnly.dollars, '-');
+    assert.equal(dashOnly.allocationMode, 'proportional');
+    assert.deepEqual(dashOnly.assignedUserIds, []);
+    assert.equal(dashOnly.category, '');
+
+    const negAmount = applyItemAmountInputChange(row, '-10.00', 'USD');
+    assert.equal(negAmount.dollars, '-10.00');
+    assert.equal(negAmount.allocationMode, 'proportional');
+    assert.deepEqual(negAmount.assignedUserIds, []);
+    assert.equal(negAmount.category, '');
+  });
+
+  it('keeps assigned mode, assignees, and category intact for non-negative values', () => {
+    const row = {
+      key: 'i1',
+      name: 'Apples',
+      dollars: '',
+      quantity: '1',
+      assignedUserIds: ['u1'],
+      category: 'Groceries',
+      allocationMode: 'assigned' as const,
+    };
+    const updated = applyItemAmountInputChange(row, '12.50', 'USD');
+    assert.equal(updated.dollars, '12.50');
+    assert.equal(updated.allocationMode, 'assigned');
+    assert.deepEqual(updated.assignedUserIds, ['u1']);
+    assert.equal(updated.category, 'Groceries');
+  });
+
+  it('clears explicit category when an already-proportional item becomes negative', () => {
+    const row = {
+      key: 'i2',
+      name: 'Fee',
+      dollars: '3.00',
+      quantity: '1',
+      assignedUserIds: [],
+      category: 'Fees',
+      allocationMode: 'proportional' as const,
+    };
+    const neg = applyItemAmountInputChange(row, '-3.00', 'USD');
+    assert.equal(neg.allocationMode, 'proportional');
+    assert.equal(neg.category, '');
+    assert.equal(neg.dollars, '-3.00');
   });
 });
