@@ -309,7 +309,7 @@ func mcpExpenseURL(publicURL, groupID, expenseID string) string {
 	return publicURL + "/groups/" + url.PathEscape(groupID) + "/expenses/" + url.PathEscape(expenseID)
 }
 
-func mcpSpendingURL(publicURL, groupID, month string, involvedOnly bool) string {
+func mcpSpendingURL(publicURL, groupID, month string, involvedOnly, untagged bool) string {
 	if publicURL == "" {
 		return ""
 	}
@@ -317,6 +317,9 @@ func mcpSpendingURL(publicURL, groupID, month string, involvedOnly bool) string 
 	qs := url.Values{}
 	if month != "" {
 		qs.Set("month", month)
+	}
+	if untagged {
+		qs.Set("untagged", "true")
 	}
 	if involvedOnly {
 		qs.Set("involved_only", "true")

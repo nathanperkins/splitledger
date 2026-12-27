@@ -479,7 +479,8 @@ body { padding: 8px; }
       var row = el('div', 'bar-row');
 
       var head = el('div', 'bar-head');
-      var nameText = (prefix || '') + (item[labelKey] || 'Other');
+      var isUntagged = labelKey === 'tag' && item.untagged === true;
+      var nameText = isUntagged ? 'No tag' : ((prefix || '') + (item[labelKey] || 'Other'));
       head.appendChild(el('span', 'bar-name', nameText));
       head.appendChild(el('span', 'bar-val', item.net_spend_formatted || String(amtMinor)));
 
@@ -587,7 +588,9 @@ body { padding: 8px; }
     if (typeof data.active_category === 'string' && data.active_category.trim()) {
       filters.push('Category: ' + data.active_category.trim());
     }
-    if (typeof data.active_tag === 'string' && data.active_tag.trim()) {
+    if (data.active_untagged === true) {
+      filters.push('Tag: No tag');
+    } else if (typeof data.active_tag === 'string' && data.active_tag.trim()) {
       filters.push('Tag: #' + data.active_tag.trim());
     }
     footerEl.appendChild(el('span', 'window-badge', filters.length ? filters.join(' \u00b7 ') : 'Aggregate totals (no history limit)'));

@@ -1522,7 +1522,8 @@ type mcpGetMonthlySpendingInput struct {
 	FromMonth    string `json:"from_month,omitempty" jsonschema:"Inclusive start month in YYYY-MM format for a multi-month range (1 to 12 months; requires to_month; mutually exclusive with month)."`
 	ToMonth      string `json:"to_month,omitempty" jsonschema:"Inclusive end month in YYYY-MM format for a multi-month range (1 to 12 months; requires from_month; mutually exclusive with month)."`
 	Category     string `json:"category,omitempty" jsonschema:"Optional category filter."`
-	Tag          string `json:"tag,omitempty" jsonschema:"Optional tag filter."`
+	Tag          string `json:"tag,omitempty" jsonschema:"Optional tag filter (mutually exclusive with untagged=true)."`
+	Untagged     bool   `json:"untagged,omitempty" jsonschema:"Optional filter: when true, includes only expenses (and their linked refunds) with no tags (mutually exclusive with tag)."`
 	InvolvedOnly bool   `json:"involved_only,omitempty" jsonschema:"Optional filter: when true, includes only expenses (and their linked refunds) where the signed-in caller is the payer or a split participant (default false, all group spending)."`
 }
 
@@ -1547,7 +1548,7 @@ func formatMCPCategorySpending(rows []CategorySpendingDTO, curr string) []map[st
 func formatMCPTagSpending(rows []TagSpendingDTO, curr string) []map[string]any {
 	out := make([]map[string]any, 0, len(rows))
 	for _, tg := range rows {
-		out = append(out, map[string]any{
+		entry := map[string]any{
 			"tag":                         tg.Tag,
 			"gross_spend_minor":           tg.GrossSpendMinor,
 			"gross_spend_formatted":       formatMCPMoney(tg.GrossSpendMinor, curr),
@@ -1557,7 +1558,11 @@ func formatMCPTagSpending(rows []TagSpendingDTO, curr string) []map[string]any {
 			"net_spend_formatted":         formatMCPMoney(tg.NetSpendMinor, curr),
 			"pending_refunds_minor":       tg.PendingRefundsMinor,
 			"pending_refunds_formatted":   formatMCPMoney(tg.PendingRefundsMinor, curr),
-		})
+		}
+		if tg.Untagged {
+			entry["untagged"] = true
+		}
+		out = append(out, entry)
 	}
 	return out
 }
@@ -1591,6 +1596,9 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
 	}
+	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
+		return mcpErrorResult("validation_error", "tag and untagged=true cannot be combined", nil)
+	}
 
 	hasMonth := strings.TrimSpace(in.Month) != ""
 	hasFrom := strings.TrimSpace(in.FromMonth) != ""
@@ -1621,6 +1629,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			Month:        in.Month,
 			Category:     in.Category,
 			Tag:          in.Tag,
+			Untagged:     in.Untagged,
 			InvolvedOnly: in.InvolvedOnly,
 		})
 		if err != nil {
@@ -1635,9 +1644,11 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"currency":                    curr,
 			"active_category":             sum.ActiveCategory,
 			"active_tag":                  sum.ActiveTag,
+			"active_untagged":             sum.ActiveUntagged,
 			"involved_only":               sum.InvolvedOnly,
 			"available_categories":        sum.AvailableCategories,
 			"available_tags":              sum.AvailableTags,
+			"has_untagged":                sum.HasUntagged,
 			"gross_spend_minor":           sum.GrossSpendMinor,
 			"gross_spend_formatted":       formatMCPMoney(sum.GrossSpendMinor, curr),
 			"confirmed_refunds_minor":     sum.ConfirmedRefundsMinor,
@@ -1649,7 +1660,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"by_category":                 formatMCPCategorySpending(sum.ByCategory, curr),
 			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
 			"history_limit_applied":       false,
-			"url":                         mcpSpendingURL(s.publicURL, group.ID, sum.Month, sum.InvolvedOnly),
+			"url":                         mcpSpendingURL(s.publicURL, group.ID, sum.Month, sum.InvolvedOnly, sum.ActiveUntagged),
 		})
 	}
 
@@ -1708,7 +1719,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 		monthEntries := make([]map[string]any, 0, len(monthList))
 		for _, ym := range monthList {
 			allMonthSet[ym] = struct{}{}
-			ms := computeSpendingSummaryFromRows(group, exps, itemsByExp, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag, involvement)
+			ms := computeSpendingSummaryFromRows(group, exps, itemsByExp, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag, in.Untagged, involvement)
 			monthEntries = append(monthEntries, map[string]any{
 				"month":                       ym,
 				"gross_spend_minor":           ms.GrossSpendMinor,
@@ -1728,7 +1739,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			})
 		}
 
-		totalSum := computeSpendingSummaryFromRows(group, exps, itemsByExp, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag, involvement)
+		totalSum := computeSpendingSummaryFromRows(group, exps, itemsByExp, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag, in.Untagged, involvement)
 		payload = map[string]any{
 			"group_id":             group.ID,
 			"group_name":           group.Name,
@@ -1738,9 +1749,11 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"month_count":          len(monthList),
 			"active_category":      totalSum.ActiveCategory,
 			"active_tag":           totalSum.ActiveTag,
+			"active_untagged":      totalSum.ActiveUntagged,
 			"involved_only":        totalSum.InvolvedOnly,
 			"available_categories": totalSum.AvailableCategories,
 			"available_tags":       totalSum.AvailableTags,
+			"has_untagged":         totalSum.HasUntagged,
 			"months":               monthEntries,
 			"totals": map[string]any{
 				"gross_spend_minor":           totalSum.GrossSpendMinor,
@@ -1759,7 +1772,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 				"by_tag":                      formatMCPTagSpending(totalSum.ByTag, curr),
 			},
 			"history_limit_applied": false,
-			"url":                   mcpSpendingURL(s.publicURL, group.ID, toMonth, totalSum.InvolvedOnly),
+			"url":                   mcpSpendingURL(s.publicURL, group.ID, toMonth, totalSum.InvolvedOnly, totalSum.ActiveUntagged),
 		}
 		return nil
 	})

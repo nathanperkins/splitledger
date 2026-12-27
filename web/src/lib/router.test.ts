@@ -123,6 +123,77 @@ describe('router spending involvement query params', () => {
     );
   });
 
+  it('parses and formats untagged query param and resolves collision with tag', () => {
+    const parsed = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?month=2026-12&category=Groceries&untagged=true&involved_only=true',
+    });
+    assert.deepEqual(parsed, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      month: '2026-12',
+      category: 'Groceries',
+      untagged: true,
+      involvedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(parsed),
+      '/groups/grp-1/spending?month=2026-12&category=Groceries&untagged=true&involved_only=true',
+    );
+
+    const parsedOne = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?untagged=1',
+    });
+    assert.deepEqual(parsedOne, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      untagged: true,
+    });
+    assert.equal(
+      buildRoutePath(parsedOne),
+      '/groups/grp-1/spending?untagged=true',
+    );
+
+    const parsedFalse = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?untagged=false',
+    });
+    assert.deepEqual(parsedFalse, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+    });
+
+    // Collision: tag wins and untagged is dropped cleanly.
+    const collision = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?tag=no-tag&untagged=true',
+    });
+    assert.deepEqual(collision, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      tag: 'no-tag',
+    });
+    assert.equal(
+      buildRoutePath(collision),
+      '/groups/grp-1/spending?tag=no-tag',
+    );
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'spending',
+        tag: 'weekly',
+        untagged: true,
+      }),
+      '/groups/grp-1/spending?tag=weekly',
+    );
+  });
+
   it('accepts spending as a valid ExpenseBackOrigin in history state', () => {
     const state = makeHistoryState(2, 'spending');
     assert.equal(readHistoryBackTo(state), 'spending');

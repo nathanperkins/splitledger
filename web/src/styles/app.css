@@ -5789,6 +5789,23 @@ dialog::backdrop {
   background-color: var(--color-category-bar);
 }
 
+.chip-untagged {
+  border-style: dashed;
+}
+
+.chip-untagged[aria-pressed='true'] {
+  border-style: solid;
+}
+
+.spending-tag-name-untagged {
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.spending-bar-fill-untagged {
+  background-color: var(--color-muted);
+}
+
 .spending-matching-header {
   display: flex;
   align-items: flex-start;
@@ -6562,6 +6579,9 @@ dialog::backdrop {
   }
   .spending-bar-btn.is-selected .spending-bar-fill {
     background-color: HighlightText;
+  }
+  .spending-bar-btn.is-selected .spending-tag-name-untagged {
+    color: HighlightText;
   }
   .spending-bar-btn.is-selected .spending-bar-track {
     border-color: HighlightText;

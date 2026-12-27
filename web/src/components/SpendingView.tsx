@@ -4,6 +4,7 @@ import {
   type SpendingItemDTO,
   type SpendingSummaryDTO,
   type SpendingTrendsDTO,
+  type TagSpendingDTO,
 } from '../api/client';
 import { resolveItemIcon } from '../lib/categories';
 import { formatDateWithYear, formatYearMonth, shiftYearMonth } from '../lib/dates';
@@ -36,8 +37,10 @@ interface SpendingViewProps {
   onChangeInvolvedOnly: (next: boolean) => void;
   activeCategory: string;
   activeTag: string;
+  activeUntagged: boolean;
   onSelectCategory: (category: string) => void;
   onSelectTag: (tag: string) => void;
+  onSelectUntagged: (untagged: boolean) => void;
   onClearFilters: () => void;
   onOpenExpense: (expenseId: string) => void;
   summary: SpendingSummaryDTO | null;
@@ -61,8 +64,10 @@ export function SpendingView({
   onChangeInvolvedOnly,
   activeCategory,
   activeTag,
+  activeUntagged,
   onSelectCategory,
   onSelectTag,
+  onSelectUntagged,
   onClearFilters,
   onOpenExpense,
   summary,
@@ -123,6 +128,9 @@ export function SpendingView({
         if (b.net_spend_minor !== a.net_spend_minor) {
           return b.net_spend_minor - a.net_spend_minor;
         }
+        if (Boolean(a.untagged) !== Boolean(b.untagged)) {
+          return a.untagged ? 1 : -1;
+        }
         return a.tag.localeCompare(b.tag);
       })
     : [];
@@ -132,10 +140,11 @@ export function SpendingView({
     ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
   );
 
-  const hasBreakdownFilter = Boolean(activeCategory || activeTag);
-  const hasActiveFilter = Boolean(activeCategory || activeTag || involvedOnly);
+  const hasBreakdownFilter = Boolean(activeCategory || activeTag || activeUntagged);
+  const hasActiveFilter = Boolean(activeCategory || activeTag || activeUntagged || involvedOnly);
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
+  const showUntaggedChip = Boolean(summary?.has_untagged) || activeUntagged;
   const displayedCategories =
     activeCategory &&
     !availableCategories.some(
@@ -144,14 +153,23 @@ export function SpendingView({
       ? [activeCategory, ...availableCategories]
       : availableCategories;
   const displayedTags =
-    activeTag && !availableTags.includes(activeTag)
+    !activeUntagged && activeTag && !availableTags.includes(activeTag)
       ? [activeTag, ...availableTags]
       : availableTags;
+  const showTagsFilterGroup = displayedTags.length > 0 || showUntaggedChip;
+  const realTagCount = sortedTags.filter((t) => !t.untagged).length;
+  const hasUntaggedBar = sortedTags.some((t) => t.untagged);
+  const tagCountLabel = hasUntaggedBar
+    ? realTagCount === 0
+      ? 'untagged only'
+      : `${realTagCount} ${realTagCount === 1 ? 'tag' : 'tags'} + untagged`
+    : `${realTagCount} ${realTagCount === 1 ? 'tag' : 'tags'}`;
   const summaryMatchesFilters = doesSpendingSummaryMatchFilters(
     summary,
     month,
     activeCategory,
     activeTag,
+    activeUntagged,
     involvedOnly,
   );
   const matchingItems =
@@ -167,7 +185,7 @@ export function SpendingView({
   const showFilterCard =
     (summary !== null &&
       (displayedCategories.length > 0 ||
-        displayedTags.length > 0 ||
+        showTagsFilterGroup ||
         hasActiveFilter ||
         !isEmptyMonth)) ||
     hasActiveFilter ||
@@ -197,7 +215,7 @@ export function SpendingView({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [hasBreakdownFilter, activeCategory, activeTag, isEmptyMonth, summaryMatchesFilters]);
+  }, [hasBreakdownFilter, activeCategory, activeTag, activeUntagged, isEmptyMonth, summaryMatchesFilters]);
 
   const handleBarSelectCategory = (category: string) => {
     const isSelected = activeCategory.toLowerCase() === category.toLowerCase();
@@ -207,19 +225,28 @@ export function SpendingView({
     onSelectCategory(isSelected ? '' : category);
   };
 
-  const handleBarSelectTag = (tag: string) => {
-    const isSelected = activeTag === tag;
+  const handleBarSelectTagItem = (item: TagSpendingDTO) => {
+    if (item.untagged) {
+      if (!activeUntagged) {
+        pendingScrollToMatchingRef.current = true;
+      }
+      onSelectUntagged(!activeUntagged);
+      return;
+    }
+    const isSelected = !activeUntagged && activeTag === item.tag;
     if (!isSelected) {
       pendingScrollToMatchingRef.current = true;
     }
-    onSelectTag(isSelected ? '' : tag);
+    onSelectTag(isSelected ? '' : item.tag);
   };
 
   const activeFilterParts: string[] = [];
   if (activeCategory) {
     activeFilterParts.push(summaryMatchesFilters && summary?.active_category ? summary.active_category : activeCategory);
   }
-  if (activeTag) {
+  if (activeUntagged) {
+    activeFilterParts.push('No tag');
+  } else if (activeTag) {
     activeFilterParts.push(`#${summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag}`);
   }
   if (involvedOnly) {
@@ -824,7 +851,7 @@ export function SpendingView({
             </div>
           )}
 
-          {displayedTags.length > 0 && (
+          {showTagsFilterGroup && (
             <div className="spending-filter-group">
               <span className="spending-filter-label">Tags</span>
               <div
@@ -833,7 +860,7 @@ export function SpendingView({
                 aria-label="Filter spending by tag"
               >
                 {displayedTags.map((tag) => {
-                  const pressed = activeTag === tag;
+                  const pressed = !activeUntagged && activeTag === tag;
                   return (
                     <button
                       key={tag}
@@ -846,6 +873,16 @@ export function SpendingView({
                     </button>
                   );
                 })}
+                {showUntaggedChip && (
+                  <button
+                    type="button"
+                    className="chip chip-untagged"
+                    aria-pressed={activeUntagged}
+                    onClick={() => onSelectUntagged(!activeUntagged)}
+                  >
+                    No tag
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -997,7 +1034,7 @@ export function SpendingView({
                 <div className="flex-between">
                   <h3 className="history-heading">Tag Breakdown</h3>
                   <span className="hint tabular">
-                    {sortedTags.length} {sortedTags.length === 1 ? 'tag' : 'tags'}
+                    {tagCountLabel}
                   </span>
                 </div>
 
@@ -1015,17 +1052,27 @@ export function SpendingView({
                           Math.round((Math.max(0, item.net_spend_minor) / maxTagNet) * 100),
                         ),
                       );
-                      const isSelected = activeTag === item.tag;
+                      const isUntaggedItem = Boolean(item.untagged);
+                      const isSelected = isUntaggedItem
+                        ? activeUntagged
+                        : !activeUntagged && activeTag === item.tag;
+                      const rowKey = isUntaggedItem ? '__untagged__' : `tag:${item.tag}`;
                       return (
                         <button
-                          key={item.tag}
+                          key={rowKey}
                           type="button"
                           className={`spending-tag-row spending-bar-btn${isSelected ? ' is-selected' : ''}`}
                           aria-pressed={isSelected}
-                          onClick={() => handleBarSelectTag(item.tag)}
+                          onClick={() => handleBarSelectTagItem(item)}
                         >
                           <div className="spending-tag-head">
-                            <span className="spending-tag-name">#{item.tag}</span>
+                            <span
+                              className={`spending-tag-name${
+                                isUntaggedItem ? ' spending-tag-name-untagged' : ''
+                              }`}
+                            >
+                              {isUntaggedItem ? 'No tag' : `#${item.tag}`}
+                            </span>
                             <span className="spending-tag-amounts mono tabular">
                               <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>
                               {item.confirmed_refunds_minor > 0 && (
@@ -1042,7 +1089,9 @@ export function SpendingView({
                           </div>
                           <div className="spending-bar-track" aria-hidden="true">
                             <div
-                              className="spending-bar-fill"
+                              className={`spending-bar-fill${
+                                isUntaggedItem ? ' spending-bar-fill-untagged' : ''
+                              }`}
                               style={{ inlineSize: `${pct}%` }}
                             />
                           </div>

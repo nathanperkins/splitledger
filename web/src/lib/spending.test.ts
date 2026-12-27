@@ -27,31 +27,52 @@ describe('spending helpers', () => {
       month: '2026-12',
       active_category: 'Groceries',
       active_tag: 'weekly',
+      active_untagged: false,
       involved_only: true,
     };
 
     assert.equal(
-      doesSpendingSummaryMatchFilters(summary, '2026-12', 'groceries', '#WEEKLY', true),
+      doesSpendingSummaryMatchFilters(summary, '2026-12', 'groceries', '#WEEKLY', false, true),
       true,
     );
     assert.equal(
-      doesSpendingSummaryMatchFilters(summary, '2026-11', 'groceries', 'weekly', true),
+      doesSpendingSummaryMatchFilters(summary, '2026-11', 'groceries', 'weekly', false, true),
       false,
     );
     assert.equal(
-      doesSpendingSummaryMatchFilters(summary, '2026-12', 'Dining', 'weekly', true),
+      doesSpendingSummaryMatchFilters(summary, '2026-12', 'Dining', 'weekly', false, true),
       false,
     );
     assert.equal(
-      doesSpendingSummaryMatchFilters(summary, '2026-12', 'Groceries', 'travel', true),
+      doesSpendingSummaryMatchFilters(summary, '2026-12', 'Groceries', 'travel', false, true),
       false,
     );
     assert.equal(
-      doesSpendingSummaryMatchFilters(summary, '2026-12', 'Groceries', 'weekly', false),
+      doesSpendingSummaryMatchFilters(summary, '2026-12', 'Groceries', '', true, true),
       false,
     );
     assert.equal(
-      doesSpendingSummaryMatchFilters(null, '2026-12', 'Groceries', '', false),
+      doesSpendingSummaryMatchFilters(summary, '2026-12', 'Groceries', 'weekly', false, false),
+      false,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(null, '2026-12', 'Groceries', '', false, false),
+      false,
+    );
+
+    const untaggedSummary = {
+      month: '2026-12',
+      active_category: '',
+      active_tag: '',
+      active_untagged: true,
+      involved_only: false,
+    };
+    assert.equal(
+      doesSpendingSummaryMatchFilters(untaggedSummary, '2026-12', '', '', true, false),
+      true,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(untaggedSummary, '2026-12', '', '', false, false),
       false,
     );
   });

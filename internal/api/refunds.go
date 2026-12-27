@@ -108,6 +108,7 @@ type CategorySpendingDTO struct {
 // TagSpendingDTO aggregates monthly spend and linked refund rollups for a single tag.
 type TagSpendingDTO struct {
 	Tag                   string `json:"tag"`
+	Untagged              bool   `json:"untagged,omitempty" doc:"True for the aggregate bucket of expenses and refunds with no tags"`
 	GrossSpendMinor       int64  `json:"gross_spend_minor"`
 	ConfirmedRefundsMinor int64  `json:"confirmed_refunds_minor"`
 	NetSpendMinor         int64  `json:"net_spend_minor"`
@@ -149,9 +150,11 @@ type SpendingSummaryDTO struct {
 	Month                 string                `json:"month"`
 	ActiveCategory        string                `json:"active_category,omitempty"`
 	ActiveTag             string                `json:"active_tag,omitempty"`
+	ActiveUntagged        bool                  `json:"active_untagged,omitempty"`
 	InvolvedOnly          bool                  `json:"involved_only,omitempty"`
 	AvailableCategories   []string              `json:"available_categories"`
 	AvailableTags         []string              `json:"available_tags"`
+	HasUntagged           bool                  `json:"has_untagged,omitempty" doc:"True when any expense or refund in the month and involvement scope has no tags"`
 	GrossSpendMinor       int64                 `json:"gross_spend_minor"`
 	ConfirmedRefundsMinor int64                 `json:"confirmed_refunds_minor"`
 	NetSpendMinor         int64                 `json:"net_spend_minor"`
@@ -177,6 +180,7 @@ type SpendingTrendsDTO struct {
 	Months               int                     `json:"months"`
 	ActiveCategory       string                  `json:"active_category,omitempty"`
 	ActiveTag            string                  `json:"active_tag,omitempty"`
+	ActiveUntagged       bool                    `json:"active_untagged,omitempty"`
 	InvolvedOnly         bool                    `json:"involved_only,omitempty"`
 	Points               []SpendingTrendPointDTO `json:"points"`
 	AverageNetSpendMinor int64                   `json:"average_net_spend_minor"`
@@ -240,7 +244,8 @@ type spendingInput struct {
 	GroupID      string `path:"groupId" doc:"Group identifier"`
 	Month        string `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM"`
 	Category     string `query:"category" maxLength:"40" doc:"Optional exact category filter (case-insensitive)"`
-	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter"`
+	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
+	Untagged     bool   `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
 	InvolvedOnly bool   `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
 	IncludeItems bool   `query:"include_items" doc:"When true, include matching expenses and linked refunds contributing to the summary"`
 }
@@ -254,7 +259,8 @@ type spendingTrendsInput struct {
 	Month        string `query:"month" maxLength:"7" doc:"Ending month formatted as YYYY-MM"`
 	Months       int    `query:"months" default:"3" minimum:"1" maximum:"12" doc:"Number of consecutive calendar months ending at month (1-12, default 3)"`
 	Category     string `query:"category" maxLength:"40" doc:"Optional exact category filter (case-insensitive)"`
-	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter"`
+	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
+	Untagged     bool   `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
 	InvolvedOnly bool   `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
 }
 
@@ -305,7 +311,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/spending",
 		Summary:     "Get monthly net spending summary",
-		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.",
+		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set untagged=true (mutually exclusive with tag) to filter to expenses and refunds with no tags, involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpending)
 
@@ -314,7 +320,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/spending/trends",
 		Summary:     "Get multi-month net spending trends",
-		Description: "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, and involved_only filters.",
+		Description: "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, and involved_only filters.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpendingTrends)
 }
@@ -1284,6 +1290,13 @@ func (f *spendingInvolvementFilter) involvesExpense(exp sqlc.Expense) bool {
 	return f.OwedByExp[exp.ID][f.CallerID] != 0
 }
 
+func matchesSpendingTagFilter(tags []string, filterTag string, filterUntagged bool) bool {
+	if filterUntagged {
+		return len(tags) == 0
+	}
+	return matchesTagFilter(tags, filterTag)
+}
+
 func computeSpendingSummaryFromRows(
 	group sqlc.Group,
 	exps []sqlc.Expense,
@@ -1293,6 +1306,7 @@ func computeSpendingSummaryFromRows(
 	monthLabel string,
 	filterCategory string,
 	filterTag string,
+	filterUntagged bool,
 	involvement *spendingInvolvementFilter,
 ) SpendingSummaryDTO {
 	return computeSpendingSummaryWithItemsFromRows(
@@ -1304,6 +1318,7 @@ func computeSpendingSummaryFromRows(
 		monthLabel,
 		filterCategory,
 		filterTag,
+		filterUntagged,
 		involvement,
 		false,
 		nil,
@@ -1319,6 +1334,7 @@ func computeSpendingSummaryWithItemsFromRows(
 	monthLabel string,
 	filterCategory string,
 	filterTag string,
+	filterUntagged bool,
 	involvement *spendingInvolvementFilter,
 	includeItems bool,
 	memberNames map[string]string,
@@ -1348,8 +1364,10 @@ func computeSpendingSummaryWithItemsFromRows(
 	expByID := make(map[string]sqlc.Expense, len(exps))
 	availCatMap := make(map[string]string)
 	availTagSet := make(map[string]struct{})
+	hasUntagged := false
 	catAgg := make(map[string]*CategorySpendingDTO)
 	tagAgg := make(map[string]*TagSpendingDTO)
+	var untaggedEntry *TagSpendingDTO
 	var items []SpendingItemDTO
 	var confirmedByExp map[string]int64
 	var pendingByExp map[string]int64
@@ -1386,6 +1404,12 @@ func computeSpendingSummaryWithItemsFromRows(
 		}
 		return entry
 	}
+	ensureUntagged := func() *TagSpendingDTO {
+		if untaggedEntry == nil {
+			untaggedEntry = &TagSpendingDTO{Tag: "No tag", Untagged: true}
+		}
+		return untaggedEntry
+	}
 
 	var gross, confirmed, pending int64
 	for _, exp := range exps {
@@ -1412,11 +1436,15 @@ func computeSpendingSummaryWithItemsFromRows(
 				availCatMap[lowCat] = sliceCat
 			}
 		}
-		for _, tag := range tags {
-			availTagSet[tag] = struct{}{}
+		if len(tags) == 0 {
+			hasUntagged = true
+		} else {
+			for _, tag := range tags {
+				availTagSet[tag] = struct{}{}
+			}
 		}
 
-		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesTagFilter(tags, filterTag) {
+		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
 			continue
 		}
 
@@ -1434,8 +1462,12 @@ func computeSpendingSummaryWithItemsFromRows(
 			}
 			ensureCat(sliceCat).GrossSpendMinor += sliceMinor
 		}
-		for _, tag := range tags {
-			ensureTag(tag).GrossSpendMinor += matchedMinor
+		if len(tags) == 0 {
+			ensureUntagged().GrossSpendMinor += matchedMinor
+		} else {
+			for _, tag := range tags {
+				ensureTag(tag).GrossSpendMinor += matchedMinor
+			}
 		}
 
 		if includeItems {
@@ -1520,11 +1552,15 @@ func computeSpendingSummaryWithItemsFromRows(
 				availCatMap[lowCat] = sliceCat
 			}
 		}
-		for _, tag := range tags {
-			availTagSet[tag] = struct{}{}
+		if len(tags) == 0 {
+			hasUntagged = true
+		} else {
+			for _, tag := range tags {
+				availTagSet[tag] = struct{}{}
+			}
 		}
 
-		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesTagFilter(tags, filterTag) {
+		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
 			continue
 		}
 
@@ -1544,8 +1580,12 @@ func computeSpendingSummaryWithItemsFromRows(
 				}
 				ensureCat(sliceCat).ConfirmedRefundsMinor += sliceMinor
 			}
-			for _, tag := range tags {
-				ensureTag(tag).ConfirmedRefundsMinor += matchedMinor
+			if len(tags) == 0 {
+				ensureUntagged().ConfirmedRefundsMinor += matchedMinor
+			} else {
+				for _, tag := range tags {
+					ensureTag(tag).ConfirmedRefundsMinor += matchedMinor
+				}
 			}
 			if includeItems {
 				confirmedByExp[r.ExpenseID] += matchedMinor
@@ -1561,8 +1601,12 @@ func computeSpendingSummaryWithItemsFromRows(
 				}
 				ensureCat(sliceCat).PendingRefundsMinor += sliceMinor
 			}
-			for _, tag := range tags {
-				ensureTag(tag).PendingRefundsMinor += matchedMinor
+			if len(tags) == 0 {
+				ensureUntagged().PendingRefundsMinor += matchedMinor
+			} else {
+				for _, tag := range tags {
+					ensureTag(tag).PendingRefundsMinor += matchedMinor
+				}
 			}
 			if includeItems {
 				pendingByExp[r.ExpenseID] += matchedMinor
@@ -1678,12 +1722,26 @@ func computeSpendingSummaryWithItemsFromRows(
 		return strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category))
 	})
 
-	byTag := make([]TagSpendingDTO, 0, len(tagAgg))
+	byTagCap := len(tagAgg)
+	if untaggedEntry != nil {
+		byTagCap++
+	}
+	byTag := make([]TagSpendingDTO, 0, byTagCap)
 	for _, entry := range tagAgg {
 		entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
 		byTag = append(byTag, *entry)
 	}
+	if untaggedEntry != nil {
+		untaggedEntry.NetSpendMinor = untaggedEntry.GrossSpendMinor - untaggedEntry.ConfirmedRefundsMinor
+		byTag = append(byTag, *untaggedEntry)
+	}
 	slices.SortFunc(byTag, func(a, b TagSpendingDTO) int {
+		if a.Untagged != b.Untagged {
+			if a.Untagged {
+				return 1
+			}
+			return -1
+		}
 		return strings.Compare(a.Tag, b.Tag)
 	})
 
@@ -1704,9 +1762,11 @@ func computeSpendingSummaryWithItemsFromRows(
 		Month:                 monthLabel,
 		ActiveCategory:        activeCategory,
 		ActiveTag:             filterTag,
+		ActiveUntagged:        filterUntagged,
 		InvolvedOnly:          involvement != nil,
 		AvailableCategories:   availableCategories,
 		AvailableTags:         availableTags,
+		HasUntagged:           hasUntagged,
 		GrossSpendMinor:       gross,
 		ConfirmedRefundsMinor: confirmed,
 		NetSpendMinor:         gross - confirmed,
@@ -1794,6 +1854,7 @@ func computeSpendingTrendsFromRows(
 	months int,
 	filterCategory string,
 	filterTag string,
+	filterUntagged bool,
 	involvement *spendingInvolvementFilter,
 ) SpendingTrendsDTO {
 	monthList := expandTrailingMonths(endMonth, months)
@@ -1857,7 +1918,7 @@ func computeSpendingTrendsFromRows(
 			}
 		}
 		tags := parseTagsJSON(exp.TagsJson)
-		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesTagFilter(tags, filterTag) {
+		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
 			continue
 		}
 		if filterCategory != "" {
@@ -1913,7 +1974,7 @@ func computeSpendingTrendsFromRows(
 				}
 			}
 		}
-		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesTagFilter(tags, filterTag) {
+		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
 			continue
 		}
 		matchedMinor := r.AmountMinor
@@ -1969,6 +2030,7 @@ func computeSpendingTrendsFromRows(
 		Months:               len(points),
 		ActiveCategory:       activeCategory,
 		ActiveTag:            filterTag,
+		ActiveUntagged:       filterUntagged,
 		InvolvedOnly:         involvement != nil,
 		Points:               points,
 		AverageNetSpendMinor: avgNet,
@@ -1984,6 +2046,9 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 	month, err := validateMonth(in.Month)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
+		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
 	}
 
 	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
@@ -2011,6 +2076,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			month,
 			filterCategory,
 			filterTag,
+			in.Untagged,
 			involvement,
 			in.IncludeItems,
 			memberNames,
@@ -2041,6 +2107,9 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 	if months < 1 || months > maxSpendingTrendMonths {
 		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("months must be between 1 and %d", maxSpendingTrendMonths))
 	}
+	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
+		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
+	}
 
 	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
 
@@ -2059,6 +2128,7 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 			months,
 			filterCategory,
 			filterTag,
+			in.Untagged,
 			involvement,
 		)
 		return nil

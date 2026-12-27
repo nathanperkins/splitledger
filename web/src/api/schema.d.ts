@@ -833,7 +833,7 @@ export interface paths {
         };
         /**
          * Get monthly net spending summary
-         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set untagged=true (mutually exclusive with tag) to filter to expenses and refunds with no tags, involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.
          */
         get: operations["get-group-spending"];
         put?: never;
@@ -853,7 +853,7 @@ export interface paths {
         };
         /**
          * Get multi-month net spending trends
-         * @description Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, and involved_only filters.
+         * @description Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, and involved_only filters.
          */
         get: operations["get-group-spending-trends"];
         put?: never;
@@ -3272,6 +3272,7 @@ export interface components {
             readonly $schema?: string;
             active_category?: string;
             active_tag?: string;
+            active_untagged?: boolean;
             available_categories: string[] | null;
             available_tags: string[] | null;
             by_category: components["schemas"]["CategorySpendingDTO"][] | null;
@@ -3281,6 +3282,8 @@ export interface components {
             /** Format: int64 */
             gross_spend_minor: number;
             group_id: string;
+            /** @description True when any expense or refund in the month and involvement scope has no tags */
+            has_untagged?: boolean;
             involved_only?: boolean;
             items?: components["schemas"]["SpendingItemDTO"][] | null;
             month: string;
@@ -3309,6 +3312,7 @@ export interface components {
             readonly $schema?: string;
             active_category?: string;
             active_tag?: string;
+            active_untagged?: boolean;
             /** Format: int64 */
             average_net_spend_minor: number;
             /** Format: int64 */
@@ -3344,6 +3348,8 @@ export interface components {
             /** Format: int64 */
             pending_refunds_minor: number;
             tag: string;
+            /** @description True for the aggregate bucket of expenses and refunds with no tags */
+            untagged?: boolean;
         };
         TagSuggestOutputBody: {
             /**
@@ -5340,8 +5346,10 @@ export interface operations {
                 month?: string;
                 /** @description Optional exact category filter (case-insensitive) */
                 category?: string;
-                /** @description Optional exact tag filter */
+                /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
                 tag?: string;
+                /** @description When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag */
+                untagged?: boolean;
                 /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
                 /** @description When true, include matching expenses and linked refunds contributing to the summary */
@@ -5385,8 +5393,10 @@ export interface operations {
                 months?: number;
                 /** @description Optional exact category filter (case-insensitive) */
                 category?: string;
-                /** @description Optional exact tag filter */
+                /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
                 tag?: string;
+                /** @description When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag */
+                untagged?: boolean;
                 /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
             };

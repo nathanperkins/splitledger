@@ -27,11 +27,12 @@ export function normalizeSpendingTag(raw?: string | null): string {
 export function doesSpendingSummaryMatchFilters(
   summary: Pick<
     SpendingSummaryDTO,
-    'month' | 'active_category' | 'active_tag' | 'involved_only'
+    'month' | 'active_category' | 'active_tag' | 'active_untagged' | 'involved_only'
   > | null,
   month: string,
   category: string,
   tag: string,
+  untagged: boolean,
   involvedOnly: boolean,
 ): boolean {
   if (!summary) {
@@ -49,7 +50,11 @@ export function doesSpendingSummaryMatchFilters(
   ) {
     return false;
   }
+  if (Boolean(summary.active_untagged) !== untagged) {
+    return false;
+  }
   if (
+    !untagged &&
     normalizeSpendingTag(summary.active_tag) !== normalizeSpendingTag(tag)
   ) {
     return false;

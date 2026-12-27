@@ -6416,6 +6416,9 @@
           "active_tag": {
             "type": "string"
           },
+          "active_untagged": {
+            "type": "boolean"
+          },
           "available_categories": {
             "items": {
               "type": "string"
@@ -6462,6 +6465,10 @@
           },
           "group_id": {
             "type": "string"
+          },
+          "has_untagged": {
+            "description": "True when any expense or refund in the month and involvement scope has no tags",
+            "type": "boolean"
           },
           "involved_only": {
             "type": "boolean"
@@ -6550,6 +6557,9 @@
           },
           "active_tag": {
             "type": "string"
+          },
+          "active_untagged": {
+            "type": "boolean"
           },
           "average_net_spend_minor": {
             "format": "int64",
@@ -6645,6 +6655,10 @@
           },
           "tag": {
             "type": "string"
+          },
+          "untagged": {
+            "description": "True for the aggregate bucket of expenses and refunds with no tags",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10073,7 +10087,7 @@
     },
     "/api/groups/{groupId}/spending": {
       "get": {
-        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.",
+        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set untagged=true (mutually exclusive with tag) to filter to expenses and refunds with no tags, involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.",
         "operationId": "get-group-spending",
         "parameters": [
           {
@@ -10109,14 +10123,24 @@
             }
           },
           {
-            "description": "Optional exact tag filter",
+            "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
             "explode": false,
             "in": "query",
             "name": "tag",
             "schema": {
-              "description": "Optional exact tag filter",
+              "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
               "maxLength": 64,
               "type": "string"
+            }
+          },
+          {
+            "description": "When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag",
+            "explode": false,
+            "in": "query",
+            "name": "untagged",
+            "schema": {
+              "description": "When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag",
+              "type": "boolean"
             }
           },
           {
@@ -10170,7 +10194,7 @@
     },
     "/api/groups/{groupId}/spending/trends": {
       "get": {
-        "description": "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, and involved_only filters.",
+        "description": "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, and involved_only filters.",
         "operationId": "get-group-spending-trends",
         "parameters": [
           {
@@ -10220,14 +10244,24 @@
             }
           },
           {
-            "description": "Optional exact tag filter",
+            "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
             "explode": false,
             "in": "query",
             "name": "tag",
             "schema": {
-              "description": "Optional exact tag filter",
+              "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
               "maxLength": 64,
               "type": "string"
+            }
+          },
+          {
+            "description": "When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag",
+            "explode": false,
+            "in": "query",
+            "name": "untagged",
+            "schema": {
+              "description": "When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag",
+              "type": "boolean"
             }
           },
           {
