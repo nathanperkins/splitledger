@@ -18,7 +18,7 @@ export type AppRoute =
       involvedOnly?: boolean;
       ledgerView?: LedgerViewMode;
     }
-  | { kind: 'expense'; groupId: string; expenseId: string }
+  | { kind: 'expense'; groupId: string; expenseId: string; refundId?: string }
   | { kind: 'settlement'; groupId: string; checkpointId: string }
   | { kind: 'recurring'; groupId: string; ruleId: string }
   | { kind: 'legacy-deep-link'; groupId: string | null; expenseId: string | null };
@@ -166,7 +166,10 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         return { kind: 'root' };
       }
       if (section === 'expenses') {
-        return { kind: 'expense', groupId, expenseId: itemId };
+        const refundId = params.get('refund')?.trim() || undefined;
+        return refundId
+          ? { kind: 'expense', groupId, expenseId: itemId, refundId }
+          : { kind: 'expense', groupId, expenseId: itemId };
       }
       if (section === 'settlements') {
         return { kind: 'settlement', groupId, checkpointId: itemId };
@@ -222,8 +225,11 @@ export function buildRoutePath(route: AppRoute): string {
       }
       return `/groups/${gid}/${route.tab}`;
     }
-    case 'expense':
-      return `/groups/${encodeURIComponent(route.groupId)}/expenses/${encodeURIComponent(route.expenseId)}`;
+    case 'expense': {
+      const base = `/groups/${encodeURIComponent(route.groupId)}/expenses/${encodeURIComponent(route.expenseId)}`;
+      const trimmedRefund = route.refundId?.trim();
+      return trimmedRefund ? `${base}?refund=${encodeURIComponent(trimmedRefund)}` : base;
+    }
     case 'settlement':
       return `/groups/${encodeURIComponent(route.groupId)}/settlements/${encodeURIComponent(route.checkpointId)}`;
     case 'recurring':

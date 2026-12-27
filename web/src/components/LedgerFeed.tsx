@@ -31,6 +31,7 @@ import {
 import { formatFrequencyRepeatDetail } from '../lib/recurring';
 import type { LedgerViewMode } from '../lib/router';
 import { BulkEditDialog } from './BulkEditDialog';
+import { CopyLinkButton } from './CopyLinkButton';
 import { DateBadge, MonthDivider } from './DateBadge';
 import { EmojiReactions } from './EmojiReactions';
 import { UserAvatar } from './UserAvatar';
@@ -553,6 +554,15 @@ export function LedgerFeed({
             </div>
           </div>
         </button>
+        {groupId && (
+          <div className="ledger-card-adj-footer">
+            <CopyLinkButton
+              target={{ kind: 'expense', groupId, expenseId: adj.expense_id }}
+              iconOnly
+              ariaLabel={`Copy link to ${isReversal ? 'reversal' : 'adjustment'} ${adj.description}`}
+            />
+          </div>
+        )}
       </article>
     );
   };
@@ -1334,6 +1344,15 @@ export function LedgerFeed({
             </div>
           </div>
         </button>
+        {groupId && (
+          <div className="ledger-card-adj-footer">
+            <CopyLinkButton
+              target={{ kind: 'expense', groupId, expenseId: adj.expense_id }}
+              iconOnly
+              ariaLabel={`Copy link to ${isReversal ? 'reversal' : 'adjustment'} ${adj.description}`}
+            />
+          </div>
+        )}
       </article>
     );
   };

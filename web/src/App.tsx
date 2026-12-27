@@ -192,6 +192,9 @@ export function App() {
     }
     return null;
   });
+  const [selectedRefundId, setSelectedRefundId] = useState<string | null>(() =>
+    initialRoute.kind === 'expense' ? (initialRoute.refundId ?? null) : null,
+  );
   const [selectedCheckpointId, setSelectedCheckpointId] = useState<string | null>(() =>
     initialRoute.kind === 'settlement' ? initialRoute.checkpointId : null,
   );
@@ -541,6 +544,7 @@ export function App() {
     ) => {
       const gid = activeGroupIdRef.current;
       setSelectedExpenseId(expenseId);
+      setSelectedRefundId(null);
       setSelectedCheckpointId(null);
       setSelectedRecurringRuleId(null);
       setRecurringInitialEdit(false);
@@ -578,6 +582,7 @@ export function App() {
     const backCheckpointId = readHistoryBackCheckpointId(window.history.state);
     const backRuleId = readHistoryBackRuleId(window.history.state);
     setSelectedExpenseId(null);
+    setSelectedRefundId(null);
     setExpenseBackLabel('Back to Ledger');
     if (backTo === 'settlement' && backCheckpointId && gid) {
       setSelectedCheckpointId(backCheckpointId);
@@ -631,6 +636,7 @@ export function App() {
               ? 'settings'
               : 'ledger');
       setSelectedExpenseId(null);
+      setSelectedRefundId(null);
       setSelectedCheckpointId(null);
       setSettlementLabel('');
       setSelectedRecurringRuleId(ruleId);
@@ -676,6 +682,7 @@ export function App() {
     setRecurringBackLabel('Back to Recurring');
     if (backTo === 'expense' && backExpenseId && gid) {
       setSelectedExpenseId(backExpenseId);
+      setSelectedRefundId(null);
       setExpenseBackLabel('Back to Ledger');
       navigate({ kind: 'expense', groupId: gid, expenseId: backExpenseId });
       return;
@@ -698,6 +705,7 @@ export function App() {
     (checkpointId: string, origin: 'ledger' | 'activity') => {
       const gid = activeGroupIdRef.current;
       setSelectedExpenseId(null);
+      setSelectedRefundId(null);
       setSelectedRecurringRuleId(null);
       setRecurringInitialEdit(false);
       setSelectedCheckpointId(checkpointId);
@@ -717,6 +725,7 @@ export function App() {
     (checkpointId: string) => {
       const gid = activeGroupIdRef.current;
       setSelectedExpenseId(null);
+      setSelectedRefundId(null);
       setSelectedRecurringRuleId(null);
       setRecurringInitialEdit(false);
       setSelectedCheckpointId(checkpointId);
@@ -903,6 +912,7 @@ export function App() {
 
   const handleViewRecurring = useCallback(() => {
     setSelectedExpenseId(null);
+    setSelectedRefundId(null);
     setSelectedCheckpointId(null);
     setSelectedRecurringRuleId(null);
     setRecurringInitialEdit(false);
@@ -988,6 +998,7 @@ export function App() {
     setImportDraftsLoading(false);
     setImportDraftsError('');
     setSelectedExpenseId(null);
+    setSelectedRefundId(null);
     setSelectedCheckpointId(null);
     setSelectedRecurringRuleId(null);
     setRecurringInitialEdit(false);
@@ -1199,6 +1210,7 @@ export function App() {
         }
         setInviteToken(parsed.token);
         setSelectedExpenseId(null);
+        setSelectedRefundId(null);
         return;
       }
 
@@ -1222,6 +1234,7 @@ export function App() {
             setActiveGroupId(fallbackId);
           } else {
             setSelectedExpenseId(null);
+            setSelectedRefundId(null);
             preserveLedgerErrorRef.current = false;
             setLedgerError('');
             pendingScrollToRecurringRef.current = false;
@@ -1353,6 +1366,9 @@ export function App() {
 
       setTab(nextTab);
       setSelectedExpenseId(nextExpenseId);
+      setSelectedRefundId(
+        canonicalRoute?.kind === 'expense' ? (canonicalRoute.refundId ?? null) : null,
+      );
       setSelectedCheckpointId(nextCheckpointId);
       setSelectedRecurringRuleId(nextRecurringRuleId);
       setRecurringInitialEdit(false);
@@ -1455,6 +1471,7 @@ export function App() {
           setActiveGroupId(null);
           setTab('ledger');
           setSelectedExpenseId(null);
+          setSelectedRefundId(null);
           if (window.location.pathname + window.location.search !== '/') {
             navigate({ kind: 'root' }, { replace: true });
           }
@@ -1552,6 +1569,9 @@ export function App() {
           setTab(targetTab);
         }
         setSelectedExpenseId(targetExpenseId);
+        setSelectedRefundId(
+          canonicalRoute?.kind === 'expense' ? (canonicalRoute.refundId ?? null) : null,
+        );
         setSelectedCheckpointId(targetCheckpointId);
         setSelectedRecurringRuleId(targetRecurringRuleId);
         if (targetExpenseId) {
@@ -2221,6 +2241,7 @@ export function App() {
     if (groupId === activeGroupId) {
       if (selectedExpenseId) {
         setSelectedExpenseId(null);
+        setSelectedRefundId(null);
         switchTab('ledger', { groupId });
       }
       return;
@@ -2882,6 +2903,7 @@ export function App() {
             clearPendingRoute();
             setInviteToken(null);
             setSelectedExpenseId(null);
+            setSelectedRefundId(null);
             const targetId =
               groupsReadyForUser === user.id && groups.length > 0
                 ? activeGroupId && groups.some((g) => g.id === activeGroupId)
@@ -2980,6 +3002,7 @@ export function App() {
           <ItemDetailView
             groupId={syncedGroup.id}
             expenseId={selectedExpenseId}
+            focusRefundId={selectedRefundId ?? undefined}
             groupCurrency={activeGroupCurrency}
             members={syncedGroup.members}
             groupCategories={syncedGroup.categories}

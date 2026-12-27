@@ -402,4 +402,44 @@ describe('router ledger view query persistence', () => {
       '/groups/grp%201/ledger',
     );
   });
+
+  it('parses and formats optional refund query parameter on expense routes', () => {
+    const parsed = parseLocation({
+      pathname: '/groups/grp-1/expenses/exp-2',
+      search: '?refund=ref-9',
+    });
+    assert.deepEqual(parsed, {
+      kind: 'expense',
+      groupId: 'grp-1',
+      expenseId: 'exp-2',
+      refundId: 'ref-9',
+    });
+    assert.equal(buildRoutePath(parsed), '/groups/grp-1/expenses/exp-2?refund=ref-9');
+
+    const blankRefund = parseLocation({
+      pathname: '/groups/grp-1/expenses/exp-2',
+      search: '?refund=%20%20',
+    });
+    assert.deepEqual(blankRefund, {
+      kind: 'expense',
+      groupId: 'grp-1',
+      expenseId: 'exp-2',
+    });
+    assert.equal(buildRoutePath(blankRefund), '/groups/grp-1/expenses/exp-2');
+
+    const encodedRefund = parseLocation({
+      pathname: '/groups/grp-1/expenses/exp-2',
+      search: '?refund=ref%209%26a',
+    });
+    assert.deepEqual(encodedRefund, {
+      kind: 'expense',
+      groupId: 'grp-1',
+      expenseId: 'exp-2',
+      refundId: 'ref 9&a',
+    });
+    assert.equal(
+      buildRoutePath(encodedRefund),
+      '/groups/grp-1/expenses/exp-2?refund=ref%209%26a',
+    );
+  });
 });

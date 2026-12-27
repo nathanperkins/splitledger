@@ -12,6 +12,7 @@ import { resolveItemIcon } from '../lib/categories';
 import { formatDateWithYear, formatShortDate } from '../lib/dates';
 import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatForeignBadge, formatMinor, formatSignedMinor } from '../lib/money';
+import { CopyLinkButton } from './CopyLinkButton';
 import { DateBadge } from './DateBadge';
 
 interface SettlementDetailViewProps {
@@ -275,32 +276,38 @@ export function SettlementDetailView({
           ← {backLabel}
         </button>
 
-        {(detail.previous_checkpoint_id || detail.next_checkpoint_id) && (
-          <div className="cycle-pager" role="group" aria-label="Cycle timeline navigation">
-            {detail.previous_checkpoint_id ? (
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label={`Previous cycle C${detail.seq - 1}`}
-                onClick={() => onNavigateCheckpoint(detail.previous_checkpoint_id!)}
-              >
-                ← C{detail.seq - 1}
-              </button>
-            ) : (
-              <span />
-            )}
-            {detail.next_checkpoint_id ? (
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label={`Next cycle C${detail.seq + 1}`}
-                onClick={() => onNavigateCheckpoint(detail.next_checkpoint_id!)}
-              >
-                C{detail.seq + 1} →
-              </button>
-            ) : null}
-          </div>
-        )}
+        <div className="flex-wrap" style={{ gap: '0.45rem' }}>
+          {(detail.previous_checkpoint_id || detail.next_checkpoint_id) && (
+            <div className="cycle-pager" role="group" aria-label="Cycle timeline navigation">
+              {detail.previous_checkpoint_id ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label={`Previous cycle C${detail.seq - 1}`}
+                  onClick={() => onNavigateCheckpoint(detail.previous_checkpoint_id!)}
+                >
+                  ← C{detail.seq - 1}
+                </button>
+              ) : (
+                <span />
+              )}
+              {detail.next_checkpoint_id ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label={`Next cycle C${detail.seq + 1}`}
+                  onClick={() => onNavigateCheckpoint(detail.next_checkpoint_id!)}
+                >
+                  C{detail.seq + 1} →
+                </button>
+              ) : null}
+            </div>
+          )}
+          <CopyLinkButton
+            target={{ kind: 'settlement', groupId, checkpointId }}
+            ariaLabel={`Copy link to settlement ${detail.label}`}
+          />
+        </div>
       </div>
 
       {error && (
@@ -703,6 +710,13 @@ export function SettlementDetailView({
                     </div>
                   </div>
                 </button>
+                <div className="ledger-card-adj-footer">
+                  <CopyLinkButton
+                    target={{ kind: 'expense', groupId, expenseId: adj.expense_id }}
+                    iconOnly
+                    ariaLabel={`Copy link to ${adj.kind === 'reversal' ? 'reversal' : 'adjustment'} ${adj.description}`}
+                  />
+                </div>
               </article>
             ))}
 
