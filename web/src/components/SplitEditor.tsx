@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { GroupMemberDTO } from '../api/client';
 import {
   computeDraftCategoryBreakdown,
@@ -81,6 +82,7 @@ export function SplitEditor({
   categoryIcons,
   groupDefaultSplit,
 }: SplitEditorProps) {
+  const [autoSwitchNote, setAutoSwitchNote] = useState('');
   const emitChange = (next: SplitDraftState) => {
     if (!disabled) {
       onChange(next);
@@ -367,10 +369,21 @@ export function SplitEditor({
                         aria-invalid="false"
                         value={row.dollars}
                         onChange={(e) => {
+                          const updatedRow = applyItemAmountInputChange(
+                            row,
+                            e.target.value,
+                            currency,
+                          );
+                          if (
+                            row.allocationMode !== 'proportional' &&
+                            updatedRow.allocationMode === 'proportional'
+                          ) {
+                            setAutoSwitchNote(
+                              `Switched "${itemLabel}" to Proportional and cleared assignees and category.`,
+                            );
+                          }
                           const next = draft.items.map((r) =>
-                            r.key === row.key
-                              ? applyItemAmountInputChange(r, e.target.value, currency)
-                              : r,
+                            r.key === row.key ? updatedRow : r,
                           );
                           emitChange({ ...draft, items: next });
                         }}
@@ -425,6 +438,7 @@ export function SplitEditor({
                             onChange={(e) => {
                               const nextMode =
                                 e.target.value === 'proportional' ? 'proportional' : 'assigned';
+                              setAutoSwitchNote('');
                               const next = draft.items.map((r) => {
                                 if (r.key !== row.key) {
                                   return r;
@@ -541,6 +555,11 @@ export function SplitEditor({
               </div>
             );
           })}
+          {autoSwitchNote && (
+            <div className="hint" role="status" aria-live="polite">
+              {autoSwitchNote}
+            </div>
+          )}
           <div className="flex-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
             <div className="flex-wrap">
               <button

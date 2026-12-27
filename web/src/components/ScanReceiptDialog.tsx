@@ -237,6 +237,7 @@ function ScanReceiptFlow({
   const [category, setCategory] = useState('');
   const [tagsText, setTagsText] = useState('');
   const [metadataPairs, setMetadataPairs] = useState<MetadataPairRow[]>([]);
+  const [autoSwitchNote, setAutoSwitchNote] = useState('');
   const [paidBy, setPaidBy] = useState(currentUserId);
   const [splitDraft, setSplitDraft] = useState<SplitDraftState>(() =>
     buildGroupDefaultSplitDraft(group),
@@ -657,6 +658,8 @@ function ScanReceiptFlow({
     if (isItemizedMode && items.length === 0) {
       itemValidationError = 'Add at least one line item.';
     }
+    let hasProportionalItem = false;
+    let assignedSubtotal = 0;
     for (const row of items) {
       if (itemValidationError) {
         break;
@@ -690,6 +693,11 @@ function ScanReceiptFlow({
         itemValidationError = `Tap at least one person for "${name}".`;
         break;
       }
+      if (allocMode === 'proportional') {
+        hasProportionalItem = true;
+      } else {
+        assignedSubtotal += cents;
+      }
       parsedItems.push({
         name,
         amountMinor: cents,
@@ -698,6 +706,9 @@ function ScanReceiptFlow({
         category: allocMode === 'proportional' && cents < 0 ? '' : row.category.trim(),
         allocationMode: allocMode,
       });
+    }
+    if (!itemValidationError && hasProportionalItem && assignedSubtotal <= 0) {
+      itemValidationError = 'Proportional items require regular line items with a positive subtotal.';
     }
   }
 
@@ -1582,7 +1593,7 @@ function ScanReceiptFlow({
                     disabled={scanning || saving}
                     onClick={addBlankItem}
                   >
-                    + Add Item
+                    + Add Line Item
                   </button>
                   <button
                     type="button"
@@ -1594,6 +1605,11 @@ function ScanReceiptFlow({
                   </button>
                 </div>
               </div>
+              {autoSwitchNote && (
+                <div className="hint" role="status" aria-live="polite">
+                  {autoSwitchNote}
+                </div>
+              )}
 
               <div className="split-grid">
                 {items.map((row, idx) => {
@@ -1635,15 +1651,24 @@ function ScanReceiptFlow({
                               aria-label={`${itemLabel} line total`}
                               disabled={saving || scanning}
                               value={row.dollars}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const updated = applyItemAmountInputChange(
+                                  row,
+                                  e.target.value,
+                                  groupCurrency,
+                                );
+                                if (
+                                  row.allocationMode !== 'proportional' &&
+                                  updated.allocationMode === 'proportional'
+                                ) {
+                                  setAutoSwitchNote(
+                                    `Switched "${itemLabel}" to Proportional and cleared assignees and category.`,
+                                  );
+                                }
                                 setItems((prev) =>
-                                  prev.map((r) =>
-                                    r.key === row.key
-                                      ? applyItemAmountInputChange(r, e.target.value, groupCurrency)
-                                      : r,
-                                  ),
-                                )
-                              }
+                                  prev.map((r) => (r.key === row.key ? updated : r)),
+                                );
+                              }}
                             />
                           );
                         })()}
@@ -1692,6 +1717,7 @@ function ScanReceiptFlow({
                                 onChange={(e) => {
                                   const nextMode =
                                     e.target.value === 'proportional' ? 'proportional' : 'assigned';
+                                  setAutoSwitchNote('');
                                   setItems((prev) =>
                                     prev.map((r) => {
                                       if (r.key !== row.key) {
@@ -1926,22 +1952,46 @@ function ScanReceiptFlow({
                     {splitModeLabel(splitDraft.mode)} above. Switch to Itemized to assign items per person.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={scanning || saving}
-                  onClick={addBlankItem}
-                >
-                  + Add Item
-                </button>
+                <div className="flex-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={scanning || saving}
+                    onClick={addBlankItem}
+                  >
+                    + Add Line Item
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={scanning || saving}
+                    onClick={addBlankProportionalItem}
+                  >
+                    + Add Discount / Fee
+                  </button>
+                </div>
               </div>
+              {autoSwitchNote && (
+                <div className="hint" role="status" aria-live="polite">
+                  {autoSwitchNote}
+                </div>
+              )}
 
               {items.length > 0 && (
                 <div className="split-grid">
                   {items.map((row, idx) => {
                     const itemLabel = row.name.trim() || `Item ${idx + 1}`;
+                    const isProp = row.allocationMode === 'proportional';
+                    const parsedRowMinor = isProp
+                      ? parseSignedDecimalToMinor(row.dollars, groupCurrency)
+                      : null;
+                    const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
+                    const parentLabel = category || scan?.suggested_category || 'Other';
                     return (
-                      <div key={row.key} className="itemized-row-card">
+                      <fieldset key={row.key} className="itemized-row-card fieldset-plain">
+                        <legend className="visually-hidden">
+                          {itemLabel} details and options
+                        </legend>
                         <div className="itemized-row-top">
                           <input
                             type="text"
@@ -1964,19 +2014,28 @@ function ScanReceiptFlow({
                             name={`item_price_${idx}`}
                             inputMode="text"
                             className="input input-compact mono tabular"
-                            placeholder={row.allocationMode === 'proportional' ? `± Price ${curSym}` : `Price ${curSym}`}
+                            placeholder={isProp ? `± Price ${curSym}` : `Price ${curSym}`}
                             aria-label={`${itemLabel} line total`}
                             disabled={saving || scanning}
                             value={row.dollars}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const updated = applyItemAmountInputChange(
+                                row,
+                                e.target.value,
+                                groupCurrency,
+                              );
+                              if (
+                                row.allocationMode !== 'proportional' &&
+                                updated.allocationMode === 'proportional'
+                              ) {
+                                setAutoSwitchNote(
+                                  `Switched "${itemLabel}" to Proportional and cleared its category.`,
+                                );
+                              }
                               setItems((prev) =>
-                                prev.map((r) =>
-                                  r.key === row.key
-                                    ? applyItemAmountInputChange(r, e.target.value, groupCurrency)
-                                    : r,
-                                ),
-                              )
-                            }
+                                prev.map((r) => (r.key === row.key ? updated : r)),
+                              );
+                            }}
                           />
                           <input
                             type="number"
@@ -2008,37 +2067,86 @@ function ScanReceiptFlow({
                             ×
                           </button>
                         </div>
-                        {group.categories.length > 0 && (() => {
-                          const parentLabel = category || scan?.suggested_category || 'Other';
-                          return (
-                            <div className="itemized-row-footer">
-                              <span className="hint" aria-hidden="true">Category:</span>
-                              <select
-                                className="input input-compact item-category-select"
-                                aria-label={`Category for ${itemLabel}`}
-                                disabled={saving || scanning}
-                                value={row.category}
-                                onChange={(e) =>
-                                  setItems((prev) =>
-                                    prev.map((r) =>
-                                      r.key === row.key ? { ...r, category: e.target.value } : r,
-                                    ),
+                        <div className="itemized-row-footer">
+                          <div className="checkbox-row">
+                            <select
+                              className="input input-compact item-allocation-select"
+                              aria-label={`Allocation mode for ${itemLabel}`}
+                              disabled={saving || scanning}
+                              value={isProp ? 'proportional' : 'assigned'}
+                              onChange={(e) => {
+                                const nextMode =
+                                  e.target.value === 'proportional' ? 'proportional' : 'assigned';
+                                setAutoSwitchNote('');
+                                setItems((prev) =>
+                                  prev.map((r) => {
+                                    if (r.key !== row.key) {
+                                      return r;
+                                    }
+                                    const parsedRow = parseSignedDecimalToMinor(
+                                      r.dollars,
+                                      groupCurrency,
+                                    );
+                                    const nextCat =
+                                      nextMode === 'proportional' &&
+                                      parsedRow !== null &&
+                                      parsedRow < 0
+                                        ? ''
+                                        : nextMode === 'assigned' &&
+                                            r.category.trim().toLowerCase() ===
+                                              parentLabel.toLowerCase()
+                                          ? ''
+                                          : r.category;
+                                    return {
+                                      ...r,
+                                      allocationMode: nextMode,
+                                      category: nextCat,
+                                      assignedUserIds: [],
+                                    };
+                                  }),
+                                );
+                              }}
+                            >
+                              <option value="assigned">Item</option>
+                              <option value="proportional">Proportional</option>
+                            </select>
+                            {isProp && (
+                              <span className="hint">Discount or fee</span>
+                            )}
+                          </div>
+                          {group.categories.length > 0 && (
+                            <select
+                              className="input input-compact item-category-select"
+                              aria-label={`Category for ${itemLabel}`}
+                              disabled={saving || scanning || isNegProp}
+                              value={isNegProp ? '' : row.category}
+                              onChange={(e) =>
+                                setItems((prev) =>
+                                  prev.map((r) =>
+                                    r.key === row.key ? { ...r, category: e.target.value } : r,
+                                  ),
+                                )
+                              }
+                            >
+                              <option value="">
+                                {isProp
+                                  ? 'Spread proportionally'
+                                  : `Same as receipt (${parentLabel})`}
+                              </option>
+                              {!isNegProp &&
+                                group.categories
+                                  .filter(
+                                    (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
                                   )
-                                }
-                              >
-                                <option value="">Same as receipt ({parentLabel})</option>
-                                {group.categories
-                                  .filter((c) => c.toLowerCase() !== parentLabel.toLowerCase())
                                   .map((cat) => (
                                     <option key={cat} value={cat}>
                                       {resolveCategoryIcon(cat, group.category_icons)} {cat}
                                     </option>
                                   ))}
-                              </select>
-                            </div>
-                          );
-                        })()}
-                      </div>
+                            </select>
+                          )}
+                        </div>
+                      </fieldset>
                     );
                   })}
                 </div>
