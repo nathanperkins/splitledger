@@ -1280,6 +1280,68 @@ func expenseItemsEqual(existing []sqlc.ExpenseItem, next []ExpenseItemDTO) bool 
 	return true
 }
 
+type metadataPatch struct {
+	set    map[string]string
+	remove []string
+}
+
+func nonNilMetadata(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
+}
+
+func validateMetadataPatch(rawSet map[string]string, rawRemove []string) (*metadataPatch, error) {
+	var set map[string]string
+	if len(rawSet) > 0 {
+		validated, err := validateMetadata(rawSet)
+		if err != nil {
+			return nil, err
+		}
+		set = validated
+	}
+	remove, err := normalizeBulkMetadataRemoveKeys(rawRemove)
+	if err != nil {
+		return nil, err
+	}
+	if len(set) > 0 && len(remove) > 0 {
+		var overlap []string
+		for _, k := range remove {
+			if _, dup := set[k]; dup {
+				overlap = append(overlap, k)
+			}
+		}
+		if len(overlap) > 0 {
+			slices.Sort(overlap)
+			return nil, fmt.Errorf("metadata keys cannot be both set and removed: %s", strings.Join(overlap, ", "))
+		}
+	}
+	if len(set) == 0 && len(remove) == 0 {
+		return nil, nil
+	}
+	return &metadataPatch{
+		set:    set,
+		remove: remove,
+	}, nil
+}
+
+func applyMetadataPatch(existing map[string]string, patch *metadataPatch) (map[string]string, error) {
+	if patch == nil || (len(patch.set) == 0 && len(patch.remove) == 0) {
+		return nonNilMetadata(existing), nil
+	}
+	cloned := make(map[string]string, len(existing)+len(patch.set))
+	maps.Copy(cloned, existing)
+	for _, k := range patch.remove {
+		delete(cloned, k)
+	}
+	maps.Copy(cloned, patch.set)
+	if len(cloned) > maxMetadataEntries {
+		return nil, fmt.Errorf("at most %d metadata entries are allowed per expense", maxMetadataEntries)
+	}
+	return cloned, nil
+}
+
 func (s *server) applyExpenseUpdateTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -1290,6 +1352,7 @@ func (s *server) applyExpenseUpdateTx(
 	summarySuffix string,
 	fxUpdate *resolvedFX,
 	skipActivityLog bool,
+	metaPatch *metadataPatch,
 ) (expenseUpdateResult, error) {
 	if existing.DeletedAt.Valid {
 		return expenseUpdateResult{}, huma.Error409Conflict("cannot edit a deleted expense")
@@ -1360,6 +1423,12 @@ func (s *server) applyExpenseUpdateTx(
 			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
 		}
 		metadata = validatedMeta
+	} else if metaPatch != nil && (len(metaPatch.set) > 0 || len(metaPatch.remove) > 0) {
+		mergedMeta, err := applyMetadataPatch(metadata, metaPatch)
+		if err != nil {
+			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		}
+		metadata = mergedMeta
 	}
 
 	currency, err := validateCurrencyPtr(fields.Currency, existing.Currency)
@@ -1751,10 +1820,10 @@ func (s *server) applyExpenseUpdateTx(
 }
 
 func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput) (*expenseDetailOutput, error) {
-	return s.updateExpenseWithGuard(ctx, in, nil)
+	return s.updateExpenseWithGuard(ctx, in, nil, nil)
 }
 
-func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInput, guard expenseWindowGuard) (*expenseDetailOutput, error) {
+func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInput, guard expenseWindowGuard, metaPatch *metadataPatch) (*expenseDetailOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -1811,7 +1880,7 @@ func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInp
 		if fxPrep.usedExistingExpDate && existing.ExpenseDate != fxPrep.existingExpDate {
 			return huma.Error409Conflict("expense date changed while updating; please retry")
 		}
-		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "", fxPrep.fxUpdate, false)
+		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "", fxPrep.fxUpdate, false, metaPatch)
 		return err
 	})
 	if err != nil {

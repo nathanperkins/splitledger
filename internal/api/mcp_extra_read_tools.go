@@ -42,7 +42,7 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_suggestions",
 		Title:       "List Suggestions",
-		Description: "Returns a SplitLedger group's configured categories, frequent tags, and recent payees computed strictly within the caller's MCP visibility window. Pass optional payee/description to get a suggested category and tags.",
+		Description: "Returns a SplitLedger group's configured categories, frequent tags, frequent metadata keys, and recent payees computed strictly within the caller's MCP visibility window. Pass optional payee/description to get a suggested category and tags.",
 		Annotations: mcpReadOnlyAnnotations("List Suggestions"),
 	}, s.mcpListSuggestions)
 
@@ -509,9 +509,10 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 		}
 
 		// Strictly filter active expenses to caller's Section 7.6 visibility window
-		// so ZERO out-of-window payees or tags ever leak.
+		// so ZERO out-of-window payees, tags, or metadata keys ever leak.
 		visibleExps := make([]sqlc.Expense, 0, len(exps))
 		tagCounts := make(map[string]int)
+		metaKeyCounts := make(map[string]int)
 		type payeeStat struct {
 			canonical  string
 			count      int
@@ -526,6 +527,12 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 			visibleExps = append(visibleExps, exp)
 			for _, tag := range ledger.NormalizeTags(parseTagsJSON(exp.TagsJson)) {
 				tagCounts[tag]++
+			}
+			for key := range parseMetadataJSON(exp.MetadataJson) {
+				trimmed := strings.TrimSpace(key)
+				if trimmed != "" {
+					metaKeyCounts[trimmed]++
+				}
 			}
 			p := strings.TrimSpace(exp.Payee)
 			if p != "" {
@@ -577,6 +584,7 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 		categories := parseGroupCategoriesJSON(group.CategoriesJson)
 		categoryIcons := parseGroupCategoryIconsJSON(group.CategoryIconsJson, categories)
 		tags := rankSuggestions(tagCounts, maxGroupSuggestions)
+		metadataKeys := rankSuggestions(metaKeyCounts, maxGroupSuggestions)
 
 		payload = map[string]any{
 			"group_id":       group.ID,
@@ -584,6 +592,7 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 			"categories":     categories,
 			"category_icons": categoryIcons,
 			"tags":           tags,
+			"metadata_keys":  metadataKeys,
 			"payees":         payees,
 			"mcp_window":     win.Meta(),
 			"url":            mcpGroupLedgerURL(s.publicURL, group.ID),
