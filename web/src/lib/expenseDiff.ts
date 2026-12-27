@@ -159,12 +159,246 @@ function formatOrEmpty(value: string, emptyLabel = '(empty)'): string {
   return value ? value : emptyLabel;
 }
 
+function hasOwn(obj: JsonRecord, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+const MAX_DISPLAYED_ITEM_DIFF_PARTS = 8;
+
+interface NormalizedAuditItem {
+  id: string;
+  name: string;
+  amountMinor: number;
+  quantity: number;
+  assignedUserIds: string[];
+  category: string;
+}
+
+function normalizeUserIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const id = entry.trim();
+    if (!id || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    out.push(id);
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
+function normalizeAuditItemList(raw: unknown): NormalizedAuditItem[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: NormalizedAuditItem[] = [];
+  for (const entry of raw) {
+    if (!isPlainObject(entry)) {
+      continue;
+    }
+    const id = nonEmptyStr(entry.id) ?? '';
+    const name = nonEmptyStr(entry.name) ?? '(unnamed)';
+    const amountMinor = finiteNumber(entry.amount_minor) ?? 0;
+    const rawQty = finiteNumber(entry.quantity);
+    const quantity = rawQty !== null && rawQty >= 1 ? Math.trunc(rawQty) : 1;
+    const assignedUserIds = normalizeUserIdList(entry.assigned_user_ids);
+    const category = nonEmptyStr(entry.category) ?? '';
+    out.push({ id, name, amountMinor, quantity, assignedUserIds, category });
+  }
+  return out;
+}
+
+function itemSignature(item: NormalizedAuditItem): string {
+  return `${item.name.toLowerCase()}\0${item.amountMinor}\0${item.quantity}\0${item.category.toLowerCase()}\0${item.assignedUserIds.join(',')}`;
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function formatAuditItemSummary(item: NormalizedAuditItem, currency: string): string {
+  const amt = formatMinor(item.amountMinor, currency);
+  const qty = item.quantity > 1 ? `×${item.quantity}, ` : '';
+  return `${item.name} (${qty}${amt})`;
+}
+
+function formatAssigneeDiff(
+  beforeIds: readonly string[],
+  afterIds: readonly string[],
+  members: ReadonlyMap<string, string> | Readonly<Record<string, string>> | undefined,
+): string {
+  const bSet = new Set(beforeIds);
+  const aSet = new Set(afterIds);
+  const added = afterIds.filter((id) => !bSet.has(id)).map((id) => resolveMemberName(id, members));
+  const removed = beforeIds.filter((id) => !aSet.has(id)).map((id) => resolveMemberName(id, members));
+  const hasShared = beforeIds.some((id) => aSet.has(id));
+  if (!hasShared && added.length > 0 && removed.length > 0) {
+    return `assigned ${removed.join(', ')} → ${added.join(', ')}`;
+  }
+  const parts = [...added.map((n) => `+${n}`), ...removed.map((n) => `-${n}`)];
+  return `assigned ${parts.join(', ')}`;
+}
+
+function buildItemDiffParts(
+  beforeItems: readonly NormalizedAuditItem[],
+  afterItems: readonly NormalizedAuditItem[],
+  beforeCurrency: string,
+  afterCurrency: string,
+  currencyChanged: boolean,
+  members: ReadonlyMap<string, string> | Readonly<Record<string, string>> | undefined,
+): string[] {
+  const matchedBefore = new Set<number>();
+  const matchedAfter = new Set<number>();
+  const pairs: Array<{ b: NormalizedAuditItem; a: NormalizedAuditItem }> = [];
+
+  // Pass 1: match by stable item id.
+  const afterIndicesById = new Map<string, number[]>();
+  afterItems.forEach((item, idx) => {
+    if (!item.id) {
+      return;
+    }
+    const list = afterIndicesById.get(item.id);
+    if (list) {
+      list.push(idx);
+    } else {
+      afterIndicesById.set(item.id, [idx]);
+    }
+  });
+  beforeItems.forEach((b, bIdx) => {
+    if (!b.id) {
+      return;
+    }
+    const candidates = afterIndicesById.get(b.id);
+    if (!candidates || candidates.length === 0) {
+      return;
+    }
+    const aIdx = candidates.shift()!;
+    matchedBefore.add(bIdx);
+    matchedAfter.add(aIdx);
+    pairs.push({ b, a: afterItems[aIdx] });
+  });
+
+  // Pass 2a: fallback match by identical signature (avoids false remove/add on regenerated IDs).
+  const afterIndicesBySig = new Map<string, number[]>();
+  afterItems.forEach((item, idx) => {
+    if (matchedAfter.has(idx)) {
+      return;
+    }
+    const sig = itemSignature(item);
+    const list = afterIndicesBySig.get(sig);
+    if (list) {
+      list.push(idx);
+    } else {
+      afterIndicesBySig.set(sig, [idx]);
+    }
+  });
+  beforeItems.forEach((b, bIdx) => {
+    if (matchedBefore.has(bIdx)) {
+      return;
+    }
+    const sig = itemSignature(b);
+    const candidates = afterIndicesBySig.get(sig);
+    if (!candidates || candidates.length === 0) {
+      return;
+    }
+    const aIdx = candidates.shift()!;
+    matchedBefore.add(bIdx);
+    matchedAfter.add(aIdx);
+    pairs.push({ b, a: afterItems[aIdx] });
+  });
+
+  // Pass 2b: fallback match remaining items by case-insensitive name.
+  const afterIndicesByName = new Map<string, number[]>();
+  afterItems.forEach((item, idx) => {
+    if (matchedAfter.has(idx)) {
+      return;
+    }
+    const key = item.name.toLowerCase();
+    const list = afterIndicesByName.get(key);
+    if (list) {
+      list.push(idx);
+    } else {
+      afterIndicesByName.set(key, [idx]);
+    }
+  });
+  beforeItems.forEach((b, bIdx) => {
+    if (matchedBefore.has(bIdx)) {
+      return;
+    }
+    const key = b.name.toLowerCase();
+    const candidates = afterIndicesByName.get(key);
+    if (!candidates || candidates.length === 0) {
+      return;
+    }
+    const aIdx = candidates.shift()!;
+    matchedBefore.add(bIdx);
+    matchedAfter.add(aIdx);
+    pairs.push({ b, a: afterItems[aIdx] });
+  });
+
+  const addedParts: string[] = [];
+  afterItems.forEach((item, idx) => {
+    if (!matchedAfter.has(idx)) {
+      addedParts.push(`+${formatAuditItemSummary(item, afterCurrency)}`);
+    }
+  });
+
+  const removedParts: string[] = [];
+  beforeItems.forEach((item, idx) => {
+    if (!matchedBefore.has(idx)) {
+      removedParts.push(`-${formatAuditItemSummary(item, beforeCurrency)}`);
+    }
+  });
+
+  const modifiedParts: string[] = [];
+  for (const { b, a } of pairs) {
+    const changes: string[] = [];
+    if (b.amountMinor !== a.amountMinor || (currencyChanged && (b.amountMinor !== 0 || a.amountMinor !== 0))) {
+      changes.push(`${formatMinor(b.amountMinor, beforeCurrency)} → ${formatMinor(a.amountMinor, afterCurrency)}`);
+    }
+    if (b.quantity !== a.quantity) {
+      changes.push(`×${b.quantity} → ×${a.quantity}`);
+    }
+    if (b.category !== a.category) {
+      changes.push(`category ${formatOrEmpty(b.category, '(none)')} → ${formatOrEmpty(a.category, '(none)')}`);
+    }
+    if (!sameStringArray(b.assignedUserIds, a.assignedUserIds)) {
+      changes.push(formatAssigneeDiff(b.assignedUserIds, a.assignedUserIds, members));
+    }
+    const nameChanged = b.name !== a.name;
+    if (nameChanged && changes.length > 0) {
+      modifiedParts.push(`${b.name} → ${a.name}: ${changes.join(', ')}`);
+    } else if (nameChanged) {
+      modifiedParts.push(`${b.name} → ${a.name}`);
+    } else if (changes.length > 0) {
+      modifiedParts.push(`${a.name}: ${changes.join(', ')}`);
+    }
+  }
+
+  return [...addedParts, ...removedParts, ...modifiedParts];
+}
+
 /**
  * Derives compact, priority-sorted field-level edit diffs dynamically from an
  * expense activity/history entry's `before_json` and `after_json` payloads.
  *
  * Priority order:
- *   Financial (never collapsed): Amount, Payer, Splits, Split mode, FX rate
+ *   Financial (never collapsed): Amount, Payer, Splits, Split mode, FX rate, Tax, Tip, Line items
  *   Core identity:               Payee, Description, Date
  *   Organization:                Category, Tags
  *   Low-signal details:          Metadata, Receipt, Icon
@@ -332,6 +566,62 @@ export function buildExpenseDiffLines(
         true,
         40,
       );
+    }
+  }
+
+  // 4b. Tax (financial: true, priority 42)
+  if (hasOwn(before, 'tax_minor') || hasOwn(after, 'tax_minor')) {
+    const bTax = finiteNumber(before.tax_minor) ?? 0;
+    const aTax = finiteNumber(after.tax_minor) ?? 0;
+    if (bTax !== aTax || (currencyChanged && (bTax !== 0 || aTax !== 0))) {
+      pushLine(
+        lines,
+        'tax',
+        'Tax',
+        `${formatMinor(bTax, beforeCurrency)} → ${formatMinor(aTax, afterCurrency)}`,
+        true,
+        42,
+      );
+    }
+  }
+
+  // 4c. Tip (financial: true, priority 44)
+  if (hasOwn(before, 'tip_minor') || hasOwn(after, 'tip_minor')) {
+    const bTip = finiteNumber(before.tip_minor) ?? 0;
+    const aTip = finiteNumber(after.tip_minor) ?? 0;
+    if (bTip !== aTip || (currencyChanged && (bTip !== 0 || aTip !== 0))) {
+      pushLine(
+        lines,
+        'tip',
+        'Tip',
+        `${formatMinor(bTip, beforeCurrency)} → ${formatMinor(aTip, afterCurrency)}`,
+        true,
+        44,
+      );
+    }
+  }
+
+  // 4d. Line items (financial: true, priority 46)
+  if (hasOwn(before, 'items') || hasOwn(after, 'items')) {
+    const bItems = normalizeAuditItemList(before.items);
+    const aItems = normalizeAuditItemList(after.items);
+    const itemParts = buildItemDiffParts(
+      bItems,
+      aItems,
+      beforeCurrency,
+      afterCurrency,
+      currencyChanged,
+      members,
+    );
+    if (itemParts.length > 0) {
+      const displayParts =
+        itemParts.length > MAX_DISPLAYED_ITEM_DIFF_PARTS
+          ? [
+              ...itemParts.slice(0, MAX_DISPLAYED_ITEM_DIFF_PARTS),
+              `+${itemParts.length - MAX_DISPLAYED_ITEM_DIFF_PARTS} more`,
+            ]
+          : itemParts;
+      pushLine(lines, 'items', 'Line items', displayParts.join(', '), true, 46);
     }
   }
 

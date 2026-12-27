@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/nathanperkins/splitledger/internal/api"
@@ -170,6 +171,14 @@ func TestMergeStubMember_RewritesGroupRecordsPreservesBalancesAndDeletesOrphan(t
 		t.Fatalf("create self-settlement (%d): %s", code, string(body))
 	}
 
+	// Seed an expense edit activity log with items[].assigned_user_ids referencing stub.
+	auditLogID := db.NewID()
+	beforeBlob := `{"items":[{"id":"it1","name":"Shared","amount_minor":500,"quantity":1,"assigned_user_ids":["` + stub.ID + `","` + env.sam.ID + `"]},{"id":"it2","name":"StubAndAlex","amount_minor":300,"quantity":1,"assigned_user_ids":["` + stub.ID + `","` + env.alex.ID + `"]}]}`
+	afterBlob := `{"items":[{"id":"it1","name":"Shared","amount_minor":600,"quantity":1,"assigned_user_ids":["` + stub.ID + `"]}]}`
+	if _, err := env.sqlDB.ExecContext(ctx, `INSERT INTO activity_logs (id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at) VALUES (?, ?, 'expense', ?, 'edited', ?, 'stub item edit', ?, ?, ?)`, auditLogID, env.group.ID, exp1.ID, env.alex.ID, beforeBlob, afterBlob, db.NowRFC3339()); err != nil {
+		t.Fatalf("insert audit log: %v", err)
+	}
+
 	// Capture balances BEFORE merge.
 	code, body = doSplitwiseJSONTest(t, env.server.URL, http.MethodGet, "/api/groups/"+env.group.ID+"/ledger", nil, alexCookie)
 	if code != http.StatusOK {
@@ -279,6 +288,35 @@ func TestMergeStubMember_RewritesGroupRecordsPreservesBalancesAndDeletesOrphan(t
 	var actCount int
 	if err := env.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM activity_logs WHERE group_id = ? AND action = 'member_merged'`, env.group.ID).Scan(&actCount); err != nil || actCount != 1 {
 		t.Fatalf("expected 1 member_merged activity log, got %d err=%v", actCount, err)
+	}
+
+	// Verify activity log items[].assigned_user_ids rewritten, deduplicated, and sorted.
+	var mergedBefore, mergedAfter string
+	if err := env.sqlDB.QueryRowContext(ctx, `SELECT before_json, after_json FROM activity_logs WHERE id = ?`, auditLogID).Scan(&mergedBefore, &mergedAfter); err != nil {
+		t.Fatalf("read merged audit log: %v", err)
+	}
+	var parsedBefore, parsedAfter struct {
+		Items []struct {
+			ID              string   `json:"id"`
+			AssignedUserIDs []string `json:"assigned_user_ids"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(mergedBefore), &parsedBefore); err != nil {
+		t.Fatalf("unmarshal merged before_json: %v (raw=%s)", err, mergedBefore)
+	}
+	if err := json.Unmarshal([]byte(mergedAfter), &parsedAfter); err != nil {
+		t.Fatalf("unmarshal merged after_json: %v (raw=%s)", err, mergedAfter)
+	}
+	wantSortedBoth := []string{env.alex.ID, env.sam.ID}
+	slices.Sort(wantSortedBoth)
+	if !slices.Equal(parsedBefore.Items[0].AssignedUserIDs, []string{env.sam.ID}) {
+		t.Fatalf("expected deduped assigned_user_ids [%s], got %v", env.sam.ID, parsedBefore.Items[0].AssignedUserIDs)
+	}
+	if !slices.Equal(parsedBefore.Items[1].AssignedUserIDs, wantSortedBoth) {
+		t.Fatalf("expected sorted assigned_user_ids %v, got %v", wantSortedBoth, parsedBefore.Items[1].AssignedUserIDs)
+	}
+	if !slices.Equal(parsedAfter.Items[0].AssignedUserIDs, []string{env.sam.ID}) {
+		t.Fatalf("expected rewritten after assigned_user_ids [%s], got %v", env.sam.ID, parsedAfter.Items[0].AssignedUserIDs)
 	}
 }
 
