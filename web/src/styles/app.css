@@ -4891,53 +4891,10 @@ dialog::backdrop {
   white-space: nowrap;
 }
 
-.share-link-btn-icon {
-  min-inline-size: 2rem;
-  min-block-size: 2rem;
-  padding-inline: 0.45rem;
-}
-
-.share-link-tip-bubble {
-  position: absolute;
-  inset-block-end: calc(100% + 0.3rem);
-  inset-inline-end: 0;
-  padding: 0.18rem 0.45rem;
-  border-radius: var(--radius-sm);
-  background-color: var(--color-text);
-  color: var(--color-surface);
-  font-size: 0.72rem;
-  font-weight: 600;
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.15s ease;
-  z-index: 10;
-}
-
-.share-link-tip-bubble:not(:empty) {
-  opacity: 1;
-}
-
-.ledger-card-adj-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.4rem;
-  margin-top: 0.65rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--color-border);
-}
-
 .refund-detail-card[data-highlighted='true'] {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
   background-color: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface));
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .share-link-tip-bubble {
-    transition: opacity 0.01ms;
-  }
 }
 
 .invite-account-bar {
@@ -7239,10 +7196,6 @@ dialog::backdrop {
   .chip,
   .tab-btn {
     min-block-size: 2.75rem;
-  }
-
-  .share-link-btn-icon {
-    min-inline-size: 2.75rem;
   }
 
   .reactions-bar {
