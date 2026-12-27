@@ -24,13 +24,13 @@
 ## 3. Attachment Storage (`receipt_uri`)
 
 - Receipt photos are referenced by a scheme-based URI stored in `expenses.receipt_uri`:
-  - Local disk development: `local://<uuid>.<ext>`
-  - Cloud object storage (future): `gs://<bucket>/<object>` or `s3://<bucket>/<object>`
+  - Local disk storage (currently implemented): `local://<uuid>.<ext>` (confined via Go `os.Root`)
+  - Cloud object storage (future): `gs://<bucket>/<object>` or `s3://<bucket>/<object>` (not yet implemented; non-`local://` schemes are currently rejected with `422`)
 - A `StorageAdapter` interface resolves each URI scheme behind a single abstraction (`Put`, `Open`, `Delete`).
 - **Authenticated delivery:** Attachments are served strictly via `GET /api/attachments/{id}`, which:
-  1. Verifies the caller is authenticated and a member of the owning expense's group (`403 Forbidden` otherwise).
-  2. Rejects any invalid ID or path traversal attempt (`400`/`404`).
-  3. Streams bytes from the adapter (or issues a short-lived signed URL for cloud schemes).
+  1. Rejects encoded/raw path traversal (`%2f`, `%5c`, `%00`, `..`) and invalid IDs with `400 Bad Request` *before* checking auth to avoid existence/auth leaks.
+  2. Verifies the caller is authenticated and a member of the owning group via `expenses.receipt_uri` or `attachments.uri` (for newly scanned receipts not yet attached to an expense), returning `403 Forbidden` otherwise — and checks group membership *before* returning `404` for soft-deleted expenses.
+  3. Streams bytes from `LocalStorage` with `Content-Security-Policy: default-src 'none'; sandbox`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Vary: Cookie`, and `Content-Disposition: attachment` for PDFs/octet-stream (vs. `inline` for images).
 - **Never used for bank statements:** Raw CSV/PDF bank or credit card statements never enter `StorageAdapter`. See [statement-import.md](./statement-import.md).
 
 ---
@@ -41,11 +41,42 @@
 - **Email allowlist (`ALLOWED_EMAILS`):** Comma-separated list of permitted Google account emails (trimmed, case-insensitive). When non-empty, `GET /api/auth/google/callback` rejects any Google account whose verified email is not listed with `403 Forbidden` before creating a user record or setting a session cookie. In `ENV=production` with Google OAuth configured, startup fails closed unless `ALLOWED_EMAILS` is populated (or `ALLOW_ANY_EMAIL=true` is explicitly set). Malformed or whitespace-only `ALLOWED_EMAILS` values fail fast at startup.
 - **Bind address (`BIND_ADDR`):** Optional bind host for the HTTP listener (defaults to empty / all interfaces `:PORT`). Set `BIND_ADDR=127.0.0.1` in production behind a local reverse proxy or `cloudflared` tunnel so the app server is reachable only on loopback.
 - **Session cookie:** HMAC-SHA256 signed cookie configured with `HttpOnly`, `SameSite=Lax`, and `Secure` when `ENV=production`.
-- **Dev user switcher:** `POST /api/auth/dev-switch` is enabled strictly when `DEV_AUTH=true` and `ENV != "production"`; production returns `403 Forbidden`.
+- **Dev user switcher:** `GET /api/auth/dev-users` and `POST /api/auth/dev-switch` are enabled strictly when `DEV_AUTH=true` AND normalized `ENV` is explicitly `"development"`, `"local"`, or `"test"` (`api.IsDevEnv`). Arbitrary values such as `"staging"`, empty string, or `"production"` fail closed (`403 Forbidden`). Placeholder stub accounts (`is_stub=1`) are also rejected with `403`.
 - **Group membership enforcement:** Every group, ledger, expense, refund, settlement, attachment, activity, and export endpoint verifies caller membership in the target group (`403 Forbidden` for non-members).
-- **User avatars & upload validation:** Users can pick a custom emoji + allowlisted color preset via `PATCH /api/auth/me`, upload a JPEG/PNG/WebP profile photo up to **2 MiB** (`<= 4096px`, `<= 16 MP`, magic-byte and image-header verified, rate-limited per user) via `POST /api/auth/me/avatar`, or automatically import their Google OAuth `https://` photo strictly when no custom avatar (uploaded photo or emoji) is set. Uploaded photos are stored via `StorageAdapter` (opaque cache-busted URL in `avatar_photo_url`) and served strictly via `GET /api/users/{userId}/avatar` only to the user themselves or users who share a group (`403 Forbidden` otherwise), with `Cache-Control: private, max-age=300`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, and sniffed `Content-Type`. Display precedence is uploaded photo > emoji > Google OAuth photo > initials fallback.
+- **User avatars & upload validation:** Users can pick a custom emoji + allowlisted color preset via `PATCH /api/auth/me`, upload a JPEG/PNG/WebP profile photo up to **2 MiB** (`<= 4096px`, `<= 16 MP`, magic-byte and image-header verified, rate-limited per user) via `POST /api/auth/me/avatar`, or automatically import their Google OAuth `https://` photo strictly when no custom avatar (uploaded photo or emoji) is set. Uploaded photos strip EXIF/GPS/XMP/comment metadata (`sanitizeAvatarImageBytes`: stdlib re-encode for JPEG/PNG, `EXIF`/`XMP ` chunk stripping + `VP8X` flag clearing for WebP), count against `UPLOAD_USER_HOURLY_COUNT`, `UPLOAD_USER_DAILY_BYTES`, and `MAX_ATTACHMENTS_BYTES`, are stored via `StorageAdapter` (opaque cache-busted URL in `avatar_photo_url`), and are served strictly via `GET /api/users/{userId}/avatar` only to the user themselves or users who share a group (`403 Forbidden` otherwise), with `Cache-Control: private, max-age=300`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, and sniffed `Content-Type`. Display precedence is uploaded photo > emoji > Google OAuth photo > initials fallback.
 - **Draft ownership enforcement:** Every statement import draft endpoint verifies `draft.owner_user_id == currentUser.id` (`403 Forbidden` for anyone else, including other members of the same group).
-- **Production deployment:** See [Deployment Guide (GCP Always Free VM + Cloudflare Tunnel + GCS Backups)](../deployment.md).
+
+### 4.1 HTTP Security, CSRF & Cache Headers
+- **Security headers (all responses):** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, plus `Strict-Transport-Security: max-age=31536000; includeSubDomains` when `ENV=production`.
+- **Same-origin CSRF middleware:** Rejects mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) with `Sec-Fetch-Site: cross-site` or mismatched `Origin` host (`403 Forbidden`). When `MCP_ENABLED=true`, `/mcp`, `/mcp/`, `/oauth/register`, `/oauth/token`, and `/oauth/revoke` bypass cookie CSRF checks (with `/mcp` independently enforcing exact `Origin == PUBLIC_URL`).
+- **API cache hygiene:** Sets `Cache-Control: private, no-store` and `Vary: Cookie` on all `/api/*` responses except `/api/health` (overridden to `private, max-age=300` on `200 OK` avatar responses).
+
+### 4.2 Global Admin Role (`ADMIN_EMAILS`) & Maintenance Mode
+- **Admin allowlist:** `ADMIN_EMAILS` is parsed/validated fail-fast at startup; in local `DEV_AUTH=true` when unset, `alex@example.com` defaults to admin.
+- **Endpoints:** `GET /api/maintenance` (public status/ETA) and `PUT /api/admin/maintenance` (admin-only, live updates preserving `started_at`, `expected_duration_minutes` `1–10080`, computed ETA).
+- **Enforcement:** When enabled, middleware blocks non-admin `/api/*` (and `/mcp`) requests with `503 Service Unavailable` + `Retry-After` + maintenance payload while allowing admins and health/auth/maintenance bypass paths.
+
+### 4.3 Daily In-Process Data Reconciliation Worker & Admin Alerts
+- Runs in-process (`internal/api/reconciliation.go`, migration `028_reconciliation.sql`) with `5m` initial delay, `24h` interval, `2m` tick timeout, `ReconciliationGuard` overlap protection, and graceful shutdown drain.
+- Executes **7 read-only integrity checks**: `expense_splits_sum`, `expense_items_sum` (including proportional/negative item invariants), `refunds_integrity`, `category_icons_coverage`, `balances_and_checkpoints` (`OpenCycleNet == LifetimeNet`, `sum(LifetimeNet) == 0`, orphan snapshots/adjustments), `sqlite_foreign_keys` (`PRAGMA foreign_key_check`), and `sqlite_quick_check` (`PRAGMA quick_check(10)`).
+- Persists summary state and bounded findings in `reconciliation_state` and `reconciliation_findings` (cap `50` findings/check, `20` logged findings, strictly zero PII in summaries/logs).
+- Dispatches deduplicated Web Push alerts to `ADMIN_EMAILS` users strictly on new findings, severity escalation (`warning` → `error`), or resolved-then-recurring findings (outside SQLite write locks).
+- **Admin endpoints:** `GET /api/admin/reconciliation` and `POST /api/admin/reconciliation/run` (`1/15s` cooldown rate limit, `409 Conflict` if already running, `30s` timeout).
+
+### 4.4 Rate Limits, Sustained Quotas, Storage Caps & Orphan Attachment GC
+- **Sustained quotas** (configurable via env; `0` disables):
+  - Gemini (shared across receipt OCR and opt-in PDF statement fallback): `GEMINI_USER_HOURLY_LIMIT=30`, `GEMINI_USER_DAILY_LIMIT=100`, `GEMINI_GLOBAL_DAILY_LIMIT=250` (`429` + `Retry-After`).
+  - Uploads (receipts + avatars): `UPLOAD_USER_HOURLY_COUNT=60`, `UPLOAD_USER_DAILY_BYTES=209715200` (`200 MiB`) (`429` + `Retry-After`).
+  - Cumulative attachment disk cap: `MAX_ATTACHMENTS_BYTES=1073741824` (`1 GiB`, via `LocalStorage.UsageBytes()`; returns `507 Insufficient Storage`).
+  - Uncached FX lookups: `FX_USER_PER_MIN_LIMIT=60`, `FX_GLOBAL_PER_MIN_LIMIT=120` (`429` + `Retry-After`; cache hits, identity lookups, negative-cache hits, and coalesced singleflight waiters are exempt).
+- **Short-window per-endpoint rate limiters** (bounded to `4096` keys with stale eviction): receipt scans (`20/min`, max `4` concurrent), imports (`20/min`, max `4` concurrent), avatars (`10/min`), push subscribe (`20/min`), push test (`5/min`), invite create (`20/hr`), invite access (`30/min`), duplicate check (`120/min`), OAuth DCR (`10/hr`), OAuth authorize/token (`60/min`), MCP (`120/min`), manual reconciliation (`1/15s`).
+- **Conservative orphan attachment GC (`internal/api/attachment_gc.go`):** Runs every `6h` after `1m` initial delay; removes only flat regular non-symlink files inside `os.Root` strictly older than `24h` (`MinAge`); protects all `expenses.receipt_uri` (including soft-deleted expenses) and `users.avatar_uri`; re-verifies inside `BEGIN IMMEDIATE` to prevent TOCTOU races; prunes stale missing-file `attachments` rows.
+
+### 4.5 Production Operations & Backup Architecture
+- See [Deployment Guide (GCP Always Free VM + Cloudflare Tunnel + GCS Backups)](../deployment.md) for full runbooks:
+  - **Optional Cloud Logging:** Docker `gcplogs` driver (`mode: non-blocking`, `max-buffer-size: 4m`, bounded local dual-logging cache `10m x 3` compressed so `task deploy:logs` still works) + Terraform `enable_cloud_logging` (default `true`) granting `roles/logging.logWriter`.
+  - **Tiered GFS SQLite snapshots:** Daily `03:15 UTC` sandboxed `systemd` timer (`UID/GID 10001`, `flock`) running online `.backup` + `PRAGMA integrity_check` + `gzip -9`, uploading to `snapshots/daily/` and promoting Sundays to `snapshots/weekly/` and 1st-of-month to `snapshots/monthly/` with GCS retention of **30d / 90d / 365d**, 7-day soft delete, and versioning (alongside continuous Litestream replication and 15-minute attachment rsync).
+  - **Container hardening & graceful shutdown:** `read_only: true`, `cap_drop: ALL`, `no-new-privileges`, UID `10001`, `/tmp` tmpfs (`64m`), `10s` HTTP drain, background worker shutdown, and pending push debounce flush.
 
 ---
 
@@ -68,27 +99,29 @@ SplitLedger ships as a single installable PWA rather than separate App Store / P
 
 ---
 
-## 6. Client-Side Routes
+## 6. Client-Side Routes & SPA Caching
 
-The Go server serves `web/dist/index.html` for all non-`/api/*` `GET`/`HEAD` paths that do not match a static asset, and the React app manages navigation via the browser History API (`pushState` / `replaceState` / `popstate`) with root-relative asset paths.
+The Go server (`mountSPA`) serves `web/dist/index.html` for unmatched non-`/api/*` `GET`/`HEAD` paths that do not match a static asset, explicitly excluding `/mcp`, `/mcp/*`, `/oauth`, `/oauth/*`, and `/.well-known/oauth-*` (which always fail closed with `404` when disabled or unknown). To prevent stale PWA shells, `index.html` (direct and SPA fallback) and `sw.js` are served with `Cache-Control: no-cache`, and the push-only service worker deletes all Cache Storage keys on activate without caching HTML or API responses. React manages navigation via the History API (`pushState` / `replaceState` / `popstate`) with root-relative asset paths.
 
 | Route | View | History & Normalization Behavior |
 |---|---|---|
 | `/` | Root entry | Redirects via `replaceState` to the caller's first authorized group (`/groups/:groupId/ledger`) once signed in, or remains at `/` when the caller has no groups or signs out. |
 | `/invite/:token` | Group invite acceptance | Preserved across OAuth redirect via `sessionStorage`; joining replaces the URL with `/groups/:groupId/ledger`. |
 | `/groups/:groupId` | Group root | Normalized via `replaceState` to `/groups/:groupId/ledger`. |
-| `/groups/:groupId/ledger` | Group Ledger feed | Pushed on group or tab navigation; unauthorized group IDs redirect via `replaceState` to the caller's first authorized group without firing group API requests. |
-| `/groups/:groupId/spending` | Monthly Net Spending & Export | Accepts optional `?month=YYYY-MM` (strictly validated, month `01`–`12`). Stepping months updates `?month=` via `replaceState` so a single Back leaves Spending. |
+| `/groups/:groupId/ledger` | Group Ledger feed | Accepts optional `?view=chronological`. Unauthorized group IDs redirect via `replaceState` to the caller's first authorized group without firing group API requests. |
+| `/groups/:groupId/spending` | Monthly Net Spending, Trends & Export | Accepts optional `?month=YYYY-MM` (validated `01`–`12`), `?category=`, `?tag=`, `?untagged=true`, and `?involved_only=true`. Stepping months updates `?month=` via `replaceState` so a single Back leaves Spending. |
+| `/groups/:groupId/recurring` | Recurring Bills tab | Top-level list of active and stopped recurring bills with `+ New Recurring Bill`. |
+| `/groups/:groupId/recurring/:ruleId` | Recurring Bill Detail & History | Direct route for viewing, confirming/skipping, editing, stopping, and linking/unlinking expenses on a recurring bill. |
 | `/groups/:groupId/activity` | Activity & Audit Log | Pushed on tab navigation; reloadable and directly linkable. |
 | `/groups/:groupId/import` | Private Statement Import | Pushed on tab navigation; reloadable and directly linkable. |
-| `/groups/:groupId/settings` | Group Settings | Group-level settings tab (general settings, default split, members & invites, active recurring bills). |
+| `/groups/:groupId/settings` | Group Settings | General settings (including primary currency), Categories & default emoji icons, Default Split, and Members & Invite (including placeholder member merge). |
 | `/groups/:groupId/expenses/:expenseId` | Expense Item Detail & History | Pushed when opening an item. Back returns via `history.back()` when entered in-app, or navigates to `/groups/:groupId/ledger` when opened directly as a deep link. |
 | `/groups/:groupId/settlements/:checkpointId` | Settlement Checkpoint Detail | Direct route for a historical settlement checkpoint. |
 | `/?group=:groupId` / `/?group=:groupId&expense=:expenseId` | Legacy & Web Push deep links | Accepted for backward compatibility and upgraded via `replaceState` to `/groups/:groupId/ledger` or `/groups/:groupId/expenses/:expenseId`. |
 
 ### History API & Auth Preservation
 
-- Each app-managed history entry stores `{ appNav: true, depth }` in `history.state` (seeded at `depth: 0` on initial load) so in-app Back navigation never exits the app on direct deep links.
+- Each app-managed history entry stores `{ appNav: true, depth, backTo?, backCheckpointId?, backRuleId?, backExpenseId? }` in `history.state` (seeded at `depth: 0` on initial load) so in-app Back navigation returns to the exact originating view (e.g., Settlement Details or Recurring Detail) and never exits the app on direct deep links.
 - Navigating via `popstate` never calls `pushState`, closes transient dialogs, updates `document.title` to match the active view and group, and resets view state cleanly whenever the group changes.
 - Before Google OAuth redirects, any non-root target route is saved in `sessionStorage` (`splitledger.pending_route`, with backward-compatible reads of `splitledger.pending_invite`) and restored via `replaceState` on return to `/`. Logging out clears pending route storage and replaces the URL with `/` so private IDs do not linger in the address bar.
 

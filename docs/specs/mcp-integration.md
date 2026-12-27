@@ -20,8 +20,8 @@ This specification defines SplitLedger's **remote, stateless Streamable HTTP Mod
 - Android `AppFunctions` (SplitLedger is a cross-platform PWA, not a native Android binary).
 - Exposing private statement import drafts, receipt image binaries, avatars, push subscriptions, group invites, or admin/maintenance endpoints via MCP.
 - Per-group consent checkboxes on the OAuth screen (tokens cover all groups the caller belongs to, enforced live on every call).
-- Sandboxed iframe UI widgets (`meta.ui.resourceUri`) — **shipped:** 3 static, self-contained `ui://` cards live in `internal/api/mcp_ui_cards.go` (`balance-summary.html`, `expense-confirmation.html`, `monthly-spending.html`).
-- In-app "Connected AI Apps" management UI — specified in Section 6 (API ships in v1; UI ships as a small follow-up PR).
+- Sandboxed iframe UI widgets (`meta.ui.resourceUri`) — **shipped:** **6** static, self-contained `ui://` cards live in `internal/api/mcp_ui_cards.go` (`balance-summary.html`, `expense-confirmation.html`, `monthly-spending.html`, `search-expenses.html`, `recurring-bills.html`, `duplicate-check.html`).
+- In-app "Connected AI Apps" management UI — **shipped:** `web/src/components/ConnectedAppsDialog.tsx` and `/api/auth/session` fields (`mcp_enabled`, `mcp_url`).
 
 ---
 
@@ -34,6 +34,7 @@ MCP and OAuth 2.1 endpoints are **opt-in and fail-closed**:
 | `MCP_ENABLED` | `false` | Enables `/.well-known/oauth-*`, `/oauth/*`, `/mcp`, and `/api/auth/oauth-apps*`. When `false`, those paths **must return `404 Not Found`** (never falling through to `mountSPA` `web/dist/index.html`). |
 | `PUBLIC_URL` | *(empty)* | Canonical public origin for OAuth metadata `issuer`, RFC 9728 `resource`, and PWA deep links (e.g. `https://ledger.example.com`, no trailing slash). **Required** when `MCP_ENABLED=true`. |
 | `MCP_HISTORY_DAYS` | `100` | Rolling day floor for detailed item visibility on `/mcp` (see [Section 7.6](#76-data-visibility-window)). Must be a positive integer. |
+| `MCP_ICON_URL` | *(fallback `<PUBLIC_URL>/icon-512.png`)* | Optional HTTPS branding icon URL exposed as `logo_uri` on both well-known OAuth metadata endpoints and in MCP `Implementation.Icons` (alongside `/icon-512.png`, `/icon-192.png`, `/logo.svg`). Must be valid `https://` with no whitespace/control chars, no userinfo, and no fragment. |
 | `DEV_AUTH` | `false` | Unchanged; strictly forbidden in `ENV=production`. Never bypasses OAuth Bearer auth on `/mcp`. |
 
 ### Startup Validation
@@ -42,10 +43,11 @@ When `MCP_ENABLED=true`:
 2. When `ENV=production`, `PUBLIC_URL` must use `https://` and Google OAuth (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL`) must be configured (respecting `ALLOWED_EMAILS` fail-closed rules in [architecture.md](./architecture.md)).
 3. When `ENV != "production"`, `http://localhost:<port>` / `http://127.0.0.1:<port>` is permitted for local MCP Inspector testing.
 4. `MCP_HISTORY_DAYS` (when set) must parse as a positive integer (`>= 1`).
-5. Any invalid configuration fails fast at server startup with an explicit error message.
+5. `MCP_ICON_URL` (when set) must be a valid `https://` URL with no whitespace/control chars, no userinfo, and no fragment.
+6. Any invalid configuration fails fast at server startup with an explicit error message.
 
 ### SPA Fallback Guard
-Because `cmd/server/main.go` (`mountSPA`) serves `web/dist/index.html` with `200 OK` for unmatched `GET`/`HEAD` paths outside `/api/*`, `mountSPA` (or explicit disabled route guards) must return `404 Not Found` for `/.well-known/oauth-*`, `/oauth/*`, and `/mcp` when `MCP_ENABLED=false` (and for unknown subpaths like `/.well-known/oauth-protected-resource/<other>` even when enabled).
+Because `mountSPA` serves `web/dist/index.html` with `200 OK` for unmatched `GET`/`HEAD` paths outside `/api/*`, it explicitly returns `404 Not Found` for `/.well-known/oauth-*`, `/oauth/*`, and `/mcp` when `MCP_ENABLED=false` (and for unknown subpaths like `/.well-known/oauth-protected-resource/<other>` even when enabled).
 
 ---
 
@@ -59,7 +61,7 @@ Because `cmd/server/main.go` (`mountSPA`) serves `web/dist/index.html` with `200
   WWW-Authenticate: Bearer realm="splitledger", resource_metadata="<PUBLIC_URL>/.well-known/oauth-protected-resource"
   ```
 - **No cookie auth on `/mcp`:** Global `AuthMiddleware` (`internal/auth/context.go`) attaches cookie users to `r.Context()` for browser routes. The `/mcp` middleware **must ignore and clear any pre-attached cookie user** and authenticate strictly via `Authorization: Bearer <token>`, eliminating cross-site cookie CSRF against MCP.
-- **CSRF middleware scoping:** Today `internal/api/router.go` mounts `csrfOriginMiddleware` globally on the root Chi router (blocking every `POST` with `Sec-Fetch-Site: cross-site` or `Origin` host mismatch). PR 2 must scope `csrfOriginMiddleware` to cookie-authenticated `/api/*` routes and `POST /oauth/authorize/decision`, while applying explicit per-endpoint rules to:
+- **CSRF middleware scoping:** `csrfOriginMiddlewareWithOptions(deps.MCPEnabled)` (`internal/api/router.go`) scopes cookie CSRF origin checks to cookie-authenticated `/api/*` routes and `POST /oauth/authorize/decision`, while applying explicit per-endpoint rules to:
   - **`/mcp`:** Allow non-browser requests with no `Origin` header; reject requests with an `Origin` header whose exact scheme, host, and port do not match `PUBLIC_URL` (`403 Forbidden`).
   - **`/oauth/register`, `/oauth/token`, `/oauth/revoke`:** Accept non-browser and browser-based OAuth client requests (e.g., MCP Inspector on `http://localhost:6274` calling `http://localhost:8080` in non-production) without cookie CSRF checks; enforce CORS headers strictly for allowlisted origins in non-prod only (no wildcard `Access-Control-Allow-Origin: *` with credentials).
 - **Maintenance mode:** `/mcp` must respect SplitLedger's maintenance mode (returning `503 Service Unavailable` when maintenance mode is active, rather than being bypassed by `isMaintenanceBypassRequest`'s non-`/api/` check in `internal/api/maintenance.go`).
@@ -80,7 +82,8 @@ References: [Connected Apps Platform OAuth 2.1 Guide](https://developers.google.
      "resource": "<PUBLIC_URL>/mcp",
      "authorization_servers": ["<PUBLIC_URL>"],
      "scopes_supported": ["ledger:read", "ledger:write"],
-     "bearer_methods_supported": ["header"]
+     "bearer_methods_supported": ["header"],
+     "logo_uri": "<MCP_ICON_URL or PUBLIC_URL/icon-512.png>"
    }
    ```
    Unknown `/.well-known/oauth-protected-resource/<other>` paths return `404 Not Found`.
@@ -97,7 +100,8 @@ References: [Connected Apps Platform OAuth 2.1 Guide](https://developers.google.
      "grant_types_supported": ["authorization_code", "refresh_token"],
      "code_challenge_methods_supported": ["S256"],
      "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
-     "scopes_supported": ["ledger:read", "ledger:write"]
+     "scopes_supported": ["ledger:read", "ledger:write"],
+     "logo_uri": "<MCP_ICON_URL or PUBLIC_URL/icon-512.png>"
    }
    ```
 
@@ -144,12 +148,12 @@ Both endpoints return `Cache-Control: public, max-age=300` and HTTP `200 OK` wit
      - **`ledger:read`** — View groups, balances, expenses, spending summaries, recurring bills, and Venmo links *(required, always checked)*.
      - **`ledger:write`** — Create/edit/soft-delete/restore expenses, add refunds, confirm recurring bills, and record settlements *(checked by default; user may uncheck for read-only access)*.
    - Includes clear **Allow** and **Cancel** buttons and notes that data returned to the connected AI app leaves SplitLedger and may be stored in that AI app's history.
-   - **CSP `form-action`:** Includes `'self'` plus all allowlisted redirect origins (`https://oauth-redirect.googleusercontent.com`, `https://oauth-redirect-sandbox.googleusercontent.com`, `https://oauth-redirect-test.googleusercontent.com`, and in non-prod `http://localhost:*` / `http://127.0.0.1:*`), because browsers enforce `form-action` on `302` redirect targets after `POST`.
-4. On **Cancel**: consumes the pending record and redirects to `redirect_uri` with `error=access_denied` and original `state`.
+   - **CSP `form-action`:** Restricted to `'self'` only (`oauthConsentCSP()`) — no external redirect origins are needed because `POST /oauth/authorize/decision` returns a `200 OK` HTML redirect page instead of an HTTP `302`.
+4. On **Cancel**: consumes the pending record and returns `200 OK` HTML (`oauthRedirectTemplate`) navigating via `<meta http-equiv="refresh" content="0;url=...">` (plus a **Continue** button) to `redirect_uri` with `error=access_denied` and original `state`.
 5. On **Allow**:
    - Verifies CSRF token, `user_id` match, and non-expired `pending_auth_id`, then atomically consumes the pending record.
    - Generates a cryptographically random authorization code (32 bytes, base64url), stores only its **SHA-256 hash** with `code_challenge`, granted scopes, `user_id`, `client_id`, `redirect_uri`, `resource`, and **5-minute expiry** in `oauth_auth_codes`.
-   - Redirects to `redirect_uri?code=<code>&state=<state>`.
+   - Returns `200 OK` HTML (`oauthRedirectTemplate`) navigating via `<meta http-equiv="refresh" content="0;url=...">` (plus a **Continue** button) to `redirect_uri?code=<code>&state=<state>`.
 
 ### 4.4 Token Exchange & Refresh (`POST /oauth/token`)
 
@@ -173,13 +177,15 @@ Accepts `application/x-www-form-urlencoded` and always responds with `Cache-Cont
   - Re-checks that the user exists, is non-stub, and still passes `ALLOWED_EMAILS` (if configured).
   - Issues:
     - **Access token:** opaque 32-byte random token, **1-hour TTL** (`expires_in: 3600`).
-    - **Refresh token:** opaque 32-byte random token, **90-day sliding TTL**.
+    - **Refresh token:** opaque 32-byte random token, **90-day sliding TTL** (capped by a **365-day absolute max grant lifetime**, `OAuthMaxGrantLifetime`), omitted only when the client did not request the `refresh_token` grant.
   - Stores only **SHA-256 hashes** of both tokens in `oauth_tokens` (recording `source_code_hash` for replay revocation).
 - **`grant_type=refresh_token`**:
-  - Looks up SHA-256 hash of `refresh_token`; verifies `client_id` match, `revoked_at IS NULL`, and `refresh_expires_at > now`.
+  - Looks up SHA-256 hash of `refresh_token`; verifies `client_id` match, `revoked_at IS NULL`, `refresh_expires_at > now`, and grant age `< OAuthMaxGrantLifetime` (365 days).
   - Optional `scope` parameter: must be a subset of the grant's originally authorized scopes (downscoping allowed; escalation rejected with `400 invalid_scope`).
   - Re-checks user exists, is non-stub, and still passes `ALLOWED_EMAILS`.
-  - **Non-rotating refresh token (required by Gemini Connected Apps for persistent linking):** generates a **new** 1-hour access token, replaces `access_token_hash` in place (immediately invalidating the prior access token), extends `refresh_expires_at` to `now + 90 days`, and **returns the exact same `refresh_token` value** in the JSON response.
+  - **Rotation policy by client type:**
+    - **Confidential clients (`client_secret_basic` / `client_secret_post`):** keep **non-rotating** refresh tokens (for persistent Gemini Connected Apps linking) — generates a new 1-hour access token (invalidating the prior access token), extends `refresh_expires_at` up to `min(now + 90 days, created_at + 365 days)`, and returns the same `refresh_token`.
+    - **Public clients (`token_endpoint_auth_method == "none"`):** **rotate** refresh tokens on every refresh per OAuth 2.1 §4.3.1 — generates both a new 1-hour access token and a new refresh token, replacing both hashes in place so the prior access and refresh tokens are immediately invalidated.
   - Updates `last_used_at` on both `oauth_tokens` and `oauth_clients`.
 
 ### 4.5 Token Revocation (`POST /oauth/revoke`, RFC 7009)
@@ -203,7 +209,7 @@ On every MCP request:
 
 ---
 
-## 5. SQLite Schema (`oauth_*` tables)
+## 5. SQLite Schema (`oauth_*` tables & activity provenance)
 
 Migration `022_oauth_mcp.sql` defines:
 
@@ -212,7 +218,9 @@ Migration `022_oauth_mcp.sql` defines:
   - `client_name TEXT NOT NULL`
   - `client_secret_hash TEXT` (nullable for public PKCE clients; SHA-256 hex)
   - `redirect_uris_json TEXT NOT NULL`
-  - `token_endpoint_auth_method TEXT NOT NULL`
+  - `grant_types_json TEXT NOT NULL`
+  - `scope TEXT NOT NULL`
+  - `token_endpoint_auth_method TEXT NOT NULL` (with `CHECK` constraints validating supported methods and secret presence)
   - `created_at TEXT NOT NULL`
   - `last_used_at TEXT`
 - **`oauth_pending_auths`** (short-lived server-side pending login/consent state):
@@ -243,20 +251,22 @@ Migration `022_oauth_mcp.sql` defines:
   - `source_code_hash TEXT` (for OAuth 2.1 replay revocation)
   - `scope TEXT NOT NULL`
   - `access_token_hash TEXT NOT NULL UNIQUE` (SHA-256 hex)
-  - `refresh_token_hash TEXT NOT NULL UNIQUE` (SHA-256 hex)
+  - `refresh_token_hash TEXT UNIQUE` (nullable when `refresh_token` grant is not requested; SHA-256 hex)
   - `access_expires_at TEXT NOT NULL`
   - `refresh_expires_at TEXT NOT NULL`
   - `revoked_at TEXT`
   - `created_at TEXT NOT NULL`
   - `last_used_at TEXT`
 
-Indexes on `oauth_tokens(user_id, revoked_at)`, `oauth_tokens(source_code_hash)`, `oauth_tokens(access_expires_at)`, `oauth_auth_codes(expires_at)`, and `oauth_pending_auths(expires_at)`. Expired/used codes, expired pending auths, long-revoked tokens, and unused `oauth_clients` (`last_used_at IS NULL` older than 24 hours) are pruned opportunistically (no background daemon required).
+Indexes on `oauth_tokens` (`user_id`/`revoked_at`, `client_id`, `source_code_hash`, `refresh_expires_at`, `revoked_at`), `oauth_auth_codes(expires_at)`, and `oauth_pending_auths(expires_at)`. Expired/used codes, expired pending auths, long-revoked tokens, and unused `oauth_clients` (`last_used_at IS NULL` older than 24 hours) are pruned opportunistically (no background daemon required).
+
+Migration `025_activity_logs_agent_source.sql` adds `source` (`'web'` or `'mcp'`, legacy `NULL` grouped under `web`) and sanitized `oauth_client_name` (strips control/bidi/format runes, collapses whitespace, caps at 120 runes, snapshotted at write time so revoked grants retain their label) to `activity_logs`.
 
 ---
 
-## 6. In-App Connected AI Apps Management API
+## 6. In-App Connected AI Apps Management UI & API
 
-Shipped in v1 alongside OAuth (with a small "Connected AI Apps" + "Copy MCP URL" UI following in a separate PR):
+Both the API and lightweight Settings dialog (`web/src/components/ConnectedAppsDialog.tsx`, linked from `AppMenu`) are shipped, with `/api/auth/session` exposing `mcp_enabled` and `mcp_url`:
 
 - `GET /api/auth/oauth-apps` (cookie-authenticated, own user only): lists active (non-revoked, non-expired refresh) grants with `{ id, client_name, scope, created_at, last_used_at, refresh_expires_at }`. Never returns token hashes or secrets.
 - `DELETE /api/auth/oauth-apps/{grantId}` (cookie-authenticated, verifies `grant.user_id == currentUser.id`): immediately sets `revoked_at = now` so the next MCP or refresh call fails with `401`.
@@ -290,17 +300,17 @@ At initialization, the MCP server advertises explicit `Instructions` guiding mod
 | Tool | Purpose & Notes |
 |---|---|
 | `list_groups` | Lists all groups the caller belongs to with `id`, `name`, `primary_currency`, `default_split`, `categories`, and member list (`id`, `name`, `email`, `is_stub`). |
-| `get_group_summary` | Returns exact per-member net balances (`OpenCycleNet == LifetimeNet`), suggested transfers, `mcp_window` metadata, and recent open-cycle ledger items within the [Section 7.6](#76-data-visibility-window) window (capped limit, default 25, max 100). |
-| `search_expenses` | Searches/filters a group's expenses & refunds **within the [Section 7.6](#76-data-visibility-window) window** by query text/amount/metadata, tag, category, `date_from`/`date_to`, `payer`, or `settled` status, with `sort_by` (`"date"` or `"amount"`), keyset pagination (`limit`, `cursor`), exact server-computed `summary` rollups (`gross_total`, `refunds_total`, `net_total`, `by_category`, `by_payer`) over all matched visible items, `metadata`, metadata-audit fields (`has_receipt`, `comment_count`, `refund_count`, `recurring_rule_id`), and `mcp_window` metadata. |
-| `get_expense_detail` | Full detail for one expense **within the [Section 7.6](#76-data-visibility-window) window** (returns `outside_mcp_window` + PWA deep link if outside) including splits, optional `items[]`/`tax`/`tip`, `metadata`, linked refunds, comments, reactions, FX metadata, and chronological edit history. Excludes raw receipt image bytes. |
-| `get_monthly_spending` | **Unrestricted aggregated trends:** tag- and category-based net spending totals for either a single `month` (`YYYY-MM`) or an inclusive 1–12 month range (`from_month` + `to_month`). Returns aggregate totals only — never individual line-item payees, descriptions, notes, or merchants. |
-| `list_recurring_bills` | Lists active recurring rules and current due/upcoming/linked status for a group (any linked historical expense details respect [Section 7.6](#76-data-visibility-window)). |
-| `get_recurring_bill` | Full detail for one active or stopped recurring bill rule plus linked in-window expenses and stats computed strictly over visible instances. Out-of-window linked expenses are never leaked and are counted in `hidden_out_of_window_count`. |
+| `get_group_summary` | Returns exact per-member net balances (`OpenCycleNet == LifetimeNet`), `category_icons`, suggested transfers, `mcp_window` metadata, and recent open-cycle ledger items within the [Section 7.6](#76-data-visibility-window) window (capped limit, default 25, max 100). Attaches `ui://splitledger/balance-summary.html`. |
+| `search_expenses` | Searches/filters a group's expenses & refunds **within the [Section 7.6](#76-data-visibility-window) window** by query text/amount/metadata, tag, category, `date_from`/`date_to`, `payer`, `settled` status, or `include_refunds` (default `true`), with `sort_by` (`"date"` or `"amount"`), keyset pagination (`limit`, `cursor`), exact server-computed `summary` rollups (`gross_total`, `refunds_total`, `net_total`, `by_category`, `by_payer`) over all matched visible items, `category_breakdown`, `metadata`, metadata-audit fields (`has_receipt`, `comment_count`, `refund_count`, `recurring_rule_id`), and `mcp_window` metadata. Attaches `ui://splitledger/search-expenses.html`. |
+| `get_expense_detail` | Full detail for one expense **within the [Section 7.6](#76-data-visibility-window) window** (returns `outside_mcp_window` + PWA deep link if outside) including splits, optional `items[]` (with `allocation_mode` and per-item `category`)/`tax`/`tip`, `category_breakdown`, `metadata`, linked refunds, comments, reactions, FX metadata, and chronological edit history. Excludes raw receipt image bytes. |
+| `get_monthly_spending` | **Unrestricted aggregated trends:** tag- and category-based net spending totals for either a single `month` (`YYYY-MM`) or an inclusive 1–12 month range (`from_month` + `to_month`), with optional `category`, `tag`, `untagged` (bool, mutually exclusive with `tag`), and `involved_only` (bool, default `false`) filters. Returns aggregate totals only — never individual line-item payees, descriptions, notes, or merchants. Attaches `ui://splitledger/monthly-spending.html`. |
+| `list_recurring_bills` | Lists active recurring rules and current due/upcoming/linked status for a group (optional `as_of` `YYYY-MM-DD`; any linked historical expense details respect [Section 7.6](#76-data-visibility-window)). Attaches `ui://splitledger/recurring-bills.html`. |
+| `get_recurring_bill` | Full detail for one active or stopped recurring bill rule (optional `as_of` `YYYY-MM-DD`) plus linked in-window expenses and stats computed strictly over visible instances. Out-of-window linked expenses are never leaked and are counted in `hidden_out_of_window_count`. |
 | `list_linkable_recurring_expenses` | Lists up to 50 non-deleted in-window expenses not currently linked to a recurring bill rule, ranked by payee/description similarity (optional `query`/`limit`). Reports query-independent `hidden_out_of_window_count`. |
-| `check_duplicate_expenses` | Batch-checks 1–25 candidate charges (`candidates[]`: `{ date, amount, currency?, payee?, description?, exclude_expense_id? }`) against a single group snapshot. Visible matches include `metadata`; matches outside the [Section 7.6](#76-data-visibility-window) window return `{ outside_mcp_window: true }` without exposing item details. |
+| `check_duplicate_expenses` | Batch-checks 1–25 candidate charges (`candidates[]`: `{ date, amount, currency?, payee?, description?, exclude_expense_id? }`) against a single group snapshot. Visible matches include `metadata`; matches outside the [Section 7.6](#76-data-visibility-window) window return `{ outside_mcp_window: true }` without exposing item details. Attaches `ui://splitledger/duplicate-check.html`. |
 | `get_venmo_settle_link` | Generates a Venmo settle-up link for a `USD` group (returns a clear error explaining Venmo is `USD`-only for non-`USD` groups, matching [multi-currency-fx.md](./multi-currency-fx.md)). |
-| `list_activity_events` | Lists recent group activity events with cursor pagination, strictly filtered by [Section 7.6](#76-data-visibility-window) (excludes out-of-window expense/refund events and excluded surfaces like `import_batch`/`invite_created`, and recursively scrubs `receipt_uri` from `before_json`/`after_json`). |
-| `list_suggestions` | Returns the group's configured `categories`, frequent `tags`, recent `payees`, and frequent `metadata_keys` (plus optional contextual `suggested` category/tags for a candidate `payee`/`description`), computed strictly from expenses inside the caller's [Section 7.6](#76-data-visibility-window) window. |
+| `list_activity_events` | Lists recent group activity events with filters (`category`, `actor`, `query`, `limit`, `cursor`), returning `source` (`web`\|`mcp`) and `oauth_client_name` snapshot, strictly filtered by [Section 7.6](#76-data-visibility-window) (excludes out-of-window expense/refund events and excluded surfaces like `import_batch`/`invite_created`, and recursively scrubs `receipt_uri` from `before_json`/`after_json`). |
+| `list_suggestions` | Returns the group's configured `categories`, `category_icons`, frequent `tags`, recent `payees`, and frequent `metadata_keys` (plus optional contextual `suggested` category/tags/`icon` for a candidate `payee`/`description`), computed strictly from expenses inside the caller's [Section 7.6](#76-data-visibility-window) window. |
 | `get_fx_rate` | Returns cached or live historical FX rates (via `api.frankfurter.dev`, `openWorldHint: true`) between supported currencies (`USD`, `JPY`) for an optional `YYYY-MM-DD` date (outbound HTTP runs strictly outside SQLite write locks). |
 
 ### 7.4 Write Tools (`scope: ledger:write`, `readOnlyHint: false`)
@@ -309,23 +319,23 @@ All write tools record standard `activity_logs` entries attributed to the authen
 
 | Tool | Annotations | Purpose & Notes |
 |---|---|---|
-| `add_expenses` | `destructiveHint: true` | Creates 1–25 expenses (`expenses[]`, optional top-level `force` with per-item override). Each item accepts `payee`, `amount`, `currency`, `paid_by`, optional `description`, `date` (defaults to server UTC today), `split_mode` (defaults to group default split), `splits[]`, `tags[]`, `metadata` (up to 30 string key/value pairs), `category`, `fx_rate`, optional group-currency `items[]`/`tax`/`tip`, and `force`. **Duplicate guard:** automatically checks duplicates before insert; if likely duplicate and not forced, returns `status: "possible_duplicate"` with `matches` (redacting out-of-window matches). |
-| `update_expenses` | `destructiveHint: true` | Edits 1–25 existing expenses (`updates[]`, unique `expense_id`s) **within the [Section 7.6](#76-data-visibility-window) window** (returns `outside_mcp_window` + PWA deep link if outside; supports post-settlement edits generating adjustment cards, `item.id` preservation, full-replace `tags`/`metadata`, and atomic incremental `tags_add`/`tags_remove` and `metadata_set`/`metadata_remove` — see [Collection Field Update Semantics](#collection-field-update-semantics)). |
+| `add_expenses` | `destructiveHint: true` | Creates 1–25 expenses (`expenses[]`, optional top-level `force` with per-item override). Each item accepts `payee`, `amount` (optional **only** when `split_mode == "itemized"` and `items[]` is non-empty), `currency`, `paid_by`, optional `description`, `date` (defaults to server UTC today), `split_mode` (`equal`/`exact`/`percent`/`shares`/`itemized`/`personal`; omitting `split_mode`+`splits` uses group default; passing `equal`/`exact`/`percent`/`shares` requires `splits[]`), `splits[]`, `tags[]`, `metadata` (up to 30 string key/value pairs), `category`, `fx_rate`, `fx_rate_date`, optional group-currency `items[]`/`tax`/`tip` (blocked for foreign-currency entries), and `force`. Line items support `allocation_mode` (`"assigned"` default or `"proportional"`), signed negative decimal `amount` on `proportional` items only (e.g., `"-10.00"`, forbidding `assigned_to` and `category`), and per-item `category` overrides; responses include `category_breakdown`. `personal` mode assigns 100% to `paid_by`, rejects `splits[]`, and allows unassigned group-currency `items[]`/`tax`/`tip` summing to `amount`. **Duplicate guard:** returns `status: "possible_duplicate"` with `matches` unless forced. Attaches `ui://splitledger/expense-confirmation.html` when caller also holds `ledger:read`. |
+| `update_expenses` | `destructiveHint: true` | Edits 1–25 existing expenses (`updates[]`, unique `expense_id`s) **within the [Section 7.6](#76-data-visibility-window) window** (returns `outside_mcp_window` + PWA deep link if outside; supports post-settlement edits generating adjustment cards, `item.id` preservation — omitting `allocation_mode` or `category` when `item.id` matches preserves the prior value, passing `category: ""` clears override to inherit parent — `fx_rate`/`fx_rate_date`, `personal` mode with unassigned items, full-replace `tags`/`metadata`, and atomic incremental `tags_add`/`tags_remove` and `metadata_set`/`metadata_remove`). Attaches `ui://splitledger/expense-confirmation.html` when caller also holds `ledger:read`. |
 | `delete_expenses` | `destructiveHint: true` | Soft-deletes 1–25 expenses (`expense_ids[]`, deduplicated in order) **within the [Section 7.6](#76-data-visibility-window) window** (recoverable via `restore_expenses`). Hard delete is never exposed. |
 | `restore_expenses` | `destructiveHint: false`, `idempotentHint: true` | Restores 1–25 soft-deleted expenses (`expense_ids[]`, deduplicated in order) **within the [Section 7.6](#76-data-visibility-window) window**, treating already-active expenses as `already_active` no-ops. |
-| `add_refunds` | `destructiveHint: true` | Creates 1–25 linked full, proportional, or custom/itemized refunds (`refunds[]`) against existing expenses **within the [Section 7.6](#76-data-visibility-window) window** (including pending/confirmed status and non-payer recipient support). |
+| `add_refunds` | `destructiveHint: true` | Creates 1–25 linked full, proportional, or custom/itemized refunds (`refunds[]`) against existing expenses **within the [Section 7.6](#76-data-visibility-window) window** (including pending/confirmed status and non-payer recipient support). Attaches `ui://splitledger/expense-confirmation.html` when caller also holds `ledger:read`. |
 | `update_refunds` | `destructiveHint: true` | Updates 1–25 existing refunds (`updates[]`, unique `refund_id`s) **within the [Section 7.6](#76-data-visibility-window) window** (checked against parent expense), supporting status (`pending`/`confirmed`), description, date, note, and decimal `amount` (`+ custom_credits`) on unsnapshotted proportional/custom refunds. |
 | `delete_refunds` | `destructiveHint: true` | Soft-deletes 1–25 unsnapshotted refunds (`refund_ids[]`, deduplicated in order) **within the [Section 7.6](#76-data-visibility-window) window** (checked against parent expense). |
-| `record_settlement` | `destructiveHint: true` | Records a partial or full settlement between group members, advancing settlement checkpoints cleanly. |
+| `record_settlement` | `destructiveHint: true` | Records a partial or full settlement between group members (`currency`, `method` defaulting `"venmo"` for USD+USD else `"bank"`, optional `fx_rate`, `fx_rate_date`, `note`), advancing settlement checkpoints cleanly. |
 | `delete_settlement` | `destructiveHint: true` | Undoes a recent or open-cycle settlement (and any latest settlement checkpoints it stamped), restoring member balances and reconciling post-settlement adjustments. Rejects older historical checkpoints outside [Section 7.6](#76-data-visibility-window) with `outside_mcp_window`. |
 | `confirm_recurring_bill` | `destructiveHint: true` | Confirms a due recurring bill instance. Inputs: `group_id`, `rule_id`, `expected_run_date` (`YYYY-MM-DD` idempotency guard), and optional overrides (`amount`, `date`, `paid_by`, `note`). |
 | `skip_recurring_bill` | `destructiveHint: true` | Skips the current occurrence of an active recurring bill rule and advances `next_run_date` (optional `expected_run_date` idempotency guard). |
-| `create_recurring_bills` | `destructiveHint: true` | Creates 1–25 recurring bill schedules (`bills[]`, independent atomic tx per rule) with `weekly`/`biweekly`/`monthly`/`quarterly`/`yearly` cadence, decimal `amount`, `paid_by`, optional `icon` (empty inherits category default), `category` (auto-suggested if omitted), `tags`, `split_mode`/`splits`, `day_of_month`, `next_run_date`, and optional per-bill atomic `link_expense_ids` (rolls back only that rule if any ID is invalid or outside [Section 7.6](#76-data-visibility-window)). Rejects the batch upfront if any `link_expense_id` overlaps across two bills. |
-| `update_recurring_bills` | `destructiveHint: true`, `idempotentHint: true` | Partially updates 1–25 active recurring rules (`updates[]`, unique `rule_id`s, independent atomic tx per rule): payee, description, icon override, category, `tags` (or incremental `tags_add`/`tags_remove`), decimal amount, currency, payer, split config, cadence, `day_of_month`, `next_run_date`. Rejects duplicate `rule_id`s upfront; stopped rules fail with `conflict` without affecting siblings. |
+| `create_recurring_bills` | `destructiveHint: true` | Creates 1–25 recurring bill schedules (`bills[]`, independent atomic tx per rule) with `weekly`/`biweekly`/`monthly`/`quarterly`/`yearly` cadence, decimal `amount`, `paid_by`, optional `icon` (empty inherits category default), `category` (auto-suggested if omitted), `tags`, `split_mode` (including `personal`)/`splits`, `day_of_month`, `next_run_date`, and optional per-bill atomic `link_expense_ids` (rolls back only that rule if any ID is invalid or outside [Section 7.6](#76-data-visibility-window)). Rejects the batch upfront if any `link_expense_id` overlaps across two bills. |
+| `update_recurring_bills` | `destructiveHint: true`, `idempotentHint: true` | Partially updates 1–25 active recurring rules (`updates[]`, unique `rule_id`s, independent atomic tx per rule): payee, description, icon override, category, `tags` (or incremental `tags_add`/`tags_remove`), decimal amount, currency, payer, split config (including `personal`), cadence, `day_of_month`, `next_run_date`. Rejects duplicate `rule_id`s upfront; stopped rules fail with `conflict` without affecting siblings. |
 | `stop_recurring_bills` | `destructiveHint: true` | Deactivates 1–25 active recurring bill rules (`rule_ids[]`, unique `rule_id`s, independent atomic tx per rule) so they no longer surface future due suggestions while preserving linked historical expenses. Rejects duplicate `rule_id`s upfront; already-stopped rules fail with `conflict` without affecting siblings. |
 | `link_expenses_to_recurring_bill` | `destructiveHint: true`, `idempotentHint: true` | Atomically links 1–200 existing non-deleted **in-window** expenses to a recurring rule without affecting balances or checkpoints; rejects the entire batch with `outside_mcp_window` before mutating if any ID is out of window. |
 | `unlink_expenses_from_recurring_bill` | `destructiveHint: true`, `idempotentHint: true` | Atomically unlinks 1–200 **in-window** expenses from a recurring rule without deleting them or affecting balances; rejects the entire batch with `outside_mcp_window` before mutating if any ID is out of window. Already-unlinked or other-rule expenses are idempotent no-ops. |
-| `update_group_categories` | `destructiveHint: true`, `idempotentHint: true` | Updates a group's allowed category picker list. Accepts either `categories` (full ordered replacement) or incremental `add`/`remove` lists (mutually exclusive; `"Other"` is always preserved). |
+| `update_group_categories` | `destructiveHint: true`, `idempotentHint: true` | Updates a group's allowed category picker list and default emoji icons (`category_icons`). Accepts either `categories` (full ordered replacement) or incremental `add`/`remove` lists (mutually exclusive; `"Other"` is always preserved). Every category in `categories` or newly added in `add` requires a non-empty emoji in `category_icons` (no silent auto-defaulting); `category_icons` can also be passed alone to update icons on existing categories. |
 | `add_comments` | `destructiveHint: true` | Adds 1–25 comments (`comments[]`: `{ expense_id, body }`) onto active expenses **within the [Section 7.6](#76-data-visibility-window) window**. |
 
 #### Collection Field Update Semantics
@@ -338,10 +348,10 @@ Update tools follow a unified convention (omitting a field always preserves exis
 |---|---|---|---|
 | `update_expenses` | `tags` vs `tags_add` / `tags_remove` | **Replace-all OR incremental** | Mutually exclusive. `tags: []` clears all tags. Incremental applies `tags_remove` first then `tags_add`, normalizes (strip leading `#`, trim, lowercase, whitespace→`-`, dedupe), rejects control chars, and enforces max 20 tags / 64B each. |
 | `update_expenses` | `metadata` vs `metadata_set` / `metadata_remove` | **Replace-all OR incremental** | Mutually exclusive. `metadata: {}` clears **all** metadata including keys like `imported_at` (matching REST `PATCH`). Incremental removes `metadata_remove` then sets `metadata_set` (preserving untouched keys); overlapping keys after trimming are rejected. Up to 30 total entries (`64B` key, `500B` value max). |
-| `update_expenses` | `items`, `splits` | **Replace-all** | Replaces the full list (pass `items: []` to clear optional items; preserve `item.id` when active items-mode refunds exist; `splits` pairs with `split_mode`). |
+| `update_expenses` | `items`, `splits` | **Replace-all** | Replaces the full list (pass `items: []` to clear optional items; preserve `item.id` when active items-mode refunds exist — omitting `allocation_mode` or `category` on a matching `item.id` preserves prior values, passing `category: ""` clears the override; `splits` pairs with `split_mode`). |
 | `update_recurring_bills` | `tags` vs `tags_add` / `tags_remove` | **Replace-all OR incremental** | Mutually exclusive. `tags: []` clears tags. Incremental applies `tags_remove` first then `tags_add`, normalized with max 20 tags / 64B each. |
 | `update_recurring_bills` | `splits` | **Replace-all** | Replaces the split allocation (paired with `split_mode`). |
-| `update_group_categories` | `categories` vs `add` / `remove` | **Replace-all OR incremental** | Mutually exclusive. Named `add`/`remove` (rather than `categories_add`/`categories_remove`) for backward compatibility. Applies `remove` first then `add`; `"Other"` is always preserved. |
+| `update_group_categories` | `categories` vs `add` / `remove`, `category_icons` | **Replace-all OR incremental** | `categories` and `add`/`remove` are mutually exclusive (named `add`/`remove` for backward compatibility). Applies `remove` first then `add`; `"Other"` is always preserved. `category_icons` requires a non-empty emoji for every category in `categories` or newly added in `add`, and can be passed alone to update existing icons. |
 
 *(When `ledger:write` is not present on the caller's token, `tools/list` omits write tools and direct write calls return an `insufficient_scope` error.)*
 
@@ -394,11 +404,11 @@ To prevent MCP clients from dumping full historical ledgers into external AI cha
   - Detailed item reads and writes are bounded to the [Section 7.6](#76-data-visibility-window) window (`MCP_HISTORY_DAYS`, default `100`, or back to the caller's latest settlement line); aggregated trends (`get_monthly_spending`, net balances) remain unrestricted.
 - **Redirect URI pinning:** `POST /oauth/register` strictly rejects any redirect URI outside the allowlist (Section 4.2).
 - **Pending-auth state instead of `return_to`:** Login redirects use opaque server-stored pending records, preventing open-redirect/login-CSRF attacks.
-- **Consent page hardening:** Escaped client metadata, double-submit CSRF cookie bound to `user_id` + `pending_auth_id`, strict CSP with allowlisted `form-action` origins, `X-Frame-Options: DENY`, `Cache-Control: no-store`.
+- **Consent page hardening:** Escaped client metadata, double-submit CSRF cookie bound to `user_id` + `pending_auth_id`, strict CSP with `form-action 'self'` (returning `200 OK` HTML meta-refresh redirect page rather than `302`), `X-Frame-Options: DENY`, `Cache-Control: no-store`.
 - **No sensitive logging:** Never log bearer tokens, refresh tokens, authorization codes, client secrets, or `code_verifier`.
 
 ### Rate Limiting (coordinates with [#170](https://github.com/nathanperkins/splitledger/issues/170))
-Existing `receiptRateLimiter` instances in `internal/api/receipts.go` are keyed strictly by `userID`. For unauthenticated OAuth endpoints behind `cloudflared` (where `r.RemoteAddr` is always `127.0.0.1`), add a **trusted-proxy IP extractor** that reads `CF-Connecting-IP` **only** when `r.RemoteAddr` is loopback (`127.0.0.1`/`::1`) or a configured trusted proxy (bucketing IPv6 addresses by `/64`):
+Existing `receiptRateLimiter` instances in `internal/api/receipts.go` are keyed strictly by `userID`. For unauthenticated OAuth endpoints behind `cloudflared` (where `r.RemoteAddr` is always `127.0.0.1`), a **trusted-proxy IP extractor** reads `CF-Connecting-IP` **only** when `r.RemoteAddr` is loopback (`127.0.0.1`/`::1`) or a configured trusted proxy (bucketing IPv6 addresses by `/64`):
 - `POST /oauth/register` (per-IP, tight — e.g., 10/hour)
 - `POST /oauth/token` & `POST /oauth/revoke` (per-IP, e.g., 60/min)
 - `POST /mcp` (per-user, e.g., 120/min)
@@ -417,11 +427,10 @@ Gemini Custom Connected Apps require a **personal** Google Account (US, English,
 
 ## 9. Phased Delivery & Validation
 
-1. **PR 1 (this spec):** `docs/specs/mcp-integration.md`, `specs/09_mcp_integration.feature`, and `docs/specs/README.md` update.
-2. **PR 2 (OAuth 2.1 + migration):** `022_oauth_mcp.sql`, `MCP_ENABLED`/`PUBLIC_URL`/`MCP_HISTORY_DAYS` startup validation, `mountSPA` `404` guards, scoped `csrfOriginMiddleware`, discovery metadata, DCR, server-side pending-auth Google login integration, consent UI, token/refresh/revoke endpoints, `/api/auth/oauth-apps` management endpoints, trusted-proxy IP rate limits, and unit/BDD security tests.
-3. **PR 3 (MCP server + read tools):** `modelcontextprotocol/go-sdk/mcp` stateless `/mcp` handler, Bearer middleware (ignoring cookie user + enforcing maintenance mode), `Origin` validation, `tools/list` scope filtering, [Section 7.6](#76-data-visibility-window) window helper, and the core read tools + BDD tests.
-4. **PR 4 (MCP write tools + itemized expenses + batch/reconciliation expansion):** The unified 24-tool surface (11 read + 13 write) with plural 1–25 batch operations (`add_expenses`, `update_expenses`, `delete_expenses`, `restore_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `add_comments`, batch `check_duplicate_expenses`), multi-month `get_monthly_spending`, `search_expenses` amount sorting + summary rollups + metadata-audit fields, `list_activity_events`, `list_suggestions`, `get_fx_rate`, `delete_settlement`, `skip_recurring_bill`, and `update_group_categories`.
-5. **Follow-up PR (optional lightweight UI):** "Connected AI Apps" list with Revoke button and a 1-click "Copy Gemini MCP link" + 3-step setup helper in SplitLedger Settings.
+1. **Spec:** `docs/specs/mcp-integration.md`, `specs/09_mcp_integration.feature`, and `docs/specs/README.md`.
+2. **OAuth 2.1 + migration:** `022_oauth_mcp.sql`, `MCP_ENABLED`/`PUBLIC_URL`/`MCP_HISTORY_DAYS`/`MCP_ICON_URL` startup validation, `mountSPA` `404` guards, scoped `csrfOriginMiddleware`, discovery metadata (with `logo_uri`), DCR, server-side pending-auth Google login integration, consent UI, token/refresh/revoke endpoints (non-rotating refresh for confidential clients, rotating for public clients, 365-day max grant lifetime), `/api/auth/oauth-apps` management endpoints, trusted-proxy IP rate limits, and security tests.
+3. **MCP server + 31-tool surface (13 read + 18 write):** `modelcontextprotocol/go-sdk/mcp` stateless `/mcp` handler, Bearer middleware (ignoring cookie user + enforcing maintenance mode), `Origin` validation, `tools/list` scope filtering, [Section 7.6](#76-data-visibility-window) window helper, **6** inline `ui://` cards, plural batch ops (expenses, refunds, comments, recurring bills, links/unlinks), proportional/negative items, `personal` mode items, `category_icons`, collection update semantics, and AI agent provenance (`025_activity_logs_agent_source.sql`).
+4. **Connected AI Apps UI (shipped):** `ConnectedAppsDialog.tsx` with active grants list, Revoke button, and 1-click "Copy MCP URL" setup helper accessible from `AppMenu`.
 
 ### Rollout Validation
 1. Local validation with `npx @modelcontextprotocol/inspector` (using `ENV=development`, `MCP_ENABLED=true`, `PUBLIC_URL=http://localhost:8080`).
