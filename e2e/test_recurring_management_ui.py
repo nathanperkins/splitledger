@@ -116,7 +116,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             expect(page.locator("#recurring-detail-title")).to_contain_text("Electric & Gas")
             expect(page.locator(".detail-subtitle")).to_contain_text("PG&E")
             expect(page.locator(".recurring-kpi-grid")).to_be_visible()
+            expect(page.locator(".recurring-trend-block")).to_contain_text("Recent trend (newest → oldest")
             expect(page.locator(".recurring-trend-list")).to_be_visible()
+            expect(page.locator(".recurring-trend-item .recurring-trend-date")).to_have_text(
+                ["Dec 8", "Nov 26", "Oct 18"]
+            )
             expect(page.locator(".recurring-instance-row")).to_have_count(3)
             expect(page.locator(".recurring-kpi-card").filter(has_text="Total")).to_contain_text("$248.00")
             assert_no_horizontal_overflow(page, "desktop-recurring-detail-light")
