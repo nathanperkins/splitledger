@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -1638,8 +1639,46 @@ func rewriteGenericNode(node any, stubID, targetID string) bool {
 				}
 			}
 		}
+		for _, arrField := range []string{"assigned_user_ids"} {
+			if rawIDs, ok := t[arrField].([]any); ok {
+				seen := make(map[string]bool, len(rawIDs))
+				out := make([]any, 0, len(rawIDs))
+				fieldChanged := false
+				nonStrings := false
+				for _, elem := range rawIDs {
+					s, ok := elem.(string)
+					if !ok {
+						nonStrings = true
+						out = append(out, elem)
+						continue
+					}
+					if s == stubID {
+						s = targetID
+						fieldChanged = true
+					}
+					if !seen[s] {
+						seen[s] = true
+						out = append(out, s)
+					}
+				}
+				if fieldChanged {
+					if !nonStrings {
+						strs := make([]string, len(out))
+						for i, elem := range out {
+							strs[i] = elem.(string)
+						}
+						slices.Sort(strs)
+						for i, s := range strs {
+							out[i] = s
+						}
+					}
+					t[arrField] = out
+					changed = true
+				}
+			}
+		}
 		for k, v := range t {
-			if k == "splits" || k == "credited_by_user" || k == "default_split_config" || k == "split_config" {
+			if k == "splits" || k == "credited_by_user" || k == "default_split_config" || k == "split_config" || k == "assigned_user_ids" {
 				continue
 			}
 			if rewriteGenericNode(v, stubID, targetID) {

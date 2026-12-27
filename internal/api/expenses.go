@@ -1628,6 +1628,7 @@ func (s *server) applyExpenseUpdateTx(
 	beforeOrigAmt, beforeOrigCurr, beforeFXRate, beforeFXDate, beforeFXSrc := fxFieldsFromSQL(
 		existing.OriginalAmountMinor, existing.OriginalCurrency, existing.FxRate, existing.FxRateDate, existing.FxSource,
 	)
+	beforeItems := expenseItemsSQLToAudit(existingItems)
 	beforeState := expenseAuditState{
 		Payee:               existing.Payee,
 		Description:         existing.Description,
@@ -1643,6 +1644,9 @@ func (s *server) applyExpenseUpdateTx(
 		PaidByUserID:        existing.PaidByUserID,
 		SplitMode:           existing.SplitMode,
 		Splits:              beforeOwed,
+		TaxMinor:            existing.TaxMinor,
+		TipMinor:            existing.TipMinor,
+		Items:               beforeItems,
 		Category:            existingCategory,
 		Tags:                existingTags,
 		Metadata:            existingMeta,
@@ -1767,6 +1771,10 @@ func (s *server) applyExpenseUpdateTx(
 	if adjDelta != 0 || adjDetail != "" {
 		pushBody = fmt.Sprintf("%s — post-settlement adjustment above the settlement line", summary)
 	}
+	afterItems := beforeItems
+	if itemsReplaced {
+		afterItems = expenseItemsDTOToAudit(dtoItems)
+	}
 	afterState := expenseAuditState{
 		Payee:               updated.Payee,
 		Description:         updated.Description,
@@ -1782,6 +1790,9 @@ func (s *server) applyExpenseUpdateTx(
 		PaidByUserID:        updated.PaidByUserID,
 		SplitMode:           updated.SplitMode,
 		Splits:              splitRes.OwedByUser,
+		TaxMinor:            updated.TaxMinor,
+		TipMinor:            updated.TipMinor,
+		Items:               afterItems,
 		Category:            updated.Category,
 		Tags:                tags,
 		Metadata:            metadata,

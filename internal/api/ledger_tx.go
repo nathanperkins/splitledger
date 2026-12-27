@@ -221,28 +221,93 @@ type EditPreviewResponse struct {
 	CallerPreview      *EditPreviewDTO   `json:"caller_preview,omitempty"`
 }
 
+type expenseAuditItem struct {
+	ID              string   `json:"id,omitempty"`
+	Name            string   `json:"name"`
+	AmountMinor     int64    `json:"amount_minor"`
+	Quantity        int      `json:"quantity,omitempty"`
+	AssignedUserIDs []string `json:"assigned_user_ids,omitempty"`
+	Category        string   `json:"category,omitempty"`
+}
+
 type expenseAuditState struct {
-	Payee               string            `json:"payee,omitempty"`
-	Description         string            `json:"description"`
-	Icon                string            `json:"icon,omitempty"`
-	ExpenseDate         string            `json:"expense_date"`
-	AmountMinor         int64             `json:"amount_minor"`
-	Currency            string            `json:"currency,omitempty"`
-	OriginalAmountMinor *int64            `json:"original_amount_minor,omitempty"`
-	OriginalCurrency    string            `json:"original_currency,omitempty"`
-	FXRate              string            `json:"fx_rate,omitempty"`
-	FXRateDate          string            `json:"fx_rate_date,omitempty"`
-	FXSource            string            `json:"fx_source,omitempty"`
-	PaidByUserID        string            `json:"paid_by_user_id"`
-	SplitMode           string            `json:"split_mode"`
-	Splits              map[string]int64  `json:"splits"`
-	Category            string            `json:"category,omitempty"`
-	Tags                []string          `json:"tags,omitempty"`
-	Metadata            map[string]string `json:"metadata,omitempty"`
-	ReceiptURI          string            `json:"receipt_uri,omitempty"`
-	Deleted             bool              `json:"deleted,omitempty"`
-	AdjDeltaMinor       int64             `json:"adjustment_delta_minor,omitempty"`
-	AdjDetail           string            `json:"adjustment_detail,omitempty"`
+	Payee               string             `json:"payee,omitempty"`
+	Description         string             `json:"description"`
+	Icon                string             `json:"icon,omitempty"`
+	ExpenseDate         string             `json:"expense_date"`
+	AmountMinor         int64              `json:"amount_minor"`
+	Currency            string             `json:"currency,omitempty"`
+	OriginalAmountMinor *int64             `json:"original_amount_minor,omitempty"`
+	OriginalCurrency    string             `json:"original_currency,omitempty"`
+	FXRate              string             `json:"fx_rate,omitempty"`
+	FXRateDate          string             `json:"fx_rate_date,omitempty"`
+	FXSource            string             `json:"fx_source,omitempty"`
+	PaidByUserID        string             `json:"paid_by_user_id"`
+	SplitMode           string             `json:"split_mode"`
+	Splits              map[string]int64   `json:"splits"`
+	TaxMinor            int64              `json:"tax_minor,omitempty"`
+	TipMinor            int64              `json:"tip_minor,omitempty"`
+	Items               []expenseAuditItem `json:"items,omitempty"`
+	Category            string             `json:"category,omitempty"`
+	Tags                []string           `json:"tags,omitempty"`
+	Metadata            map[string]string  `json:"metadata,omitempty"`
+	ReceiptURI          string             `json:"receipt_uri,omitempty"`
+	Deleted             bool               `json:"deleted,omitempty"`
+	AdjDeltaMinor       int64              `json:"adjustment_delta_minor,omitempty"`
+	AdjDetail           string             `json:"adjustment_detail,omitempty"`
+}
+
+func normalizeAuditUserIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func expenseItemsSQLToAudit(rows []sqlc.ExpenseItem) []expenseAuditItem {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]expenseAuditItem, 0, len(rows))
+	for _, it := range rows {
+		out = append(out, expenseAuditItem{
+			ID:              it.ID,
+			Name:            it.Name,
+			AmountMinor:     it.AmountMinor,
+			Quantity:        int(it.Quantity),
+			AssignedUserIDs: normalizeAuditUserIDs(parseStringSliceJSON(it.AssignedUserIdsJson)),
+			Category:        strings.TrimSpace(it.Category),
+		})
+	}
+	return out
+}
+
+func expenseItemsDTOToAudit(items []ExpenseItemDTO) []expenseAuditItem {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]expenseAuditItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, expenseAuditItem{
+			ID:              it.ID,
+			Name:            it.Name,
+			AmountMinor:     it.AmountMinor,
+			Quantity:        it.Quantity,
+			AssignedUserIDs: normalizeAuditUserIDs(it.AssignedUserIDs),
+			Category:        strings.TrimSpace(it.Category),
+		})
+	}
+	return out
 }
 
 type groupMembersData struct {
