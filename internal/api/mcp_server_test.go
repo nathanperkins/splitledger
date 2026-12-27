@@ -388,7 +388,10 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"mcp_window",
 		"decimal amounts",
 		"split_mode",
+		"use_default_split",
 		"possible_duplicate",
+		"isError",
+		"partial_failure",
 		"human-readable breakdown",
 		"Venmo",
 	} {
