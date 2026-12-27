@@ -382,4 +382,191 @@ describe('non-itemized stored line items (#320)', () => {
       serializeSplitDraft(createInitialSplitDraft(twoMembers, 'equal', { currency: 'USD' })),
     );
   });
+
+  it('clears orphan tax/tip when leaving itemized with only blank placeholder rows', () => {
+    const draft = {
+      ...createInitialSplitDraft(twoMembers, 'itemized', { currency: 'USD' }),
+      taxDollars: '2.50',
+      tipDollars: '1.00',
+    };
+    const next = switchSplitDraftMode(draft, 'equal', twoMembers, {
+      amountMinor: 1000,
+      currency: 'USD',
+    });
+    assert.equal(next.includeItems, false);
+    assert.equal(next.items.length, 0);
+    assert.equal(next.taxDollars, '0.00');
+    assert.equal(next.tipDollars, '0.00');
+  });
+
+  it('round-trips personal -> itemized -> personal without false dirty state or losing IDs', () => {
+    const original = createInitialSplitDraft(twoMembers, 'personal', {
+      items: [
+        {
+          id: 'keep-1',
+          name: 'Ticket',
+          amount_minor: 4000,
+          quantity: 1,
+          assigned_user_ids: [],
+          allocation_mode: 'assigned',
+        },
+      ],
+      taxMinor: 305,
+      amountMinor: 4305,
+      currency: 'USD',
+    });
+    const toItemized = switchSplitDraftMode(original, 'itemized', twoMembers, {
+      amountMinor: 4305,
+      currency: 'USD',
+    });
+    assert.deepEqual(toItemized.items[0].assignedUserIds, ['u1', 'u2']);
+    const backToPersonal = switchSplitDraftMode(toItemized, 'personal', twoMembers, {
+      amountMinor: 4305,
+      currency: 'USD',
+    });
+    assert.equal(backToPersonal.items[0].id, 'keep-1');
+    assert.equal(serializeSplitDraft(backToPersonal), serializeSplitDraft(original));
+    const compiled = compileStoredItems(backToPersonal, 'USD');
+    assert.equal(compiled.error, undefined);
+    assert.deepEqual(compiled.items?.[0].assigned_user_ids, []);
+  });
+
+  it('validates compileStoredItems negative assigned, negative proportional category, and preserves proportional IDs', () => {
+    const base = createInitialSplitDraft(twoMembers, 'equal', { currency: 'USD' });
+    const negAssigned = compileStoredItems(
+      {
+        ...base,
+        includeItems: true,
+        items: [
+          {
+            key: 'a1',
+            name: 'Discount',
+            dollars: '-5.00',
+            quantity: '1',
+            assignedUserIds: [],
+            category: '',
+            allocationMode: 'assigned',
+          },
+        ],
+      },
+      'USD',
+    );
+    assert.match(negAssigned.error ?? '', /proportional/i);
+
+    const negPropCat = compileStoredItems(
+      {
+        ...base,
+        includeItems: true,
+        items: [
+          {
+            key: 'a1',
+            name: 'Item',
+            dollars: '10.00',
+            quantity: '1',
+            assignedUserIds: [],
+            category: '',
+            allocationMode: 'assigned',
+          },
+          {
+            key: 'p1',
+            name: 'Coupon',
+            dollars: '-2.00',
+            quantity: '1',
+            assignedUserIds: [],
+            category: 'Groceries',
+            allocationMode: 'proportional',
+          },
+        ],
+      },
+      'USD',
+    );
+    assert.match(negPropCat.error ?? '', /explicit category/i);
+
+    const validProp = compileStoredItems(
+      {
+        ...base,
+        includeItems: true,
+        items: [
+          {
+            id: 'item-id-1',
+            key: 'a1',
+            name: 'Item',
+            dollars: '10.00',
+            quantity: '1',
+            assignedUserIds: [],
+            category: '',
+            allocationMode: 'assigned',
+          },
+          {
+            id: 'prop-id-1',
+            key: 'p1',
+            name: 'Coupon',
+            dollars: '-2.00',
+            quantity: '1',
+            assignedUserIds: [],
+            category: '',
+            allocationMode: 'proportional',
+          },
+        ],
+      },
+      'USD',
+    );
+    assert.equal(validProp.error, undefined);
+    assert.equal(validProp.items?.[1].id, 'prop-id-1');
+    assert.equal(validProp.itemsTotalMinor, 800);
+  });
+
+  it('handles applyGroupDefaultToDraft blank itemized placeholder and empty maps / stale IDs in isDraftMatchingGroupDefault', () => {
+    const pctDefault: GroupDefaultSplitSpec = {
+      mode: 'percent',
+      config: { percents: { u1: 50, u2: 50 } },
+      label: '50/50',
+    };
+    const blankItemized = createInitialSplitDraft(twoMembers, 'itemized', { currency: 'USD' });
+    const resetBlank = applyGroupDefaultToDraft(blankItemized, twoMembers, pctDefault, {
+      amountMinor: 1000,
+      currency: 'USD',
+    });
+    assert.equal(resetBlank.includeItems, false);
+    assert.equal(resetBlank.items.length, 0);
+
+    const eqWithItems = createInitialSplitDraft(twoMembers, 'equal', {
+      items: [{ id: 'e1', name: 'Tea', amount_minor: 500, quantity: 1, assigned_user_ids: [] }],
+      currency: 'USD',
+    });
+    const resetEqItems = applyGroupDefaultToDraft(eqWithItems, twoMembers, pctDefault, {
+      amountMinor: 500,
+      currency: 'USD',
+    });
+    assert.equal(resetEqItems.includeItems, true);
+    assert.equal(resetEqItems.items[0].id, 'e1');
+
+    // Empty percents/shares map defaults missing members to 0, whereas undefined falls back to equal/1.
+    const equalPctDraft = createInitialSplitDraft(twoMembers, 'percent', { currency: 'USD' });
+    assert.equal(
+      isDraftMatchingGroupDefault(equalPctDraft, twoMembers, {
+        mode: 'percent',
+        config: {},
+        label: '50/50',
+      }),
+      true,
+    );
+    assert.equal(
+      isDraftMatchingGroupDefault(equalPctDraft, twoMembers, {
+        mode: 'percent',
+        config: { percents: {} },
+        label: '0/0',
+      }),
+      false,
+    );
+
+    // Stale member IDs in participants are ignored cleanly.
+    const staleEqDefault: GroupDefaultSplitSpec = {
+      mode: 'equal',
+      config: { participants: ['u1', 'deleted-user'] },
+      label: 'Equal',
+    };
+    const u1Only = { ...createInitialSplitDraft(twoMembers, 'equal'), participants: ['u1'] };
+    assert.equal(isDraftMatchingGroupDefault(u1Only, twoMembers, staleEqDefault), true);
+  });
 });

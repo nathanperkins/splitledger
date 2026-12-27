@@ -68,7 +68,7 @@ export function serializeSplitDraft(draft: SplitDraftState): string {
           name: it.name,
           dollars: it.dollars,
           quantity: it.quantity,
-          assignedUserIds: [...it.assignedUserIds].sort(),
+          assignedUserIds: draft.mode === 'itemized' ? [...it.assignedUserIds].sort() : [],
           category: (it.category ?? '').trim(),
           allocationMode: it.allocationMode ?? 'assigned',
         }))
@@ -208,16 +208,10 @@ export function switchSplitDraftMode(
 
   if (draft.mode === 'itemized' && nextMode !== 'itemized') {
     const hasItems = hasMeaningfulDraftItems(draft.items);
-    const taxMinor = parseDecimalToMinor(draft.taxDollars || '0', cur) ?? 0;
-    const tipMinor = parseDecimalToMinor(draft.tipDollars || '0', cur) ?? 0;
-    if (hasItems || taxMinor > 0 || tipMinor > 0) {
-      nextIncludeItems = hasItems;
-      if (!hasItems) {
-        nextItems = [];
-        nextTaxDollars = zeroInput;
-        nextTipDollars = zeroInput;
-      }
+    if (hasItems) {
+      nextIncludeItems = true;
     } else {
+      // Clear blank placeholder rows and orphan tax/tip so leaving itemized stays clean.
       nextIncludeItems = false;
       nextItems = [];
       nextTaxDollars = zeroInput;

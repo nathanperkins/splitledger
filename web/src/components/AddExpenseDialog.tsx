@@ -48,6 +48,7 @@ import {
 } from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
 import {
+  applyGroupDefaultToDraft,
   compileSplitDraft,
   compileStoredItems,
   computeItemizedGrandTotalMinor,
@@ -329,7 +330,22 @@ function AddExpenseForm({
       amountDollars: vals.amountDollars,
       paidBy: vals.paidBy,
       overrideSplit: vals.overrideSplit,
-      split: vals.overrideSplit ? serializeSplitDraft(vals.splitDraft) : '',
+      split: vals.overrideSplit
+        ? serializeSplitDraft(vals.splitDraft)
+        : vals.splitDraft.includeItems
+          ? JSON.stringify({
+              includeItems: true,
+              items: vals.splitDraft.items.map((it) => ({
+                name: it.name,
+                dollars: it.dollars,
+                quantity: it.quantity,
+                category: (it.category ?? '').trim(),
+                allocationMode: it.allocationMode ?? 'assigned',
+              })),
+              taxDollars: vals.splitDraft.taxDollars.trim(),
+              tipDollars: vals.splitDraft.tipDollars.trim(),
+            })
+          : '',
       comment: vals.comment,
       metadata: serializeMetadataPairs(vals.metadataPairs),
       repeatMonthly: vals.repeatMonthly,
@@ -424,7 +440,9 @@ function AddExpenseForm({
     if (nextCurrency !== groupCurrency) {
       setRepeatMonthly(false);
       if (splitDraft.mode === 'itemized') {
-        setSplitDraft((prev) => ({ ...prev, mode: 'equal' }));
+        setSplitDraft((prev) =>
+          switchSplitDraftMode(prev, 'equal', group.members, { currency: groupCurrency }),
+        );
       }
     }
   };
@@ -834,7 +852,7 @@ function AddExpenseForm({
         splitLabel = compiledPayload.split_mode;
       } else if (
         existing.split_mode === 'itemized' &&
-        existing.amount_minor !== previewCanonicalAmountMinor
+        (existing.amount_minor !== previewCanonicalAmountMinor || storedItemsReplacePayload)
       ) {
         const defMode = (group.default_split_mode || 'equal') as ExpenseEditFields['split_mode'];
         patchBody.split_mode = defMode;
@@ -851,6 +869,15 @@ function AddExpenseForm({
         patchBody.items = storedItemsReplacePayload.items;
         patchBody.tax_minor = storedItemsReplacePayload.tax_minor;
         patchBody.tip_minor = storedItemsReplacePayload.tip_minor;
+      } else if (
+        !compiledPayload &&
+        !storedItemsReplacePayload &&
+        existing.items.length > 0 &&
+        existing.amount_minor !== previewCanonicalAmountMinor
+      ) {
+        patchBody.items = [];
+        patchBody.tax_minor = 0;
+        patchBody.tip_minor = 0;
       }
 
       const paidByName =
@@ -1325,17 +1352,33 @@ function AddExpenseForm({
                   onChange={(e) => {
                     const checked = e.target.checked;
                     setOverrideSplit(checked);
-                    if (!checked && splitDraft.mode === 'itemized') {
-                      const defMode = (group.default_split_mode || 'equal') as SplitMode;
-                      const prevTotal = computeItemizedGrandTotalMinor(splitDraft, groupCurrency);
+                    if (!checked) {
+                      const defMode = (
+                        ['equal', 'percent', 'shares'].includes(group.default_split_mode)
+                          ? group.default_split_mode
+                          : 'equal'
+                      ) as 'equal' | 'percent' | 'shares';
+                      const prevTotal =
+                        splitDraft.mode === 'itemized'
+                          ? computeItemizedGrandTotalMinor(splitDraft, groupCurrency)
+                          : null;
                       if (!isForeign && prevTotal !== null && prevTotal > 0) {
                         setAmountDollars(minorToInputValue(prevTotal, groupCurrency));
                       }
                       setSplitDraft((prev) =>
-                        switchSplitDraftMode(prev, defMode, group.members, {
-                          amountMinor: prevTotal ?? canonicalAmountMinor,
-                          currency: groupCurrency,
-                        }),
+                        applyGroupDefaultToDraft(
+                          prev,
+                          group.members,
+                          {
+                            mode: defMode,
+                            config: group.default_split_config,
+                            label: defaultSplitRatioLabel(group),
+                          },
+                          {
+                            amountMinor: prevTotal ?? canonicalAmountMinor,
+                            currency: groupCurrency,
+                          },
+                        ),
                       );
                     }
                   }}
@@ -1385,6 +1428,7 @@ function AddExpenseForm({
                 categories={group.categories}
                 parentCategory={category || suggestedCategory || 'Other'}
                 categoryIcons={group.category_icons}
+                showInlineError
                 onSyncTotalMinor={(m) =>
                   setAmountDollars(minorToInputValue(m, groupCurrency))
                 }
