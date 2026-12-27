@@ -628,7 +628,7 @@ func (s *server) mcpUpdateRefunds(ctx context.Context, _ *mcp.CallToolRequest, i
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -638,6 +638,12 @@ func (s *server) mcpUpdateRefunds(ctx context.Context, _ *mcp.CallToolRequest, i
 			"failed":             failed,
 		},
 		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:  "updated",
+		succeeded:     updated,
+		outsideWindow: outsideWindow,
+		failed:        failed,
+		total:         len(in.Updates),
 	})
 }
 
@@ -745,7 +751,7 @@ func (s *server) mcpDeleteRefunds(ctx context.Context, _ *mcp.CallToolRequest, i
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -755,6 +761,12 @@ func (s *server) mcpDeleteRefunds(ctx context.Context, _ *mcp.CallToolRequest, i
 			"failed":             failed,
 		},
 		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:  "deleted",
+		succeeded:     deleted,
+		outsideWindow: outsideWindow,
+		failed:        failed,
+		total:         len(refundIDs),
 	})
 }
 
@@ -1312,7 +1324,7 @@ func (s *server) mcpAddComments(ctx context.Context, _ *mcp.CallToolRequest, in 
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -1322,5 +1334,11 @@ func (s *server) mcpAddComments(ctx context.Context, _ *mcp.CallToolRequest, in 
 			"failed":             failed,
 		},
 		"url": mcpGroupLedgerURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:  "created",
+		succeeded:     created,
+		outsideWindow: outsideWindow,
+		failed:        failed,
+		total:         len(in.Comments),
 	})
 }

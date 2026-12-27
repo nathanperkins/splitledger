@@ -947,7 +947,7 @@ func (s *server) mcpCreateRecurringBills(ctx context.Context, _ *mcp.CallToolReq
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -957,6 +957,12 @@ func (s *server) mcpCreateRecurringBills(ctx context.Context, _ *mcp.CallToolReq
 			"failed":             failed,
 		},
 		"url": mcpRecurringURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel:  "created",
+		succeeded:     created,
+		outsideWindow: outsideWindow,
+		failed:        failed,
+		total:         len(in.Bills),
 	})
 }
 
@@ -1209,7 +1215,7 @@ func (s *server) mcpUpdateRecurringBills(ctx context.Context, _ *mcp.CallToolReq
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -1218,6 +1224,11 @@ func (s *server) mcpUpdateRecurringBills(ctx context.Context, _ *mcp.CallToolReq
 			"failed":  failed,
 		},
 		"url": mcpRecurringURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel: "updated",
+		succeeded:    updated,
+		failed:       failed,
+		total:        len(in.Updates),
 	})
 }
 
@@ -1307,7 +1318,7 @@ func (s *server) mcpStopRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 		results = append(results, entry)
 	}
 
-	return mcpJSONResult(map[string]any{
+	return mcpBatchJSONResult(map[string]any{
 		"group_id": gctx.group.ID,
 		"results":  results,
 		"summary": map[string]any{
@@ -1316,6 +1327,11 @@ func (s *server) mcpStopRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 			"failed":  failed,
 		},
 		"url": mcpRecurringURL(s.publicURL, gctx.group.ID),
+	}, mcpBatchCounts{
+		successLabel: "stopped",
+		succeeded:    stopped,
+		failed:       failed,
+		total:        len(ruleIDs),
 	})
 }
 

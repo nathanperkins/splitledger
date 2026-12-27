@@ -472,6 +472,79 @@ func mcpJSONResult(payload any) (*mcp.CallToolResult, any, error) {
 	}, nil, nil
 }
 
+type mcpBatchCounts struct {
+	successLabel      string // e.g. "created", "updated", "deleted", "restored", "stopped"
+	succeeded         int
+	possibleDuplicate int
+	outsideWindow     int
+	failed            int
+	total             int
+}
+
+func mcpBatchIssueParts(c mcpBatchCounts) []string {
+	var parts []string
+	if c.possibleDuplicate > 0 {
+		parts = append(parts, fmt.Sprintf("%d possible duplicate", c.possibleDuplicate))
+	}
+	if c.outsideWindow > 0 {
+		parts = append(parts, fmt.Sprintf("%d outside window", c.outsideWindow))
+	}
+	if c.failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d failed", c.failed))
+	}
+	return parts
+}
+
+// mcpBatchJSONResult attaches top-level status and message to a batch write
+// tool payload. When zero items succeeded and at least one item was blocked or
+// failed, IsError is set to true so callers and LLMs do not mistake an
+// unsubmitted batch for a success. Partial successes stay IsError: false to
+// avoid blind full-batch retries that could double-post saved items.
+func mcpBatchJSONResult(payload map[string]any, c mcpBatchCounts) (*mcp.CallToolResult, any, error) {
+	issues := c.possibleDuplicate + c.outsideWindow + c.failed
+	var status string
+	var msg string
+	isError := false
+
+	switch {
+	case issues == 0:
+		status = c.successLabel
+		msg = fmt.Sprintf("Done: %d of %d %s.", c.succeeded, c.total, c.successLabel)
+	case c.succeeded == 0:
+		isError = true
+		switch {
+		case c.possibleDuplicate > 0 && c.failed == 0 && c.outsideWindow == 0:
+			status = "possible_duplicate"
+		case c.outsideWindow > 0 && c.failed == 0 && c.possibleDuplicate == 0:
+			status = "outside_mcp_window"
+		default:
+			status = "failed"
+		}
+		parts := mcpBatchIssueParts(c)
+		msg = fmt.Sprintf("NO CHANGES SAVED (0 of %d %s; %s).", c.total, c.successLabel, strings.Join(parts, ", "))
+		if c.possibleDuplicate > 0 {
+			msg += " Review the possible duplicate match(es) with the user and retry with force: true only after confirmation."
+		}
+	default:
+		status = "partial_failure"
+		parts := mcpBatchIssueParts(c)
+		msg = fmt.Sprintf("PARTIAL: %d of %d %s (%s). Do NOT retry items that were already %s.", c.succeeded, c.total, c.successLabel, strings.Join(parts, ", "), c.successLabel)
+	}
+
+	payload["status"] = status
+	payload["message"] = msg
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to serialize tool response")
+	}
+	return &mcp.CallToolResult{
+		IsError: isError,
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: string(raw)},
+		},
+	}, nil, nil
+}
+
 func mcpErrorResult(code, message string, extra map[string]any) (*mcp.CallToolResult, any, error) {
 	body := map[string]any{
 		"error":   code,

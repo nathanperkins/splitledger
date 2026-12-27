@@ -812,43 +812,47 @@ body { padding: 8px; }
     var dupCnt = Number(sum.possible_duplicate) || 0;
     var outsideCnt = Number(sum.outside_mcp_window) || 0;
     var failedCnt = Number(sum.failed) || 0;
-    var hasWarn = dupCnt > 0 || outsideCnt > 0 || failedCnt > 0;
-    var allFailed = createdCnt === 0 && updatedCnt === 0 && dupCnt === 0 && (failedCnt > 0 || outsideCnt > 0);
+    var okCnt = createdCnt + updatedCnt;
+    var issueCnt = dupCnt + outsideCnt + failedCnt;
+    var hasWarn = issueCnt > 0;
+    var noneSaved = okCnt === 0 && issueCnt > 0;
+    var allDup = noneSaved && dupCnt > 0 && failedCnt === 0 && outsideCnt === 0;
     appEl.classList.toggle('is-warning', hasWarn);
 
     var isRefundBatch = results.some(function (r) { return r && (r.refund || r.refund_id); });
     var isUpdateBatch = updatedCnt > 0 || results.some(function (r) { return r && r.status === 'updated'; });
+    var noun = isRefundBatch ? 'Refund' : 'Expense';
+    var nounPlural = noun + (results.length === 1 ? '' : 's');
+    var verb = isUpdateBatch ? 'Updated' : 'Saved';
     eyebrowEl.textContent = isRefundBatch ? 'SplitLedger \u00b7 Refunds' : 'SplitLedger \u00b7 Batch Summary';
-    if (isRefundBatch) {
-      if (failedCnt > 0) {
-        var rfOk = createdCnt + updatedCnt;
-        titleEl.textContent = rfOk > 0
-          ? (rfOk + ' Refund' + (rfOk === 1 ? '' : 's') + ' Saved, ' + failedCnt + ' Failed')
-          : 'Refund Batch Results';
+
+    if (noneSaved) {
+      if (allDup) {
+        titleEl.textContent = '0 ' + nounPlural + ' Saved \u00b7 ' + dupCnt + ' Duplicate' + (dupCnt === 1 ? '' : 's');
       } else {
-        titleEl.textContent = results.length + ' Refunds Processed';
+        var issueParts = [];
+        if (dupCnt > 0) issueParts.push(dupCnt + ' Duplicate' + (dupCnt === 1 ? '' : 's'));
+        if (outsideCnt > 0) issueParts.push(outsideCnt + ' Outside Window');
+        if (failedCnt > 0) issueParts.push(failedCnt + ' Failed');
+        titleEl.textContent = '0 ' + nounPlural + ' Saved \u00b7 ' + issueParts.join(', ');
       }
-    } else if (isUpdateBatch) {
-      if (failedCnt > 0 || outsideCnt > 0) {
-        titleEl.textContent = updatedCnt > 0
-          ? (updatedCnt + ' Expense' + (updatedCnt === 1 ? '' : 's') + ' Updated, ' + (failedCnt + outsideCnt) + ' Failed')
-          : 'Expense Update Results';
-      } else {
-        titleEl.textContent = results.length + ' Expenses Updated';
-      }
-    } else if (failedCnt > 0) {
-      titleEl.textContent = createdCnt > 0
-        ? (createdCnt + ' Expense' + (createdCnt === 1 ? '' : 's') + ' Saved, ' + failedCnt + ' Failed')
-        : 'Expense Batch Results';
+    } else if (hasWarn) {
+      titleEl.textContent = okCnt + ' ' + noun + (okCnt === 1 ? '' : 's') + ' ' + verb + ', ' + issueCnt + ' Not Saved';
     } else {
-      titleEl.textContent = results.length + ' Expenses Processed';
+      titleEl.textContent = okCnt + ' ' + nounPlural + ' ' + verb;
     }
 
     badgeEl.className = 'status-badge ' + (hasWarn ? 'status-warn' : 'status-ok');
-    badgeEl.textContent = allFailed ? '\u26a0 Failed' : (hasWarn ? '\u26a0 Partial' : ('\u2713 ' + results.length + ' Saved'));
+    badgeEl.textContent = allDup
+      ? '\u26a0 Duplicate'
+      : (noneSaved ? '\u26a0 Not Saved' : (hasWarn ? '\u26a0 Partial' : ('\u2713 ' + okCnt + ' Saved')));
     badgeEl.hidden = false;
 
     clear(contentEl);
+
+    if (hasWarn && typeof data.message === 'string' && data.message.trim()) {
+      contentEl.appendChild(el('div', 'warn-banner', data.message.trim()));
+    }
 
     var pills = el('div', 'batch-pills');
     if (createdCnt > 0) pills.appendChild(el('span', 'batch-pill pill-ok', createdCnt + ' created'));

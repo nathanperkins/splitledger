@@ -223,8 +223,8 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 			"paid_by":  "Alex",
 		}},
 	})
-	if dupRes.IsError {
-		t.Fatalf("duplicate guard returned isError: %+v", dupBody)
+	if !dupRes.IsError || dupBody["status"] != "possible_duplicate" {
+		t.Fatalf("duplicate guard expected isError=true status=possible_duplicate, got isError=%v body=%+v", dupRes.IsError, dupBody)
 	}
 	dupItem := dupBody["results"].([]any)[0].(map[string]any)
 	if dupItem["status"] != "possible_duplicate" {
@@ -280,8 +280,8 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 		}},
 	})
 	owItem := owDupBody["results"].([]any)[0].(map[string]any)
-	if owDupRes.IsError || owItem["status"] != "possible_duplicate" {
-		t.Fatalf("expected possible_duplicate for out-of-window match, got isError=%v body=%+v", owDupRes.IsError, owDupBody)
+	if !owDupRes.IsError || owDupBody["status"] != "possible_duplicate" || owItem["status"] != "possible_duplicate" {
+		t.Fatalf("expected isError=true possible_duplicate for out-of-window match, got isError=%v body=%+v", owDupRes.IsError, owDupBody)
 	}
 	owMatches := owItem["matches"].([]any)
 	if len(owMatches) != 1 {
@@ -347,8 +347,8 @@ func TestMCPAddExpenseDefaultSplitDuplicatesItemizedAndPrecision(t *testing.T) {
 		}},
 	})
 	badItem := badBody["results"].([]any)[0].(map[string]any)
-	if badRes.IsError || badItem["status"] != "failed" || badItem["error"] != "validation_error" {
-		t.Fatalf("expected JPY decimal validation_error in result[0], got isError=%v body=%+v", badRes.IsError, badBody)
+	if !badRes.IsError || badBody["status"] != "failed" || badItem["status"] != "failed" || badItem["error"] != "validation_error" {
+		t.Fatalf("expected isError=true JPY decimal validation_error in result[0], got isError=%v body=%+v", badRes.IsError, badBody)
 	}
 	jpyExps, err := h.queries.ListGroupActiveExpenses(ctx, jpyGroup)
 	if err != nil || len(jpyExps) != 0 {
@@ -409,8 +409,8 @@ func TestMCPUpdateDeleteRestoreAndWindowEnforcement(t *testing.T) {
 		{"restore_expenses", map[string]any{"group_id": groupID, "expense_ids": []string{oldExpID}}, "web_url"},
 	} {
 		res, body := h.callTool(t, h.alexToken, tc.tool, tc.args)
-		if res.IsError {
-			t.Fatalf("%s on old expense: expected structured per-item outside_mcp_window, got isError=true body=%+v", tc.tool, body)
+		if !res.IsError || body["status"] != "outside_mcp_window" {
+			t.Fatalf("%s on old expense: expected isError=true status=outside_mcp_window, got isError=%v body=%+v", tc.tool, res.IsError, body)
 		}
 		results := body["results"].([]any)
 		if len(results) != 1 {
@@ -866,8 +866,8 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 			},
 		}},
 	})
-	if dupItemRes.IsError || dupItemBody["results"].([]any)[0].(map[string]any)["status"] != "possible_duplicate" {
-		t.Fatalf("expected possible_duplicate for omitted-amount itemized expense, got isError=%v body=%+v", dupItemRes.IsError, dupItemBody)
+	if !dupItemRes.IsError || dupItemBody["status"] != "possible_duplicate" || dupItemBody["results"].([]any)[0].(map[string]any)["status"] != "possible_duplicate" {
+		t.Fatalf("expected isError=true possible_duplicate for omitted-amount itemized expense, got isError=%v body=%+v", dupItemRes.IsError, dupItemBody)
 	}
 
 	// 2. parseMCPItems upfront caps: > maxExpenseItems, oversized quantity, and control chars.
@@ -1067,7 +1067,7 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 			"group_id": usdGroup,
 			"expenses": []map[string]any{badItem},
 		})
-		if r.IsError {
+		if !r.IsError || b["status"] != "failed" {
 			t.Fatalf("expected per-item failed validation_error, got isError=true body=%+v", b)
 		}
 		r0 := b["results"].([]any)[0].(map[string]any)
@@ -1110,8 +1110,8 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 			"paid_by":  "Alex",
 		}},
 	})
-	if fxDupRes.IsError || fxDupBody["results"].([]any)[0].(map[string]any)["status"] != "possible_duplicate" {
-		t.Fatalf("expected possible_duplicate for FX expense, got isError=%v body=%+v", fxDupRes.IsError, fxDupBody)
+	if !fxDupRes.IsError || fxDupBody["status"] != "possible_duplicate" || fxDupBody["results"].([]any)[0].(map[string]any)["status"] != "possible_duplicate" {
+		t.Fatalf("expected isError=true possible_duplicate for FX expense, got isError=%v body=%+v", fxDupRes.IsError, fxDupBody)
 	}
 
 	// 6. record_settlement default method ("venmo" USD / "bank" JPY) and from_member == to_member rejection.
@@ -1193,7 +1193,7 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 			"group_id": groupID,
 			"refunds":  []map[string]any{badRefund},
 		})
-		if r.IsError {
+		if !r.IsError || b["status"] != "failed" {
 			t.Fatalf("add_refunds bad note/desc expected per-item failure, got isError=true body=%+v", b)
 		}
 		r0 := b["results"].([]any)[0].(map[string]any)
@@ -1784,8 +1784,8 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 		{"add_comments", map[string]any{"group_id": groupID, "comments": []map[string]any{{"expense_id": privateExpID, "body": "Hi"}}}},
 	} {
 		res, body := h.callTool(t, rwTok, tc.tool, tc.args)
-		if res.IsError {
-			t.Fatalf("cross-group %s expected per-item not_found, got isError=true body=%+v", tc.tool, body)
+		if !res.IsError || body["status"] != "failed" {
+			t.Fatalf("cross-group %s expected isError=true status=failed, got isError=%v body=%+v", tc.tool, res.IsError, body)
 		}
 		if strings.Contains(res.Content[0].Text, "Sam Secret Dinner") {
 			t.Fatalf("cross-group %s leaked private payee: %s", tc.tool, res.Content[0].Text)
@@ -2034,8 +2034,8 @@ func TestMCPExpenseMetadataReadWriteSearchAndSuggestions(t *testing.T) {
 				"metadata": tc.meta,
 			}},
 		})
-		if res.IsError {
-			t.Fatalf("%s: expected per-item failure, got isError=true body=%+v", tc.name, body)
+		if !res.IsError || body["status"] != "failed" {
+			t.Fatalf("%s: expected isError=true status=failed, got isError=%v body=%+v", tc.name, res.IsError, body)
 		}
 		r0 := body["results"].([]any)[0].(map[string]any)
 		if r0["status"] != "failed" || r0["error"] != "validation_error" {
@@ -2093,7 +2093,7 @@ func TestMCPExpenseMetadataReadWriteSearchAndSuggestions(t *testing.T) {
 			},
 		},
 	})
-	if dupRes.IsError {
+	if !dupRes.IsError || dupBody["status"] != "possible_duplicate" {
 		t.Fatalf("add_expenses dup check failed: %+v", dupBody)
 	}
 	dupResults := dupBody["results"].([]any)
@@ -2250,7 +2250,7 @@ func TestMCPExpenseMetadataReadWriteSearchAndSuggestions(t *testing.T) {
 			"group_id": groupID,
 			"updates":  []map[string]any{updArgs},
 		})
-		if res.IsError {
+		if !res.IsError || body["status"] != "failed" {
 			t.Fatalf("%s: expected per-item failure, got isError=true body=%+v", tc.name, body)
 		}
 		ur := body["results"].([]any)[0].(map[string]any)
@@ -2267,8 +2267,8 @@ func TestMCPExpenseMetadataReadWriteSearchAndSuggestions(t *testing.T) {
 			"metadata_set": map[string]string{"hijacked": "true"},
 		}},
 	})
-	if owRes.IsError {
-		t.Fatalf("out-of-window update_expenses failed: %+v", owBody)
+	if !owRes.IsError || owBody["status"] != "outside_mcp_window" {
+		t.Fatalf("out-of-window update_expenses expected isError=true status=outside_mcp_window, got isError=%v body=%+v", owRes.IsError, owBody)
 	}
 	if strings.Contains(owRes.Content[0].Text, "secret_old_key") || strings.Contains(owRes.Content[0].Text, "OLD-ORDER-999") {
 		t.Fatalf("out-of-window update_expenses leaked metadata: %s", owRes.Content[0].Text)
@@ -2306,8 +2306,8 @@ func TestMCPExpenseMetadataReadWriteSearchAndSuggestions(t *testing.T) {
 			"metadata_set": map[string]string{"k30": "overflow"},
 		}},
 	})
-	if exceedRes.IsError {
-		t.Fatalf("exceed update_expenses failed: %+v", exceedBody)
+	if !exceedRes.IsError || exceedBody["status"] != "failed" {
+		t.Fatalf("exceed update_expenses expected isError=true status=failed, got isError=%v body=%+v", exceedRes.IsError, exceedBody)
 	}
 	exItem := exceedBody["results"].([]any)[0].(map[string]any)
 	if exItem["status"] != "failed" || exItem["error"] != "validation_error" {
@@ -2674,8 +2674,8 @@ func TestMCPPersonalExpenseItemsTaxTip(t *testing.T) {
 					},
 				}},
 			})
-			if res.IsError {
-				t.Fatalf("update_expenses unexpected tool error: %+v", body)
+			if !res.IsError || body["status"] != "failed" {
+				t.Fatalf("update_expenses expected isError=true status=failed, got isError=%v body=%+v", res.IsError, body)
 			}
 			item := body["results"].([]any)[0].(map[string]any)
 			msg, _ := item["message"].(string)
@@ -2741,8 +2741,8 @@ func TestMCPPersonalExpenseItemsTaxTip(t *testing.T) {
 			},
 		},
 	})
-	if badTaxRes.IsError {
-		t.Fatalf("update_expenses bad tax unexpected tool error: %+v", badTaxBody)
+	if !badTaxRes.IsError || badTaxBody["status"] != "failed" {
+		t.Fatalf("update_expenses bad tax expected isError=true status=failed, got isError=%v body=%+v", badTaxRes.IsError, badTaxBody)
 	}
 	badTaxItem := badTaxBody["results"].([]any)[0].(map[string]any)
 	if badTaxItem["status"] != "failed" || !strings.Contains(badTaxItem["message"].(string), "must match") {
@@ -2781,7 +2781,7 @@ func TestMCPPersonalExpenseItemsTaxTip(t *testing.T) {
 			},
 		},
 	})
-	if badAmtRes.IsError {
+	if !badAmtRes.IsError || badAmtBody["status"] != "failed" {
 		t.Fatalf("update_expenses bad amount unexpected tool error: %+v", badAmtBody)
 	}
 	badAmtItem := badAmtBody["results"].([]any)[0].(map[string]any)
@@ -2811,7 +2811,7 @@ func TestMCPPersonalExpenseItemsTaxTip(t *testing.T) {
 			},
 		},
 	})
-	if swBadRes.IsError {
+	if !swBadRes.IsError || swBadBody["status"] != "failed" {
 		t.Fatalf("update_expenses itemized->personal unexpected tool error: %+v", swBadBody)
 	}
 	swBadItem := swBadBody["results"].([]any)[0].(map[string]any)
@@ -2947,8 +2947,8 @@ func TestMCPUpdateExpensesCollectionSemantics(t *testing.T) {
 			"group_id": groupID,
 			"updates":  []map[string]any{tc.upd},
 		})
-		if res.IsError {
-			t.Fatalf("%s: expected per-item failure envelope, got %+v", tc.name, body)
+		if !res.IsError || body["status"] != "failed" {
+			t.Fatalf("%s: expected isError=true status=failed envelope, got isError=%v body=%+v", tc.name, res.IsError, body)
 		}
 		item := body["results"].([]any)[0].(map[string]any)
 		if item["status"] != "failed" || item["error"] != "validation_error" {
@@ -2977,7 +2977,7 @@ func TestMCPUpdateExpensesCollectionSemantics(t *testing.T) {
 		"group_id": groupID,
 		"updates":  []map[string]any{{"expense_id": fullTagExp, "tags_add": []string{"t20"}}},
 	})
-	if overRes.IsError {
+	if !overRes.IsError || overBody["status"] != "failed" {
 		t.Fatalf("over-limit tags_add unexpected tool error: %+v", overBody)
 	}
 	overItem := overBody["results"].([]any)[0].(map[string]any)
@@ -3179,7 +3179,7 @@ func TestMCPUpdateExpensesCollectionSemantics(t *testing.T) {
 			"group_id": groupID,
 			"updates":  []map[string]any{tc.upd},
 		})
-		if owRes.IsError {
+		if !owRes.IsError || owBody["status"] != "outside_mcp_window" {
 			t.Fatalf("%s unexpected tool error: %+v", tc.name, owBody)
 		}
 		if strings.Contains(owRes.Content[0].Text, "secret-old-tag") || strings.Contains(owRes.Content[0].Text, "secret_old_key") || strings.Contains(owRes.Content[0].Text, "secret-old-val") {
@@ -3220,5 +3220,81 @@ func TestMCPUpdateExpensesCollectionSemantics(t *testing.T) {
 	}
 	if len(mcpServerInstructions) > 1000 {
 		t.Fatalf("mcpServerInstructions bloated to %d chars: %q", len(mcpServerInstructions), mcpServerInstructions)
+	}
+}
+
+func TestMCPBatchJSONResult(t *testing.T) {
+	cases := []struct {
+		name       string
+		counts     mcpBatchCounts
+		wantErr    bool
+		wantStatus string
+		wantSubstr string
+	}{
+		{
+			name:       "all created",
+			counts:     mcpBatchCounts{successLabel: "created", succeeded: 2, total: 2},
+			wantErr:    false,
+			wantStatus: "created",
+			wantSubstr: "Done: 2 of 2 created.",
+		},
+		{
+			name:       "all possible duplicate",
+			counts:     mcpBatchCounts{successLabel: "created", possibleDuplicate: 2, total: 2},
+			wantErr:    true,
+			wantStatus: "possible_duplicate",
+			wantSubstr: "NO CHANGES SAVED (0 of 2 created; 2 possible duplicate). Review the possible duplicate",
+		},
+		{
+			name:       "all outside window",
+			counts:     mcpBatchCounts{successLabel: "updated", outsideWindow: 1, total: 1},
+			wantErr:    true,
+			wantStatus: "outside_mcp_window",
+			wantSubstr: "NO CHANGES SAVED (0 of 1 updated; 1 outside window).",
+		},
+		{
+			name:       "mixed zero saved",
+			counts:     mcpBatchCounts{successLabel: "created", possibleDuplicate: 1, failed: 1, total: 2},
+			wantErr:    true,
+			wantStatus: "failed",
+			wantSubstr: "NO CHANGES SAVED (0 of 2 created; 1 possible duplicate, 1 failed).",
+		},
+		{
+			name:       "partial success keeps isError false",
+			counts:     mcpBatchCounts{successLabel: "created", succeeded: 1, failed: 1, total: 2},
+			wantErr:    false,
+			wantStatus: "partial_failure",
+			wantSubstr: "PARTIAL: 1 of 2 created (1 failed). Do NOT retry items that were already created.",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, _, err := mcpBatchJSONResult(map[string]any{}, tc.counts)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if res.IsError != tc.wantErr {
+				t.Fatalf("IsError = %v, want %v", res.IsError, tc.wantErr)
+			}
+			text := res.Content[0].(*mcp.TextContent).Text
+			var body map[string]any
+			if err := json.Unmarshal([]byte(text), &body); err != nil {
+				t.Fatalf("decode JSON: %v", err)
+			}
+			if body["status"] != tc.wantStatus {
+				t.Fatalf("status = %#v, want %q", body["status"], tc.wantStatus)
+			}
+			msg, _ := body["message"].(string)
+			if !strings.Contains(msg, tc.wantSubstr) {
+				t.Fatalf("message = %q, want substring %q", msg, tc.wantSubstr)
+			}
+		})
+	}
+
+	if !strings.Contains(mcpUIExpenseConfirmationHTML, "Saved \\u00b7 ") ||
+		!strings.Contains(mcpUIExpenseConfirmationHTML, "\\u26a0 Not Saved") ||
+		!strings.Contains(mcpUIExpenseConfirmationHTML, "\\u26a0 Duplicate") {
+		t.Fatalf("expense-confirmation.html missing clear zero-saved/duplicate batch labels")
 	}
 }
