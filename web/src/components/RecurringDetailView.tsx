@@ -913,12 +913,12 @@ export function RecurringDetailView({
     return out;
   }, [groupCategories, detail?.rule.category]);
 
-  // Up to 12 most recent instances in chronological order (oldest -> newest) for the trend bar chart.
+  // Up to 12 most recent instances in reverse chronological order (newest -> oldest) for the trend bar chart.
   const trendInstances = useMemo(() => {
     if (!detail || detail.instances.length === 0) {
       return [];
     }
-    return detail.instances.slice(0, 12).reverse();
+    return detail.instances.slice(0, 12);
   }, [detail]);
 
   const maxTrendAmount = useMemo(() => {
@@ -1463,7 +1463,7 @@ export function RecurringDetailView({
 
           <div className="recurring-trend-block">
             <div className="card-meta" style={{ marginBottom: '0.4rem' }}>
-              Recent trend (oldest → newest{instances.length > 12 ? ', latest 12' : ''})
+              Recent trend (newest → oldest{instances.length > 12 ? ', latest 12' : ''})
             </div>
             <ol className="recurring-trend-list" aria-label={`Cost trend for ${fullTitle}`}>
               {trendInstances.map((inst) => {
