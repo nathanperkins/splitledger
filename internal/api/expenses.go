@@ -1342,6 +1342,60 @@ func applyMetadataPatch(existing map[string]string, patch *metadataPatch) (map[s
 	return cloned, nil
 }
 
+type tagPatch struct {
+	add    []string
+	remove []string
+}
+
+func validateTagPatch(rawAdd, rawRemove []string) (*tagPatch, error) {
+	add, err := normalizeBulkTagList(rawAdd, "tags_add")
+	if err != nil {
+		return nil, err
+	}
+	remove, err := normalizeBulkTagList(rawRemove, "tags_remove")
+	if err != nil {
+		return nil, err
+	}
+	if len(add) == 0 && len(remove) == 0 {
+		return nil, nil
+	}
+	return &tagPatch{
+		add:    add,
+		remove: remove,
+	}, nil
+}
+
+func applyTagPatch(existing []string, patch *tagPatch, limitLabel string) ([]string, error) {
+	if patch == nil || (len(patch.add) == 0 && len(patch.remove) == 0) {
+		return ledger.NormalizeTags(existing), nil
+	}
+	next := ledger.NormalizeTags(existing)
+	if len(patch.remove) > 0 {
+		removeSet := make(map[string]struct{}, len(patch.remove))
+		for _, t := range patch.remove {
+			removeSet[t] = struct{}{}
+		}
+		filtered := make([]string, 0, len(next))
+		for _, t := range next {
+			if _, rm := removeSet[t]; !rm {
+				filtered = append(filtered, t)
+			}
+		}
+		next = filtered
+	}
+	if len(patch.add) > 0 {
+		next = append(next, patch.add...)
+	}
+	next = ledger.NormalizeTags(next)
+	if next == nil {
+		next = []string{}
+	}
+	if len(next) > maxTagsPerExpense {
+		return nil, fmt.Errorf("at most %d tags are allowed per %s", maxTagsPerExpense, limitLabel)
+	}
+	return next, nil
+}
+
 func (s *server) applyExpenseUpdateTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -1353,6 +1407,7 @@ func (s *server) applyExpenseUpdateTx(
 	fxUpdate *resolvedFX,
 	skipActivityLog bool,
 	metaPatch *metadataPatch,
+	tagsPatch *tagPatch,
 ) (expenseUpdateResult, error) {
 	if existing.DeletedAt.Valid {
 		return expenseUpdateResult{}, huma.Error409Conflict("cannot edit a deleted expense")
@@ -1414,6 +1469,12 @@ func (s *server) applyExpenseUpdateTx(
 			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
 		}
 		tags = validatedTags
+	} else if tagsPatch != nil && (len(tagsPatch.add) > 0 || len(tagsPatch.remove) > 0) {
+		mergedTags, err := applyTagPatch(tags, tagsPatch, "expense")
+		if err != nil {
+			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		}
+		tags = mergedTags
 	}
 
 	metadata := parseMetadataJSON(existing.MetadataJson)
@@ -1831,10 +1892,10 @@ func (s *server) applyExpenseUpdateTx(
 }
 
 func (s *server) handleUpdateExpense(ctx context.Context, in *patchExpenseInput) (*expenseDetailOutput, error) {
-	return s.updateExpenseWithGuard(ctx, in, nil, nil)
+	return s.updateExpenseWithGuard(ctx, in, nil, nil, nil)
 }
 
-func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInput, guard expenseWindowGuard, metaPatch *metadataPatch) (*expenseDetailOutput, error) {
+func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInput, guard expenseWindowGuard, metaPatch *metadataPatch, tagsPatch *tagPatch) (*expenseDetailOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -1891,7 +1952,7 @@ func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInp
 		if fxPrep.usedExistingExpDate && existing.ExpenseDate != fxPrep.existingExpDate {
 			return huma.Error409Conflict("expense date changed while updating; please retry")
 		}
-		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "", fxPrep.fxUpdate, false, metaPatch)
+		res, err = s.applyExpenseUpdateTx(ctx, q, caller, group, existing, in.Body, "", fxPrep.fxUpdate, false, metaPatch, tagsPatch)
 		return err
 	})
 	if err != nil {

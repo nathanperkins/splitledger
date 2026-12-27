@@ -458,6 +458,11 @@ func validateTags(raw []string) ([]string, error) {
 	if len(raw) > maxTagsPerExpense {
 		return nil, fmt.Errorf("at most %d tags are allowed per expense", maxTagsPerExpense)
 	}
+	for _, t := range raw {
+		if containsControlChar(t) {
+			return nil, errors.New("tags must not contain control characters")
+		}
+	}
 	norm := ledger.NormalizeTags(raw)
 	if norm == nil {
 		norm = []string{}
