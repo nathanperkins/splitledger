@@ -48,6 +48,7 @@ import {
 } from './MetadataPairsEditor';
 import { ModalDialog } from './ModalDialog';
 import {
+  applyItemAmountInputChange,
   compileSplitDraft,
   createInitialSplitDraft,
   serializeSplitDraft,
@@ -623,6 +624,22 @@ function ScanReceiptFlow({
         quantity: '1',
         assignedUserIds: memberIds.slice(),
         category: '',
+        allocationMode: 'assigned',
+      },
+    ]);
+  };
+
+  const addBlankProportionalItem = () => {
+    setItems((prev) => [
+      ...prev,
+      {
+        key: makeItemKey(),
+        name: '',
+        dollars: '',
+        quantity: '1',
+        assignedUserIds: [],
+        category: '',
+        allocationMode: 'proportional',
       },
     ]);
   };
@@ -1558,14 +1575,24 @@ function ScanReceiptFlow({
                 <h2 className="history-heading" style={{ margin: 0 }}>
                   Extracted Line Items ({items.length})
                 </h2>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={scanning || saving}
-                  onClick={addBlankItem}
-                >
-                  + Add Item
-                </button>
+                <div className="flex-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={scanning || saving}
+                    onClick={addBlankItem}
+                  >
+                    + Add Item
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={scanning || saving}
+                    onClick={addBlankProportionalItem}
+                  >
+                    + Add Discount / Fee
+                  </button>
+                </div>
               </div>
 
               <div className="split-grid">
@@ -1598,39 +1625,25 @@ function ScanReceiptFlow({
                         />
                         {(() => {
                           const isProp = row.allocationMode === 'proportional';
-                          const allowTextInput = isProp || row.dollars.trim().startsWith('-');
                           return (
                             <input
-                              type={allowTextInput ? 'text' : 'number'}
+                              type="text"
                               name={`item_price_${idx}`}
-                              inputMode={allowTextInput ? 'text' : curInputMode}
-                              step={allowTextInput ? undefined : curStep}
-                              min={allowTextInput ? undefined : '0'}
+                              inputMode="text"
                               className="input input-compact mono tabular"
                               placeholder={isProp ? `± Price ${curSym}` : `Price ${curSym}`}
                               aria-label={`${itemLabel} line total`}
                               disabled={saving || scanning}
                               value={row.dollars}
-                              onChange={(e) => {
-                                const nextVal = e.target.value;
-                                const parsedNext = isProp
-                                  ? parseSignedDecimalToMinor(nextVal, groupCurrency)
-                                  : null;
+                              onChange={(e) =>
                                 setItems((prev) =>
                                   prev.map((r) =>
                                     r.key === row.key
-                                      ? {
-                                          ...r,
-                                          dollars: nextVal,
-                                          category:
-                                            isProp && parsedNext !== null && parsedNext < 0
-                                              ? ''
-                                              : r.category,
-                                        }
+                                      ? applyItemAmountInputChange(r, e.target.value, groupCurrency)
                                       : r,
                                   ),
-                                );
-                              }}
+                                )
+                              }
                             />
                           );
                         })()}
@@ -1666,44 +1679,91 @@ function ScanReceiptFlow({
                       </div>
 
                       <div className="itemized-row-footer">
-                        {row.allocationMode === 'proportional' ? (
-                          <div className="receipt-chip-row" role="group" aria-label={`Allocation for ${itemLabel}`}>
-                            <span className="badge">Proportional</span>
-                            <span className="hint">Split proportionally across assigned items</span>
-                          </div>
-                        ) : (
-                          <div className="receipt-chip-row" role="group" aria-label={`Assign ${itemLabel}`}>
-                            <span className="hint" aria-hidden="true">
-                              Split:
-                            </span>
-                            {group.members.map((m) => {
-                              const pressed = row.assignedUserIds.includes(m.id);
-                              return (
-                                <button
-                                  key={m.id}
-                                  type="button"
-                                  className="chip"
-                                  aria-pressed={pressed}
-                                  disabled={saving || scanning}
-                                  onClick={() => toggleMember(row.key, m.id)}
-                                >
-                                  {m.name}
-                                </button>
-                              );
-                            })}
-                            {group.members.length > 1 && (
-                              <button
-                                type="button"
-                                className="chip"
-                                aria-pressed={allSelected}
+                        {(() => {
+                          const isProp = row.allocationMode === 'proportional';
+                          const parentLabel = category || scan?.suggested_category || 'Other';
+                          return (
+                            <div className="receipt-chip-row" role="group" aria-label={`Allocation for ${itemLabel}`}>
+                              <select
+                                className="input input-compact item-allocation-select"
+                                aria-label={`Allocation mode for ${itemLabel}`}
                                 disabled={saving || scanning}
-                                onClick={() => toggleSharedAll(row.key)}
+                                value={isProp ? 'proportional' : 'assigned'}
+                                onChange={(e) => {
+                                  const nextMode =
+                                    e.target.value === 'proportional' ? 'proportional' : 'assigned';
+                                  setItems((prev) =>
+                                    prev.map((r) => {
+                                      if (r.key !== row.key) {
+                                        return r;
+                                      }
+                                      const parsedRow = parseSignedDecimalToMinor(
+                                        r.dollars,
+                                        groupCurrency,
+                                      );
+                                      const nextCat =
+                                        nextMode === 'proportional' &&
+                                        parsedRow !== null &&
+                                        parsedRow < 0
+                                          ? ''
+                                          : nextMode === 'assigned' &&
+                                              r.category.trim().toLowerCase() ===
+                                                parentLabel.toLowerCase()
+                                            ? ''
+                                            : r.category;
+                                      return {
+                                        ...r,
+                                        allocationMode: nextMode,
+                                        category: nextCat,
+                                        assignedUserIds:
+                                          nextMode === 'proportional'
+                                            ? []
+                                            : r.assignedUserIds.length > 0
+                                              ? r.assignedUserIds
+                                              : memberIds.slice(),
+                                      };
+                                    }),
+                                  );
+                                }}
                               >
-                                Shared
-                              </button>
-                            )}
-                          </div>
-                        )}
+                                <option value="assigned">Assigned</option>
+                                <option value="proportional">Proportional</option>
+                              </select>
+                              {isProp ? (
+                                <span className="hint">Split proportionally across assigned items</span>
+                              ) : (
+                                <>
+                                  {group.members.map((m) => {
+                                    const pressed = row.assignedUserIds.includes(m.id);
+                                    return (
+                                      <button
+                                        key={m.id}
+                                        type="button"
+                                        className="chip"
+                                        aria-pressed={pressed}
+                                        disabled={saving || scanning}
+                                        onClick={() => toggleMember(row.key, m.id)}
+                                      >
+                                        {m.name}
+                                      </button>
+                                    );
+                                  })}
+                                  {group.members.length > 1 && (
+                                    <button
+                                      type="button"
+                                      className="chip"
+                                      aria-pressed={allSelected}
+                                      disabled={saving || scanning}
+                                      onClick={() => toggleSharedAll(row.key)}
+                                    >
+                                      Shared
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {group.categories.length > 0 && (() => {
                           const isProp = row.allocationMode === 'proportional';
                           const parsedRowMinor = isProp
@@ -1900,20 +1960,20 @@ function ScanReceiptFlow({
                             }
                           />
                           <input
-                            type="number"
+                            type="text"
                             name={`item_price_${idx}`}
-                            inputMode={curInputMode}
-                            step={curStep}
-                            min="0"
+                            inputMode="text"
                             className="input input-compact mono tabular"
-                            placeholder={`Price ${curSym}`}
+                            placeholder={row.allocationMode === 'proportional' ? `± Price ${curSym}` : `Price ${curSym}`}
                             aria-label={`${itemLabel} line total`}
                             disabled={saving || scanning}
                             value={row.dollars}
                             onChange={(e) =>
                               setItems((prev) =>
                                 prev.map((r) =>
-                                  r.key === row.key ? { ...r, dollars: e.target.value } : r,
+                                  r.key === row.key
+                                    ? applyItemAmountInputChange(r, e.target.value, groupCurrency)
+                                    : r,
                                 ),
                               )
                             }

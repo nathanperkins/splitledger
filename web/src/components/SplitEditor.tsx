@@ -16,6 +16,7 @@ import {
 } from '../lib/money';
 import {
   applyGroupDefaultToDraft,
+  applyItemAmountInputChange,
   compileSplitDraft,
   computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
@@ -30,6 +31,7 @@ import {
 
 export {
   applyGroupDefaultToDraft,
+  applyItemAmountInputChange,
   compileSplitDraft,
   computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
@@ -355,33 +357,19 @@ export function SplitEditor({
                   />
                   {(() => {
                     const isProp = row.allocationMode === 'proportional';
-                    const allowTextInput = isProp || row.dollars.trim().startsWith('-');
                     return (
                       <input
-                        type={allowTextInput ? 'text' : 'number'}
-                        inputMode={allowTextInput ? 'text' : inputMode}
-                        step={allowTextInput ? undefined : step}
-                        min={allowTextInput ? undefined : '0'}
+                        type="text"
+                        inputMode="text"
                         className="input input-compact mono tabular"
                         placeholder={isProp ? `± Total ${symbol}` : `Total ${symbol}`}
                         aria-label={`${itemLabel} line total (${currency})`}
                         aria-invalid="false"
                         value={row.dollars}
                         onChange={(e) => {
-                          const nextVal = e.target.value;
-                          const parsedNext = isProp
-                            ? parseSignedDecimalToMinor(nextVal, currency)
-                            : null;
                           const next = draft.items.map((r) =>
                             r.key === row.key
-                              ? {
-                                  ...r,
-                                  dollars: nextVal,
-                                  category:
-                                    isProp && parsedNext !== null && parsedNext < 0
-                                      ? ''
-                                      : r.category,
-                                }
+                              ? applyItemAmountInputChange(r, e.target.value, currency)
                               : r,
                           );
                           emitChange({ ...draft, items: next });
@@ -553,30 +541,55 @@ export function SplitEditor({
               </div>
             );
           })}
-          <div className="flex-between">
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                emitChange({
-                  ...draft,
-                  items: [
-                    ...draft.items,
-                    {
-                      key: `item-${Date.now()}-${draft.items.length}`,
-                      name: '',
-                      dollars: '',
-                      quantity: '1',
-                      assignedUserIds: members.map((m) => m.id),
-                      category: '',
-                      allocationMode: 'assigned',
-                    },
-                  ],
-                })
-              }
-            >
-              + Add Line Item
-            </button>
+          <div className="flex-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div className="flex-wrap">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  emitChange({
+                    ...draft,
+                    items: [
+                      ...draft.items,
+                      {
+                        key: `item-${Date.now()}-${draft.items.length}`,
+                        name: '',
+                        dollars: '',
+                        quantity: '1',
+                        assignedUserIds: members.map((m) => m.id),
+                        category: '',
+                        allocationMode: 'assigned',
+                      },
+                    ],
+                  })
+                }
+              >
+                + Add Line Item
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  emitChange({
+                    ...draft,
+                    items: [
+                      ...draft.items,
+                      {
+                        key: `item-${Date.now()}-${draft.items.length}`,
+                        name: '',
+                        dollars: '',
+                        quantity: '1',
+                        assignedUserIds: [],
+                        category: '',
+                        allocationMode: 'proportional',
+                      },
+                    ],
+                  })
+                }
+              >
+                + Add Discount / Fee
+              </button>
+            </div>
             <div className="flex-wrap">
               <label className="hint" htmlFor={`${idPrefix}-tax`}>
                 Tax {symbol}

@@ -247,6 +247,38 @@ export function applyGroupDefaultToDraft(
   };
 }
 
+/**
+ * Updates a line item's amount string and auto-switches it to proportional mode
+ * (clearing assignees and explicit category) when the user enters a negative value.
+ */
+export function applyItemAmountInputChange<
+  T extends Pick<SplitDraftItem, 'dollars' | 'assignedUserIds' | 'category' | 'allocationMode'>,
+>(row: T, nextVal: string, currency: string): T {
+  const trimmed = nextVal.trim();
+  const parsed = parseSignedDecimalToMinor(nextVal, currency);
+  const isNegativeIntent = trimmed.startsWith('-') || (parsed !== null && parsed < 0);
+  if (isNegativeIntent && row.allocationMode !== 'proportional') {
+    return {
+      ...row,
+      dollars: nextVal,
+      allocationMode: 'proportional',
+      assignedUserIds: [],
+      category: '',
+    };
+  }
+  if (row.allocationMode === 'proportional' && parsed !== null && parsed < 0) {
+    return {
+      ...row,
+      dollars: nextVal,
+      category: '',
+    };
+  }
+  return {
+    ...row,
+    dollars: nextVal,
+  };
+}
+
 export function computeItemizedGrandTotalMinor(
   draft: SplitDraftState,
   currency = 'USD',
