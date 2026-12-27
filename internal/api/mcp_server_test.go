@@ -1716,3 +1716,138 @@ func TestMCPConnectedAppsPolish(t *testing.T) {
 		}
 	}
 }
+
+func TestMCP2026StatelessHeadersAndCacheScope(t *testing.T) {
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, []string{"alex@example.com"}, 100)
+	_, readOnlyTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, auth.OAuthScopeRead, time.Now().UTC().Add(time.Hour))
+
+	post2026 := func(token, method, name string, extraHeaders map[string]string, params map[string]any) (*httptest.ResponseRecorder, jsonRPCResp) {
+		t.Helper()
+		headers := map[string]string{
+			"Mcp-Method": method,
+		}
+		if name != "" {
+			headers["Mcp-Name"] = name
+		}
+		for k, v := range extraHeaders {
+			if v == "" {
+				delete(headers, k)
+			} else {
+				headers[k] = v
+			}
+		}
+		mergedParams := map[string]any{
+			"_meta": map[string]any{
+				"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
+				"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "TestClient", "version": "1.0.0"},
+				"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+			},
+		}
+		for k, v := range params {
+			mergedParams[k] = v
+		}
+		body := map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  method,
+			"params":  mergedParams,
+		}
+		rec := h.postMCP(t, token, "2026-07-28", body, headers)
+		var rpc jsonRPCResp
+		if rec.Body.Len() > 0 {
+			if err := json.Unmarshal(rec.Body.Bytes(), &rpc); err != nil {
+				t.Fatalf("%s decode rpc (HTTP %d): %v body=%s", method, rec.Code, err, rec.Body.String())
+			}
+		}
+		return rec, rpc
+	}
+
+	assertPrivateNoCache := func(label string, raw json.RawMessage) map[string]any {
+		t.Helper()
+		var parsed map[string]any
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			t.Fatalf("%s decode result: %v raw=%s", label, err, string(raw))
+		}
+		if got := parsed["cacheScope"]; got != "private" {
+			t.Fatalf("%s cacheScope = %#v, want \"private\"", label, got)
+		}
+		if got := parsed["ttlMs"]; got != float64(0) {
+			t.Fatalf("%s ttlMs = %#v, want 0", label, got)
+		}
+		return parsed
+	}
+
+	// 1. server/discover ignores incoming Mcp-Session-Id, never emits one, and marks cacheScope private.
+	rec, rpc := post2026(h.alexToken, "server/discover", "", map[string]string{
+		"Mcp-Session-Id": "should-be-ignored",
+	}, nil)
+	if rec.Code != http.StatusOK || rpc.Error != nil {
+		t.Fatalf("server/discover failed: HTTP %d rpcErr=%+v body=%s", rec.Code, rpc.Error, rec.Body.String())
+	}
+	if sid := rec.Header().Get("Mcp-Session-Id"); sid != "" {
+		t.Fatalf("server/discover must not emit Mcp-Session-Id, got %q", sid)
+	}
+	assertPrivateNoCache("server/discover", rpc.Result)
+
+	// 2. tools/list returns cacheScope: private for both read+write and read-only callers, varying by scope.
+	rec, rwToolsRPC := post2026(h.alexToken, "tools/list", "", nil, nil)
+	if rec.Code != http.StatusOK || rwToolsRPC.Error != nil {
+		t.Fatalf("tools/list (rw) failed: HTTP %d rpcErr=%+v", rec.Code, rwToolsRPC.Error)
+	}
+	rwTools := assertPrivateNoCache("tools/list (rw)", rwToolsRPC.Result)["tools"].([]any)
+
+	rec, roToolsRPC := post2026(readOnlyTok, "tools/list", "", nil, nil)
+	if rec.Code != http.StatusOK || roToolsRPC.Error != nil {
+		t.Fatalf("tools/list (ro) failed: HTTP %d rpcErr=%+v", rec.Code, roToolsRPC.Error)
+	}
+	roTools := assertPrivateNoCache("tools/list (ro)", roToolsRPC.Result)["tools"].([]any)
+	if len(rwTools) <= len(roTools) {
+		t.Fatalf("expected rw tools (%d) > ro tools (%d)", len(rwTools), len(roTools))
+	}
+
+	// 3. resources/list returns cacheScope: private.
+	rec, resRPC := post2026(h.alexToken, "resources/list", "", nil, nil)
+	if rec.Code != http.StatusOK || resRPC.Error != nil {
+		t.Fatalf("resources/list failed: HTTP %d rpcErr=%+v", rec.Code, resRPC.Error)
+	}
+	assertPrivateNoCache("resources/list", resRPC.Result)
+
+	// 4. Mismatched Mcp-Method header is rejected with CodeHeaderMismatch (-32020).
+	_, badMethodRPC := post2026(h.alexToken, "server/discover", "", map[string]string{
+		"Mcp-Method": "tools/list",
+	}, nil)
+	if badMethodRPC.Error == nil || badMethodRPC.Error.Code != mcp.CodeHeaderMismatch {
+		t.Fatalf("mismatched Mcp-Method rpcErr = %+v, want code %d", badMethodRPC.Error, mcp.CodeHeaderMismatch)
+	}
+
+	// 5. Mismatched or missing Mcp-Name header on tools/call is rejected with CodeHeaderMismatch (-32020).
+	_, badNameRPC := post2026(h.alexToken, "tools/call", "wrong_tool", nil, map[string]any{
+		"name":      "list_groups",
+		"arguments": map[string]any{},
+	})
+	if badNameRPC.Error == nil || badNameRPC.Error.Code != mcp.CodeHeaderMismatch {
+		t.Fatalf("mismatched Mcp-Name rpcErr = %+v, want code %d", badNameRPC.Error, mcp.CodeHeaderMismatch)
+	}
+
+	_, missingNameRPC := post2026(h.alexToken, "tools/call", "", nil, map[string]any{
+		"name":      "list_groups",
+		"arguments": map[string]any{},
+	})
+	if missingNameRPC.Error == nil || missingNameRPC.Error.Code != mcp.CodeHeaderMismatch {
+		t.Fatalf("missing Mcp-Name rpcErr = %+v, want code %d", missingNameRPC.Error, mcp.CodeHeaderMismatch)
+	}
+
+	// 6. GET and DELETE /mcp return 405 Method Not Allowed in stateless mode.
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		req := httptest.NewRequest(method, "/mcp", nil)
+		req.Host = "ledger.example.com"
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Authorization", "Bearer "+h.alexToken)
+		req.Header.Set("Accept", "text/event-stream")
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s /mcp = %d, want 405 body=%s", method, rec.Code, rec.Body.String())
+		}
+	}
+}

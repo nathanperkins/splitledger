@@ -180,6 +180,11 @@ func (s *server) newMCPServerForRequest(r *http.Request) *mcp.Server {
 		Instructions: mcpServerInstructions,
 		SchemaCache:  s.mcpSchemaCache,
 		Capabilities: caps,
+		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+			// Capabilities, tools, and resources vary by the caller's OAuth scopes.
+			c.CacheScope = "private"
+			c.TTLMs = 0
+		},
 	})
 
 	srv.AddReceivingMiddleware(s.mcpScopeGuardMiddleware(hasRead, hasWrite))
