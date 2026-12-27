@@ -44,6 +44,7 @@ type ExpenseItemDTO struct {
 	Quantity        int      `json:"quantity" minimum:"1"`
 	AssignedUserIDs []string `json:"assigned_user_ids" maxItems:"50" required:"false"`
 	Category        string   `json:"category,omitempty" maxLength:"40" doc:"Optional category override matching the group's categories (empty inherits parent expense category)"`
+	AllocationMode  string   `json:"allocation_mode,omitempty" enum:"assigned,proportional" doc:"How the item is allocated: 'assigned' (default, split across assigned_user_ids or group rule) or 'proportional' (fees, shipping, CRV allocated proportionally across assigned items; assigned_user_ids must be empty)"`
 }
 
 // ReactionGroupDTO aggregates reactions of a single emoji on an expense or comment.
@@ -786,6 +787,7 @@ func expenseItemsSQLToDomain(rows []sqlc.ExpenseItem) []ledger.ExpenseItem {
 			Quantity:        int(it.Quantity),
 			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 			Category:        it.Category,
+			AllocationMode:  ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode))),
 		}
 	}
 	return out
@@ -886,7 +888,7 @@ func matchedCategorySliceAmount(alloc map[string]int64, filterCategory string) i
 	return total
 }
 
-func resolvePatchedItemCategory(requested, existingItemCat, parentCategory string, groupCats []string) (string, error) {
+func resolvePatchedItemCategory(requested, existingItemCat, parentCategory string, groupCats []string, allocMode ledger.ItemAllocationMode) (string, error) {
 	if containsControlChar(requested) {
 		return "", errors.New("item category must not contain control characters")
 	}
@@ -895,14 +897,18 @@ func resolvePatchedItemCategory(requested, existingItemCat, parentCategory strin
 		return "", nil
 	}
 	parent := strings.TrimSpace(parentCategory)
-	if parent != "" && strings.EqualFold(cleaned, parent) {
+	if allocMode != ledger.ItemAllocationProportional && parent != "" && strings.EqualFold(cleaned, parent) {
 		return "", nil
 	}
 	existing := strings.TrimSpace(existingItemCat)
 	if existing != "" && strings.EqualFold(cleaned, existing) {
 		return existing, nil
 	}
-	return ledger.CanonicalizeItemCategory(cleaned, parent, groupCats)
+	collapseParent := parent
+	if allocMode == ledger.ItemAllocationProportional {
+		collapseParent = ""
+	}
+	return ledger.CanonicalizeItemCategory(cleaned, collapseParent, groupCats)
 }
 
 func normalizeExpenseItemCategories(items []ExpenseItemDTO, existingByID map[string]sqlc.ExpenseItem, parentCategory string, groupCats []string) ([]ExpenseItemDTO, error) {
@@ -917,7 +923,8 @@ func normalizeExpenseItemCategories(items []ExpenseItemDTO, existingByID map[str
 				existingCat = prev.Category
 			}
 		}
-		resolved, err := resolvePatchedItemCategory(it.Category, existingCat, parentCategory, groupCats)
+		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))
+		resolved, err := resolvePatchedItemCategory(it.Category, existingCat, parentCategory, groupCats, allocMode)
 		if err != nil {
 			return nil, fmt.Errorf("item %d (%q): %w", i, it.Name, err)
 		}
@@ -946,6 +953,7 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 		}
 		name := strings.TrimSpace(it.Name)
 		cat := strings.TrimSpace(it.Category)
+		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))
 		assigned := []string{}
 		if len(it.AssignedUserIDs) > 0 {
 			assigned = make([]string, 0, len(it.AssignedUserIDs))
@@ -962,6 +970,7 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 			Quantity:        it.Quantity,
 			AssignedUserIDs: assigned,
 			Category:        cat,
+			AllocationMode:  allocMode,
 		}
 		outDTO[i] = ExpenseItemDTO{
 			ID:              id,
@@ -970,6 +979,7 @@ func toDomainItemsPreservingIDs(items []ExpenseItemDTO, allowedExistingIDs map[s
 			Quantity:        it.Quantity,
 			AssignedUserIDs: assigned,
 			Category:        cat,
+			AllocationMode:  string(allocMode),
 		}
 	}
 	return outDomain, outDTO
@@ -1001,6 +1011,8 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 	if len(items) > maxExpenseItems {
 		return fmt.Errorf("at most %d items are allowed per expense", maxExpenseItems)
 	}
+	hasProportional := false
+	assignedOK := false
 	for i, it := range items {
 		if containsControlChar(it.Name) {
 			return fmt.Errorf("item %d name must not contain control characters", i)
@@ -1024,6 +1036,20 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 		if it.Quantity < 1 || it.Quantity > maxExpenseItemQty {
 			return fmt.Errorf("item %d (%q) quantity must be between 1 and %d", i, name, maxExpenseItemQty)
 		}
+		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))
+		if !allocMode.Valid() {
+			return fmt.Errorf("item %d (%q) has invalid allocation_mode %q", i, name, it.AllocationMode)
+		}
+		if allocMode == ledger.ItemAllocationProportional {
+			if len(it.AssignedUserIDs) > 0 {
+				return fmt.Errorf("proportional item %d (%q) cannot include assigned_user_ids", i, name)
+			}
+			hasProportional = true
+			continue
+		}
+		if it.AmountMinor > 0 {
+			assignedOK = true
+		}
 		seen := make(map[string]struct{}, len(it.AssignedUserIDs))
 		for _, uid := range it.AssignedUserIDs {
 			trimmed := strings.TrimSpace(uid)
@@ -1035,6 +1061,9 @@ func validateOptionalStoredItems(items []ExpenseItemDTO, allowedMembers map[stri
 			}
 			seen[trimmed] = struct{}{}
 		}
+	}
+	if hasProportional && !assignedOK {
+		return errors.New("proportional items require assigned items with a positive subtotal")
 	}
 	return nil
 }
@@ -1321,6 +1350,7 @@ func computeSplitsForPatch(
 					Quantity:        int(it.Quantity),
 					AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 					Category:        it.Category,
+					AllocationMode:  string(ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))),
 				})
 			}
 			in.Items, dtoItems = toDomainItemsPreservingIDs(existingDTO, allowedExistingIDs)
@@ -1982,6 +2012,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 			Quantity:        int(it.Quantity),
 			Category:        it.Category,
 			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
+			AllocationMode:  string(ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))),
 		})
 		itemNames[it.ID] = it.Name
 	}
@@ -1989,6 +2020,9 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 	priorQty := computePriorRefundedQuantities(expRefundRows, "", itemRows)
 	refundableItems := make([]RefundableItemDTO, 0, len(items))
 	for _, it := range items {
+		if it.AllocationMode != string(ledger.ItemAllocationAssigned) || it.AmountMinor <= 0 {
+			continue
+		}
 		refundedQty := priorQty[it.ID]
 		remaining := it.Quantity - refundedQty
 		if remaining < 0 {

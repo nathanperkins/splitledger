@@ -1005,7 +1005,7 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 	rows, err := sqlDB.QueryContext(
 		ctx,
 		`SELECT e.id, e.group_id, e.split_mode, e.amount_minor, e.tax_minor, e.tip_minor,
-		        i.id, i.amount_minor, i.quantity
+		        i.id, i.amount_minor, i.quantity, i.allocation_mode, i.assigned_user_ids_json
 		 FROM expenses e
 		 INNER JOIN expense_items i ON i.expense_id = e.id
 		 WHERE e.deleted_at IS NULL
@@ -1026,6 +1026,8 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 		curItems   []ledger.ExpenseItem
 		hasCur     bool
 		hasNeg     bool
+		hasProp    bool
+		assignedOK bool
 	)
 	flush := func() {
 		if !hasCur {
@@ -1040,6 +1042,15 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 				entityID:    strPtr(curExpID),
 				summary:     fmt.Sprintf("expense %s has negative amount/tax/tip (tax=%d tip=%d)", curExpID, curTax, curTip),
 				actualMinor: int64Ptr(curAmount),
+			})
+		}
+		if hasProp && !assignedOK {
+			acc.add(reconciliationFinding{
+				fingerprint: "expense_items_sum:prop_zero_assigned:" + curExpID,
+				severity:    ReconciliationSeverityError,
+				groupID:     strPtr(curGroupID),
+				entityID:    strPtr(curExpID),
+				summary:     fmt.Sprintf("expense %s has proportional item(s) but assigned items subtotal is not positive", curExpID),
 			})
 		}
 		if !hasNeg && !ledger.ItemsTotalMatches(curItems, curTax, curTip, curAmount) {
@@ -1067,10 +1078,11 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 	for rows.Next() {
 		var (
 			expID, groupID, mode, itemID string
+			allocModeRaw, assignedJSON   string
 			amount, tax, tip, itemAmt    int64
 			itemQty                      int64
 		)
-		if err := rows.Scan(&expID, &groupID, &mode, &amount, &tax, &tip, &itemID, &itemAmt, &itemQty); err != nil {
+		if err := rows.Scan(&expID, &groupID, &mode, &amount, &tax, &tip, &itemID, &itemAmt, &itemQty, &allocModeRaw, &assignedJSON); err != nil {
 			return ReconciliationCheckResultDTO{}, nil, err
 		}
 		if !hasCur || expID != curExpID {
@@ -1084,6 +1096,8 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 			curItems = curItems[:0]
 			hasCur = true
 			hasNeg = false
+			hasProp = false
+			assignedOK = false
 		}
 		if itemAmt < 0 {
 			hasNeg = true
@@ -1106,10 +1120,35 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 				actualMinor: int64Ptr(itemQty),
 			})
 		}
+		rawAllocMode := ledger.ItemAllocationMode(allocModeRaw)
+		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(allocModeRaw)))
+		if !rawAllocMode.Valid() {
+			acc.add(reconciliationFinding{
+				fingerprint: "expense_items_sum:invalid_alloc_mode:" + itemID,
+				severity:    ReconciliationSeverityError,
+				groupID:     strPtr(groupID),
+				entityID:    strPtr(expID),
+				summary:     fmt.Sprintf("expense %s item %s has invalid allocation_mode=%q", expID, itemID, allocModeRaw),
+			})
+		} else if rawAllocMode == ledger.ItemAllocationProportional {
+			hasProp = true
+			if len(parseStringSliceJSON(assignedJSON)) > 0 {
+				acc.add(reconciliationFinding{
+					fingerprint: "expense_items_sum:prop_assigned:" + itemID,
+					severity:    ReconciliationSeverityError,
+					groupID:     strPtr(groupID),
+					entityID:    strPtr(expID),
+					summary:     fmt.Sprintf("expense %s proportional item %s has non-empty assigned_user_ids", expID, itemID),
+				})
+			}
+		} else if itemAmt > 0 {
+			assignedOK = true
+		}
 		curItems = append(curItems, ledger.ExpenseItem{
-			ID:          itemID,
-			AmountMinor: itemAmt,
-			Quantity:    int(itemQty),
+			ID:             itemID,
+			AmountMinor:    itemAmt,
+			Quantity:       int(itemQty),
+			AllocationMode: allocMode,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -1151,18 +1190,23 @@ func checkRefundsIntegrity(ctx context.Context, sqlDB *sql.DB) (ReconciliationCh
 	}
 	_ = expRows.Close()
 
-	itemToExpense := make(map[string]string)
-	itemRows, err := sqlDB.QueryContext(ctx, `SELECT id, expense_id FROM expense_items`)
+	type itemMeta struct {
+		expenseID      string
+		allocationMode string
+	}
+	itemByID := make(map[string]itemMeta)
+	itemRows, err := sqlDB.QueryContext(ctx, `SELECT id, expense_id, allocation_mode FROM expense_items`)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
 	for itemRows.Next() {
-		var itemID, expID string
-		if scanErr := itemRows.Scan(&itemID, &expID); scanErr != nil {
+		var itemID string
+		var meta itemMeta
+		if scanErr := itemRows.Scan(&itemID, &meta.expenseID, &meta.allocationMode); scanErr != nil {
 			_ = itemRows.Close()
 			return ReconciliationCheckResultDTO{}, nil, scanErr
 		}
-		itemToExpense[itemID] = expID
+		itemByID[itemID] = meta
 	}
 	if err := itemRows.Err(); err != nil {
 		_ = itemRows.Close()
@@ -1322,14 +1366,23 @@ func checkRefundsIntegrity(ctx context.Context, sqlDB *sql.DB) (ReconciliationCh
 				if refKey == "" {
 					refKey = fmt.Sprintf("idx_%d", i)
 				}
-				parentExpID, exists := itemToExpense[sel.ExpenseItemID]
-				if sel.ExpenseItemID == "" || !exists || parentExpID != r.expenseID {
+				meta, exists := itemByID[sel.ExpenseItemID]
+				if sel.ExpenseItemID == "" || !exists || meta.expenseID != r.expenseID {
 					acc.add(reconciliationFinding{
 						fingerprint: fmt.Sprintf("refunds_integrity:orphan_item:%s:%s", r.id, refKey),
 						severity:    ReconciliationSeverityError,
 						groupID:     strPtr(r.groupID),
 						entityID:    strPtr(r.id),
 						summary:     fmt.Sprintf("refund %s references missing or mismatched expense_item %s", r.id, refKey),
+					})
+				} else if r.mode == string(ledger.RefundItems) &&
+					ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(meta.allocationMode))) == ledger.ItemAllocationProportional {
+					acc.add(reconciliationFinding{
+						fingerprint: fmt.Sprintf("refunds_integrity:proportional_item:%s:%s", r.id, refKey),
+						severity:    ReconciliationSeverityError,
+						groupID:     strPtr(r.groupID),
+						entityID:    strPtr(r.id),
+						summary:     fmt.Sprintf("items-mode refund %s references proportional expense_item %s", r.id, refKey),
 					})
 				}
 				if sel.Quantity < 1 {

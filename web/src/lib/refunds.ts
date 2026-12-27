@@ -4,7 +4,7 @@
  */
 
 import type { ExpenseDetailDTO, RefundableItemDTO } from '../api/client';
-import { formatMinor } from './money';
+import { formatMinor } from './money.ts';
 
 export interface SelectedRefundItem {
   expenseItemId: string;
@@ -92,17 +92,35 @@ export function allocateExactBigInt(
   return out;
 }
 
+function splitParentSubtotalAndPropNet(expense: ExpenseDetailDTO): {
+  parentSubtotal: number;
+  propNet: number;
+} {
+  let parentSubtotal = 0;
+  let propItems = 0;
+  for (const it of expense.items) {
+    if (it.allocation_mode === 'proportional') {
+      propItems += it.amount_minor;
+    } else {
+      parentSubtotal += it.amount_minor;
+    }
+  }
+  return {
+    parentSubtotal,
+    propNet: expense.tax_minor + expense.tip_minor + propItems,
+  };
+}
+
 export function computeSingleItemDefaultMinor(
   expense: ExpenseDetailDTO,
   item: RefundableItemDTO,
   returnQty: number,
 ): number {
-  const parentSubtotal = expense.items.reduce((sum, it) => sum + it.amount_minor, 0);
+  const { parentSubtotal, propNet } = splitParentSubtotalAndPropNet(expense);
   const retSub = roundHalfUpRatio(item.amount_minor, returnQty, item.quantity);
-  const taxTip = expense.tax_minor + expense.tip_minor;
   const extra =
-    parentSubtotal > 0 && taxTip > 0 && retSub > 0
-      ? roundHalfUpRatio(taxTip, retSub, parentSubtotal)
+    parentSubtotal > 0 && propNet > 0 && retSub > 0
+      ? roundHalfUpRatio(propNet, retSub, parentSubtotal)
       : 0;
   return retSub + extra;
 }
@@ -123,7 +141,7 @@ export function computeItemsRefundPreview(
   }
 
   const byId = new Map(expense.refundable_items.map((it) => [it.expense_item_id, it]));
-  const parentSubtotal = expense.items.reduce((sum, it) => sum + it.amount_minor, 0);
+  const { parentSubtotal, propNet } = splitParentSubtotalAndPropNet(expense);
   const returnedSubs: Record<string, number> = {};
   let selectedSubTotal = 0;
 
@@ -147,10 +165,9 @@ export function computeItemsRefundPreview(
   }
 
   const remainingRefundableMinor = computeRemainingRefundableMinor(expense);
-  const taxTip = expense.tax_minor + expense.tip_minor;
   const extraTotal =
-    parentSubtotal > 0 && taxTip > 0 && selectedSubTotal > 0
-      ? roundHalfUpRatio(taxTip, selectedSubTotal, parentSubtotal)
+    parentSubtotal > 0 && propNet > 0 && selectedSubTotal > 0
+      ? roundHalfUpRatio(propNet, selectedSubTotal, parentSubtotal)
       : 0;
   const rawDefaultTotal = selectedSubTotal + extraTotal;
   const cappedByRemaining = rawDefaultTotal > remainingRefundableMinor;

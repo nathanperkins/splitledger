@@ -452,24 +452,29 @@ export interface ItemizedAllocationMember {
   subtotalMinor: number;
   taxMinor: number;
   tipMinor: number;
+  propMinor: number;
   totalMinor: number;
 }
 
 export interface ItemizedAllocationResult {
   subtotalSumMinor: number;
+  propNetMinor: number;
   grandTotalMinor: number;
   byUser: Record<string, ItemizedAllocationMember>;
 }
 
 /**
- * Computes itemized line-item splits plus proportional tax & tip allocation
- * strictly in BigInt integer cents so previews match the Go backend to the penny.
- * Throws if any amount is non-finite/negative, an item is unassigned, or an assignee
- * is not in memberIds.
+ * Computes itemized line-item splits plus single-pass netted proportional allocation
+ * (tax + tip + proportional line items) strictly in BigInt integer cents so previews
+ * match the Go backend to the penny.
  */
 export function computeItemizedAllocationBigInt(
   memberIds: string[],
-  items: Array<{ amountMinor: number; assignedUserIds: string[] }>,
+  items: Array<{
+    amountMinor: number;
+    assignedUserIds: string[];
+    allocationMode?: 'assigned' | 'proportional';
+  }>,
   taxMinor: number,
   tipMinor: number,
 ): ItemizedAllocationResult {
@@ -487,10 +492,24 @@ export function computeItemizedAllocationBigInt(
   }
   const allAssigned = new Set<string>();
   let subtotalSum = 0n;
+  let propItemsSum = 0n;
+  let hasProportional = false;
 
   for (const item of items) {
     if (!Number.isSafeInteger(item.amountMinor) || item.amountMinor < 0) {
       throw new Error('Item amount cents must be a non-negative safe integer.');
+    }
+    const mode = item.allocationMode ?? 'assigned';
+    if (mode !== 'assigned' && mode !== 'proportional') {
+      throw new Error(`Invalid item allocation mode "${mode}".`);
+    }
+    if (mode === 'proportional') {
+      if (item.assignedUserIds.length > 0) {
+        throw new Error('Proportional items cannot be assigned to specific members.');
+      }
+      hasProportional = true;
+      propItemsSum += BigInt(item.amountMinor);
+      continue;
     }
     const uniqueAssignees = Array.from(new Set(item.assignedUserIds));
     if (uniqueAssignees.length === 0) {
@@ -512,32 +531,39 @@ export function computeItemizedAllocationBigInt(
     subtotalSum += lineBig;
   }
 
+  if (hasProportional && subtotalSum <= 0n) {
+    throw new Error('Proportional items require assigned items with a positive subtotal.');
+  }
+
   const taxBig = BigInt(taxMinor);
   const tipBig = BigInt(tipMinor);
+  const propNetBig = taxBig + tipBig + propItemsSum;
   const propWeights: Record<string, bigint> =
     subtotalSum === 0n
       ? Object.fromEntries(Array.from(allAssigned).map((uid) => [uid, 1n]))
       : subtotals;
 
-  const taxAlloc = allocateExactBigInt(taxBig, propWeights);
-  const tipAlloc = allocateExactBigInt(tipBig, propWeights);
+  const propAlloc = allocateExactBigInt(propNetBig, propWeights);
+  const onlyTax = propItemsSum === 0n && tipBig === 0n;
+  const onlyTip = propItemsSum === 0n && taxBig === 0n;
 
   const byUser: Record<string, ItemizedAllocationMember> = {};
   for (const id of memberIds) {
     const sub = subtotals[id] ?? 0n;
-    const tax = taxAlloc[id] ?? 0n;
-    const tip = tipAlloc[id] ?? 0n;
+    const prop = propAlloc[id] ?? 0n;
     byUser[id] = {
       subtotalMinor: Number(sub),
-      taxMinor: Number(tax),
-      tipMinor: Number(tip),
-      totalMinor: Number(sub + tax + tip),
+      taxMinor: onlyTax ? Number(prop) : 0,
+      tipMinor: onlyTip ? Number(prop) : 0,
+      propMinor: Number(prop),
+      totalMinor: Number(sub + prop),
     };
   }
 
   return {
     subtotalSumMinor: Number(subtotalSum),
-    grandTotalMinor: Number(subtotalSum + taxBig + tipBig),
+    propNetMinor: Number(propNetBig),
+    grandTotalMinor: Number(subtotalSum + propNetBig),
     byUser,
   };
 }

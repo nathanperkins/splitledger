@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import type { ExpenseDetailDTO } from '../api/client.ts';
+import { computeItemizedAllocationBigInt } from './money.ts';
+import { computeItemsRefundPreview, computeSingleItemDefaultMinor } from './refunds.ts';
+
+describe('proportional line items (propNet parity with Go)', () => {
+  it('allocates tax + tip + proportional items in a single netted pass', () => {
+    const res = computeItemizedAllocationBigInt(
+      ['Alex', 'Jordan', 'Sam'],
+      [
+        { amountMinor: 1000, assignedUserIds: ['Alex'] },
+        { amountMinor: 1000, assignedUserIds: ['Jordan'] },
+        { amountMinor: 1000, assignedUserIds: ['Sam'] },
+        { amountMinor: 50, assignedUserIds: [], allocationMode: 'proportional' },
+        { amountMinor: 10, assignedUserIds: [], allocationMode: 'proportional' },
+      ],
+      40,
+      1,
+    );
+    assert.equal(res.subtotalSumMinor, 3000);
+    assert.equal(res.propNetMinor, 101);
+    assert.equal(res.grandTotalMinor, 3101);
+    // 101 split 3 ways -> 34 (Alex), 34 (Jordan), 33 (Sam)
+    assert.equal(res.byUser.Alex.totalMinor, 1034);
+    assert.equal(res.byUser.Jordan.totalMinor, 1034);
+    assert.equal(res.byUser.Sam.totalMinor, 1033);
+  });
+
+  it('matches Go netted tax+tip rounding without proportional items and populates prop fields', () => {
+    const res = computeItemizedAllocationBigInt(
+      ['Alex', 'Jordan', 'Sam'],
+      [
+        { amountMinor: 1000, assignedUserIds: ['Alex'] },
+        { amountMinor: 1000, assignedUserIds: ['Jordan'] },
+        { amountMinor: 1000, assignedUserIds: ['Sam'] },
+      ],
+      100,
+      1,
+    );
+    assert.equal(res.propNetMinor, 101);
+    assert.equal(res.grandTotalMinor, 3101);
+    assert.equal(res.byUser.Alex.taxMinor, 0);
+    assert.equal(res.byUser.Alex.tipMinor, 0);
+    assert.equal(res.byUser.Alex.propMinor, 34);
+    assert.equal(res.byUser.Alex.totalMinor, 1034);
+    assert.equal(res.byUser.Jordan.propMinor, 34);
+    assert.equal(res.byUser.Jordan.totalMinor, 1034);
+    assert.equal(res.byUser.Sam.propMinor, 33);
+    assert.equal(res.byUser.Sam.totalMinor, 1033);
+
+    // Weighted parity: 1000/2000/3000 with propNet=101 -> 17/34/50.
+    // Exact: Alex = 101/6 = 16.833..., Jordan = 202/6 = 33.666..., Sam = 303/6 = 50.5.
+    // Remainders: Alex 5/6, Jordan 4/6, Sam 3/6 -> leftover 2 go to Alex & Jordan.
+    const weighted = computeItemizedAllocationBigInt(
+      ['Alex', 'Jordan', 'Sam'],
+      [
+        { amountMinor: 1000, assignedUserIds: ['Alex'] },
+        { amountMinor: 2000, assignedUserIds: ['Jordan'] },
+        { amountMinor: 3000, assignedUserIds: ['Sam'] },
+      ],
+      101,
+      0,
+    );
+    assert.equal(weighted.byUser.Alex.taxMinor, 17);
+    assert.equal(weighted.byUser.Alex.totalMinor, 1017);
+    assert.equal(weighted.byUser.Jordan.taxMinor, 34);
+    assert.equal(weighted.byUser.Jordan.totalMinor, 2034);
+    assert.equal(weighted.byUser.Sam.taxMinor, 50);
+    assert.equal(weighted.byUser.Sam.totalMinor, 3050);
+  });
+
+  it('rejects proportional items with assignees or zero assigned subtotal', () => {
+    assert.throws(
+      () =>
+        computeItemizedAllocationBigInt(
+          ['Alex'],
+          [
+            { amountMinor: 1000, assignedUserIds: ['Alex'] },
+            { amountMinor: 200, assignedUserIds: ['Alex'], allocationMode: 'proportional' },
+          ],
+          0,
+          0,
+        ),
+      /cannot be assigned/i,
+    );
+    assert.throws(
+      () =>
+        computeItemizedAllocationBigInt(
+          ['Alex'],
+          [{ amountMinor: 200, assignedUserIds: [], allocationMode: 'proportional' }],
+          0,
+          0,
+        ),
+      /positive subtotal/i,
+    );
+  });
+
+  it('computes item refund defaults using assigned subtotal and propNet', () => {
+    const exp = {
+      id: 'e1',
+      amount_minor: 6000,
+      currency: 'USD',
+      split_mode: 'itemized',
+      tax_minor: 200,
+      tip_minor: 100,
+      splits: [
+        { user_id: 'Alex', user_name: 'Alex', owed_minor: 2400, share_value: 2000 },
+        { user_id: 'Sam', user_name: 'Sam', owed_minor: 3600, share_value: 3000 },
+      ],
+      items: [
+        { id: 'i1', name: 'Shirt', amount_minor: 2000, quantity: 1, assigned_user_ids: ['Alex'], allocation_mode: 'assigned' },
+        { id: 'i2', name: 'Pants', amount_minor: 3000, quantity: 1, assigned_user_ids: ['Sam'], allocation_mode: 'assigned' },
+        { id: 'ship', name: 'Shipping', amount_minor: 500, quantity: 1, assigned_user_ids: [], allocation_mode: 'proportional' },
+        { id: 'fee', name: 'Fee', amount_minor: 200, quantity: 1, assigned_user_ids: [], allocation_mode: 'proportional' },
+      ],
+      refundable_items: [
+        {
+          expense_item_id: 'i1',
+          name: 'Shirt',
+          amount_minor: 2000,
+          quantity: 1,
+          refunded_quantity: 0,
+          remaining_quantity: 1,
+          assigned_user_ids: ['Alex'],
+        },
+        {
+          expense_item_id: 'i2',
+          name: 'Pants',
+          amount_minor: 3000,
+          quantity: 1,
+          refunded_quantity: 0,
+          remaining_quantity: 1,
+          assigned_user_ids: ['Sam'],
+        },
+      ],
+      refunds: [],
+    } as unknown as ExpenseDetailDTO;
+
+    // assigned subtotal = 5000, propNet = 200 + 100 + 500 + 200 = 1000 (20%) -> Shirt = 2400
+    assert.equal(computeSingleItemDefaultMinor(exp, exp.refundable_items[0], 1), 2400);
+    const preview = computeItemsRefundPreview(exp, [{ expenseItemId: 'i1', quantity: 1 }], null);
+    assert.equal(preview.error, undefined);
+    assert.equal(preview.amountMinor, 2400);
+    assert.deepEqual(preview.creditedByUser, { Alex: 2400 });
+  });
+});

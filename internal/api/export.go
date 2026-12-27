@@ -823,6 +823,7 @@ func (s *server) buildJSONBackupTx(
 			Quantity:        int(it.Quantity),
 			AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
 			Category:        it.Category,
+			AllocationMode:  string(ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))),
 		})
 		if itemNamesByExp[it.ExpenseID] == nil {
 			itemNamesByExp[it.ExpenseID] = make(map[string]string)

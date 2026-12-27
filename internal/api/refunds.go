@@ -642,6 +642,8 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 				AmountMinor:     it.AmountMinor,
 				Quantity:        int(it.Quantity),
 				AssignedUserIDs: parseStringSliceJSON(it.AssignedUserIdsJson),
+				Category:        it.Category,
+				AllocationMode:  ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode))),
 			})
 			itemNames[it.ID] = it.Name
 		}
@@ -1190,6 +1192,9 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 				it, ok := itemByID[sel.ExpenseItemID]
 				if !ok {
 					return huma.Error409Conflict("cannot restore refund because a referenced expense item no longer exists")
+				}
+				if ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode))) == ledger.ItemAllocationProportional {
+					return huma.Error409Conflict(fmt.Sprintf("cannot restore refund for proportional item %q", it.Name))
 				}
 				remaining := int(it.Quantity) - priorQty[sel.ExpenseItemID]
 				if remaining < 0 {

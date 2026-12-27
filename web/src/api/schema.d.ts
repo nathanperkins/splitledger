@@ -2043,6 +2043,11 @@ export interface components {
             tip_minor?: number;
         };
         ExpenseItemDTO: {
+            /**
+             * @description How the item is allocated: 'assigned' (default, split across assigned_user_ids or group rule) or 'proportional' (fees, shipping, CRV allocated proportionally across assigned items; assigned_user_ids must be empty)
+             * @enum {string}
+             */
+            allocation_mode?: "assigned" | "proportional";
             /** Format: int64 */
             amount_minor: number;
             assigned_user_ids?: string[] | null;

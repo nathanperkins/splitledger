@@ -7,6 +7,7 @@ export interface ParsedReceiptItem {
   quantity: number;
   assignedUserIds: string[];
   category: string;
+  allocationMode?: 'assigned' | 'proportional';
 }
 
 export interface NonItemizedSplitBase {
@@ -26,7 +27,7 @@ export interface ReceiptSplitPayload extends NonItemizedSplitBase {
 }
 
 export function validateNonItemizedReceiptTotal(
-  parsedItems: ReadonlyArray<Pick<ParsedReceiptItem, 'amountMinor'>>,
+  parsedItems: ReadonlyArray<Pick<ParsedReceiptItem, 'amountMinor' | 'allocationMode'>>,
   parsedTaxMinor: number | null,
   parsedTipMinor: number | null,
   parsedAmountMinor: number | null,
@@ -39,6 +40,13 @@ export function validateNonItemizedReceiptTotal(
     parsedAmountMinor === null
   ) {
     return '';
+  }
+  const hasProportional = parsedItems.some((it) => it.allocationMode === 'proportional');
+  const hasPositiveAssigned = parsedItems.some(
+    (it) => (it.allocationMode ?? 'assigned') === 'assigned' && it.amountMinor > 0,
+  );
+  if (hasProportional && !hasPositiveAssigned) {
+    return 'Proportional items require assigned items with a positive subtotal.';
   }
   const itemsPlusExtra =
     parsedItems.reduce((acc, it) => acc + it.amountMinor, 0) +
@@ -88,6 +96,7 @@ export function buildReceiptSplitPayload(params: {
         quantity: it.quantity,
         assigned_user_ids: it.assignedUserIds,
         ...(it.category ? { category: it.category } : {}),
+        ...(it.allocationMode ? { allocation_mode: it.allocationMode } : {}),
       })),
     };
   }
@@ -113,6 +122,7 @@ export function buildReceiptSplitPayload(params: {
       quantity: it.quantity,
       assigned_user_ids: [],
       ...(it.category ? { category: it.category } : {}),
+      ...(it.allocationMode ? { allocation_mode: it.allocationMode } : {}),
     })),
   };
 }

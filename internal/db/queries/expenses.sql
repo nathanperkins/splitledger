@@ -119,8 +119,8 @@ WHERE e.group_id = ?
 ORDER BY es.expense_id ASC, es.user_id ASC;
 
 -- name: InsertExpenseItem :exec
-INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category)
-VALUES (?, ?, ?, ?, ?, ?, ?);
+INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, category, allocation_mode)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: DeleteExpenseItems :exec
 DELETE FROM expense_items WHERE expense_id = ?;

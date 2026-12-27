@@ -172,12 +172,17 @@ function allocateIntegerWeights(
 }
 
 /**
- * Computes exact per-category slices (with proportional tax & tip allocation via
- * largest-remainder rounding matching the Go backend) for a draft list of line items.
- * Returns an empty array unless the items span 2+ categories.
+ * Computes exact per-category slices (with single-pass netted proportional allocation
+ * for tax, tip, and uncategorized proportional items matching the Go backend) for a
+ * draft list of line items. Returns an empty array unless the resulting slices span
+ * 2+ categories.
  */
 export function computeDraftCategoryBreakdown(
-  items: readonly { amountMinor: number; category?: string | null }[],
+  items: readonly {
+    amountMinor: number;
+    category?: string | null;
+    allocationMode?: 'assigned' | 'proportional';
+  }[],
   taxMinor: number,
   tipMinor: number,
   parentCategory?: string | null,
@@ -189,11 +194,29 @@ export function computeDraftCategoryBreakdown(
   const canonByLower = new Map<string, string>();
   const subByCat: Record<string, number> = {};
   const countByCat: Record<string, number> = {};
+  const explicitPropByCat: Record<string, number> = {};
   let subSum = 0;
+  let uncatPropSum = 0;
 
   for (const it of items) {
     if (!Number.isFinite(it.amountMinor) || it.amountMinor < 0) {
       return [];
+    }
+    const mode = it.allocationMode ?? 'assigned';
+    if (mode === 'proportional') {
+      const rawPropCat = (it.category ?? '').trim();
+      if (rawPropCat) {
+        const low = rawPropCat.toLowerCase();
+        let canon = canonByLower.get(low);
+        if (!canon) {
+          canon = rawPropCat;
+          canonByLower.set(low, canon);
+        }
+        explicitPropByCat[canon] = (explicitPropByCat[canon] ?? 0) + it.amountMinor;
+      } else {
+        uncatPropSum += it.amountMinor;
+      }
+      continue;
     }
     const rawCat = (it.category ?? '').trim() || effParent;
     const low = rawCat.toLowerCase();
@@ -207,18 +230,25 @@ export function computeDraftCategoryBreakdown(
     subSum += it.amountMinor;
   }
 
-  const cats = Object.keys(subByCat);
-  if (cats.length <= 1) {
+  const assignedCats = Object.keys(subByCat);
+  if (assignedCats.length === 0) {
     return [];
   }
-  const weights = subSum > 0 ? subByCat : countByCat;
-  const taxAlloc = allocateIntegerWeights(Math.max(0, taxMinor), weights);
-  const tipAlloc = allocateIntegerWeights(Math.max(0, tipMinor), weights);
+  const propCats = Object.keys(explicitPropByCat);
+  const allCats = Array.from(new Set([...assignedCats, ...propCats]));
+  if (allCats.length <= 1) {
+    return [];
+  }
 
-  return cats
+  const weights = subSum > 0 ? subByCat : countByCat;
+  const propNet = Math.max(0, taxMinor) + Math.max(0, tipMinor) + uncatPropSum;
+  const propAlloc = allocateIntegerWeights(propNet, weights);
+
+  return allCats
     .map((cat) => ({
       category: cat,
-      amount_minor: (subByCat[cat] ?? 0) + (taxAlloc[cat] ?? 0) + (tipAlloc[cat] ?? 0),
+      amount_minor:
+        (subByCat[cat] ?? 0) + (propAlloc[cat] ?? 0) + (explicitPropByCat[cat] ?? 0),
     }))
     .filter((sl) => sl.amount_minor > 0)
     .sort((a, b) => {

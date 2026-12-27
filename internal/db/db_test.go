@@ -3625,3 +3625,160 @@ func TestMigration027ExpenseItemCategoriesUpgrade(t *testing.T) {
 		t.Fatalf("upgraded legacy item = (%q, %d, %q), want (Kirkland Milk, 8000, empty)", name, amt, cat)
 	}
 }
+
+func TestMigration029ExpenseItemAllocationMode(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "m029.db")
+
+	conn, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	assertMigrationApplied(t, ctx, conn, "029_expense_item_allocation_mode.sql")
+
+	// Default allocation_mode is 'assigned' and explicit 'proportional' succeeds.
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO users (id, email, name, created_at) VALUES ('u1', 'u1@example.com', 'Alex', '2026-12-01T00:00:00Z');
+		INSERT INTO groups (id, name, created_at) VALUES ('g1', 'Home', '2026-12-01T00:00:00Z');
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, category, created_by, created_at, updated_at)
+		VALUES ('e1', 'g1', 'Order', '2026-12-01', 11000, 'u1', 'itemized', 'Shopping', 'u1', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json)
+		VALUES ('i_def', 'e1', 'Lamp', 10000, 1, '["u1"]');
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, allocation_mode)
+		VALUES ('i_prop', 'e1', 'Shipping', 1000, 1, '[]', 'proportional');
+	`); err != nil {
+		_ = conn.Close()
+		t.Fatalf("seed m029 rows: %v", err)
+	}
+
+	// CHECK constraint rejects invalid allocation_mode values.
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json, allocation_mode)
+		VALUES ('i_bad', 'e1', 'Bad', 100, 1, '[]', 'even');
+	`); err == nil {
+		_ = conn.Close()
+		t.Fatal("expected CHECK constraint to reject invalid allocation_mode 'even'")
+	}
+
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+
+	reopened, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("reopen db: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+
+	var defMode, propMode string
+	if err := reopened.QueryRowContext(ctx, `SELECT allocation_mode FROM expense_items WHERE id = 'i_def'`).Scan(&defMode); err != nil {
+		t.Fatalf("query default allocation_mode: %v", err)
+	}
+	if err := reopened.QueryRowContext(ctx, `SELECT allocation_mode FROM expense_items WHERE id = 'i_prop'`).Scan(&propMode); err != nil {
+		t.Fatalf("query proportional allocation_mode: %v", err)
+	}
+	if defMode != "assigned" || propMode != "proportional" {
+		t.Fatalf("got allocation_modes (%q, %q), want (assigned, proportional)", defMode, propMode)
+	}
+
+	// sqlc InsertExpenseItem + ListExpenseItems round-trip allocation_mode.
+	q := sqlc.New(reopened)
+	if err := q.InsertExpenseItem(ctx, sqlc.InsertExpenseItemParams{
+		ID:                  "i_sqlc",
+		ExpenseID:           "e1",
+		Name:                "CRV",
+		AmountMinor:         50,
+		Quantity:            1,
+		AssignedUserIdsJson: "[]",
+		Category:            "",
+		AllocationMode:      "proportional",
+	}); err != nil {
+		t.Fatalf("sqlc InsertExpenseItem: %v", err)
+	}
+	items, err := q.ListExpenseItems(ctx, "e1")
+	if err != nil {
+		t.Fatalf("sqlc ListExpenseItems: %v", err)
+	}
+	if len(items) != 3 || items[2].AllocationMode != "proportional" {
+		t.Fatalf("sqlc ListExpenseItems = %+v, want 3 items with last proportional", items)
+	}
+}
+
+func TestMigration029ExpenseItemAllocationModeUpgrade(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_029.db")
+
+	preDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open pre-029 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "029_" {
+			preVersions = append(preVersions, e.Name())
+		}
+	}
+	slices.Sort(preVersions)
+
+	now := db.NowRFC3339()
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO groups (id, name, created_at) VALUES ('g_1', 'Household', '` + now + `')`,
+		`INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, currency, paid_by_user_id, split_mode, created_by, created_at, updated_at) VALUES ('e_1', 'g_1', 'Costco', '2026-12-20', 8000, 'USD', 'u_alex', 'itemized', 'u_alex', '` + now + `', '` + now + `')`,
+		`INSERT INTO expense_items (id, expense_id, name, amount_minor, quantity, assigned_user_ids_json) VALUES ('i_legacy', 'e_1', 'Kirkland Milk', 8000, 1, '["u_alex"]')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-029 db (%s): %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-029 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db through 029: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	var mode string
+	if err := upgraded.QueryRowContext(ctx, `SELECT allocation_mode FROM expense_items WHERE id = 'i_legacy'`).Scan(&mode); err != nil {
+		t.Fatalf("query upgraded legacy item: %v", err)
+	}
+	if mode != "assigned" {
+		t.Fatalf("upgraded legacy item allocation_mode = %q, want assigned", mode)
+	}
+}

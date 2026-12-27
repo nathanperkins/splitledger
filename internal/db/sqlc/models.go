@@ -110,6 +110,7 @@ type ExpenseItem struct {
 	Quantity            int64  `json:"quantity"`
 	AssignedUserIdsJson string `json:"assigned_user_ids_json"`
 	Category            string `json:"category"`
+	AllocationMode      string `json:"allocation_mode"`
 }
 
 type ExpenseSplit struct {

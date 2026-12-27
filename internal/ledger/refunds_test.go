@@ -605,3 +605,102 @@ func TestComputeRefundSplits_CumulativeCapAndDiscountDefault(t *testing.T) {
 		t.Fatalf("unexpected itemized credited map: got %v want %v", res.CreditedByUser, wantCredited)
 	}
 }
+
+func TestComputeItemRefundSplits_ProportionalItems(t *testing.T) {
+	allowed := map[string]struct{}{"Alex": {}, "Sam": {}}
+	parentItems := []ExpenseItem{
+		{ID: "i1", Name: "Shirt", AmountMinor: 2000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+		{ID: "i2", Name: "Pants", AmountMinor: 3000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+		{ID: "ship", Name: "Shipping", AmountMinor: 500, Quantity: 1, AllocationMode: ItemAllocationProportional},
+		{ID: "fee", Name: "Service Fee", AmountMinor: 200, Quantity: 1, AllocationMode: ItemAllocationProportional},
+	}
+	// Assigned subtotal = 5000. propNet = tax(300) + tip(0) + ship(500) + fee(200) = 1000 (20% of assigned subtotal).
+	// Refunding Shirt (2000) -> extra = 2000 * 1000 / 5000 = 400 -> total refund 2400 credited to Alex.
+	res, err := ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundItems,
+		ParentSplitMode:   SplitItemized,
+		ParentAmountMinor: 6000,
+		ParentOwedByUser:  map[string]int64{"Alex": 2400, "Sam": 3600},
+		ParentItems:       parentItems,
+		ParentTaxMinor:    300,
+		SelectedItems:     []RefundItemSelection{{ExpenseItemID: "i1", Quantity: 1}},
+		AllowedMembers:    allowed,
+	})
+	if err != nil {
+		t.Fatalf("refund assigned item with proportional parent fees failed: %v", err)
+	}
+	if res.AmountMinor != 2400 || res.CreditedByUser["Alex"] != 2400 {
+		t.Fatalf("got amount=%d credited=%v, want 2400 to Alex", res.AmountMinor, res.CreditedByUser)
+	}
+
+	// Directly refunding a proportional item is rejected.
+	if _, err := ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundItems,
+		ParentSplitMode:   SplitItemized,
+		ParentAmountMinor: 6000,
+		ParentOwedByUser:  map[string]int64{"Alex": 2400, "Sam": 3600},
+		ParentItems:       parentItems,
+		ParentTaxMinor:    300,
+		SelectedItems:     []RefundItemSelection{{ExpenseItemID: "ship", Quantity: 1}},
+		AllowedMembers:    allowed,
+	}); err == nil || !strings.Contains(err.Error(), "proportional item") {
+		t.Fatalf("expected error refunding proportional item, got %v", err)
+	}
+
+	// Sequential partial refunds + rounding cap: 3 x 1000, propNet=101 -> total 3101 (1034, 1034, 1033).
+	allowed3 := map[string]struct{}{"Alex": {}, "Jordan": {}, "Sam": {}}
+	seqItems := []ExpenseItem{
+		{ID: "a", Name: "A", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+		{ID: "b", Name: "B", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Jordan"}},
+		{ID: "c", Name: "C", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+		{ID: "ship", Name: "Shipping", AmountMinor: 60, Quantity: 1, AllocationMode: ItemAllocationProportional},
+	}
+	parentOwed3 := map[string]int64{"Alex": 1034, "Jordan": 1034, "Sam": 1033}
+	remaining := int64(3101)
+	var gotAmounts []int64
+	for _, id := range []string{"a", "b", "c"} {
+		capCopy := remaining
+		r, err := ComputeRefundSplits(RefundSplitInput{
+			Mode:               RefundItems,
+			ParentSplitMode:    SplitItemized,
+			ParentAmountMinor:  3101,
+			ParentOwedByUser:   parentOwed3,
+			ParentItems:        seqItems,
+			ParentTaxMinor:     41,
+			SelectedItems:      []RefundItemSelection{{ExpenseItemID: id, Quantity: 1}},
+			MaxRefundableMinor: &capCopy,
+			AllowedMembers:     allowed3,
+		})
+		if err != nil {
+			t.Fatalf("sequential refund %s failed: %v", id, err)
+		}
+		gotAmounts = append(gotAmounts, r.AmountMinor)
+		remaining -= r.AmountMinor
+	}
+	if remaining != 0 || gotAmounts[0] != 1034 || gotAmounts[1] != 1034 || gotAmounts[2] != 1033 {
+		t.Fatalf("sequential refunds = %v remaining=%d, want [1034 1034 1033] remaining=0", gotAmounts, remaining)
+	}
+
+	// Partial quantity return (qty 1 of 2) with proportional shipping.
+	qtyItems := []ExpenseItem{
+		{ID: "mugs", Name: "Mugs", AmountMinor: 2000, Quantity: 2, AssignedUserIDs: []string{"Alex"}},
+		{ID: "other", Name: "Plate", AmountMinor: 2000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+		{ID: "ship", Name: "Shipping", AmountMinor: 400, Quantity: 1, AllocationMode: ItemAllocationProportional},
+	}
+	// Assigned subtotal = 4000, propNet = 400 (10%). Returning 1 of 2 Mugs -> 1000 + 100 = 1100.
+	qtyRes, err := ComputeRefundSplits(RefundSplitInput{
+		Mode:              RefundItems,
+		ParentSplitMode:   SplitItemized,
+		ParentAmountMinor: 4400,
+		ParentOwedByUser:  map[string]int64{"Alex": 2200, "Sam": 2200},
+		ParentItems:       qtyItems,
+		SelectedItems:     []RefundItemSelection{{ExpenseItemID: "mugs", Quantity: 1}},
+		AllowedMembers:    allowed,
+	})
+	if err != nil {
+		t.Fatalf("partial qty refund failed: %v", err)
+	}
+	if qtyRes.AmountMinor != 1100 || qtyRes.CreditedByUser["Alex"] != 1100 {
+		t.Fatalf("partial qty refund = %+v, want 1100 to Alex", qtyRes)
+	}
+}

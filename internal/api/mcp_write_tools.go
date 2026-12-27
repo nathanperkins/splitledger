@@ -77,12 +77,13 @@ func mcpExpenseItemSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"id":          map[string]any{"type": "string", "description": "Optional existing line item ID (preserve when updating an expense with active items-mode refunds)."},
-			"name":        map[string]any{"type": "string", "description": "Line item name."},
-			"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Line item total decimal amount (NOT unit price; e.g. \"10.00\" for 2x$5.00)."},
-			"quantity":    map[string]any{"type": "integer", "minimum": 1, "description": "Quantity (defaults to 1)."},
-			"assigned_to": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Group members (user_id, email, or unique display name) sharing this item (omit for personal expenses)."},
-			"category":    map[string]any{"type": "string", "description": "Optional per-item category override matching the group's configured categories (on update, omit to preserve the item's existing category, or pass \"\" to clear and inherit the parent expense category)."},
+			"id":              map[string]any{"type": "string", "description": "Optional existing line item ID (preserve when updating an expense with active items-mode refunds)."},
+			"name":            map[string]any{"type": "string", "description": "Line item name."},
+			"amount":          map[string]any{"type": []string{"string", "number"}, "description": "Line item total decimal amount (NOT unit price; e.g. \"10.00\" for 2x$5.00)."},
+			"quantity":        map[string]any{"type": "integer", "minimum": 1, "description": "Quantity (defaults to 1)."},
+			"assigned_to":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Group members (user_id, email, or unique display name) sharing this item (omit for personal expenses)."},
+			"category":        map[string]any{"type": "string", "description": "Optional per-item category override matching the group's configured categories (on update, omit to preserve the item's existing category, or pass \"\" to clear and inherit the parent expense category)."},
+			"allocation_mode": map[string]any{"type": "string", "enum": []string{"assigned", "proportional"}, "description": "Optional allocation mode (defaults to \"assigned\"). Use \"proportional\" for fees, shipping, or CRV allocated proportionally across assigned items (omit assigned_to; on update, omit to preserve existing mode)."},
 		},
 		"required":             []string{"name", "amount"},
 		"additionalProperties": false,
@@ -416,12 +417,13 @@ type mcpSplitEntry struct {
 }
 
 type mcpExpenseItemEntry struct {
-	ID         string          `json:"id,omitempty"`
-	Name       string          `json:"name"`
-	Amount     json.RawMessage `json:"amount"`
-	Quantity   *int            `json:"quantity,omitempty"`
-	AssignedTo []string        `json:"assigned_to,omitempty"`
-	Category   *string         `json:"category,omitempty"`
+	ID             string          `json:"id,omitempty"`
+	Name           string          `json:"name"`
+	Amount         json.RawMessage `json:"amount"`
+	Quantity       *int            `json:"quantity,omitempty"`
+	AssignedTo     []string        `json:"assigned_to,omitempty"`
+	Category       *string         `json:"category,omitempty"`
+	AllocationMode *string         `json:"allocation_mode,omitempty"`
 }
 
 func isRawJSONSet(raw json.RawMessage) bool {
@@ -724,6 +726,25 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 				return nil, fmt.Errorf("items[%d].category must be at most %d characters", i, ledger.MaxCategoryRunes)
 			}
 		}
+		allocMode := ledger.ItemAllocationAssigned
+		if it.AllocationMode == nil {
+			if itemID != "" && existingByID != nil {
+				if prev, ok := existingByID[itemID]; ok {
+					allocMode = ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(prev.AllocationMode)))
+				}
+			}
+		} else {
+			if containsControlChar(*it.AllocationMode) {
+				return nil, fmt.Errorf("items[%d].allocation_mode must not contain control characters", i)
+			}
+			allocMode = ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(*it.AllocationMode)))
+			if !allocMode.Valid() {
+				return nil, fmt.Errorf("items[%d].allocation_mode must be \"assigned\" or \"proportional\"", i)
+			}
+		}
+		if allocMode == ledger.ItemAllocationProportional && len(assigned) > 0 {
+			return nil, fmt.Errorf("items[%d].assigned_to is not allowed for proportional items", i)
+		}
 		out = append(out, ExpenseItemDTO{
 			ID:              itemID,
 			Name:            name,
@@ -731,6 +752,7 @@ func parseMCPItems(entries []mcpExpenseItemEntry, members groupMembersData, curr
 			Quantity:        qty,
 			AssignedUserIDs: assigned,
 			Category:        itemCat,
+			AllocationMode:  string(allocMode),
 		})
 	}
 	return out, nil
@@ -767,6 +789,7 @@ func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, 
 			"quantity":          it.Quantity,
 			"assigned_to":       it.AssignedUserIDs,
 			"assigned_to_names": mcpAssignedUserNames(it.AssignedUserIDs, memberNames),
+			"allocation_mode":   it.AllocationMode,
 		}
 		if it.Category != "" {
 			entry["category"] = it.Category
@@ -1335,7 +1358,7 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 		}
 		var existingByID map[string]sqlc.ExpenseItem
 		for _, it := range in.Items {
-			if strings.TrimSpace(it.ID) != "" && it.Category == nil {
+			if strings.TrimSpace(it.ID) != "" && (it.Category == nil || it.AllocationMode == nil) {
 				existingByID = make(map[string]sqlc.ExpenseItem)
 				if err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 					rows, err := q.ListExpenseItems(ctx, existing.ID)

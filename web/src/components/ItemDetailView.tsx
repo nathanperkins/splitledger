@@ -1857,9 +1857,13 @@ export function ItemDetailView({
               </thead>
               <tbody>
                 {detail.items.map((it, idx) => {
+                  const isProp = it.allocation_mode === 'proportional';
                   const refInfo = it.id ? refundableById[it.id] : undefined;
-                  const splitLabel =
-                    detail.split_mode === 'itemized' && it.assigned_user_ids.length > 0
+                  const splitLabel = isProp
+                    ? detail.split_mode === 'itemized'
+                      ? 'Split proportionally across assigned items'
+                      : 'Proportional charge'
+                    : detail.split_mode === 'itemized' && it.assigned_user_ids.length > 0
                       ? it.assigned_user_ids
                           .map((id) => memberNameById[id] ?? id)
                           .join(', ')
@@ -1871,8 +1875,12 @@ export function ItemDetailView({
                       <td>
                         <div className="flex-wrap">
                           <span>{it.name}</span>
+                          {isProp && (
+                            <span className="badge">Proportional</span>
+                          )}
                           {it.category &&
-                            it.category.toLowerCase() !== (detail.category || '').toLowerCase() && (
+                            (isProp ||
+                              it.category.toLowerCase() !== (detail.category || '').toLowerCase()) && (
                               <span className="badge badge-category">
                                 {resolveItemIcon('', it.category, groupCategoryIcons)} {it.category}
                               </span>

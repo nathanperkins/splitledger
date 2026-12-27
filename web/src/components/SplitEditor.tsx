@@ -24,6 +24,7 @@ export interface SplitDraftItem {
   quantity: string;
   assignedUserIds: string[];
   category?: string;
+  allocationMode?: 'assigned' | 'proportional';
 }
 
 export interface SplitDraftState {
@@ -55,6 +56,7 @@ export function serializeSplitDraft(draft: SplitDraftState): string {
       quantity: it.quantity,
       assignedUserIds: [...it.assignedUserIds].sort(),
       category: (it.category ?? '').trim(),
+      allocationMode: it.allocationMode ?? 'assigned',
     })),
     taxDollars: draft.taxDollars.trim(),
     tipDollars: draft.tipDollars.trim(),
@@ -133,6 +135,7 @@ export function createInitialSplitDraft(
           quantity: String(it.quantity),
           assignedUserIds: [...it.assigned_user_ids],
           category: it.category ?? '',
+          allocationMode: it.allocation_mode === 'proportional' ? 'proportional' : 'assigned',
         }))
       : [
           {
@@ -142,6 +145,7 @@ export function createInitialSplitDraft(
             quantity: '1',
             assignedUserIds: memberIds.slice(),
             category: '',
+            allocationMode: 'assigned',
           },
         ];
 
@@ -337,6 +341,8 @@ export function compileSplitDraft(
   );
   const allAssigned = new Set<string>();
   let subtotalSum = 0;
+  let propItemsSum = 0;
+  let hasProportional = false;
   for (const row of draft.items) {
     const name = row.name.trim();
     if (!name) {
@@ -354,10 +360,28 @@ export function compileSplitDraft(
     if (!Number.isSafeInteger(qty) || qty < 1) {
       return { error: `Quantity for "${name}" must be at least 1.` };
     }
+    const allocMode = row.allocationMode === 'proportional' ? 'proportional' : 'assigned';
+    const itemCat = (row.category ?? '').trim();
+    if (allocMode === 'proportional') {
+      if (row.assignedUserIds.length > 0) {
+        return { error: `Proportional item "${name}" cannot be assigned to specific members.` };
+      }
+      hasProportional = true;
+      propItemsSum += lineMinor;
+      compiledItems.push({
+        ...(row.id ? { id: row.id } : {}),
+        name,
+        amount_minor: lineMinor,
+        quantity: qty,
+        assigned_user_ids: [],
+        ...(itemCat ? { category: itemCat } : {}),
+        allocation_mode: 'proportional',
+      });
+      continue;
+    }
     if (row.assignedUserIds.length === 0) {
       return { error: `Assign "${name}" to at least one member.` };
     }
-    const itemCat = (row.category ?? '').trim();
     compiledItems.push({
       ...(row.id ? { id: row.id } : {}),
       name,
@@ -365,6 +389,7 @@ export function compileSplitDraft(
       quantity: qty,
       assigned_user_ids: row.assignedUserIds,
       ...(itemCat ? { category: itemCat } : {}),
+      allocation_mode: 'assigned',
     });
     const weights: Record<string, number> = {};
     for (const id of row.assignedUserIds) {
@@ -377,26 +402,30 @@ export function compileSplitDraft(
     }
     subtotalSum += lineMinor;
   }
+  if (hasProportional && subtotalSum <= 0) {
+    return { error: 'Proportional items require assigned items with a positive subtotal.' };
+  }
   const taxMinor = parseDecimalToMinor(draft.taxDollars || '0', currency);
   const tipMinor = parseDecimalToMinor(draft.tipDollars || '0', currency);
   if (taxMinor === null || tipMinor === null) {
     return { error: 'Tax and tip must be valid non-negative amounts.' };
   }
-  const grandTotal = subtotalSum + taxMinor + tipMinor;
+  const propNet = taxMinor + tipMinor + propItemsSum;
+  const grandTotal = subtotalSum + propNet;
   if (grandTotal <= 0) {
     return { error: `Itemized grand total must be greater than ${zeroStr}.` };
   }
 
-  // Match Go ledger engine: if item subtotals sum to 0, split tax & tip equally across assigned members.
+  // Match Go ledger engine: allocate netted proportional charges (tax + tip + proportional items)
+  // once proportionally to assigned subtotals, or equally if subtotal is zero.
   const propWeights =
     subtotalSum === 0
       ? Object.fromEntries(Array.from(allAssigned).map((id) => [id, 1]))
       : subtotals;
-  const taxAlloc = allocateByWeights(taxMinor, propWeights);
-  const tipAlloc = allocateByWeights(tipMinor, propWeights);
+  const propAlloc = allocateByWeights(propNet, propWeights);
   const breakdown: Record<string, number> = {};
   for (const id of memberIds) {
-    breakdown[id] = (subtotals[id] ?? 0) + (taxAlloc[id] ?? 0) + (tipAlloc[id] ?? 0);
+    breakdown[id] = (subtotals[id] ?? 0) + (propAlloc[id] ?? 0);
   }
   return {
     payload: {
@@ -743,39 +772,84 @@ export function SplitEditor({
                 </div>
                 <fieldset className="fieldset-plain">
                   <legend className="visually-hidden">
-                    Assignees for {itemLabel}
+                    Allocation for {itemLabel}
                   </legend>
                   <div className="itemized-row-footer">
-                    <div className="checkbox-row">
-                      <span className="hint" aria-hidden="true">
-                        Assigned:
-                      </span>
-                      {members.map((m) => {
-                        const assigned = row.assignedUserIds.includes(m.id);
-                        return (
-                          <label key={m.id} className="checkbox-pill">
-                            <input
-                              type="checkbox"
-                              aria-invalid="false"
-                              checked={assigned}
-                              onChange={() => {
-                                const nextIds = assigned
-                                  ? row.assignedUserIds.filter((id) => id !== m.id)
-                                  : [...row.assignedUserIds, m.id];
-                                const next = draft.items.map((r) =>
-                                  r.key === row.key
-                                    ? { ...r, assignedUserIds: nextIds }
-                                    : r,
-                                );
-                                emitChange({ ...draft, items: next });
-                              }}
-                            />
-                            <span>{m.name}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
+                    {(() => {
+                      const isProp = row.allocationMode === 'proportional';
+                      const parentLabel = (parentCategory ?? '').trim() || 'Other';
+                      return (
+                        <div className="checkbox-row">
+                          <select
+                            className="input input-compact item-allocation-select"
+                            aria-label={`Allocation mode for ${itemLabel}`}
+                            value={isProp ? 'proportional' : 'assigned'}
+                            onChange={(e) => {
+                              const nextMode =
+                                e.target.value === 'proportional' ? 'proportional' : 'assigned';
+                              const next = draft.items.map((r) => {
+                                if (r.key !== row.key) {
+                                  return r;
+                                }
+                                const nextCat =
+                                  nextMode === 'assigned' &&
+                                  (r.category ?? '').trim().toLowerCase() ===
+                                    parentLabel.toLowerCase()
+                                    ? ''
+                                    : r.category;
+                                return {
+                                  ...r,
+                                  allocationMode: nextMode as 'assigned' | 'proportional',
+                                  category: nextCat,
+                                  assignedUserIds:
+                                    nextMode === 'proportional'
+                                      ? []
+                                      : r.assignedUserIds.length > 0
+                                        ? r.assignedUserIds
+                                        : members.map((m) => m.id),
+                                };
+                              });
+                              emitChange({ ...draft, items: next });
+                            }}
+                          >
+                            <option value="assigned">Assigned</option>
+                            <option value="proportional">Proportional</option>
+                          </select>
+                          {isProp ? (
+                            <span className="hint">
+                              Split proportionally across assigned items
+                            </span>
+                          ) : (
+                            members.map((m) => {
+                              const assigned = row.assignedUserIds.includes(m.id);
+                              return (
+                                <label key={m.id} className="checkbox-pill">
+                                  <input
+                                    type="checkbox"
+                                    aria-invalid="false"
+                                    checked={assigned}
+                                    onChange={() => {
+                                      const nextIds = assigned
+                                        ? row.assignedUserIds.filter((id) => id !== m.id)
+                                        : [...row.assignedUserIds, m.id];
+                                      const next = draft.items.map((r) =>
+                                        r.key === row.key
+                                          ? { ...r, assignedUserIds: nextIds }
+                                          : r,
+                                      );
+                                      emitChange({ ...draft, items: next });
+                                    }}
+                                  />
+                                  <span>{m.name}</span>
+                                </label>
+                              );
+                            })
+                          )}
+                        </div>
+                      );
+                    })()}
                     {categories && categories.length > 0 && (() => {
+                      const isProp = row.allocationMode === 'proportional';
                       const parentLabel = (parentCategory ?? '').trim() || 'Other';
                       const rowCat = (row.category ?? '').trim();
                       const isArchivedCat =
@@ -793,12 +867,18 @@ export function SplitEditor({
                             emitChange({ ...draft, items: next });
                           }}
                         >
-                          <option value="">Same as receipt ({parentLabel})</option>
+                          <option value="">
+                            {isProp
+                              ? 'Spread proportionally'
+                              : `Same as receipt (${parentLabel})`}
+                          </option>
                           {isArchivedCat && (
                             <option value={rowCat}>{rowCat} (archived)</option>
                           )}
                           {categories
-                            .filter((c) => c.toLowerCase() !== parentLabel.toLowerCase())
+                            .filter(
+                              (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
+                            )
                             .map((cat) => (
                               <option key={cat} value={cat}>
                                 {resolveCategoryIcon(cat, categoryIcons)} {cat}
@@ -828,6 +908,7 @@ export function SplitEditor({
                       quantity: '1',
                       assignedUserIds: members.map((m) => m.id),
                       category: '',
+                      allocationMode: 'assigned',
                     },
                   ],
                 })
@@ -875,6 +956,9 @@ export function SplitEditor({
               .map((r) => ({
                 amountMinor: parseDecimalToMinor(r.dollars || '0', currency) ?? 0,
                 category: r.category,
+                allocationMode: (r.allocationMode === 'proportional'
+                  ? 'proportional'
+                  : 'assigned') as 'assigned' | 'proportional',
               }));
             const mixed = computeDraftCategoryBreakdown(
               parsedSliceItems,

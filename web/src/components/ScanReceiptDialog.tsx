@@ -73,6 +73,7 @@ interface DraftReceiptItem {
   quantity: string;
   assignedUserIds: string[];
   category: string;
+  allocationMode?: 'assigned' | 'proportional';
 }
 
 function buildGroupDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
@@ -455,13 +456,15 @@ function ScanReceiptFlow({
           matchedItemCat && matchedCat && matchedItemCat.toLowerCase() === matchedCat.toLowerCase()
             ? ''
             : matchedItemCat;
+        const rawAllocMode = (it as { allocation_mode?: string }).allocation_mode;
         return {
           key: makeItemKey(),
           name: it.name,
           dollars: minorToInputValue(it.amount_minor, groupCurrency),
           quantity: String(it.quantity || 1),
-          assignedUserIds: memberIds.slice(),
+          assignedUserIds: rawAllocMode === 'proportional' ? [] : memberIds.slice(),
           category: collapsedCat,
+          allocationMode: rawAllocMode === 'proportional' ? 'proportional' : 'assigned',
         };
       }),
     );
@@ -651,7 +654,9 @@ function ScanReceiptFlow({
         itemValidationError = `Quantity for "${name}" must be at least 1.`;
         break;
       }
-      if (isItemizedMode && row.assignedUserIds.length === 0) {
+      const allocMode: 'assigned' | 'proportional' =
+        row.allocationMode === 'proportional' ? 'proportional' : 'assigned';
+      if (isItemizedMode && allocMode === 'assigned' && row.assignedUserIds.length === 0) {
         itemValidationError = `Tap at least one person for "${name}".`;
         break;
       }
@@ -659,8 +664,9 @@ function ScanReceiptFlow({
         name,
         amountMinor: cents,
         quantity: Number.parseInt(qtyRaw, 10),
-        assignedUserIds: isItemizedMode ? row.assignedUserIds : [],
+        assignedUserIds: isItemizedMode && allocMode === 'assigned' ? row.assignedUserIds : [],
         category: row.category.trim(),
+        allocationMode: allocMode,
       });
     }
   }
@@ -1628,38 +1634,46 @@ function ScanReceiptFlow({
                       </div>
 
                       <div className="itemized-row-footer">
-                        <div className="receipt-chip-row" role="group" aria-label={`Assign ${itemLabel}`}>
-                          <span className="hint" aria-hidden="true">
-                            Split:
-                          </span>
-                          {group.members.map((m) => {
-                            const pressed = row.assignedUserIds.includes(m.id);
-                            return (
+                        {row.allocationMode === 'proportional' ? (
+                          <div className="receipt-chip-row" role="group" aria-label={`Allocation for ${itemLabel}`}>
+                            <span className="badge">Proportional</span>
+                            <span className="hint">Split proportionally across assigned items</span>
+                          </div>
+                        ) : (
+                          <div className="receipt-chip-row" role="group" aria-label={`Assign ${itemLabel}`}>
+                            <span className="hint" aria-hidden="true">
+                              Split:
+                            </span>
+                            {group.members.map((m) => {
+                              const pressed = row.assignedUserIds.includes(m.id);
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  className="chip"
+                                  aria-pressed={pressed}
+                                  disabled={saving || scanning}
+                                  onClick={() => toggleMember(row.key, m.id)}
+                                >
+                                  {m.name}
+                                </button>
+                              );
+                            })}
+                            {group.members.length > 1 && (
                               <button
-                                key={m.id}
                                 type="button"
                                 className="chip"
-                                aria-pressed={pressed}
+                                aria-pressed={allSelected}
                                 disabled={saving || scanning}
-                                onClick={() => toggleMember(row.key, m.id)}
+                                onClick={() => toggleSharedAll(row.key)}
                               >
-                                {m.name}
+                                Shared
                               </button>
-                            );
-                          })}
-                          {group.members.length > 1 && (
-                            <button
-                              type="button"
-                              className="chip"
-                              aria-pressed={allSelected}
-                              disabled={saving || scanning}
-                              onClick={() => toggleSharedAll(row.key)}
-                            >
-                              Shared
-                            </button>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        )}
                         {group.categories.length > 0 && (() => {
+                          const isProp = row.allocationMode === 'proportional';
                           const parentLabel = category || scan?.suggested_category || 'Other';
                           return (
                             <select
@@ -1675,9 +1689,15 @@ function ScanReceiptFlow({
                                 )
                               }
                             >
-                              <option value="">Same as receipt ({parentLabel})</option>
+                              <option value="">
+                                {isProp
+                                  ? 'Spread proportionally'
+                                  : `Same as receipt (${parentLabel})`}
+                              </option>
                               {group.categories
-                                .filter((c) => c.toLowerCase() !== parentLabel.toLowerCase())
+                                .filter(
+                                  (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
+                                )
                                 .map((cat) => (
                                   <option key={cat} value={cat}>
                                     {resolveCategoryIcon(cat, group.category_icons)} {cat}
@@ -1767,16 +1787,24 @@ function ScanReceiptFlow({
                         subtotalMinor: 0,
                         taxMinor: 0,
                         tipMinor: 0,
+                        propMinor: 0,
                         totalMinor: 0,
                       };
+                      const propLabel =
+                        share.taxMinor > 0
+                          ? ` + ${formatMinor(share.taxMinor, groupCurrency)} tax`
+                          : share.tipMinor > 0
+                            ? ` + ${formatMinor(share.tipMinor, groupCurrency)} tip`
+                            : share.propMinor > 0
+                              ? ` + ${formatMinor(share.propMinor, groupCurrency)} tax/tip/fees`
+                              : '';
                       return (
                         <div key={m.id} className="receipt-breakdown-row">
                           <span>
                             <strong>{m.name}</strong>{' '}
                             <span className="hint">
                               ({formatMinor(share.subtotalMinor, groupCurrency)}
-                              {share.taxMinor > 0 ? ` + ${formatMinor(share.taxMinor, groupCurrency)} tax` : ''}
-                              {share.tipMinor > 0 ? ` + ${formatMinor(share.tipMinor, groupCurrency)} tip` : ''})
+                              {propLabel})
                             </span>
                           </span>
                           <strong className="mono">{formatMinor(share.totalMinor, groupCurrency)}</strong>

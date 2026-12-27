@@ -444,3 +444,147 @@ func TestSplitPersonal(t *testing.T) {
 		t.Fatalf("refund credit = %v, want {Alex:1000}", refRes.CreditedByUser)
 	}
 }
+
+func TestProportionalItems(t *testing.T) {
+	allowed := map[string]struct{}{"Alex": {}, "Jordan": {}, "Sam": {}}
+
+	// Single-pass propNet allocates tax + tip + proportional items once across assigned subtotals.
+	res, err := ComputeSplits(SplitInput{
+		Mode:        SplitItemized,
+		AmountMinor: 3101,
+		Items: []ExpenseItem{
+			{Name: "A", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+			{Name: "B", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Jordan"}},
+			{Name: "C", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+			{Name: "Shipping", AmountMinor: 50, Quantity: 1, AllocationMode: ItemAllocationProportional},
+			{Name: "CRV", AmountMinor: 10, Quantity: 1, AllocationMode: ItemAllocationProportional},
+		},
+		TaxMinor:       40,
+		TipMinor:       1,
+		AllowedMembers: allowed,
+	})
+	if err != nil {
+		t.Fatalf("ComputeSplits proportional items error: %v", err)
+	}
+	// propNet = 40 + 1 + 50 + 10 = 101 -> 34 (Alex), 34 (Jordan), 33 (Sam)
+	if res.TotalMinor != 3101 {
+		t.Fatalf("TotalMinor = %d, want 3101", res.TotalMinor)
+	}
+	if res.OwedByUser["Alex"] != 1034 || res.OwedByUser["Jordan"] != 1034 || res.OwedByUser["Sam"] != 1033 {
+		t.Fatalf("OwedByUser = %v, want Alex=1034 Jordan=1034 Sam=1033", res.OwedByUser)
+	}
+
+	// Single-pass propNet on tax+tip alone (no proportional items): 100 + 1 = 101 -> 34/34/33.
+	resTaxTip, err := ComputeSplits(SplitInput{
+		Mode:        SplitItemized,
+		AmountMinor: 3101,
+		Items: []ExpenseItem{
+			{Name: "A", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+			{Name: "B", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Jordan"}},
+			{Name: "C", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Sam"}},
+		},
+		TaxMinor:       100,
+		TipMinor:       1,
+		AllowedMembers: allowed,
+	})
+	if err != nil {
+		t.Fatalf("ComputeSplits netted tax+tip error: %v", err)
+	}
+	if resTaxTip.OwedByUser["Alex"] != 1034 || resTaxTip.OwedByUser["Jordan"] != 1034 || resTaxTip.OwedByUser["Sam"] != 1033 {
+		t.Fatalf("netted tax+tip OwedByUser = %v, want Alex=1034 Jordan=1034 Sam=1033", resTaxTip.OwedByUser)
+	}
+
+	// Personal mode accepts proportional items when assigned items sum > 0 and all assignees are empty.
+	persRes, err := ComputeSplits(SplitInput{
+		Mode:         SplitPersonal,
+		AmountMinor:  2550,
+		PaidByUserID: "Alex",
+		Items: []ExpenseItem{
+			{Name: "Shoes", AmountMinor: 2000, Quantity: 1},
+			{Name: "Shipping", AmountMinor: 400, Quantity: 1, AllocationMode: ItemAllocationProportional},
+		},
+		TaxMinor:       150,
+		AllowedMembers: allowed,
+	})
+	if err != nil {
+		t.Fatalf("personal mode with proportional item failed: %v", err)
+	}
+	if persRes.OwedByUser["Alex"] != 2550 || len(persRes.OwedByUser) != 1 {
+		t.Fatalf("personal OwedByUser = %v, want {Alex:2550}", persRes.OwedByUser)
+	}
+
+	// Validation errors.
+	badCases := []struct {
+		name string
+		in   SplitInput
+		want string
+	}{
+		{
+			name: "proportional item with assignees",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "Item", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+					{Name: "Fee", AmountMinor: 200, Quantity: 1, AssignedUserIDs: []string{"Alex"}, AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "cannot include assigned_user_ids",
+		},
+		{
+			name: "proportional-only items in itemized mode",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "Fee", AmountMinor: 200, Quantity: 1, AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "positive subtotal",
+		},
+		{
+			name: "proportional with zero assigned subtotal in itemized mode",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "Free", AmountMinor: 0, Quantity: 1, AssignedUserIDs: []string{"Alex"}},
+					{Name: "Shipping", AmountMinor: 500, Quantity: 1, AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "positive subtotal",
+		},
+		{
+			name: "proportional-only items in personal mode",
+			in: SplitInput{
+				Mode:         SplitPersonal,
+				AmountMinor:  500,
+				PaidByUserID: "Alex",
+				Items: []ExpenseItem{
+					{Name: "Shipping", AmountMinor: 500, Quantity: 1, AllocationMode: ItemAllocationProportional},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "positive subtotal",
+		},
+		{
+			name: "invalid allocation_mode",
+			in: SplitInput{
+				Mode: SplitItemized,
+				Items: []ExpenseItem{
+					{Name: "Item", AmountMinor: 1000, Quantity: 1, AssignedUserIDs: []string{"Alex"}, AllocationMode: "bogus"},
+				},
+				AllowedMembers: allowed,
+			},
+			want: "invalid allocation_mode",
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ComputeSplits(tc.in)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
