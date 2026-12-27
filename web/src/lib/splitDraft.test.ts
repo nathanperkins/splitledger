@@ -182,5 +182,15 @@ describe('applyItemAmountInputChange (#322)', () => {
     assert.equal(neg.allocationMode, 'proportional');
     assert.equal(neg.category, '');
     assert.equal(neg.dollars, '-3.00');
+
+    const dashOnlyProp = applyItemAmountInputChange(row, '-', 'USD');
+    assert.equal(dashOnlyProp.allocationMode, 'proportional');
+    assert.equal(dashOnlyProp.category, '');
+    assert.equal(dashOnlyProp.dollars, '-');
+
+    // Backspacing '-' to a positive value keeps proportional until user switches mode back explicitly.
+    const backspaced = applyItemAmountInputChange(dashOnlyProp, '5.00', 'USD');
+    assert.equal(backspaced.allocationMode, 'proportional');
+    assert.equal(backspaced.dollars, '5.00');
   });
 });

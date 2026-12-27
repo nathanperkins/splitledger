@@ -266,7 +266,7 @@ export function applyItemAmountInputChange<
       category: '',
     };
   }
-  if (row.allocationMode === 'proportional' && parsed !== null && parsed < 0) {
+  if (row.allocationMode === 'proportional' && isNegativeIntent) {
     return {
       ...row,
       dollars: nextVal,
