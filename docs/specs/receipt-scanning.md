@@ -4,11 +4,12 @@
 
 1. User opens **Scan Receipt** on desktop (file picker) or mobile (native camera capture via `accept="image/jpeg,image/png,image/webp" capture="environment"`).
 2. An explicit **`Parse receipt with Gemini`** checkbox sits above the dropzone, **unchecked by default** (matching PDF statement import privacy posture), and clearly indicates whether the server has Gemini configured (`gemini-flash-latest`), runs in deterministic offline mock mode, or will attach the photo only.
-3. SplitLedger validates and uploads the image through `StorageAdapter`, assigning a scheme-based **`receipt_uri`** (`local://<uuid>.<ext>` locally, `gs://...` or `s3://...` in cloud).
+3. SplitLedger validates and uploads the image through `StorageAdapter`, assigning a scheme-based **`receipt_uri`** (`local://<uuid>.<ext>`; non-`local://` schemes are currently rejected with `422`).
+   - Upload validation enforces **10 MiB** max size, JPEG/PNG/WebP only, and max `10,000 px` per side / `40M` pixels.
    - When `allow_gemini` is `false` or omitted, no extraction runs — the endpoint returns `parser_mode: "attach_only"` with empty draft fields and `items: []`.
-   - When `allow_gemini` is `true`, extraction runs via **`gemini-flash-latest`** (overridable with `GEMINI_MODEL`) using a typed JSON `ResponseSchema`, or falls back to deterministic local mock mode when `GEMINI_API_KEY` is unset.
-4. After upload, the form defaults to the **group's default split mode** (`equal`, `percent`, or `shares`) while still populating and saving all extracted **`items[]`**, **`tax_minor`**, and **`tip_minor`** for visibility and single-item refunds. Users can switch to **`itemized`** split at any time for per-item assignment and proportional tax & tip allocation.
-5. Saving stores the expense with `receipt_uri` and optional `items[]`, `tax_minor`, and `tip_minor` across **any** split mode. Opening or editing the expense later preserves the original photo and line-item structure.
+   - When `allow_gemini` is `true`, extraction runs via **`gemini-flash-latest`** (overridable with `GEMINI_MODEL`) using a typed JSON `ResponseSchema` (including the group's categories as enum values), or falls back to deterministic local mock mode when `GEMINI_API_KEY` is unset.
+4. After upload, the form defaults to the **group's default split mode** (`equal`, `percent`, or `shares`) while still populating and saving all extracted **`items[]`**, **`tax_minor`**, and **`tip_minor`** in an editable **Stored Line Items** view for visibility, category rollups, and single-item refunds. Users can switch to **`itemized`** split at any time for per-item assignment and signed proportional pool allocation, or to **`personal`** mode (preserving unassigned `items[]`, `tax_minor`, and `tip_minor` with `$0.00` balance impact).
+5. Saving stores the expense with `receipt_uri` and optional `items[]`, `tax_minor`, and `tip_minor` across **any** of the 6 split modes. Duplicate detection & in-place replacement inside `ScanReceiptDialog` preserves existing items on `attach_only` replacements (`applyAttachOnlyPatchGuard`) and defaults to keeping an existing receipt photo unless the user opts to replace it. Opening or editing the expense later preserves the original photo and line-item structure.
 
 ---
 
@@ -16,26 +17,40 @@
 
 - `GET /api/receipts/config` (authenticated): returns `{ gemini_configured, gemini_model, extraction_mode }`.
 - `POST /api/groups/{groupId}/receipts/scan` (`multipart/form-data` with `file` and optional boolean `allow_gemini`, defaulting to `false`):
+  - `attachment_id`, `receipt_uri`, `preview_url`, `content_type`, `size_bytes`
   - `merchant` / `suggested_payee` (string — pre-fills the expense's `Payee` input)
-  - `suggested_description` (string — optional memo/purpose pre-fill alongside `Payee`)
+  - `suggested_description` (string — currently returned as `""`, reserved for forward compatibility)
   - `date` (`YYYY-MM-DD`, empty string if unreadable)
   - `icon` (single emoji matching merchant type)
   - `suggested_category` (string — auto-suggested using description-first category inference)
-  - `suggested_tags[]` (1–3 lowercase freeform tags, merged with group merchant history & keyword rules)
-  - `items[]`: `{ name, amount_minor, quantity }`
+  - `suggested_tags[]` (Gemini proposes 1–3 lowercase freeform tags; merged with group merchant history & keyword rules, capped at **5** tags via `maxMergedTags = 5`)
+  - `items[]`: `{ name, amount_minor, quantity, category?, allocation_mode? }` (`allocation_mode`: `"assigned"` default or `"proportional"`)
   - `tax_minor`, `tip_minor`, `total_minor`
   - `parser_mode`: `"attach_only"`, `"gemini"`, or `"mock"`
   - `warnings[]`: explicit notices including:
     - Mock mode indicator when `GEMINI_API_KEY` is unset and `allow_gemini=true`
+    - Dropped negative non-proportional items
     - Mismatch alert whenever `sum(items) + tax_minor + tip_minor != printed total_minor`
+
+### Gemini Prompt & Normalization Rules
+- Item-specific discounts fold into that item's `amount_minor`.
+- Receipt-wide/cart-wide coupons or discounts emit as **negative** `amount_minor` with `allocation_mode: "proportional"` and empty `category`; receipt-wide fees/shipping/CRV emit as positive `proportional` items.
+- Normalization drops negative non-proportional items with a warning, strips `category` on negative proportional items, canonicalizes positive item categories against group categories (collapsing parent matches), and caps items at **200** / quantity at **10,000**.
+
+### Rate Limits, Quotas & Orphan GC
+- 20 scans/min/user, max 4 concurrent scans; Gemini quotas shared with PDF fallback (`30/hr/user`, `100/day/user`, `250/day global`); upload quotas (`60/hr/user`, `200 MiB/day/user`); `1 GiB` storage cap (`507`).
+- Background orphan attachment GC sweeps every `6h` for flat unreferenced files older than `24h` (see [architecture.md](./architecture.md)).
 
 ---
 
 ## 3. Stored Line Items & Allocation Math
 
-- Optional `items[]` (with `assigned_user_ids` defaulting to `[]`), `tax_minor`, and `tip_minor` are allowed on **any** split mode (`equal`, `exact`, `percent`, `shares`, `itemized`).
-- On non-itemized splits, `sum(items) + tax_minor + tip_minor` may differ from `amount_minor` (e.g., discounts, coupons, or fees) without blocking save, and switching an expense's `split_mode` away from `itemized` preserves stored `items[]` unless explicitly cleared (`items: []`).
+- Optional `items[]` (with `assigned_user_ids` defaulting to `[]`), `tax_minor`, and `tip_minor` are allowed on **all 6 split modes** (`equal`, `exact`, `percent`, `shares`, `itemized`, `personal`). On `personal` expenses, `assigned_user_ids` **must** remain empty.
+- **Strict total equality across all split modes:** Whenever `len(items) > 0`, both backend (`ValidateItemsTotal`) and frontend (`validateNonItemizedReceiptTotal` / `SplitEditor`) enforce `sum(items.amount_minor) + tax_minor + tip_minor == amount_minor`. Discounts, coupons, and fees are represented as `allocation_mode: "proportional"` items (including negative amounts) so the sum matches `amount_minor`.
+- Switching an expense's `split_mode` away from `itemized` preserves stored `items[]` unless explicitly cleared (`items: []`, `tax_minor: 0`, `tip_minor: 0`).
+- **UI parity (`ScanReceiptDialog` & `SplitEditor`):** Both itemized and non-itemized **Stored Line Items** editors offer `Item` / `Proportional` allocation mode selection, `+ Add Line Item` and `+ Add Discount / Fee` buttons, negative-item category lock (disabled select showing `Spread proportionally`), auto-switching assigned items to `proportional` upon typing `-` or a negative amount with an `aria-live="polite"` announcement, and live multi-category breakdown summary. Non-itemized stored items are also editable in `AddExpenseDialog` and `ItemDetailView` (with **Sync total** and **Clear items** / **Undo clear**).
 - On `itemized` splits:
-  - Shared items divide equally among assigned users (deterministic cent remainder).
-  - Tax and tip allocate strictly proportionally to each person's pre-tax subtotal using largest-remainder rounding so `sum(owed_minor) == grand_total_minor`.
+  - Shared `assigned` items divide equally among assigned users (deterministic remainder).
+  - Proportional items cannot have `assigned_user_ids`; negative amounts are allowed **only** on `proportional` items and cannot carry an explicit `category`; positive assigned subtotal is required whenever any proportional item exists.
+  - The netted proportional pool `tax_minor + tip_minor + sum(proportional items)` allocates in a single pass via **signed largest-remainder rounding** (`AllocateSignedExactWeights`) proportionally to each person's pre-tax assigned subtotal so `sum(owed_minor) == grand_total_minor`. Discounts pushing any member's share `< 0` or total `<= 0` are rejected (`422`).
 - Line items remain editable after saving (including post-settlement edits, which trigger the standard adjustment card above affected users' settlement lines).
