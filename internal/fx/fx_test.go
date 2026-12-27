@@ -155,9 +155,14 @@ func TestGetRateConcurrentDeduplication(t *testing.T) {
 	q := openFXTestQueries(t)
 
 	var hits atomic.Int32
+	started := make(chan struct{})
+	var startedOnce sync.Once
 	gate := make(chan struct{})
+	var closeGateOnce sync.Once
+	closeGate := func() { closeGateOnce.Do(func() { close(gate) }) }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
+		startedOnce.Do(func() { close(started) })
 		<-gate
 		_, _ = w.Write([]byte(`{"date":"2026-12-18","base":"JPY","quote":"USD","rate":0.0065}`))
 	}))
@@ -177,8 +182,15 @@ func TestGetRateConcurrentDeduplication(t *testing.T) {
 			rates[idx], errs[idx] = svc.GetRate(ctx, "JPY", "USD", "2026-12-20")
 		}(i)
 	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		closeGate()
+		wg.Wait()
+		t.Fatal("timed out waiting for first FX HTTP request to start")
+	}
 	time.Sleep(50 * time.Millisecond)
-	close(gate)
+	closeGate()
 	wg.Wait()
 
 	if hits.Load() != 1 {
@@ -191,6 +203,44 @@ func TestGetRateConcurrentDeduplication(t *testing.T) {
 		if rates[i].RateText != "0.0065" {
 			t.Fatalf("goroutine %d got rate %+v", i, rates[i])
 		}
+	}
+}
+
+func TestGetRateRechecksCacheAfterGate(t *testing.T) {
+	ctx := context.Background()
+	q := openFXTestQueries(t)
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"date":"2026-12-18","base":"JPY","quote":"USD","rate":0.0099}`))
+	}))
+	defer srv.Close()
+
+	fixedNow := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	svc := fx.NewService(q, fx.WithBaseURL(srv.URL), fx.WithNow(func() time.Time { return fixedNow }))
+
+	got, err := svc.GetRateWithGate(ctx, "JPY", "USD", "2026-12-20", func() error {
+		// Simulate another singleflight leader writing the rate to SQLite and clearing s.inflight
+		// between this caller's initial cache miss and entering fetchAndCache.
+		return q.UpsertFXRate(ctx, sqlc.UpsertFXRateParams{
+			BaseCurrency:  "JPY",
+			QuoteCurrency: "USD",
+			RateDate:      "2026-12-20",
+			EffectiveDate: "2026-12-18",
+			RateText:      "0.0065",
+			Source:        fx.SourceFrankfurterV2,
+			FetchedAt:     fixedNow.Format(db.FixedWidthRFC3339Layout),
+		})
+	})
+	if err != nil {
+		t.Fatalf("GetRateWithGate failed: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected cache recheck to avoid upstream HTTP request, got %d hits", hits.Load())
+	}
+	if got.RateText != "0.0065" || got.EffectiveDate != "2026-12-18" || got.Source != fx.SourceFrankfurterV2 {
+		t.Fatalf("unexpected cached rate: %+v", got)
 	}
 }
 

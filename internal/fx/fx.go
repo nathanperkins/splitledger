@@ -297,14 +297,7 @@ func (s *Service) GetRateWithGate(ctx context.Context, base, quote, dateISO stri
 		RateDate:      reqDate,
 	})
 	if err == nil {
-		return Rate{
-			Base:          cached.BaseCurrency,
-			Quote:         cached.QuoteCurrency,
-			RequestedDate: cached.RateDate,
-			EffectiveDate: cached.EffectiveDate,
-			RateText:      cached.RateText,
-			Source:        cached.Source,
-		}, nil
+		return rateFromCachedRow(cached), nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Rate{}, fmt.Errorf("lookup cached fx rate %s/%s on %s: %w", baseCode, quoteCode, reqDate, err)
@@ -357,13 +350,6 @@ func (s *Service) GetRateWithGate(ctx context.Context, base, quote, dateISO stri
 		}
 	}
 	if !exists {
-		if ok, retrySec := s.outboundLim.allow(s.now()); !ok {
-			s.mu.Unlock()
-			return Rate{}, &RateLimitError{
-				RetryAfterSec: retrySec,
-				Message:       fmt.Sprintf("FX provider rate limit exceeded (retry in %ds)", retrySec),
-			}
-		}
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.fetchTimeout())
 		call = &inflightCall{
 			done:    make(chan struct{}),
@@ -442,7 +428,41 @@ func (s *Service) clearCachedError(key string) {
 	s.mu.Unlock()
 }
 
+func rateFromCachedRow(cached sqlc.FxRate) Rate {
+	return Rate{
+		Base:          cached.BaseCurrency,
+		Quote:         cached.QuoteCurrency,
+		RequestedDate: cached.RateDate,
+		EffectiveDate: cached.EffectiveDate,
+		RateText:      cached.RateText,
+		Source:        cached.Source,
+	}
+}
+
 func (s *Service) fetchAndCache(ctx context.Context, baseCode, quoteCode, reqDate, cacheKey string) (Rate, error) {
+	// Re-check SQLite inside the singleflight leader so a caller that missed the initial
+	// cache lookup just before another flight completed and cleared s.inflight does not
+	// issue a redundant upstream HTTP request.
+	cached, err := s.queries.GetFXRate(ctx, sqlc.GetFXRateParams{
+		BaseCurrency:  baseCode,
+		QuoteCurrency: quoteCode,
+		RateDate:      reqDate,
+	})
+	if err == nil {
+		s.clearCachedError(cacheKey)
+		return rateFromCachedRow(cached), nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Rate{}, fmt.Errorf("lookup cached fx rate %s/%s on %s: %w", baseCode, quoteCode, reqDate, err)
+	}
+
+	if ok, retrySec := s.outboundLim.allow(s.now()); !ok {
+		return Rate{}, &RateLimitError{
+			RetryAfterSec: retrySec,
+			Message:       fmt.Sprintf("FX provider rate limit exceeded (retry in %ds)", retrySec),
+		}
+	}
+
 	rate, err := s.fetchFrankfurterV2(ctx, baseCode, quoteCode, reqDate)
 	if err != nil {
 		s.storeCachedError(cacheKey, err)
