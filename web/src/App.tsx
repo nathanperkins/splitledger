@@ -44,7 +44,7 @@ import {
 import { ActivityView } from './components/ActivityView';
 import { AddExpenseDialog } from './components/AddExpenseDialog';
 import { AppMenu } from './components/AppMenu';
-import { BalanceCard } from './components/BalanceCard';
+import { BalanceCard, defaultSplitRatioLabel } from './components/BalanceCard';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ConnectedAppsDialog } from './components/ConnectedAppsDialog';
 import {
@@ -2984,6 +2984,9 @@ export function App() {
             members={syncedGroup.members}
             groupCategories={syncedGroup.categories}
             groupCategoryIcons={syncedGroup.category_icons}
+            groupDefaultSplitMode={syncedGroup.default_split_mode}
+            groupDefaultSplitConfig={syncedGroup.default_split_config}
+            groupDefaultSplitLabel={defaultSplitRatioLabel(syncedGroup)}
             suggestedTags={
               groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
             }
