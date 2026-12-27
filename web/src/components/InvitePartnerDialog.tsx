@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api, type GroupDetailDTO, type GroupInviteCreatedDTO } from '../api/client';
-import { formatEventDateWithYear } from '../lib/dates';
+import { formatEventDateTime } from '../lib/dates';
 import { ModalDialog } from './ModalDialog';
 
 let lastCopyAnnouncement = '';
@@ -224,7 +224,7 @@ function InvitePartnerContent({
               </span>
             </div>
             <span className="hint">
-              Expires {formatEventDateWithYear(invite.expires_at)} · Single-use link
+              Expires {formatEventDateTime(invite.expires_at)} · Single-use link
             </span>
           </div>
 

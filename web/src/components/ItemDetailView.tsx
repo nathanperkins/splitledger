@@ -28,7 +28,7 @@ import {
   type SupportedCurrency,
 } from '../lib/money';
 import { resolveCategoryIcon, resolveItemIcon } from '../lib/categories';
-import { formatEventDate, formatShortDate } from '../lib/dates';
+import { formatEventDateTime, formatShortDate } from '../lib/dates';
 import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
@@ -231,24 +231,6 @@ function buildEditPayload(
       tip_minor: compiled.payload.tip_minor,
     },
   };
-}
-
-function displayHistoryDate(event: string, summary: string, detail: string, createdAt: string): string {
-  if (
-    event === 'created' ||
-    event === 'settled' ||
-    event === 'refund_created' ||
-    event === 'refund_confirmed' ||
-    event === 'refund_updated' ||
-    event === 'refund_deleted' ||
-    event === 'refund_restored'
-  ) {
-    const match = /\b(\d{4}-\d{2}-\d{2})\b/.exec(detail) ?? /\b(\d{4}-\d{2}-\d{2})\b/.exec(summary);
-    if (match) {
-      return formatShortDate(match[1]);
-    }
-  }
-  return formatEventDate(createdAt);
 }
 
 function formatNameList(names: string[], max = 3): string {
@@ -2157,8 +2139,10 @@ export function ItemDetailView({
                         }
                       />
                       <span>
-                        {displayHistoryDate(h.event, h.summary, h.detail, h.created_at)} ·{' '}
-                        {heading}
+                        <time dateTime={h.created_at}>
+                          {formatEventDateTime(h.created_at)}
+                        </time>{' '}
+                        · {heading}
                       </span>
                     </span>
                   </div>
