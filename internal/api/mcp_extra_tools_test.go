@@ -214,6 +214,7 @@ func TestMCPListSuggestionsNoWindowLeak(t *testing.T) {
 		"description":     "Old checkup",
 		"category":        "Health",
 		"tags":            []string{"secret-old-tag"},
+		"metadata":        map[string]string{"secret_old_meta": "hidden-val"},
 		"expense_date":    oldDate,
 		"amount_minor":    10000,
 		"paid_by_user_id": h.alex.ID,
@@ -226,13 +227,14 @@ func TestMCPListSuggestionsNoWindowLeak(t *testing.T) {
 		"description":     "Weekly produce",
 		"category":        "Groceries",
 		"tags":            []string{"weekly-run"},
+		"metadata":        map[string]string{"receipt_id": "TJ-42"},
 		"expense_date":    recentDate,
 		"amount_minor":    4500,
 		"paid_by_user_id": h.alex.ID,
 		"split_mode":      "equal",
 	})
 
-	// 1. General suggestions must omit out-of-window payees & tags.
+	// 1. General suggestions must omit out-of-window payees, tags, & metadata keys.
 	res, body := h.callTool(t, h.alexToken, "list_suggestions", map[string]any{
 		"group_id": groupID,
 	})
@@ -240,8 +242,8 @@ func TestMCPListSuggestionsNoWindowLeak(t *testing.T) {
 		t.Fatalf("list_suggestions failed: %+v", body)
 	}
 	raw := res.Content[0].Text
-	if strings.Contains(raw, "Secret Old Clinic") || strings.Contains(raw, "secret-old-tag") {
-		t.Fatalf("list_suggestions leaked out-of-window payee/tag: %s", raw)
+	if strings.Contains(raw, "Secret Old Clinic") || strings.Contains(raw, "secret-old-tag") || strings.Contains(raw, "secret_old_meta") {
+		t.Fatalf("list_suggestions leaked out-of-window payee/tag/metadata key: %s", raw)
 	}
 	if len(body["categories"].([]any)) == 0 {
 		t.Fatalf("expected group categories in list_suggestions: %+v", body)
@@ -253,6 +255,10 @@ func TestMCPListSuggestionsNoWindowLeak(t *testing.T) {
 	tags := body["tags"].([]any)
 	if len(tags) != 1 || tags[0] != "weekly-run" {
 		t.Fatalf("expected tags=[\"weekly-run\"], got %+v", tags)
+	}
+	metaKeys := body["metadata_keys"].([]any)
+	if len(metaKeys) != 1 || metaKeys[0] != "receipt_id" {
+		t.Fatalf("expected metadata_keys=[\"receipt_id\"], got %+v", metaKeys)
 	}
 
 	// 2. Querying with out-of-window merchant name must NOT leak out-of-window tags.

@@ -63,7 +63,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 			"type": "object",
 			"properties": map[string]any{
 				"group_id":        map[string]any{"type": "string", "description": "Group identifier."},
-				"query":           map[string]any{"type": "string", "description": "Optional search text matching payee, description, category, comments, or amount."},
+				"query":           map[string]any{"type": "string", "description": "Optional search text matching payee, description, category, metadata, comments, or amount."},
 				"tag":             map[string]any{"type": "string", "description": "Optional tag filter."},
 				"category":        map[string]any{"type": "string", "description": "Optional category filter."},
 				"date_from":       map[string]any{"type": "string", "description": "Optional inclusive start date (YYYY-MM-DD)."},
@@ -596,7 +596,7 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 
 type mcpSearchExpensesInput struct {
 	GroupID        string `json:"group_id" jsonschema:"Group identifier."`
-	Query          string `json:"query,omitempty" jsonschema:"Optional search text matching payee, description, category, comments, or amount."`
+	Query          string `json:"query,omitempty" jsonschema:"Optional search text matching payee, description, category, metadata, comments, or amount."`
 	Tag            string `json:"tag,omitempty" jsonschema:"Optional tag filter."`
 	Category       string `json:"category,omitempty" jsonschema:"Optional category filter."`
 	DateFrom       string `json:"date_from,omitempty" jsonschema:"Optional inclusive start date (YYYY-MM-DD)."`
@@ -671,6 +671,7 @@ type mcpSearchItem struct {
 	Category                     string                      `json:"category"`
 	CategoryBreakdown            []mcpCategoryBreakdownEntry `json:"category_breakdown,omitempty"`
 	Tags                         []string                    `json:"tags"`
+	Metadata                     map[string]string           `json:"metadata"`
 	AmountMinor                  int64                       `json:"amount_minor"`
 	Currency                     string                      `json:"currency"`
 	AmountFormatted              string                      `json:"amount_formatted"`
@@ -1090,12 +1091,16 @@ func (s *server) searchGroupItemsMCPTx(
 		if !matchesTagFilter(tags, f.Tag) {
 			continue
 		}
+		metadata := parseMetadataJSON(exp.MetadataJson)
 		if f.Query != "" {
 			fields := append([]string{exp.Payee, exp.Description, cat}, commentsByExp[exp.ID]...)
 			for sliceCat := range expAlloc {
 				if !strings.EqualFold(sliceCat, cat) {
 					fields = append(fields, sliceCat)
 				}
+			}
+			for k, v := range metadata {
+				fields = append(fields, k, v)
 			}
 			fields = appendAmountSearchCandidates(fields, exp.AmountMinor, exp.Currency)
 			fields = appendOptionalFXAmountCandidates(fields, exp.OriginalAmountMinor, exp.OriginalCurrency)
@@ -1137,6 +1142,7 @@ func (s *server) searchGroupItemsMCPTx(
 			Category:            cat,
 			CategoryBreakdown:   formatMCPCategoryBreakdown(categorySlicesToDTO(expAlloc, cat), exp.Currency),
 			Tags:                tags,
+			Metadata:            metadata,
 			AmountMinor:         exp.AmountMinor,
 			Currency:            exp.Currency,
 			AmountFormatted:     formatMCPMoney(exp.AmountMinor, exp.Currency),
@@ -1251,6 +1257,7 @@ func (s *server) searchGroupItemsMCPTx(
 				Title:             r.Description,
 				Category:          cat,
 				Tags:              tags,
+				Metadata:          map[string]string{},
 				AmountMinor:       r.AmountMinor,
 				Currency:          r.Currency,
 				AmountFormatted:   formatMCPMoney(r.AmountMinor, r.Currency),
@@ -1446,6 +1453,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 			"icon":                      detail.Icon,
 			"category":                  detail.Category,
 			"tags":                      detail.Tags,
+			"metadata":                  nonNilMetadata(detail.Metadata),
 			"expense_date":              detail.ExpenseDate,
 			"amount_minor":              detail.AmountMinor,
 			"currency":                  detail.Currency,
@@ -1996,7 +2004,9 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 			splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], sp)
 		}
 		visibleByID := make(map[string]bool, len(activeExps))
+		activeExpByID := make(map[string]sqlc.Expense, len(activeExps))
 		for _, ex := range activeExps {
+			activeExpByID[ex.ID] = ex
 			visibleByID[ex.ID] = win.IsExpenseVisible(ex, splitsByExp[ex.ID])
 		}
 
@@ -2098,6 +2108,7 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 					"expense_id":       m.ExpenseID,
 					"payee":            m.Payee,
 					"description":      m.Description,
+					"metadata":         parseMetadataJSON(activeExpByID[m.ExpenseID].MetadataJson),
 					"expense_date":     m.ExpenseDate,
 					"amount_minor":     m.AmountMinor,
 					"currency":         curr,
@@ -2247,10 +2258,18 @@ func (s *server) findDuplicateMatchesMCPTx(
 		if excludeID != "" && m.ExpenseID == excludeID {
 			continue
 		}
+		fullExp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
+			ID:      exp.ID,
+			GroupID: groupID,
+		})
+		if err != nil {
+			return nil, "", err
+		}
 		out = append(out, map[string]any{
 			"expense_id":       m.ExpenseID,
 			"payee":            m.Payee,
 			"description":      m.Description,
+			"metadata":         parseMetadataJSON(fullExp.MetadataJson),
 			"expense_date":     m.ExpenseDate,
 			"amount_minor":     m.AmountMinor,
 			"currency":         currency,

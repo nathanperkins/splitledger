@@ -89,6 +89,15 @@ func mcpExpenseItemSchema() map[string]any {
 	}
 }
 
+func mcpMetadataSchema(description string) map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": map[string]any{"type": "string"},
+		"maxProperties":        maxMetadataEntries,
+		"description":          description,
+	}
+}
+
 func mcpAddExpenseItemProperties() map[string]any {
 	return map[string]any{
 		"payee":        map[string]any{"type": "string", "description": "Merchant or payee name."},
@@ -100,6 +109,7 @@ func mcpAddExpenseItemProperties() map[string]any {
 		"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional split mode. Omit BOTH split_mode and splits to apply the group's default split rule. Passing \"equal\", \"exact\", \"percent\", or \"shares\" requires splits[] (for equal, pass [{\"member\": \"...\"}]). Use \"personal\" for an unsplit expense owed 100% by paid_by."},
 		"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations. Requires split_mode; omit both split_mode and splits to use the group's default split rule. For equal mode, pass [{\"member\": \"...\"}]."},
 		"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
+		"metadata":     mcpMetadataSchema("Optional string key/value metadata (up to 30 entries; keys max 64 bytes, values max 500 bytes, e.g. {\"order_id\": \"114-...\"})."),
 		"category":     map[string]any{"type": "string", "description": "Optional category matching one of the group's configured categories. When omitted, auto-suggests from group history or falls back to \"Other\"."},
 		"fx_rate":      map[string]any{"type": "string", "description": "Optional manual FX rate override (1 input currency = rate group currency)."},
 		"fx_rate_date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
@@ -112,22 +122,24 @@ func mcpAddExpenseItemProperties() map[string]any {
 
 func mcpUpdateExpenseItemProperties() map[string]any {
 	return map[string]any{
-		"expense_id":   map[string]any{"type": "string", "description": "Expense identifier."},
-		"payee":        map[string]any{"type": "string", "description": "Optional updated payee name."},
-		"description":  map[string]any{"type": "string", "description": "Optional updated description."},
-		"date":         map[string]any{"type": "string", "description": "Optional updated ISO date (YYYY-MM-DD)."},
-		"amount":       map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal amount."},
-		"currency":     map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code."},
-		"paid_by":      map[string]any{"type": "string", "description": "Optional updated payer user_id, email, or unique display name."},
-		"split_mode":   map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional updated split mode. Omit BOTH split_mode and splits to preserve the existing split. Switching to equal, exact, percent, or shares requires splits[] (for equal, pass [{\"member\": \"...\"}])."},
-		"splits":       map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations. Omit both split_mode and splits to preserve the existing split; required when switching split_mode to equal, exact, percent, or shares."},
-		"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list. Pass [] to clear all tags (omit to preserve existing tags)."},
-		"category":     map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
-		"fx_rate":      map[string]any{"type": "string", "description": "Optional manual FX rate override."},
-		"fx_rate_date": map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
-		"items":        map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional replacement line items (pass [] to clear optional items; preserve id on existing items when active items-mode refunds exist)."},
-		"tax":          map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal tax amount."},
-		"tip":          map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal tip amount."},
+		"expense_id":      map[string]any{"type": "string", "description": "Expense identifier."},
+		"payee":           map[string]any{"type": "string", "description": "Optional updated payee name."},
+		"description":     map[string]any{"type": "string", "description": "Optional updated description."},
+		"date":            map[string]any{"type": "string", "description": "Optional updated ISO date (YYYY-MM-DD)."},
+		"amount":          map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal amount."},
+		"currency":        map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code."},
+		"paid_by":         map[string]any{"type": "string", "description": "Optional updated payer user_id, email, or unique display name."},
+		"split_mode":      map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional updated split mode. Omit BOTH split_mode and splits to preserve the existing split. Switching to equal, exact, percent, or shares requires splits[] (for equal, pass [{\"member\": \"...\"}])."},
+		"splits":          map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations. Omit both split_mode and splits to preserve the existing split; required when switching split_mode to equal, exact, percent, or shares."},
+		"tags":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list. Pass [] to clear all tags (omit to preserve existing tags)."},
+		"metadata_set":    mcpMetadataSchema("Optional metadata keys to set or overwrite (MERGE semantics: merged atomically into existing metadata, preserving untouched keys — unlike tags/items/splits which replace the full list). Up to 30 total entries per expense."),
+		"metadata_remove": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": maxMetadataEntries, "description": "Optional metadata keys to remove (MERGE semantics: leaves other keys intact; cannot overlap with metadata_set)."},
+		"category":        map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
+		"fx_rate":         map[string]any{"type": "string", "description": "Optional manual FX rate override."},
+		"fx_rate_date":    map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
+		"items":           map[string]any{"type": "array", "items": mcpExpenseItemSchema(), "description": "Optional replacement line items (pass [] to clear optional items; preserve id on existing items when active items-mode refunds exist)."},
+		"tax":             map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal tax amount."},
+		"tip":             map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal tip amount."},
 	}
 }
 
@@ -140,7 +152,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "add_expenses",
 		Title:       "Add Expenses",
-		Description: "Creates 1 to 25 shared SplitLedger expenses in one group atomically per item with built-in duplicate detection (returns status \"possible_duplicate\" unless force is true). Omit both split_mode and splits to apply the group's default split rule; pass both together when overriding (equal mode requires splits[]). Items/tax/tip require group currency.",
+		Description: "Creates 1 to 25 shared SplitLedger expenses in one group atomically per item with built-in duplicate detection (returns status \"possible_duplicate\" unless force is true). Omit both split_mode and splits to apply the group's default split rule; pass both together when overriding (equal mode requires splits[]). Supports optional string key/value metadata. Items/tax/tip require group currency.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -169,7 +181,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_expenses",
 		Title:       "Update Expenses",
-		Description: "Updates 1 to 25 SplitLedger expenses within the caller's MCP visibility window (atomic per item; unique expense_id values required). Omit both split_mode and splits to preserve each expense's existing split; switching split_mode to equal/exact/percent/shares requires splits[]. Supports tags: [] and items: [] to clear, preserving item.id when active items-mode refunds exist, and post-settlement adjustments. Out-of-window items return outside_mcp_window with a SplitLedger web_url.",
+		Description: "Updates 1 to 25 SplitLedger expenses within the caller's MCP visibility window (atomic per item; unique expense_id values required). Omit both split_mode and splits to preserve each expense's existing split; switching split_mode to equal/exact/percent/shares requires splits[]. Supports tags: [] and items: [] to clear, preserving item.id when active items-mode refunds exist, atomic metadata merging via metadata_set/metadata_remove, and post-settlement adjustments. Out-of-window items return outside_mcp_window with a SplitLedger web_url.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -758,6 +770,7 @@ func (s *server) buildMCPExpenseWriteResponse(detail ExpenseDetailDTO, groupID, 
 		"description":        detail.Description,
 		"category":           detail.Category,
 		"tags":               detail.Tags,
+		"metadata":           nonNilMetadata(detail.Metadata),
 		"expense_date":       detail.ExpenseDate,
 		"amount_minor":       detail.AmountMinor,
 		"currency":           detail.Currency,
@@ -817,6 +830,7 @@ type mcpAddExpenseItemInput struct {
 	SplitMode   string                `json:"split_mode,omitempty"`
 	Splits      []mcpSplitEntry       `json:"splits,omitempty"`
 	Tags        []string              `json:"tags,omitempty"`
+	Metadata    map[string]string     `json:"metadata,omitempty"`
 	Category    string                `json:"category,omitempty"`
 	FXRate      string                `json:"fx_rate,omitempty"`
 	FXRateDate  string                `json:"fx_rate_date,omitempty"`
@@ -869,6 +883,11 @@ func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcp
 		if err != nil {
 			return fail("validation_error", err.Error())
 		}
+	}
+
+	metadata, err := validateMetadata(in.Metadata)
+	if err != nil {
+		return fail("validation_error", err.Error())
 	}
 
 	inputCurr := gctx.groupCurrency
@@ -1007,6 +1026,7 @@ func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcp
 	createIn.Body.Percents = parsedSplits.percents
 	createIn.Body.Shares = parsedSplits.shares
 	createIn.Body.Tags = in.Tags
+	createIn.Body.Metadata = metadata
 	createIn.Body.Category = strings.TrimSpace(in.Category)
 	createIn.Body.Items = items
 	createIn.Body.TaxMinor = taxMinor
@@ -1112,22 +1132,24 @@ func (s *server) mcpAddExpenses(ctx context.Context, _ *mcp.CallToolRequest, in 
 // ---------------------------------------------------------------------------
 
 type mcpUpdateExpenseItemInput struct {
-	ExpenseID   string                `json:"expense_id"`
-	Payee       *string               `json:"payee,omitempty"`
-	Description *string               `json:"description,omitempty"`
-	Date        *string               `json:"date,omitempty"`
-	Amount      json.RawMessage       `json:"amount,omitempty"`
-	Currency    *string               `json:"currency,omitempty"`
-	PaidBy      *string               `json:"paid_by,omitempty"`
-	SplitMode   *string               `json:"split_mode,omitempty"`
-	Splits      []mcpSplitEntry       `json:"splits,omitempty"`
-	Tags        []string              `json:"tags,omitempty"`
-	Category    *string               `json:"category,omitempty"`
-	FXRate      *string               `json:"fx_rate,omitempty"`
-	FXRateDate  *string               `json:"fx_rate_date,omitempty"`
-	Items       []mcpExpenseItemEntry `json:"items,omitempty"`
-	Tax         json.RawMessage       `json:"tax,omitempty"`
-	Tip         json.RawMessage       `json:"tip,omitempty"`
+	ExpenseID      string                `json:"expense_id"`
+	Payee          *string               `json:"payee,omitempty"`
+	Description    *string               `json:"description,omitempty"`
+	Date           *string               `json:"date,omitempty"`
+	Amount         json.RawMessage       `json:"amount,omitempty"`
+	Currency       *string               `json:"currency,omitempty"`
+	PaidBy         *string               `json:"paid_by,omitempty"`
+	SplitMode      *string               `json:"split_mode,omitempty"`
+	Splits         []mcpSplitEntry       `json:"splits,omitempty"`
+	Tags           []string              `json:"tags,omitempty"`
+	MetadataSet    map[string]string     `json:"metadata_set,omitempty"`
+	MetadataRemove []string              `json:"metadata_remove,omitempty"`
+	Category       *string               `json:"category,omitempty"`
+	FXRate         *string               `json:"fx_rate,omitempty"`
+	FXRateDate     *string               `json:"fx_rate_date,omitempty"`
+	Items          []mcpExpenseItemEntry `json:"items,omitempty"`
+	Tax            json.RawMessage       `json:"tax,omitempty"`
+	Tip            json.RawMessage       `json:"tip,omitempty"`
 }
 
 type mcpUpdateExpensesInput struct {
@@ -1180,6 +1202,11 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 	}
 	if outsideWin != nil {
 		return outside(*outsideWin)
+	}
+
+	metaPatch, err := validateMetadataPatch(in.MetadataSet, in.MetadataRemove)
+	if err != nil {
+		return fail("validation_error", err.Error())
 	}
 
 	var patchIn patchExpenseInput
@@ -1303,7 +1330,7 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 	}
 
 	var txOutsideWin *mcpWindowMeta
-	out, err := s.updateExpenseWithGuard(ctx, &patchIn, s.mcpWindowGuard(now, &txOutsideWin))
+	out, err := s.updateExpenseWithGuard(ctx, &patchIn, s.mcpWindowGuard(now, &txOutsideWin), metaPatch)
 	if err != nil {
 		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
 			return outside(*txOutsideWin)
