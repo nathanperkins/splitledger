@@ -710,13 +710,6 @@ export function SettlementDetailView({
                     </div>
                   </div>
                 </button>
-                <div className="ledger-card-adj-footer">
-                  <CopyLinkButton
-                    target={{ kind: 'expense', groupId, expenseId: adj.expense_id }}
-                    iconOnly
-                    ariaLabel={`Copy link to ${adj.kind === 'reversal' ? 'reversal' : 'adjustment'} ${adj.description}`}
-                  />
-                </div>
               </article>
             ))}
 

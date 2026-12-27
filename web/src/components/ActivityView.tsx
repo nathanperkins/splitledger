@@ -35,7 +35,6 @@ import {
   groupActivities,
 } from '../lib/activityGrouping';
 import { formatMinor, formatNum, formatSignedMinor } from '../lib/money';
-import { CopyLinkButton } from './CopyLinkButton';
 import { DateBadge, MonthDivider } from './DateBadge';
 import { UserAvatar } from './UserAvatar';
 import {
@@ -1752,112 +1751,67 @@ function ActivityDetailPanel({
         </p>
       )}
 
-      {(() => {
-        const settlementCheckpointId = isSettlement
-          ? (checkpointsBySettlementId.get(activity.entity_id)?.[0]?.id ?? '')
-          : '';
-        const expenseShareId =
-          !isRecurring &&
-          !isSettlement &&
-          !isImportBatch &&
-          activity.entity_type === 'expense' &&
-          activity.action !== 'bulk_edited' &&
-          activity.entity_id.trim()
-            ? activity.entity_id.trim()
-            : isRefund
-              ? (nonEmptyString(after?.expense_id) ??
-                  nonEmptyString(before?.expense_id) ??
-                  '')
-              : '';
-        const isDeletedRefund =
-          activity.action === 'refund_deleted' || after?.deleted === true;
-        const refundShareId =
-          isRefund && !isDeletedRefund
-            ? (nonEmptyString(after?.refund_id) ??
-                nonEmptyString(before?.refund_id) ??
-                (activity.entity_type === 'refund' ? nonEmptyString(activity.entity_id) : null) ??
-                undefined)
-            : undefined;
-        const shareTarget = settlementCheckpointId
-          ? ({ kind: 'settlement', groupId, checkpointId: settlementCheckpointId } as const)
-          : targetRecurringRuleId
-            ? ({ kind: 'recurring', groupId, ruleId: targetRecurringRuleId } as const)
-            : expenseShareId
-              ? ({
-                  kind: 'expense',
-                  groupId,
-                  expenseId: expenseShareId,
-                  ...(refundShareId ? { refundId: refundShareId } : {}),
-                } as const)
-              : sourceExpenseId
-                ? ({ kind: 'expense', groupId, expenseId: sourceExpenseId } as const)
-                : null;
-        if (!isRecurring && !isSettlement && !shareTarget) {
-          return null;
-        }
-        return (
-          <div className="activity-detail-actions">
-            {sourceExpenseId && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label={`View Expense for ${activity.summary}`}
-                onClick={() => onOpenExpense(sourceExpenseId)}
-              >
-                View Expense
-              </button>
-            )}
-            {isRecurring && targetRecurringRuleId && onOpenRecurring && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                aria-label={`Open recurring rule for ${activity.summary}`}
-                onClick={() => onOpenRecurring(targetRecurringRuleId)}
-              >
-                Open Recurring Rule
-              </button>
-            )}
-            {isRecurring && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label={`View Recurring Bills for ${activity.summary}`}
-                onClick={onViewRecurring}
-              >
-                View Recurring Bills
-              </button>
-            )}
-            {isSettlement && (
-              <>
-                {settlementCheckpointId && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    aria-label={`View Settlement for ${activity.summary}`}
-                    onClick={() => onOpenSettlement(settlementCheckpointId)}
-                  >
-                    View Settlement
-                  </button>
-                )}
+      {(isRecurring || isSettlement) && (
+        <div className="activity-detail-actions">
+          {sourceExpenseId && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={`View Expense for ${activity.summary}`}
+              onClick={() => onOpenExpense(sourceExpenseId)}
+            >
+              View Expense
+            </button>
+          )}
+          {isRecurring && targetRecurringRuleId && onOpenRecurring && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              aria-label={`Open recurring rule for ${activity.summary}`}
+              onClick={() => onOpenRecurring(targetRecurringRuleId)}
+            >
+              Open Recurring Rule
+            </button>
+          )}
+          {isRecurring && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={`View Recurring Bills for ${activity.summary}`}
+              onClick={onViewRecurring}
+            >
+              View Recurring Bills
+            </button>
+          )}
+          {isSettlement && (
+            <>
+              {(checkpointsBySettlementId.get(activity.entity_id)?.[0]?.id ?? '') && (
                 <button
                   type="button"
-                  className="btn btn-sm"
-                  aria-label={`View on Ledger for ${activity.summary}`}
-                  onClick={onViewLedger}
+                  className="btn btn-primary btn-sm"
+                  aria-label={`View Settlement for ${activity.summary}`}
+                  onClick={() => {
+                    const cpId = checkpointsBySettlementId.get(activity.entity_id)?.[0]?.id;
+                    if (cpId) {
+                      onOpenSettlement(cpId);
+                    }
+                  }}
                 >
-                  View on Ledger
+                  View Settlement
                 </button>
-              </>
-            )}
-            {shareTarget && (
-              <CopyLinkButton
-                target={shareTarget}
-                ariaLabel={`Copy link for ${activity.summary}`}
-              />
-            )}
-          </div>
-        );
-      })()}
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={`View on Ledger for ${activity.summary}`}
+                onClick={onViewLedger}
+              >
+                View on Ledger
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -194,19 +194,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             cp_id = ids["checkpointId"]
             rule_id = ids["ruleId"]
 
-            # 1. Ledger open Adjustment card share button
+            # 1. Ledger list view has no share buttons
             page.goto(f"{base_url}/groups/{gid}/ledger", wait_until="networkidle")
-            adj_copy_btn = page.get_by_role("button", name="Copy link to adjustment Share Test Grocery — Weekly groceries").first
-            expect(adj_copy_btn).to_be_visible(timeout=10000)
-            adj_copy_btn.click()
-            adj_bubble = adj_copy_btn.locator("xpath=..").locator(".share-link-tip-bubble")
-            expect(adj_bubble).to_contain_text("Copied")
-            copied_adj = page.evaluate("() => navigator.clipboard.readText()")
-            assert copied_adj == f"{base_url}/groups/{gid}/expenses/{exp_id}", f"adj link = {copied_adj}"
-            adj_bg = adj_copy_btn.evaluate("el => getComputedStyle(el).backgroundColor")
-            assert adj_bg == "rgb(20, 83, 45)", f"copied hover bg mismatch: {adj_bg}"
-            assert_no_horizontal_overflow(page, "ledger-adjustment-desktop")
-            maybe_shot(page, shot_dir, "ledger_adjustment_desktop.png")
+            expect(page.locator(".ledger-card", has_text="Share Test Grocery").first).to_be_visible(timeout=10000)
+            expect(page.locator(".share-link-btn")).to_have_count(0)
+            assert_no_horizontal_overflow(page, "ledger-desktop")
 
             # 2. Expense detail + Refund card share button
             page.goto(f"{base_url}/groups/{gid}/expenses/{exp_id}", wait_until="networkidle")
@@ -237,8 +229,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.goto(copied_rf, wait_until="networkidle")
             expect(page.locator(f"#refund-{rf_id}")).to_have_attribute("data-highlighted", "true")
 
-            # 4. Settlement checkpoint detail share button
+            # 4. Settlement checkpoint detail share button (only top nav, none on settled item cards)
             page.goto(f"{base_url}/groups/{gid}/settlements/{cp_id}", wait_until="networkidle")
+            expect(page.locator(".ledger-card", has_text="Share Test Grocery").first).to_be_visible(timeout=10000)
+            expect(page.locator(".share-link-btn")).to_have_count(1)
             st_copy_btn = page.locator(".settlement-detail-nav .share-link-btn")
             expect(st_copy_btn).to_contain_text("Copy link", timeout=10000)
             st_copy_btn.click()
@@ -250,8 +244,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert_no_horizontal_overflow(page, "settlement-detail-desktop")
             maybe_shot(page, shot_dir, "settlement_detail_desktop.png")
 
-            # 5. Recurring bill detail share button
+            # 5. Recurring bill detail share button (only top nav)
             page.goto(f"{base_url}/groups/{gid}/recurring/{rule_id}", wait_until="networkidle")
+            expect(page.locator(".share-link-btn")).to_have_count(1)
             rec_copy_btn = page.locator(".detail-nav .share-link-btn")
             expect(rec_copy_btn).to_contain_text("Copy link", timeout=10000)
             rec_copy_btn.click()
@@ -259,28 +254,15 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             copied_rec = page.evaluate("() => navigator.clipboard.readText()")
             assert copied_rec == f"{base_url}/groups/{gid}/recurring/{rule_id}", f"recurring link = {copied_rec}"
             assert_no_horizontal_overflow(page, "recurring-detail-desktop")
+            maybe_shot(page, shot_dir, "recurring_detail_desktop.png")
 
-            # 6. Activity detail panel share buttons (exact URLs for refund, settlement, and expense)
+            # 6. Activity list view (including expanded rows) has no share buttons
             page.goto(f"{base_url}/groups/{gid}/activity", wait_until="networkidle")
-            expect(page.locator(".activity-row").first).to_be_visible(timeout=10000)
-
-            def check_activity_share(row_text: str, expected_url: str) -> None:
-                row = page.locator(".activity-row", has_text=row_text).first
-                expect(row).to_be_visible(timeout=10000)
-                toggle = row.locator("button[aria-expanded]").first
-                toggle.click()
-                btn = row.locator(".activity-detail-actions .share-link-btn")
-                expect(btn).to_contain_text("Copy link", timeout=10000)
-                btn.click()
-                expect(btn).to_contain_text("Copied")
-                got = page.evaluate("() => navigator.clipboard.readText()")
-                assert got == expected_url, f"activity ({row_text}) link = {got}, want {expected_url}"
-                # Collapse row before checking the next row.
-                toggle.click()
-
-            check_activity_share("refund", f"{base_url}/groups/{gid}/expenses/{exp_id}?refund={rf_id}")
-            check_activity_share("settled", f"{base_url}/groups/{gid}/settlements/{cp_id}")
-            check_activity_share("added Share Test Grocery", f"{base_url}/groups/{gid}/expenses/{exp_id}")
+            first_row = page.locator(".activity-row").first
+            expect(first_row).to_be_visible(timeout=10000)
+            first_row.locator("button[aria-expanded]").first.click()
+            expect(first_row.locator(".activity-detail-panel")).to_be_visible(timeout=10000)
+            expect(page.locator(".share-link-btn")).to_have_count(0)
 
             # 7. Mobile layout check on expense detail + refund card
             page.set_viewport_size({"width": 390, "height": 844})

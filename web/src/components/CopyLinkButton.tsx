@@ -8,12 +8,10 @@ let lastCopyAnnouncement = '';
 interface CopyLinkButtonProps {
   /** Canonical AppRoute or root-relative path to copy as an absolute URL. */
   target: AppRoute | string;
-  /** Accessible name describing what link is copied (required for icon-only buttons). */
+  /** Accessible name describing what link is copied (used while idle for screen-reader disambiguation). */
   ariaLabel?: string;
   /** Optional visible idle label. Defaults to "Copy link". */
   label?: string;
-  /** When true, renders a compact icon-only button suitable for dense card rows. */
-  iconOnly?: boolean;
   className?: string;
 }
 
@@ -58,7 +56,6 @@ export function CopyLinkButton({
   target,
   ariaLabel,
   label = 'Copy link',
-  iconOnly = false,
   className = '',
 }: CopyLinkButtonProps) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -124,27 +121,17 @@ export function CopyLinkButton({
     <span className={`share-link-wrap${className ? ` ${className}` : ''}`}>
       <button
         type="button"
-        className={`btn btn-sm copy-button share-link-btn${iconOnly ? ' share-link-btn-icon' : ''}`}
+        className="btn btn-sm copy-button share-link-btn"
         data-copied={copyState === 'copied' ? '' : undefined}
         data-failed={copyState === 'failed' ? '' : undefined}
-        aria-label={
-          iconOnly
-            ? ariaLabel || label
-            : !statusText && ariaLabel
-              ? ariaLabel
-              : undefined
-        }
-        title={statusText || (iconOnly ? ariaLabel || label : label)}
+        aria-label={!statusText && ariaLabel ? ariaLabel : undefined}
+        title={statusText || label}
         onClick={handleClick}
       >
         {copyState === 'copied' ? <CheckIcon /> : <LinkIcon />}
-        {!iconOnly && <span>{visibleLabel}</span>}
+        <span>{visibleLabel}</span>
       </button>
-      <span
-        className={`share-link-tip${iconOnly ? ' share-link-tip-bubble' : ' visually-hidden'}`}
-        role="status"
-        aria-live="polite"
-      >
+      <span className="visually-hidden" role="status" aria-live="polite">
         {announcement}
       </span>
     </span>
