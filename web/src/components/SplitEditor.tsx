@@ -5,7 +5,6 @@ import {
   resolveCategoryIcon,
 } from '../lib/categories';
 import {
-  allocateByWeights,
   currencyExponent,
   currencyInputMode,
   currencySymbol,
@@ -19,10 +18,12 @@ import {
   applyGroupDefaultToDraft,
   applyItemAmountInputChange,
   compileSplitDraft,
+  compileStoredItems,
   computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
   isDraftMatchingGroupDefault,
   serializeSplitDraft,
+  switchSplitDraftMode,
   type CompiledSplitPayload,
   type GroupDefaultSplitSpec,
   type SplitDraftItem,
@@ -34,16 +35,470 @@ export {
   applyGroupDefaultToDraft,
   applyItemAmountInputChange,
   compileSplitDraft,
+  compileStoredItems,
   computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
   isDraftMatchingGroupDefault,
   serializeSplitDraft,
+  switchSplitDraftMode,
   type CompiledSplitPayload,
   type GroupDefaultSplitSpec,
   type SplitDraftItem,
   type SplitDraftState,
   type SplitMode,
 };
+
+export interface StoredLineItemsSectionProps {
+  draft: SplitDraftState;
+  onChange: (next: SplitDraftState) => void;
+  amountMinor: number | null;
+  currency?: string;
+  idPrefix: string;
+  modeLabel: string;
+  isPersonal?: boolean;
+  disabled?: boolean;
+  disableReason?: string;
+  categories?: string[];
+  parentCategory?: string;
+  categoryIcons?: Readonly<Record<string, string>>;
+  onSyncTotalMinor?: (totalMinor: number) => void;
+}
+
+export function StoredLineItemsSection({
+  draft,
+  onChange,
+  amountMinor,
+  currency = 'USD',
+  idPrefix,
+  modeLabel,
+  isPersonal = false,
+  disabled = false,
+  disableReason,
+  categories,
+  parentCategory,
+  categoryIcons,
+  onSyncTotalMinor,
+}: StoredLineItemsSectionProps) {
+  const emitChange = (next: SplitDraftState) => {
+    if (!disabled) {
+      onChange(next);
+    }
+  };
+  const symbol = currencySymbol(currency);
+  const step = currencyExponent(currency) === 0 ? '1' : '0.01';
+  const inputMode = currencyInputMode(currency);
+  const zeroInput = minorToInputValue(0, currency);
+  const itemsTotalMinor = draft.includeItems
+    ? computeItemizedGrandTotalMinor(draft, currency)
+    : null;
+  const sectionDisabled = disabled || Boolean(disableReason);
+
+  const clearItems = () => {
+    emitChange({
+      ...draft,
+      includeItems: false,
+      items: [],
+      taxDollars: zeroInput,
+      tipDollars: zeroInput,
+    });
+  };
+
+  if (!draft.includeItems) {
+    return (
+      <div className="stack-xs" style={{ marginTop: '0.25rem' }}>
+        <div className="flex-wrap">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={sectionDisabled}
+            title={disableReason}
+            onClick={() =>
+              emitChange({
+                ...draft,
+                includeItems: true,
+                items:
+                  draft.items.length > 0
+                    ? draft.items
+                    : [
+                        {
+                          key: `item-${Date.now()}-0`,
+                          name: '',
+                          dollars: '',
+                          quantity: '1',
+                          assignedUserIds: [],
+                          category: '',
+                          allocationMode: 'assigned',
+                        },
+                      ],
+              })
+            }
+          >
+            + Add receipt line items (optional)
+          </button>
+          {disableReason && <span className="hint">{disableReason}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  const mismatch =
+    itemsTotalMinor !== null &&
+    amountMinor !== null &&
+    itemsTotalMinor !== amountMinor;
+
+  return (
+    <div
+      className="split-grid"
+      style={{
+        marginTop: '0.35rem',
+        paddingTop: '0.6rem',
+        borderTop: '1px solid var(--color-border)',
+      }}
+    >
+      <div className="flex-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div>
+          <div className="hint" style={{ fontWeight: 650 }}>
+            Receipt Line Items ({draft.items.length})
+          </div>
+          <div className="hint">
+            {isPersonal
+              ? `Saved for tracking, categories, and refunds — personal (${formatMinor(0, currency)} balance impact).`
+              : `Saved for tracking, categories, and refunds — splits via ${modeLabel}.`}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          disabled={disabled}
+          onClick={clearItems}
+        >
+          Clear items
+        </button>
+      </div>
+      {disableReason && <div className="alert alert-warn">{disableReason}</div>}
+
+      {draft.items.map((row, idx) => {
+        const itemLabel = row.name.trim() || `Item ${idx + 1}`;
+        const isProp = row.allocationMode === 'proportional';
+        return (
+          <div key={row.key} className="itemized-row-card">
+            <div className="itemized-row-top">
+              <input
+                type="text"
+                className="input input-compact"
+                placeholder="Item name"
+                aria-label={`Item ${idx + 1} name`}
+                aria-invalid="false"
+                disabled={sectionDisabled}
+                value={row.name}
+                onChange={(e) => {
+                  const next = draft.items.map((r) =>
+                    r.key === row.key ? { ...r, name: e.target.value } : r,
+                  );
+                  emitChange({ ...draft, items: next });
+                }}
+              />
+              <input
+                type="text"
+                inputMode="text"
+                className="input input-compact mono tabular"
+                placeholder={isProp ? `± Total ${symbol}` : `Total ${symbol}`}
+                aria-label={`${itemLabel} line total (${currency})`}
+                aria-invalid="false"
+                disabled={sectionDisabled}
+                value={row.dollars}
+                onChange={(e) => {
+                  const next = draft.items.map((r) =>
+                    r.key === row.key
+                      ? applyItemAmountInputChange(r, e.target.value, currency)
+                      : r,
+                  );
+                  emitChange({ ...draft, items: next });
+                }}
+              />
+              <input
+                type="number"
+                step="1"
+                min="1"
+                className="input input-compact mono tabular"
+                placeholder="Qty"
+                aria-label={`${itemLabel} quantity`}
+                aria-invalid="false"
+                disabled={sectionDisabled}
+                value={row.quantity}
+                onChange={(e) => {
+                  const next = draft.items.map((r) =>
+                    r.key === row.key ? { ...r, quantity: e.target.value } : r,
+                  );
+                  emitChange({ ...draft, items: next });
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                aria-label={`Remove ${itemLabel}`}
+                disabled={disabled}
+                onClick={() => {
+                  const remaining = draft.items.filter((r) => r.key !== row.key);
+                  if (remaining.length === 0) {
+                    clearItems();
+                  } else {
+                    emitChange({ ...draft, items: remaining });
+                  }
+                }}
+              >
+                ×
+              </button>
+            </div>
+            <fieldset className="fieldset-plain">
+              <legend className="visually-hidden">
+                Options for {itemLabel}
+              </legend>
+              <div className="itemized-row-footer">
+                <div className="checkbox-row">
+                  <select
+                    className="input input-compact item-allocation-select"
+                    aria-label={`Allocation mode for ${itemLabel}`}
+                    disabled={sectionDisabled}
+                    value={isProp ? 'proportional' : 'assigned'}
+                    onChange={(e) => {
+                      const nextMode =
+                        e.target.value === 'proportional' ? 'proportional' : 'assigned';
+                      const parentLabel = (parentCategory ?? '').trim() || 'Other';
+                      const next = draft.items.map((r) => {
+                        if (r.key !== row.key) {
+                          return r;
+                        }
+                        const parsedRow = parseSignedDecimalToMinor(r.dollars, currency);
+                        const nextCat =
+                          nextMode === 'proportional' &&
+                          parsedRow !== null &&
+                          parsedRow < 0
+                            ? ''
+                            : nextMode === 'assigned' &&
+                                (r.category ?? '').trim().toLowerCase() ===
+                                  parentLabel.toLowerCase()
+                              ? ''
+                              : r.category;
+                        return {
+                          ...r,
+                          allocationMode: nextMode as 'assigned' | 'proportional',
+                          category: nextCat,
+                          assignedUserIds: [],
+                        };
+                      });
+                      emitChange({ ...draft, items: next });
+                    }}
+                  >
+                    <option value="assigned">Item</option>
+                    <option value="proportional">Proportional (discount/fee)</option>
+                  </select>
+                </div>
+                {categories && categories.length > 0 && (() => {
+                  const parsedRowMinor = isProp
+                    ? parseSignedDecimalToMinor(row.dollars, currency)
+                    : null;
+                  const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
+                  const parentLabel = (parentCategory ?? '').trim() || 'Other';
+                  const rowCat = isNegProp ? '' : (row.category ?? '').trim();
+                  const isArchivedCat =
+                    Boolean(rowCat) &&
+                    !categories.some((c) => c.toLowerCase() === rowCat.toLowerCase());
+                  return (
+                    <select
+                      className="input input-compact item-category-select"
+                      aria-label={`Category for ${itemLabel}`}
+                      disabled={sectionDisabled || isNegProp}
+                      value={rowCat}
+                      onChange={(e) => {
+                        const next = draft.items.map((r) =>
+                          r.key === row.key ? { ...r, category: e.target.value } : r,
+                        );
+                        emitChange({ ...draft, items: next });
+                      }}
+                    >
+                      <option value="">
+                        {isProp
+                          ? 'Spread proportionally'
+                          : `Same as receipt (${parentLabel})`}
+                      </option>
+                      {!isNegProp && isArchivedCat && (
+                        <option value={rowCat}>{rowCat} (archived)</option>
+                      )}
+                      {!isNegProp &&
+                        categories
+                          .filter(
+                            (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
+                          )
+                          .map((cat) => (
+                            <option key={cat} value={cat}>
+                              {resolveCategoryIcon(cat, categoryIcons)} {cat}
+                            </option>
+                          ))}
+                    </select>
+                  );
+                })()}
+              </div>
+            </fieldset>
+          </div>
+        );
+      })}
+
+      <div className="flex-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div className="flex-wrap">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={sectionDisabled}
+            onClick={() =>
+              emitChange({
+                ...draft,
+                items: [
+                  ...draft.items,
+                  {
+                    key: `item-${Date.now()}-${draft.items.length}`,
+                    name: '',
+                    dollars: '',
+                    quantity: '1',
+                    assignedUserIds: [],
+                    category: '',
+                    allocationMode: 'assigned',
+                  },
+                ],
+              })
+            }
+          >
+            + Add Line Item
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={sectionDisabled}
+            onClick={() =>
+              emitChange({
+                ...draft,
+                items: [
+                  ...draft.items,
+                  {
+                    key: `item-${Date.now()}-${draft.items.length}`,
+                    name: '',
+                    dollars: '',
+                    quantity: '1',
+                    assignedUserIds: [],
+                    category: '',
+                    allocationMode: 'proportional',
+                  },
+                ],
+              })
+            }
+          >
+            + Add Discount / Fee
+          </button>
+        </div>
+        <div className="flex-wrap">
+          <label className="hint" htmlFor={`${idPrefix}-stored-tax`}>
+            Tax {symbol}
+          </label>
+          <input
+            id={`${idPrefix}-stored-tax`}
+            type="number"
+            inputMode={inputMode}
+            step={step}
+            min="0"
+            className="input input-compact mono tabular"
+            style={{ inlineSize: '5.5rem' }}
+            aria-invalid="false"
+            disabled={sectionDisabled}
+            value={draft.taxDollars}
+            onChange={(e) => emitChange({ ...draft, taxDollars: e.target.value })}
+          />
+          <label className="hint" htmlFor={`${idPrefix}-stored-tip`}>
+            Tip {symbol}
+          </label>
+          <input
+            id={`${idPrefix}-stored-tip`}
+            type="number"
+            inputMode={inputMode}
+            step={step}
+            min="0"
+            className="input input-compact mono tabular"
+            style={{ inlineSize: '5.5rem' }}
+            aria-invalid="false"
+            disabled={sectionDisabled}
+            value={draft.tipDollars}
+            onChange={(e) => emitChange({ ...draft, tipDollars: e.target.value })}
+          />
+        </div>
+      </div>
+
+      {categories && categories.length > 0 && (() => {
+        const taxM = parseDecimalToMinor(draft.taxDollars || '0', currency) ?? 0;
+        const tipM = parseDecimalToMinor(draft.tipDollars || '0', currency) ?? 0;
+        const parsedSliceItems = draft.items.map((r) => {
+          const isProp = r.allocationMode === 'proportional';
+          return {
+            amountMinor:
+              (isProp
+                ? parseSignedDecimalToMinor(r.dollars || '0', currency)
+                : parseDecimalToMinor(r.dollars || '0', currency)) ?? 0,
+            category: r.category,
+            allocationMode: (isProp ? 'proportional' : 'assigned') as
+              | 'assigned'
+              | 'proportional',
+          };
+        });
+        const mixed = computeDraftCategoryBreakdown(
+          parsedSliceItems,
+          taxM,
+          tipM,
+          parentCategory,
+        );
+        if (mixed.length <= 1) {
+          return null;
+        }
+        return (
+          <div className="mixed-category-summary hint tabular" aria-live="polite">
+            <strong>{mixed.length} categories:</strong>{' '}
+            {mixed
+              .map(
+                (sl) =>
+                  `${resolveCategoryIcon(sl.category, categoryIcons)} ${sl.category} ${formatMinor(sl.amount_minor, currency)}`,
+              )
+              .join(', ')}
+          </div>
+        );
+      })()}
+
+      {itemsTotalMinor !== null && (
+        <div
+          className="flex-between"
+          style={{ gap: '0.5rem', flexWrap: 'wrap' }}
+          aria-live="polite"
+        >
+          <span className={`hint tabular ${mismatch ? 'tone-neg' : ''}`}>
+            Items + tax + tip:{' '}
+            <strong>{formatMinor(itemsTotalMinor, currency)}</strong>
+            {amountMinor !== null && !mismatch
+              ? ` (matches expense total)`
+              : ''}
+          </span>
+          {itemsTotalMinor > 0 &&
+            amountMinor !== itemsTotalMinor &&
+            onSyncTotalMinor &&
+            !sectionDisabled && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onSyncTotalMinor(itemsTotalMinor)}
+              >
+                Sync total to {formatMinor(itemsTotalMinor, currency)}
+              </button>
+            )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface SplitEditorProps {
   members: GroupMemberDTO[];
@@ -62,6 +517,11 @@ interface SplitEditorProps {
   parentCategory?: string;
   categoryIcons?: Readonly<Record<string, string>>;
   groupDefaultSplit?: GroupDefaultSplitSpec;
+  allowNonItemizedItems?: boolean;
+  disableNonItemizedItems?: boolean;
+  disableNonItemizedItemsReason?: string;
+  hadInitialItems?: boolean;
+  onSyncTotalMinor?: (totalMinor: number) => void;
 }
 
 export function SplitEditor({
@@ -81,6 +541,11 @@ export function SplitEditor({
   parentCategory,
   categoryIcons,
   groupDefaultSplit,
+  allowNonItemizedItems = false,
+  disableNonItemizedItems = false,
+  disableNonItemizedItemsReason,
+  hadInitialItems = false,
+  onSyncTotalMinor,
 }: SplitEditorProps) {
   const [autoSwitchNote, setAutoSwitchNote] = useState('');
   const emitChange = (next: SplitDraftState) => {
@@ -103,7 +568,14 @@ export function SplitEditor({
     members.find((m) => m.id === paidByUserId)?.name ??
     members[0]?.name ??
     'payer';
-  const compiled = compileSplitDraft(draft, members, amountMinor, currency, paidByUserId);
+  const compiled = compileSplitDraft(
+    draft,
+    members,
+    amountMinor,
+    currency,
+    paidByUserId,
+    { hadInitialItems },
+  );
   const matchesGroupDefault = groupDefaultSplit
     ? isDraftMatchingGroupDefault(draft, members, groupDefaultSplit)
     : false;
@@ -112,20 +584,7 @@ export function SplitEditor({
     if (disabled || (mode === 'itemized' && disableItemized)) {
       return;
     }
-    const memberIds = members.map((m) => m.id);
-    if (mode === 'exact' && amountMinor && amountMinor > 0) {
-      const alloc = allocateByWeights(
-        amountMinor,
-        Object.fromEntries(memberIds.map((id) => [id, 1])),
-      );
-      const exacts: Record<string, string> = {};
-      for (const id of memberIds) {
-        exacts[id] = minorToInputValue(alloc[id] ?? 0, currency);
-      }
-      emitChange({ ...draft, mode, exacts });
-      return;
-    }
-    emitChange({ ...draft, mode });
+    emitChange(switchSplitDraftMode(draft, mode, members, { amountMinor, currency }));
   };
 
   const setPercentValue = (userId: string, val: string) => {
@@ -683,6 +1142,24 @@ export function SplitEditor({
         </div>
       )}
 
+      {allowNonItemizedItems && draft.mode !== 'itemized' && (
+        <StoredLineItemsSection
+          draft={draft}
+          onChange={emitChange}
+          amountMinor={amountMinor}
+          currency={currency}
+          idPrefix={idPrefix}
+          modeLabel={modeLabels[draft.mode]}
+          isPersonal={draft.mode === 'personal'}
+          disabled={disabled}
+          disableReason={disableNonItemizedItems ? disableNonItemizedItemsReason : undefined}
+          categories={categories}
+          parentCategory={parentCategory}
+          categoryIcons={categoryIcons}
+          onSyncTotalMinor={onSyncTotalMinor}
+        />
+      )}
+
       {!(hideItemizedBody && draft.mode === 'itemized') && (
         draft.mode === 'personal' ? (
           compiled.error && amountMinor !== null ? (
@@ -694,7 +1171,7 @@ export function SplitEditor({
               100% assigned to {payerName} · {formatMinor(0, currency)} balance impact
             </div>
           )
-        ) : compiled.breakdown ? (
+        ) : compiled.breakdown && !compiled.error ? (
           <div className="split-summary-box tabular">
             {members
               .filter(

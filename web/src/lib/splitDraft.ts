@@ -36,6 +36,7 @@ export interface SplitDraftState {
   items: SplitDraftItem[];
   taxDollars: string;
   tipDollars: string;
+  includeItems?: boolean;
 }
 
 export interface GroupDefaultSplitSpec {
@@ -44,28 +45,36 @@ export interface GroupDefaultSplitSpec {
   label: string;
 }
 
+function hasMeaningfulDraftItems(items: SplitDraftItem[]): boolean {
+  return items.some((r) => r.name.trim() !== '' || r.dollars.trim() !== '');
+}
+
 /** Stable serialization of a split draft (ignores ephemeral item keys and map ordering). */
 export function serializeSplitDraft(draft: SplitDraftState): string {
   const sortRecord = (rec: Record<string, string>) =>
     Object.keys(rec)
       .sort()
       .map((k) => [k, (rec[k] ?? '').trim()]);
+  const trackItems = draft.mode === 'itemized' || Boolean(draft.includeItems);
   return JSON.stringify({
     mode: draft.mode,
     participants: [...draft.participants].sort(),
     percents: sortRecord(draft.percents),
     exacts: sortRecord(draft.exacts),
     shares: sortRecord(draft.shares),
-    items: draft.items.map((it) => ({
-      name: it.name,
-      dollars: it.dollars,
-      quantity: it.quantity,
-      assignedUserIds: [...it.assignedUserIds].sort(),
-      category: (it.category ?? '').trim(),
-      allocationMode: it.allocationMode ?? 'assigned',
-    })),
-    taxDollars: draft.taxDollars.trim(),
-    tipDollars: draft.tipDollars.trim(),
+    includeItems: Boolean(draft.includeItems),
+    items: trackItems
+      ? draft.items.map((it) => ({
+          name: it.name,
+          dollars: it.dollars,
+          quantity: it.quantity,
+          assignedUserIds: [...it.assignedUserIds].sort(),
+          category: (it.category ?? '').trim(),
+          allocationMode: it.allocationMode ?? 'assigned',
+        }))
+      : [],
+    taxDollars: trackItems ? draft.taxDollars.trim() : '',
+    tipDollars: trackItems ? draft.tipDollars.trim() : '',
   });
 }
 
@@ -131,29 +140,29 @@ export function createInitialSplitDraft(
         : zeroInput;
   }
 
-  const items: SplitDraftItem[] =
-    options.items && options.items.length > 0
-      ? options.items.map((it, idx) => ({
-          id: it.id || undefined,
-          key: it.id || `item-${idx}`,
-          name: it.name,
-          dollars: minorToInputValue(it.amount_minor, cur),
-          quantity: String(it.quantity),
-          assignedUserIds: [...it.assigned_user_ids],
-          category: it.category ?? '',
-          allocationMode: it.allocation_mode === 'proportional' ? 'proportional' : 'assigned',
-        }))
-      : [
-          {
-            key: `item-${Date.now()}`,
-            name: '',
-            dollars: '',
-            quantity: '1',
-            assignedUserIds: memberIds.slice(),
-            category: '',
-            allocationMode: 'assigned',
-          },
-        ];
+  const hasInitialItems = Boolean(options.items && options.items.length > 0);
+  const items: SplitDraftItem[] = hasInitialItems
+    ? options.items!.map((it, idx) => ({
+        id: it.id || undefined,
+        key: it.id || `item-${idx}`,
+        name: it.name,
+        dollars: minorToInputValue(it.amount_minor, cur),
+        quantity: String(it.quantity),
+        assignedUserIds: [...it.assigned_user_ids],
+        category: it.category ?? '',
+        allocationMode: it.allocation_mode === 'proportional' ? 'proportional' : 'assigned',
+      }))
+    : [
+        {
+          key: `item-${Date.now()}`,
+          name: '',
+          dollars: '',
+          quantity: '1',
+          assignedUserIds: memberIds.slice(),
+          category: '',
+          allocationMode: 'assigned',
+        },
+      ];
 
   return {
     mode: defaultMode,
@@ -164,6 +173,87 @@ export function createInitialSplitDraft(
     items,
     taxDollars: options.taxMinor ? minorToInputValue(options.taxMinor, cur) : zeroInput,
     tipDollars: options.tipMinor ? minorToInputValue(options.tipMinor, cur) : zeroInput,
+    includeItems: hasInitialItems,
+  };
+}
+
+/** Transitions a split draft to another mode while preserving meaningful line items cleanly. */
+export function switchSplitDraftMode(
+  draft: SplitDraftState,
+  nextMode: SplitMode,
+  members: GroupMemberDTO[],
+  options: { amountMinor?: number | null; currency?: string } = {},
+): SplitDraftState {
+  const memberIds = members.map((m) => m.id);
+  const cur = options.currency ?? 'USD';
+  const zeroInput = minorToInputValue(0, cur);
+
+  let nextExacts = draft.exacts;
+  if (nextMode === 'exact' && options.amountMinor && options.amountMinor > 0) {
+    const alloc = allocateByWeights(
+      options.amountMinor,
+      Object.fromEntries(memberIds.map((id) => [id, 1])),
+    );
+    const exacts: Record<string, string> = {};
+    for (const id of memberIds) {
+      exacts[id] = minorToInputValue(alloc[id] ?? 0, cur);
+    }
+    nextExacts = exacts;
+  }
+
+  let nextItems = draft.items;
+  let nextIncludeItems = Boolean(draft.includeItems);
+  let nextTaxDollars = draft.taxDollars;
+  let nextTipDollars = draft.tipDollars;
+
+  if (draft.mode === 'itemized' && nextMode !== 'itemized') {
+    const hasItems = hasMeaningfulDraftItems(draft.items);
+    const taxMinor = parseDecimalToMinor(draft.taxDollars || '0', cur) ?? 0;
+    const tipMinor = parseDecimalToMinor(draft.tipDollars || '0', cur) ?? 0;
+    if (hasItems || taxMinor > 0 || tipMinor > 0) {
+      nextIncludeItems = hasItems;
+      if (!hasItems) {
+        nextItems = [];
+        nextTaxDollars = zeroInput;
+        nextTipDollars = zeroInput;
+      }
+    } else {
+      nextIncludeItems = false;
+      nextItems = [];
+      nextTaxDollars = zeroInput;
+      nextTipDollars = zeroInput;
+    }
+  } else if (draft.mode !== 'itemized' && nextMode === 'itemized') {
+    if (draft.items.length === 0) {
+      nextItems = [
+        {
+          key: `item-${Date.now()}`,
+          name: '',
+          dollars: '',
+          quantity: '1',
+          assignedUserIds: memberIds.slice(),
+          category: '',
+          allocationMode: 'assigned',
+        },
+      ];
+    } else {
+      nextItems = draft.items.map((r) =>
+        r.allocationMode === 'proportional' || r.assignedUserIds.length > 0
+          ? r
+          : { ...r, assignedUserIds: memberIds.slice() },
+      );
+    }
+    nextIncludeItems = hasMeaningfulDraftItems(nextItems);
+  }
+
+  return {
+    ...draft,
+    mode: nextMode,
+    exacts: nextExacts,
+    items: nextItems,
+    taxDollars: nextTaxDollars,
+    tipDollars: nextTipDollars,
+    includeItems: nextIncludeItems,
   };
 }
 
@@ -225,25 +315,32 @@ export function isDraftMatchingGroupDefault(
   return true;
 }
 
-/** Resets split mode and rule weights to the group default while preserving draft line items. */
+/** Resets split mode and rule weights to the group default while preserving meaningful line items. */
 export function applyGroupDefaultToDraft(
   draft: SplitDraftState,
   members: GroupMemberDTO[],
   groupDefault: GroupDefaultSplitSpec,
   options: { amountMinor?: number | null; currency?: string } = {},
 ): SplitDraftState {
+  const cur = options.currency ?? 'USD';
+  const zeroInput = minorToInputValue(0, cur);
   const next = createInitialSplitDraft(members, groupDefault.mode, {
     participants: groupDefault.config.participants,
     percents: groupDefault.config.percents,
     shares: groupDefault.config.shares,
     amountMinor: options.amountMinor ?? undefined,
-    currency: options.currency,
+    currency: cur,
   });
+  const preserveItems =
+    draft.mode === 'itemized'
+      ? hasMeaningfulDraftItems(draft.items)
+      : Boolean(draft.includeItems);
   return {
     ...next,
-    items: draft.items,
-    taxDollars: draft.taxDollars,
-    tipDollars: draft.tipDollars,
+    includeItems: preserveItems,
+    items: preserveItems ? draft.items : [],
+    taxDollars: preserveItems ? draft.taxDollars : zeroInput,
+    tipDollars: preserveItems ? draft.tipDollars : zeroInput,
   };
 }
 
@@ -306,6 +403,97 @@ export function computeItemizedGrandTotalMinor(
   return total + tax + tip;
 }
 
+/**
+ * Validates and compiles stored line items (plus tax/tip) for non-itemized split modes.
+ * Always emits assigned_user_ids: [] so personal and rule-split expenses stay valid on the API.
+ */
+export function compileStoredItems(
+  draft: SplitDraftState,
+  currency = 'USD',
+): {
+  items?: ExpenseItemDTO[];
+  taxMinor?: number;
+  tipMinor?: number;
+  itemsTotalMinor?: number;
+  error?: string;
+} {
+  if (draft.items.length === 0) {
+    return { error: 'Add at least one line item or clear line items.' };
+  }
+  const compiledItems: ExpenseItemDTO[] = [];
+  let assignedSum = 0;
+  let propItemsSum = 0;
+  let hasProportional = false;
+
+  for (const row of draft.items) {
+    const name = row.name.trim();
+    if (!name) {
+      return { error: 'Every line item needs a name.' };
+    }
+    const allocMode = row.allocationMode === 'proportional' ? 'proportional' : 'assigned';
+    const lineMinor = parseSignedDecimalToMinor(row.dollars, currency);
+    if (lineMinor === null) {
+      return { error: `Invalid line total for "${name}".` };
+    }
+    if (allocMode === 'assigned' && lineMinor < 0) {
+      return {
+        error: `Negative amounts are only supported on proportional items ("${name}"). Switch allocation mode to Proportional or enter a non-negative amount.`,
+      };
+    }
+    const qtyRaw = row.quantity.trim();
+    if (!/^\d+$/.test(qtyRaw)) {
+      return { error: `Quantity for "${name}" must be a positive whole number.` };
+    }
+    const qty = Number.parseInt(qtyRaw, 10);
+    if (!Number.isSafeInteger(qty) || qty < 1) {
+      return { error: `Quantity for "${name}" must be at least 1.` };
+    }
+    const itemCat = (row.category ?? '').trim();
+    if (allocMode === 'proportional') {
+      if (lineMinor < 0 && itemCat) {
+        return { error: `Negative proportional item "${name}" cannot have an explicit category.` };
+      }
+      hasProportional = true;
+      propItemsSum += lineMinor;
+      compiledItems.push({
+        ...(row.id ? { id: row.id } : {}),
+        name,
+        amount_minor: lineMinor,
+        quantity: qty,
+        assigned_user_ids: [],
+        ...(itemCat ? { category: itemCat } : {}),
+        allocation_mode: 'proportional',
+      });
+    } else {
+      assignedSum += lineMinor;
+      compiledItems.push({
+        ...(row.id ? { id: row.id } : {}),
+        name,
+        amount_minor: lineMinor,
+        quantity: qty,
+        assigned_user_ids: [],
+        ...(itemCat ? { category: itemCat } : {}),
+        allocation_mode: 'assigned',
+      });
+    }
+  }
+  if (hasProportional && assignedSum <= 0) {
+    return { error: 'Proportional items require regular line items with a positive subtotal.' };
+  }
+  const taxMinor = parseDecimalToMinor(draft.taxDollars || '0', currency);
+  const tipMinor = parseDecimalToMinor(draft.tipDollars || '0', currency);
+  if (taxMinor === null || tipMinor === null) {
+    return { error: 'Tax and tip must be valid non-negative amounts.' };
+  }
+  const itemsTotalMinor = assignedSum + propItemsSum + taxMinor + tipMinor;
+  return {
+    items: compiledItems,
+    taxMinor,
+    tipMinor,
+    itemsTotalMinor,
+  };
+}
+
 export interface CompiledSplitPayload {
   split_mode: SplitMode;
   amount_minor?: number;
@@ -324,14 +512,67 @@ export function compileSplitDraft(
   amountMinor: number | null,
   currency = 'USD',
   paidByUserId?: string,
+  options: { hadInitialItems?: boolean } = {},
 ): {
   payload?: CompiledSplitPayload;
   totalMinor?: number;
   breakdown?: Record<string, number>;
+  itemsTotalMinor?: number;
+  itemsMismatch?: boolean;
   error?: string;
 } {
   const memberIds = members.map((m) => m.id);
   const zeroStr = formatMinor(0, currency);
+
+  const attachNonItemizedItems = (base: {
+    payload: CompiledSplitPayload;
+    totalMinor: number;
+    breakdown: Record<string, number>;
+  }) => {
+    if (draft.includeItems) {
+      const stored = compileStoredItems(draft, currency);
+      if (stored.error || !stored.items) {
+        return {
+          totalMinor: base.totalMinor,
+          breakdown: base.breakdown,
+          error: stored.error ?? 'Invalid line items.',
+        };
+      }
+      if (stored.itemsTotalMinor !== base.totalMinor) {
+        return {
+          totalMinor: base.totalMinor,
+          breakdown: base.breakdown,
+          itemsTotalMinor: stored.itemsTotalMinor,
+          itemsMismatch: true,
+          error: `Line items + tax + tip (${formatMinor(stored.itemsTotalMinor ?? 0, currency)}) must equal expense total (${formatMinor(base.totalMinor, currency)}).`,
+        };
+      }
+      return {
+        payload: {
+          ...base.payload,
+          items: stored.items,
+          tax_minor: stored.taxMinor ?? 0,
+          tip_minor: stored.tipMinor ?? 0,
+        },
+        totalMinor: base.totalMinor,
+        breakdown: base.breakdown,
+        itemsTotalMinor: stored.itemsTotalMinor,
+      };
+    }
+    if (options.hadInitialItems) {
+      return {
+        payload: {
+          ...base.payload,
+          items: [],
+          tax_minor: 0,
+          tip_minor: 0,
+        },
+        totalMinor: base.totalMinor,
+        breakdown: base.breakdown,
+      };
+    }
+    return base;
+  };
 
   if (draft.mode === 'personal') {
     if (amountMinor === null || amountMinor <= 0) {
@@ -339,14 +580,14 @@ export function compileSplitDraft(
     }
     const payerId =
       paidByUserId && memberIds.includes(paidByUserId) ? paidByUserId : memberIds[0];
-    return {
+    return attachNonItemizedItems({
       payload: {
         split_mode: 'personal',
         amount_minor: amountMinor,
       },
       totalMinor: amountMinor,
       breakdown: payerId ? { [payerId]: amountMinor } : {},
-    };
+    });
   }
 
   if (draft.mode === 'equal') {
@@ -357,7 +598,7 @@ export function compileSplitDraft(
       return { error: `Enter an amount greater than ${zeroStr}.` };
     }
     const weights = Object.fromEntries(draft.participants.map((id) => [id, 1]));
-    return {
+    return attachNonItemizedItems({
       payload: {
         split_mode: 'equal',
         amount_minor: amountMinor,
@@ -365,7 +606,7 @@ export function compileSplitDraft(
       },
       totalMinor: amountMinor,
       breakdown: allocateByWeights(amountMinor, weights),
-    };
+    });
   }
 
   if (draft.mode === 'percent') {
@@ -387,11 +628,11 @@ export function compileSplitDraft(
         error: `Percentages sum to ${formatNum(sum)}% — must equal 100% (±0.05%).`,
       };
     }
-    return {
+    return attachNonItemizedItems({
       payload: { split_mode: 'percent', amount_minor: amountMinor, percents },
       totalMinor: amountMinor,
       breakdown: allocateByWeights(amountMinor, percents),
-    };
+    });
   }
 
   if (draft.mode === 'exact') {
@@ -418,7 +659,7 @@ export function compileSplitDraft(
         error: `Exact splits total ${formatMinor(sum, currency)} — must equal ${formatMinor(amountMinor, currency)}.`,
       };
     }
-    return {
+    return attachNonItemizedItems({
       payload: {
         split_mode: 'exact',
         amount_minor: amountMinor,
@@ -426,7 +667,7 @@ export function compileSplitDraft(
       },
       totalMinor: amountMinor,
       breakdown: exactMinor,
-    };
+    });
   }
 
   if (draft.mode === 'shares') {
@@ -448,11 +689,11 @@ export function compileSplitDraft(
     if (sum <= 0) {
       return { error: 'At least one member must have a positive share weight.' };
     }
-    return {
+    return attachNonItemizedItems({
       payload: { split_mode: 'shares', amount_minor: amountMinor, shares },
       totalMinor: amountMinor,
       breakdown: allocateByWeights(amountMinor, shares),
-    };
+    });
   }
 
   // itemized

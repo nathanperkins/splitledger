@@ -49,10 +49,13 @@ import {
 import { ModalDialog } from './ModalDialog';
 import {
   compileSplitDraft,
+  compileStoredItems,
   computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
   serializeSplitDraft,
   SplitEditor,
+  StoredLineItemsSection,
+  switchSplitDraftMode,
   type SplitDraftState,
   type SplitMode,
 } from './SplitEditor';
@@ -547,7 +550,36 @@ function AddExpenseForm({
         ? { fx_rate: manualRate.trim(), fx_rate_date: expenseDate }
         : {};
 
+    if (isForeign && !itemized && splitDraft.includeItems) {
+      setMoreOptionsOpen(true);
+      setError(`Clear line items before using a foreign currency (line items are only supported in ${groupCurrency}).`);
+      return;
+    }
+
     if (!overrideSplit) {
+      let storedItemsPayload:
+        | { items: NonNullable<ReturnType<typeof compileStoredItems>['items']>; tax_minor: number; tip_minor: number }
+        | undefined;
+      if (splitDraft.includeItems && !isForeign) {
+        const stored = compileStoredItems(splitDraft, groupCurrency);
+        if (stored.error || !stored.items) {
+          setMoreOptionsOpen(true);
+          setError(stored.error ?? 'Invalid line items.');
+          return;
+        }
+        if (stored.itemsTotalMinor !== canonicalAmountMinor) {
+          setMoreOptionsOpen(true);
+          setError(
+            `Line items + tax + tip (${formatMinor(stored.itemsTotalMinor ?? 0, groupCurrency)}) must equal expense total (${formatMinor(canonicalAmountMinor ?? 0, groupCurrency)}).`,
+          );
+          return;
+        }
+        storedItemsPayload = {
+          items: stored.items,
+          tax_minor: stored.taxMinor ?? 0,
+          tip_minor: stored.tipMinor ?? 0,
+        };
+      }
       submittingRef.current = true;
       setSubmitting(true);
       try {
@@ -567,6 +599,7 @@ function AddExpenseForm({
           currency,
           ...fxPayload,
           paid_by_user_id: paidBy,
+          ...(storedItemsPayload ?? {}),
           comment: comment.trim() || undefined,
           repeat_monthly: !isForeign && repeatMonthly ? true : undefined,
           recurring_frequency: !isForeign && repeatMonthly ? repeatFrequency : undefined,
@@ -679,7 +712,16 @@ function AddExpenseForm({
       return;
     }
 
+    if (isForeign && !itemized && splitDraft.includeItems) {
+      setMoreOptionsOpen(true);
+      setError(`Clear line items before using a foreign currency (line items are only supported in ${groupCurrency}).`);
+      return;
+    }
+
     let compiledPayload: ReturnType<typeof compileSplitDraft>['payload'] | null = null;
+    let storedItemsReplacePayload:
+      | { items: NonNullable<ReturnType<typeof compileStoredItems>['items']>; tax_minor: number; tip_minor: number }
+      | null = null;
     if (overrideSplit) {
       const compiled = compileSplitDraft(
         splitDraft,
@@ -694,6 +736,25 @@ function AddExpenseForm({
         return;
       }
       compiledPayload = compiled.payload;
+    } else if (splitDraft.includeItems && !isForeign) {
+      const stored = compileStoredItems(splitDraft, groupCurrency);
+      if (stored.error || !stored.items) {
+        setMoreOptionsOpen(true);
+        setError(stored.error ?? 'Invalid line items.');
+        return;
+      }
+      if (stored.itemsTotalMinor !== canonicalAmountMinor) {
+        setMoreOptionsOpen(true);
+        setError(
+          `Line items + tax + tip (${formatMinor(stored.itemsTotalMinor ?? 0, groupCurrency)}) must equal expense total (${formatMinor(canonicalAmountMinor ?? 0, groupCurrency)}).`,
+        );
+        return;
+      }
+      storedItemsReplacePayload = {
+        items: stored.items,
+        tax_minor: stored.taxMinor ?? 0,
+        tip_minor: stored.tipMinor ?? 0,
+      };
     }
 
     const compiledMeta = compileMetadataDraft(metadataPairs);
@@ -785,6 +846,11 @@ function AddExpenseForm({
           patchBody.shares = group.default_split_config.shares;
         }
         splitLabel = defMode ?? 'equal';
+      }
+      if (!compiledPayload && storedItemsReplacePayload) {
+        patchBody.items = storedItemsReplacePayload.items;
+        patchBody.tax_minor = storedItemsReplacePayload.tax_minor;
+        patchBody.tip_minor = storedItemsReplacePayload.tip_minor;
       }
 
       const paidByName =
@@ -941,6 +1007,11 @@ function AddExpenseForm({
   }
   if (overrideSplit) {
     moreOptionsSummaryItems.push(isItemized ? 'itemized split' : 'custom split');
+  }
+  if (!isItemized && splitDraft.includeItems && splitDraft.items.length > 0) {
+    moreOptionsSummaryItems.push(
+      `${splitDraft.items.length} ${splitDraft.items.length === 1 ? 'item' : 'items'}`,
+    );
   }
   if (comment.trim() !== '') {
     moreOptionsSummaryItems.push('comment');
@@ -1251,7 +1322,23 @@ function AddExpenseForm({
                 <input
                   type="checkbox"
                   checked={overrideSplit}
-                  onChange={(e) => setOverrideSplit(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setOverrideSplit(checked);
+                    if (!checked && splitDraft.mode === 'itemized') {
+                      const defMode = (group.default_split_mode || 'equal') as SplitMode;
+                      const prevTotal = computeItemizedGrandTotalMinor(splitDraft, groupCurrency);
+                      if (!isForeign && prevTotal !== null && prevTotal > 0) {
+                        setAmountDollars(minorToInputValue(prevTotal, groupCurrency));
+                      }
+                      setSplitDraft((prev) =>
+                        switchSplitDraftMode(prev, defMode, group.members, {
+                          amountMinor: prevTotal ?? canonicalAmountMinor,
+                          currency: groupCurrency,
+                        }),
+                      );
+                    }
+                  }}
                 />
                 <span>
                   Override group default split ({defaultSplitRatioLabel(group)})
@@ -1259,7 +1346,7 @@ function AddExpenseForm({
               </label>
             </div>
 
-            {overrideSplit && (
+            {overrideSplit ? (
               <SplitEditor
                 members={group.members}
                 draft={splitDraft}
@@ -1273,6 +1360,34 @@ function AddExpenseForm({
                 categories={group.categories}
                 parentCategory={category || suggestedCategory || 'Other'}
                 categoryIcons={group.category_icons}
+                allowNonItemizedItems
+                disableNonItemizedItems={isForeign}
+                disableNonItemizedItemsReason={`Line items are only available in the group's primary currency (${groupCurrency}).`}
+                onSyncTotalMinor={(m) =>
+                  setAmountDollars(minorToInputValue(m, groupCurrency))
+                }
+              />
+            ) : (
+              <StoredLineItemsSection
+                draft={splitDraft}
+                onChange={setSplitDraft}
+                amountMinor={canonicalAmountMinor}
+                currency={groupCurrency}
+                idPrefix="add-exp-stored"
+                modeLabel={defaultSplitRatioLabel(group)}
+                isPersonal={false}
+                disabled={submitting}
+                disableReason={
+                  isForeign
+                    ? `Line items are only available in the group's primary currency (${groupCurrency}).`
+                    : undefined
+                }
+                categories={group.categories}
+                parentCategory={category || suggestedCategory || 'Other'}
+                categoryIcons={group.category_icons}
+                onSyncTotalMinor={(m) =>
+                  setAmountDollars(minorToInputValue(m, groupCurrency))
+                }
               />
             )}
 
