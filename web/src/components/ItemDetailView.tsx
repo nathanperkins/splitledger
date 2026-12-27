@@ -5,6 +5,7 @@ import {
   type EditPreviewResponse,
   type ExpenseDetailDTO,
   type ExpenseEditFields,
+  type GroupDetailDTO,
   type GroupMemberDTO,
   type RecurringRuleDTO,
 } from '../api/client';
@@ -52,6 +53,7 @@ import {
   createInitialSplitDraft,
   serializeSplitDraft,
   SplitEditor,
+  type GroupDefaultSplitSpec,
   type SplitDraftState,
   type SplitMode,
 } from './SplitEditor';
@@ -64,6 +66,9 @@ interface ItemDetailViewProps {
   members: GroupMemberDTO[];
   groupCategories: string[];
   groupCategoryIcons?: Record<string, string>;
+  groupDefaultSplitMode?: GroupDetailDTO['default_split_mode'];
+  groupDefaultSplitConfig?: GroupDetailDTO['default_split_config'];
+  groupDefaultSplitLabel?: string;
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
   recurringRules?: RecurringRuleDTO[];
@@ -279,6 +284,9 @@ export function ItemDetailView({
   members,
   groupCategories,
   groupCategoryIcons,
+  groupDefaultSplitMode,
+  groupDefaultSplitConfig,
+  groupDefaultSplitLabel,
   suggestedTags = [],
   suggestedMetadataKeys = [],
   recurringRules = [],
@@ -1677,20 +1685,46 @@ export function ItemDetailView({
               disabled={saving}
             />
 
-            <SplitEditor
-              members={members}
-              draft={editSplit}
-              onChange={setEditSplit}
-              amountMinor={editAmountMinor}
-              currency={groupCurrency}
-              paidByUserId={editPaidBy}
-              idPrefix="edit-split"
-              disableItemized={editIsForeign}
-              disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
-              categories={categoryList}
-              parentCategory={editCategory || detail.category || 'Other'}
-              categoryIcons={groupCategoryIcons}
-            />
+            {(() => {
+              const groupDefaultSplit: GroupDefaultSplitSpec | undefined =
+                groupDefaultSplitMode && groupDefaultSplitConfig
+                  ? {
+                      mode: groupDefaultSplitMode,
+                      config: groupDefaultSplitConfig,
+                      label: groupDefaultSplitLabel || groupDefaultSplitMode,
+                    }
+                  : undefined;
+              const handleEditSplitChange = (next: SplitDraftState) => {
+                if (
+                  editSplit.mode === 'itemized' &&
+                  next.mode !== 'itemized' &&
+                  !editIsForeign
+                ) {
+                  const prevTotal = computeItemizedGrandTotalMinor(editSplit, groupCurrency);
+                  if (prevTotal !== null && prevTotal > 0) {
+                    setEditDollars(minorToInputValue(prevTotal, groupCurrency));
+                  }
+                }
+                setEditSplit(next);
+              };
+              return (
+                <SplitEditor
+                  members={members}
+                  draft={editSplit}
+                  onChange={handleEditSplitChange}
+                  amountMinor={editAmountMinor}
+                  currency={groupCurrency}
+                  paidByUserId={editPaidBy}
+                  idPrefix="edit-split"
+                  disableItemized={editIsForeign}
+                  disableItemizedReason={`Itemized mode is only available in the group's primary currency (${groupCurrency}).`}
+                  categories={categoryList}
+                  parentCategory={editCategory || detail.category || 'Other'}
+                  categoryIcons={groupCategoryIcons}
+                  groupDefaultSplit={groupDefaultSplit}
+                />
+              );
+            })()}
 
             {previewNote && (
               <div className="preview-box alert-warn">{previewNote}</div>
