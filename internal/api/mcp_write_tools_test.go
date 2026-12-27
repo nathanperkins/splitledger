@@ -879,14 +879,14 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 	for i := range tooMany {
 		tooMany[i] = mcpExpenseItemEntry{Name: "x", Amount: json.RawMessage(`"1.00"`)}
 	}
-	if _, err := parseMCPItems(tooMany, members, "USD", nil); err == nil {
+	if _, err := parseMCPItems(tooMany, members, "USD", nil, ""); err == nil {
 		t.Fatalf("expected error for > maxExpenseItems items")
 	}
 	bigQty := maxExpenseItemQty + 1
-	if _, err := parseMCPItems([]mcpExpenseItemEntry{{Name: "x", Amount: json.RawMessage(`"1.00"`), Quantity: &bigQty}}, members, "USD", nil); err == nil {
+	if _, err := parseMCPItems([]mcpExpenseItemEntry{{Name: "x", Amount: json.RawMessage(`"1.00"`), Quantity: &bigQty}}, members, "USD", nil, ""); err == nil {
 		t.Fatalf("expected error for quantity > maxExpenseItemQty")
 	}
-	if _, err := parseMCPItems([]mcpExpenseItemEntry{{Name: "bad\x00name", Amount: json.RawMessage(`"1.00"`)}}, members, "USD", nil); err == nil {
+	if _, err := parseMCPItems([]mcpExpenseItemEntry{{Name: "bad\x00name", Amount: json.RawMessage(`"1.00"`)}}, members, "USD", nil, ""); err == nil {
 		t.Fatalf("expected error for control char in item name")
 	}
 
@@ -3297,4 +3297,235 @@ func TestMCPBatchJSONResult(t *testing.T) {
 		!strings.Contains(mcpUIExpenseConfirmationHTML, "\\u26a0 Duplicate") {
 		t.Fatalf("expense-confirmation.html missing clear zero-saved/duplicate batch labels")
 	}
+}
+
+func TestMCPEqualDefaultUseDefaultSplitAndCallerAliases(t *testing.T) {
+	ctx := context.Background()
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com", "pat@example.com"}, nil, 40)
+	pat, err := h.queries.CreateUser(ctx, sqlc.CreateUserParams{
+		ID: "u_pat", Email: "pat@example.com", Name: "Pat", CreatedAt: db.NowRFC3339(),
+	})
+	if err != nil {
+		t.Fatalf("create pat: %v", err)
+	}
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Three Way", "USD", []string{h.sam.ID, pat.ID})
+	today := time.Now().UTC().Format("2006-01-02")
+
+	// 1. add_expenses with split_mode: "equal" and omitted splits[] splits across all 3 members.
+	addRes, addBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Dinner",
+			"amount":     "30.00",
+			"date":       today,
+			"paid_by":    "ME",
+			"split_mode": "equal",
+		}},
+	})
+	if addRes.IsError {
+		t.Fatalf("add_expenses equal without splits failed: %+v", addBody)
+	}
+	dinnerExp := firstBatchResult(t, addBody)["expense"].(map[string]any)
+	dinnerID := dinnerExp["id"].(string)
+	if dinnerExp["paid_by_user_id"] != h.alex.ID || dinnerExp["split_mode"] != "equal" {
+		t.Fatalf("unexpected dinner expense: %+v", dinnerExp)
+	}
+	owed := owedMinorByUserID(dinnerExp)
+	if owed[h.alex.ID] != 1000 || owed[h.sam.ID] != 1000 || owed[pat.ID] != 1000 {
+		t.Fatalf("expected 1000 each across 3 members, got %+v", owed)
+	}
+
+	// 2. update_expenses: personal -> equal with omitted splits[] splits across all 3 members.
+	persRes, persBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Solo Coffee",
+			"amount":     "15.00",
+			"date":       today,
+			"paid_by":    "self",
+			"split_mode": "personal",
+		}},
+	})
+	if persRes.IsError {
+		t.Fatalf("add personal failed: %+v", persBody)
+	}
+	soloID := firstBatchResult(t, persBody)["expense"].(map[string]any)["id"].(string)
+
+	toEqRes, toEqBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id": soloID,
+			"split_mode": "equal",
+		}},
+	})
+	if toEqRes.IsError {
+		t.Fatalf("update personal->equal without splits failed: %+v", toEqBody)
+	}
+	toEqExp := firstBatchResult(t, toEqBody)["expense"].(map[string]any)
+	if toEqExp["split_mode"] != "equal" {
+		t.Fatalf("expected equal split_mode, got %v", toEqExp["split_mode"])
+	}
+	owed = owedMinorByUserID(toEqExp)
+	if owed[h.alex.ID] != 500 || owed[h.sam.ID] != 500 || owed[pat.ID] != 500 {
+		t.Fatalf("expected 500 each after personal->equal, got %+v", owed)
+	}
+
+	// 3. Subset-equal split (using "Self" alias) is preserved on payee-only edit.
+	subRes, subBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Two Person Lunch",
+			"amount":     "20.00",
+			"date":       today,
+			"paid_by":    "Alex",
+			"split_mode": "equal",
+			"splits": []map[string]any{
+				{"member": "Self"},
+				{"member": "Sam"},
+			},
+		}},
+	})
+	if subRes.IsError {
+		t.Fatalf("add subset equal failed: %+v", subBody)
+	}
+	subID := firstBatchResult(t, subBody)["expense"].(map[string]any)["id"].(string)
+
+	payeeRes, payeeBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id": subID,
+			"payee":      "Two Person Lunch Renamed",
+		}},
+	})
+	if payeeRes.IsError {
+		t.Fatalf("payee-only update failed: %+v", payeeBody)
+	}
+	owed = owedMinorByUserID(firstBatchResult(t, payeeBody)["expense"].(map[string]any))
+	if owed[h.alex.ID] != 1000 || owed[h.sam.ID] != 1000 || owed[pat.ID] != 0 {
+		t.Fatalf("payee-only edit must preserve subset-equal split, got %+v", owed)
+	}
+
+	// 4. use_default_split resets to group's non-50/50 default (60/30/10 percent) and rejects mixing with split_mode/splits.
+	defCfg, _ := json.Marshal(DefaultSplitConfigDTO{
+		Percents: map[string]float64{h.alex.ID: 60, h.sam.ID: 30, pat.ID: 10},
+	})
+	if _, err := h.srvDB.ExecContext(ctx, `UPDATE groups SET default_split_mode = 'percent', default_split_config_json = ? WHERE id = ?`, string(defCfg), groupID); err != nil {
+		t.Fatalf("update group default split: %v", err)
+	}
+
+	mixModeRes, mixModeBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id":        dinnerID,
+			"use_default_split": true,
+			"split_mode":        "equal",
+		}},
+	})
+	if !mixModeRes.IsError || !strings.Contains(fmt.Sprint(mixModeBody), "cannot be combined") {
+		t.Fatalf("expected mutual exclusivity error for use_default_split + split_mode, got %+v", mixModeBody)
+	}
+	mixSplitsRes, mixSplitsBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id":        dinnerID,
+			"use_default_split": true,
+			"splits":            []map[string]any{},
+		}},
+	})
+	if !mixSplitsRes.IsError || !strings.Contains(fmt.Sprint(mixSplitsBody), "cannot be combined") {
+		t.Fatalf("expected mutual exclusivity error for use_default_split + splits:[], got %+v", mixSplitsBody)
+	}
+
+	resetRes, resetBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id":        dinnerID,
+			"use_default_split": true,
+		}},
+	})
+	if resetRes.IsError {
+		t.Fatalf("use_default_split reset failed: %+v", resetBody)
+	}
+	resetExp := firstBatchResult(t, resetBody)["expense"].(map[string]any)
+	if resetExp["split_mode"] != "percent" {
+		t.Fatalf("expected percent after use_default_split, got %v", resetExp["split_mode"])
+	}
+	owed = owedMinorByUserID(resetExp)
+	if owed[h.alex.ID] != 1800 || owed[h.sam.ID] != 900 || owed[pat.ID] != 300 {
+		t.Fatalf("expected 1800/900/300 after 60/30/10 default reset, got %+v", owed)
+	}
+
+	// Empty percent default config must fail explicitly rather than silently preserving existing percent splits.
+	if _, err := h.srvDB.ExecContext(ctx, `UPDATE groups SET default_split_mode = 'percent', default_split_config_json = '{}' WHERE id = ?`, groupID); err != nil {
+		t.Fatalf("corrupt group default split: %v", err)
+	}
+	emptyCfgRes, emptyCfgBody := h.callTool(t, h.alexToken, "update_expenses", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"expense_id":        dinnerID,
+			"use_default_split": true,
+		}},
+	})
+	if !emptyCfgRes.IsError || !strings.Contains(fmt.Sprint(emptyCfgBody), "percent") {
+		t.Fatalf("expected validation error for empty percent default split config, got %+v", emptyCfgBody)
+	}
+
+	// 5. "me" in items[].assigned_to and "self" in search_expenses payer.
+	itemRes, itemBody := h.callTool(t, h.alexToken, "add_expenses", map[string]any{
+		"group_id": groupID,
+		"expenses": []map[string]any{{
+			"payee":      "Corner Store",
+			"date":       today,
+			"paid_by":    "me",
+			"split_mode": "itemized",
+			"items": []map[string]any{
+				{"name": "Soda", "amount": "4.00", "assigned_to": []string{"me"}},
+				{"name": "Chips", "amount": "6.00", "assigned_to": []string{"Sam"}},
+			},
+		}},
+	})
+	if itemRes.IsError {
+		t.Fatalf("itemized add with me alias failed: %+v", itemBody)
+	}
+	owed = owedMinorByUserID(firstBatchResult(t, itemBody)["expense"].(map[string]any))
+	if owed[h.alex.ID] != 400 || owed[h.sam.ID] != 600 {
+		t.Fatalf("expected Alex=400, Sam=600 from assigned_to=[me], got %+v", owed)
+	}
+
+	searchRes, searchBody := h.callTool(t, h.alexToken, "search_expenses", map[string]any{
+		"group_id": groupID,
+		"payer":    "self",
+	})
+	if searchRes.IsError {
+		t.Fatalf("search_expenses with payer=self failed: %+v", searchBody)
+	}
+	if int(searchBody["total_count"].(float64)) != 4 {
+		t.Fatalf("expected 4 expenses paid by self/alex, got %+v", searchBody["total_count"])
+	}
+
+	// 6. Literal member named "Me" takes precedence over the "me" caller alias.
+	literalMembers := groupMembersData{
+		IDs: []string{h.alex.ID, "u_literal_me"},
+		ByID: map[string]sqlc.ListGroupMembersRow{
+			h.alex.ID:      {ID: h.alex.ID, Name: "Alex", Email: "alex@example.com"},
+			"u_literal_me": {ID: "u_literal_me", Name: "Me", Email: "me@example.com"},
+		},
+	}
+	resolved, err := resolveMCPGroupMember(literalMembers, "me", h.alex.ID)
+	if err != nil {
+		t.Fatalf("resolveMCPGroupMember literal Me failed: %v", err)
+	}
+	if resolved.ID != "u_literal_me" {
+		t.Fatalf("expected literal member 'Me' (u_literal_me) to win over caller alias, got %s", resolved.ID)
+	}
+}
+
+func owedMinorByUserID(exp map[string]any) map[string]int64 {
+	out := make(map[string]int64)
+	rawSplits, _ := exp["splits"].([]any)
+	for _, raw := range rawSplits {
+		sp := raw.(map[string]any)
+		out[sp["user_id"].(string)] = int64(sp["owed_minor"].(float64))
+	}
+	return out
 }

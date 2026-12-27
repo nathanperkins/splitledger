@@ -108,9 +108,9 @@ func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 							"tags":          map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
 							"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Expected recurring bill decimal amount (e.g. \"80.00\" USD, \"9000\" JPY). Never pre-multiply to minor units."},
 							"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency; defaults to group currency)."},
-							"paid_by":       map[string]any{"type": "string", "description": "Usual payer user_id, email, or unique display name within the group."},
+							"paid_by":       map[string]any{"type": "string", "description": "Usual payer user_id, email, unique display name, or \"me\"/\"self\" for the caller."},
 							"split_mode":    mcpRecurringSplitModeSchema("Optional split mode (defaults to \"default\", applying the group's default split rule)."),
-							"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations for equal, exact, percent, or shares split_mode (for equal, pass [{\"member\": \"...\"}])."},
+							"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations for equal, exact, percent, or shares split_mode (for equal, omit splits[] to split equally among all group members, or pass [{\"member\": \"...\"}] for a subset)."},
 							"frequency":     mcpRecurringFrequencySchema("Optional recurrence cadence (defaults to \"monthly\")."),
 							"day_of_month":  map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional anchor day of month (1..31) for monthly/quarterly/yearly rules (defaults to day of next_run_date)."},
 							"next_run_date": map[string]any{"type": "string", "description": "Next due ISO date (YYYY-MM-DD)."},
@@ -159,9 +159,9 @@ func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 							"tags_remove":   map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to remove (MERGE semantics: normalized, leaves other tags intact, mutually exclusive with tags; applied before tags_add when both are passed)."},
 							"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal bill amount (never pre-multiply to minor units)."},
 							"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
-							"paid_by":       map[string]any{"type": "string", "description": "Optional updated usual payer user_id, email, or unique display name."},
+							"paid_by":       map[string]any{"type": "string", "description": "Optional updated usual payer user_id, email, unique display name, or \"me\"/\"self\" for the caller."},
 							"split_mode":    mcpRecurringSplitModeSchema("Optional updated split mode."),
-							"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations for equal, exact, percent, or shares split_mode."},
+							"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations for equal, exact, percent, or shares split_mode (for equal, omit splits[] to split equally among all group members, or pass [{\"member\": \"...\"}] for a subset)."},
 							"frequency":     mcpRecurringFrequencySchema("Optional updated recurrence cadence."),
 							"day_of_month":  map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional updated anchor day of month (1..31)."},
 							"next_run_date": map[string]any{"type": "string", "description": "Optional updated next due ISO date (YYYY-MM-DD)."},
@@ -775,7 +775,7 @@ func (s *server) createMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCt
 		return fail("validation_error", err.Error())
 	}
 
-	paidByMember, err := resolveMCPGroupMember(gctx.members, in.PaidBy)
+	paidByMember, err := resolveMCPGroupMember(gctx.members, in.PaidBy, gctx.callerID)
 	if err != nil {
 		return fail("validation_error", "paid_by: "+err.Error())
 	}
@@ -788,7 +788,7 @@ func (s *server) createMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCt
 		}
 		splitMode = "default"
 	} else {
-		parsedSplits, err = parseMCPSplits(splitMode, in.Splits, gctx.members, curr)
+		parsedSplits, err = parseMCPSplits(splitMode, in.Splits, gctx.members, curr, gctx.callerID)
 		if err != nil {
 			return fail("validation_error", err.Error())
 		}
@@ -1116,7 +1116,7 @@ func (s *server) updateMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCt
 		updateIn.Body.AmountMinor = &minor
 	}
 	if in.PaidBy != nil {
-		m, err := resolveMCPGroupMember(gctx.members, *in.PaidBy)
+		m, err := resolveMCPGroupMember(gctx.members, *in.PaidBy, gctx.callerID)
 		if err != nil {
 			return fail("validation_error", "paid_by: "+err.Error())
 		}
@@ -1131,7 +1131,7 @@ func (s *server) updateMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCt
 				return fail("validation_error", "splits cannot be provided when split_mode is \"default\"")
 			}
 		} else {
-			parsedSplits, err := parseMCPSplits(sm, in.Splits, gctx.members, curr)
+			parsedSplits, err := parseMCPSplits(sm, in.Splits, gctx.members, curr, gctx.callerID)
 			if err != nil {
 				return fail("validation_error", err.Error())
 			}
