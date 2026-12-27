@@ -333,23 +333,97 @@ func TestSplitPersonal(t *testing.T) {
 		t.Fatalf("expected single payer participant to pass: %v", err)
 	}
 
-	// Rejects missing payer, non-member payer, and conflicting split inputs.
+	// Unassigned items with matching total (with and without tax/tip) and tax/tip without items are accepted.
 	for _, tc := range []struct {
 		name string
 		in   SplitInput
 	}{
-		{"missing payer", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, AllowedMembers: allowed}},
-		{"non-member payer", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Eve", AllowedMembers: allowed}},
-		{"other participant", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Participants: []string{"Sam"}, AllowedMembers: allowed}},
-		{"multiple participants", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Participants: []string{"Alex", "Sam"}, AllowedMembers: allowed}},
-		{"exact_minor set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", ExactMinor: map[string]int64{"Alex": 1000}, AllowedMembers: allowed}},
-		{"percents set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Percents: map[string]float64{"Alex": 100}, AllowedMembers: allowed}},
-		{"shares set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Shares: map[string]float64{"Alex": 1}, AllowedMembers: allowed}},
-		{"items set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 1, AmountMinor: 1000, AssignedUserIDs: []string{"Alex"}}}, AllowedMembers: allowed}},
+		{
+			name: "items only matching total",
+			in: SplitInput{
+				Mode:         SplitPersonal,
+				AmountMinor:  4000,
+				PaidByUserID: "Alex",
+				Items: []ExpenseItem{
+					{Name: "Gift 1", Quantity: 1, AmountMinor: 1000},
+					{Name: "Gift 2", Quantity: 1, AmountMinor: 1000},
+					{Name: "Gift 3", Quantity: 1, AmountMinor: 1000},
+					{Name: "Gift 4", Quantity: 1, AmountMinor: 1000},
+				},
+				AllowedMembers: allowed,
+			},
+		},
+		{
+			name: "items plus tax and tip matching total",
+			in: SplitInput{
+				Mode:         SplitPersonal,
+				AmountMinor:  4500,
+				PaidByUserID: "Alex",
+				Items: []ExpenseItem{
+					{Name: "Ticket", Quantity: 1, AmountMinor: 4000},
+				},
+				TaxMinor:       300,
+				TipMinor:       200,
+				AllowedMembers: allowed,
+			},
+		},
+		{
+			name: "tax and tip without items",
+			in: SplitInput{
+				Mode:           SplitPersonal,
+				AmountMinor:    2000,
+				PaidByUserID:   "Alex",
+				TaxMinor:       150,
+				TipMinor:       250,
+				AllowedMembers: allowed,
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ComputeSplits(tc.in); err == nil {
+			got, err := ComputeSplits(tc.in)
+			if err != nil {
+				t.Fatalf("ComputeSplits(%s) unexpected error: %v", tc.name, err)
+			}
+			if got.TotalMinor != tc.in.AmountMinor || len(got.OwedByUser) != 1 || got.OwedByUser["Alex"] != tc.in.AmountMinor {
+				t.Fatalf("ComputeSplits(%s) = %+v, want total=%d owed={Alex:%d}", tc.name, got, tc.in.AmountMinor, tc.in.AmountMinor)
+			}
+			pExp := Expense{ID: "p-item", AmountMinor: tc.in.AmountMinor, PaidByUserID: "Alex", OwedByUser: got.OwedByUser}
+			if ExpenseUserNet(pExp, "Alex") != 0 || ExpenseUserNet(pExp, "Sam") != 0 {
+				t.Fatalf("expected zero net balance impact for %s", tc.name)
+			}
+		})
+	}
+
+	// Rejects missing payer, non-member payer, and conflicting split inputs.
+	for _, tc := range []struct {
+		name          string
+		in            SplitInput
+		wantErrSubstr string
+	}{
+		{"missing payer", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, AllowedMembers: allowed}, "paid_by_user_id"},
+		{"non-member payer", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Eve", AllowedMembers: allowed}, "not a group member"},
+		{"other participant", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Participants: []string{"Sam"}, AllowedMembers: allowed}, "other participants"},
+		{"multiple participants", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Participants: []string{"Alex", "Sam"}, AllowedMembers: allowed}, "other participants"},
+		{"exact_minor set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", ExactMinor: map[string]int64{"Alex": 1000}, AllowedMembers: allowed}, "exact, percent, or shares"},
+		{"percents set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Percents: map[string]float64{"Alex": 100}, AllowedMembers: allowed}, "exact, percent, or shares"},
+		{"shares set", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Shares: map[string]float64{"Alex": 1}, AllowedMembers: allowed}, "exact, percent, or shares"},
+		{"item with payer assigned_user_ids", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 1, AmountMinor: 1000, AssignedUserIDs: []string{"Alex"}}}, AllowedMembers: allowed}, "assigned_user_ids"},
+		{"item with other assigned_user_ids", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 1, AmountMinor: 1000, AssignedUserIDs: []string{"Sam"}}}, AllowedMembers: allowed}, "assigned_user_ids"},
+		{"item with blank assigned_user_ids", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 1, AmountMinor: 1000, AssignedUserIDs: []string{""}}}, AllowedMembers: allowed}, "assigned_user_ids"},
+		{"item total mismatch under", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 1, AmountMinor: 800}}, TaxMinor: 100, AllowedMembers: allowed}, "must match"},
+		{"item total mismatch over", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 1, AmountMinor: 800}}, TaxMinor: 300, AllowedMembers: allowed}, "must match"},
+		{"item negative amount", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 1, AmountMinor: -100}}, AllowedMembers: allowed}, "non-negative"},
+		{"item zero quantity", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", Items: []ExpenseItem{{Name: "A", Quantity: 0, AmountMinor: 1000}}, AllowedMembers: allowed}, "quantity must be at least 1"},
+		{"negative tax", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", TaxMinor: -1, AllowedMembers: allowed}, "tax cents must be non-negative"},
+		{"negative tip", SplitInput{Mode: SplitPersonal, AmountMinor: 1000, PaidByUserID: "Alex", TipMinor: -1, AllowedMembers: allowed}, "tip cents must be non-negative"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ComputeSplits(tc.in)
+			if err == nil {
 				t.Fatalf("expected error for %s", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.wantErrSubstr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantErrSubstr)
 			}
 		})
 	}
