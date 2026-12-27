@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -2333,5 +2334,267 @@ func TestSpendingTrendsAPI(t *testing.T) {
 	}
 	if negTrends.AverageNetSpendMinor != -1001 {
 		t.Fatalf("negTrends avg = %d, want -1001 (half away from zero)", negTrends.AverageNetSpendMinor)
+	}
+}
+
+func TestSpendingUntaggedBucketAndFilter(t *testing.T) {
+	ts, sessions, _, alex, sam, _, gid, _ := setupRefundAPITest(t)
+
+	mustExp := func(actor string, payload map[string]any) ExpenseDetailDTO {
+		t.Helper()
+		resp, body := doRefundReq(t, ts, sessions, actor, http.MethodPost, "/api/groups/"+gid+"/expenses", payload)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create expense status=%d body=%s", resp.StatusCode, string(body))
+		}
+		var out ExpenseDetailDTO
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatalf("decode expense: %v", err)
+		}
+		return out
+	}
+	mustRef := func(actor, expID string, payload map[string]any) {
+		t.Helper()
+		resp, body := doRefundReq(t, ts, sessions, actor, http.MethodPost, "/api/groups/"+gid+"/expenses/"+expID+"/refunds", payload)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create refund status=%d body=%s", resp.StatusCode, string(body))
+		}
+	}
+
+	// Real user tag literally named "no tag" (normalizes to "no-tag") must never collide with untagged.
+	_ = mustExp(alex.ID, map[string]any{
+		"payee":           "No Tag Cafe",
+		"expense_date":    "2026-12-01",
+		"amount_minor":    3000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Dining",
+		"tags":            []string{"no tag"},
+	})
+	_ = mustExp(alex.ID, map[string]any{
+		"payee":           "Weekly Market",
+		"expense_date":    "2026-12-02",
+		"amount_minor":    4000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Groceries",
+		"tags":            []string{"weekly"},
+	})
+	// Untagged expense in 2026-12 involving Alex & Sam ($50) with $10 confirmed + $5 pending refund.
+	untaggedDec := mustExp(alex.ID, map[string]any{
+		"payee":           "Untagged Grocery Run",
+		"expense_date":    "2026-12-05",
+		"amount_minor":    5000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Groceries",
+		"tags":            []string{},
+	})
+	mustRef(alex.ID, untaggedDec.ID, map[string]any{
+		"refund_date":  "2026-12-06",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_minor": 1000,
+	})
+	mustRef(alex.ID, untaggedDec.ID, map[string]any{
+		"refund_date":  "2026-12-07",
+		"mode":         "proportional",
+		"status":       "pending",
+		"amount_minor": 500,
+	})
+	// Untagged personal expense by Sam only ($15, Shopping) in 2026-12.
+	_ = mustExp(sam.ID, map[string]any{
+		"payee":           "Sam Untagged Solo",
+		"expense_date":    "2026-12-08",
+		"amount_minor":    1500,
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "personal",
+		"category":        "Shopping",
+	})
+	// Untagged expense in 2026-11 ($20, Utilities) + cross-month confirmed refund in 2026-12 ($8).
+	untaggedNov := mustExp(alex.ID, map[string]any{
+		"payee":           "Nov Untag Utility",
+		"expense_date":    "2026-11-10",
+		"amount_minor":    2000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Utilities",
+	})
+	mustRef(alex.ID, untaggedNov.ID, map[string]any{
+		"refund_date":  "2026-12-10",
+		"mode":         "proportional",
+		"status":       "confirmed",
+		"amount_minor": 800,
+	})
+	// Month with ONLY tagged expenses (2026-10).
+	_ = mustExp(alex.ID, map[string]any{
+		"payee":           "Oct Tagged Only",
+		"expense_date":    "2026-10-15",
+		"amount_minor":    2500,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Dining",
+		"tags":            []string{"autumn"},
+	})
+	// Month where Alex only has tagged, Sam has untagged (2026-09).
+	_ = mustExp(alex.ID, map[string]any{
+		"payee":           "Sep Alex Tagged",
+		"expense_date":    "2026-09-03",
+		"amount_minor":    1000,
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "personal",
+		"category":        "Dining",
+		"tags":            []string{"sep-tag"},
+	})
+	_ = mustExp(sam.ID, map[string]any{
+		"payee":           "Sep Sam Untagged",
+		"expense_date":    "2026-09-04",
+		"amount_minor":    1200,
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "personal",
+		"category":        "Shopping",
+	})
+
+	// 1. Unfiltered 2026-12 summary: available_tags has only real tags; by_tag ends with untagged bucket.
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET spending status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var allSum SpendingSummaryDTO
+	if err := json.Unmarshal(body, &allSum); err != nil {
+		t.Fatalf("decode allSum: %v", err)
+	}
+	if !allSum.HasUntagged {
+		t.Fatalf("expected has_untagged=true, got false")
+	}
+	if allSum.ActiveUntagged {
+		t.Fatalf("expected active_untagged=false when unfiltered")
+	}
+	if !slices.Equal(allSum.AvailableTags, []string{"no-tag", "weekly"}) {
+		t.Fatalf("available_tags = %v, want [no-tag weekly]", allSum.AvailableTags)
+	}
+	if len(allSum.ByTag) != 3 {
+		t.Fatalf("by_tag len = %d, want 3: %+v", len(allSum.ByTag), allSum.ByTag)
+	}
+	if allSum.ByTag[0].Tag != "no-tag" || allSum.ByTag[0].Untagged || allSum.ByTag[0].NetSpendMinor != 3000 {
+		t.Fatalf("unexpected by_tag[0]: %+v", allSum.ByTag[0])
+	}
+	if allSum.ByTag[1].Tag != "weekly" || allSum.ByTag[1].Untagged || allSum.ByTag[1].NetSpendMinor != 4000 {
+		t.Fatalf("unexpected by_tag[1]: %+v", allSum.ByTag[1])
+	}
+	untaggedRow := allSum.ByTag[2]
+	if !untaggedRow.Untagged || untaggedRow.Tag != "No tag" || untaggedRow.GrossSpendMinor != 6500 || untaggedRow.ConfirmedRefundsMinor != 1800 || untaggedRow.NetSpendMinor != 4700 || untaggedRow.PendingRefundsMinor != 500 {
+		t.Fatalf("unexpected untagged by_tag[2]: %+v", untaggedRow)
+	}
+
+	// 2. Filtering ?untagged=true&include_items=true excludes real tags including "no-tag".
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&untagged=true&include_items=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET untagged spending status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var untSum SpendingSummaryDTO
+	if err := json.Unmarshal(body, &untSum); err != nil {
+		t.Fatalf("decode untSum: %v", err)
+	}
+	if !untSum.ActiveUntagged || untSum.ActiveTag != "" || !untSum.HasUntagged {
+		t.Fatalf("unexpected filter flags on untSum: %+v", untSum)
+	}
+	if !slices.Equal(untSum.AvailableTags, []string{"no-tag", "weekly"}) {
+		t.Fatalf("available_tags mutated while filtered: %v", untSum.AvailableTags)
+	}
+	if untSum.GrossSpendMinor != 6500 || untSum.ConfirmedRefundsMinor != 1800 || untSum.NetSpendMinor != 4700 || untSum.PendingRefundsMinor != 500 {
+		t.Fatalf("unexpected untagged totals: %+v", untSum)
+	}
+	if len(untSum.ByTag) != 1 || !untSum.ByTag[0].Untagged {
+		t.Fatalf("expected only untagged row in by_tag, got %+v", untSum.ByTag)
+	}
+	if len(untSum.Items) != 5 {
+		t.Fatalf("expected 5 untagged items (2 exp + 3 ref), got %d: %+v", len(untSum.Items), untSum.Items)
+	}
+	for _, it := range untSum.Items {
+		if len(it.Tags) != 0 {
+			t.Fatalf("found tagged item in untagged filter: %+v", it)
+		}
+	}
+
+	// 3. Filtering ?tag=no-tag returns ONLY the real "no-tag" expense, NOT untagged items.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&tag=no-tag&include_items=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET tag=no-tag status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var noTagReal SpendingSummaryDTO
+	if err := json.Unmarshal(body, &noTagReal); err != nil {
+		t.Fatalf("decode noTagReal: %v", err)
+	}
+	if noTagReal.ActiveUntagged || noTagReal.ActiveTag != "no-tag" || !noTagReal.HasUntagged {
+		t.Fatalf("unexpected no-tag flags: %+v", noTagReal)
+	}
+	if noTagReal.GrossSpendMinor != 3000 || noTagReal.NetSpendMinor != 3000 || len(noTagReal.Items) != 1 || noTagReal.Items[0].Payee != "No Tag Cafe" {
+		t.Fatalf("real tag no-tag collided with untagged: %+v", noTagReal)
+	}
+
+	// 4. Combining category + untagged=true intersects cleanly.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&category=Groceries&untagged=true&include_items=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET category+untagged status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var grocUnt SpendingSummaryDTO
+	_ = json.Unmarshal(body, &grocUnt)
+	if grocUnt.GrossSpendMinor != 5000 || grocUnt.ConfirmedRefundsMinor != 1000 || grocUnt.NetSpendMinor != 4000 || grocUnt.PendingRefundsMinor != 500 {
+		t.Fatalf("unexpected Groceries+untagged totals: %+v", grocUnt)
+	}
+
+	// 5. Mutual exclusion: tag + untagged=true returns 422 on both spending and trends.
+	for _, path := range []string{
+		"/api/groups/" + gid + "/spending?month=2026-12&tag=weekly&untagged=true",
+		"/api/groups/" + gid + "/spending?month=2026-12&tag=no-tag&untagged=true",
+		"/api/groups/" + gid + "/spending/trends?month=2026-12&months=2&tag=weekly&untagged=true",
+	} {
+		resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, path, nil)
+		if resp.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("%s status=%d want 422 body=%s", path, resp.StatusCode, string(body))
+		}
+	}
+
+	// 6. Spending trends with ?untagged=true returns only untagged monthly net spend.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending/trends?month=2026-12&months=2&untagged=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET trends untagged status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var untTrends SpendingTrendsDTO
+	if err := json.Unmarshal(body, &untTrends); err != nil {
+		t.Fatalf("decode untTrends: %v", err)
+	}
+	if !untTrends.ActiveUntagged || untTrends.ActiveTag != "" {
+		t.Fatalf("unexpected trends flags: %+v", untTrends)
+	}
+	if len(untTrends.Points) != 2 || untTrends.Points[0].NetSpendMinor != 2000 || untTrends.Points[1].NetSpendMinor != 4700 {
+		t.Fatalf("unexpected untagged trends points: %+v", untTrends.Points)
+	}
+
+	// 7. Tagged-only month has has_untagged=false and empty untagged filter result.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-10", nil)
+	var octSum SpendingSummaryDTO
+	_ = json.Unmarshal(body, &octSum)
+	if octSum.HasUntagged || len(octSum.ByTag) != 1 || octSum.ByTag[0].Untagged {
+		t.Fatalf("expected no untagged in Oct: %+v", octSum)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-10&untagged=true", nil)
+	var octUnt SpendingSummaryDTO
+	_ = json.Unmarshal(body, &octUnt)
+	if octUnt.NetSpendMinor != 0 || len(octUnt.ByTag) != 0 || octUnt.HasUntagged {
+		t.Fatalf("expected zeros for untagged Oct: %+v", octUnt)
+	}
+
+	// 8. involved_only=true scopes has_untagged to caller involvement.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-09&involved_only=true", nil)
+	var sepInv SpendingSummaryDTO
+	_ = json.Unmarshal(body, &sepInv)
+	if sepInv.HasUntagged || len(sepInv.ByTag) != 1 || sepInv.ByTag[0].Tag != "sep-tag" {
+		t.Fatalf("expected Alex Sep involved to have no untagged: %+v", sepInv)
 	}
 }

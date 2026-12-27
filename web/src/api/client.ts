@@ -1217,6 +1217,7 @@ export const api = {
     params: {
       category?: string;
       tag?: string;
+      untagged?: boolean;
       involvedOnly?: boolean;
       includeItems?: boolean;
     } = {},
@@ -1228,6 +1229,8 @@ export const api = {
     }
     if (params.tag && params.tag.trim()) {
       qs.set('tag', params.tag.trim());
+    } else if (params.untagged) {
+      qs.set('untagged', 'true');
     }
     if (params.involvedOnly) {
       qs.set('involved_only', 'true');
@@ -1250,6 +1253,7 @@ export const api = {
       months?: number;
       category?: string;
       tag?: string;
+      untagged?: boolean;
       involvedOnly?: boolean;
     } = {},
     signal?: AbortSignal,
@@ -1263,6 +1267,8 @@ export const api = {
     }
     if (params.tag && params.tag.trim()) {
       qs.set('tag', params.tag.trim());
+    } else if (params.untagged) {
+      qs.set('untagged', 'true');
     }
     if (params.involvedOnly) {
       qs.set('involved_only', 'true');

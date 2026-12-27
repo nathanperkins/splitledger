@@ -14,6 +14,7 @@ export type AppRoute =
       month?: string;
       category?: string;
       tag?: string;
+      untagged?: boolean;
       involvedOnly?: boolean;
       ledgerView?: LedgerViewMode;
     }
@@ -144,6 +145,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         const month = parseValidYearMonth(params.get('month'));
         const category = normalizeSpendingCategory(params.get('category')) || undefined;
         const tag = normalizeSpendingTag(params.get('tag')) || undefined;
+        const untagged = !tag && parseBoolQueryParam(params.get('untagged'));
         const involvedOnly = parseBoolQueryParam(params.get('involved_only'));
         return {
           kind: 'tab',
@@ -152,6 +154,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
           ...(month ? { month } : {}),
           ...(category ? { category } : {}),
           ...(tag ? { tag } : {}),
+          ...(untagged ? { untagged: true } : {}),
           ...(involvedOnly ? { involvedOnly: true } : {}),
         };
       }
@@ -206,6 +209,8 @@ export function buildRoutePath(route: AppRoute): string {
         const tag = normalizeSpendingTag(route.tag);
         if (tag) {
           qs.set('tag', tag);
+        } else if (route.untagged) {
+          qs.set('untagged', 'true');
         }
         if (route.involvedOnly) {
           qs.set('involved_only', 'true');

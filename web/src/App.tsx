@@ -276,6 +276,12 @@ export function App() {
       ? initialRoute.tag
       : '',
   );
+  const [spendingUntagged, setSpendingUntagged] = useState(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'spending' &&
+    !initialRoute.tag &&
+    Boolean(initialRoute.untagged),
+  );
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
   const [spendingLoading, setSpendingLoading] = useState(false);
   const [spendingError, setSpendingError] = useState('');
@@ -340,6 +346,8 @@ export function App() {
   spendingCategoryRef.current = spendingCategory;
   const spendingTagRef = useRef(spendingTag);
   spendingTagRef.current = spendingTag;
+  const spendingUntaggedRef = useRef(spendingUntagged);
+  spendingUntaggedRef.current = spendingUntagged;
   const inviteTokenRef = useRef(inviteToken);
   inviteTokenRef.current = inviteToken;
   const groupsRef = useRef(groups);
@@ -460,6 +468,7 @@ export function App() {
         month?: string;
         category?: string;
         tag?: string;
+        untagged?: boolean;
         involvedOnly?: boolean;
       },
     ): AppRoute => {
@@ -467,9 +476,22 @@ export function App() {
       const category = normalizeSpendingCategory(
         overrides?.category ?? spendingCategoryRef.current,
       );
-      const tag = normalizeSpendingTag(
-        overrides?.tag ?? spendingTagRef.current,
+      const hasTagOverride = overrides !== undefined && 'tag' in overrides;
+      const hasUntaggedOverride =
+        overrides !== undefined && 'untagged' in overrides;
+      let tag = normalizeSpendingTag(
+        hasTagOverride ? overrides.tag : spendingTagRef.current,
       );
+      let untagged = hasUntaggedOverride
+        ? Boolean(overrides.untagged)
+        : spendingUntaggedRef.current;
+      if (hasTagOverride && tag) {
+        untagged = false;
+      } else if (hasUntaggedOverride && untagged) {
+        tag = '';
+      } else if (tag && untagged) {
+        untagged = false;
+      }
       const involvedOnly =
         overrides?.involvedOnly ?? spendingInvolvedOnlyRef.current;
       const hasNonDefaultMonth = month !== currentYearMonth();
@@ -480,6 +502,7 @@ export function App() {
         ...(hasNonDefaultMonth ? { month } : {}),
         ...(category ? { category } : {}),
         ...(tag ? { tag } : {}),
+        ...(untagged ? { untagged: true } : {}),
         ...(involvedOnly ? { involvedOnly: true } : {}),
       };
     },
@@ -783,9 +806,34 @@ export function App() {
     (nextTag: string) => {
       const normalized = normalizeSpendingTag(nextTag);
       setSpendingTag(normalized);
+      if (normalized) {
+        setSpendingUntagged(false);
+      }
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
         navigate(
-          buildSpendingRoute(activeGroupIdRef.current, { tag: normalized }),
+          buildSpendingRoute(activeGroupIdRef.current, {
+            tag: normalized,
+            ...(normalized ? { untagged: false } : {}),
+          }),
+          { replace: true },
+        );
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
+
+  const handleSelectSpendingUntagged = useCallback(
+    (nextUntagged: boolean) => {
+      setSpendingUntagged(nextUntagged);
+      if (nextUntagged) {
+        setSpendingTag('');
+      }
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(
+          buildSpendingRoute(activeGroupIdRef.current, {
+            untagged: nextUntagged,
+            ...(nextUntagged ? { tag: '' } : {}),
+          }),
           { replace: true },
         );
       }
@@ -796,12 +844,14 @@ export function App() {
   const handleClearSpendingFilters = useCallback(() => {
     setSpendingCategory('');
     setSpendingTag('');
+    setSpendingUntagged(false);
     setSpendingInvolvedOnly(false);
     if (activeGroupIdRef.current && tabRef.current === 'spending') {
       navigate(
         buildSpendingRoute(activeGroupIdRef.current, {
           category: '',
           tag: '',
+          untagged: false,
           involvedOnly: false,
         }),
         { replace: true },
@@ -932,6 +982,7 @@ export function App() {
     setSpendingInvolvedOnly(false);
     setSpendingCategory('');
     setSpendingTag('');
+    setSpendingUntagged(false);
     setRecurringRulesState(null);
     setImportDraftsState(null);
     setImportDraftsLoading(false);
@@ -1209,6 +1260,7 @@ export function App() {
       let nextMonth: string | null = null;
       let nextSpendingCategory: string | null = null;
       let nextSpendingTag: string | null = null;
+      let nextSpendingUntagged: boolean | null = null;
       let nextInvolvedOnly: boolean | null = null;
       let nextLedgerView: LedgerViewMode | null = null;
       let canonicalRoute: AppRoute | null = null;
@@ -1232,6 +1284,7 @@ export function App() {
           nextMonth = parsed.month ?? currentYearMonth();
           nextSpendingCategory = parsed.category ?? '';
           nextSpendingTag = parsed.tag ?? '';
+          nextSpendingUntagged = !parsed.tag && Boolean(parsed.untagged);
           nextInvolvedOnly = Boolean(parsed.involvedOnly);
         } else if (parsed.tab === 'ledger') {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
@@ -1275,6 +1328,7 @@ export function App() {
           nextMonth = null;
           nextSpendingCategory = null;
           nextSpendingTag = null;
+          nextSpendingUntagged = null;
           nextInvolvedOnly = null;
           nextLedgerView = 'grouped';
           canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
@@ -1329,6 +1383,9 @@ export function App() {
       }
       if (nextSpendingTag !== null) {
         setSpendingTag(nextSpendingTag);
+      }
+      if (nextSpendingUntagged !== null) {
+        setSpendingUntagged(nextSpendingUntagged);
       }
       if (nextInvolvedOnly !== null) {
         setSpendingInvolvedOnly(nextInvolvedOnly);
@@ -1413,6 +1470,7 @@ export function App() {
         let targetMonth: string | undefined;
         let targetSpendingCategory: string | undefined;
         let targetSpendingTag: string | undefined;
+        let targetSpendingUntagged: boolean | undefined;
         let targetInvolvedOnly: boolean | undefined;
         let targetLedgerView: LedgerViewMode | undefined;
         let canonicalRoute: AppRoute = {
@@ -1464,6 +1522,10 @@ export function App() {
             targetSpendingTag =
               currentRoute.tab === 'spending'
                 ? (currentRoute.tag ?? '')
+                : undefined;
+            targetSpendingUntagged =
+              currentRoute.tab === 'spending'
+                ? !currentRoute.tag && Boolean(currentRoute.untagged)
                 : undefined;
             targetInvolvedOnly =
               currentRoute.tab === 'spending'
@@ -1519,6 +1581,9 @@ export function App() {
         }
         if (targetSpendingTag !== undefined) {
           setSpendingTag(targetSpendingTag);
+        }
+        if (targetSpendingUntagged !== undefined) {
+          setSpendingUntagged(targetSpendingUntagged);
         }
         if (targetInvolvedOnly !== undefined) {
           setSpendingInvolvedOnly(targetInvolvedOnly);
@@ -1975,8 +2040,11 @@ export function App() {
         {
           category: spendingCategory,
           tag: spendingTag,
+          untagged: spendingUntagged,
           involvedOnly: spendingInvolvedOnly,
-          includeItems: Boolean(spendingCategory || spendingTag),
+          includeItems: Boolean(
+            spendingCategory || spendingTag || spendingUntagged,
+          ),
         },
         controller.signal,
       )
@@ -2003,6 +2071,7 @@ export function App() {
     spendingInvolvedOnly,
     spendingCategory,
     spendingTag,
+    spendingUntagged,
     refreshTick,
   ]);
 
@@ -2022,6 +2091,7 @@ export function App() {
           months: spendingTrendMonths,
           category: spendingCategory,
           tag: spendingTag,
+          untagged: spendingUntagged,
           involvedOnly: spendingInvolvedOnly,
         },
         controller.signal,
@@ -2052,6 +2122,7 @@ export function App() {
     spendingInvolvedOnly,
     spendingCategory,
     spendingTag,
+    spendingUntagged,
     refreshTick,
   ]);
 
@@ -3171,8 +3242,10 @@ export function App() {
                   onChangeInvolvedOnly={handleChangeSpendingInvolvedOnly}
                   activeCategory={spendingCategory}
                   activeTag={spendingTag}
+                  activeUntagged={spendingUntagged}
                   onSelectCategory={handleSelectSpendingCategory}
                   onSelectTag={handleSelectSpendingTag}
+                  onSelectUntagged={handleSelectSpendingUntagged}
                   onClearFilters={handleClearSpendingFilters}
                   onOpenExpense={(id) => handleOpenExpense(id, 'spending')}
                   summary={
@@ -3193,27 +3266,29 @@ export function App() {
                     spendingTrends.month === spendingMonth &&
                     spendingTrends.months === spendingTrendMonths &&
                     Boolean(spendingTrends.involved_only) === spendingInvolvedOnly &&
+                    Boolean(spendingTrends.active_untagged) === spendingUntagged &&
                     (spendingTrends.active_category ?? '')
                       .trim()
                       .replace(/\s+/g, ' ')
                       .toLowerCase() ===
                       spendingCategory.trim().replace(/\s+/g, ' ').toLowerCase() &&
-                    (spendingTrends.active_tag ?? '')
-                      .trim()
-                      .replace(/^#+/, '')
-                      .trim()
-                      .toLowerCase()
-                      .split(/\s+/)
-                      .filter(Boolean)
-                      .join('-') ===
-                      spendingTag
+                    (spendingUntagged ||
+                      (spendingTrends.active_tag ?? '')
                         .trim()
                         .replace(/^#+/, '')
                         .trim()
                         .toLowerCase()
                         .split(/\s+/)
                         .filter(Boolean)
-                        .join('-')
+                        .join('-') ===
+                        spendingTag
+                          .trim()
+                          .replace(/^#+/, '')
+                          .trim()
+                          .toLowerCase()
+                          .split(/\s+/)
+                          .filter(Boolean)
+                          .join('-'))
                       ? spendingTrends
                       : null
                   }

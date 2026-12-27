@@ -2427,3 +2427,94 @@ func TestMCPGetMonthlySpendingInvolvementFilter(t *testing.T) {
 		t.Fatalf("MCP spending range leaked line-item details: %s", res.Content[0].Text)
 	}
 }
+
+func TestMCPGetMonthlySpendingUntagged(t *testing.T) {
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "MCP Untagged House", "USD", []string{h.sam.ID})
+
+	_ = mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "No Tag Real",
+		"category":        "Dining",
+		"tags":            []string{"no tag"},
+		"expense_date":    "2026-03-01",
+		"amount_minor":    1500,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	_ = mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Actually Untagged Mar",
+		"category":        "Groceries",
+		"expense_date":    "2026-03-05",
+		"amount_minor":    4000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	_ = mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Actually Untagged Apr",
+		"category":        "Utilities",
+		"expense_date":    "2026-04-05",
+		"amount_minor":    2500,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+
+	// Mutual exclusion: tag + untagged=true returns validation error.
+	resErr, _ := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id": groupID,
+		"month":    "2026-03",
+		"tag":      "no-tag",
+		"untagged": true,
+	})
+	if !resErr.IsError {
+		t.Fatalf("expected validation error for tag+untagged=true, got %s", resErr.Content[0].Text)
+	}
+
+	// Single-month unfiltered shows real tag and untagged: true separately.
+	_, allMar := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id": groupID,
+		"month":    "2026-03",
+	})
+	if allMar["has_untagged"] != true {
+		t.Fatalf("expected has_untagged=true, got %+v", allMar)
+	}
+	byTag := allMar["by_tag"].([]any)
+	if len(byTag) != 2 {
+		t.Fatalf("expected 2 by_tag entries in Mar, got %+v", byTag)
+	}
+	first := byTag[0].(map[string]any)
+	second := byTag[1].(map[string]any)
+	if first["tag"] != "no-tag" || first["untagged"] == true {
+		t.Fatalf("expected real no-tag first, got %+v", first)
+	}
+	if second["tag"] != "No tag" || second["untagged"] != true {
+		t.Fatalf("expected untagged bucket second, got %+v", second)
+	}
+
+	// Single-month untagged=true filters strictly and sets URL query param.
+	_, untMar := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id": groupID,
+		"month":    "2026-03",
+		"untagged": true,
+	})
+	if untMar["active_untagged"] != true || int64(untMar["net_spend_minor"].(float64)) != 4000 {
+		t.Fatalf("unexpected untagged Mar payload: %+v", untMar)
+	}
+	if urlStr, _ := untMar["url"].(string); !strings.Contains(urlStr, "untagged=true") {
+		t.Fatalf("expected untagged=true in URL, got %q", urlStr)
+	}
+
+	// Range untagged=true sums both untagged months and excludes real "no-tag".
+	_, untRange := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+		"group_id":   groupID,
+		"from_month": "2026-03",
+		"to_month":   "2026-04",
+		"untagged":   true,
+	})
+	totals := untRange["totals"].(map[string]any)
+	if untRange["active_untagged"] != true || int64(totals["net_spend_minor"].(float64)) != 6500 {
+		t.Fatalf("unexpected untagged range payload: %+v", untRange)
+	}
+}
