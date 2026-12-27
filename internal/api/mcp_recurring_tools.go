@@ -137,7 +137,7 @@ func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_recurring_bills",
 		Title:       "Update Recurring Bills",
-		Description: "Partially updates 1 to 25 active SplitLedger recurring bill rules (unique rule_id values required; independent atomic transaction per rule) without retroactively changing previously posted expenses. Pass tags: [] to clear tags, or icon: \"\" to clear an emoji override and inherit the category default. Stopped rules fail with conflict without affecting sibling updates.",
+		Description: "Partially updates 1 to 25 active SplitLedger recurring bill rules (unique rule_id values required; independent atomic transaction per rule) without retroactively changing previously posted expenses. Pass tags to replace ([] clears) or tags_add/tags_remove to merge incrementally (mutually exclusive), or icon: \"\" to clear an emoji override and inherit the category default. Stopped rules fail with conflict without affecting sibling updates.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -154,7 +154,9 @@ func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 							"description":   map[string]any{"type": "string", "description": "Optional updated description (max 200 characters)."},
 							"icon":          map[string]any{"type": "string", "description": "Optional updated emoji icon override (max 32 characters; pass \"\" to clear and inherit category default)."},
 							"category":      map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
-							"tags":          map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list (pass [] to clear tags; omit to preserve existing)."},
+							"tags":          map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional full replacement tags list (mutually exclusive with tags_add/tags_remove). Pass [] to clear tags; omit to preserve existing."},
+							"tags_add":      map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to add (MERGE semantics: normalized, deduplicated, mutually exclusive with tags; applied after tags_remove when both are passed). Up to 20 total tags per recurring rule."},
+							"tags_remove":   map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to remove (MERGE semantics: normalized, leaves other tags intact, mutually exclusive with tags; applied before tags_add when both are passed)."},
 							"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal bill amount (never pre-multiply to minor units)."},
 							"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
 							"paid_by":       map[string]any{"type": "string", "description": "Optional updated usual payer user_id, email, or unique display name."},
@@ -969,6 +971,8 @@ type mcpUpdateRecurringBillItemInput struct {
 	Icon        *string         `json:"icon,omitempty"`
 	Category    *string         `json:"category,omitempty"`
 	Tags        *[]string       `json:"tags,omitempty"`
+	TagsAdd     []string        `json:"tags_add,omitempty"`
+	TagsRemove  []string        `json:"tags_remove,omitempty"`
 	Amount      json.RawMessage `json:"amount,omitempty"`
 	Currency    *string         `json:"currency,omitempty"`
 	PaidBy      *string         `json:"paid_by,omitempty"`
@@ -1042,6 +1046,19 @@ func (s *server) updateMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCt
 			return fail("validation_error", err.Error())
 		}
 		updateIn.Body.Category = &v
+	}
+	hasTagsReplace := in.Tags != nil
+	hasTagsIncremental := in.TagsAdd != nil || in.TagsRemove != nil
+	if hasTagsReplace && hasTagsIncremental {
+		return fail("validation_error", "tags cannot be combined with tags_add or tags_remove")
+	}
+	var tagsPatch *tagPatch
+	if hasTagsIncremental {
+		var err error
+		tagsPatch, err = validateTagPatch(in.TagsAdd, in.TagsRemove)
+		if err != nil {
+			return fail("validation_error", err.Error())
+		}
 	}
 	if in.Tags != nil {
 		for _, tag := range *in.Tags {
@@ -1121,7 +1138,7 @@ func (s *server) updateMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCt
 		return fail("validation_error", "split_mode is required when splits are provided")
 	}
 
-	out, err := s.handleUpdateRecurringRule(ctx, &updateIn)
+	out, err := s.updateRecurringRuleWithTagPatch(ctx, &updateIn, tagsPatch)
 	if err != nil {
 		code, msg := mcpHumaErrorCodeAndMessage(err)
 		return fail(code, msg)

@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1033,4 +1035,173 @@ func TestMCPRecurringWindowIsolationAuthAndValidation(t *testing.T) {
 	if ambigItem["status"] != "failed" || ambigItem["error"] != "validation_error" || !strings.Contains(ambigItem["message"].(string), "ambiguous") {
 		t.Fatalf("expected ambiguous member validation_error, got %+v", ambigItem)
 	}
+}
+
+func TestMCPUpdateRecurringBillsTagSemantics(t *testing.T) {
+	ctx := context.Background()
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Recurring Tags", "USD", []string{h.sam.ID})
+	nextDue := time.Now().UTC().AddDate(0, 0, 10).Format("2006-01-02")
+
+	ruleA := mustCreateRecurringREST(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Fiber ISP",
+		"amount_minor":    7000,
+		"paid_by_user_id": h.alex.ID,
+		"frequency":       "monthly",
+		"next_run_date":   nextDue,
+		"tags":            []string{"utilities", "autopay", "keep"},
+	})
+	ruleB := mustCreateRecurringREST(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Music Sub",
+		"amount_minor":    1500,
+		"paid_by_user_id": h.alex.ID,
+		"frequency":       "monthly",
+		"next_run_date":   nextDue,
+		"tags":            []string{"entertainment", "autopay"},
+	})
+
+	// 1. Batch incremental tags_add + tags_remove merges independently per rule (remove first, then add).
+	res, body := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{
+			{
+				"rule_id":     ruleA,
+				"tags_remove": []string{"#AUTOPAY", "keep"},
+				"tags_add":    []string{"  #Keep ", "Home Office", "home-office"},
+			},
+			{
+				"rule_id":     ruleB,
+				"tags_remove": []string{"autopay"},
+				"tags_add":    []string{"family"},
+			},
+		},
+	})
+	if res.IsError {
+		t.Fatalf("update_recurring_bills tags merge failed: %+v", body)
+	}
+	results := body["results"].([]any)
+	ruleATags := toStringSlice(t, results[0].(map[string]any)["rule"].(map[string]any)["tags"])
+	if !slices.Equal(ruleATags, []string{"utilities", "keep", "home-office"}) {
+		t.Fatalf("ruleA tags = %v, want [utilities keep home-office]", ruleATags)
+	}
+	ruleBTags := toStringSlice(t, results[1].(map[string]any)["rule"].(map[string]any)["tags"])
+	if !slices.Equal(ruleBTags, []string{"entertainment", "family"}) {
+		t.Fatalf("ruleB tags = %v, want [entertainment family]", ruleBTags)
+	}
+
+	// 2. Mutual exclusivity & validation errors with exact message substring assertions.
+	for _, tc := range []struct {
+		name    string
+		upd     map[string]any
+		wantMsg string
+	}{
+		{"tags + tags_add", map[string]any{"rule_id": ruleA, "tags": []string{"x"}, "tags_add": []string{"y"}}, "cannot be combined"},
+		{"tags + tags_remove", map[string]any{"rule_id": ruleA, "tags": []string{"x"}, "tags_remove": []string{"y"}}, "cannot be combined"},
+		{"empty tags + empty tags_add", map[string]any{"rule_id": ruleA, "tags": []string{}, "tags_add": []string{}}, "cannot be combined"},
+		{"empty tags + empty tags_remove", map[string]any{"rule_id": ruleA, "tags": []string{}, "tags_remove": []string{}}, "cannot be combined"},
+		{"control char tags_add", map[string]any{"rule_id": ruleA, "tags_add": []string{"bad\x00tag"}}, "control characters"},
+		{"control char tags_remove", map[string]any{"rule_id": ruleA, "tags_remove": []string{"bad\ntag"}}, "control characters"},
+		{"oversized tags_add", map[string]any{"rule_id": ruleA, "tags_add": []string{strings.Repeat("z", maxTagLength+1)}}, "exceeds maximum length"},
+		{"oversized tags_remove", map[string]any{"rule_id": ruleA, "tags_remove": []string{strings.Repeat("w", maxTagLength+1)}}, "exceeds maximum length"},
+	} {
+		r, b := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+			"group_id": groupID,
+			"updates":  []map[string]any{tc.upd},
+		})
+		if r.IsError {
+			t.Fatalf("%s: expected per-item failure envelope, got %+v", tc.name, b)
+		}
+		item := firstBatchResult(t, b)
+		if item["status"] != "failed" || item["error"] != "validation_error" {
+			t.Fatalf("%s: expected validation_error, got %+v", tc.name, item)
+		}
+		msg, _ := item["message"].(string)
+		if !strings.Contains(msg, tc.wantMsg) {
+			t.Fatalf("%s: message = %q, want substring %q", tc.name, msg, tc.wantMsg)
+		}
+	}
+
+	// 3. Max-tags boundary: 21st tag fails without mutating existing tags; re-adding existing tag at 20 succeeds; remove 1 + add 1 succeeds atomically.
+	twentyTags := make([]string, maxTagsPerExpense)
+	for i := range twentyTags {
+		twentyTags[i] = fmt.Sprintf("r%02d", i)
+	}
+	fullRule := mustCreateRecurringREST(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Full Tags Rule",
+		"amount_minor":    1200,
+		"paid_by_user_id": h.alex.ID,
+		"frequency":       "monthly",
+		"next_run_date":   nextDue,
+		"tags":            twentyTags,
+	})
+	overRes, overBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates":  []map[string]any{{"rule_id": fullRule, "tags_add": []string{"r20"}}},
+	})
+	if overRes.IsError {
+		t.Fatalf("over-limit tags_add unexpected tool error: %+v", overBody)
+	}
+	overItem := firstBatchResult(t, overBody)
+	if overItem["status"] != "failed" || overItem["error"] != "validation_error" || !strings.Contains(overItem["message"].(string), "at most 20 tags") {
+		t.Fatalf("expected validation_error with 'at most 20 tags' on 21st tag, got %+v", overItem)
+	}
+	ruleAfterFail, err := h.queries.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{ID: fullRule, GroupID: groupID})
+	if err != nil {
+		t.Fatalf("get fullRule after failed add: %v", err)
+	}
+	if got := parseTagsJSON(ruleAfterFail.TagsJson); !slices.Equal(got, twentyTags) {
+		t.Fatalf("existing 20 recurring tags mutated after failed 21st add: got %v, want %v", got, twentyTags)
+	}
+	reAddRes, reAddBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates":  []map[string]any{{"rule_id": fullRule, "tags_add": []string{"#R00", "r00"}}},
+	})
+	if reAddRes.IsError {
+		t.Fatalf("re-add existing tag at cap failed: %+v", reAddBody)
+	}
+	reAddTags := toStringSlice(t, firstBatchResult(t, reAddBody)["rule"].(map[string]any)["tags"])
+	if len(reAddTags) != maxTagsPerExpense || !slices.Equal(reAddTags, twentyTags) {
+		t.Fatalf("re-add existing tag at cap changed tags: got %v (len=%d), want %v", reAddTags, len(reAddTags), twentyTags)
+	}
+	swapRes, swapBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates":  []map[string]any{{"rule_id": fullRule, "tags_remove": []string{"r00"}, "tags_add": []string{"r20"}}},
+	})
+	if swapRes.IsError {
+		t.Fatalf("swap tags failed: %+v", swapBody)
+	}
+	swTags := toStringSlice(t, firstBatchResult(t, swapBody)["rule"].(map[string]any)["tags"])
+	if len(swTags) != maxTagsPerExpense || slices.Contains(swTags, "r00") || !slices.Contains(swTags, "r20") {
+		t.Fatalf("unexpected swapped recurring tags (len=%d): %v", len(swTags), swTags)
+	}
+
+	// 4. Backward compatibility: tags: [] clears all tags.
+	clrRes, clrBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates":  []map[string]any{{"rule_id": ruleA, "tags": []string{}}},
+	})
+	if clrRes.IsError {
+		t.Fatalf("tags clear failed: %+v", clrBody)
+	}
+	if clrTags := toStringSlice(t, firstBatchResult(t, clrBody)["rule"].(map[string]any)["tags"]); len(clrTags) != 0 {
+		t.Fatalf("expected 0 tags after tags:[], got %v", clrTags)
+	}
+
+	// 5. Schema rejects >20 tags_add and >20 tags_remove, and rejects tags: null.
+	twentyOneTags := make([]string, maxTagsPerExpense+1)
+	for i := range twentyOneTags {
+		twentyOneTags[i] = fmt.Sprintf("y%02d", i)
+	}
+	h.callToolExpectRejected(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates":  []map[string]any{{"rule_id": ruleA, "tags_add": twentyOneTags}},
+	}, "maxItems")
+	h.callToolExpectRejected(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates":  []map[string]any{{"rule_id": ruleA, "tags_remove": twentyOneTags}},
+	}, "maxItems")
+	h.callToolExpectRejected(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates":  []map[string]any{{"rule_id": ruleA, "tags": nil}},
+	}, `want "array"`)
 }

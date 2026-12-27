@@ -131,9 +131,12 @@ func mcpUpdateExpenseItemProperties() map[string]any {
 		"paid_by":         map[string]any{"type": "string", "description": "Optional updated payer user_id, email, or unique display name."},
 		"split_mode":      map[string]any{"type": "string", "enum": []string{"equal", "exact", "percent", "shares", "itemized", "personal"}, "description": "Optional updated split mode. Omit BOTH split_mode and splits to preserve the existing split. Switching to equal, exact, percent, or shares requires splits[] (for equal, pass [{\"member\": \"...\"}]). Use \"personal\" for an unsplit expense owed 100% by paid_by (optional receipt items[], tax, and tip are allowed without assigned_to)."},
 		"splits":          map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations. Omit both split_mode and splits to preserve the existing split; required when switching split_mode to equal, exact, percent, or shares."},
-		"tags":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional replacement tags list. Pass [] to clear all tags (omit to preserve existing tags)."},
-		"metadata_set":    mcpMetadataSchema("Optional metadata keys to set or overwrite (MERGE semantics: merged atomically into existing metadata, preserving untouched keys — unlike tags/items/splits which replace the full list). Up to 30 total entries per expense."),
-		"metadata_remove": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": maxMetadataEntries, "description": "Optional metadata keys to remove (MERGE semantics: leaves other keys intact; cannot overlap with metadata_set)."},
+		"tags":            map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional full replacement tags list (mutually exclusive with tags_add/tags_remove). Pass [] to clear all tags (omit to preserve existing tags)."},
+		"tags_add":        map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to add (MERGE semantics: normalized, deduplicated, mutually exclusive with tags; applied after tags_remove when both are passed). Up to 20 total tags per expense."},
+		"tags_remove":     map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to remove (MERGE semantics: normalized, leaves other tags intact, mutually exclusive with tags; applied before tags_add when both are passed)."},
+		"metadata":        mcpMetadataSchema("Optional full replacement metadata map (mutually exclusive with metadata_set/metadata_remove). Pass {} to clear ALL metadata including keys such as imported_at (omit to preserve existing). Up to 30 entries; keys max 64 bytes, values max 500 bytes."),
+		"metadata_set":    mcpMetadataSchema("Optional metadata keys to set or overwrite (MERGE semantics: merged atomically into existing metadata, preserving untouched keys; mutually exclusive with metadata). Up to 30 total entries per expense."),
+		"metadata_remove": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": maxMetadataEntries, "description": "Optional metadata keys to remove (MERGE semantics: leaves other keys intact; mutually exclusive with metadata and cannot overlap with metadata_set)."},
 		"category":        map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
 		"fx_rate":         map[string]any{"type": "string", "description": "Optional manual FX rate override."},
 		"fx_rate_date":    map[string]any{"type": "string", "description": "Optional ISO date (YYYY-MM-DD) for manual FX rate."},
@@ -181,7 +184,7 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_expenses",
 		Title:       "Update Expenses",
-		Description: "Updates 1 to 25 SplitLedger expenses within the caller's MCP visibility window (atomic per item; unique expense_id values required). Omit both split_mode and splits to preserve each expense's existing split; switching split_mode to equal/exact/percent/shares requires splits[]. Supports tags: [] and items: [] to clear, preserving item.id when active items-mode refunds exist, atomic metadata merging via metadata_set/metadata_remove, and post-settlement adjustments. Out-of-window items return outside_mcp_window with a SplitLedger web_url.",
+		Description: "Updates 1 to 25 SplitLedger expenses within the caller's MCP visibility window (atomic per item; unique expense_id values required). Omit both split_mode and splits to preserve each expense's existing split; switching split_mode to equal/exact/percent/shares requires splits[]. Collection updates: field (tags/metadata/items/splits) replaces the full value ([]/{} clears); tags_add/tags_remove and metadata_set/metadata_remove merge incrementally and are mutually exclusive with their full-replace field. Preserve item.id when active items-mode refunds exist. Supports post-settlement adjustments. Out-of-window items return outside_mcp_window with a SplitLedger web_url.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -385,13 +388,13 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 					"type":        "array",
 					"maxItems":    ledger.MaxGroupCategories,
 					"items":       map[string]any{"type": "string"},
-					"description": "Categories to append if not already present (case-insensitive check; mutually exclusive with categories). Every new category requires a non-empty emoji in category_icons.",
+					"description": "Categories to append if not already present (case-insensitive check; mutually exclusive with categories; applied after remove when both are passed). Named add (rather than categories_add) for backward compatibility. Every new category requires a non-empty emoji in category_icons.",
 				},
 				"remove": map[string]any{
 					"type":        "array",
 					"maxItems":    ledger.MaxGroupCategories,
 					"items":       map[string]any{"type": "string"},
-					"description": "Categories to remove (case-insensitive; \"Other\" is always preserved; mutually exclusive with categories).",
+					"description": "Categories to remove (case-insensitive; \"Other\" is always preserved; mutually exclusive with categories; applied before add when both are passed). Named remove (rather than categories_remove) for backward compatibility.",
 				},
 			},
 			"required":             []string{"group_id"},
@@ -1156,6 +1159,9 @@ type mcpUpdateExpenseItemInput struct {
 	SplitMode      *string               `json:"split_mode,omitempty"`
 	Splits         []mcpSplitEntry       `json:"splits,omitempty"`
 	Tags           []string              `json:"tags,omitempty"`
+	TagsAdd        []string              `json:"tags_add,omitempty"`
+	TagsRemove     []string              `json:"tags_remove,omitempty"`
+	Metadata       map[string]string     `json:"metadata,omitempty"`
 	MetadataSet    map[string]string     `json:"metadata_set,omitempty"`
 	MetadataRemove []string              `json:"metadata_remove,omitempty"`
 	Category       *string               `json:"category,omitempty"`
@@ -1218,9 +1224,30 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 		return outside(*outsideWin)
 	}
 
-	metaPatch, err := validateMetadataPatch(in.MetadataSet, in.MetadataRemove)
-	if err != nil {
-		return fail("validation_error", err.Error())
+	hasTagsReplace := in.Tags != nil
+	hasTagsIncremental := in.TagsAdd != nil || in.TagsRemove != nil
+	if hasTagsReplace && hasTagsIncremental {
+		return fail("validation_error", "tags cannot be combined with tags_add or tags_remove")
+	}
+	var tagsPatch *tagPatch
+	if hasTagsIncremental {
+		tagsPatch, err = validateTagPatch(in.TagsAdd, in.TagsRemove)
+		if err != nil {
+			return fail("validation_error", err.Error())
+		}
+	}
+
+	hasMetadataReplace := in.Metadata != nil
+	hasMetadataIncremental := in.MetadataSet != nil || in.MetadataRemove != nil
+	if hasMetadataReplace && hasMetadataIncremental {
+		return fail("validation_error", "metadata cannot be combined with metadata_set or metadata_remove")
+	}
+	var metaPatch *metadataPatch
+	if hasMetadataIncremental {
+		metaPatch, err = validateMetadataPatch(in.MetadataSet, in.MetadataRemove)
+		if err != nil {
+			return fail("validation_error", err.Error())
+		}
 	}
 
 	var patchIn patchExpenseInput
@@ -1231,6 +1258,13 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 	patchIn.Body.ExpenseDate = in.Date
 	patchIn.Body.Category = in.Category
 	patchIn.Body.Tags = in.Tags
+	if hasMetadataReplace {
+		validatedMeta, err := validateMetadata(in.Metadata)
+		if err != nil {
+			return fail("validation_error", err.Error())
+		}
+		patchIn.Body.Metadata = validatedMeta
+	}
 	patchIn.Body.FXRate = in.FXRate
 	patchIn.Body.FXRateDate = in.FXRateDate
 
@@ -1351,7 +1385,7 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 	}
 
 	var txOutsideWin *mcpWindowMeta
-	out, err := s.updateExpenseWithGuard(ctx, &patchIn, s.mcpWindowGuard(now, &txOutsideWin), metaPatch)
+	out, err := s.updateExpenseWithGuard(ctx, &patchIn, s.mcpWindowGuard(now, &txOutsideWin), metaPatch, tagsPatch)
 	if err != nil {
 		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
 			return outside(*txOutsideWin)

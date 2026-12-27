@@ -2088,7 +2088,7 @@ func (s *server) replaceImportExpenseRowTx(
 	if err != nil {
 		return ExpenseDetailDTO{}, err
 	}
-	res, err := s.applyExpenseUpdateTx(ctx, q, caller, group, existing, fields, " (via statement import)", &rowFX, false, nil)
+	res, err := s.applyExpenseUpdateTx(ctx, q, caller, group, existing, fields, " (via statement import)", &rowFX, false, nil, nil)
 	if err != nil {
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {

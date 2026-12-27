@@ -803,6 +803,10 @@ func (s *server) handleGetRecurringRule(ctx context.Context, in *getRecurringInp
 }
 
 func (s *server) handleUpdateRecurringRule(ctx context.Context, in *updateRecurringInput) (*recurringRuleWrappedOutput, error) {
+	return s.updateRecurringRuleWithTagPatch(ctx, in, nil)
+}
+
+func (s *server) updateRecurringRuleWithTagPatch(ctx context.Context, in *updateRecurringInput, tagsPatch *tagPatch) (*recurringRuleWrappedOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
 	}
@@ -877,6 +881,11 @@ func (s *server) handleUpdateRecurringRule(ctx context.Context, in *updateRecurr
 		tags := parseTagsJSON(rule.TagsJson)
 		if in.Body.Tags != nil {
 			tags, err = validateTags(in.Body.Tags)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		} else if tagsPatch != nil && (len(tagsPatch.add) > 0 || len(tagsPatch.remove) > 0) {
+			tags, err = applyTagPatch(tags, tagsPatch, "recurring rule")
 			if err != nil {
 				return huma.Error422UnprocessableEntity(err.Error())
 			}
