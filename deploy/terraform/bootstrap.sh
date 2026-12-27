@@ -41,6 +41,7 @@ gcloud services enable \
   sts.googleapis.com \
   artifactregistry.googleapis.com \
   iap.googleapis.com \
+  logging.googleapis.com \
   cloudresourcemanager.googleapis.com \
   billingbudgets.googleapis.com \
   serviceusage.googleapis.com \

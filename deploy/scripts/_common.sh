@@ -55,6 +55,14 @@ validate_tail() {
   fi
 }
 
+validate_freshness() {
+  local freshness="$1"
+  if ! [[ "$freshness" =~ ^[1-9][0-9]{0,3}[smhd]$ ]]; then
+    echo "ERROR: freshness must be a positive duration like 30m, 24h, or 7d (got: ${freshness})" >&2
+    exit 1
+  fi
+}
+
 validate_artifact_image() {
   local img="$1"
   if ! [[ "$img" =~ ^[a-z0-9][a-z0-9-]*-docker\.pkg\.dev/[a-z0-9-]+/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$ ]] || [[ "$img" == *..* ]]; then

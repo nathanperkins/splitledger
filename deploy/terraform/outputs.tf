@@ -32,3 +32,8 @@ output "iap_ssh_command" {
   description = "Command to SSH into the VM securely over IAP."
   value       = "gcloud compute ssh ${google_compute_instance.vm.name} --zone=${google_compute_instance.vm.zone} --project=${var.project_id} --tunnel-through-iap"
 }
+
+output "cloud_logging_enabled" {
+  description = "Whether roles/logging.logWriter is granted to the VM service account."
+  value       = var.enable_cloud_logging
+}

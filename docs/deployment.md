@@ -19,6 +19,7 @@ Phones / Desktop (IPv4 or IPv6, HTTPS)
         └── Outbound IPv6 tunnel (cloudflared, TUNNEL_EDGE_IP_VERSION=6)
               └── GCP e2-micro VM (Debian 12, 30 GB pd-standard, IPv6 only)
                     ├── SplitLedger (127.0.0.1:8080, non-root, read_only, API + PWA)
+                    ├── Docker gcplogs ──► Cloud Logging (gcplogs-docker-driver, 30d default retention)
                     ├── Litestream v0.5 ──► gs://<backup-bucket>/db/splitledger.db
                     ├── systemd timer (daily) ──► gs://<backup-bucket>/snapshots/{daily,weekly,monthly}/
                     └── systemd timer (15m) ──► gs://<backup-bucket>/attachments/
@@ -30,6 +31,7 @@ Phones / Desktop (IPv4 or IPv6, HTTPS)
 | Boot disk | 30 GB `pd-standard` (not Balanced/SSD) | 30 GB-months | **$0/mo** |
 | External IP | IPv6 only (no `access_config` / IPv4) | Unlimited external IPv6 | **$0/mo** |
 | Cloud Storage (backups + tfstate) | `STANDARD` in the same free-tier region | 5 GB-months + 5k Class A / 50k Class B ops | **$0/mo** |
+| Cloud Logging | Docker `gcplogs` driver (no Ops Agent), `_Default` 30-day retention | 50 GiB/month ingestion + 30d default retention | **$0/mo** |
 | Artifact Registry | Docker repo with cleanup policy (keep 3 recent) | 0.5 GB-months | **$0/mo** |
 | Cloudflare Tunnel | Free Zero Trust plan (up to 50 users) | Free forever | **$0/mo** |
 | Domain DNS | Existing domain hosted on Cloudflare | — | Domain renewal only |
@@ -152,13 +154,75 @@ Also verify in a browser: sign in with an allowed Gmail account, confirm an unli
 | Update Compose file | `task deploy:sync-compose` | Uploads `deploy/docker-compose.yml` (`chmod 640`) and applies it |
 | Push updated secrets | `task deploy:env` | Validates placeholders, uploads both `.env` files (`chmod 600`), applies them |
 | Status & disk/RAM | `task deploy:status` | Runs `docker compose ps`, `df -h`, and `free -h` on the VM |
-| Logs | `task deploy:logs` *(or `SERVICE=cloudflared TAIL=100`)* | Tails container logs |
+| Logs (local VM cache) | `task deploy:logs` *(or `SERVICE=cloudflared TAIL=100`)* | Tails container logs from Docker's bounded dual-logging cache over SSH |
+| Cloud Logs (persisted) | `task deploy:cloud-logs` *(or `SERVICE=splitledger TAIL=100 FRESHNESS=7d`)* | Reads persisted container logs from Cloud Logging via `gcloud logging read` without SSH |
 | Restart a service | `task deploy:restart` *(or `SERVICE=cloudflared`)* | Restarts a single service |
 | Full health & backup check | `task deploy:verify PUBLIC_URL=https://...` | Checks containers, health, tunnel logs, backup timers, disk, Litestream objects, and tiered snapshots |
 | Non-destructive DB restore test | `task deploy:verify-restore` | Restores SQLite from GCS to `/tmp/verify.db` in-container and deletes it |
 | Interactive SSH | `task deploy:ssh` | Opens an IAP SSH session |
 
 *(SplitLedger handles `SIGTERM` gracefully with `stop_grace_period: 30s`, letting Litestream flush final WAL segments before exiting. Artifact Registry keeps the 3 most recent image versions under the 0.5 GB free tier; deploy with distinct tags such as `TAG=v1.0.0` or `TAG=sha-$(git rev-parse --short HEAD)` when you want fast `.previous_image` rollbacks.)*
+
+### Cloud Logging
+
+Container stdout/stderr for both `splitledger` and `cloudflared` ships directly to Cloud Logging using Docker's built-in `gcplogs` driver — **no GCP Ops Agent** is installed, keeping memory usage minimal on the 1 GB RAM `e2-micro` VM:
+
+- **Non-blocking delivery:** `mode: non-blocking` with `max-buffer-size: "4m"` prevents container stdout stalls during transient Cloud Logging API hiccups.
+- **Dual logging kept enabled:** `cache-disabled: "false"` with `cache-max-size: "10m"`, `cache-max-file: "3"`, and `cache-compress: "true"` keeps a bounded local ring-buffer cache on disk so `task deploy:logs` and `task deploy:verify` continue working over SSH.
+- **Free-tier cost:** Couple-scale logs are only a few MB/month — far under the **50 GiB/month** ingestion and **30-day `_Default` bucket retention** free tier.
+- **Alerts:** User-facing reconciliation alerts stay inside Web Push (`#281`), avoiding Cloud Monitoring setup and notification channels.
+
+**Rollout order for an existing VM** *(Docker's `gcplogs` driver calls `Ping()` on container startup and refuses to start containers if the API or IAM role is missing)*:
+
+1. Enable the Logging API:
+   ```bash
+   gcloud services enable logging.googleapis.com --project=YOUR_PROJECT_ID
+   ```
+   *(Or re-run `task tf:bootstrap PROJECT_ID=YOUR_PROJECT_ID`.)*
+2. Grant `roles/logging.logWriter` to the VM service account:
+   ```bash
+   task tf:apply
+   ```
+3. Upload and apply the updated Compose file:
+   ```bash
+   task deploy:sync-compose
+   ```
+   *(After Step 1, running `task deploy` also applies Terraform before syncing Compose.)*
+
+> **Opting out:**
+> 1. Revert the `logging:` blocks in `deploy/docker-compose.yml` to `driver: json-file` with `max-size: "10m"` and `max-file: "3"`.
+> 2. Run `task deploy:sync-compose` so the VM stops using `gcplogs`.
+> 3. Set `enable_cloud_logging = false` in `deploy/terraform/terraform.tfvars` and run `task tf:apply`.
+
+**Useful Logs Explorer queries** (Cloud Console → Logging → Logs Explorer; replace `YOUR_PROJECT_ID` and `splitledger` if you customized `instance_name`). *(Go's default `log`/`slog` logger writes to `stderr`, so filter on `jsonPayload.message` rather than Cloud Logging `severity`.)*
+
+- **All SplitLedger container logs:**
+  ```text
+  logName="projects/YOUR_PROJECT_ID/logs/gcplogs-docker-driver"
+  jsonPayload.instance.name="splitledger"
+  jsonPayload.container.name="/splitledger"
+  ```
+- **Warnings, errors, and failures:**
+  ```text
+  logName="projects/YOUR_PROJECT_ID/logs/gcplogs-docker-driver"
+  jsonPayload.instance.name="splitledger"
+  jsonPayload.container.name="/splitledger"
+  (jsonPayload.message:"WARNING:" OR jsonPayload.message:" WARN " OR jsonPayload.message:" ERROR " OR jsonPayload.message:"failed")
+  ```
+- **Quota denials & storage caps:**
+  ```text
+  logName="projects/YOUR_PROJECT_ID/logs/gcplogs-docker-driver"
+  jsonPayload.instance.name="splitledger"
+  jsonPayload.container.name="/splitledger"
+  (jsonPayload.message:"gemini quota denied" OR jsonPayload.message:"attachment storage cap exceeded")
+  ```
+- **Reconciliation activity:**
+  ```text
+  logName="projects/YOUR_PROJECT_ID/logs/gcplogs-docker-driver"
+  jsonPayload.instance.name="splitledger"
+  jsonPayload.container.name="/splitledger"
+  jsonPayload.message:"reconciliation"
+  ```
 
 ### Database Backups & Tiered Snapshots (GFS)
 
