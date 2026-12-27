@@ -517,16 +517,17 @@ func (s *server) handleOAuthAuthorizationServerMetadata(w http.ResponseWriter, _
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", oauthMetadataCacheControl)
 	payload := map[string]any{
-		"issuer":                                s.publicURL,
-		"authorization_endpoint":                s.publicURL + "/oauth/authorize",
-		"token_endpoint":                        s.publicURL + "/oauth/token",
-		"registration_endpoint":                 s.publicURL + "/oauth/register",
-		"revocation_endpoint":                   s.publicURL + "/oauth/revoke",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{auth.OAuthAuthMethodNone, auth.OAuthAuthMethodPost, auth.OAuthAuthMethodBasic},
-		"scopes_supported":                      []string{auth.OAuthScopeRead, auth.OAuthScopeWrite},
+		"issuer":                                         s.publicURL,
+		"authorization_endpoint":                         s.publicURL + "/oauth/authorize",
+		"token_endpoint":                                 s.publicURL + "/oauth/token",
+		"registration_endpoint":                          s.publicURL + "/oauth/register",
+		"revocation_endpoint":                            s.publicURL + "/oauth/revoke",
+		"response_types_supported":                       []string{"code"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{auth.OAuthAuthMethodNone, auth.OAuthAuthMethodPost, auth.OAuthAuthMethodBasic},
+		"scopes_supported":                               []string{auth.OAuthScopeRead, auth.OAuthScopeWrite},
+		"authorization_response_iss_parameter_supported": true,
 	}
 	if logoURI := s.primaryMCPIconURL(); logoURI != "" {
 		payload["logo_uri"] = logoURI
@@ -1104,6 +1105,9 @@ func (s *server) handleOAuthAuthorizeDecision(w http.ResponseWriter, r *http.Req
 	rq := redirectURL.Query()
 	if pending.State != "" {
 		rq.Set("state", pending.State)
+	}
+	if s.publicURL != "" {
+		rq.Set("iss", s.publicURL)
 	}
 
 	redirectHost := redirectURL.Host
