@@ -225,7 +225,8 @@ func TestOAuthDiscoveryMetadata(t *testing.T) {
 		asMeta["registration_endpoint"] != "https://ledger.example.com/oauth/register" ||
 		asMeta["authorization_endpoint"] != "https://ledger.example.com/oauth/authorize" ||
 		asMeta["token_endpoint"] != "https://ledger.example.com/oauth/token" ||
-		asMeta["revocation_endpoint"] != "https://ledger.example.com/oauth/revoke" {
+		asMeta["revocation_endpoint"] != "https://ledger.example.com/oauth/revoke" ||
+		asMeta["authorization_response_iss_parameter_supported"] != true {
 		t.Fatalf("unexpected AS metadata: %+v", asMeta)
 	}
 }
@@ -547,8 +548,40 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 	h.router.ServeHTTP(decRec, decReq)
 	redirURL := extractOAuthRedirectURL(t, decRec)
 	code := redirURL.Query().Get("code")
-	if code == "" || redirURL.Query().Get("state") != "xyz" {
+	if code == "" || redirURL.Query().Get("state") != "xyz" || redirURL.Query().Get("iss") != "https://ledger.example.com" {
 		t.Fatalf("unexpected redirect query: %s", redirURL.String())
+	}
+
+	// Cancel decision -> error=access_denied with state and RFC 9207 iss.
+	cancelAuthReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+		"client_id":             {reg.ClientID},
+		"redirect_uri":          {reg.RedirectURIs[0]},
+		"response_type":         {"code"},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"state":                 {"cancel-state"},
+	}.Encode(), nil)
+	cancelAuthReq.AddCookie(alexCookie)
+	cancelAuthRec := httptest.NewRecorder()
+	h.router.ServeHTTP(cancelAuthRec, cancelAuthReq)
+	cancelPendingID, cancelCSRF, cancelCSRFCookie := extractConsentForm(t, cancelAuthRec.Body.String(), cancelAuthRec.Result().Cookies())
+
+	cancelDecForm := url.Values{
+		"pending_auth_id": {cancelPendingID},
+		"csrf_token":      {cancelCSRF},
+		"decision":        {"cancel"},
+	}
+	cancelDecReq := httptest.NewRequest(http.MethodPost, "/oauth/authorize/decision", strings.NewReader(cancelDecForm.Encode()))
+	cancelDecReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	cancelDecReq.AddCookie(alexCookie)
+	cancelDecReq.AddCookie(cancelCSRFCookie)
+	cancelDecRec := httptest.NewRecorder()
+	h.router.ServeHTTP(cancelDecRec, cancelDecReq)
+	cancelRedirURL := extractOAuthRedirectURL(t, cancelDecRec)
+	if cancelRedirURL.Query().Get("error") != "access_denied" ||
+		cancelRedirURL.Query().Get("state") != "cancel-state" ||
+		cancelRedirURL.Query().Get("iss") != "https://ledger.example.com" {
+		t.Fatalf("unexpected cancel redirect query: %s", cancelRedirURL.String())
 	}
 
 	// Wrong PKCE verifier -> invalid_grant (without consuming code).

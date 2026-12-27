@@ -101,6 +101,7 @@ References: [Connected Apps Platform OAuth 2.1 Guide](https://developers.google.
      "code_challenge_methods_supported": ["S256"],
      "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
      "scopes_supported": ["ledger:read", "ledger:write"],
+     "authorization_response_iss_parameter_supported": true,
      "logo_uri": "<MCP_ICON_URL or PUBLIC_URL/icon-512.png>"
    }
    ```
@@ -149,11 +150,11 @@ Both endpoints return `Cache-Control: public, max-age=300` and HTTP `200 OK` wit
      - **`ledger:write`** — Create/edit/soft-delete/restore expenses, add refunds, confirm recurring bills, and record settlements *(checked by default; user may uncheck for read-only access)*.
    - Includes clear **Allow** and **Cancel** buttons and notes that data returned to the connected AI app leaves SplitLedger and may be stored in that AI app's history.
    - **CSP `form-action`:** Restricted to `'self'` only (`oauthConsentCSP()`) — no external redirect origins are needed because `POST /oauth/authorize/decision` returns a `200 OK` HTML redirect page instead of an HTTP `302`.
-4. On **Cancel**: consumes the pending record and returns `200 OK` HTML (`oauthRedirectTemplate`) navigating via `<meta http-equiv="refresh" content="0;url=...">` (plus a **Continue** button) to `redirect_uri` with `error=access_denied` and original `state`.
+4. On **Cancel**: consumes the pending record and returns `200 OK` HTML (`oauthRedirectTemplate`) navigating via `<meta http-equiv="refresh" content="0;url=...">` (plus a **Continue** button) to `redirect_uri` with `error=access_denied`, original `state`, and `iss=<PUBLIC_URL>` (RFC 9207).
 5. On **Allow**:
    - Verifies CSRF token, `user_id` match, and non-expired `pending_auth_id`, then atomically consumes the pending record.
    - Generates a cryptographically random authorization code (32 bytes, base64url), stores only its **SHA-256 hash** with `code_challenge`, granted scopes, `user_id`, `client_id`, `redirect_uri`, `resource`, and **5-minute expiry** in `oauth_auth_codes`.
-   - Returns `200 OK` HTML (`oauthRedirectTemplate`) navigating via `<meta http-equiv="refresh" content="0;url=...">` (plus a **Continue** button) to `redirect_uri?code=<code>&state=<state>`.
+   - Returns `200 OK` HTML (`oauthRedirectTemplate`) navigating via `<meta http-equiv="refresh" content="0;url=...">` (plus a **Continue** button) to `redirect_uri?code=<code>&state=<state>&iss=<PUBLIC_URL>` (RFC 9207).
 
 ### 4.4 Token Exchange & Refresh (`POST /oauth/token`)
 
