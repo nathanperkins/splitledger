@@ -24,6 +24,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get data reconciliation status
+         * @description Returns the latest persisted data reconciliation run summary, per-check results, and active findings. Global admins only.
+         */
+        get: operations["get-reconciliation-status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/reconciliation/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run data reconciliation sweep
+         * @description Triggers a rate-limited on-demand data reconciliation sweep and returns the updated status. Global admins only.
+         */
+        post: operations["run-reconciliation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/dev-switch": {
         parameters: {
             query?: never;
@@ -2790,6 +2830,45 @@ export interface components {
             /** @description Configured Gemini model name when live extraction is enabled */
             gemini_model: string;
         };
+        ReconciliationCheckResultDTO: {
+            /** Format: int64 */
+            duration_ms: number;
+            /** Format: int64 */
+            finding_count: number;
+            name: string;
+            ok: boolean;
+        };
+        ReconciliationFindingDTO: {
+            /** Format: int64 */
+            actual_minor?: number;
+            check: string;
+            entity_id?: string;
+            /** Format: int64 */
+            expected_minor?: number;
+            fingerprint: string;
+            first_seen_at: string;
+            group_id?: string;
+            last_seen_at: string;
+            severity: string;
+            summary: string;
+        };
+        ReconciliationStatusDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReconciliationStatusDTO.json
+             */
+            readonly $schema?: string;
+            checks: components["schemas"]["ReconciliationCheckResultDTO"][] | null;
+            /** Format: int64 */
+            duration_ms: number;
+            findings: components["schemas"]["ReconciliationFindingDTO"][] | null;
+            last_alert_at: string | null;
+            last_run_at: string | null;
+            status: string;
+            /** Format: int64 */
+            total_findings: number;
+        };
         RecurringExpenseLinkOutputBody: {
             /**
              * Format: uri
@@ -3597,6 +3676,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MaintenanceStatusDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-reconciliation-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconciliationStatusDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "run-reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconciliationStatusDTO"];
                 };
             };
             /** @description Error */
