@@ -49,6 +49,18 @@ func registerRefundSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^the refund appears above checkpoint "([^"]*)"$`, sc.thenRefundAppearsAboveCheckpoint)
 	ctx.Step(`^the pending "([^"]*)" refund remains open above checkpoint "([^"]*)"$`, sc.thenPendingRefundOpenAboveCheckpoint)
 	ctx.Step(`^"([^"]*)" below checkpoint "([^"]*)" keeps its locked settled snapshot of "([^"]*)"$`, sc.thenSnapshotKeptAtAmount)
+	ctx.Step(`^"([^"]*)" adds an itemized expense "([^"]*)" paid by "([^"]*)" with tax "([^"]*)" and proportional items:$`, sc.givenAddItemizedProportionalRefundExpense)
+	ctx.Step(`^refundable_items for "([^"]*)" excludes "([^"]*)"$`, sc.thenRefundableItemsExcludes)
+	ctx.Step(`^"([^"]*)" attempts to directly refund proportional item "([^"]*)" on "([^"]*)"$`, sc.whenAttemptDirectProportionalItemRefund)
+	ctx.Step(`^"([^"]*)" attempts an "items" confirmed refund linked to "([^"]*)" without an explicit amount selecting:$`, sc.whenAttemptItemsRefundNoExplicitAmount)
+	ctx.Step(`^"([^"]*)" adds an "items" confirmed refund of "([^"]*)" linked to "([^"]*)" received by "([^"]*)" selecting:$`, sc.whenAddItemsRefundExplicitAmount)
+	ctx.Step(`^"([^"]*)" attempts to switch refunded item "([^"]*)" on "([^"]*)" to "([^"]*)"$`, sc.whenAttemptSwitchRefundedItemMode)
+	ctx.Step(`^the request fails with HTTP (\d+) Conflict$`, sc.thenRequestFailsHTTPConflict)
+	ctx.Step(`^"([^"]*)" soft-deletes that refund, switches "([^"]*)" on "([^"]*)" to "([^"]*)", and attempts to restore the refund$`, sc.whenDeleteRefundSwitchModeAndRestore)
+	ctx.Step(`^the refund restore fails with HTTP (\d+) Conflict mentioning "([^"]*)"$`, sc.thenRefundRestoreConflictMentioning)
+	ctx.Step(`^"([^"]*)" adds an equal expense "([^"]*)" in category "([^"]*)" dated "([^"]*)" for "([^"]*)" with tax "([^"]*)" and categorized refund items:$`, sc.givenAddCategorizedRefundExpense)
+	ctx.Step(`^"([^"]*)" adds an "items" confirmed refund on "([^"]*)" linked to "([^"]*)" received by "([^"]*)" selecting:$`, sc.whenAddItemsRefundOnDateSelecting)
+	ctx.Step(`^monthly spending for "([^"]*)" reports net "([^"]*)" for "([^"]*)" and "([^"]*)" for "([^"]*)"$`, sc.thenMonthlySpendingTwoCategories)
 }
 
 func (sc *scenarioContext) allActiveGroupUserIDs() []string {
@@ -801,6 +813,394 @@ func (sc *scenarioContext) thenRefundRejectedWithStatusAndSubstring(wantStatus i
 	}
 	if !strings.Contains(string(sc.lastBody), wantSub) {
 		return fmt.Errorf("expected error containing %q, got %s", wantSub, string(sc.lastBody))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenAddItemizedProportionalRefundExpense(actorName, desc, payerName, taxStr string, tbl *godog.Table) error {
+	sc.allowSeedOwed = false
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	payer, err := sc.userByName(payerName)
+	if err != nil {
+		return err
+	}
+	tax, err := parseDollarMinor(taxStr)
+	if err != nil {
+		return err
+	}
+	items := make([]map[string]any, 0, len(tbl.Rows)-1)
+	total := tax
+	for _, row := range tbl.Rows[1:] {
+		name := strings.TrimSpace(row.Cells[0].Value)
+		amt, err := sc.parseOptionalSignedMinor(row.Cells[1].Value)
+		if err != nil {
+			return err
+		}
+		mode := strings.TrimSpace(row.Cells[2].Value)
+		assignedRaw := strings.TrimSpace(row.Cells[3].Value)
+		assignedIDs := []string{}
+		if assignedRaw != "" {
+			for _, part := range strings.Split(assignedRaw, ",") {
+				u, err := sc.userByName(strings.TrimSpace(part))
+				if err != nil {
+					return err
+				}
+				assignedIDs = append(assignedIDs, u.ID)
+			}
+		}
+		items = append(items, map[string]any{
+			"name":              name,
+			"amount_minor":      amt,
+			"quantity":          1,
+			"allocation_mode":   mode,
+			"assigned_user_ids": assignedIDs,
+		})
+		total += amt
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    "2026-12-20",
+		"amount_minor":    total,
+		"paid_by_user_id": payer.ID,
+		"split_mode":      "itemized",
+		"tax_minor":       tax,
+		"items":           items,
+	}, actor.ID, &detail)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("create proportional itemized expense %q failed (%d): %s %v", desc, code, string(body), err)
+	}
+	sc.lastExpense = &detail
+	sc.expensesByDesc[desc] = detail.ID
+	sc.lastRefundableItems = detail.RefundableItems
+	return nil
+}
+
+func (sc *scenarioContext) thenRefundableItemsExcludes(expDesc, itemName string) error {
+	expID := sc.expensesByDesc[expDesc]
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), nil, sc.activeUserID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get expense %q failed (%d): %s %v", expDesc, code, string(body), err)
+	}
+	for _, ri := range detail.RefundableItems {
+		if ri.Name == itemName {
+			return fmt.Errorf("expected refundable_items to exclude %q, got %+v", itemName, detail.RefundableItems)
+		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenAttemptDirectProportionalItemRefund(actorName, itemName, expDesc string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	expID := sc.expensesByDesc[expDesc]
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), nil, actor.ID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get expense %q failed (%d): %s %v", expDesc, code, string(body), err)
+	}
+	var itemID string
+	for _, it := range detail.Items {
+		if it.Name == itemName {
+			itemID = it.ID
+			break
+		}
+	}
+	if itemID == "" {
+		return fmt.Errorf("item %q not found on %q", itemName, expDesc)
+	}
+	return sc.postRefund(actor.ID, expID, map[string]any{
+		"refund_date": "2026-12-21",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items": []map[string]any{
+			{"expense_item_id": itemID, "quantity": 1},
+		},
+	}, false)
+}
+
+func (sc *scenarioContext) whenAttemptItemsRefundNoExplicitAmount(actorName, expDesc string, tbl *godog.Table) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	expID := sc.expensesByDesc[expDesc]
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), nil, actor.ID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get expense %q failed (%d): %s %v", expDesc, code, string(body), err)
+	}
+	selections := make([]map[string]any, 0, len(tbl.Rows)-1)
+	for _, row := range tbl.Rows[1:] {
+		wantName := strings.TrimSpace(row.Cells[0].Value)
+		qty, err := strconv.Atoi(strings.TrimSpace(row.Cells[1].Value))
+		if err != nil {
+			return err
+		}
+		var itemID string
+		for _, it := range detail.Items {
+			if it.Name == wantName {
+				itemID = it.ID
+				break
+			}
+		}
+		if itemID == "" {
+			return fmt.Errorf("item %q not found on %q", wantName, expDesc)
+		}
+		selections = append(selections, map[string]any{"expense_item_id": itemID, "quantity": qty})
+	}
+	return sc.postRefund(actor.ID, expID, map[string]any{
+		"refund_date": "2026-12-21",
+		"mode":        "items",
+		"status":      "confirmed",
+		"items":       selections,
+	}, false)
+}
+
+func (sc *scenarioContext) whenAddItemsRefundExplicitAmount(actorName, amtStr, expDesc, receiverName string, tbl *godog.Table) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	receiver, err := sc.userByName(receiverName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarMinor(amtStr)
+	if err != nil {
+		return err
+	}
+	expID := sc.expensesByDesc[expDesc]
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), nil, actor.ID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get expense %q failed (%d): %s %v", expDesc, code, string(body), err)
+	}
+	selections := make([]map[string]any, 0, len(tbl.Rows)-1)
+	for _, row := range tbl.Rows[1:] {
+		wantName := strings.TrimSpace(row.Cells[0].Value)
+		qty, err := strconv.Atoi(strings.TrimSpace(row.Cells[1].Value))
+		if err != nil {
+			return err
+		}
+		var itemID string
+		for _, it := range detail.Items {
+			if it.Name == wantName {
+				itemID = it.ID
+				break
+			}
+		}
+		selections = append(selections, map[string]any{"expense_item_id": itemID, "quantity": qty})
+	}
+	return sc.postRefund(actor.ID, expID, map[string]any{
+		"refund_date":         "2026-12-21",
+		"mode":                "items",
+		"status":              "confirmed",
+		"amount_minor":        amt,
+		"received_by_user_id": receiver.ID,
+		"items":               selections,
+	}, true)
+}
+
+func (sc *scenarioContext) patchItemAllocationMode(actorID, expID, itemName, newMode string) (int, []byte, error) {
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), nil, actorID, &detail)
+	if err != nil || code != http.StatusOK {
+		return code, body, fmt.Errorf("get expense failed (%d): %s %v", code, string(body), err)
+	}
+	items := make([]map[string]any, 0, len(detail.Items))
+	for _, it := range detail.Items {
+		mode := it.AllocationMode
+		assigned := it.AssignedUserIDs
+		if it.Name == itemName {
+			mode = newMode
+			if newMode == "proportional" {
+				assigned = []string{}
+			}
+		}
+		items = append(items, map[string]any{
+			"id":                it.ID,
+			"name":              it.Name,
+			"amount_minor":      it.AmountMinor,
+			"quantity":          it.Quantity,
+			"allocation_mode":   mode,
+			"assigned_user_ids": assigned,
+		})
+	}
+	code, body, _, err = sc.do(http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), map[string]any{
+		"amount_minor": detail.AmountMinor,
+		"tax_minor":    detail.TaxMinor,
+		"tip_minor":    detail.TipMinor,
+		"items":        items,
+	}, actorID)
+	return code, body, err
+}
+
+func (sc *scenarioContext) whenAttemptSwitchRefundedItemMode(actorName, itemName, expDesc, newMode string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	code, body, err := sc.patchItemAllocationMode(actor.ID, sc.expensesByDesc[expDesc], itemName, newMode)
+	if err != nil {
+		return err
+	}
+	sc.lastStatus, sc.lastBody = code, body
+	return nil
+}
+
+func (sc *scenarioContext) thenRequestFailsHTTPConflict(want int) error {
+	if sc.lastStatus != want {
+		return fmt.Errorf("expected HTTP %d, got %d: %s", want, sc.lastStatus, string(sc.lastBody))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenDeleteRefundSwitchModeAndRestore(actorName, itemName, expDesc, newMode string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	if sc.lastRefund == nil {
+		return fmt.Errorf("no last refund recorded")
+	}
+	code, body, _, err := sc.do(http.MethodDelete, fmt.Sprintf("/api/groups/%s/refunds/%s", sc.activeGroup, sc.lastRefund.ID), nil, actor.ID)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("delete refund failed (%d): %s %v", code, string(body), err)
+	}
+	code, body, err = sc.patchItemAllocationMode(actor.ID, sc.expensesByDesc[expDesc], itemName, newMode)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("switch item mode after refund delete failed (%d): %s %v", code, string(body), err)
+	}
+	code, body, _, err = sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/refunds/%s/restore", sc.activeGroup, sc.lastRefund.ID), nil, actor.ID)
+	if err != nil {
+		return err
+	}
+	sc.lastStatus, sc.lastBody = code, body
+	return nil
+}
+
+func (sc *scenarioContext) thenRefundRestoreConflictMentioning(wantStatus int, wantSub string) error {
+	return sc.thenRefundRejectedWithStatusAndSubstring(wantStatus, wantSub)
+}
+
+func (sc *scenarioContext) givenAddCategorizedRefundExpense(actorName, desc, category, date, amtStr, taxStr string, tbl *godog.Table) error {
+	sc.allowSeedOwed = false
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarMinor(amtStr)
+	if err != nil {
+		return err
+	}
+	tax, err := parseDollarMinor(taxStr)
+	if err != nil {
+		return err
+	}
+	items := make([]map[string]any, 0, len(tbl.Rows)-1)
+	for _, row := range tbl.Rows[1:] {
+		price, err := sc.parseOptionalSignedMinor(row.Cells[1].Value)
+		if err != nil {
+			return err
+		}
+		item := map[string]any{
+			"name":              strings.TrimSpace(row.Cells[0].Value),
+			"amount_minor":      price,
+			"quantity":          1,
+			"assigned_user_ids": []string{},
+		}
+		if cat := strings.TrimSpace(row.Cells[2].Value); cat != "" {
+			item["category"] = cat
+		}
+		items = append(items, item)
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    date,
+		"amount_minor":    amt,
+		"paid_by_user_id": actor.ID,
+		"category":        category,
+		"split_mode":      "equal",
+		"participants":    sc.allActiveGroupUserIDs(),
+		"tax_minor":       tax,
+		"items":           items,
+	}, actor.ID, &detail)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("create categorized refund expense %q failed (%d): %s %v", desc, code, string(body), err)
+	}
+	sc.lastExpense = &detail
+	sc.expensesByDesc[desc] = detail.ID
+	return nil
+}
+
+func (sc *scenarioContext) whenAddItemsRefundOnDateSelecting(actorName, date, expDesc, receiverName string, tbl *godog.Table) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	receiver, err := sc.userByName(receiverName)
+	if err != nil {
+		return err
+	}
+	expID := sc.expensesByDesc[expDesc]
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), nil, actor.ID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get expense %q failed (%d): %s %v", expDesc, code, string(body), err)
+	}
+	selections := make([]map[string]any, 0, len(tbl.Rows)-1)
+	for _, row := range tbl.Rows[1:] {
+		wantName := strings.TrimSpace(row.Cells[0].Value)
+		qty, err := strconv.Atoi(strings.TrimSpace(row.Cells[1].Value))
+		if err != nil {
+			return err
+		}
+		var itemID string
+		for _, it := range detail.Items {
+			if it.Name == wantName {
+				itemID = it.ID
+				break
+			}
+		}
+		selections = append(selections, map[string]any{"expense_item_id": itemID, "quantity": qty})
+	}
+	return sc.postRefund(actor.ID, expID, map[string]any{
+		"refund_date":         date,
+		"mode":                "items",
+		"status":              "confirmed",
+		"received_by_user_id": receiver.ID,
+		"items":               selections,
+	}, true)
+}
+
+func (sc *scenarioContext) thenMonthlySpendingTwoCategories(month, net1Str, cat1, net2Str, cat2 string) error {
+	want1, err := parseDollarMinor(net1Str)
+	if err != nil {
+		return err
+	}
+	want2, err := parseDollarMinor(net2Str)
+	if err != nil {
+		return err
+	}
+	var summary api.SpendingSummaryDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/spending?month=%s", sc.activeGroup, month), nil, sc.activeUserID, &summary)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get spending %s failed (%d): %s %v", month, code, string(body), err)
+	}
+	got := make(map[string]int64, len(summary.ByCategory))
+	for _, c := range summary.ByCategory {
+		got[c.Category] = c.NetSpendMinor
+	}
+	if got[cat1] != want1 || got[cat2] != want2 {
+		return fmt.Errorf("by_category got %v, want %s=%d %s=%d", got, cat1, want1, cat2, want2)
 	}
 	return nil
 }

@@ -44,6 +44,21 @@ func registerPhase2ExtrasSteps(ctx *godog.ScenarioContext, sc *scenarioContext) 
 	ctx.Step(`^the response has Content-Type "([^"]*)" containing expense, tags, refund, and settlement_line rows$`, sc.thenCSVExportContainsAllRowTypes)
 	ctx.Step(`^"([^"]*)" downloads JSON backup export$`, sc.whenUserDownloadsJSONExport)
 	ctx.Step(`^the response contains full splits, snapshots, adjustments, comments, reactions, metadata, and activity logs$`, sc.thenJSONBackupIsLossless)
+	ctx.Step(`^"([^"]*)" adds "([^"]*)" expense of "([^"]*)" with no tags in "([^"]*)"$`, sc.givenAddUntaggedExpenseInMonth)
+	ctx.Step(`^the "([^"]*)" spending tag breakdown includes "No tag" with net "([^"]*)" and has_untagged true$`, sc.thenSpendingHasUntaggedBucket)
+	ctx.Step(`^"([^"]*)" filters "([^"]*)" spending with untagged=true and include_items=true$`, sc.whenFilterSpendingUntaggedWithItems)
+	ctx.Step(`^only "([^"]*)" is returned with Net Spend "([^"]*)"$`, sc.thenOnlyExpenseReturnedWithNetSpend)
+	ctx.Step(`^"([^"]*)" filters "([^"]*)" spending with both tag "([^"]*)" and untagged=true$`, sc.whenFilterSpendingTagAndUntagged)
+	ctx.Step(`^the spending request is rejected with HTTP (\d+)$`, sc.thenSpendingRejectedHTTP)
+	ctx.Step(`^"([^"]*)" adds an equal expense "([^"]*)" in "([^"]*)" dated "([^"]*)" for "([^"]*)" with tax "([^"]*)" and items "([^"]*)" "([^"]*)" and "([^"]*)" "([^"]*)" in "([^"]*)"$`, sc.givenAddMixedCartExpense)
+	ctx.Step(`^"([^"]*)" confirms an items refund of "([^"]*)" on "([^"]*)" in "([^"]*)"$`, sc.givenConfirmItemRefundOnMixedCart)
+	ctx.Step(`^the "([^"]*)" spending category breakdown reports net "([^"]*)" for "([^"]*)" and "([^"]*)" for "([^"]*)"$`, sc.thenSpendingTwoCategoryNet)
+	ctx.Step(`^"([^"]*)" filters "([^"]*)" spending by category "([^"]*)" with include_items=true$`, sc.whenFilterSpendingCategoryWithItems)
+	ctx.Step(`^the matching items report filtered_category_minor (\d+) for "([^"]*)"$`, sc.thenMatchingItemsFilteredMinor)
+	ctx.Step(`^"([^"]*)" requests (\d+)-month spending trends ending "([^"]*)"$`, sc.whenRequestSpendingTrends)
+	ctx.Step(`^the trend points are chronological for "([^"]*)", "([^"]*)", "([^"]*)" with average "([^"]*)" and delta vs prior "([^"]*)"$`, sc.thenTrendsChronologicalAvgDelta)
+	ctx.Step(`^"([^"]*)" bulk-attaches the (\d+) unlinked "([^"]*)" expenses to recurring rule "([^"]*)"$`, sc.whenBulkAttachRecurring)
+	ctx.Step(`^"([^"]*)" bulk-detaches those (\d+) "([^"]*)" expenses from recurring rule "([^"]*)"$`, sc.whenBulkDetachRecurring)
 }
 
 func (sc *scenarioContext) givenAddExpenseRepeatMonthly(actorName, desc, date, amtStr string) error {
@@ -897,6 +912,292 @@ func (sc *scenarioContext) thenJSONBackupIsLossless() error {
 	}
 	if len(b.ActivityLogs) == 0 {
 		return fmt.Errorf("expected activity_logs in JSON backup")
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenAddUntaggedExpenseInMonth(actorName, desc, amtStr, month string) error {
+	sc.allowSeedOwed = false
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	amt, err := parseDollarMinor(amtStr)
+	if err != nil {
+		return err
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    month + "-15",
+		"amount_minor":    amt,
+		"paid_by_user_id": actor.ID,
+		"split_mode":      "equal",
+		"participants":    sc.allActiveGroupUserIDs(),
+	}, actor.ID, &detail)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("create untagged expense %q failed (%d): %s %v", desc, code, string(body), err)
+	}
+	sc.expensesByDesc[desc] = detail.ID
+	return nil
+}
+
+func (sc *scenarioContext) thenSpendingHasUntaggedBucket(month, netStr string) error {
+	wantNet, err := parseDollarMinor(netStr)
+	if err != nil {
+		return err
+	}
+	var summary api.SpendingSummaryDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/spending?month=%s", sc.activeGroup, month), nil, sc.activeUserID, &summary)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get spending failed (%d): %s %v", code, string(body), err)
+	}
+	if !summary.HasUntagged {
+		return fmt.Errorf("expected has_untagged true")
+	}
+	for _, t := range summary.ByTag {
+		if t.Tag == "No tag" && t.Untagged && t.NetSpendMinor == wantNet {
+			return nil
+		}
+	}
+	return fmt.Errorf("expected No tag bucket with net %d, got %+v", wantNet, summary.ByTag)
+}
+
+func (sc *scenarioContext) whenFilterSpendingUntaggedWithItems(actorName, month string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	var summary api.SpendingSummaryDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/spending?month=%s&untagged=true&include_items=true", sc.activeGroup, month), nil, actor.ID, &summary)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("filter untagged failed (%d): %s %v", code, string(body), err)
+	}
+	sc.lastSpending = &summary
+	return nil
+}
+
+func (sc *scenarioContext) thenOnlyExpenseReturnedWithNetSpend(desc, netStr string) error {
+	wantNet, err := parseDollarMinor(netStr)
+	if err != nil {
+		return err
+	}
+	if sc.lastSpending == nil {
+		return fmt.Errorf("no spending summary")
+	}
+	if sc.lastSpending.NetSpendMinor != wantNet {
+		return fmt.Errorf("expected NetSpend %d, got %d", wantNet, sc.lastSpending.NetSpendMinor)
+	}
+	if len(sc.lastSpending.Items) != 1 || (sc.lastSpending.Items[0].Description != desc && sc.lastSpending.Items[0].Payee != desc) {
+		return fmt.Errorf("expected only %q, got %+v", desc, sc.lastSpending.Items)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenFilterSpendingTagAndUntagged(actorName, month, tag string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	code, body, _, err := sc.do(http.MethodGet, fmt.Sprintf("/api/groups/%s/spending?month=%s&tag=%s&untagged=true", sc.activeGroup, month, tag), nil, actor.ID)
+	if err != nil {
+		return err
+	}
+	sc.lastStatus, sc.lastBody = code, body
+	return nil
+}
+
+func (sc *scenarioContext) thenSpendingRejectedHTTP(want int) error {
+	if sc.lastStatus != want {
+		return fmt.Errorf("expected HTTP %d, got %d: %s", want, sc.lastStatus, string(sc.lastBody))
+	}
+	return nil
+}
+
+func (sc *scenarioContext) givenAddMixedCartExpense(actorName, desc, parentCat, date, totalStr, taxStr, i1Name, i1AmtStr, i2Name, i2AmtStr, i2Cat string) error {
+	sc.allowSeedOwed = false
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	total, _ := parseDollarMinor(totalStr)
+	tax, _ := parseDollarMinor(taxStr)
+	a1, _ := parseDollarMinor(i1AmtStr)
+	a2, _ := parseDollarMinor(i2AmtStr)
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     desc,
+		"expense_date":    date,
+		"amount_minor":    total,
+		"paid_by_user_id": actor.ID,
+		"category":        parentCat,
+		"split_mode":      "equal",
+		"participants":    sc.allActiveGroupUserIDs(),
+		"tax_minor":       tax,
+		"items": []map[string]any{
+			{"name": i1Name, "amount_minor": a1, "quantity": 1, "assigned_user_ids": []string{}},
+			{"name": i2Name, "amount_minor": a2, "quantity": 1, "assigned_user_ids": []string{}, "category": i2Cat},
+		},
+	}, actor.ID, &detail)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("create mixed cart expense failed (%d): %s %v", code, string(body), err)
+	}
+	sc.lastExpense = &detail
+	sc.expensesByDesc[desc] = detail.ID
+	return nil
+}
+
+func (sc *scenarioContext) givenConfirmItemRefundOnMixedCart(actorName, itemName, expDesc, month string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	expID := sc.expensesByDesc[expDesc]
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), nil, actor.ID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get mixed cart failed (%d): %s %v", code, string(body), err)
+	}
+	var itemID string
+	for _, it := range detail.Items {
+		if it.Name == itemName {
+			itemID = it.ID
+			break
+		}
+	}
+	if itemID == "" {
+		return fmt.Errorf("item %q not found on %q", itemName, expDesc)
+	}
+	code, body, _, err = sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", sc.activeGroup, expID), map[string]any{
+		"refund_date":         month + "-21",
+		"mode":                "items",
+		"status":              "confirmed",
+		"received_by_user_id": actor.ID,
+		"items":               []map[string]any{{"expense_item_id": itemID, "quantity": 1}},
+	}, actor.ID)
+	if err != nil || code != http.StatusCreated {
+		return fmt.Errorf("refund mixed cart item failed (%d): %s %v", code, string(body), err)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenSpendingTwoCategoryNet(month, net1Str, cat1, net2Str, cat2 string) error {
+	return sc.thenMonthlySpendingTwoCategories(month, net1Str, cat1, net2Str, cat2)
+}
+
+func (sc *scenarioContext) whenFilterSpendingCategoryWithItems(actorName, month, category string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	var summary api.SpendingSummaryDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/spending?month=%s&category=%s&include_items=true", sc.activeGroup, month, category), nil, actor.ID, &summary)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("filter category spending failed (%d): %s %v", code, string(body), err)
+	}
+	sc.lastSpending = &summary
+	return nil
+}
+
+func (sc *scenarioContext) thenMatchingItemsFilteredMinor(wantMinor int64, desc string) error {
+	if sc.lastSpending == nil {
+		return fmt.Errorf("no spending summary")
+	}
+	for _, it := range sc.lastSpending.Items {
+		if (it.Description == desc || it.Payee == desc) && it.Kind == "expense" {
+			if it.FilteredCategoryMinor != wantMinor {
+				return fmt.Errorf("expected filtered_category_minor %d for %q, got %d", wantMinor, desc, it.FilteredCategoryMinor)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("expense %q not found in spending items: %+v", desc, sc.lastSpending.Items)
+}
+
+func (sc *scenarioContext) whenRequestSpendingTrends(actorName string, months int, endMonth string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	var trends api.SpendingTrendsDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/spending/trends?month=%s&months=%d", sc.activeGroup, endMonth, months), nil, actor.ID, &trends)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get trends failed (%d): %s %v", code, string(body), err)
+	}
+	sc.lastTrends = &trends
+	return nil
+}
+
+func (sc *scenarioContext) thenTrendsChronologicalAvgDelta(m1, m2, m3, avgStr, deltaStr string) error {
+	wantAvg, err := parseDollarMinor(avgStr)
+	if err != nil {
+		return err
+	}
+	wantDelta, err := sc.parseOptionalSignedMinor(deltaStr)
+	if err != nil {
+		return err
+	}
+	if sc.lastTrends == nil || len(sc.lastTrends.Points) != 3 {
+		return fmt.Errorf("expected 3 trend points, got %+v", sc.lastTrends)
+	}
+	if sc.lastTrends.Points[0].Month != m1 || sc.lastTrends.Points[1].Month != m2 || sc.lastTrends.Points[2].Month != m3 {
+		return fmt.Errorf("unexpected month order: %+v", sc.lastTrends.Points)
+	}
+	if sc.lastTrends.AverageNetSpendMinor != wantAvg {
+		return fmt.Errorf("expected avg %d, got %d", wantAvg, sc.lastTrends.AverageNetSpendMinor)
+	}
+	if sc.lastTrends.DeltaVsPriorMinor == nil || *sc.lastTrends.DeltaVsPriorMinor != wantDelta {
+		return fmt.Errorf("expected delta %d, got %v", wantDelta, sc.lastTrends.DeltaVsPriorMinor)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenBulkAttachRecurring(actorName string, wantCount int, desc, ruleDesc string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[ruleDesc]
+	var linkable struct {
+		Expenses []struct {
+			ID string `json:"id"`
+		} `json:"expenses"`
+	}
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/recurring/%s/linkable-expenses", sc.activeGroup, ruleID), nil, actor.ID, &linkable)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get linkable expenses failed (%d): %s %v", code, string(body), err)
+	}
+	ids := make([]string, 0, len(linkable.Expenses))
+	for _, it := range linkable.Expenses {
+		ids = append(ids, it.ID)
+	}
+	if len(ids) != wantCount {
+		return fmt.Errorf("expected %d linkable expenses for %q, got %d", wantCount, desc, len(ids))
+	}
+	sc.lastBulkRuleIDs = ids
+	code, body, _, err = sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/links", sc.activeGroup, ruleID), map[string]any{
+		"expense_ids": ids,
+	}, actor.ID)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("bulk link failed (%d): %s %v", code, string(body), err)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenBulkDetachRecurring(actorName string, wantCount int, _ string, ruleDesc string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	ruleID := sc.recurringByDesc[ruleDesc]
+	if len(sc.lastBulkRuleIDs) != wantCount {
+		return fmt.Errorf("expected %d stored bulk IDs, got %d", wantCount, len(sc.lastBulkRuleIDs))
+	}
+	code, body, _, err := sc.do(http.MethodPost, fmt.Sprintf("/api/groups/%s/recurring/%s/unlinks", sc.activeGroup, ruleID), map[string]any{
+		"expense_ids": sc.lastBulkRuleIDs,
+	}, actor.ID)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("bulk unlink failed (%d): %s %v", code, string(body), err)
 	}
 	return nil
 }

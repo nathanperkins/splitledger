@@ -49,6 +49,8 @@ func TestFeatures(t *testing.T) {
 			registerCategorySteps(ctx, sc)
 			registerPayeeSteps(ctx, sc)
 			registerDuplicateReplaceSteps(ctx, sc)
+			registerItemsPersonalSteps(ctx, sc)
+			registerSecurityOpsSteps(ctx, sc)
 		},
 		Options: &godog.Options{
 			Format:   "pretty",
@@ -177,6 +179,7 @@ func TestPhase3PushFeatures(t *testing.T) {
 			})
 			registerSteps(ctx, sc)
 			registerPushSteps(ctx, sc)
+			ctx.Step(`^"([^"]*)" adds an expense "([^"]*)" on "([^"]*)" for "([^"]*)" with "Repeat monthly" enabled$`, sc.givenAddExpenseRepeatMonthly)
 		},
 		Options: &godog.Options{
 			Format:   "pretty",
@@ -320,6 +323,8 @@ type scenarioContext struct {
 	lastSettlementMethod  string
 	oauthState            *http.Cookie
 	allowedEmails         []string
+	adminEmails           []string
+	reconciliationGuard   *api.ReconciliationGuard
 	env                   string
 	balanceBeforeDue      map[string]int64
 	receiptExtractor      receipt.Extractor
@@ -334,6 +339,19 @@ type scenarioContext struct {
 	receiptDraftTip       int64
 	pushSender            *bddPushSender
 	pushSvc               *push.Service
+	lastSettlementDetail  *api.SettlementCheckpointDetailResponse
+	lastBulkUpdatedCount  int
+	lastBulkExpenseIDs    []string
+	lastActivityBeforeID  string
+	lastStoredItems       []map[string]any
+	lastRefundableItems   []api.RefundableItemDTO
+	lastReceiptTaxMinor   int64
+	lastTrends            *api.SpendingTrendsDTO
+	lastReconciliation    *api.ReconciliationStatusDTO
+	lastBatchItems        *api.ImportBatchItemPageDTO
+	lastBulkRuleIDs       []string
+	lastRecurringID       string
+	lastPushFlushCount    int
 }
 
 func newScenarioContext(t *testing.T) *scenarioContext {
@@ -395,17 +413,19 @@ func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth a
 	}
 
 	router, _ := api.NewRouter(api.Deps{
-		DB:            sqlDB,
-		Queries:       sc.queries,
-		Sessions:      sessions,
-		OAuth:         oauth,
-		AllowedEmails: sc.allowedEmails,
-		Storage:       store,
-		Receipts:      sc.receiptExtractor,
-		StatementPDF:  stmtPDF,
-		Push:          pushSvc,
-		Env:           env,
-		DevAuth:       devAuth,
+		DB:                  sqlDB,
+		Queries:             sc.queries,
+		Sessions:            sessions,
+		OAuth:               oauth,
+		AllowedEmails:       sc.allowedEmails,
+		AdminEmails:         sc.adminEmails,
+		Storage:             store,
+		Receipts:            sc.receiptExtractor,
+		StatementPDF:        stmtPDF,
+		Push:                pushSvc,
+		ReconciliationGuard: sc.reconciliationGuard,
+		Env:                 env,
+		DevAuth:             devAuth,
 	})
 	sc.server = httptest.NewServer(router)
 	sc.client = &http.Client{

@@ -91,3 +91,15 @@ Feature: Ephemeral Statement Import and Private Drafts
     When "Alex" clicks "Commit Selected"
     Then placeholder member "Jordan" is enrolled in "Household" as a non-loginable member
     And the committed Splitwise settlement and expense are persisted chronologically with notes
+
+  Scenario: Draft row edited with category and personal split mode commits with zero balance impact
+    Given "Alex" has private draft "D1" containing "SOLO GEAR SHOP" ($45.00)
+    When "Alex" edits "SOLO GEAR SHOP" category to "Shopping" and split_mode to "personal" inside draft "D1"
+    And clicks "Commit Selected"
+    Then the committed "SOLO GEAR SHOP" expense has category "Shopping", split_mode "personal", and "$0.00" balance impact on "Sam"
+
+  Scenario: Committed import batch items endpoint returns paginated committed ledger entries
+    Given "Alex" has private draft "D1" containing "BLUE BOTTLE COFFEE" ($14.75) and refund "TRADER JOE'S #122" ($18.00)
+    When links "TRADER JOE'S #122" to parent expense "Trader Joe's Groceries"
+    And clicks "Commit Selected"
+    Then GET import-batches items for draft "D1" returns 2 committed entries with live entity IDs

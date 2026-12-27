@@ -99,6 +99,9 @@ func registerStatementImportSteps(ctx *godog.ScenarioContext, sc *scenarioContex
 	ctx.Step(`^placeholder member "([^"]*)" is not yet in "([^"]*)" before commit$`, sc.thenPlaceholderNotInGroupYet)
 	ctx.Step(`^placeholder member "([^"]*)" is enrolled in "([^"]*)" as a non-loginable member$`, sc.thenPlaceholderEnrolledAsStub)
 	ctx.Step(`^the committed Splitwise settlement and expense are persisted chronologically with notes$`, sc.thenSplitwiseCommittedChronologicallyWithNotes)
+	ctx.Step(`^"([^"]*)" edits "([^"]*)" category to "([^"]*)" and split_mode to "([^"]*)" inside draft "([^"]*)"$`, sc.whenUserEditsDraftRowCatAndSplitMode)
+	ctx.Step(`^the committed "([^"]*)" expense has category "([^"]*)", split_mode "([^"]*)", and "([^"]*)" balance impact on "([^"]*)"$`, sc.thenCommittedExpenseCatSplitAndImpact)
+	ctx.Step(`^GET import-batches items for draft "([^"]*)" returns (\d+) committed entries with live entity IDs$`, sc.thenImportBatchItemsReturnsEntries)
 }
 
 func (sc *scenarioContext) givenGroupDefaultSplitSimple(groupName, mode string) error {
@@ -1275,6 +1278,103 @@ func (sc *scenarioContext) thenSplitwiseCommittedChronologicallyWithNotes() erro
 	}
 	if !foundPizza {
 		return fmt.Errorf("Group Pizza Night not found in committed expenses: %+v", sc.lastCommitResp.CommittedExpenses)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserEditsDraftRowCatAndSplitMode(actorName, desc, category, splitMode, alias string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	draftID := sc.draftsByAlias[alias]
+	var draft api.ImportDraftDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/import-drafts/%s", draftID), nil, actor.ID, &draft)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get draft %q failed (%d): %s %v", alias, code, string(body), err)
+	}
+	var rowID string
+	for _, r := range draft.Rows {
+		if strings.Contains(strings.ToUpper(r.Description), strings.ToUpper(desc)) || strings.Contains(strings.ToUpper(r.Payee), strings.ToUpper(desc)) {
+			rowID = r.ID
+			break
+		}
+	}
+	if rowID == "" {
+		return fmt.Errorf("row %q not found in draft %q", desc, alias)
+	}
+	code, body, _, err = sc.do(http.MethodPatch, fmt.Sprintf("/api/import-drafts/%s/rows/%s", draftID, rowID), map[string]any{
+		"category":   category,
+		"split_mode": splitMode,
+		"selected":   true,
+	}, actor.ID)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("patch draft row failed (%d): %s %v", code, string(body), err)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenCommittedExpenseCatSplitAndImpact(desc, category, splitMode, impactStr, partnerName string) error {
+	wantImpact, err := parseDollarMinor(impactStr)
+	if err != nil {
+		return err
+	}
+	partner, err := sc.userByName(partnerName)
+	if err != nil {
+		return err
+	}
+	if sc.lastCommitResp == nil {
+		return fmt.Errorf("no commit response")
+	}
+	var expID string
+	for _, e := range sc.lastCommitResp.CommittedExpenses {
+		if strings.Contains(strings.ToUpper(e.Description), strings.ToUpper(desc)) || strings.Contains(strings.ToUpper(e.Payee), strings.ToUpper(desc)) {
+			expID = e.ID
+			break
+		}
+	}
+	if expID == "" {
+		return fmt.Errorf("committed expense %q not found: %+v", desc, sc.lastCommitResp.CommittedExpenses)
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/expenses/%s", sc.activeGroup, expID), nil, sc.activeUserID, &detail)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get committed expense failed (%d): %s %v", code, string(body), err)
+	}
+	if detail.Category != category || detail.SplitMode != splitMode {
+		return fmt.Errorf("expected category=%q split_mode=%q, got category=%q split_mode=%q", category, splitMode, detail.Category, detail.SplitMode)
+	}
+	found := false
+	for _, sp := range detail.Splits {
+		if sp.UserID == partner.ID {
+			found = true
+			if sp.OwedMinor != wantImpact {
+				return fmt.Errorf("expected %s split %d, got %d", partnerName, wantImpact, sp.OwedMinor)
+			}
+		}
+	}
+	if !found && (wantImpact != 0 || detail.SplitMode != "personal") {
+		return fmt.Errorf("expected split row for %s (wantImpact=%d, split_mode=%q), got splits=%+v", partnerName, wantImpact, detail.SplitMode, detail.Splits)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenImportBatchItemsReturnsEntries(alias string, wantCount int) error {
+	draftID := sc.draftsByAlias[alias]
+	var page struct {
+		Items []api.ImportBatchItemPageDTO `json:"items"`
+	}
+	code, body, err := sc.doJSON(http.MethodGet, fmt.Sprintf("/api/groups/%s/import-batches/%s/items", sc.activeGroup, draftID), nil, sc.activeUserID, &page)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("GET import-batches items failed (%d): %s %v", code, string(body), err)
+	}
+	if len(page.Items) != wantCount {
+		return fmt.Errorf("expected %d committed batch items, got %d (%+v)", wantCount, len(page.Items), page.Items)
+	}
+	for _, it := range page.Items {
+		if it.ID == "" || it.Status != "live" {
+			return fmt.Errorf("expected live committed entry with ID, got %+v", it)
+		}
 	}
 	return nil
 }

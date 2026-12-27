@@ -99,12 +99,65 @@ Feature: First-Class Linked Refunds
       | item        | qty | unit_price |
       | Dish Soap   | 1   | $10.00     |
       | Running Hat | 1   | $30.00     |
+    And "Alex" adds a "proportional" confirmed refund of "$10.00" linked to "Target Coupon Run" received by "Alex"
     When "Alex" adds an "items" confirmed refund linked to "Target Coupon Run" received by "Alex" selecting:
       | item        | qty |
       | Dish Soap   | 1   |
       | Running Hat | 1   |
-    Then the default refund amount is "$44.00" (capped at remaining refundable dollars)
+    Then the default refund amount is "$34.00" (capped at remaining refundable dollars)
     And group balances are all "$0.00"
     When "Alex" attempts a "proportional" refund of "$1.00" linked to "Target Coupon Run"
     Then the refund request is rejected with status "422" mentioning "remaining refundable balance"
+
+  Scenario: Items refund on an itemized expense with proportional fee and negative coupon scales net pool
+    Given "Alex" adds an itemized expense "Outdoor Order" paid by "Alex" with tax "$5.00" and proportional items:
+      | name          | amount | allocation_mode | assigned_to |
+      | Jacket        | 60.00  | assigned        | Alex        |
+      | Boots         | 40.00  | assigned        | Sam         |
+      | Member Coupon | -15.00 | proportional    |             |
+    When "Alex" adds an "items" confirmed refund linked to "Outdoor Order" received by "Alex" selecting:
+      | item   | qty |
+      | Jacket | 1   |
+    Then the default refund amount is "$54.00" (net proportional pool scaled)
+    And refundable_items for "Outdoor Order" excludes "Member Coupon"
+    When "Alex" attempts to directly refund proportional item "Member Coupon" on "Outdoor Order"
+    Then the refund request is rejected with status "422" mentioning "proportional"
+
+  Scenario: Steep proportional discount making item refund default non-positive requires explicit amount
+    Given "Alex" adds an itemized expense "Heavy Discount Order" paid by "Alex" with tax "$0.00" and proportional items:
+      | name        | amount | allocation_mode | assigned_to |
+      | Shirt       | 0.50   | assigned        | Alex        |
+      | Pants       | 99.50  | assigned        | Sam         |
+      | Huge Rebate | -99.90 | proportional    |             |
+    When "Alex" attempts an "items" confirmed refund linked to "Heavy Discount Order" without an explicit amount selecting:
+      | item  | qty |
+      | Shirt | 1   |
+    Then the refund request is rejected with status "422" mentioning "non-positive"
+    When "Alex" adds an "items" confirmed refund of "$0.10" linked to "Heavy Discount Order" received by "Alex" selecting:
+      | item  | qty |
+      | Shirt | 1   |
+    Then the default refund amount is "$0.10" (explicit override succeeds)
+
+  Scenario: Protecting refunded items from switching to proportional across active and restored refunds
+    Given "Alex" adds an itemized expense "Apparel Order" paid by "Alex" with tax "$0.00" and proportional items:
+      | name  | amount | allocation_mode | assigned_to |
+      | Shirt | 25.00  | assigned        | Alex        |
+      | Scarf | 15.00  | assigned        | Sam         |
+    And "Alex" adds an "items" confirmed refund linked to "Apparel Order" received by "Alex" selecting:
+      | item  | qty |
+      | Shirt | 1   |
+    When "Alex" attempts to switch refunded item "Shirt" on "Apparel Order" to "proportional"
+    Then the request fails with HTTP 409 Conflict
+    When "Alex" soft-deletes that refund, switches "Shirt" on "Apparel Order" to "proportional", and attempts to restore the refund
+    Then the refund restore fails with HTTP 409 Conflict mentioning "proportional"
+
+  Scenario: Items refund on a mixed-category expense credits each refunded item's override category
+    Given "Alex" adds an equal expense "Pharmacy Run" in category "Groceries" dated "2026-12-20" for "$55.00" with tax "$5.00" and categorized refund items:
+      | name     | amount | category |
+      | Apples   | 30.00  |          |
+      | Vitamins | 20.00  | Health   |
+    When "Alex" adds an "items" confirmed refund on "2026-12-21" linked to "Pharmacy Run" received by "Alex" selecting:
+      | item     | qty |
+      | Vitamins | 1   |
+    Then monthly spending for "2026-12" reports net "$33.00" for "Groceries" and "$0.00" for "Health"
 

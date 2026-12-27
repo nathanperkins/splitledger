@@ -50,3 +50,26 @@ Feature: Receipt Photo Attachment & Opt-In AI Extraction
       | Running Hat | $30.00 | 1        |
     And "Alex" logs an items refund for "Dish Soap" quantity 1
     Then the refund amount is "$11.00" credited "$5.50" to "Alex" and "$5.50" to "Sam"
+
+  Scenario: Personal split preserves scanned receipt items, tax, and tip with zero balance impact
+    When "Alex" saves a personal receipt expense of "$35.00" paid by "Alex" with tax "$2.00", tip "$0.00", and unassigned items:
+      | name     | price  | quantity |
+      | Notebook | $20.00 | 1        |
+      | Pens     | $13.00 | 1        |
+    Then the saved personal receipt expense keeps 2 stored items and tax "$2.00" with "$0.00" balance impact
+    When "Alex" attempts to save a personal receipt expense with an assigned line item
+    Then the receipt expense request is rejected with HTTP 422
+
+  Scenario: Receipt scan extracts proportional fee and negative coupon, strips negative item category, and allocates shares
+    Given "GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "gemini-flash-latest"
+    And Gemini returns proportional receipt items with a negative coupon carrying category "Shopping"
+    When "Alex" uploads a receipt photo "coupon-receipt.jpg" with Gemini opt-in
+    Then the scanned negative proportional coupon has its category stripped to ""
+    When "Alex" saves the scanned proportional receipt as an itemized expense
+    Then the saved expense total is "$95.00" with Alex owing "$57.00" and Sam owing "$38.00"
+
+  Scenario: Non-itemized expense with stored receipt items enforces exact total match
+    When "Alex" attempts to save an equal expense of "$40.00" with tax "$4.00" and stored items totaling "$40.00"
+    Then the receipt expense request is rejected with HTTP 422
+    When "Alex" adds a negative proportional discount of "-$4.00" so items plus tax match "$40.00"
+    Then the equal expense saves with status 201 and preserves 3 stored items
