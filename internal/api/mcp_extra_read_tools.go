@@ -211,7 +211,7 @@ func (s *server) mcpListActivityEvents(ctx context.Context, _ *mcp.CallToolReque
 		}
 		var actorFilterID string
 		if actorRef != "" {
-			m, err := resolveMCPGroupMember(members, actorRef)
+			m, err := resolveMCPGroupMember(members, actorRef, caller.ID)
 			if err != nil {
 				return fmt.Errorf("%w: actor: %s", errMCPValidation, err.Error())
 			}

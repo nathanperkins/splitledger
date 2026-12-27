@@ -989,7 +989,7 @@ func (s *server) searchGroupItemsMCPTx(
 	}
 	var payerID string
 	if f.PayerRef != "" {
-		m, err := resolveMCPGroupMember(members, f.PayerRef)
+		m, err := resolveMCPGroupMember(members, f.PayerRef, callerID)
 		if err != nil {
 			return nil, 0, mcpSearchSummary{}, "", false, nil, fmt.Errorf("%w: %s", errMCPValidation, err.Error())
 		}
@@ -2310,7 +2310,7 @@ func (s *server) mcpGetVenmoSettleLink(ctx context.Context, _ *mcp.CallToolReque
 		toUser    sqlc.ListGroupMembersRow
 	)
 	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		_, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
 		if err != nil {
 			return err
 		}
@@ -2325,7 +2325,7 @@ func (s *server) mcpGetVenmoSettleLink(ctx context.Context, _ *mcp.CallToolReque
 		if err != nil {
 			return err
 		}
-		resolved, err := resolveMCPGroupMember(members, toRef)
+		resolved, err := resolveMCPGroupMember(members, toRef, caller.ID)
 		if err != nil {
 			return fmt.Errorf("%w: %s", errMCPValidation, err.Error())
 		}

@@ -765,8 +765,9 @@ func parseMCPAmountRawInternal(raw any, currency string, allowZero, allowNegativ
 }
 
 // resolveMCPGroupMember resolves a member reference by exact user_id,
-// case-insensitive email, or case-insensitive unique display name.
-func resolveMCPGroupMember(members groupMembersData, ref string) (sqlc.ListGroupMembersRow, error) {
+// case-insensitive email, case-insensitive unique display name, or (when
+// callerID is provided and no member matches) the "me"/"self" aliases.
+func resolveMCPGroupMember(members groupMembersData, ref, callerID string) (sqlc.ListGroupMembersRow, error) {
 	trimmed := strings.TrimSpace(ref)
 	if trimmed == "" {
 		return sqlc.ListGroupMembersRow{}, errors.New("member identifier must not be empty")
@@ -802,6 +803,12 @@ func resolveMCPGroupMember(members groupMembersData, ref string) (sqlc.ListGroup
 	}
 	if len(nameMatches) > 1 {
 		return sqlc.ListGroupMembersRow{}, formatAmbiguousMemberError(trimmed, nameMatches)
+	}
+
+	if (lower == "me" || lower == "self") && callerID != "" {
+		if m, ok := members.ByID[callerID]; ok {
+			return m, nil
+		}
 	}
 
 	avail := make([]string, 0, len(members.IDs))

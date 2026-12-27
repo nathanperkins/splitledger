@@ -1205,3 +1205,70 @@ func TestMCPUpdateRecurringBillsTagSemantics(t *testing.T) {
 		"updates":  []map[string]any{{"rule_id": ruleA, "tags": nil}},
 	}, `want "array"`)
 }
+
+func TestMCPRecurringEqualSplitOmittedSplits(t *testing.T) {
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Recurring Equal", "USD", []string{h.sam.ID})
+	nextRun := time.Now().UTC().AddDate(0, 1, 0).Format("2006-01-02")
+
+	createRes, createBody := h.callTool(t, h.alexToken, "create_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"bills": []map[string]any{
+			{
+				"payee":         "Internet",
+				"amount":        "80.00",
+				"paid_by":       "me",
+				"split_mode":    "equal",
+				"frequency":     "monthly",
+				"next_run_date": nextRun,
+			},
+			{
+				"payee":         "Gym",
+				"amount":        "50.00",
+				"paid_by":       "self",
+				"split_mode":    "personal",
+				"frequency":     "monthly",
+				"next_run_date": nextRun,
+			},
+		},
+	})
+	if createRes.IsError {
+		t.Fatalf("create_recurring_bills equal without splits failed: %+v", createBody)
+	}
+	results := createBody["results"].([]any)
+	internetRule := results[0].(map[string]any)["rule"].(map[string]any)
+	gymRule := results[1].(map[string]any)["rule"].(map[string]any)
+	if internetRule["split_mode"] != "equal" || internetRule["paid_by_user_id"] != h.alex.ID {
+		t.Fatalf("unexpected internet rule: %+v", internetRule)
+	}
+	if gymRule["paid_by_user_id"] != h.alex.ID {
+		t.Fatalf("expected gym paid_by_user_id=%s for 'self', got %+v", h.alex.ID, gymRule["paid_by_user_id"])
+	}
+	if sc, ok := internetRule["split_config"].(map[string]any); ok {
+		parts := toStringSlice(t, sc["participants"])
+		if !slices.Contains(parts, h.alex.ID) || !slices.Contains(parts, h.sam.ID) {
+			t.Fatalf("expected both members in internetRule split_config.participants, got %+v", parts)
+		}
+	}
+
+	updRes, updBody := h.callTool(t, h.alexToken, "update_recurring_bills", map[string]any{
+		"group_id": groupID,
+		"updates": []map[string]any{{
+			"rule_id":    gymRule["id"].(string),
+			"split_mode": "equal",
+		}},
+	})
+	if updRes.IsError {
+		t.Fatalf("update_recurring_bills personal->equal without splits failed: %+v", updBody)
+	}
+	updatedGym := firstBatchResult(t, updBody)["rule"].(map[string]any)
+	if updatedGym["split_mode"] != "equal" {
+		t.Fatalf("expected equal split_mode after update, got %+v", updatedGym)
+	}
+	if sc, ok := updatedGym["split_config"].(map[string]any); ok {
+		parts := toStringSlice(t, sc["participants"])
+		if !slices.Contains(parts, h.alex.ID) || !slices.Contains(parts, h.sam.ID) {
+			t.Fatalf("expected both members in updatedGym split_config.participants, got %+v", parts)
+		}
+	}
+}

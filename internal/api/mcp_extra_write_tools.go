@@ -317,7 +317,7 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 		}
 		customCredits = make(map[string]int64, len(in.CustomCredits))
 		for i, cc := range in.CustomCredits {
-			m, err := resolveMCPGroupMember(gctx.members, cc.Member)
+			m, err := resolveMCPGroupMember(gctx.members, cc.Member, gctx.callerID)
 			if err != nil {
 				return fail("validation_error", fmt.Sprintf("custom_credits[%d].member: %s", i, err.Error()))
 			}
