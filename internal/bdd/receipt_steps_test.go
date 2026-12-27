@@ -206,15 +206,29 @@ func (sc *scenarioContext) restartRouterKeepingState() error {
 		sc.server.Close()
 	}
 	router, _ := api.NewRouter(api.Deps{
-		DB:       sc.sqlDB,
-		Queries:  sc.queries,
-		Sessions: sc.sessions,
-		OAuth:    auth.OAuthConfig{},
-		Storage:  sc.store,
-		Receipts: sc.receiptExtractor,
-		Env:      sc.env,
-		DevAuth:  true,
+		DB:                  sc.sqlDB,
+		Queries:             sc.queries,
+		Sessions:            sc.sessions,
+		OAuth:               auth.OAuthConfig{},
+		AllowedEmails:       sc.allowedEmails,
+		AdminEmails:         sc.adminEmails,
+		Storage:             sc.store,
+		Receipts:            sc.receiptExtractor,
+		StatementPDF:        sc.statementPDFSpy,
+		Push:                sc.pushSvc,
+		FXService:           sc.fxService,
+		Quota:               sc.fxQuota,
+		ReconciliationGuard: sc.reconciliationGuard,
+		Env:                 sc.env,
+		DevAuth:             true,
+		MCPEnabled:          sc.mcpEnabled,
+		PublicURL:           sc.publicURL,
+		MCPHistoryDays:      sc.mcpHistoryDays,
+		MCPIconURL:          sc.mcpIconURL,
 	})
+	if sc.spaDistDir != "" {
+		api.MountSPA(router, sc.spaDistDir)
+	}
 	sc.server = newHTTPTestServer(router)
 	return nil
 }

@@ -84,8 +84,8 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     And submitting "POST /oauth/authorize/decision" with an invalid or missing CSRF token returns 403
 
   @oauth @security
-  Scenario: Full OAuth 2.1 PKCE authorization code flow issues non-rotating refresh token and revokes on replay
-    Given a dynamically registered public client with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger"
+  Scenario: Full OAuth 2.1 PKCE authorization code flow handles confidential non-rotating and public rotating refresh tokens and revokes on replay
+    Given a dynamically registered confidential client with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger"
     And "Alex" completes Google sign-in and approves scopes "ledger:read ledger:write" on the consent page
     When the client exchanges the authorization code at "/oauth/token" with an invalid PKCE "code_verifier"
     Then "/oauth/token" rejects it with error "invalid_grant"
@@ -96,6 +96,10 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     Then "/oauth/token" returns a new access_token (invalidating the prior access_token) and the exact same refresh_token with an extended 90-day expiry
     When the client replays the original authorization code
     Then "/oauth/token" rejects it with error "invalid_grant" and revokes the previously issued grant
+    Given a dynamically registered public client with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger"
+    And "Alex" completes Google sign-in and approves scopes "ledger:read ledger:write" on the consent page
+    When the public client exchanges its authorization code and refreshes using its refresh_token
+    Then the public client receives a new rotated refresh_token and the prior refresh_token is rejected with "invalid_grant"
 
   @oauth @security
   Scenario: Confidential client auth is enforced on /oauth/token and /oauth/revoke
@@ -170,7 +174,8 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
   Scenario: Write tool annotations, idempotent restore_expenses, and audit trail
     Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
     When Gemini inspects MCP tool annotations
-    Then read tools have readOnlyHint true and write tools "add_expenses", "update_expenses", "delete_expenses", "add_refunds", "update_refunds", "delete_refunds", "record_settlement", "delete_settlement", "confirm_recurring_bill", "skip_recurring_bill", "update_group_categories", and "add_comments" have destructiveHint true
+    Then read tools have readOnlyHint true and write tools "add_expenses", "update_expenses", "delete_expenses", "add_refunds", "update_refunds", "delete_refunds", "record_settlement", "delete_settlement", "confirm_recurring_bill", "skip_recurring_bill", "create_recurring_bills", "update_recurring_bills", "stop_recurring_bills", "link_expenses_to_recurring_bill", "unlink_expenses_from_recurring_bill", "update_group_categories", and "add_comments" have destructiveHint true
+    And idempotent write tools "restore_expenses", "update_group_categories", "update_recurring_bills", "link_expenses_to_recurring_bill", and "unlink_expenses_from_recurring_bill" have idempotentHint true
     And "restore_expenses" has destructiveHint false and idempotentHint true
     When "Alex" creates an expense via "add_expenses", soft-deletes it via "delete_expenses", restores it twice via "restore_expenses"
     Then both restore calls succeed without error, the expense is active, and the actions appear in the group's activity log attributed to "Alex"
@@ -218,4 +223,52 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     When "Alex" calls MCP tool "get_monthly_spending" for the month containing "Old Sushi"
     Then the aggregated spending totals include "dining" for that month with no line-item descriptions, payees, or notes
     And calling MCP tool "search_expenses" for that same month omits "Old Sushi"
+
+  Scenario: Proportional allocation_mode and negative proportional discounts work via add_expenses and update_expenses
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "add_expenses" with proportional shipping "5.00" and negative coupon "-15.00" on "Winter Gear"
+    Then the MCP itemized expense total is 9500 with Alex owed 5700 and Sam owed 3800
+    When "Alex" calls MCP tool "update_expenses" preserving item IDs without specifying allocation_mode
+    Then the proportional and negative items preserve allocation_mode "proportional"
+    When "Alex" calls MCP tool "add_expenses" with a proportional item carrying assigned_to or a negative item carrying category
+    Then the tool returns a validation error
+
+  Scenario: MCP personal split mode allows unassigned items, tax, and tip and rejects splits or assigned items
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "add_expenses" with split_mode "personal", amount "35.00", tax "2.00", and unassigned items
+    Then an expense is created with split_mode "personal" and 100% owed by "Alex"
+    When "Alex" calls MCP tool "add_expenses" with split_mode "personal" and an assigned item
+    Then the tool returns a validation error
+
+  Scenario: Collection field update semantics and update_group_categories required category_icons
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    And "Alex" creates an MCP expense "Coffee Shop" with tags "coffee,morning" and metadata "order_id"="123"
+    When "Alex" calls MCP tool "update_expenses" with tags_add "cafe", tags_remove "morning", metadata_set "store"="Hayes", and metadata_remove "order_id"
+    Then "Coffee Shop" has tags "coffee,cafe" and metadata "store"="Hayes"
+    When "Alex" calls MCP tool "update_expenses" combining tags and tags_add
+    Then the tool returns a validation error
+    When "Alex" calls MCP tool "update_group_categories" adding "Garden" without category_icons
+    Then the tool returns a validation error
+    When "Alex" calls MCP tool "update_group_categories" adding "Garden" with category_icons "🌱"
+    Then "Household" categories include "Garden" with icon "🌱"
+
+  Scenario: Recurring batch creation atomically links existing in-window expenses
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
+    And "Alex" creates an MCP expense "Streaming Sub" with tags "entertainment" and metadata "plan"="family"
+    When "Alex" calls MCP tool "create_recurring_bills" linking "Streaming Sub"
+    Then the new recurring bill reports 1 linked instance for "Streaming Sub"
+
+  Scenario: MCP writes stamp AI agent provenance that survives grant revocation
+    Given "Alex" holds an active MCP client named "Gemini Helper" with scope "ledger:read ledger:write"
+    When "Alex" calls MCP tool "add_expenses" via "Gemini Helper" for "Agent Coffee"
+    And "Alex" revokes the "Gemini Helper" OAuth grant
+    Then the group activity log filtered by source "mcp" still shows "Agent Coffee" with oauth_client_name "Gemini Helper"
+
+  Scenario: Inline UI card resources and MCP_ICON_URL discovery metadata are exposed
+    Given "MCP_ICON_URL" is "https://cdn.example.com/splitledger-icon.png"
+    And "Alex" holds a valid Bearer access token with scope "ledger:read"
+    When an unauthenticated client fetches OAuth discovery metadata
+    Then both well-known endpoints advertise logo_uri "https://cdn.example.com/splitledger-icon.png"
+    When Gemini calls MCP "resources/list" and reads a card resource
+    Then all 6 ui:// card resources are listed and readable as "text/html;profile=mcp-app"
 

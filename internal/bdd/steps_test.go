@@ -347,7 +347,7 @@ func (sc *scenarioContext) thenExpenseSplitsTotal(expected string) error {
 	if sc.lastExpense == nil || len(sc.lastExpense.Splits) == 0 {
 		return fmt.Errorf("expected non-empty expense splits")
 	}
-	want, err := parseDollarMinor(expected)
+	_, want, err := parseCurrencyMinor(expected)
 	if err != nil {
 		return err
 	}
@@ -374,7 +374,7 @@ func (sc *scenarioContext) thenMemberOwedDeterministic(tbl *godog.Table) error {
 		return fmt.Errorf("split participant count = %d, want %d", len(owedByName), len(rows))
 	}
 	for _, row := range rows {
-		want, err := parseDollarMinor(row["owed"])
+		_, want, err := parseCurrencyMinor(row["owed"])
 		if err != nil {
 			return err
 		}

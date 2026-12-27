@@ -1,20 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -485,165 +481,18 @@ func writeOpenAPI(targetPath string, spec any) error {
 	return nil
 }
 
-type mcpConfig struct {
-	Enabled     bool
-	PublicURL   string
-	HistoryDays int
-}
+type mcpConfig = api.MCPConfig
 
-const defaultMCPHistoryDays = 100
+const defaultMCPHistoryDays = api.DefaultMCPHistoryDays
 
 func resolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays string, oauthCfg auth.OAuthConfig) (mcpConfig, error) {
-	cfg := mcpConfig{
-		HistoryDays: defaultMCPHistoryDays,
-	}
-
-	if trimmedDays := strings.TrimSpace(rawHistoryDays); trimmedDays != "" {
-		days, err := strconv.Atoi(trimmedDays)
-		if err != nil || days < 1 {
-			return mcpConfig{}, fmt.Errorf("MCP_HISTORY_DAYS must be a positive integer (>= 1)")
-		}
-		cfg.HistoryDays = days
-	}
-
-	trimmedEnabled := strings.TrimSpace(rawEnabled)
-	if trimmedEnabled == "" {
-		return cfg, nil
-	}
-	enabled, err := strconv.ParseBool(trimmedEnabled)
-	if err != nil {
-		return mcpConfig{}, fmt.Errorf("MCP_ENABLED must be a boolean (got %q)", trimmedEnabled)
-	}
-	if !enabled {
-		return cfg, nil
-	}
-	cfg.Enabled = true
-
-	normEnv := strings.ToLower(strings.TrimSpace(env))
-	isProd := normEnv == "production"
-
-	pub := strings.TrimRight(strings.TrimSpace(rawPublicURL), "/")
-	if pub == "" {
-		return mcpConfig{}, fmt.Errorf("PUBLIC_URL is required when MCP_ENABLED=true")
-	}
-	u, err := url.Parse(pub)
-	if err != nil || u.Host == "" || u.Opaque != "" {
-		return mcpConfig{}, fmt.Errorf("PUBLIC_URL must be a valid origin URL")
-	}
-	if u.User != nil {
-		return mcpConfig{}, fmt.Errorf("PUBLIC_URL must not contain userinfo")
-	}
-	if u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
-		return mcpConfig{}, fmt.Errorf("PUBLIC_URL must not contain a path, query, or fragment")
-	}
-
-	switch u.Scheme {
-	case "https":
-		// Allowed in all environments.
-	case "http":
-		if isProd {
-			return mcpConfig{}, fmt.Errorf("PUBLIC_URL must use https:// when ENV=production and MCP_ENABLED=true")
-		}
-		host := u.Hostname()
-		if host != "localhost" && host != "127.0.0.1" {
-			return mcpConfig{}, fmt.Errorf("PUBLIC_URL with http:// is only allowed for localhost or 127.0.0.1 in non-production environments")
-		}
-	default:
-		return mcpConfig{}, fmt.Errorf("PUBLIC_URL must use https:// (or http://localhost / http://127.0.0.1 in non-production)")
-	}
-
-	if port := u.Port(); port != "" {
-		portNum, err := strconv.Atoi(port)
-		if err != nil || portNum < 1 || portNum > 65535 {
-			return mcpConfig{}, fmt.Errorf("PUBLIC_URL has an invalid port")
-		}
-	}
-
-	if isProd && !oauthCfg.Configured() {
-		return mcpConfig{}, fmt.Errorf("Google OAuth (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL) must be configured in production when MCP_ENABLED=true")
-	}
-
-	cfg.PublicURL = u.Scheme + "://" + u.Host
-	return cfg, nil
+	return api.ResolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays, oauthCfg)
 }
 
 func resolveMCPIconURL(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", nil
-	}
-	for i := 0; i < len(trimmed); i++ {
-		if trimmed[i] <= 0x20 || trimmed[i] == 0x7f {
-			return "", fmt.Errorf("MCP_ICON_URL must not contain whitespace or control characters")
-		}
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Host == "" || u.Opaque != "" {
-		return "", fmt.Errorf("MCP_ICON_URL must be a valid https:// URL")
-	}
-	if u.Scheme != "https" {
-		return "", fmt.Errorf("MCP_ICON_URL must use https://")
-	}
-	if u.User != nil {
-		return "", fmt.Errorf("MCP_ICON_URL must not contain userinfo")
-	}
-	if u.Fragment != "" || u.RawFragment != "" {
-		return "", fmt.Errorf("MCP_ICON_URL must not contain a fragment")
-	}
-	return u.String(), nil
+	return api.ResolveMCPIconURL(raw)
 }
 
 func mountSPA(r *chi.Mux, distDir string) {
-	distFS := os.DirFS(distDir)
-	fileServer := http.FileServer(http.FS(distFS))
-
-	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodGet && req.Method != http.MethodHead {
-			http.NotFound(w, req)
-			return
-		}
-		cleaned := path.Clean("/" + req.URL.Path)
-		if cleaned == "/api" || strings.HasPrefix(cleaned, "/api/") {
-			http.NotFound(w, req)
-			return
-		}
-		if cleaned == "/mcp" || strings.HasPrefix(cleaned, "/mcp/") {
-			http.NotFound(w, req)
-			return
-		}
-		if cleaned == "/oauth" || strings.HasPrefix(cleaned, "/oauth/") {
-			http.NotFound(w, req)
-			return
-		}
-		if strings.HasPrefix(cleaned, "/.well-known/oauth-") {
-			http.NotFound(w, req)
-			return
-		}
-
-		rel := strings.TrimPrefix(cleaned, "/")
-		if rel != "" && rel != "index.html" {
-			if info, err := fs.Stat(distFS, rel); err == nil && !info.IsDir() {
-				if rel == "sw.js" {
-					w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-					w.Header().Set("Cache-Control", "no-cache")
-				}
-				fileServer.ServeHTTP(w, req)
-				return
-			}
-		}
-
-		indexBytes, err := fs.ReadFile(distFS, "index.html")
-		if err != nil {
-			http.NotFound(w, req)
-			return
-		}
-
-		var modTime time.Time
-		if info, err := fs.Stat(distFS, "index.html"); err == nil {
-			modTime = info.ModTime()
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeContent(w, req, "index.html", modTime, bytes.NewReader(indexBytes))
-	})
+	api.MountSPA(r, distDir)
 }

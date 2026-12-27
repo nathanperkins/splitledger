@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/cucumber/godog"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/statement"
@@ -237,6 +240,70 @@ func TestStatementImportFeatures(t *testing.T) {
 	}
 }
 
+func TestMultiCurrencyFXFeatures(t *testing.T) {
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			sc := newScenarioContext(t)
+			ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+				sc.resetFXState()
+				if err := sc.startServer("development", true, auth.OAuthConfig{}); err != nil {
+					return c, err
+				}
+				return c, nil
+			})
+			ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+				sc.cleanup()
+				return c, nil
+			})
+			registerSteps(ctx, sc)
+			registerFXSteps(ctx, sc)
+		},
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"../../specs/08_multi_currency_fx.feature"},
+			Tags:     "@phase5 && @api",
+			Strict:   true,
+			TestingT: t,
+		},
+	}
+
+	if suite.Run() != 0 {
+		t.Fatal("non-zero status returned, failed to run multi-currency FX feature tests")
+	}
+}
+
+func TestMCPIntegrationFeatures(t *testing.T) {
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			sc := newScenarioContext(t)
+			ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+				sc.resetMCPState()
+				if err := sc.startServer("development", true, auth.OAuthConfig{}); err != nil {
+					return c, err
+				}
+				return c, nil
+			})
+			ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+				sc.cleanup()
+				return c, nil
+			})
+			registerSteps(ctx, sc)
+			registerMCPSteps(ctx, sc)
+		},
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"../../specs/09_mcp_integration.feature"},
+			Tags:     "@phase6 && @api",
+			Strict:   true,
+			TestingT: t,
+		},
+	}
+
+	if suite.Run() != 0 {
+		t.Fatal("non-zero status returned, failed to run MCP integration feature tests")
+	}
+}
+
 type pendingItemized struct {
 	description string
 	date        string
@@ -352,6 +419,26 @@ type scenarioContext struct {
 	lastBulkRuleIDs       []string
 	lastRecurringID       string
 	lastPushFlushCount    int
+
+	// FX suite state
+	fxService    *fx.Service
+	fxProvider   *httptest.Server
+	fxMockNow    time.Time
+	fxQuota      *api.QuotaConfig
+	fxMu         sync.Mutex
+	fxRoutes     map[string]fxMockRate
+	fxCalls      map[string]int
+	lastFXResp   *api.FXRateResponse
+	lastFXStatus int
+	lastFXHeader http.Header
+
+	// MCP & OAuth suite state
+	mcpEnabled     bool
+	publicURL      string
+	mcpHistoryDays int
+	mcpIconURL     string
+	spaDistDir     string
+	mcpState       *mcpScenarioState
 }
 
 func newScenarioContext(t *testing.T) *scenarioContext {
@@ -423,10 +510,19 @@ func (sc *scenarioContext) startServerWithPush(env string, devAuth bool, oauth a
 		Receipts:            sc.receiptExtractor,
 		StatementPDF:        stmtPDF,
 		Push:                pushSvc,
+		FXService:           sc.fxService,
+		Quota:               sc.fxQuota,
 		ReconciliationGuard: sc.reconciliationGuard,
 		Env:                 env,
 		DevAuth:             devAuth,
+		MCPEnabled:          sc.mcpEnabled,
+		PublicURL:           sc.publicURL,
+		MCPHistoryDays:      sc.mcpHistoryDays,
+		MCPIconURL:          sc.mcpIconURL,
 	})
+	if sc.spaDistDir != "" {
+		api.MountSPA(router, sc.spaDistDir)
+	}
 	sc.server = httptest.NewServer(router)
 	sc.client = &http.Client{
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -441,6 +537,11 @@ func (sc *scenarioContext) cleanup() {
 		sc.server.Close()
 		sc.server = nil
 	}
+	if sc.fxProvider != nil {
+		sc.fxProvider.Close()
+		sc.fxProvider = nil
+	}
+	sc.fxService = nil
 	if sc.store != nil {
 		_ = sc.store.Close()
 		sc.store = nil
