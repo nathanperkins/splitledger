@@ -1418,6 +1418,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 				"quantity":          it.Quantity,
 				"assigned_to":       it.AssignedUserIDs,
 				"assigned_to_names": mcpAssignedUserNames(it.AssignedUserIDs, members.Names),
+				"allocation_mode":   it.AllocationMode,
 			}
 			if it.Category != "" {
 				entry["category"] = it.Category

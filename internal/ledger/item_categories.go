@@ -132,16 +132,33 @@ func AllocateExpenseCategories(
 	canonicalByLower := make(map[string]string)
 	subByCat := make(map[string]int64)
 	countByCat := make(map[string]int64)
+	explicitPropByCat := make(map[string]int64)
 	var subSum int64
+	var uncatPropSum int64
 
 	for _, it := range items {
+		mode := NormalizeItemAllocationMode(it.AllocationMode)
+		if mode == ItemAllocationProportional {
+			if strings.TrimSpace(it.Category) != "" {
+				cat := resolveCanonicalMapKey(canon(strings.TrimSpace(it.Category)), canonicalByLower)
+				explicitPropByCat[cat] += it.AmountMinor
+			} else {
+				uncatPropSum += it.AmountMinor
+			}
+			continue
+		}
 		cat := resolveCanonicalMapKey(canon(EffectiveItemCategory(it.Category, effParent)), canonicalByLower)
 		subByCat[cat] += it.AmountMinor
 		countByCat[cat]++
 		subSum += it.AmountMinor
 	}
 
-	if len(subByCat) == 1 {
+	if len(subByCat) == 0 {
+		return map[string]int64{effParent: amountMinor}
+	}
+
+	propNet := taxMinor + tipMinor + uncatPropSum
+	if len(subByCat) == 1 && len(explicitPropByCat) == 0 {
 		for cat := range subByCat {
 			return map[string]int64{cat: amountMinor}
 		}
@@ -151,18 +168,17 @@ func AllocateExpenseCategories(
 	if subSum == 0 {
 		weights = countByCat
 	}
-	taxAlloc, err := AllocateExactWeights(taxMinor, weights)
-	if err != nil {
-		return map[string]int64{effParent: amountMinor}
-	}
-	tipAlloc, err := AllocateExactWeights(tipMinor, weights)
+	propAlloc, err := AllocateExactWeights(propNet, weights)
 	if err != nil {
 		return map[string]int64{effParent: amountMinor}
 	}
 
-	out := make(map[string]int64, len(subByCat))
+	out := make(map[string]int64, len(subByCat)+len(explicitPropByCat))
 	for cat, sub := range subByCat {
-		out[cat] = sub + taxAlloc[cat] + tipAlloc[cat]
+		out[cat] = sub + propAlloc[cat]
+	}
+	for cat, amt := range explicitPropByCat {
+		out[cat] += amt
 	}
 	return out
 }

@@ -92,7 +92,75 @@ describe('category icon helpers', () => {
     );
     assert.equal(mixed.length, 3);
     assert.equal(mixed.reduce((acc, s) => acc + s.amount_minor, 0), 3101);
-    assert.deepEqual(mixed[0], { category: 'Gaming', amount_minor: 1035 });
+    assert.deepEqual(mixed[0], { category: 'Gaming', amount_minor: 1034 });
+    assert.deepEqual(mixed[1], { category: 'Groceries', amount_minor: 1034 });
+    assert.deepEqual(mixed[2], { category: 'Household', amount_minor: 1033 });
+
+    // Uncategorized proportional item joins tax+tip; explicit categorized proportional item keeps its own slice.
+    const withProp = computeDraftCategoryBreakdown(
+      [
+        { amountMinor: 1000, category: '' },
+        { amountMinor: 1000, category: 'Gaming' },
+        { amountMinor: 1000, category: 'Household' },
+        { amountMinor: 50, allocationMode: 'proportional' },
+        { amountMinor: 200, category: 'Shipping', allocationMode: 'proportional' },
+      ],
+      50,
+      1,
+      'Groceries',
+    );
+    assert.deepEqual(withProp, [
+      { category: 'Gaming', amount_minor: 1034 },
+      { category: 'Groceries', amount_minor: 1034 },
+      { category: 'Household', amount_minor: 1033 },
+      { category: 'Shipping', amount_minor: 200 },
+    ]);
+
+    // Single assigned category + explicitly categorized proportional item keeps both slices distinct.
+    assert.deepEqual(
+      computeDraftCategoryBreakdown(
+        [
+          { amountMinor: 10000, category: '' },
+          { amountMinor: 1000, category: 'Shipping', allocationMode: 'proportional' },
+        ],
+        800,
+        0,
+        'Shopping',
+      ),
+      [
+        { category: 'Shopping', amount_minor: 10800 },
+        { category: 'Shipping', amount_minor: 1000 },
+      ],
+    );
+
+    // Explicit proportional category matching parent stays in parent slice.
+    assert.deepEqual(
+      computeDraftCategoryBreakdown(
+        [
+          { amountMinor: 1000, category: '' },
+          { amountMinor: 1000, category: 'Gaming' },
+          { amountMinor: 200, category: 'Groceries', allocationMode: 'proportional' },
+        ],
+        100,
+        0,
+        'Groceries',
+      ),
+      [
+        { category: 'Groceries', amount_minor: 1250 },
+        { category: 'Gaming', amount_minor: 1050 },
+      ],
+    );
+
+    // Proportional-only draft items return empty array.
+    assert.deepEqual(
+      computeDraftCategoryBreakdown(
+        [{ amountMinor: 500, category: 'Shipping', allocationMode: 'proportional' }],
+        0,
+        0,
+        'Shopping',
+      ),
+      [],
+    );
 
     // Zero-subtotal items with positive tax/tip still allocate deterministically without NaN.
     const zeroSub = computeDraftCategoryBreakdown(

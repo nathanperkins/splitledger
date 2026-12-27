@@ -2077,6 +2077,12 @@ body {
   gap: 0.45rem;
 }
 
+select.input.item-allocation-select {
+  inline-size: auto;
+  flex: 0 0 auto;
+  font-size: 0.78rem;
+}
+
 .item-category-select {
   flex: 0 1 11.5rem;
   max-inline-size: 100%;
@@ -2119,6 +2125,7 @@ body {
 .checkbox-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.6rem;
   font-size: 0.78rem;
 }

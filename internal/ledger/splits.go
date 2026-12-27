@@ -31,6 +31,61 @@ func (m SplitMode) Valid() bool {
 	}
 }
 
+// ItemAllocationMode identifies how an expense line item is allocated across participants.
+type ItemAllocationMode string
+
+const (
+	ItemAllocationAssigned     ItemAllocationMode = "assigned"
+	ItemAllocationProportional ItemAllocationMode = "proportional"
+)
+
+// Valid reports whether m is a supported item allocation mode.
+func (m ItemAllocationMode) Valid() bool {
+	switch m {
+	case ItemAllocationAssigned, ItemAllocationProportional:
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeItemAllocationMode returns ItemAllocationAssigned for an empty value.
+func NormalizeItemAllocationMode(m ItemAllocationMode) ItemAllocationMode {
+	if m == "" {
+		return ItemAllocationAssigned
+	}
+	return m
+}
+
+// ValidateItemAllocationModes enforces allocation_mode invariants across a list of line items:
+// - allocation_mode must be empty, 'assigned', or 'proportional'
+// - proportional items must not have assigned_user_ids
+// - if any proportional item exists, the sum of assigned items must be strictly positive
+func ValidateItemAllocationModes(items []ExpenseItem) error {
+	hasProportional := false
+	assignedSum := new(big.Int)
+	for i, item := range items {
+		mode := NormalizeItemAllocationMode(item.AllocationMode)
+		if !mode.Valid() {
+			return fmt.Errorf("item %d (%q) has invalid allocation_mode %q", i, item.Name, item.AllocationMode)
+		}
+		if mode == ItemAllocationProportional {
+			if len(item.AssignedUserIDs) > 0 {
+				return fmt.Errorf("proportional item %d (%q) cannot include assigned_user_ids", i, item.Name)
+			}
+			hasProportional = true
+			continue
+		}
+		if item.AmountMinor > 0 {
+			assignedSum.Add(assignedSum, big.NewInt(item.AmountMinor))
+		}
+	}
+	if hasProportional && assignedSum.Sign() <= 0 {
+		return errors.New("proportional items require assigned items with a positive subtotal")
+	}
+	return nil
+}
+
 // ExpenseItem represents a single line item inside an itemized expense.
 // AmountMinor is the line total in cents.
 type ExpenseItem struct {
@@ -40,6 +95,7 @@ type ExpenseItem struct {
 	Quantity        int
 	AssignedUserIDs []string
 	Category        string
+	AllocationMode  ItemAllocationMode
 }
 
 // SplitInput holds the parameters for computing expense splits.
@@ -151,6 +207,9 @@ func computePersonalSplits(in SplitInput) (int64, map[string]int64, map[string]f
 			if len(item.AssignedUserIDs) > 0 {
 				return 0, nil, nil, fmt.Errorf("personal split item %d (%q) cannot include assigned_user_ids", i, item.Name)
 			}
+		}
+		if err := ValidateItemAllocationModes(in.Items); err != nil {
+			return 0, nil, nil, err
 		}
 		if err := ValidateItemsTotal(in.Items, in.TaxMinor, in.TipMinor, in.AmountMinor, DefaultCurrency); err != nil {
 			return 0, nil, nil, err
@@ -272,6 +331,8 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 	preTaxSubtotal := make(map[string]int64)
 	allAssigned := make(map[string]struct{})
 	subtotalBig := new(big.Int)
+	propItemsBig := new(big.Int)
+	hasProportional := false
 
 	for i, item := range in.Items {
 		if item.AmountMinor < 0 {
@@ -279,6 +340,18 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 		}
 		if item.Quantity < 1 {
 			return 0, nil, nil, fmt.Errorf("item %d (%q) quantity must be at least 1, got %d", i, item.Name, item.Quantity)
+		}
+		mode := NormalizeItemAllocationMode(item.AllocationMode)
+		if !mode.Valid() {
+			return 0, nil, nil, fmt.Errorf("item %d (%q) has invalid allocation_mode %q", i, item.Name, item.AllocationMode)
+		}
+		if mode == ItemAllocationProportional {
+			if len(item.AssignedUserIDs) > 0 {
+				return 0, nil, nil, fmt.Errorf("proportional item %d (%q) cannot include assigned_user_ids", i, item.Name)
+			}
+			hasProportional = true
+			propItemsBig.Add(propItemsBig, big.NewInt(item.AmountMinor))
+			continue
 		}
 		if len(item.AssignedUserIDs) == 0 {
 			return 0, nil, nil, fmt.Errorf("item %d (%q) must be assigned to at least one member", i, item.Name)
@@ -309,8 +382,13 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 		subtotalBig.Add(subtotalBig, big.NewInt(item.AmountMinor))
 	}
 
-	computedTotalBig := new(big.Int).Add(subtotalBig, big.NewInt(in.TaxMinor))
-	computedTotalBig.Add(computedTotalBig, big.NewInt(in.TipMinor))
+	if hasProportional && subtotalBig.Sign() <= 0 {
+		return 0, nil, nil, errors.New("proportional items require assigned items with a positive subtotal")
+	}
+
+	propNetBig := new(big.Int).Add(big.NewInt(in.TaxMinor), big.NewInt(in.TipMinor))
+	propNetBig.Add(propNetBig, propItemsBig)
+	computedTotalBig := new(big.Int).Add(subtotalBig, propNetBig)
 	if computedTotalBig.Sign() <= 0 {
 		return 0, nil, nil, errors.New("itemized grand total must be positive")
 	}
@@ -322,7 +400,8 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 		return 0, nil, nil, fmt.Errorf("itemized amount %s does not match computed grand total %s", FormatMinor(in.AmountMinor), FormatMinor(computedTotal))
 	}
 
-	// Allocate tax and tip proportionally to pre-tax subtotals, or equally if subtotal is zero.
+	// Allocate netted proportional charges (tax + tip + proportional items) once
+	// proportionally to pre-tax subtotals of assigned items, or equally if subtotal is zero.
 	propWeights := preTaxSubtotal
 	if subtotalBig.Sign() == 0 {
 		propWeights = make(map[string]int64, len(allAssigned))
@@ -331,19 +410,15 @@ func computeItemizedSplits(in SplitInput) (int64, map[string]int64, map[string]f
 		}
 	}
 
-	taxAlloc, err := AllocateExactWeights(in.TaxMinor, propWeights)
+	propAlloc, err := AllocateExactWeights(propNetBig.Int64(), propWeights)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("tax allocation: %w", err)
-	}
-	tipAlloc, err := AllocateExactWeights(in.TipMinor, propWeights)
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("tip allocation: %w", err)
+		return 0, nil, nil, fmt.Errorf("proportional allocation: %w", err)
 	}
 
 	owed := make(map[string]int64, len(preTaxSubtotal))
 	shareValues := make(map[string]float64, len(preTaxSubtotal))
 	for userID, sub := range preTaxSubtotal {
-		owed[userID] = sub + taxAlloc[userID] + tipAlloc[userID]
+		owed[userID] = sub + propAlloc[userID]
 		shareValues[userID] = float64(sub)
 	}
 	return computedTotal, owed, shareValues, nil

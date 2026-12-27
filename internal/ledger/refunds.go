@@ -186,6 +186,7 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 
 	parentByID := make(map[string]ExpenseItem, len(in.ParentItems))
 	parentSubtotal := new(big.Int)
+	parentPropItems := new(big.Int)
 	for _, item := range in.ParentItems {
 		if item.ID == "" {
 			return RefundSplitResult{}, errors.New("parent expense item ID must not be empty")
@@ -196,8 +197,16 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		if item.Quantity < 1 {
 			return RefundSplitResult{}, fmt.Errorf("parent item %q quantity must be at least 1, got %d", item.Name, item.Quantity)
 		}
+		mode := NormalizeItemAllocationMode(item.AllocationMode)
+		if !mode.Valid() {
+			return RefundSplitResult{}, fmt.Errorf("parent item %q has invalid allocation_mode %q", item.Name, item.AllocationMode)
+		}
 		parentByID[item.ID] = item
-		parentSubtotal.Add(parentSubtotal, big.NewInt(item.AmountMinor))
+		if mode == ItemAllocationProportional {
+			parentPropItems.Add(parentPropItems, big.NewInt(item.AmountMinor))
+		} else {
+			parentSubtotal.Add(parentSubtotal, big.NewInt(item.AmountMinor))
+		}
 	}
 
 	parentIsNonItemized := in.ParentSplitMode != "" && in.ParentSplitMode != SplitItemized
@@ -237,6 +246,9 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		item, ok := parentByID[sel.ExpenseItemID]
 		if !ok {
 			return RefundSplitResult{}, fmt.Errorf("expense item %q does not belong to parent expense", sel.ExpenseItemID)
+		}
+		if NormalizeItemAllocationMode(item.AllocationMode) == ItemAllocationProportional {
+			return RefundSplitResult{}, fmt.Errorf("cannot directly refund proportional item %q", item.Name)
 		}
 		if sel.Quantity < 1 {
 			return RefundSplitResult{}, fmt.Errorf("item %q refund quantity must be at least 1, got %d", item.Name, sel.Quantity)
@@ -282,10 +294,11 @@ func computeItemRefundSplits(in RefundSplitInput) (RefundSplitResult, error) {
 		selectedSubTotal.Add(selectedSubTotal, retSub)
 	}
 
-	parentTaxTip := new(big.Int).Add(big.NewInt(in.ParentTaxMinor), big.NewInt(in.ParentTipMinor))
+	parentPropNet := new(big.Int).Add(big.NewInt(in.ParentTaxMinor), big.NewInt(in.ParentTipMinor))
+	parentPropNet.Add(parentPropNet, parentPropItems)
 	extraTotal := new(big.Int)
-	if parentSubtotal.Sign() > 0 && parentTaxTip.Sign() > 0 && selectedSubTotal.Sign() > 0 {
-		extraTotal = roundHalfUpBigRatio(parentTaxTip, selectedSubTotal, parentSubtotal)
+	if parentSubtotal.Sign() > 0 && parentPropNet.Sign() > 0 && selectedSubTotal.Sign() > 0 {
+		extraTotal = roundHalfUpBigRatio(parentPropNet, selectedSubTotal, parentSubtotal)
 	}
 	defaultTotalBig := new(big.Int).Add(selectedSubTotal, extraTotal)
 	if !defaultTotalBig.IsInt64() {

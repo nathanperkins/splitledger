@@ -681,6 +681,7 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 				Quantity:            int64(it.Quantity),
 				AssignedUserIdsJson: marshalJSONString(it.AssignedUserIDs, "[]"),
 				Category:            it.Category,
+				AllocationMode:      string(ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))),
 			}); err != nil {
 				return err
 			}
@@ -1268,11 +1269,14 @@ func expenseItemsEqual(existing []sqlc.ExpenseItem, next []ExpenseItemDTO) bool 
 	for i := range existing {
 		oldIt := existing[i]
 		newIt := next[i]
+		oldMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(oldIt.AllocationMode)))
+		newMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(newIt.AllocationMode)))
 		if oldIt.ID != newIt.ID ||
 			oldIt.Name != newIt.Name ||
 			oldIt.AmountMinor != newIt.AmountMinor ||
 			int(oldIt.Quantity) != newIt.Quantity ||
 			strings.TrimSpace(oldIt.Category) != strings.TrimSpace(newIt.Category) ||
+			oldMode != newMode ||
 			!stringSetsEqual(parseStringSliceJSON(oldIt.AssignedUserIdsJson), newIt.AssignedUserIDs) {
 			return false
 		}
@@ -1670,6 +1674,9 @@ func (s *server) applyExpenseUpdateTx(
 					if !ok {
 						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot delete item %q while %d unit(s) are refunded", oldIt.Name, refundedQty))
 					}
+					if ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(newIt.AllocationMode))) == ledger.ItemAllocationProportional {
+						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot change item %q to proportional while %d unit(s) are refunded", oldIt.Name, refundedQty))
+					}
 					if newIt.Quantity < refundedQty {
 						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
 					}
@@ -1787,6 +1794,7 @@ func (s *server) applyExpenseUpdateTx(
 				Quantity:            int64(it.Quantity),
 				AssignedUserIdsJson: marshalJSONString(it.AssignedUserIDs, "[]"),
 				Category:            it.Category,
+				AllocationMode:      string(ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(it.AllocationMode)))),
 			}); err != nil {
 				return expenseUpdateResult{}, err
 			}
