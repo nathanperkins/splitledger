@@ -6786,6 +6786,31 @@
         ],
         "type": "object"
       },
+      "SpendingDailyPointDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "description": "Calendar date formatted as YYYY-MM-DD",
+            "type": "string"
+          },
+          "item_count": {
+            "description": "Count of non-deleted expenses and confirmed refunds on this date in scope and filters",
+            "format": "int64",
+            "type": "integer"
+          },
+          "net_spend_minor": {
+            "description": "Net spend on this date (expenses minus confirmed refunds)",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "net_spend_minor",
+          "item_count"
+        ],
+        "type": "object"
+      },
       "SpendingFixedVariableDTO": {
         "additionalProperties": false,
         "properties": {
@@ -7235,6 +7260,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "daily_net": {
+            "description": "Active daily net spend points sorted ascending by date when period=month (omitted outside month and multi-month sets). Dates where expenses and confirmed refunds net to 0 stay present with item_count \u003e 0.",
+            "items": {
+              "$ref": "#/components/schemas/SpendingDailyPointDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "fixed_vs_variable": {
             "$ref": "#/components/schemas/SpendingFixedVariableDTO",
             "description": "Exact split between recurring-rule-linked (fixed) and variable spend"
@@ -7320,6 +7355,10 @@
               "array",
               "null"
             ]
+          },
+          "wrapped": {
+            "$ref": "#/components/schemas/SpendingWrappedDTO",
+            "description": "Notable highlights for quarter, year, or all_time periods (omitted for month, multi-month sets, or when empty)"
           }
         },
         "required": [
@@ -7478,6 +7517,10 @@
           },
           "untagged": {
             "type": "boolean"
+          },
+          "wrapped": {
+            "$ref": "#/components/schemas/SpendingWrappedDTO",
+            "description": "Notable highlights for the selected tag or untagged bucket (by_member omitted since top-level by_member is already present)"
           }
         },
         "required": [
@@ -7496,6 +7539,14 @@
       "SpendingTrendBucketDTO": {
         "additionalProperties": false,
         "properties": {
+          "by_category_net": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Exact per-category net spend (after confirmed refunds) in this bucket; zero entries omitted so values sum to net_spend_minor",
+            "type": "object"
+          },
           "confirmed_refunds_minor": {
             "format": "int64",
             "type": "integer"
@@ -7642,6 +7693,130 @@
           "months",
           "points",
           "average_net_spend_minor"
+        ],
+        "type": "object"
+      },
+      "SpendingWrappedDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "biggest_expense": {
+            "$ref": "#/components/schemas/SpendingWrappedExpenseDTO"
+          },
+          "by_member": {
+            "items": {
+              "$ref": "#/components/schemas/SpendingMemberShareDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "expense_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "highest_spend_month": {
+            "$ref": "#/components/schemas/SpendingWrappedMonthDTO"
+          },
+          "most_visited_merchant": {
+            "$ref": "#/components/schemas/SpendingWrappedMerchantDTO"
+          },
+          "refund_count": {
+            "description": "Count of confirmed refunds in scope and filters",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_refunds_recovered_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_refunds_recovered_minor",
+          "expense_count",
+          "refund_count"
+        ],
+        "type": "object"
+      },
+      "SpendingWrappedExpenseDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "description": "Scoped expense amount (owed_minor in my_share, full amount in group, or matched category slice when filtered by category)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expense_id",
+          "date",
+          "description",
+          "category",
+          "amount_minor"
+        ],
+        "type": "object"
+      },
+      "SpendingWrappedMerchantDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "merchant_key": {
+            "type": "string"
+          },
+          "net_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visit_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "merchant_key",
+          "display_name",
+          "visit_count",
+          "net_spend_minor"
+        ],
+        "type": "object"
+      },
+      "SpendingWrappedMonthDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "description": "Human-readable month label (e.g. December 2026)",
+            "type": "string"
+          },
+          "month": {
+            "description": "Calendar month formatted as YYYY-MM",
+            "type": "string"
+          },
+          "net_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "label",
+          "net_spend_minor"
         ],
         "type": "object"
       },
@@ -11345,7 +11520,7 @@
     },
     "/api/groups/{groupId}/spending": {
       "get": {
-        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
+        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
         "operationId": "get-group-spending",
         "parameters": [
           {

@@ -338,13 +338,21 @@ export type SpendingFixedVariableDTO = components['schemas']['SpendingFixedVaria
 export type SpendingMerchantDTO = components['schemas']['SpendingMerchantDTO'];
 export type SpendingCategoryMoverDTO = components['schemas']['SpendingCategoryMoverDTO'];
 export type SpendingPaceDTO = components['schemas']['SpendingPaceDTO'];
+export type SpendingDailyPointDTO = components['schemas']['SpendingDailyPointDTO'];
+export type SpendingWrappedExpenseDTO = components['schemas']['SpendingWrappedExpenseDTO'];
+export type SpendingWrappedMerchantDTO = components['schemas']['SpendingWrappedMerchantDTO'];
+export type SpendingWrappedMonthDTO = components['schemas']['SpendingWrappedMonthDTO'];
+type RawSpendingWrappedDTO = components['schemas']['SpendingWrappedDTO'];
+export type SpendingWrappedDTO = Omit<RawSpendingWrappedDTO, 'by_member'> & {
+  by_member?: SpendingMemberShareDTO[];
+};
 type RawSpendingInsightsDTO = components['schemas']['SpendingInsightsDTO'];
 export type SpendingInsightsDTO = Omit<RawSpendingInsightsDTO, 'category_movers'> & {
   category_movers?: SpendingCategoryMoverDTO[];
 };
 export type SpendingSummaryDTO = Omit<
   RawSpendingSummaryDTO,
-  'available_categories' | 'available_tags' | 'by_category' | 'by_tag' | 'trends' | 'items' | 'top_merchants' | 'insights'
+  'available_categories' | 'available_tags' | 'by_category' | 'by_tag' | 'trends' | 'items' | 'top_merchants' | 'insights' | 'daily_net' | 'wrapped'
 > & {
   available_categories: string[];
   available_tags: string[];
@@ -352,6 +360,8 @@ export type SpendingSummaryDTO = Omit<
   by_tag: TagSpendingDTO[];
   top_merchants: SpendingMerchantDTO[];
   insights?: SpendingInsightsDTO;
+  daily_net?: SpendingDailyPointDTO[];
+  wrapped?: SpendingWrappedDTO;
   trends: SpendingTrendBucketDTO[];
   items?: SpendingItemDTO[];
 };
@@ -364,9 +374,10 @@ export type SpendingMemberShareDTO = components['schemas']['SpendingMemberShareD
 export type SpendingTagOverviewDTO = components['schemas']['SpendingTagOverviewDTO'];
 export type SpendingTagsResponseDTO = Omit<
   RawSpendingTagsResponseDTO,
-  'tags' | 'by_category' | 'by_member' | 'items'
+  'tags' | 'by_category' | 'by_member' | 'items' | 'wrapped'
 > & {
   tags: SpendingTagOverviewDTO[];
+  wrapped?: SpendingWrappedDTO;
   by_category: CategorySpendingDTO[];
   by_member: SpendingMemberShareDTO[];
   items?: SpendingItemDTO[];
@@ -536,6 +547,14 @@ const normRefundableItem = (raw: RawRefundableItemDTO): RefundableItemDTO => ({
   assigned_user_ids: raw.assigned_user_ids ?? [],
 });
 
+const normWrapped = (raw: RawSpendingWrappedDTO | undefined): SpendingWrappedDTO | undefined =>
+  raw
+    ? {
+        ...raw,
+        by_member: raw.by_member ?? undefined,
+      }
+    : undefined;
+
 const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   ...raw,
   available_categories: raw.available_categories ?? [],
@@ -549,6 +568,8 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
         category_movers: raw.insights.category_movers ?? undefined,
       }
     : undefined,
+  daily_net: raw.daily_net ?? undefined,
+  wrapped: normWrapped(raw.wrapped),
   trends: raw.trends ?? [],
   items: raw.items
     ? raw.items.map((item) => ({
@@ -566,6 +587,7 @@ const normSpendingTrends = (raw: RawSpendingTrendsDTO): SpendingTrendsDTO => ({
 const normSpendingTags = (raw: RawSpendingTagsResponseDTO): SpendingTagsResponseDTO => ({
   ...raw,
   tags: raw.tags ?? [],
+  wrapped: normWrapped(raw.wrapped),
   by_category: raw.by_category ?? [],
   by_member: raw.by_member ?? [],
   items: raw.items

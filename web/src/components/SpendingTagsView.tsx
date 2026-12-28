@@ -4,6 +4,13 @@ import {
   type SpendingItemDTO,
   type SpendingTagsResponseDTO,
 } from '../api/client';
+import { resolveCategoryIcon } from '../lib/categories';
+import {
+  buildCategoryColorMap,
+  categoryColorVar,
+  computeCategorySharePct,
+  normalizeCategoryColorKey,
+} from '../lib/categoryColors';
 import { formatMinor } from '../lib/money';
 import {
   type SpendingScope,
@@ -16,10 +23,12 @@ import {
   normalizeSpendingCategory,
   normalizeSpendingTag,
 } from '../lib/spending';
+import { SpendingWrappedCard } from './SpendingWrappedCard';
 
 interface SpendingTagsViewProps {
   groupId: string | null;
   groupCurrency?: string;
+  categoryIcons?: Record<string, string>;
   currentUserId?: string;
   scope: SpendingScope;
   activeTag: string;
@@ -27,6 +36,7 @@ interface SpendingTagsViewProps {
   onSelectTag: (tag: string) => void;
   onSelectUntagged: (untagged: boolean) => void;
   onAutoSelectTag: (tag: string, untagged: boolean) => void;
+  onOpenExpense?: (expenseId: string) => void;
   refreshTick: number;
   renderItem: (item: SpendingItemDTO) => ReactNode;
 }
@@ -34,6 +44,7 @@ interface SpendingTagsViewProps {
 export function SpendingTagsView({
   groupId,
   groupCurrency = 'USD',
+  categoryIcons,
   currentUserId,
   scope,
   activeTag,
@@ -41,6 +52,7 @@ export function SpendingTagsView({
   onSelectTag,
   onSelectUntagged,
   onAutoSelectTag,
+  onOpenExpense,
   refreshTick,
   renderItem,
 }: SpendingTagsViewProps) {
@@ -151,6 +163,11 @@ export function SpendingTagsView({
       return a.category.localeCompare(b.category);
     });
   }, [detailMatches, data]);
+
+  const catColorInfo = useMemo(
+    () => buildCategoryColorMap(sortedCategories),
+    [sortedCategories],
+  );
 
   const maxCatNet = Math.max(
     1,
@@ -425,6 +442,19 @@ export function SpendingTagsView({
                     </div>
                   </article>
                 </div>
+
+                {data.wrapped && (
+                  <SpendingWrappedCard
+                    wrapped={data.wrapped}
+                    contextLabel={selectedTagTitle}
+                    groupCurrency={groupCurrency}
+                    groupCategoryIcons={categoryIcons}
+                    currentUserId={currentUserId}
+                    isMyShare={isMyShare}
+                    showByMember={false}
+                    onOpenExpense={onOpenExpense}
+                  />
+                )}
 
                 <article
                   className="card stack-sm"
@@ -715,6 +745,16 @@ export function SpendingTagsView({
                             ),
                           ),
                         );
+                        const sharePct = computeCategorySharePct(
+                          item.net_spend_minor,
+                          data.net_spend_minor,
+                          catColorInfo.hasNegative,
+                        );
+                        const catToken =
+                          catColorInfo.colorByKey.get(normalizeCategoryColorKey(item.category)) ??
+                          'cat-other';
+                        const catColor = categoryColorVar(catToken);
+                        const catIcon = resolveCategoryIcon(item.category, categoryIcons);
                         const isSelected =
                           normalizeSpendingCategory(selectedCategory).toLowerCase() ===
                           normalizeSpendingCategory(item.category).toLowerCase();
@@ -731,8 +771,14 @@ export function SpendingTagsView({
                             }
                           >
                             <div className="spending-tag-head">
-                              <span className="spending-tag-name">
-                                {item.category}
+                              <span className="spending-tag-name spending-cat-name-enriched">
+                                <span
+                                  className="spending-cat-swatch"
+                                  style={{ backgroundColor: catColor }}
+                                  aria-hidden="true"
+                                />
+                                <span aria-hidden="true">{catIcon}</span>
+                                <span>{item.category}</span>
                               </span>
                               <span className="spending-tag-amounts mono tabular">
                                 <strong
@@ -742,6 +788,11 @@ export function SpendingTagsView({
                                 >
                                   {formatMinor(item.net_spend_minor, groupCurrency)}
                                 </strong>
+                                {sharePct !== null && (
+                                  <span className="hint spending-tag-callout tabular">
+                                    {sharePct}%
+                                  </span>
+                                )}
                                 {item.confirmed_refunds_minor > 0 && (
                                   <span className="tone-pos spending-tag-callout">
                                     (after -
@@ -768,7 +819,7 @@ export function SpendingTagsView({
                               {pct > 0 && (
                                 <div
                                   className="spending-bar-fill spending-bar-fill-category"
-                                  style={{ inlineSize: `${pct}%` }}
+                                  style={{ inlineSize: `${pct}%`, backgroundColor: catColor }}
                                 />
                               )}
                             </div>

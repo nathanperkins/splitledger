@@ -913,7 +913,7 @@ export interface paths {
         };
         /**
          * Get net spending summary
-         * @description Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.
          */
         get: operations["get-group-spending"];
         put?: never;
@@ -3487,6 +3487,20 @@ export interface components {
             /** Format: int64 */
             prior_net_minor: number;
         };
+        SpendingDailyPointDTO: {
+            /** @description Calendar date formatted as YYYY-MM-DD */
+            date: string;
+            /**
+             * Format: int64
+             * @description Count of non-deleted expenses and confirmed refunds on this date in scope and filters
+             */
+            item_count: number;
+            /**
+             * Format: int64
+             * @description Net spend on this date (expenses minus confirmed refunds)
+             */
+            net_spend_minor: number;
+        };
         SpendingFixedVariableDTO: {
             /** Format: int64 */
             fixed_confirmed_refunds_minor: number;
@@ -3639,6 +3653,8 @@ export interface components {
             by_tag: components["schemas"]["TagSpendingDTO"][] | null;
             /** Format: int64 */
             confirmed_refunds_minor: number;
+            /** @description Active daily net spend points sorted ascending by date when period=month (omitted outside month and multi-month sets). Dates where expenses and confirmed refunds net to 0 stay present with item_count > 0. */
+            daily_net?: components["schemas"]["SpendingDailyPointDTO"][] | null;
             /** @description Exact split between recurring-rule-linked (fixed) and variable spend */
             fixed_vs_variable?: components["schemas"]["SpendingFixedVariableDTO"];
             /** @description Inclusive ISO start date (YYYY-MM-DD), if bounded */
@@ -3671,6 +3687,8 @@ export interface components {
             top_merchants?: components["schemas"]["SpendingMerchantDTO"][] | null;
             /** @description Chronological trend buckets matching the active period, scope, and filters */
             trends?: components["schemas"]["SpendingTrendBucketDTO"][] | null;
+            /** @description Notable highlights for quarter, year, or all_time periods (omitted for month, multi-month sets, or when empty) */
+            wrapped?: components["schemas"]["SpendingWrappedDTO"];
         };
         SpendingTagOverviewDTO: {
             /** Format: int64 */
@@ -3720,8 +3738,14 @@ export interface components {
             tags: components["schemas"]["SpendingTagOverviewDTO"][] | null;
             to_date?: string;
             untagged?: boolean;
+            /** @description Notable highlights for the selected tag or untagged bucket (by_member omitted since top-level by_member is already present) */
+            wrapped?: components["schemas"]["SpendingWrappedDTO"];
         };
         SpendingTrendBucketDTO: {
+            /** @description Exact per-category net spend (after confirmed refunds) in this bucket; zero entries omitted so values sum to net_spend_minor */
+            by_category_net?: {
+                [key: string]: number;
+            };
             /** Format: int64 */
             confirmed_refunds_minor: number;
             /** @description Accessible full label (e.g. December 2026 or 2026) */
@@ -3774,6 +3798,49 @@ export interface components {
             /** Format: int64 */
             months: number;
             points: components["schemas"]["SpendingTrendPointDTO"][] | null;
+        };
+        SpendingWrappedDTO: {
+            biggest_expense?: components["schemas"]["SpendingWrappedExpenseDTO"];
+            by_member?: components["schemas"]["SpendingMemberShareDTO"][] | null;
+            /** Format: int64 */
+            expense_count: number;
+            highest_spend_month?: components["schemas"]["SpendingWrappedMonthDTO"];
+            most_visited_merchant?: components["schemas"]["SpendingWrappedMerchantDTO"];
+            /**
+             * Format: int64
+             * @description Count of confirmed refunds in scope and filters
+             */
+            refund_count: number;
+            /** Format: int64 */
+            total_refunds_recovered_minor: number;
+        };
+        SpendingWrappedExpenseDTO: {
+            /**
+             * Format: int64
+             * @description Scoped expense amount (owed_minor in my_share, full amount in group, or matched category slice when filtered by category)
+             */
+            amount_minor: number;
+            category: string;
+            date: string;
+            description: string;
+            expense_id: string;
+            payee?: string;
+        };
+        SpendingWrappedMerchantDTO: {
+            display_name: string;
+            merchant_key: string;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            visit_count: number;
+        };
+        SpendingWrappedMonthDTO: {
+            /** @description Human-readable month label (e.g. December 2026) */
+            label: string;
+            /** @description Calendar month formatted as YYYY-MM */
+            month: string;
+            /** Format: int64 */
+            net_spend_minor: number;
         };
         SubscribePushInputBody: {
             /**

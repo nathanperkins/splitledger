@@ -179,18 +179,64 @@ type SpendingItemDTO struct {
 
 // SpendingTrendBucketDTO summarizes a single chronological bar (month or year) inside a spending period view.
 type SpendingTrendBucketDTO struct {
-	Key                   string `json:"key" doc:"Bucket key: YYYY-MM for monthly buckets or YYYY for yearly buckets"`
-	Label                 string `json:"label" doc:"Short display label (e.g. Oct, Nov, Dec, Jan, or 2026)"`
-	FullLabel             string `json:"full_label" doc:"Accessible full label (e.g. December 2026 or 2026)"`
-	Granularity           string `json:"granularity" enum:"month,year"`
-	GrossSpendMinor       int64  `json:"gross_spend_minor"`
-	ConfirmedRefundsMinor int64  `json:"confirmed_refunds_minor"`
-	NetSpendMinor         int64  `json:"net_spend_minor"`
-	PendingRefundsMinor   int64  `json:"pending_refunds_minor"`
-	IsActive              bool   `json:"is_active,omitempty" doc:"True when this bucket corresponds to the currently selected period"`
+	Key                   string           `json:"key" doc:"Bucket key: YYYY-MM for monthly buckets or YYYY for yearly buckets"`
+	Label                 string           `json:"label" doc:"Short display label (e.g. Oct, Nov, Dec, Jan, or 2026)"`
+	FullLabel             string           `json:"full_label" doc:"Accessible full label (e.g. December 2026 or 2026)"`
+	Granularity           string           `json:"granularity" enum:"month,year"`
+	GrossSpendMinor       int64            `json:"gross_spend_minor"`
+	ConfirmedRefundsMinor int64            `json:"confirmed_refunds_minor"`
+	NetSpendMinor         int64            `json:"net_spend_minor"`
+	PendingRefundsMinor   int64            `json:"pending_refunds_minor"`
+	ByCategoryNet         map[string]int64 `json:"by_category_net,omitempty" doc:"Exact per-category net spend (after confirmed refunds) in this bucket; zero entries omitted so values sum to net_spend_minor"`
+	IsActive              bool             `json:"is_active,omitempty" doc:"True when this bucket corresponds to the currently selected period"`
 }
 
-// SpendingSummaryDTO summarizes gross spend, confirmed/pending refunds, net spend, category/tag rollups, data slices, insights, and adaptive trends.
+// SpendingDailyPointDTO summarizes net spending and active item count for a single calendar date.
+type SpendingDailyPointDTO struct {
+	Date          string `json:"date" doc:"Calendar date formatted as YYYY-MM-DD"`
+	NetSpendMinor int64  `json:"net_spend_minor" doc:"Net spend on this date (expenses minus confirmed refunds)"`
+	ItemCount     int    `json:"item_count" doc:"Count of non-deleted expenses and confirmed refunds on this date in scope and filters"`
+}
+
+// SpendingWrappedExpenseDTO highlights the largest single expense in a period or tag summary.
+type SpendingWrappedExpenseDTO struct {
+	ExpenseID   string `json:"expense_id"`
+	Date        string `json:"date"`
+	Payee       string `json:"payee,omitempty"`
+	Description string `json:"description"`
+	Category    string `json:"category"`
+	AmountMinor int64  `json:"amount_minor" doc:"Scoped expense amount (owed_minor in my_share, full amount in group, or matched category slice when filtered by category)"`
+}
+
+// SpendingWrappedMerchantDTO highlights the most visited merchant in a period or tag summary.
+type SpendingWrappedMerchantDTO struct {
+	MerchantKey   string `json:"merchant_key"`
+	DisplayName   string `json:"display_name"`
+	VisitCount    int    `json:"visit_count"`
+	NetSpendMinor int64  `json:"net_spend_minor"`
+}
+
+// SpendingWrappedMonthDTO highlights the highest net-spend calendar month inside a multi-month period or tag.
+type SpendingWrappedMonthDTO struct {
+	Month         string `json:"month" doc:"Calendar month formatted as YYYY-MM"`
+	Label         string `json:"label" doc:"Human-readable month label (e.g. December 2026)"`
+	NetSpendMinor int64  `json:"net_spend_minor"`
+}
+
+// SpendingWrappedDTO summarizes notable highlights for quarter, year, all_time, or selected tag summaries.
+// ByMember is populated on period summaries (quarter, year, all_time) using the shared member-share helpers,
+// and omitted on SpendingTagsResponseDTO because tags responses already return top-level by_member.
+type SpendingWrappedDTO struct {
+	BiggestExpense             *SpendingWrappedExpenseDTO  `json:"biggest_expense,omitempty"`
+	MostVisitedMerchant        *SpendingWrappedMerchantDTO `json:"most_visited_merchant,omitempty"`
+	HighestSpendMonth          *SpendingWrappedMonthDTO    `json:"highest_spend_month,omitempty"`
+	TotalRefundsRecoveredMinor int64                       `json:"total_refunds_recovered_minor"`
+	ExpenseCount               int                         `json:"expense_count"`
+	RefundCount                int                         `json:"refund_count" doc:"Count of confirmed refunds in scope and filters"`
+	ByMember                   []SpendingMemberShareDTO    `json:"by_member,omitempty"`
+}
+
+// SpendingSummaryDTO summarizes gross spend, confirmed/pending refunds, net spend, category/tag rollups, data slices, insights, visuals, and adaptive trends.
 type SpendingSummaryDTO struct {
 	GroupID               string                     `json:"group_id"`
 	Month                 string                     `json:"month"`
@@ -214,6 +260,8 @@ type SpendingSummaryDTO struct {
 	FixedVsVariable       *SpendingFixedVariableDTO  `json:"fixed_vs_variable,omitempty" doc:"Exact split between recurring-rule-linked (fixed) and variable spend"`
 	TopMerchants          []SpendingMerchantDTO      `json:"top_merchants,omitempty" doc:"Top merchants ranked by net spend descending (capped at 8)"`
 	Insights              *SpendingInsightsDTO       `json:"insights,omitempty" doc:"Zero-LLM insights including biggest category movers and current-month pace"`
+	DailyNet              []SpendingDailyPointDTO    `json:"daily_net,omitempty" doc:"Active daily net spend points sorted ascending by date when period=month (omitted outside month and multi-month sets). Dates where expenses and confirmed refunds net to 0 stay present with item_count > 0."`
+	Wrapped               *SpendingWrappedDTO        `json:"wrapped,omitempty" doc:"Notable highlights for quarter, year, or all_time periods (omitted for month, multi-month sets, or when empty)"`
 	ByCategory            []CategorySpendingDTO      `json:"by_category"`
 	ByTag                 []TagSpendingDTO           `json:"by_tag"`
 	Trends                []SpendingTrendBucketDTO   `json:"trends,omitempty" doc:"Chronological trend buckets matching the active period, scope, and filters"`
@@ -384,7 +432,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/spending",
 		Summary:     "Get net spending summary",
-		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
+		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpending)
 
@@ -1753,7 +1801,8 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 	}
 
 	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
-	needSplits := scope == SpendingScopeMyShare || in.InvolvedOnly
+	isWrappedPeriod := period.Period == SpendingPeriodQuarter || period.Period == SpendingPeriodYear || period.Period == SpendingPeriodAllTime
+	needSplits := scope == SpendingScopeMyShare || in.InvolvedOnly || isWrappedPeriod
 
 	var summary SpendingSummaryDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -1762,7 +1811,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			return err
 		}
 		var memberNames map[string]string
-		if in.IncludeItems {
+		if in.IncludeItems || isWrappedPeriod {
 			members, err := loadGroupMembersData(ctx, q, group.ID)
 			if err != nil {
 				return err
