@@ -403,6 +403,8 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 
 	// Authenticated group-scoped export endpoints (CSV & JSON lossless backup).
 	r.Get("/api/groups/{groupId}/export", s.handleExportGroup)
+	// Scoped spending report export matching the active Spending tab range and filters.
+	r.Get("/api/groups/{groupId}/spending/export", s.handleExportSpending)
 }
 
 func resolveAsOfDate(raw string) (string, error) {

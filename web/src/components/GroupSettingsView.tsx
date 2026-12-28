@@ -184,6 +184,8 @@ export function GroupSettingsView({
         </ul>
       </section>
 
+      <DataBackupsCard key={`backups-${group.id}`} group={group} />
+
       {mergeStub && (
         <MergeStubMemberDialog
           group={group}
@@ -196,6 +198,112 @@ export function GroupSettingsView({
           }}
         />
       )}
+    </section>
+  );
+}
+
+function DataBackupsCard({ group }: { group: GroupDetailDTO }) {
+  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+  const [error, setError] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+  const mountedRef = useRef(true);
+  const exportingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const handleDownload = async (format: 'csv' | 'json') => {
+    if (exportingRef.current) {
+      return;
+    }
+    exportingRef.current = true;
+    setExportingFormat(format);
+    setError('');
+    setStatusMsg('');
+    try {
+      const { filename } = await api.downloadExport(group.id, format);
+      if (!mountedRef.current) {
+        return;
+      }
+      setStatusMsg(`Downloaded ${filename}.`);
+    } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Failed to export full ${format.toUpperCase()}.`,
+      );
+    } finally {
+      exportingRef.current = false;
+      if (mountedRef.current) {
+        setExportingFormat(null);
+      }
+    }
+  };
+
+  return (
+    <section className="card stack-md" aria-labelledby="settings-backups-heading">
+      <div>
+        <h2 id="settings-backups-heading" className="settings-heading" tabIndex={-1}>
+          Data &amp; Backups
+        </h2>
+        <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+          Download full all-time exports and lossless backups of {group.name}.
+        </p>
+      </div>
+
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="settings-backup-list">
+        <div className="settings-backup-row">
+          <div className="settings-backup-copy">
+            <strong>Full Export CSV</strong>
+            <span className="card-meta">
+              All active expenses, refunds, settlements, and settlement lines (spreadsheet-safe).
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={exportingFormat !== null}
+            onClick={() => void handleDownload('csv')}
+          >
+            {exportingFormat === 'csv' ? 'Exporting CSV…' : 'Full Export CSV'}
+          </button>
+        </div>
+
+        <div className="settings-backup-row">
+          <div className="settings-backup-copy">
+            <strong>Full Backup JSON</strong>
+            <span className="card-meta">
+              Complete lossless backup (schema v2) including deleted items, splits, comments,
+              reactions, checkpoints, snapshots, adjustments, recurring rules, and activity logs.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={exportingFormat !== null}
+            onClick={() => void handleDownload('json')}
+          >
+            {exportingFormat === 'json' ? 'Exporting JSON…' : 'Full Backup JSON'}
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-saved-status" role="status" aria-live="polite">
+        {statusMsg}
+      </div>
     </section>
   );
 }

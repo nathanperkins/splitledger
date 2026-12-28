@@ -117,7 +117,6 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
     today_utc = datetime.datetime.now(datetime.timezone.utc).date()
     today_iso = today_utc.isoformat()
-    today_ym = today_utc.strftime("%Y-%m")
     spotify_next = advance_one_month_clamped(today_utc)
     spotify_next_label = format_date_with_year(spotify_next)
 
@@ -363,10 +362,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(spotify_card.locator(".card-amount")).to_have_text("$16.99")
             expect(page.locator(".ledger-card-recurring").filter(has_text="Spotify Duo")).to_have_count(0)
 
-            # --- 4. Spending tab: Export CSV & Export JSON (real downloads) ---
+            # --- 4. Spending tab: scoped Export CSV & Export JSON confirmation dialog + full exports in Settings ---
             page.get_by_role("tab", name="Spending").click()
             expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
-            navigate_spending_to_month(page, today_ym)
+            export_ym = "2026-12"
+            navigate_spending_to_month(page, export_ym)
             expect(page.locator("#recurring-bills-section")).to_have_count(0)
 
             csv_btn = page.get_by_role("button", name="Export CSV")
@@ -377,17 +377,120 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert_no_horizontal_overflow(page, "desktop-spending-export")
             maybe_shot(page, shot_dir, "desktop-spending-export-recurring.png", full_page=True)
 
-            # Trigger real browser CSV download via Export CSV button + assert response headers
+            # Open Export CSV confirmation dialog, check active filter summary & Group Settings note, then download scoped CSV
+            csv_btn.click()
+            export_csv_dialog = page.get_by_role("dialog", name="Export Spending CSV")
+            expect(export_csv_dialog).to_be_visible()
+            expect(export_csv_dialog).to_contain_text(export_ym)
+            expect(
+                export_csv_dialog.locator(".export-summary-row")
+                .filter(has=page.locator("dt", has_text="Scope"))
+                .locator("dd")
+            ).to_have_text("Group")
+            expect(export_csv_dialog).to_contain_text("Matching expenses & confirmed/pending refunds (no settlements)")
+            expect(export_csv_dialog).to_contain_text("Group Settings")
+            expect(export_csv_dialog.get_by_role("button", name="Go to Group Settings")).to_be_visible()
+            with (
+                page.expect_download() as sc_csv_dl_info,
+                page.expect_response(
+                    lambda r: "/spending/export?" in r.url and "format=csv" in r.url and r.request.method == "GET"
+                ) as sc_csv_resp_info,
+            ):
+                export_csv_dialog.get_by_role("button", name="Download CSV").click()
+            expect(export_csv_dialog).to_be_hidden()
+
+            sc_csv_resp = sc_csv_resp_info.value
+            assert sc_csv_resp.status == 200, f"Scoped Export CSV status={sc_csv_resp.status}"
+            assert sc_csv_resp.headers.get("content-type", "").startswith("text/csv"), (
+                f"Unexpected scoped CSV Content-Type: {sc_csv_resp.headers.get('content-type')}"
+            )
+            assert "attachment;" in sc_csv_resp.headers.get("content-disposition", ""), (
+                f"Missing scoped CSV attachment Content-Disposition: {sc_csv_resp.headers.get('content-disposition')}"
+            )
+            assert sc_csv_resp.headers.get("cache-control") == "private, no-store", (
+                f"Unexpected scoped CSV Cache-Control: {sc_csv_resp.headers.get('cache-control')}"
+            )
+            assert sc_csv_resp.headers.get("x-content-type-options") == "nosniff", (
+                f"Unexpected scoped CSV X-Content-Type-Options: {sc_csv_resp.headers.get('x-content-type-options')}"
+            )
+
+            sc_csv_dl = sc_csv_dl_info.value
+            assert sc_csv_dl.suggested_filename.endswith(f"-{export_ym}.csv"), (
+                f"Unexpected scoped CSV filename: {sc_csv_dl.suggested_filename}"
+            )
+            sc_csv_path = sc_csv_dl.path()
+            assert sc_csv_path is not None
+            sc_csv_records = list(csv.DictReader(io.StringIO(pathlib.Path(sc_csv_path).read_text(encoding="utf-8"))))
+            assert len(sc_csv_records) >= 1, f"Expected >= 1 scoped CSV record, got {len(sc_csv_records)}"
+            sc_types = {r["record_type"] for r in sc_csv_records}
+            assert sc_types.issubset({"expense", "refund"}), (
+                f"Scoped Spending CSV must exclude settlements/settlement_line, got {sc_types}"
+            )
+            assert any("Fiber Internet" in r["description"] for r in sc_csv_records), (
+                "Scoped CSV missing confirmed Fiber Internet expense"
+            )
+
+            # Open Export JSON confirmation dialog and download scoped SpendingReportExport JSON
+            json_btn.click()
+            export_json_dialog = page.get_by_role("dialog", name="Export Spending JSON")
+            expect(export_json_dialog).to_be_visible()
+            expect(export_json_dialog).to_contain_text(
+                "Summary aggregates + matching expenses & confirmed/pending refunds"
+            )
+            with (
+                page.expect_download() as sc_json_dl_info,
+                page.expect_response(
+                    lambda r: "/spending/export?" in r.url and "format=json" in r.url and r.request.method == "GET"
+                ) as sc_json_resp_info,
+            ):
+                export_json_dialog.get_by_role("button", name="Download JSON").click()
+            expect(export_json_dialog).to_be_hidden()
+
+            sc_json_resp = sc_json_resp_info.value
+            assert sc_json_resp.status == 200, f"Scoped Export JSON status={sc_json_resp.status}"
+            assert sc_json_resp.headers.get("content-type", "").startswith("application/json"), (
+                f"Unexpected scoped JSON Content-Type: {sc_json_resp.headers.get('content-type')}"
+            )
+            assert sc_json_resp.headers.get("x-content-type-options") == "nosniff", (
+                f"Unexpected scoped JSON X-Content-Type-Options: {sc_json_resp.headers.get('x-content-type-options')}"
+            )
+
+            sc_json_dl = sc_json_dl_info.value
+            assert sc_json_dl.suggested_filename.endswith(f"-{export_ym}-spending.json"), (
+                f"Unexpected scoped JSON filename: {sc_json_dl.suggested_filename}"
+            )
+            sc_json_path = sc_json_dl.path()
+            assert sc_json_path is not None
+            report = json.loads(pathlib.Path(sc_json_path).read_text(encoding="utf-8"))
+            for key in ("exported_at", "group_id", "group_name", "currency", "filters", "summary", "items"):
+                assert key in report, f"Scoped JSON report missing key {key!r}"
+            assert report["filters"]["period"] == "month"
+            assert report["filters"]["scope"] == "group"
+
+            # Follow "Go to Group Settings" from the Spending export dialog -> focuses Data & Backups heading
+            csv_btn.click()
+            export_csv_dialog = page.get_by_role("dialog", name="Export Spending CSV")
+            expect(export_csv_dialog).to_be_visible()
+            export_csv_dialog.get_by_role("button", name="Go to Group Settings").click()
+            expect(export_csv_dialog).to_be_hidden()
+            settings_panel = page.locator("#panel-settings")
+            expect(settings_panel).to_be_visible()
+            backups_heading = settings_panel.get_by_role("heading", name="Data & Backups")
+            expect(backups_heading).to_be_visible()
+            expect(backups_heading).to_be_focused()
+
+            full_csv_btn = settings_panel.get_by_role("button", name="Full Export CSV")
+            full_json_btn = settings_panel.get_by_role("button", name="Full Backup JSON")
             with (
                 page.expect_download() as csv_dl_info,
                 page.expect_response(
-                    lambda r: "/export?format=csv" in r.url and r.request.method == "GET"
+                    lambda r: "/export?format=csv" in r.url and "/spending/" not in r.url and r.request.method == "GET"
                 ) as csv_resp_info,
             ):
-                csv_btn.click()
+                full_csv_btn.click()
 
             csv_resp = csv_resp_info.value
-            assert csv_resp.status == 200, f"Export CSV status={csv_resp.status}"
+            assert csv_resp.status == 200, f"Full Export CSV status={csv_resp.status}"
             assert csv_resp.headers.get("content-type", "").startswith("text/csv"), (
                 f"Unexpected CSV Content-Type: {csv_resp.headers.get('content-type')}"
             )
@@ -418,17 +521,17 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 "CSV missing confirmed Fiber Internet expense"
             )
 
-            # Trigger real browser JSON download via Export JSON button + assert response headers
+            # Trigger real browser JSON download via Full Backup JSON button + assert response headers
             with (
                 page.expect_download() as json_dl_info,
                 page.expect_response(
-                    lambda r: "/export?format=json" in r.url and r.request.method == "GET"
+                    lambda r: "/export?format=json" in r.url and "/spending/" not in r.url and r.request.method == "GET"
                 ) as json_resp_info,
             ):
-                json_btn.click()
+                full_json_btn.click()
 
             json_resp = json_resp_info.value
-            assert json_resp.status == 200, f"Export JSON status={json_resp.status}"
+            assert json_resp.status == 200, f"Full Backup JSON status={json_resp.status}"
             assert json_resp.headers.get("content-type", "").startswith("application/json"), (
                 f"Unexpected JSON Content-Type: {json_resp.headers.get('content-type')}"
             )

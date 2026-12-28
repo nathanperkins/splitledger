@@ -1644,41 +1644,42 @@ export const api = {
     format: 'csv' | 'json',
   ): Promise<{ filename: string }> => {
     const url = `/api/groups/${encodeURIComponent(groupId)}/export?format=${format}`;
-    const res = await fetch(url, {
-      method: 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      throw await readApiError(res, `Export failed (HTTP ${res.status})`);
-    }
-
     const fallbackName =
       format === 'csv' ? 'splitledger-export.csv' : 'splitledger-backup.json';
-    const filename = parseContentDispositionFilename(
-      res.headers.get('content-disposition'),
-      fallbackName,
-    );
+    return fetchAndDownload(url, fallbackName);
+  },
 
-    const blob = await res.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    let anchor: HTMLAnchorElement | null = null;
-    try {
-      anchor = document.createElement('a');
-      anchor.href = blobUrl;
-      anchor.download = filename;
-      anchor.rel = 'noopener';
-      anchor.style.display = 'none';
-      document.body.append(anchor);
-      anchor.click();
-    } catch (err) {
-      URL.revokeObjectURL(blobUrl);
-      throw err;
-    } finally {
-      anchor?.remove();
+  downloadSpendingExport: async (
+    groupId: string,
+    format: 'csv' | 'json',
+    filters: SpendingExportFilters,
+  ): Promise<{ filename: string }> => {
+    const qs = new URLSearchParams();
+    qs.set('format', format);
+    qs.set('period', filters.period);
+    if (filters.period === 'month' && filters.month?.trim()) {
+      qs.set('month', filters.month.trim());
+    } else if (filters.period === 'quarter' && filters.quarter?.trim()) {
+      qs.set('quarter', filters.quarter.trim());
+    } else if (filters.period === 'year' && filters.year?.trim()) {
+      qs.set('year', filters.year.trim());
     }
-    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-    return { filename };
+    qs.set('scope', filters.scope);
+    if (filters.category?.trim()) {
+      qs.set('category', filters.category.trim());
+    }
+    if (filters.untagged) {
+      qs.set('untagged', 'true');
+    } else if (filters.tag?.trim()) {
+      qs.set('tag', filters.tag.trim());
+    }
+    if (filters.scope === 'group' && filters.involvedOnly) {
+      qs.set('involved_only', 'true');
+    }
+    const url = `/api/groups/${encodeURIComponent(groupId)}/spending/export?${qs.toString()}`;
+    const fallbackName =
+      format === 'csv' ? 'splitledger-spending.csv' : 'splitledger-spending.json';
+    return fetchAndDownload(url, fallbackName);
   },
 
   getPushConfig: (signal?: AbortSignal) =>
@@ -2026,6 +2027,57 @@ async function readApiError(res: Response, fallback: string): Promise<ApiError> 
     notifyMaintenanceBlocked(maintenance);
   }
   return new ApiError(res.status, message, details, { code, allowGeminiRetry, maintenance });
+}
+
+export interface SpendingExportFilters {
+  period: 'month' | 'quarter' | 'year' | 'all_time';
+  month?: string;
+  quarter?: string;
+  year?: string;
+  scope: 'group' | 'my_share';
+  category?: string;
+  tag?: string;
+  untagged?: boolean;
+  involvedOnly?: boolean;
+}
+
+async function fetchAndDownload(
+  url: string,
+  fallbackName: string,
+): Promise<{ filename: string }> {
+  const res = await fetch(url, {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw await readApiError(res, `Export failed (HTTP ${res.status})`);
+  }
+
+  const filename = parseContentDispositionFilename(
+    res.headers.get('content-disposition'),
+    fallbackName,
+  );
+
+  const blob = await res.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  let anchor: HTMLAnchorElement | null = null;
+  try {
+    anchor = document.createElement('a');
+    anchor.href = blobUrl;
+    anchor.download = filename;
+    anchor.rel = 'noopener';
+    anchor.style.display = 'none';
+    document.body.append(anchor);
+    anchor.click();
+  } catch (err) {
+    URL.revokeObjectURL(blobUrl);
+    throw err;
+  } finally {
+    anchor?.remove();
+  }
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  return { filename };
 }
 
 function parseContentDispositionFilename(
