@@ -155,6 +155,37 @@ func (s *server) registerMCPExtraWriteTools(srv *mcp.Server) {
 		},
 		Annotations: mcpWriteDestructiveAnnotations("Add Comments"),
 	}, s.mcpAddComments)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "merge_tags",
+		Title:       "Merge Tags",
+		Description: "Renames a single tag or merges multiple source tags into target_tag group-wide across all active (non-deleted) expenses and, by default, active recurring bill rules. Does not modify amounts, splits, dates, checkpoints, settlements, categories, metadata, or recurring links. Returns aggregate counts only (zero expense IDs, payees, descriptions, or dates).",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"source_tags": map[string]any{
+					"type":        "array",
+					"minItems":    1,
+					"maxItems":    maxMCPBatchSize,
+					"items":       map[string]any{"type": "string"},
+					"description": "1 to 25 source tags to rename or merge into target_tag (1 tag = rename, N tags = merge).",
+				},
+				"target_tag": map[string]any{
+					"type":        "string",
+					"description": "Destination tag to replace source_tags with.",
+				},
+				"include_recurring": map[string]any{
+					"type":        "boolean",
+					"default":     true,
+					"description": "Whether to also update active recurring bill rules (default true).",
+				},
+			},
+			"required":             []string{"group_id", "source_tags", "target_tag"},
+			"additionalProperties": false,
+		},
+		Annotations: mcpWriteIdempotentDestructiveAnnotations("Merge Tags"),
+	}, s.mcpMergeTags)
 }
 
 func (s *server) mcpRefundWindowGuard(now time.Time, outsideWin **mcpWindowMeta) refundWindowGuard {
@@ -1340,5 +1371,259 @@ func (s *server) mcpAddComments(ctx context.Context, _ *mcp.CallToolRequest, in 
 		outsideWindow: outsideWindow,
 		failed:        failed,
 		total:         len(in.Comments),
+	})
+}
+
+// ---------------------------------------------------------------------------
+// 14. merge_tags (group-wide atomic rename/merge, aggregate counts only)
+// ---------------------------------------------------------------------------
+
+type mcpMergeTagsInput struct {
+	GroupID          string   `json:"group_id"`
+	SourceTags       []string `json:"source_tags"`
+	TargetTag        string   `json:"target_tag"`
+	IncludeRecurring *bool    `json:"include_recurring,omitempty"`
+}
+
+// rewriteMergedTags replaces any tag normalizing to a key in sourceSet with targetTag,
+// then re-normalizes and deduplicates all tags on matched rows so they remain canonical.
+// Returns changed=false when no source tag matched or when the normalized result matches
+// existing verbatim.
+func rewriteMergedTags(existing []string, sourceSet map[string]struct{}, targetTag string) ([]string, bool) {
+	matched := false
+	replaced := make([]string, 0, len(existing))
+	for _, raw := range existing {
+		norm := ledger.NormalizeTags([]string{raw})
+		if len(norm) == 1 {
+			if _, isSource := sourceSet[norm[0]]; isSource {
+				matched = true
+				replaced = append(replaced, targetTag)
+				continue
+			}
+		}
+		replaced = append(replaced, raw)
+	}
+	if !matched {
+		return nil, false
+	}
+	next := ledger.NormalizeTags(replaced)
+	if slices.Equal(existing, next) {
+		return nil, false
+	}
+	return next, true
+}
+
+func formatMergeTagsSummary(sourceTags []string, targetTag string, updatedExpenses, updatedRecurring int) string {
+	expLabel := "expenses"
+	if updatedExpenses == 1 {
+		expLabel = "expense"
+	}
+	ruleLabel := "recurring rules"
+	if updatedRecurring == 1 {
+		ruleLabel = "recurring rule"
+	}
+	var counts string
+	switch {
+	case updatedExpenses > 0 && updatedRecurring > 0:
+		counts = fmt.Sprintf("%d %s, %d %s", updatedExpenses, expLabel, updatedRecurring, ruleLabel)
+	case updatedExpenses > 0:
+		counts = fmt.Sprintf("%d %s", updatedExpenses, expLabel)
+	default:
+		counts = fmt.Sprintf("%d %s", updatedRecurring, ruleLabel)
+	}
+	if len(sourceTags) == 1 {
+		return fmt.Sprintf("Renamed tag #%s to #%s (%s)", sourceTags[0], targetTag, counts)
+	}
+	formatted := make([]string, len(sourceTags))
+	for i, t := range sourceTags {
+		formatted[i] = "#" + t
+	}
+	return fmt.Sprintf("Merged tags %s into #%s (%s)", strings.Join(formatted, ", "), targetTag, counts)
+}
+
+func (s *server) mcpMergeTags(ctx context.Context, _ *mcp.CallToolRequest, in mcpMergeTagsInput) (*mcp.CallToolResult, any, error) {
+	if containsControlChar(in.GroupID) {
+		return mcpErrorResult("validation_error", "group_id must not contain control characters", nil)
+	}
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+	if len(in.SourceTags) == 0 {
+		return mcpErrorResult("validation_error", "source_tags must contain at least 1 tag", nil)
+	}
+	if len(in.SourceTags) > maxMCPBatchSize {
+		return mcpErrorResult("validation_error", fmt.Sprintf("source_tags cannot exceed %d items", maxMCPBatchSize), nil)
+	}
+	if containsControlChar(in.TargetTag) {
+		return mcpErrorResult("validation_error", "target_tag must not contain control characters", nil)
+	}
+	for _, raw := range in.SourceTags {
+		if containsControlChar(raw) {
+			return mcpErrorResult("validation_error", "source_tags must not contain control characters", nil)
+		}
+	}
+
+	targetNorm := ledger.NormalizeTags([]string{in.TargetTag})
+	if len(targetNorm) != 1 {
+		return mcpErrorResult("validation_error", "target_tag must be a non-empty valid tag", nil)
+	}
+	targetTag := targetNorm[0]
+	if len(targetTag) > maxTagLength {
+		return mcpErrorResult("validation_error", fmt.Sprintf("target_tag exceeds maximum length of %d bytes", maxTagLength), nil)
+	}
+
+	sourceNorm := ledger.NormalizeTags(in.SourceTags)
+	sourceTags := make([]string, 0, len(sourceNorm))
+	sourceSet := make(map[string]struct{}, len(sourceNorm))
+	for _, tag := range sourceNorm {
+		if tag == targetTag {
+			continue
+		}
+		if len(tag) > maxTagLength {
+			return mcpErrorResult("validation_error", fmt.Sprintf("source tag exceeds maximum length of %d bytes", maxTagLength), nil)
+		}
+		sourceTags = append(sourceTags, tag)
+		sourceSet[tag] = struct{}{}
+	}
+	if len(sourceTags) == 0 {
+		return mcpErrorResult("validation_error", "source_tags must contain at least one distinct tag different from target_tag", nil)
+	}
+
+	includeRecurring := true
+	if in.IncludeRecurring != nil {
+		includeRecurring = *in.IncludeRecurring
+	}
+
+	var (
+		groupName             string
+		updatedExpenses       int
+		updatedRecurringRules int
+	)
+
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+		if err != nil {
+			return err
+		}
+		groupName = group.Name
+		nowTS := db.NowRFC3339()
+
+		// Group-wide update across all non-deleted expenses: only tags_json and updated_at change.
+		// Never leak expense IDs, payees, descriptions, or dates in responses or activity_logs.
+		expenses, err := q.ListGroupActiveExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		for _, exp := range expenses {
+			existingTags := parseTagsJSON(exp.TagsJson)
+			nextTags, changed := rewriteMergedTags(existingTags, sourceSet, targetTag)
+			if !changed {
+				continue
+			}
+			if len(nextTags) > maxTagsPerExpense {
+				return huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d tags are allowed per expense", maxTagsPerExpense))
+			}
+			if _, err := q.BulkUpdateExpenseMetadata(ctx, sqlc.BulkUpdateExpenseMetadataParams{
+				Category:        exp.Category,
+				TagsJson:        marshalJSONString(nextTags, "[]"),
+				MetadataJson:    exp.MetadataJson,
+				RecurringRuleID: exp.RecurringRuleID,
+				UpdatedAt:       nowTS,
+				ID:              exp.ID,
+				GroupID:         group.ID,
+			}); err != nil {
+				return err
+			}
+			updatedExpenses++
+		}
+
+		if includeRecurring {
+			rules, err := q.ListGroupRecurringRules(ctx, group.ID)
+			if err != nil {
+				return err
+			}
+			for _, r := range rules {
+				if r.Active != 1 {
+					continue
+				}
+				existingTags := parseTagsJSON(r.TagsJson)
+				nextTags, changed := rewriteMergedTags(existingTags, sourceSet, targetTag)
+				if !changed {
+					continue
+				}
+				if len(nextTags) > maxTagsPerExpense {
+					return huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d tags are allowed per recurring rule", maxTagsPerExpense))
+				}
+				if _, err := q.UpdateRecurringRule(ctx, sqlc.UpdateRecurringRuleParams{
+					Payee:           r.Payee,
+					Description:     r.Description,
+					Icon:            r.Icon,
+					Category:        r.Category,
+					TagsJson:        marshalJSONString(nextTags, "[]"),
+					AmountMinor:     r.AmountMinor,
+					Currency:        r.Currency,
+					PaidByUserID:    r.PaidByUserID,
+					SplitMode:       r.SplitMode,
+					SplitConfigJson: r.SplitConfigJson,
+					Frequency:       r.Frequency,
+					DayOfMonth:      r.DayOfMonth,
+					NextRunDate:     r.NextRunDate,
+					UpdatedAt:       nowTS,
+					ID:              r.ID,
+					GroupID:         group.ID,
+				}); err != nil {
+					return err
+				}
+				updatedRecurringRules++
+			}
+		}
+
+		if updatedExpenses > 0 || updatedRecurringRules > 0 {
+			afterState := map[string]any{
+				"source_tags":             sourceTags,
+				"target_tag":              targetTag,
+				"updated_expenses":        updatedExpenses,
+				"updated_recurring_rules": updatedRecurringRules,
+			}
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
+				ID:          db.NewID(),
+				GroupID:     group.ID,
+				EntityType:  "group",
+				EntityID:    group.ID,
+				Action:      "tags_merged",
+				ActorUserID: caller.ID,
+				Summary:     formatMergeTagsSummary(sourceTags, targetTag, updatedExpenses, updatedRecurringRules),
+				AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+				CreatedAt:   nowTS,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return mcpFromHumaError(err)
+		}
+		log.Printf("mcp merge_tags failed: %v", err)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to merge tags")
+	}
+
+	status := "ok"
+	if updatedExpenses == 0 && updatedRecurringRules == 0 {
+		status = "no_op"
+	}
+	return mcpJSONResult(map[string]any{
+		"status":                  status,
+		"group_id":                groupID,
+		"group_name":              groupName,
+		"source_tags":             sourceTags,
+		"target_tag":              targetTag,
+		"updated_expenses":        updatedExpenses,
+		"updated_recurring_rules": updatedRecurringRules,
+		"scope":                   "group_wide",
+		"url":                     mcpGroupLedgerURL(s.publicURL, groupID),
 	})
 }
