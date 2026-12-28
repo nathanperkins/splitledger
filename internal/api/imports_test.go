@@ -378,7 +378,7 @@ func TestImports_ParseAllCSVFormatsAndZeroRetention(t *testing.T) {
 func TestImports_PDFExtractionOptInAndUnsupportedAndHeaders(t *testing.T) {
 	env := newImportTestEnv(t, false)
 
-	// Unstructured PDF with opt-in disabled: 422 and extractor call count == 0.
+	// Unstructured PDF with explicit allow_gemini_pdf=false: 422 and extractor call count == 0.
 	unstructuredPDF := []byte("%PDF-1.4\n1 0 obj\n<< /Length 22 >>\nstream\nBT (No table rows) Tj ET\nendstream\nendobj\n%%EOF\n")
 	resp, body := env.uploadStatement(t, env.alex.ID, "bilt.pdf", unstructuredPDF, "false", true, nil)
 	env.assertPrivateNoStore(t, resp)
@@ -389,24 +389,24 @@ func TestImports_PDFExtractionOptInAndUnsupportedAndHeaders(t *testing.T) {
 		t.Fatalf("expected opt-in explanation in 422 body: %s", string(body))
 	}
 	if env.pdfSpy.calls.Load() != 0 {
-		t.Fatalf("extractor called %d times when opt-in disabled", env.pdfSpy.calls.Load())
+		t.Fatalf("extractor called %d times when allow_gemini_pdf=false", env.pdfSpy.calls.Load())
 	}
 
-	// Re-upload with allow_gemini_pdf=true placed AFTER file part to verify order-independent parsing.
-	resp, body = env.uploadStatement(t, env.alex.ID, "bilt.pdf", unstructuredPDF, "true", true, nil)
+	// Default upload (allow_gemini_pdf omitted) automatically falls back to Gemini transiently.
+	resp, body = env.uploadStatement(t, env.alex.ID, "bilt.pdf", unstructuredPDF, "", true, nil)
 	env.assertPrivateNoStore(t, resp)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 on opt-in PDF, got %d: %s", resp.StatusCode, string(body))
+		t.Fatalf("expected 201 on automatic fallback PDF, got %d: %s", resp.StatusCode, string(body))
 	}
 	if env.pdfSpy.calls.Load() != 1 {
 		t.Fatalf("extractor called %d times, want 1", env.pdfSpy.calls.Load())
 	}
 	var draft api.ImportDraftDTO
 	if err := json.Unmarshal(body, &draft); err != nil {
-		t.Fatalf("decode opt-in draft: %v", err)
+		t.Fatalf("decode fallback draft: %v", err)
 	}
 	if draft.ParserMode != statement.ModeGeminiPDF || draft.Source != statement.SourcePDF || len(draft.Rows) != 1 {
-		t.Fatalf("unexpected opt-in draft: %+v", draft)
+		t.Fatalf("unexpected fallback draft: %+v", draft)
 	}
 
 	// Locally parseable PDF succeeds without calling Gemini extractor.

@@ -179,7 +179,6 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
     console_errors: list[str] = []
     page_errors: list[str] = []
     expected_403_count = 0
-    expected_422_count = 0
 
     citi_csv = tmp_path / "citi-december.csv"
     citi_csv.write_text(
@@ -214,16 +213,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         page.reload(wait_until="networkidle")
         expect(page.get_by_role("tab", name="Import")).to_be_visible()
 
-        # 2. Open Import tab, verify zero-retention privacy banner, unchecked Gemini opt-in, clipped file input.
+        # 2. Open Import tab, verify zero-retention privacy banner, no Gemini opt-in checkbox, clipped file input.
         page.get_by_role("tab", name="Import").click()
         panel = page.get_by_role("tabpanel", name="Import")
         expect(panel).to_be_visible()
         expect(panel.get_by_text("parsed strictly in memory and immediately discarded")).to_be_visible()
         expect(panel.get_by_text("Zero-retention")).to_be_visible()
 
-        gemini_optin = panel.locator('input[type="checkbox"][name="allow_gemini_pdf"]')
-        expect(gemini_optin).to_be_visible()
-        expect(gemini_optin).not_to_be_checked()
+        expect(panel.locator('input[type="checkbox"][name="allow_gemini_pdf"]')).to_have_count(0)
 
         file_input = panel.locator('input[type="file"][name="statement"]')
         assert ".csv" in (file_input.get_attribute("accept") or "")
@@ -464,38 +461,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         )
         assert order_result["ok"], f"Settlement line ordering failed: {order_result}"
 
-        # 8. Unstructured PDF upload: opt-in unchecked -> retry callout (bracketed 422, no draft created), then retry -> mock_pdf draft!
+        # 8. Unstructured PDF upload automatically falls back to Gemini/mock (mock_pdf draft, no checkbox/retry callout).
         page.get_by_role("tab", name="Import").click()
-        st_before, drafts_before = api_json(page, "GET", f"/api/import-drafts?group_id={group_id}")
-        assert st_before == 200
-        count_before = len(drafts_before.get("drafts") or [])
-
-        gemini_optin = panel.locator('input[type="checkbox"][name="allow_gemini_pdf"]')
-        gemini_optin.uncheck()
-
-        # Bracket ONLY the intentional unchecked-PDF 422 response.
-        before_422 = len(console_errors)
         panel.locator('input[type="file"][name="statement"]').set_input_files(str(unstructured_pdf))
-        retry_callout = panel.locator(".import-retry-callout")
-        expect(retry_callout).to_be_visible()
-        expect(retry_callout).to_contain_text("Local PDF parsing could not extract transactions")
-        expect(retry_callout).to_contain_text("bilt.pdf")
-        new_422 = [m for m in console_errors[before_422:] if "422" in m]
-        assert len(new_422) == 1, f"Expected exactly 1 422 console error, got {console_errors[before_422:]}"
-        expected_422_count += 1
-        console_errors[before_422:] = [m for m in console_errors[before_422:] if m not in new_422]
-
-        st_mid, drafts_mid = api_json(page, "GET", f"/api/import-drafts?group_id={group_id}")
-        assert st_mid == 200 and len(drafts_mid.get("drafts") or []) == count_before, (
-            "No draft should be created when local PDF parsing fails with opt-in disabled"
-        )
-
-        # Click Retry with Gemini opt-in -> succeeds in mock mode (mock_pdf badge!) and resets checkbox unchecked!
-        retry_callout.get_by_role("button", name="Retry with Gemini opt-in").click()
         expect(review_card).to_be_visible()
         expect(review_card.locator(".import-review-header .badge").filter(has_text="mock_pdf")).to_be_visible()
         expect(review_card.locator(".import-review-header").get_by_text("PDF", exact=True)).to_be_visible()
-        expect(gemini_optin).not_to_be_checked()
+        expect(panel.locator(".import-retry-callout")).to_have_count(0)
 
         # 9. Discard Draft confirmation modal: Cancel keeps draft, Discard removes it.
         review_card.get_by_role("button", name="Discard Draft").click()
@@ -565,7 +537,6 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         browser.close()
 
     assert expected_403_count == 1, f"Expected 1 bracketed 403 check, got {expected_403_count}"
-    assert expected_422_count == 1, f"Expected 1 bracketed 422 check, got {expected_422_count}"
     assert not console_errors, f"Unexpected console errors: {console_errors}"
     assert not page_errors, f"Unexpected page errors: {page_errors}"
 

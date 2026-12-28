@@ -5083,7 +5083,7 @@
             "type": "string"
           },
           "extraction_mode": {
-            "description": "Extraction mode used when the user opts in to parsing",
+            "description": "Extraction mode used automatically when scanning receipts",
             "enum": [
               "gemini",
               "mock"
@@ -12677,7 +12677,7 @@
     },
     "/api/receipts/config": {
       "get": {
-        "description": "Reports whether live Gemini extraction is configured on the server or whether opt-in parsing runs in deterministic mock mode.",
+        "description": "Reports whether live Gemini extraction is configured on the server or whether automatic receipt parsing runs in deterministic mock mode.",
         "operationId": "get-receipt-config",
         "responses": {
           "200": {

@@ -1700,10 +1700,9 @@ export const api = {
   scanReceipt: async (
     groupId: string,
     file: File,
-    options?: { allowGemini?: boolean; signal?: AbortSignal },
+    options?: { signal?: AbortSignal },
   ): Promise<ScanReceiptResponse> => {
     const formData = new FormData();
-    formData.append('allow_gemini', options?.allowGemini ? 'true' : 'false');
     formData.append('file', file);
     const res = await fetch(
       `/api/groups/${encodeURIComponent(groupId)}/receipts/scan`,
@@ -1822,12 +1821,10 @@ export const api = {
   parseStatement: async (
     groupId: string,
     file: File,
-    allowGeminiPdf: boolean,
     signal?: AbortSignal,
   ): Promise<ImportDraftDTO> => {
     const formData = new FormData();
     formData.append('file', file);
-    formData.append('allow_gemini_pdf', allowGeminiPdf ? 'true' : 'false');
     const res = await fetch(
       `/api/groups/${encodeURIComponent(groupId)}/imports/parse`,
       {

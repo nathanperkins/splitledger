@@ -1,34 +1,34 @@
 @phase3 @api @ui
-Feature: Receipt Photo Attachment & Opt-In AI Extraction
+Feature: Receipt Photo Attachment & Automatic AI Extraction
   As a user attaching or scanning receipts
-  I want explicit control over whether a receipt photo is sent to Gemini and the option to keep line items on any split mode
-  So that receipt privacy is respected by default and I can still view line items and issue single-item refunds on 50/50 expenses
+  I want receipts automatically parsed with Gemini and attached to my expense
+  So that logging is fast on mobile while still preserving the photo for manual entry if AI parsing fails
 
   Background:
     Given a group "Household" with members "Alex" and "Sam"
     And I am signed in as "Alex"
 
   @mobile
-  Scenario: Uploading a receipt photo without Gemini opt-in attaches the photo only
+  Scenario: Uploading a receipt photo without GEMINI_API_KEY automatically extracts itemized lines in mock mode
+    Given "GEMINI_API_KEY" is not configured
+    When "Alex" uploads a receipt photo "target-receipt.jpg"
+    Then the uploaded image is saved via StorageAdapter with a scheme URI like "local://<id>.jpg"
+    And the UI loads the preview through the authenticated "/api/attachments/<id>" endpoint
+    And the parser mode is marked "mock" with a clear banner explaining mock data is shown
+    And extracted line items, tax, tip, and suggested tags appear in an editable tap-to-assign list
+
+  @mobile
+  Scenario: Explicit allow_gemini=false still attaches the receipt photo without extraction
     Given "GEMINI_API_KEY" is not configured
     When "Alex" uploads a receipt photo "plain-receipt.jpg" without Gemini opt-in
     Then the uploaded image is saved via StorageAdapter with a scheme URI like "local://<id>.jpg"
     And the UI loads the preview through the authenticated "/api/attachments/<id>" endpoint
     And the parser mode is marked "attach_only" with no extracted line items
 
-  @mobile
-  Scenario: Uploading a receipt photo with Gemini opt-in extracts itemized lines in mock mode
-    Given "GEMINI_API_KEY" is not configured
-    When "Alex" uploads a receipt photo "target-receipt.jpg" with Gemini opt-in
-    Then the uploaded image is saved via StorageAdapter with a scheme URI like "local://<id>.jpg"
-    And the UI loads the preview through the authenticated "/api/attachments/<id>" endpoint
-    And the parser mode is marked "mock" with a clear banner explaining mock data is shown
-    And extracted line items, tax, tip, and suggested tags appear in an editable tap-to-assign list
-
   Scenario: Live Gemini extraction uses gemini-flash-latest, suggests tags, and warns on total mismatch
     Given "GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "gemini-flash-latest"
     And Gemini returns items summing to "$60.00", tax "$5.00", tip "$10.00", printed total "$77.00", and suggested tags "dining,ramen"
-    When "Alex" uploads a receipt photo "dinner.jpg" with Gemini opt-in
+    When "Alex" uploads a receipt photo "dinner.jpg"
     Then the parsed result includes parser mode "gemini" and suggested tags "dining,ramen"
     And a warning banner notifies the user of the "$2.00" difference from the printed total
 
@@ -63,7 +63,7 @@ Feature: Receipt Photo Attachment & Opt-In AI Extraction
   Scenario: Receipt scan extracts proportional fee and negative coupon, strips negative item category, and allocates shares
     Given "GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "gemini-flash-latest"
     And Gemini returns proportional receipt items with a negative coupon carrying category "Shopping"
-    When "Alex" uploads a receipt photo "coupon-receipt.jpg" with Gemini opt-in
+    When "Alex" uploads a receipt photo "coupon-receipt.jpg"
     Then the scanned negative proportional coupon has its category stripped to ""
     When "Alex" saves the scanned proportional receipt as an itemized expense
     Then the saved expense total is "$95.00" with Alex owing "$57.00" and Sam owing "$38.00"

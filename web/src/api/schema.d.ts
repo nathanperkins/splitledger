@@ -1265,7 +1265,7 @@ export interface paths {
         };
         /**
          * Get receipt scanner configuration
-         * @description Reports whether live Gemini extraction is configured on the server or whether opt-in parsing runs in deterministic mock mode.
+         * @description Reports whether live Gemini extraction is configured on the server or whether automatic receipt parsing runs in deterministic mock mode.
          */
         get: operations["get-receipt-config"];
         put?: never;
@@ -2990,7 +2990,7 @@ export interface components {
              */
             readonly $schema?: string;
             /**
-             * @description Extraction mode used when the user opts in to parsing
+             * @description Extraction mode used automatically when scanning receipts
              * @enum {string}
              */
             extraction_mode: "gemini" | "mock";

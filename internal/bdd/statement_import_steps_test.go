@@ -60,6 +60,7 @@ func registerStatementImportSteps(ctx *godog.ScenarioContext, sc *scenarioContex
 	ctx.Step(`^the autopay/bill-payment row is excluded$`, sc.thenAutopayExcluded)
 	ctx.Step(`^the purchase row has is_refund "([^"]*)" and the refund row has is_refund "([^"]*)"$`, sc.thenPurchaseAndRefundFlags)
 
+	ctx.Step(`^"([^"]*)" uploads an unstructured PDF statement "([^"]*)"$`, sc.whenUploadsUnstructuredPDFAuto)
 	ctx.Step(`^"([^"]*)" uploads an unstructured PDF statement "([^"]*)" with Gemini opt-in unchecked$`, sc.whenUploadsUnstructuredPDFOptInOff)
 	ctx.Step(`^the backend does NOT send the PDF bytes to Gemini$`, sc.thenBackendDidNotCallGeminiPDF)
 	ctx.Step(`^informs the user they can opt in per upload to use transient Gemini extraction$`, sc.thenInformsOptInRetry)
@@ -382,6 +383,21 @@ func (sc *scenarioContext) thenPurchaseAndRefundFlags(purchaseFlag, refundFlag s
 	gotRefund := fmt.Sprintf("%t", sc.lastImportDraft.Rows[1].IsRefund)
 	if gotPurchase != purchaseFlag || gotRefund != refundFlag {
 		return fmt.Errorf("is_refund flags = (%s, %s), want (%s, %s)", gotPurchase, gotRefund, purchaseFlag, refundFlag)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUploadsUnstructuredPDFAuto(userName, filename string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	code, body, err := sc.uploadStatementAPI(u.ID, filename, sampleUnstructuredPDF(), "")
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("auto fallback PDF upload failed (%d): %s", code, string(body))
 	}
 	return nil
 }

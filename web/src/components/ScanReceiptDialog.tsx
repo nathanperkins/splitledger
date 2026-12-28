@@ -145,7 +145,7 @@ export function ScanReceiptDialog({
         }
       }}
       title="Scan Receipt"
-      subtitle="Attach a receipt photo, optionally parse line items with Gemini, and split by your group default or itemized"
+      subtitle="Upload or snap a receipt — SplitLedger parses items with Gemini and attaches the receipt automatically"
       xl
     >
       <ScanReceiptFlow
@@ -206,9 +206,6 @@ function ScanReceiptFlow({
 }) {
   const fileInputId = useId();
   const idPrefix = useId();
-  const optInCheckboxId = useId();
-  const optInHintId = useId();
-  const replaceOptInHintId = useId();
   const discardMsgId = useId();
   const memberIds = group.members.map((m) => m.id);
   const groupCurrency = normalizeCurrency(group.currency);
@@ -218,8 +215,6 @@ function ScanReceiptFlow({
   const curPlaceholder = currencyInputPlaceholder(groupCurrency);
   const curZeroInput = minorToInputValue(0, groupCurrency);
 
-  // Explicit per-upload opt-in matching PDF statement import privacy posture.
-  const [allowGemini, setAllowGemini] = useState(false);
   const [receiptConfig, setReceiptConfig] = useState<ReceiptConfigDTO | null>(null);
   const [receiptConfigStatus, setReceiptConfigStatus] = useState<'loading' | 'ready' | 'error'>('loading');
 
@@ -410,7 +405,6 @@ function ScanReceiptFlow({
 
   const populateFromScan = (res: ScanReceiptResponse) => {
     setScan(res);
-    setAllowGemini(false);
     setPreviewFailed(false);
     setPaidBy(currentUserId);
     // Always default to the group's default split mode while keeping extracted line items stored.
@@ -425,8 +419,8 @@ function ScanReceiptFlow({
       setIcon('');
       setCategory('');
       setTagsText('');
-      setTaxDollars('0.00');
-      setTipDollars('0.00');
+      setTaxDollars(curZeroInput);
+      setTipDollars(curZeroInput);
       setItems([]);
       return;
     }
@@ -490,7 +484,6 @@ function ScanReceiptFlow({
     setSubmitError('');
     try {
       const res = await api.scanReceipt(targetGroupId, file, {
-        allowGemini,
         signal: controller.signal,
       });
       if (
@@ -783,12 +776,18 @@ function ScanReceiptFlow({
           : 0
       : 0;
 
+  const mockWarning =
+    scan?.parser_mode === 'mock'
+      ? scan.warnings.find((w) => w.toLowerCase().includes('mock'))
+      : undefined;
+  const attachOnlyWarning =
+    scan?.parser_mode === 'attach_only' ? scan.warnings[0]?.trim() : undefined;
+
   const extraWarnings = (scan?.warnings ?? []).filter(
-    (w) =>
-      !(
-        scan?.parser_mode === 'mock' &&
-        w.toLowerCase().includes('mock mode')
-      ) && !w.toLowerCase().includes('differ from printed total'),
+    (w, idx) =>
+      !(scan?.parser_mode === 'attach_only' && idx === 0 && attachOnlyWarning) &&
+      w !== mockWarning &&
+      !w.toLowerCase().includes('differ from printed total'),
   );
 
   const safePreviewSrc =
@@ -1099,32 +1098,8 @@ function ScanReceiptFlow({
     }
   };
 
-  const serverStatusText =
-    receiptConfigStatus === 'loading'
-      ? 'Checking server Gemini configuration…'
-      : receiptConfigStatus === 'error'
-        ? 'Could not verify whether Gemini is configured on the server.'
-        : receiptConfig?.gemini_configured
-          ? `Server Gemini configured (${receiptConfig.gemini_model}).`
-          : 'Server running in offline mock mode (GEMINI_API_KEY not configured).';
-
-  const optInSubtitle = allowGemini
-    ? receiptConfigStatus === 'loading'
-      ? 'Checking server Gemini configuration… Enabling this may send your photo to Google Gemini or run offline mock mode.'
-      : receiptConfigStatus === 'error'
-        ? 'Could not verify whether Gemini is configured — enabling this may send your photo to Google Gemini or run offline mock mode.'
-        : receiptConfig?.gemini_configured
-          ? `Sends this photo to Google Gemini (${receiptConfig.gemini_model}) to extract payee, date, line items, tax, tip, and tags.`
-          : 'Offline mock mode: returns sample extracted line items for review with no external API call.'
-    : `Attach photo only — no AI parsing runs and you enter details manually. ${serverStatusText}`;
-
-  const replaceOptInHint = allowGemini
-    ? receiptConfigStatus === 'ready' && receiptConfig && !receiptConfig.gemini_configured
-      ? 'Offline mock mode on next Replace upload (no external API call).'
-      : receiptConfigStatus === 'ready' && receiptConfig?.gemini_configured
-        ? `Next Replace sends photo to Google Gemini (${receiptConfig.gemini_model}).`
-        : 'Could not verify Gemini status — next Replace may send photo to Google Gemini or run offline mock mode.'
-    : `Next Replace attaches photo only. ${serverStatusText}`;
+  const showMockHint =
+    receiptConfigStatus === 'ready' && receiptConfig !== null && !receiptConfig.gemini_configured;
 
   if (replaceState && scan) {
     return (
@@ -1195,24 +1170,6 @@ function ScanReceiptFlow({
           </div>
         )}
 
-        <div className="receipt-optin-card">
-          <label htmlFor={optInCheckboxId} className="receipt-optin-toggle">
-            <input
-              id={optInCheckboxId}
-              name="allow_gemini"
-              type="checkbox"
-              checked={allowGemini}
-              disabled={scanning}
-              aria-describedby={optInHintId}
-              onChange={(e) => setAllowGemini(e.target.checked)}
-            />
-            <span>Parse receipt with Gemini</span>
-          </label>
-          <p id={optInHintId} className="hint" style={{ margin: 0 }}>
-            {optInSubtitle}
-          </p>
-        </div>
-
         <div
           className={`receipt-dropzone${isDragOver ? ' is-dragover' : ''}`}
           onDragOver={handleDragOver}
@@ -1241,21 +1198,19 @@ function ScanReceiptFlow({
             onChange={(e) => void handleFileSelected(e.target.files?.[0])}
           />
           <label htmlFor={fileInputId} className="btn btn-primary">
-            {scanning
-              ? allowGemini
-                ? 'Scanning Receipt…'
-                : 'Uploading Photo…'
-              : allowGemini
-                ? 'Choose & Parse Receipt'
-                : 'Attach Receipt Photo'}
+            {scanning ? 'Scanning Receipt…' : 'Choose or Snap Receipt'}
           </label>
         </div>
 
+        {showMockHint && (
+          <p className="hint" style={{ margin: 0, textAlign: 'center' }}>
+            Offline mock mode: returns sample extracted line items for review.
+          </p>
+        )}
+
         {scanning && (
           <div className="alert" role="status" aria-live="polite">
-            {allowGemini
-              ? 'Uploading image and extracting line items…'
-              : 'Uploading receipt photo…'}
+            Uploading receipt and extracting line items…
           </div>
         )}
 
@@ -1298,8 +1253,10 @@ function ScanReceiptFlow({
       )}
 
       {scan.parser_mode === 'attach_only' && (
-        <div className="alert" role="status">
-          <strong>Photo attached:</strong> Enter details manually below. Line items are optional and can be added for reference or single-item refunds.
+        <div className="alert alert-warn" role="status">
+          <strong>Photo attached:</strong>{' '}
+          {attachOnlyWarning ||
+            'Enter details manually below. Line items are optional and can be added for reference or single-item refunds.'}
         </div>
       )}
 
@@ -1307,7 +1264,7 @@ function ScanReceiptFlow({
         <div className="alert alert-warn" role="status">
           <strong>Mock mode:</strong>{' '}
           {(
-            scan.warnings.find((w) => w.toLowerCase().includes('mock')) ??
+            mockWarning ??
             'GEMINI_API_KEY is not configured — showing sample extracted receipt items. Review and edit before saving.'
           ).replace(/^mock mode:\s*/i, '')}
         </div>
@@ -1371,20 +1328,6 @@ function ScanReceiptFlow({
               {scanning ? 'Uploading…' : 'Replace'}
             </label>
           </div>
-          <label className="receipt-inline-optin">
-            <input
-              type="checkbox"
-              name="allow_gemini_replace"
-              checked={allowGemini}
-              disabled={scanning || saving}
-              aria-describedby={replaceOptInHintId}
-              onChange={(e) => setAllowGemini(e.target.checked)}
-            />
-            <span>Parse receipt with Gemini</span>
-          </label>
-          <p id={replaceOptInHintId} className="hint" style={{ margin: 0 }}>
-            {replaceOptInHint}
-          </p>
           {previewFailed || !safePreviewSrc ? (
             <div className="receipt-preview-fallback hint">
               Preview unavailable — receipt is still attached ({scan.attachment_id}).

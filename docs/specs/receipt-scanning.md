@@ -3,11 +3,11 @@
 ## 1. User Flow
 
 1. User opens **Scan Receipt** on desktop (file picker) or mobile (native camera capture via `accept="image/jpeg,image/png,image/webp" capture="environment"`).
-2. An explicit **`Parse receipt with Gemini`** checkbox sits above the dropzone, **unchecked by default** (matching PDF statement import privacy posture), and clearly indicates whether the server has Gemini configured (`gemini-flash-latest`), runs in deterministic offline mock mode, or will attach the photo only.
+2. Receipt uploads **always** parse via Gemini automatically (or deterministic local mock mode when `GEMINI_API_KEY` is unset) and always store & attach the receipt file — no opt-in checkbox is required. A compact hint indicates offline mock mode when `GEMINI_API_KEY` is unset.
 3. SplitLedger validates and uploads the image through `StorageAdapter`, assigning a scheme-based **`receipt_uri`** (`local://<uuid>.<ext>`; non-`local://` schemes are currently rejected with `422`).
    - Upload validation enforces **10 MiB** max size, JPEG/PNG/WebP only, and max `10,000 px` per side / `40M` pixels.
-   - When `allow_gemini` is `false` or omitted, no extraction runs — the endpoint returns `parser_mode: "attach_only"` with empty draft fields and `items: []`.
-   - When `allow_gemini` is `true`, extraction runs via **`gemini-flash-latest`** (overridable with `GEMINI_MODEL`) using a typed JSON `ResponseSchema` (including the group's categories as enum values), or falls back to deterministic local mock mode when `GEMINI_API_KEY` is unset.
+   - By default (`allow_gemini` omitted or `true`), extraction runs via **`gemini-flash-latest`** (overridable with `GEMINI_MODEL`) using a typed JSON `ResponseSchema` (including the group's categories as enum values), or falls back to deterministic local mock mode when `GEMINI_API_KEY` is unset. Passing `allow_gemini=false` explicitly skips extraction and returns `parser_mode: "attach_only"`.
+   - **Graceful fallback:** If Gemini extraction fails, times out, or hits Gemini quota limits, the server still stores & attaches the uploaded receipt and returns `201 Created` with `parser_mode: "attach_only"`, empty draft fields (`items: []`), and a warning banner so the user can enter details manually without losing the receipt (client cancellations still return `408` with no orphan blob; storage cap `507` and upload quota `429` still enforce hard limits).
 4. After upload, the form defaults to the **group's default split mode** (`equal`, `percent`, or `shares`) while still populating and saving all extracted **`items[]`**, **`tax_minor`**, and **`tip_minor`** in an editable **Stored Line Items** view for visibility, category rollups, and single-item refunds. Users can switch to **`itemized`** split at any time for per-item assignment and signed proportional pool allocation, or to **`personal`** mode (preserving unassigned `items[]`, `tax_minor`, and `tip_minor` with `$0.00` balance impact).
 5. Saving stores the expense with `receipt_uri` and optional `items[]`, `tax_minor`, and `tip_minor` across **any** of the 6 split modes. Duplicate detection & in-place replacement inside `ScanReceiptDialog` preserves existing items on `attach_only` replacements (`applyAttachOnlyPatchGuard`) and defaults to keeping an existing receipt photo unless the user opts to replace it. Opening or editing the expense later preserves the original photo and line-item structure.
 
@@ -16,7 +16,7 @@
 ## 2. Structured Extraction Output
 
 - `GET /api/receipts/config` (authenticated): returns `{ gemini_configured, gemini_model, extraction_mode }`.
-- `POST /api/groups/{groupId}/receipts/scan` (`multipart/form-data` with `file` and optional boolean `allow_gemini`, defaulting to `false`):
+- `POST /api/groups/{groupId}/receipts/scan` (`multipart/form-data` with `file` and optional boolean `allow_gemini`, defaulting to `true`):
   - `attachment_id`, `receipt_uri`, `preview_url`, `content_type`, `size_bytes`
   - `merchant` / `suggested_payee` (string — pre-fills the expense's `Payee` input)
   - `suggested_description` (string — currently returned as `""`, reserved for forward compatibility)
@@ -26,9 +26,10 @@
   - `suggested_tags[]` (Gemini proposes 1–3 lowercase freeform tags; merged with group merchant history & keyword rules, capped at **5** tags via `maxMergedTags = 5`)
   - `items[]`: `{ name, amount_minor, quantity, category?, allocation_mode? }` (`allocation_mode`: `"assigned"` default or `"proportional"`)
   - `tax_minor`, `tip_minor`, `total_minor`
-  - `parser_mode`: `"attach_only"`, `"gemini"`, or `"mock"`
+  - `parser_mode`: `"gemini"`, `"mock"`, or `"attach_only"` (fallback or explicit `allow_gemini=false`)
   - `warnings[]`: explicit notices including:
-    - Mock mode indicator when `GEMINI_API_KEY` is unset and `allow_gemini=true`
+    - Mock mode indicator when `GEMINI_API_KEY` is unset
+    - Graceful manual-entry fallback notice when Gemini fails, times out, or hits quota
     - Dropped negative non-proportional items
     - Mismatch alert whenever `sum(items) + tax_minor + tip_minor != printed total_minor`
 

@@ -87,11 +87,11 @@ func registerReceiptSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^the equal expense saves with status (\d+) and preserves (\d+) stored items$`, sc.thenEqualExpenseSavedWithItems)
 }
 
-func (sc *scenarioContext) uploadReceiptAPI(asUserID, filename string, data []byte, allowGemini bool) (*api.ScanReceiptResponse, error) {
+func (sc *scenarioContext) uploadReceiptAPI(asUserID, filename string, data []byte, allowGemini string) (*api.ScanReceiptResponse, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	if allowGemini {
-		if err := mw.WriteField("allow_gemini", "true"); err != nil {
+	if allowGemini != "" {
+		if err := mw.WriteField("allow_gemini", allowGemini); err != nil {
 			return nil, err
 		}
 	}
@@ -238,7 +238,7 @@ func (sc *scenarioContext) whenUserUploadsReceiptAttachOnly(userName, filename s
 	if err != nil {
 		return err
 	}
-	_, err = sc.uploadReceiptAPI(u.ID, filename, bddSampleJPEG, false)
+	_, err = sc.uploadReceiptAPI(u.ID, filename, bddSampleJPEG, "false")
 	return err
 }
 
@@ -247,7 +247,7 @@ func (sc *scenarioContext) whenUserUploadsReceipt(userName, filename string) err
 	if err != nil {
 		return err
 	}
-	_, err = sc.uploadReceiptAPI(u.ID, filename, bddSampleJPEG, true)
+	_, err = sc.uploadReceiptAPI(u.ID, filename, bddSampleJPEG, "")
 	return err
 }
 
@@ -455,7 +455,7 @@ func (sc *scenarioContext) whenSavesReceiptExpense(payerName string) error {
 		return err
 	}
 	if sc.lastScan == nil {
-		if _, err := sc.uploadReceiptAPI(payer.ID, "target-receipt.jpg", bddSampleJPEG, true); err != nil {
+		if _, err := sc.uploadReceiptAPI(payer.ID, "target-receipt.jpg", bddSampleJPEG, ""); err != nil {
 			return err
 		}
 	}
