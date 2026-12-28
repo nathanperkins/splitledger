@@ -1547,3 +1547,189 @@ func TestSettlementCheckpointDetailOrdersByResolvedLiveDate(t *testing.T) {
 		t.Fatalf("ledger tied settled_refunds = %v, want parity with checkpoint detail %v", got, wantRefTied)
 	}
 }
+
+func TestBackdatedOpenItemsCallerAndNonCaller(t *testing.T) {
+	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
+	g := mustCreateGroup(t, h, "Backdated Classification", []string{"sam@example.com", "jordan@example.com"}, true, h.alex.ID)
+
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	samCookie := h.sessionCookie(t, h.sam.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+
+	// 1. Alex & Sam share Dinner on 2026-12-10 and settle on 2026-12-15 -> C1 for Alex & Sam, none for Jordan.
+	mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
+		"description":     "Dinner",
+		"expense_date":    "2026-12-10",
+		"amount_minor":    6000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	settleRec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/settlements", g.ID), map[string]any{
+		"from_user_id": h.sam.ID,
+		"to_user_id":   h.alex.ID,
+		"amount_minor": 3000,
+		"method":       "venmo",
+		"settled_date": "2026-12-15",
+	}, samCookie)
+	if settleRec.Code != http.StatusCreated {
+		t.Fatalf("settle C1 = %d, want 201 (body=%s)", settleRec.Code, settleRec.Body.String())
+	}
+
+	// 2. Open expenses across caller-involved, non-caller shared, and partner personal, plus current-cycle and boundary dates.
+	callerBackdated := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
+		"description":     "Caller Backdated",
+		"expense_date":    "2026-12-11",
+		"amount_minor":    2000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	partnerPersonalBackdated := mustCreateExpense(t, h, g.ID, h.sam.ID, map[string]any{
+		"description":     "Sam Personal Backdated",
+		"expense_date":    "2026-12-12",
+		"amount_minor":    1500,
+		"paid_by_user_id": h.sam.ID,
+		"split_mode":      "personal",
+	})
+	nonCallerSharedBackdated := mustCreateExpense(t, h, g.ID, h.sam.ID, map[string]any{
+		"description":     "Sam Jordan Backdated",
+		"expense_date":    "2026-12-13",
+		"amount_minor":    2400,
+		"paid_by_user_id": h.sam.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.sam.ID, h.jordan.ID},
+	})
+	sameDayBoundary := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
+		"description":     "Same Day As Settlement",
+		"expense_date":    "2026-12-15",
+		"amount_minor":    1000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	callerCurrent := mustCreateExpense(t, h, g.ID, h.alex.ID, map[string]any{
+		"description":     "Caller Current",
+		"expense_date":    "2026-12-16",
+		"amount_minor":    3000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	partnerPersonalCurrent := mustCreateExpense(t, h, g.ID, h.sam.ID, map[string]any{
+		"description":     "Sam Personal Current",
+		"expense_date":    "2026-12-18",
+		"amount_minor":    1200,
+		"paid_by_user_id": h.sam.ID,
+		"split_mode":      "personal",
+	})
+
+	// 3. Open refunds: caller backdated, non-caller backdated (confirmed + pending), same-day boundary, and caller current-cycle.
+	createRefund := func(expID, actorID, desc, date string, amount int64, status string) api.RefundDTO {
+		t.Helper()
+		payload := map[string]any{
+			"description":         desc,
+			"refund_date":         date,
+			"amount_minor":        amount,
+			"received_by_user_id": actorID,
+			"mode":                "proportional",
+		}
+		if status != "" {
+			payload["status"] = status
+		}
+		rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", g.ID, expID), payload, h.sessionCookie(t, actorID))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create refund %q = %d, want 201 (body=%s)", desc, rec.Code, rec.Body.String())
+		}
+		var dto api.RefundDTO
+		if err := json.NewDecoder(rec.Body).Decode(&dto); err != nil {
+			t.Fatalf("decode refund %q: %v", desc, err)
+		}
+		return dto
+	}
+
+	callerBackdatedRefund := createRefund(callerBackdated.ID, h.alex.ID, "Caller Backdated Refund", "2026-12-14", 500, "")
+	nonCallerBackdatedRefund := createRefund(nonCallerSharedBackdated.ID, h.sam.ID, "NonCaller Backdated Refund", "2026-12-14", 600, "")
+	nonCallerPendingBackdatedRefund := createRefund(nonCallerSharedBackdated.ID, h.sam.ID, "NonCaller Pending Backdated Refund", "2026-12-13", 400, "pending")
+	sameDayBoundaryRefund := createRefund(sameDayBoundary.ID, h.alex.ID, "Same Day Refund", "2026-12-15", 200, "")
+	callerCurrentRefund := createRefund(callerCurrent.ID, h.alex.ID, "Caller Current Refund", "2026-12-17", 500, "")
+
+	getLedger := func(cookie *http.Cookie) api.LedgerResponse {
+		t.Helper()
+		rec := h.doJSON(t, http.MethodGet, fmt.Sprintf("/api/groups/%s/ledger", g.ID), nil, cookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET ledger = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var out api.LedgerResponse
+		if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+			t.Fatalf("decode ledger: %v", err)
+		}
+		return out
+	}
+
+	// Alex has latest checkpoint 2026-12-15 -> all items dated < 2026-12-15 must have is_backdated=true regardless of caller_involved.
+	alexLedger := getLedger(alexCookie)
+	expByID := make(map[string]api.OpenExpenseSummaryDTO, len(alexLedger.OpenExpenses))
+	for _, e := range alexLedger.OpenExpenses {
+		expByID[e.ID] = e
+	}
+	wantExpFlags := map[string]struct {
+		involved  bool
+		backdated bool
+	}{
+		callerBackdated.ID:          {involved: true, backdated: true},
+		partnerPersonalBackdated.ID: {involved: false, backdated: true},
+		nonCallerSharedBackdated.ID: {involved: false, backdated: true},
+		sameDayBoundary.ID:          {involved: true, backdated: false},
+		callerCurrent.ID:            {involved: true, backdated: false},
+		partnerPersonalCurrent.ID:   {involved: false, backdated: false},
+	}
+	for id, want := range wantExpFlags {
+		got, ok := expByID[id]
+		if !ok {
+			t.Fatalf("alex ledger missing open expense %s", id)
+		}
+		if got.CallerInvolved != want.involved || got.IsBackdated != want.backdated {
+			t.Fatalf("alex expense %q (%s): caller_involved=%v is_backdated=%v, want (%v, %v)",
+				got.Description, id, got.CallerInvolved, got.IsBackdated, want.involved, want.backdated)
+		}
+	}
+
+	refByID := make(map[string]api.RefundDTO, len(alexLedger.OpenRefunds))
+	for _, r := range alexLedger.OpenRefunds {
+		refByID[r.ID] = r
+	}
+	wantRefFlags := map[string]struct {
+		involved  bool
+		backdated bool
+	}{
+		callerBackdatedRefund.ID:           {involved: true, backdated: true},
+		nonCallerBackdatedRefund.ID:        {involved: false, backdated: true},
+		nonCallerPendingBackdatedRefund.ID: {involved: false, backdated: true},
+		sameDayBoundaryRefund.ID:           {involved: true, backdated: false},
+		callerCurrentRefund.ID:             {involved: true, backdated: false},
+	}
+	for id, want := range wantRefFlags {
+		got, ok := refByID[id]
+		if !ok {
+			t.Fatalf("alex ledger missing open refund %s", id)
+		}
+		if got.CallerInvolved != want.involved || got.IsBackdated != want.backdated {
+			t.Fatalf("alex refund %q (%s): caller_involved=%v is_backdated=%v, want (%v, %v)",
+				got.Description, id, got.CallerInvolved, got.IsBackdated, want.involved, want.backdated)
+		}
+	}
+
+	// Jordan has no checkpoint -> nothing should be marked is_backdated for Jordan.
+	jordanLedger := getLedger(jordanCookie)
+	for _, e := range jordanLedger.OpenExpenses {
+		if e.IsBackdated {
+			t.Fatalf("jordan expense %q unexpectedly marked is_backdated=true without checkpoint", e.Description)
+		}
+	}
+	for _, r := range jordanLedger.OpenRefunds {
+		if r.IsBackdated {
+			t.Fatalf("jordan refund %q unexpectedly marked is_backdated=true without checkpoint", r.Description)
+		}
+	}
+}

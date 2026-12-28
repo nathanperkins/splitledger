@@ -406,8 +406,7 @@ func refundToDTO(
 	if callerInvolved {
 		userNet = ledger.RefundUserNet(dom, callerID)
 	}
-	isBackdated := callerInvolved &&
-		latestCP != nil &&
+	isBackdated := latestCP != nil &&
 		r.RefundDate != "" &&
 		latestCP.SettledDate != "" &&
 		r.RefundDate < latestCP.SettledDate

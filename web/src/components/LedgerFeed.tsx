@@ -824,9 +824,6 @@ export function LedgerFeed({
                 {fxBadge}
               </span>
             )}
-            {exp.is_backdated && (
-              <span className="badge badge-warn">Backdated</span>
-            )}
             {exp.split_mode === 'itemized' && (
               <span className="badge badge-accent">Itemized</span>
             )}
@@ -945,9 +942,6 @@ export function LedgerFeed({
                 <span className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}>
                   {isPending ? 'Pending credit' : 'Linked refund'}
                 </span>
-                {ref.is_backdated && (
-                  <span className="badge badge-warn">Backdated</span>
-                )}
               </div>
               <div className="card-meta">
                 Linked to {ref.expense_description} · {refundModeCaption(ref.mode)}
@@ -1384,6 +1378,12 @@ export function LedgerFeed({
     }
     return b.createdAt.localeCompare(a.createdAt);
   });
+
+  const currentCycleOpenTimeline = openTimeline.filter((entry) => !entry.item.is_backdated);
+  const backdatedOpenTimeline = openTimeline.filter((entry) => entry.item.is_backdated);
+  const backdatedLabel = latestCP?.settled_date
+    ? `Backdated · before ${formatShortDate(latestCP.settled_date)}`
+    : 'Backdated';
 
   const hasFilter =
     searchQuery.trim() !== '' || activeCategory !== 'all' || activeTag !== 'all';
@@ -2008,7 +2008,7 @@ export function LedgerFeed({
                     />
                   ))}
                   {ledger.open_adjustments.map(renderAdjustmentCard)}
-                  {openTimeline.map((entry) => (
+                  {currentCycleOpenTimeline.map((entry) => (
                     <Fragment key={`${entry.kind}:${entry.item.id}`}>
                       {maybeMonthDivider(entry.date)}
                       {entry.kind === 'expense'
@@ -2017,6 +2017,26 @@ export function LedgerFeed({
                     </Fragment>
                   ))}
                   {ledger.open_settlements.map(renderOpenSettlementCard)}
+                  {backdatedOpenTimeline.length > 0 && (
+                    <>
+                      <div
+                        className="backdated-divider"
+                        role="separator"
+                        aria-label={backdatedLabel}
+                      >
+                        <span className="backdated-divider-line" aria-hidden="true" />
+                        <span className="backdated-divider-label">{backdatedLabel}</span>
+                        <span className="backdated-divider-line" aria-hidden="true" />
+                      </div>
+                      {backdatedOpenTimeline.map((entry) => (
+                        <Fragment key={`${entry.kind}:${entry.item.id}`}>
+                          {entry.kind === 'expense'
+                            ? renderOpenExpenseCard(entry.item)
+                            : renderOpenRefundCard(entry.item)}
+                        </Fragment>
+                      ))}
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="empty-cycle">
