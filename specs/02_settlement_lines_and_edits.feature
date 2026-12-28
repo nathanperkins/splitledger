@@ -82,7 +82,7 @@ Feature: Per-User Settlement Lines and Post-Settlement Edits
   Scenario: Adding a backdated expense dated before a settlement line places it above the line
     Given "Sam" settles "$30.00" via "venmo" on "2026-12-15" creating checkpoint "C1"
     When "Alex" adds an expense "Parking Ticket" dated "2026-12-11" for "$20.00" split equally
-    Then "Parking Ticket" appears above checkpoint "C1" with badge "Backdated"
+    Then "Parking Ticket" appears above checkpoint "C1" as backdated
     And "Sam" owes "Alex" "$10.00"
 
   Scenario: Per-user settlement lines in a 3-person group with Simplify Debts

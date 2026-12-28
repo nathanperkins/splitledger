@@ -968,8 +968,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			}
 		}
 
-		isBackdated := callerInvolved &&
-			latestCP != nil &&
+		isBackdated := latestCP != nil &&
 			exp.ExpenseDate != "" &&
 			latestCP.SettledDate != "" &&
 			exp.ExpenseDate < latestCP.SettledDate

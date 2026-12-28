@@ -136,7 +136,7 @@ func registerSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^shows updated to "([^"]*)" and will settle next "([^"]*)" for "([^"]*)"$`, sc.thenAdjustmentShowsUpdatedAndDelta)
 
 	ctx.Step(`^"([^"]*)" adds an expense "([^"]*)" dated "([^"]*)" for "([^"]*)" split equally$`, sc.whenAddBackdatedExpense)
-	ctx.Step(`^"([^"]*)" appears above checkpoint "([^"]*)" with badge "Backdated"$`, sc.thenExpenseAppearsBackdated)
+	ctx.Step(`^"([^"]*)" appears above checkpoint "([^"]*)" as backdated$`, sc.thenExpenseAppearsBackdated)
 
 	ctx.Step(`^"([^"]*)" adds "([^"]*)" for "([^"]*)" paid by "([^"]*)" split equally \(\$[0-9.]+\s+each\)$`, sc.givenAddExpenseAllMembersEqual)
 	ctx.Step(`^"([^"]*)" receives a personal Settlement Line checkpoint dated "([^"]*)" showing "Settled up"$`, sc.thenUserReceivesCheckpoint)
