@@ -3,8 +3,11 @@ import { describe, it } from 'node:test';
 
 import {
   buildTrendBarAriaLabel,
+  buildTrendBucketAriaLabel,
   computeTrendBarScale,
+  computeTrendBucketsSummary,
   formatCompactTrendAmount,
+  formatTrendBucketDelta,
   formatTrendDelta,
   parseTrendMonthLabel,
 } from './spendingTrends.ts';
@@ -137,5 +140,99 @@ describe('spendingTrends helpers', () => {
       }),
       'January 2026: $110.00 net spend (gross $120.00, confirmed refunds $10.00, pending returns $15.00)',
     );
+  });
+
+  it('computes adaptive trend bucket summary and formats yearly/monthly deltas', () => {
+    const summary = computeTrendBucketsSummary([
+      {
+        key: '2024',
+        label: '2024',
+        full_label: '2024',
+        granularity: 'year',
+        gross_spend_minor: 20000,
+        confirmed_refunds_minor: 0,
+        net_spend_minor: 20000,
+        pending_refunds_minor: 0,
+      },
+      {
+        key: '2025',
+        label: '2025',
+        full_label: '2025',
+        granularity: 'year',
+        gross_spend_minor: 10000,
+        confirmed_refunds_minor: 2000,
+        net_spend_minor: 8000,
+        pending_refunds_minor: 0,
+      },
+    ]);
+    assert.deepEqual(summary, {
+      averageNetSpendMinor: 14000,
+      deltaVsPriorMinor: -12000,
+      deltaVsPriorPct: -60,
+      comparisonUnit: 'year',
+    });
+    assert.deepEqual(formatTrendBucketDelta(-12000, -60, 'USD', 'year'), {
+      direction: 'down',
+      symbol: '↓',
+      label: '-$120.00 (-60.0%) vs prior year',
+    });
+    assert.equal(
+      buildTrendBucketAriaLabel(
+        {
+          key: '2025',
+          label: '2025',
+          full_label: '2025',
+          granularity: 'year',
+          gross_spend_minor: 10000,
+          confirmed_refunds_minor: 2000,
+          net_spend_minor: 8000,
+          pending_refunds_minor: 500,
+        },
+        'USD',
+      ),
+      '2025: $80.00 net spend (gross $100.00, confirmed refunds $20.00, pending returns $5.00)',
+    );
+    assert.equal(
+      buildTrendBucketAriaLabel(
+        {
+          key: '2025',
+          label: '2025',
+          full_label: '2025',
+          granularity: 'year',
+          gross_spend_minor: 10000,
+          confirmed_refunds_minor: 2000,
+          net_spend_minor: 8000,
+          pending_refunds_minor: 500,
+        },
+        'USD',
+        true,
+      ),
+      '2025: $80.00 your share net spend (gross $100.00, confirmed credits $20.00, pending credits $5.00)',
+    );
+
+    // Negative half-away-from-zero matches backend big.Int rounding (-101 / 2 -> -51, not -50).
+    const negHalf = computeTrendBucketsSummary([
+      {
+        key: '2026-10',
+        label: 'Oct',
+        full_label: 'October 2026',
+        granularity: 'month',
+        gross_spend_minor: 0,
+        confirmed_refunds_minor: 101,
+        net_spend_minor: -101,
+        pending_refunds_minor: 0,
+      },
+      {
+        key: '2026-11',
+        label: 'Nov',
+        full_label: 'November 2026',
+        granularity: 'month',
+        gross_spend_minor: 0,
+        confirmed_refunds_minor: 0,
+        net_spend_minor: 0,
+        pending_refunds_minor: 0,
+      },
+    ]);
+    assert.equal(negHalf?.averageNetSpendMinor, -51);
   });
 });

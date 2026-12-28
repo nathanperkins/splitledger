@@ -255,3 +255,111 @@ export function buildTrendBarAriaLabel(
   }
   return parts.join(' ');
 }
+
+export interface TrendBucketLike {
+  key: string;
+  label: string;
+  full_label: string;
+  granularity: 'month' | 'year';
+  gross_spend_minor: number;
+  confirmed_refunds_minor: number;
+  net_spend_minor: number;
+  pending_refunds_minor: number;
+  is_active?: boolean;
+}
+
+export interface TrendBucketsSummary {
+  averageNetSpendMinor: number;
+  deltaVsPriorMinor: number | null;
+  deltaVsPriorPct: number | null;
+  comparisonUnit: 'month' | 'year';
+}
+
+export function computeTrendBucketsSummary(
+  buckets: readonly TrendBucketLike[],
+): TrendBucketsSummary | null {
+  if (buckets.length === 0) {
+    return null;
+  }
+  let sum = 0;
+  for (const b of buckets) {
+    sum += Number.isFinite(b.net_spend_minor) ? Math.trunc(b.net_spend_minor) : 0;
+  }
+  // Match backend big.Int half-away-from-zero rounding (e.g. -101 / 2 -> -51, not -50).
+  const avgMagnitude = Math.floor((Math.abs(sum) * 2 + buckets.length) / (buckets.length * 2));
+  const avg = sum < 0 ? -avgMagnitude : avgMagnitude;
+  let deltaMinor: number | null = null;
+  let deltaPct: number | null = null;
+  if (buckets.length >= 2) {
+    const curr = Math.trunc(buckets[buckets.length - 1].net_spend_minor);
+    const prior = Math.trunc(buckets[buckets.length - 2].net_spend_minor);
+    deltaMinor = curr - prior;
+    if (prior > 0) {
+      const pct = Math.round((deltaMinor / prior) * 1000) / 10;
+      deltaPct = pct === 0 ? 0 : pct;
+    }
+  }
+  return {
+    averageNetSpendMinor: avg,
+    deltaVsPriorMinor: deltaMinor,
+    deltaVsPriorPct: deltaPct,
+    comparisonUnit: buckets[0].granularity,
+  };
+}
+
+export function formatTrendBucketDelta(
+  deltaMinor: number | null | undefined,
+  deltaPct: number | null | undefined,
+  currency = 'USD',
+  unit: 'month' | 'year' = 'month',
+): TrendDeltaDisplay | null {
+  if (deltaMinor === null || deltaMinor === undefined || !Number.isFinite(deltaMinor)) {
+    return null;
+  }
+  const rounded = Math.trunc(deltaMinor);
+  const unitLabel = unit === 'year' ? 'prior year' : 'prior month';
+  if (rounded === 0) {
+    return {
+      direction: 'flat',
+      symbol: '→',
+      label: `No change vs ${unitLabel}`,
+    };
+  }
+  const direction = rounded > 0 ? 'up' : 'down';
+  const symbol = rounded > 0 ? '↑' : '↓';
+  const signedAmount = `${rounded > 0 ? '+' : '-'}${formatMinor(Math.abs(rounded), currency)}`;
+  const pctPart =
+    deltaPct !== null && deltaPct !== undefined && Number.isFinite(deltaPct)
+      ? ` (${deltaPct > 0 ? '+' : ''}${deltaPct.toFixed(1)}%)`
+      : '';
+  return {
+    direction,
+    symbol,
+    label: `${signedAmount}${pctPart} vs ${unitLabel}`,
+  };
+}
+
+export function buildTrendBucketAriaLabel(
+  bucket: TrendBucketLike,
+  currency = 'USD',
+  isMyShare = false,
+): string {
+  const netLabel = isMyShare ? 'your share net spend' : 'net spend';
+  const parts = [`${bucket.full_label}: ${formatMinor(bucket.net_spend_minor, currency)} ${netLabel}`];
+  const extras: string[] = [];
+  if (bucket.confirmed_refunds_minor > 0) {
+    extras.push(`gross ${formatMinor(bucket.gross_spend_minor, currency)}`);
+    extras.push(
+      `${isMyShare ? 'confirmed credits' : 'confirmed refunds'} ${formatMinor(bucket.confirmed_refunds_minor, currency)}`,
+    );
+  }
+  if (bucket.pending_refunds_minor > 0) {
+    extras.push(
+      `${isMyShare ? 'pending credits' : 'pending returns'} ${formatMinor(bucket.pending_refunds_minor, currency)}`,
+    );
+  }
+  if (extras.length > 0) {
+    parts.push(`(${extras.join(', ')})`);
+  }
+  return parts.join(' ');
+}

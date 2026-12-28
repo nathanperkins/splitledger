@@ -6,6 +6,7 @@ import {
   doesSpendingSummaryMatchFilters,
   formatSpendingItemsCount,
   isDateOutsideMonth,
+  isDateOutsidePeriod,
   normalizeSpendingCategory,
   normalizeSpendingTag,
 } from './spending.ts';
@@ -150,5 +151,58 @@ describe('spending helpers', () => {
         pendingMinor: 200,
       },
     );
+  });
+
+  it('matches period and scope accurately in doesSpendingSummaryMatchFilters', () => {
+    const qSummary = {
+      month: '2026-Q4',
+      period: 'quarter',
+      scope: 'my_share',
+      active_category: '',
+      active_tag: '',
+      active_untagged: false,
+      involved_only: false,
+    };
+    assert.equal(
+      doesSpendingSummaryMatchFilters(qSummary, '2026-Q4', '', '', false, true, 'quarter', 'my_share'),
+      true,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(qSummary, '2026-Q4', '', '', false, false, 'quarter', 'group'),
+      false,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(qSummary, '2026-Q3', '', '', false, false, 'quarter', 'my_share'),
+      false,
+    );
+    const allSummary = {
+      month: 'all_time',
+      period: 'all_time',
+      scope: 'group',
+      active_category: '',
+      active_tag: '',
+      active_untagged: false,
+      involved_only: false,
+    };
+    assert.equal(
+      doesSpendingSummaryMatchFilters(allSummary, 'all_time', '', '', false, false, 'all_time', 'group'),
+      true,
+    );
+  });
+
+  it('detects dates outside bounded spending periods and skips all_time', () => {
+    assert.equal(isDateOutsidePeriod('2026-09-30', 'quarter', '2026-10-01', '2026-12-31'), true);
+    assert.equal(isDateOutsidePeriod('2026-10-01', 'quarter', '2026-10-01', '2026-12-31'), false);
+    assert.equal(isDateOutsidePeriod('2026-12-31', 'quarter', '2026-10-01', '2026-12-31'), false);
+    assert.equal(isDateOutsidePeriod('2027-01-01', 'quarter', '2026-10-01', '2026-12-31'), true);
+    assert.equal(isDateOutsidePeriod('2026-09', 'quarter', '2026-10-01', '2026-12-31'), true);
+    assert.equal(isDateOutsidePeriod('2026-11', 'quarter', '2026-10-01', '2026-12-31'), false);
+    assert.equal(isDateOutsidePeriod('2025-12-31', 'year', '2026-01-01', '2026-12-31'), true);
+    assert.equal(isDateOutsidePeriod('2026-01-01', 'year', '2026-01-01', '2026-12-31'), false);
+    assert.equal(isDateOutsidePeriod('2026-06-15', 'year', '2026-01-01', '2026-12-31'), false);
+    assert.equal(isDateOutsidePeriod('2026-12-31', 'year', '2026-01-01', '2026-12-31'), false);
+    assert.equal(isDateOutsidePeriod('2027-01', 'year', '2026-01-01', '2026-12-31'), true);
+    assert.equal(isDateOutsidePeriod('2026-03', 'year', '2026-01-01', '2026-12-31'), false);
+    assert.equal(isDateOutsidePeriod('2020-01-01', 'all_time', '2024-01-01', '2026-12-31'), false);
   });
 });

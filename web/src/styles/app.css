@@ -3496,6 +3496,76 @@ dialog::backdrop {
   line-height: 1.25;
 }
 
+.spending-segmented {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  padding: 0.2rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-subtle);
+  gap: 0.15rem;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.spending-segmented-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background-color: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0.35rem 0.7rem;
+  min-block-size: 2rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.spending-segmented-btn:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface);
+}
+
+.spending-segmented-btn[aria-pressed='true'] {
+  color: var(--color-accent);
+  background-color: var(--color-surface);
+  border-color: var(--color-accent);
+  font-weight: 750;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.spending-segmented-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.spending-period-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 0.75rem;
+  padding-block-start: 0.65rem;
+  border-block-start: 1px solid var(--color-border);
+}
+
+.spending-period-static {
+  min-block-size: 2rem;
+  padding-inline: 0.5rem;
+}
+
+@media (pointer: coarse) {
+  .spending-segmented-btn {
+    min-block-size: 2.75rem;
+    padding-inline: 0.8rem;
+  }
+}
+
 .month-picker {
   display: inline-flex;
   align-items: center;
@@ -3615,6 +3685,7 @@ dialog::backdrop {
 /* Multi-month Spending Trends */
 .spending-trends-card {
   padding: clamp(0.75rem, 2.5vw, 1rem);
+  min-inline-size: 0;
   transition: opacity 150ms ease;
 }
 
@@ -3677,6 +3748,7 @@ dialog::backdrop {
 
 .spending-trends-figure {
   margin: 0;
+  min-inline-size: 0;
 }
 
 .spending-trends-chart {
@@ -3700,6 +3772,90 @@ dialog::backdrop {
 .spending-trends-chart-12 {
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 0.2rem;
+}
+
+.spending-trends-scroller {
+  overflow-x: auto;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  padding-block-end: 0.2rem;
+}
+
+.spending-trends-scroller:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.spending-trends-chart-dynamic {
+  grid-template-columns: repeat(var(--trend-count, 3), minmax(2.25rem, 1fr));
+  gap: 0.45rem;
+}
+
+.spending-trends-chart-dynamic.is-medium {
+  gap: 0.35rem;
+}
+
+.spending-trends-chart-dynamic.is-dense {
+  gap: 0.2rem;
+}
+
+.spending-trends-chart-dynamic.is-yearly {
+  grid-template-columns: repeat(var(--trend-count, 3), minmax(2.75rem, 1fr));
+}
+
+@media (max-width: 520px) {
+  .spending-trends-chart-dynamic.is-medium {
+    gap: 0.2rem;
+  }
+
+  .spending-trends-chart-dynamic.is-medium .spending-trend-col {
+    padding: 0.35rem 0.125rem 0.3rem;
+  }
+
+  .spending-trends-chart-dynamic.is-medium .spending-trend-value {
+    font-size: 0.65rem;
+  }
+
+  .spending-trends-chart-dynamic.is-medium .spending-trend-month {
+    font-size: 0.68rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .spending-trends-chart-dynamic.is-dense {
+    gap: 0.125rem;
+  }
+
+  .spending-trends-chart-dynamic.is-dense .spending-trend-col {
+    padding: 0.35rem 0.08rem 0.3rem;
+  }
+
+  .spending-trends-chart-dynamic.is-dense .spending-trend-value {
+    display: none;
+  }
+
+  .spending-trends-chart-dynamic.is-dense .spending-trend-month-full {
+    display: none;
+  }
+
+  .spending-trends-chart-dynamic.is-dense .spending-trend-month-compact {
+    display: inline;
+  }
+
+  .spending-trends-chart-dynamic.is-dense .spending-trend-bar {
+    inline-size: 100%;
+    border-radius: 0.2rem 0.2rem 0 0;
+  }
+
+  .spending-trends-chart-dynamic.is-dense .spending-trend-bar-neg {
+    border-radius: 0 0 0.2rem 0.2rem;
+  }
+
+  .spending-trends-chart-dynamic.is-dense .spending-trend-month {
+    font-size: 0.7rem;
+  }
 }
 
 .spending-trend-col {
@@ -7230,6 +7386,12 @@ dialog::backdrop {
   .ledger-card.ledger-card-refund-pending.ledger-card-selected {
     border-color: Highlight;
   }
+
+  .spending-segmented-btn[aria-pressed='true'] {
+    border-color: Highlight;
+    color: HighlightText;
+    background-color: Highlight;
+  }
 }
 
 @media (pointer: coarse) {
@@ -7239,12 +7401,19 @@ dialog::backdrop {
   .activity-load-more-wrap .btn-sm,
   .activity-batch-load-more .btn-sm,
   .bulk-action-bar-buttons .btn-sm,
+  .month-picker .btn-sm,
+  .export-actions .btn-sm,
+  .spending-filters-card .btn-sm,
   .share-link-btn,
   .bulk-select-toggle,
   .input-compact,
   .chip,
   .tab-btn {
     min-block-size: 2.75rem;
+  }
+
+  .month-picker .btn-sm {
+    min-inline-size: 2.75rem;
   }
 
   .reactions-bar {

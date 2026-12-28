@@ -6525,6 +6525,11 @@
               "array",
               "null"
             ]
+          },
+          "total_amount_minor": {
+            "description": "Full group expense or refund amount when scope=my_share and it differs from amount_minor",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
@@ -6604,6 +6609,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "from_date": {
+            "description": "Inclusive ISO start date (YYYY-MM-DD), if bounded",
+            "type": "string"
+          },
           "gross_spend_minor": {
             "format": "int64",
             "type": "integer"
@@ -6612,7 +6621,7 @@
             "type": "string"
           },
           "has_untagged": {
-            "description": "True when any expense or refund in the month and involvement scope has no tags",
+            "description": "True when any expense or refund in the period and scope has no tags",
             "type": "boolean"
           },
           "involved_only": {
@@ -6637,6 +6646,32 @@
           "pending_refunds_minor": {
             "format": "int64",
             "type": "integer"
+          },
+          "period": {
+            "description": "Active period granularity: month, quarter, year, or all_time",
+            "type": "string"
+          },
+          "period_label": {
+            "description": "Human-readable label for the active period (e.g. December 2026, Q4 2026, 2026, All Time)",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Active scope: group or my_share",
+            "type": "string"
+          },
+          "to_date": {
+            "description": "Inclusive ISO end date (YYYY-MM-DD), if bounded",
+            "type": "string"
+          },
+          "trends": {
+            "description": "Chronological trend buckets matching the active period, scope, and filters",
+            "items": {
+              "$ref": "#/components/schemas/SpendingTrendBucketDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
@@ -6650,6 +6685,61 @@
           "pending_refunds_minor",
           "by_category",
           "by_tag"
+        ],
+        "type": "object"
+      },
+      "SpendingTrendBucketDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "full_label": {
+            "description": "Accessible full label (e.g. December 2026 or 2026)",
+            "type": "string"
+          },
+          "granularity": {
+            "enum": [
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "gross_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "is_active": {
+            "description": "True when this bucket corresponds to the currently selected period",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "Bucket key: YYYY-MM for monthly buckets or YYYY for yearly buckets",
+            "type": "string"
+          },
+          "label": {
+            "description": "Short display label (e.g. Oct, Nov, Dec, Jan, or 2026)",
+            "type": "string"
+          },
+          "net_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "full_label",
+          "granularity",
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor"
         ],
         "type": "object"
       },
@@ -10296,7 +10386,7 @@
     },
     "/api/groups/{groupId}/spending": {
       "get": {
-        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set untagged=true (mutually exclusive with tag) to filter to expenses and refunds with no tags, involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.",
+        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups, and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
         "operationId": "get-group-spending",
         "parameters": [
           {
@@ -10310,14 +10400,70 @@
             }
           },
           {
-            "description": "Month formatted as YYYY-MM",
+            "description": "Period granularity: month (default), quarter, year, or all_time",
+            "explode": false,
+            "in": "query",
+            "name": "period",
+            "schema": {
+              "description": "Period granularity: month (default), quarter, year, or all_time",
+              "maxLength": 16,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Month formatted as YYYY-MM (used when period=month; defaults to current UTC month)",
             "explode": false,
             "in": "query",
             "name": "month",
             "schema": {
-              "description": "Month formatted as YYYY-MM",
+              "description": "Month formatted as YYYY-MM (used when period=month; defaults to current UTC month)",
               "maxLength": 7,
               "type": "string"
+            }
+          },
+          {
+            "description": "Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter; defaults to current UTC quarter)",
+            "explode": false,
+            "in": "query",
+            "name": "quarter",
+            "schema": {
+              "description": "Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter; defaults to current UTC quarter)",
+              "maxLength": 7,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Year formatted as YYYY (used when period=year; defaults to current UTC year)",
+            "explode": false,
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "description": "Year formatted as YYYY (used when period=year; defaults to current UTC year)",
+              "maxLength": 4,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)",
+            "explode": false,
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "description": "Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)",
+              "maxLength": 16,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Trailing months to include in trends when period=month (1-12, default 3)",
+            "explode": false,
+            "in": "query",
+            "name": "trend_months",
+            "schema": {
+              "default": 3,
+              "description": "Trailing months to include in trends when period=month (1-12, default 3)",
+              "format": "int64",
+              "type": "integer"
             }
           },
           {
@@ -10353,12 +10499,12 @@
             }
           },
           {
-            "description": "When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant",
+            "description": "When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant",
             "explode": false,
             "in": "query",
             "name": "involved_only",
             "schema": {
-              "description": "When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant",
+              "description": "When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant",
               "type": "boolean"
             }
           },
@@ -10395,7 +10541,7 @@
             "description": "Error"
           }
         },
-        "summary": "Get monthly net spending summary",
+        "summary": "Get net spending summary",
         "tags": [
           "Refunds"
         ]
