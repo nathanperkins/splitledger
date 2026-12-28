@@ -7,7 +7,7 @@ import {
   type ExpenseDetailDTO,
   type GroupMemberDTO,
 } from '../api/client';
-import { formatShortDate } from '../lib/dates';
+import { formatDateWithYear } from '../lib/dates';
 import { formatExpenseTitle } from '../lib/expenseLabel';
 import { formatMinor, normalizeCurrency } from '../lib/money';
 import { DiscardChangesDialog } from './ConfirmDialog';
@@ -164,7 +164,6 @@ function ConvertToRefundBody({
   const userSelectedRef = useRef(false);
   const [selectedCandidateSnapshot, setSelectedCandidateSnapshot] =
     useState<ConvertRefundCandidateDTO | null>(null);
-  const [useMinimalForm, setUseMinimalForm] = useState(false);
 
   const [note, setNote] = useState('');
   const noteEditedRef = useRef(false);
@@ -177,7 +176,7 @@ function ConvertToRefundBody({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  const isDirty = noteEditedRef.current || useMinimalForm || userSelectedRef.current;
+  const isDirty = noteEditedRef.current || userSelectedRef.current;
   useEffect(() => {
     onDirtyChange(isDirty);
   }, [isDirty, onDirtyChange]);
@@ -221,7 +220,6 @@ function ConvertToRefundBody({
             if (!match) {
               setSelectedParentId('');
               setSelectedCandidateSnapshot(null);
-              setUseMinimalForm(false);
               userSelectedRef.current = false;
               setSelectionClearedNotice(
                 'Previous selection was cleared because it is not in the current filtered results.',
@@ -256,7 +254,7 @@ function ConvertToRefundBody({
     };
   }, [groupId, expense.id, query, oppositePayerOnly, candidatesRetryTick]);
 
-  // Live dry-run preview whenever the selected parent or minimal-form option changes.
+  // Live dry-run preview whenever the selected parent changes.
   useEffect(() => {
     if (!selectedParentId || !candidatesData?.reverse_expense_eligible) {
       setPreview(null);
@@ -274,7 +272,6 @@ function ConvertToRefundBody({
         expense.id,
         {
           parent_expense_id: selectedParentId,
-          use_minimal_form: useMinimalForm,
           dry_run: true,
         },
         controller.signal,
@@ -307,7 +304,6 @@ function ConvertToRefundBody({
     groupId,
     expense.id,
     selectedParentId,
-    useMinimalForm,
     candidatesData?.reverse_expense_eligible,
     previewRetryTick,
   ]);
@@ -344,7 +340,6 @@ function ConvertToRefundBody({
     try {
       const result = await api.convertExpenseToRefund(groupId, expense.id, {
         parent_expense_id: selectedParentId,
-        use_minimal_form: useMinimalForm,
         note: noteEditedRef.current ? note.trim() : undefined,
         dry_run: false,
       });
@@ -381,7 +376,7 @@ function ConvertToRefundBody({
           </span>
         </div>
         <div className="card-meta tabular">
-          {formatShortDate(expense.expense_date)} · Paid by {expense.paid_by_name}
+          {formatDateWithYear(expense.expense_date)} · Paid by {expense.paid_by_name}
           {candidatesData?.is_settled
             ? ` · Settled (${candidatesData.snapshot_count} snapshot${candidatesData.snapshot_count === 1 ? '' : 's'})`
             : candidatesData
@@ -501,7 +496,6 @@ function ConvertToRefundBody({
                             setSelectedParentId(cand.expense_id);
                             setSelectedCandidateSnapshot(cand);
                             setSelectionClearedNotice('');
-                            setUseMinimalForm(false);
                             setSubmitError('');
                           }}
                         />
@@ -513,7 +507,7 @@ function ConvertToRefundBody({
                             </span>
                           </div>
                           <div className="card-meta tabular">
-                            {formatShortDate(cand.expense_date)} · Paid by {cand.paid_by_name}
+                            {formatDateWithYear(cand.expense_date)} · Paid by {cand.paid_by_name}
                             {cand.remaining_refundable_minor < cand.amount_minor
                               ? ` · Remaining ${formatMinor(cand.remaining_refundable_minor, currency)}`
                               : ''}
@@ -527,7 +521,7 @@ function ConvertToRefundBody({
                             )}
                             <span className="badge">{cand.proposed_mode}</span>
                             {cand.used_minimal_form && (
-                              <span className="badge badge-warn">minimal form</span>
+                              <span className="badge badge-warn">net transfer only</span>
                             )}
                             {cand.signals
                               .filter((s) => !s.startsWith('keyword:'))
@@ -598,7 +592,7 @@ function ConvertToRefundBody({
                     <strong>
                       {formatExpenseTitle(selectedCandidate.payee, selectedCandidate.description)}
                     </strong>{' '}
-                    · {formatShortDate(selectedCandidate.expense_date)} ·{' '}
+                    · {formatDateWithYear(selectedCandidate.expense_date)} ·{' '}
                     <span className="mono">
                       {formatMinor(selectedCandidate.amount_minor, currency)}
                     </span>
@@ -635,31 +629,11 @@ function ConvertToRefundBody({
                   ) : null}
                 </div>
 
-                {preview &&
-                  (preview.minimal_form_available ||
-                    preview.used_minimal_form ||
-                    preview.minimal_form_required) && (
-                    <div className="field" style={{ gap: '0.2rem' }}>
-                      <label
-                        className="convert-refund-checkbox-label"
-                        htmlFor="convert-use-minimal-form"
-                      >
-                        <input
-                          id="convert-use-minimal-form"
-                          type="checkbox"
-                          checked={preview.minimal_form_required || useMinimalForm}
-                          disabled={preview.minimal_form_required || submitting}
-                          onChange={(e) => setUseMinimalForm(e.target.checked)}
-                        />
-                        <span>Use minimal form (net transfer amount only)</span>
-                      </label>
-                      {preview.minimal_form_required && (
-                        <span className="hint">
-                          Required automatically because gross amount exceeds the parent&apos;s remaining refundable balance.
-                        </span>
-                      )}
-                    </div>
-                  )}
+                {preview?.minimal_form_required && (
+                  <p className="hint" role="status" style={{ margin: 0 }}>
+                    Only the net transfer amount ({formatMinor(preview.amount_minor, currency)}) is credited because the full amount exceeds this expense&apos;s remaining refundable balance.
+                  </p>
+                )}
 
                 {preview && filteredWarnings.length > 0 && (
                   <ul className="convert-refund-warnings">

@@ -5,6 +5,7 @@ import {
   formatYearMonth,
   getDateBadgeParts,
   isTimestampString,
+  todayPlainDate,
 } from '../lib/dates';
 
 export function DateBadge({
@@ -15,7 +16,9 @@ export function DateBadge({
   rangeStart?: string;
 }) {
   const trimmedDate = date.trim();
-  const { month, day, isoDate } = getDateBadgeParts(trimmedDate);
+  const { month, day, year, isoDate } = getDateBadgeParts(trimmedDate);
+  const currentYearStr = todayPlainDate().slice(0, 4);
+  const showYear = Boolean(year && year !== currentYearStr);
   const isTimestamp = isTimestampString(trimmedDate);
   const trimmedRangeStart = rangeStart?.trim() ?? '';
   const fullLabel = isTimestamp
@@ -39,6 +42,11 @@ export function DateBadge({
       <span className="date-badge-day tabular" aria-hidden="true">
         {day}
       </span>
+      {showYear && (
+        <span className="date-badge-year tabular" aria-hidden="true">
+          {year}
+        </span>
+      )}
     </time>
   );
 }

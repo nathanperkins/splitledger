@@ -29,7 +29,7 @@ import {
   type SupportedCurrency,
 } from '../lib/money';
 import { resolveCategoryIcon, resolveItemIcon } from '../lib/categories';
-import { formatEventDateTime, formatShortDate } from '../lib/dates';
+import { formatDateWithYear, formatEventDateTime, formatShortDate } from '../lib/dates';
 import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
@@ -1199,7 +1199,7 @@ export function ItemDetailView({
               );
             })()}
             <p className="card-meta" style={{ margin: '0.35rem 0 0' }}>
-              {formatShortDate(detail.expense_date)} ·{' '}
+              {formatDateWithYear(detail.expense_date)} ·{' '}
               <span className="avatar-inline-meta">
                 <UserAvatar
                   size="sm"
@@ -2102,7 +2102,7 @@ export function ItemDetailView({
                           {ref.is_settled && <span className="badge">Settled</span>}
                         </div>
                         <div className="card-meta">
-                          {formatShortDate(ref.refund_date)} · Received by{' '}
+                          {formatDateWithYear(ref.refund_date)} · Received by{' '}
                           {ref.received_by_user_id === currentUserId
                             ? 'you'
                             : ref.received_by_name ||
