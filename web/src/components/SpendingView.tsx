@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import {
+  api,
   type SpendingItemDTO,
   type SpendingSummaryDTO,
   type SpendingTrendBucketDTO,
@@ -24,6 +25,7 @@ import {
   type SpendingPeriod,
   type SpendingScope,
   type SpendingViewMode,
+  computeSpendingItemsTotals,
   doesSpendingSummaryMatchFilters,
   formatSpendingItemsCount,
   isDateOutsidePeriod,
@@ -39,6 +41,7 @@ import {
 } from '../lib/spendingTrends';
 import { DateBadge } from './DateBadge';
 import { SpendingExportDialog } from './SpendingExportDialog';
+import { SpendingSlicesCards } from './SpendingSlicesCards';
 import { SpendingTagsView } from './SpendingTagsView';
 
 interface SpendingViewProps {
@@ -184,12 +187,17 @@ export function SpendingView({
   refreshTick,
 }: SpendingViewProps) {
   const [exportDialogFormat, setExportDialogFormat] = useState<'csv' | 'json' | null>(null);
+  const [activeMerchantKey, setActiveMerchantKey] = useState('');
+  const [selectedMerchantLabel, setSelectedMerchantLabel] = useState('');
+  const [merchantItemsState, setMerchantItemsState] = useState<{
+    key: string;
+    items: SpendingItemDTO[];
+  } | null>(null);
+  const [merchantItemsLoading, setMerchantItemsLoading] = useState(false);
+  const [merchantItemsError, setMerchantItemsError] = useState('');
+  const [merchantFetchRetryTick, setMerchantFetchRetryTick] = useState(0);
   const matchingSectionRef = useRef<HTMLElement | null>(null);
   const pendingScrollToMatchingRef = useRef(false);
-
-  useEffect(() => {
-    setExportDialogFormat(null);
-  }, [groupId]);
 
   const activePeriodKey =
     period === 'month'
@@ -200,6 +208,31 @@ export function SpendingView({
           ? year
           : 'all_time';
   const effectiveInvolvedOnly = scope === 'group' ? involvedOnly : false;
+  const merchantFetchKey = JSON.stringify([
+    groupId ?? '',
+    period,
+    activePeriodKey,
+    scope,
+    effectiveInvolvedOnly,
+    activeCategory.toLowerCase(),
+    activeTag,
+    activeUntagged,
+    refreshTick,
+  ]);
+
+  useEffect(() => {
+    setExportDialogFormat(null);
+  }, [groupId]);
+
+  useEffect(() => {
+    setActiveMerchantKey('');
+    setSelectedMerchantLabel('');
+    setMerchantItemsState(null);
+    setMerchantItemsError('');
+    setMerchantItemsLoading(false);
+    setMerchantFetchRetryTick(0);
+  }, [groupId, viewMode, period, activePeriodKey, scope, effectiveInvolvedOnly]);
+
   const periodLabel = getPeriodHeadingLabel(period, month, quarter, year);
   const periodSubLabel = getPeriodSubLabel(period, month, quarter, summary);
   const isMyShare = scope === 'my_share';
@@ -235,9 +268,15 @@ export function SpendingView({
     ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
   );
 
-  const hasBreakdownFilter = Boolean(activeCategory || activeTag || activeUntagged);
+  const hasBreakdownFilter = Boolean(
+    activeCategory || activeTag || activeUntagged || activeMerchantKey,
+  );
   const hasActiveFilter = Boolean(
-    activeCategory || activeTag || activeUntagged || effectiveInvolvedOnly,
+    activeCategory ||
+      activeTag ||
+      activeUntagged ||
+      effectiveInvolvedOnly ||
+      activeMerchantKey,
   );
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
@@ -271,10 +310,109 @@ export function SpendingView({
     period,
     scope,
   );
-  const matchingItems =
-    summaryMatchesFilters && Array.isArray(summary?.items)
-      ? summary.items
+  const summaryHasItems =
+    summaryMatchesFilters && Array.isArray(summary?.items);
+  const needMerchantItemsFetch =
+    viewMode === 'periods' &&
+    Boolean(groupId) &&
+    Boolean(activeMerchantKey) &&
+    summaryMatchesFilters &&
+    !summaryHasItems;
+
+  useEffect(() => {
+    if (!needMerchantItemsFetch || !groupId) {
+      setMerchantItemsLoading(false);
+      setMerchantItemsError('');
+      return;
+    }
+    if (merchantItemsState?.key === merchantFetchKey) {
+      setMerchantItemsLoading(false);
+      setMerchantItemsError('');
+      return;
+    }
+    const controller = new AbortController();
+    setMerchantItemsLoading(true);
+    setMerchantItemsError('');
+    api
+      .getSpending(
+        groupId,
+        month,
+        {
+          period,
+          quarter,
+          year,
+          scope,
+          trendMonths: 3,
+          category: activeCategory,
+          tag: activeTag,
+          untagged: activeUntagged,
+          involvedOnly: effectiveInvolvedOnly,
+          includeItems: true,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setMerchantItemsState({
+            key: merchantFetchKey,
+            items: res.items ?? [],
+          });
+          setMerchantItemsLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setMerchantItemsError(
+            err instanceof Error ? err.message : 'Failed to load merchant items.',
+          );
+          setMerchantItemsLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    needMerchantItemsFetch,
+    groupId,
+    merchantItemsState?.key,
+    merchantFetchKey,
+    merchantFetchRetryTick,
+    month,
+    period,
+    quarter,
+    year,
+    scope,
+    activeCategory,
+    activeTag,
+    activeUntagged,
+    effectiveInvolvedOnly,
+  ]);
+
+  const selectedMerchantName =
+    activeMerchantKey && summaryMatchesFilters
+      ? (summary?.top_merchants.find((m) => m.merchant_key === activeMerchantKey)
+          ?.display_name ??
+        (selectedMerchantLabel || activeMerchantKey))
+      : selectedMerchantLabel || activeMerchantKey;
+
+  const baseMatchingItems = summaryHasItems
+    ? (summary?.items ?? null)
+    : activeMerchantKey && merchantItemsState?.key === merchantFetchKey
+      ? merchantItemsState.items
       : null;
+
+  const matchingItems =
+    baseMatchingItems === null
+      ? null
+      : activeMerchantKey
+        ? baseMatchingItems.filter(
+            (item) => (item.merchant_key || '') === activeMerchantKey,
+          )
+        : baseMatchingItems;
+
+  const matchingNetMinor =
+    activeMerchantKey && matchingItems !== null
+      ? computeSpendingItemsTotals(matchingItems).netMinor
+      : (summary?.net_spend_minor ?? 0);
+
   const isEmptyPeriod =
     summary !== null &&
     summaryMatchesFilters &&
@@ -315,7 +453,15 @@ export function SpendingView({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [hasBreakdownFilter, activeCategory, activeTag, activeUntagged, isEmptyPeriod, summaryMatchesFilters]);
+  }, [
+    hasBreakdownFilter,
+    activeCategory,
+    activeTag,
+    activeUntagged,
+    activeMerchantKey,
+    isEmptyPeriod,
+    summaryMatchesFilters,
+  ]);
 
   const handleBarSelectCategory = (category: string) => {
     const isSelected = activeCategory.toLowerCase() === category.toLowerCase();
@@ -338,6 +484,29 @@ export function SpendingView({
       pendingScrollToMatchingRef.current = true;
     }
     onSelectTag(isSelected ? '' : item.tag);
+  };
+
+  const handleSelectMerchant = (merchantKey: string) => {
+    setMerchantItemsError('');
+    if (merchantKey && merchantKey !== activeMerchantKey) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    setActiveMerchantKey(merchantKey);
+    if (!merchantKey) {
+      setSelectedMerchantLabel('');
+      return;
+    }
+    const matched = summaryMatchesFilters
+      ? summary?.top_merchants.find((m) => m.merchant_key === merchantKey)
+      : undefined;
+    setSelectedMerchantLabel(matched?.display_name ?? merchantKey);
+  };
+
+  const handleClearAllFilters = () => {
+    setActiveMerchantKey('');
+    setSelectedMerchantLabel('');
+    setMerchantItemsError('');
+    onClearFilters();
   };
 
   const handlePrevPeriod = () => {
@@ -392,6 +561,9 @@ export function SpendingView({
   }
   if (effectiveInvolvedOnly) {
     activeFilterParts.push('Involving you');
+  }
+  if (activeMerchantKey) {
+    activeFilterParts.push(selectedMerchantName || activeMerchantKey);
   }
   const activeFilterLabel = activeFilterParts.join(' · ');
 
@@ -1091,7 +1263,7 @@ export function SpendingView({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={onClearFilters}
+                onClick={handleClearAllFilters}
               >
                 Clear filters
               </button>
@@ -1222,29 +1394,58 @@ export function SpendingView({
                   <div className="spending-matching-header">
                     <div>
                       <h3 id="spending-matching-heading" className="history-heading">
-                        Matching Expenses
+                        Matching Expenses &amp; Refunds
                       </h3>
                       <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
                         {activeFilterLabel} · {periodLabel}
                       </p>
                     </div>
-                    {matchingItems && (
-                      <div className="spending-matching-summary mono tabular">
-                        <span className="hint">
-                          {formatSpendingItemsCount(matchingItems)}
-                        </span>
-                        <strong>
-                          Net {formatMinor(summary.net_spend_minor, groupCurrency)}
-                        </strong>
-                      </div>
-                    )}
+                    <div className="spending-slices-actions">
+                      {activeMerchantKey && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleSelectMerchant('')}
+                        >
+                          Clear merchant
+                        </button>
+                      )}
+                      {matchingItems && (
+                        <div className="spending-matching-summary mono tabular">
+                          <span className="hint">
+                            {formatSpendingItemsCount(matchingItems)}
+                          </span>
+                          <strong>
+                            Net {formatMinor(matchingNetMinor, groupCurrency)}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {!matchingItems ? (
-                    loading ? (
+                    loading || merchantItemsLoading ? (
                       <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
                         Loading matching expenses…
                       </p>
+                    ) : merchantItemsError && !error ? (
+                      <div className="spending-slices-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <p className="muted" role="alert" style={{ margin: 0, fontSize: '0.85rem' }}>
+                          {merchantItemsError}
+                        </p>
+                        <div className="spending-slices-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              setMerchantItemsError('');
+                              setMerchantFetchRetryTick((n) => n + 1);
+                            }}
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      </div>
                     ) : error ? (
                       <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
                         Unable to load matching expenses for the selected filter.
@@ -1259,11 +1460,24 @@ export function SpendingView({
                       No expenses or refunds match {activeFilterLabel} in {periodLabel}.
                     </p>
                   ) : (
-                    <div className={`feed-list spending-match-list${loading ? ' is-refreshing' : ''}`}>
+                    <div className={`feed-list spending-match-list${loading || merchantItemsLoading ? ' is-refreshing' : ''}`}>
                       {matchingItems.map((item) => renderMatchingItemRow(item, false))}
                     </div>
                   )}
                 </article>
+              )}
+
+              {summaryMatchesFilters && (
+                <SpendingSlicesCards
+                  sharedVsPersonal={summary.shared_vs_personal}
+                  fixedVsVariable={summary.fixed_vs_variable}
+                  topMerchants={summary.top_merchants}
+                  groupCurrency={groupCurrency}
+                  isMyShare={isMyShare}
+                  periodLabel={periodLabel}
+                  activeMerchantKey={activeMerchantKey}
+                  onSelectMerchant={handleSelectMerchant}
+                />
               )}
 
               <article className="card stack-md">

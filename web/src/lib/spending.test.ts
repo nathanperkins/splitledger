@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  computeBarWidthPct,
+  computeFixedVariableSplit,
   computeSharedPersonalSplit,
   computeSpendingItemsTotals,
   doesSpendingSummaryMatchFilters,
   filterSpendingItemsByCategory,
+  formatMerchantCounts,
   formatSpendingDateSpan,
   formatSpendingItemsCount,
   formatSpendingTagCounts,
@@ -312,5 +315,63 @@ describe('spending helpers', () => {
         isEmpty: false,
       },
     );
+  });
+
+  it('computes fixed vs variable percentages, bar widths, and merchant counts', () => {
+    assert.deepEqual(
+      computeFixedVariableSplit({ fixed_net_minor: 7500, variable_net_minor: 2500 }),
+      {
+        fixedPct: 75,
+        variablePct: 25,
+        barFixedWidthPct: 75,
+        barVariableWidthPct: 25,
+        hasNegativeNet: false,
+        isEmpty: false,
+      },
+    );
+    assert.deepEqual(
+      computeFixedVariableSplit({ fixed_net_minor: 0, variable_net_minor: 3000 }),
+      {
+        fixedPct: 0,
+        variablePct: 100,
+        barFixedWidthPct: 0,
+        barVariableWidthPct: 100,
+        hasNegativeNet: false,
+        isEmpty: false,
+      },
+    );
+    assert.deepEqual(
+      computeFixedVariableSplit({ fixed_net_minor: -200, variable_net_minor: 3000 }),
+      {
+        fixedPct: null,
+        variablePct: null,
+        barFixedWidthPct: 0,
+        barVariableWidthPct: 100,
+        hasNegativeNet: true,
+        isEmpty: false,
+      },
+    );
+    assert.deepEqual(
+      computeFixedVariableSplit({ fixed_net_minor: 0, variable_net_minor: 0 }),
+      {
+        fixedPct: null,
+        variablePct: null,
+        barFixedWidthPct: 0,
+        barVariableWidthPct: 0,
+        hasNegativeNet: false,
+        isEmpty: true,
+      },
+    );
+
+    assert.equal(computeBarWidthPct(0, 1000), 0);
+    assert.equal(computeBarWidthPct(-500, 1000), 0);
+    assert.equal(computeBarWidthPct(500, 0), 0);
+    assert.equal(computeBarWidthPct(500, 1000), 50);
+    assert.equal(computeBarWidthPct(1500, 1000), 100);
+
+    assert.equal(formatMerchantCounts(1, 0), '1 visit');
+    assert.equal(formatMerchantCounts(3, 0), '3 visits');
+    assert.equal(formatMerchantCounts(0, 1), '0 visits · 1 refund');
+    assert.equal(formatMerchantCounts(2, 3), '2 visits · 3 refunds');
   });
 });

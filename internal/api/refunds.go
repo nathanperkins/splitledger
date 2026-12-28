@@ -121,6 +121,7 @@ type SpendingItemDTO struct {
 	ExpenseID             string                    `json:"expense_id"`
 	Date                  string                    `json:"date"`
 	Payee                 string                    `json:"payee,omitempty"`
+	MerchantKey           string                    `json:"merchant_key,omitempty" doc:"Normalized merchant grouping key matching top_merchants"`
 	Description           string                    `json:"description"`
 	ParentDescription     string                    `json:"parent_description,omitempty"`
 	ParentDate            string                    `json:"parent_date,omitempty"`
@@ -157,30 +158,33 @@ type SpendingTrendBucketDTO struct {
 	IsActive              bool   `json:"is_active,omitempty" doc:"True when this bucket corresponds to the currently selected period"`
 }
 
-// SpendingSummaryDTO summarizes gross spend, confirmed/pending refunds, net spend, category/tag rollups, and adaptive trends.
+// SpendingSummaryDTO summarizes gross spend, confirmed/pending refunds, net spend, category/tag rollups, data slices, and adaptive trends.
 type SpendingSummaryDTO struct {
-	GroupID               string                   `json:"group_id"`
-	Month                 string                   `json:"month"`
-	Period                string                   `json:"period,omitempty" doc:"Active period granularity: month, quarter, year, or all_time"`
-	PeriodLabel           string                   `json:"period_label,omitempty" doc:"Human-readable label for the active period (e.g. December 2026, Q4 2026, 2026, All Time)"`
-	FromDate              string                   `json:"from_date,omitempty" doc:"Inclusive ISO start date (YYYY-MM-DD), if bounded"`
-	ToDate                string                   `json:"to_date,omitempty" doc:"Inclusive ISO end date (YYYY-MM-DD), if bounded"`
-	Scope                 string                   `json:"scope,omitempty" doc:"Active scope: group or my_share"`
-	ActiveCategory        string                   `json:"active_category,omitempty"`
-	ActiveTag             string                   `json:"active_tag,omitempty"`
-	ActiveUntagged        bool                     `json:"active_untagged,omitempty"`
-	InvolvedOnly          bool                     `json:"involved_only,omitempty"`
-	AvailableCategories   []string                 `json:"available_categories"`
-	AvailableTags         []string                 `json:"available_tags"`
-	HasUntagged           bool                     `json:"has_untagged,omitempty" doc:"True when any expense or refund in the period and scope has no tags"`
-	GrossSpendMinor       int64                    `json:"gross_spend_minor"`
-	ConfirmedRefundsMinor int64                    `json:"confirmed_refunds_minor"`
-	NetSpendMinor         int64                    `json:"net_spend_minor"`
-	PendingRefundsMinor   int64                    `json:"pending_refunds_minor"`
-	ByCategory            []CategorySpendingDTO    `json:"by_category"`
-	ByTag                 []TagSpendingDTO         `json:"by_tag"`
-	Trends                []SpendingTrendBucketDTO `json:"trends,omitempty" doc:"Chronological trend buckets matching the active period, scope, and filters"`
-	Items                 []SpendingItemDTO        `json:"items,omitempty"`
+	GroupID               string                     `json:"group_id"`
+	Month                 string                     `json:"month"`
+	Period                string                     `json:"period,omitempty" doc:"Active period granularity: month, quarter, year, or all_time"`
+	PeriodLabel           string                     `json:"period_label,omitempty" doc:"Human-readable label for the active period (e.g. December 2026, Q4 2026, 2026, All Time)"`
+	FromDate              string                     `json:"from_date,omitempty" doc:"Inclusive ISO start date (YYYY-MM-DD), if bounded"`
+	ToDate                string                     `json:"to_date,omitempty" doc:"Inclusive ISO end date (YYYY-MM-DD), if bounded"`
+	Scope                 string                     `json:"scope,omitempty" doc:"Active scope: group or my_share"`
+	ActiveCategory        string                     `json:"active_category,omitempty"`
+	ActiveTag             string                     `json:"active_tag,omitempty"`
+	ActiveUntagged        bool                       `json:"active_untagged,omitempty"`
+	InvolvedOnly          bool                       `json:"involved_only,omitempty"`
+	AvailableCategories   []string                   `json:"available_categories"`
+	AvailableTags         []string                   `json:"available_tags"`
+	HasUntagged           bool                       `json:"has_untagged,omitempty" doc:"True when any expense or refund in the period and scope has no tags"`
+	GrossSpendMinor       int64                      `json:"gross_spend_minor"`
+	ConfirmedRefundsMinor int64                      `json:"confirmed_refunds_minor"`
+	NetSpendMinor         int64                      `json:"net_spend_minor"`
+	PendingRefundsMinor   int64                      `json:"pending_refunds_minor"`
+	SharedVsPersonal      *SpendingSharedPersonalDTO `json:"shared_vs_personal,omitempty" doc:"Exact split between shared and personal (split_mode=personal) spend"`
+	FixedVsVariable       *SpendingFixedVariableDTO  `json:"fixed_vs_variable,omitempty" doc:"Exact split between recurring-rule-linked (fixed) and variable spend"`
+	TopMerchants          []SpendingMerchantDTO      `json:"top_merchants,omitempty" doc:"Top merchants ranked by net spend descending (capped at 8)"`
+	ByCategory            []CategorySpendingDTO      `json:"by_category"`
+	ByTag                 []TagSpendingDTO           `json:"by_tag"`
+	Trends                []SpendingTrendBucketDTO   `json:"trends,omitempty" doc:"Chronological trend buckets matching the active period, scope, and filters"`
+	Items                 []SpendingItemDTO          `json:"items,omitempty"`
 }
 
 // SpendingTrendPointDTO summarizes a single calendar month inside a multi-month spending trend window.

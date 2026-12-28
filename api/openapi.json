@@ -6744,6 +6744,54 @@
         ],
         "type": "object"
       },
+      "SpendingFixedVariableDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "fixed_confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fixed_gross_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fixed_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fixed_pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "variable_confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "variable_gross_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "variable_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "variable_pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fixed_gross_minor",
+          "fixed_confirmed_refunds_minor",
+          "fixed_net_minor",
+          "fixed_pending_refunds_minor",
+          "variable_gross_minor",
+          "variable_confirmed_refunds_minor",
+          "variable_net_minor",
+          "variable_pending_refunds_minor"
+        ],
+        "type": "object"
+      },
       "SpendingItemDTO": {
         "additionalProperties": false,
         "properties": {
@@ -6802,6 +6850,10 @@
               "expense",
               "refund"
             ],
+            "type": "string"
+          },
+          "merchant_key": {
+            "description": "Normalized merchant grouping key matching top_merchants",
             "type": "string"
           },
           "original_amount_minor": {
@@ -6917,6 +6969,57 @@
         ],
         "type": "object"
       },
+      "SpendingMerchantDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_expense_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "gross_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "merchant_key": {
+            "type": "string"
+          },
+          "net_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "refund_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visit_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "merchant_key",
+          "display_name",
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor",
+          "visit_count",
+          "refund_count",
+          "avg_expense_minor"
+        ],
+        "type": "object"
+      },
       "SpendingSharedPersonalDTO": {
         "additionalProperties": false,
         "properties": {
@@ -7026,6 +7129,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "fixed_vs_variable": {
+            "$ref": "#/components/schemas/SpendingFixedVariableDTO",
+            "description": "Exact split between recurring-rule-linked (fixed) and variable spend"
+          },
           "from_date": {
             "description": "Inclusive ISO start date (YYYY-MM-DD), if bounded",
             "type": "string"
@@ -7076,9 +7183,23 @@
             "description": "Active scope: group or my_share",
             "type": "string"
           },
+          "shared_vs_personal": {
+            "$ref": "#/components/schemas/SpendingSharedPersonalDTO",
+            "description": "Exact split between shared and personal (split_mode=personal) spend"
+          },
           "to_date": {
             "description": "Inclusive ISO end date (YYYY-MM-DD), if bounded",
             "type": "string"
+          },
+          "top_merchants": {
+            "description": "Top merchants ranked by net spend descending (capped at 8)",
+            "items": {
+              "$ref": "#/components/schemas/SpendingMerchantDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "trends": {
             "description": "Chronological trend buckets matching the active period, scope, and filters",
