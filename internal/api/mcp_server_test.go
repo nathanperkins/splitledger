@@ -406,7 +406,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 13 read tools + 18 write tools (31 total) for a read+write token, and NO excluded surfaces.
+	// 2. tools/list lists all 14 read tools + 18 write tools (32 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -447,6 +447,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"get_venmo_settle_link":            true,
 		"list_activity_events":             true,
 		"list_suggestions":                 true,
+		"list_settlements":                 true,
 		"get_fx_rate":                      true,
 	}
 	wantWrite := map[string]bool{
@@ -1525,6 +1526,8 @@ func TestMCPConnectedAppsPolish(t *testing.T) {
 	assertEnum(propOf(byName["record_settlement"].Schema, "currency"), "record_settlement.currency", wantCurr)
 
 	assertEnum(propOf(byName["search_expenses"].Schema, "sort_by"), "search_expenses.sort_by", []string{"date", "amount"})
+	assertEnum(propOf(byName["search_expenses"].Schema, "refund_status"), "search_expenses.refund_status", []string{"pending", "confirmed"})
+	assertEnum(propOf(byName["search_expenses"].Schema, "split_mode"), "search_expenses.split_mode", []string{"shared", "personal", "equal", "exact", "percent", "shares", "itemized"})
 	assertEnum(propOf(byName["list_activity_events"].Schema, "category"), "list_activity_events.category", []string{"expenses", "refunds", "settlements", "comments", "recurring", "group", "other"})
 	wantRecSplitModes := []string{"default", "equal", "exact", "percent", "shares", "personal"}
 	wantRecFreqs := []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"}
@@ -1536,6 +1539,7 @@ func TestMCPConnectedAppsPolish(t *testing.T) {
 	assertEnum(propOf(itemPropsOf("update_recurring_bills", "updates"), "frequency"), "update_recurring_bills.updates[].frequency", wantRecFreqs)
 	assertLimitBounds("get_group_summary")
 	assertLimitBounds("search_expenses")
+	assertLimitBounds("list_settlements")
 	assertLimitBounds("list_activity_events")
 	linkableLim := propOf(byName["list_linkable_recurring_expenses"].Schema, "limit")
 	if linkableLim["minimum"] != float64(1) || linkableLim["maximum"] != float64(maxLinkableExpenses) {
