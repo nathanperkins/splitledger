@@ -21,18 +21,18 @@ Reusable **Gemini Skill** templates paired with SplitLedger's `@SplitLedger` Cus
 
 ### Current MCP Tool Availability (Read + Write Tools)
 
-SplitLedger's `/mcp` server exposes **31 tools** across two OAuth scopes:
+SplitLedger's `/mcp` server exposes **34 tools** across two OAuth scopes:
 
 | Scope | Tools |
 |---|---|
-| **`ledger:read` (13 tools)** | `list_groups`, `get_group_summary`, `search_expenses`, `get_expense_detail`, `get_monthly_spending`, `list_recurring_bills`, `get_recurring_bill`, `list_linkable_recurring_expenses`, `check_duplicate_expenses`, `get_venmo_settle_link`, `list_activity_events`, `list_suggestions`, `get_fx_rate` |
-| **`ledger:write` (18 tools)** | `add_expenses`, `update_expenses`, `delete_expenses`, `restore_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `record_settlement`, `delete_settlement`, `confirm_recurring_bill`, `skip_recurring_bill`, `create_recurring_bills`, `update_recurring_bills`, `stop_recurring_bills`, `link_expenses_to_recurring_bill`, `unlink_expenses_from_recurring_bill`, `update_group_categories`, `add_comments` *(requires `ledger:write` scope granted during OAuth consent; batch tools accept 1–25 items per call; recurring bulk link/unlink accept 1–200 in-window expense IDs atomically; `add_expenses` supports `equal`, `exact`, `percent`, `shares`, `itemized`, and `personal` split modes, optional group-currency `items[]`/`tax`/`tip`, and atomic `possible_duplicate` detection)* |
+| **`ledger:read` (15 tools)** | `list_groups`, `get_group_summary`, `search_expenses`, `get_expense_detail`, `get_monthly_spending`, `get_spending_summary`, `list_recurring_bills`, `get_recurring_bill`, `list_linkable_recurring_expenses`, `check_duplicate_expenses`, `get_venmo_settle_link`, `list_settlements`, `list_activity_events`, `list_suggestions`, `get_fx_rate` |
+| **`ledger:write` (19 tools)** | `add_expenses`, `update_expenses`, `delete_expenses`, `restore_expenses`, `add_refunds`, `update_refunds`, `delete_refunds`, `record_settlement`, `delete_settlement`, `confirm_recurring_bill`, `skip_recurring_bill`, `create_recurring_bills`, `update_recurring_bills`, `stop_recurring_bills`, `link_expenses_to_recurring_bill`, `unlink_expenses_from_recurring_bill`, `update_group_categories`, `add_comments`, `merge_tags` *(requires `ledger:write` scope granted during OAuth consent; batch tools accept 1–25 items per call; recurring bulk link/unlink accept 1–200 in-window expense IDs atomically; `add_expenses` supports `equal`, `exact`, `percent`, `shares`, `itemized`, and `personal` split modes, optional group-currency `items[]`/`tax`/`tip`, and per-item atomic writes with `possible_duplicate` detection; `merge_tags` runs group-wide and returns aggregate counts only)* |
 
 **What this means for the Skills below:**
 - **Weekly settle-up check** and **Monthly spending snapshot** run end-to-end with `ledger:read` (and can optionally confirm/skip due bills or record settlements after explicit confirmation when `ledger:write` is granted).
-- **Log a receipt photo** extracts items/tax/tip, asks for split assignments, runs `check_duplicate_expenses` (with `candidates`), and logs directly via `add_expenses` after confirmation when `ledger:write` is granted (or outputs a copy-ready breakdown and SplitLedger group link for read-only connections).
+- **Log a receipt photo** and **Reconcile credit card / email orders** extract amounts/items, run batch `check_duplicate_expenses` (up to 25 `candidates`), and log directly via `add_expenses` / `add_refunds` / `confirm_recurring_bill` after confirmation when `ledger:write` is granted (or output a copy-ready breakdown and SplitLedger group link for read-only connections).
 - **Statement reconciliation:** To reconcile a bi-weekly card statement in chat, pair `list_recurring_bills` → `search_expenses` → `check_duplicate_expenses` (batch `candidates`, up to 25) → `confirm_recurring_bill` / `add_refunds` / `add_expenses`.
-- **Setting up recurring bills:** Inspect repeated charges with `search_expenses` (same payee/similar description and consistent cadence/amount across recent months), check `list_recurring_bills` to avoid duplicates, create one or more rules with `create_recurring_bills` (optionally passing per-bill `link_expense_ids` atomically), and discover/link past matching in-window charges via `list_linkable_recurring_expenses` → `link_expenses_to_recurring_bill`.
+- **Setting up recurring bills:** Inspect repeated charges with `search_expenses` (including hygiene filters `untagged`, `has_receipt`, `refund_status`, `recurring`, `split_mode`), check `list_recurring_bills` (with 30/60/90-day `upcoming_schedule`) to avoid duplicates, create one or more rules with `create_recurring_bills` (optionally passing per-bill `link_expense_ids` atomically), and discover/link past matching in-window charges via `list_linkable_recurring_expenses` → `link_expenses_to_recurring_bill`.
 
 ---
 
@@ -58,6 +58,7 @@ Open [`gemini.google.com/customize/skills`](https://gemini.google.com/customize/
 | **Weekly settle-up check** | [`splitledger-weekly-settle-up/SKILL.md`](./gemini-skills/splitledger-weekly-settle-up/SKILL.md) | `Run my @SplitLedger weekly settle-up check` |
 | **Log a receipt photo** | [`splitledger-log-receipt/SKILL.md`](./gemini-skills/splitledger-log-receipt/SKILL.md) | *(Attach receipt photo)* `Log this receipt to @SplitLedger` |
 | **Monthly spending snapshot** | [`splitledger-monthly-spending/SKILL.md`](./gemini-skills/splitledger-monthly-spending/SKILL.md) | `Show my @SplitLedger monthly spending snapshot` |
+| **Reconcile credit card / email orders** | [`splitledger-reconcile-orders/SKILL.md`](./gemini-skills/splitledger-reconcile-orders/SKILL.md) | *(Paste order emails / card alerts)* `Reconcile these orders in @SplitLedger` |
 
 > **Tip:** Both **Weekly settle-up check** and **Monthly spending snapshot** work great as recurring **Gemini Tasks** (for example, Sunday evenings or the 1st of each month) — mention `@SplitLedger` in your Task prompt so Gemini invokes the connector automatically.
 
@@ -114,4 +115,18 @@ Generate a monthly spending snapshot using @SplitLedger:
    - Top categories (`by_category`) ranked by `net_spend_minor` with month-over-month changes.
    - Top tags (`by_tag`) ranked by `net_spend_minor` (noting that multi-tag expenses appear under each tag).
    - Include the SplitLedger spending `url` returned by `get_monthly_spending`.
+```
+
+### 4.4 Reconcile Credit Card / Email Orders
+
+Canonical file: [`docs/gemini-skills/splitledger-reconcile-orders/SKILL.md`](./gemini-skills/splitledger-reconcile-orders/SKILL.md)
+
+```markdown
+Help me reconcile a pasted batch of emailed order confirmations or credit card alerts against @SplitLedger:
+
+1. Parse every charge and refund/credit into a numbered table with `payee`, brief `description` (keeping order IDs in `metadata` when useful), `date` (`YYYY-MM-DD`; flag missing/ambiguous years or posting-vs-order dates), `currency`, human-readable decimal `amount` (e.g. `"42.50"` USD, `"1500"` JPY — never pre-multiply to cents), and kind (charge vs refund/credit). Flag partial shipments, split charges, tips/adjustments, or pending holds. Process batches larger than 25 items in chunks of at most 25.
+2. Call `list_groups` for group IDs, `primary_currency`, `default_split`, `categories`, `members`, and `url`. Call `list_suggestions` (`group_id`; optionally pass `payee`/`description` for a `suggested` `{ category, icon, tags }` object) for frequent tags/metadata hints, and optionally `list_recurring_bills` if any charge looks like a fixed subscription.
+3. For charges matching the group's `primary_currency`, call `check_duplicate_expenses` with `candidates: [{ date, amount, currency, payee, description }]` (1–25 per call). Skip `check_duplicate_expenses` only for foreign-currency items (`currency != primary_currency`). For refunds/credits, call `search_expenses` to find the parent expense inside `mcp_window`. Surface all matches including `{ "outside_mcp_window": true }` redacted matches.
+4. Show one concise numbered confirmation prompt covering the action (`add_expenses`, `add_refunds`, `confirm_recurring_bill`, or skip), target group, who paid (`"me"`/`"self"` resolves to me), expense split mode (omit for default split; or `equal`, `exact`, `percent`, `shares`, `personal`, or `itemized`), refund `mode` (`"full"`, `"items"`, `"proportional"`, or `"custom"`, with `amount` for `proportional`/`custom`), category, tags, metadata, and whether to skip or pass `force: true` on any `possible_duplicate`.
+5. If `ledger:write` tools are available, call `add_expenses` / `add_refunds` / `confirm_recurring_bill` (requires `group_id`, `rule_id`, and `expected_run_date` from `next_run_date`) only after explicit confirmation. After every write, check `isError`, top-level `status`, and (for batch tools like `add_expenses` / `add_refunds`) `summary`: do not claim items were saved on `failed`, `possible_duplicate`, or `outside_mcp_window` (`add_expenses` returns `created`, `possible_duplicate`, or `failed` with per-item `web_url`; `add_refunds` can also return `outside_mcp_window` with per-item `url`); on `partial_failure`, list succeeded and failed/skipped items separately and never retry items that already succeeded (only pass `force: true` after confirmation). For read-only connections, say so clearly and output a copy-ready table with duplicate-check results, split math, and the group's SplitLedger `url`.
 ```
