@@ -924,6 +924,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/spending/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get all-time tag spending directory and breakdown
+         * @description Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.
+         */
+        get: operations["get-group-spending-tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/spending/trends": {
         parameters: {
             query?: never;
@@ -3486,6 +3506,40 @@ export interface components {
              */
             total_amount_minor?: number;
         };
+        SpendingMemberShareDTO: {
+            /** Format: int64 */
+            confirmed_refunds_minor: number;
+            /** Format: int64 */
+            gross_spend_minor: number;
+            name: string;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            pending_refunds_minor: number;
+            /** Format: int64 */
+            personal_net_minor: number;
+            /** Format: int64 */
+            shared_net_minor: number;
+            user_id: string;
+        };
+        SpendingSharedPersonalDTO: {
+            /** Format: int64 */
+            personal_confirmed_refunds_minor: number;
+            /** Format: int64 */
+            personal_gross_minor: number;
+            /** Format: int64 */
+            personal_net_minor: number;
+            /** Format: int64 */
+            personal_pending_refunds_minor: number;
+            /** Format: int64 */
+            shared_confirmed_refunds_minor: number;
+            /** Format: int64 */
+            shared_gross_minor: number;
+            /** Format: int64 */
+            shared_net_minor: number;
+            /** Format: int64 */
+            shared_pending_refunds_minor: number;
+        };
         SpendingSummaryDTO: {
             /**
              * Format: uri
@@ -3526,6 +3580,55 @@ export interface components {
             to_date?: string;
             /** @description Chronological trend buckets matching the active period, scope, and filters */
             trends?: components["schemas"]["SpendingTrendBucketDTO"][] | null;
+        };
+        SpendingTagOverviewDTO: {
+            /** Format: int64 */
+            confirmed_refunds_minor: number;
+            /** Format: int64 */
+            expense_count: number;
+            /** @description Earliest active expense or refund date (YYYY-MM-DD) under this tag */
+            first_date?: string;
+            /** Format: int64 */
+            gross_spend_minor: number;
+            /** @description Latest active expense or refund date (YYYY-MM-DD) under this tag */
+            last_date?: string;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            pending_refunds_minor: number;
+            /** Format: int64 */
+            refund_count: number;
+            tag: string;
+            /** @description True for the aggregate bucket of expenses and refunds with no tags */
+            untagged?: boolean;
+        };
+        SpendingTagsResponseDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SpendingTagsResponseDTO.json
+             */
+            readonly $schema?: string;
+            by_category: components["schemas"]["CategorySpendingDTO"][] | null;
+            by_member: components["schemas"]["SpendingMemberShareDTO"][] | null;
+            /** Format: int64 */
+            confirmed_refunds_minor: number;
+            from_date?: string;
+            /** Format: int64 */
+            gross_spend_minor: number;
+            group_id: string;
+            items?: components["schemas"]["SpendingItemDTO"][] | null;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            pending_refunds_minor: number;
+            /** @enum {string} */
+            scope: "group" | "my_share";
+            selected_tag?: string;
+            shared_vs_personal?: components["schemas"]["SpendingSharedPersonalDTO"];
+            tags: components["schemas"]["SpendingTagOverviewDTO"][] | null;
+            to_date?: string;
+            untagged?: boolean;
         };
         SpendingTrendBucketDTO: {
             /** Format: int64 */
@@ -5773,6 +5876,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpendingSummaryDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-group-spending-tags": {
+        parameters: {
+            query?: {
+                /** @description Optional exact tag to summarize across all time (mutually exclusive with untagged=true) */
+                tag?: string;
+                /** @description When true, summarize all-time untagged expenses and linked refunds; mutually exclusive with tag */
+                untagged?: boolean;
+                /** @description Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits) */
+                scope?: string;
+                /** @description When true (default), include matching expenses and linked refunds when a tag or untagged is selected */
+                include_items?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendingTagsResponseDTO"];
                 };
             };
             /** @description Error */

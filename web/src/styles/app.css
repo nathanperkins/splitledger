@@ -3621,6 +3621,8 @@ dialog::backdrop {
   font-weight: 800;
   letter-spacing: -0.015em;
   line-height: 1.2;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .spending-stat-sub {
@@ -7870,6 +7872,261 @@ dialog::backdrop {
   }
 }
 
+/* Spending Tags Mode (#351) */
+.spending-tags-layout {
+  container: spending-tags / inline-size;
+  display: grid;
+  gap: 1rem;
+}
+
+.spending-tags-full,
+.spending-tags-alert {
+  inline-size: 100%;
+}
+
+.spending-tags-grid {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container spending-tags (inline-size >= 44rem) {
+  .spending-tags-grid {
+    grid-template-columns: 16.5rem minmax(0, 1fr);
+  }
+
+  .spending-tags-sidebar {
+    position: sticky;
+    inset-block-start: 0.75rem;
+    max-block-size: calc(100dvh - 1.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+.spending-tags-sidebar {
+  min-inline-size: 0;
+  padding: 0.875rem;
+}
+
+.spending-tags-search-row {
+  display: grid;
+}
+
+.spending-tags-search {
+  inline-size: 100%;
+  min-block-size: 2.25rem;
+}
+
+.spending-tags-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.spending-tags-item {
+  appearance: none;
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem 0.7rem;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  text-align: start;
+  display: grid;
+  gap: 0.2rem;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.spending-tags-item:hover {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border-strong);
+}
+
+.spending-tags-item[aria-pressed='true'],
+.spending-tags-item.is-selected {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.spending-tags-item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.spending-tags-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.spending-tags-item-name {
+  font-size: 0.875rem;
+  font-weight: 700;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.spending-tags-item-net {
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+
+.spending-tags-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.35rem;
+  font-size: 0.72rem;
+  color: var(--color-muted);
+}
+
+.spending-tags-item-pending {
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.spending-tags-detail {
+  min-inline-size: 0;
+}
+
+.spending-tags-detail .spending-stat-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.spending-tags-detail-head {
+  padding: 0.9rem 1rem;
+}
+
+.spending-tags-detail-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.spending-tags-detail-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.spending-split-bar {
+  display: flex;
+  block-size: 0.875rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  overflow: hidden;
+  gap: 2px;
+}
+
+.spending-split-bar.is-empty {
+  background-color: var(--color-surface-subtle);
+}
+
+.spending-split-seg {
+  block-size: 100%;
+  transition: inline-size 160ms ease;
+}
+
+.spending-split-seg-shared {
+  background-color: var(--color-accent);
+}
+
+.spending-split-seg-personal {
+  background-color: var(--color-category-bar);
+}
+
+.spending-split-legend {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 480px) {
+  .spending-split-legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.spending-split-legend-item {
+  display: grid;
+  gap: 0.15rem;
+  min-inline-size: 0;
+}
+
+.spending-split-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.spending-split-swatch {
+  inline-size: 0.65rem;
+  block-size: 0.65rem;
+  border-radius: 0.2rem;
+  flex-shrink: 0;
+}
+
+.spending-split-values {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+.spending-split-meta {
+  inline-size: 100%;
+  font-size: 0.72rem;
+  color: var(--color-muted);
+}
+
+.spending-member-row {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.spending-member-you {
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.spending-member-meta {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.spending-tags-cat-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@media (pointer: coarse) {
+  .spending-tags-search,
+  .spending-tags-cat-actions .btn-sm {
+    min-block-size: 2.75rem;
+  }
+}
+
 @media (forced-colors: active) {
   .convert-refund-candidate {
     border: 1px solid CanvasText;
@@ -7895,3 +8152,49 @@ dialog::backdrop {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .spending-tags-item,
+  .spending-split-seg {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .spending-tags-item[aria-pressed='true'],
+  .spending-tags-item.is-selected {
+    background-color: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .spending-tags-item[aria-pressed='true'] .spending-tags-item-meta,
+  .spending-tags-item[aria-pressed='true'] .spending-tag-name-untagged,
+  .spending-tags-item[aria-pressed='true'] .spending-tags-item-pending,
+  .spending-tags-item.is-selected .spending-tags-item-meta,
+  .spending-tags-item.is-selected .spending-tag-name-untagged,
+  .spending-tags-item.is-selected .spending-tags-item-pending {
+    color: HighlightText;
+  }
+
+  .spending-split-bar {
+    border-color: CanvasText;
+    background-color: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .spending-split-seg-shared {
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .spending-split-seg-personal {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .spending-split-swatch {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+}

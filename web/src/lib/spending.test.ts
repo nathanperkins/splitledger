@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  computeSharedPersonalSplit,
   computeSpendingItemsTotals,
   doesSpendingSummaryMatchFilters,
+  filterSpendingItemsByCategory,
+  formatSpendingDateSpan,
   formatSpendingItemsCount,
+  formatSpendingTagCounts,
   isDateOutsideMonth,
   isDateOutsidePeriod,
   normalizeSpendingCategory,
@@ -204,5 +208,109 @@ describe('spending helpers', () => {
     assert.equal(isDateOutsidePeriod('2027-01', 'year', '2026-01-01', '2026-12-31'), true);
     assert.equal(isDateOutsidePeriod('2026-03', 'year', '2026-01-01', '2026-12-31'), false);
     assert.equal(isDateOutsidePeriod('2020-01-01', 'all_time', '2024-01-01', '2026-12-31'), false);
+  });
+
+  it('formats tag counts and date spans without timezone drift', () => {
+    assert.equal(formatSpendingTagCounts(0, 0), '0 items');
+    assert.equal(formatSpendingTagCounts(1, 0), '1 expense');
+    assert.equal(formatSpendingTagCounts(0, 2), '2 refunds');
+    assert.equal(formatSpendingTagCounts(3, 1), '3 expenses · 1 refund');
+
+    assert.equal(formatSpendingDateSpan('', ''), '');
+    assert.equal(formatSpendingDateSpan('2026-10-10', '2026-10-25', 'month'), 'Oct 2026');
+    assert.equal(formatSpendingDateSpan('2026-10-10', '2026-12-22', 'month'), 'Oct 2026 – Dec 2026');
+    assert.equal(formatSpendingDateSpan('2025-11-20', '2026-02-02', 'month'), 'Nov 2025 – Feb 2026');
+    assert.equal(formatSpendingDateSpan('2026-10-10', '2026-10-10', 'exact'), 'Oct 10, 2026');
+    assert.equal(formatSpendingDateSpan('2026-10-10', '2026-12-22', 'exact'), 'Oct 10, 2026 – Dec 22, 2026');
+  });
+
+  it('filters mixed-category items by exact category slice', () => {
+    const items = [
+      {
+        kind: 'expense' as const,
+        id: 'e1',
+        expense_id: 'e1',
+        date: '2026-01-01',
+        description: 'Mixed',
+        category: 'Travel',
+        category_breakdown: [
+          { category: 'Travel', amount_minor: 6000 },
+          { category: 'Dining', amount_minor: 4000 },
+        ],
+        tags: ['japan-2026'],
+        amount_minor: 10000,
+        currency: 'USD',
+        paid_by_user_id: 'u1',
+        paid_by_name: 'Alex',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        kind: 'expense' as const,
+        id: 'e2',
+        expense_id: 'e2',
+        date: '2026-01-02',
+        description: 'Ramen',
+        category: 'Dining',
+        tags: ['japan-2026'],
+        amount_minor: 2500,
+        currency: 'USD',
+        paid_by_user_id: 'u1',
+        paid_by_name: 'Alex',
+        created_at: '2026-01-02T00:00:00Z',
+      },
+    ];
+    const dining = filterSpendingItemsByCategory(items, 'dining');
+    assert.equal(dining.length, 2);
+    assert.equal(dining[0].filtered_category_minor, 4000);
+    assert.equal(dining[1].filtered_category_minor, undefined);
+    assert.equal(computeSpendingItemsTotals(dining).netMinor, 6500);
+    assert.equal(filterSpendingItemsByCategory(items, '').length, 2);
+  });
+
+  it('computes shared vs personal percentages safely including zero and negative nets', () => {
+    assert.deepEqual(
+      computeSharedPersonalSplit({ shared_net_minor: 8000, personal_net_minor: 4000 }),
+      {
+        sharedPct: 67,
+        personalPct: 33,
+        barSharedWidthPct: 67,
+        barPersonalWidthPct: 33,
+        hasNegativeNet: false,
+        isEmpty: false,
+      },
+    );
+    assert.deepEqual(
+      computeSharedPersonalSplit({ shared_net_minor: 0, personal_net_minor: 0 }),
+      {
+        sharedPct: null,
+        personalPct: null,
+        barSharedWidthPct: 0,
+        barPersonalWidthPct: 0,
+        hasNegativeNet: false,
+        isEmpty: true,
+      },
+    );
+    assert.deepEqual(
+      computeSharedPersonalSplit({ shared_net_minor: 5000, personal_net_minor: -1000 }),
+      {
+        sharedPct: null,
+        personalPct: null,
+        barSharedWidthPct: 100,
+        barPersonalWidthPct: 0,
+        hasNegativeNet: true,
+        isEmpty: false,
+      },
+    );
+    assert.deepEqual(
+      computeSharedPersonalSplit({ shared_net_minor: -500, personal_net_minor: -200 }),
+      {
+        sharedPct: null,
+        personalPct: null,
+        barSharedWidthPct: 0,
+        barPersonalWidthPct: 0,
+        hasNegativeNet: true,
+        isEmpty: false,
+      },
+    );
   });
 });

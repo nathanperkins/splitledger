@@ -23,6 +23,7 @@ type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
 type RawSpendingItemDTO = components['schemas']['SpendingItemDTO'];
 type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
 type RawSpendingTrendsDTO = components['schemas']['SpendingTrendsDTO'];
+type RawSpendingTagsResponseDTO = components['schemas']['SpendingTagsResponseDTO'];
 type RawSettlementCheckpointDetailResponse =
   components['schemas']['SettlementCheckpointDetailResponse'];
 type RawSettlementDetailExpenseDTO =
@@ -348,6 +349,18 @@ export type SpendingTrendPointDTO = components['schemas']['SpendingTrendPointDTO
 export type SpendingTrendsDTO = Omit<RawSpendingTrendsDTO, 'points'> & {
   points: SpendingTrendPointDTO[];
 };
+export type SpendingSharedPersonalDTO = components['schemas']['SpendingSharedPersonalDTO'];
+export type SpendingMemberShareDTO = components['schemas']['SpendingMemberShareDTO'];
+export type SpendingTagOverviewDTO = components['schemas']['SpendingTagOverviewDTO'];
+export type SpendingTagsResponseDTO = Omit<
+  RawSpendingTagsResponseDTO,
+  'tags' | 'by_category' | 'by_member' | 'items'
+> & {
+  tags: SpendingTagOverviewDTO[];
+  by_category: CategorySpendingDTO[];
+  by_member: SpendingMemberShareDTO[];
+  items?: SpendingItemDTO[];
+};
 export type SettlementDetailExpenseDTO = Omit<RawSettlementDetailExpenseDTO, 'tags'> & {
   tags: string[];
 };
@@ -531,6 +544,19 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
 const normSpendingTrends = (raw: RawSpendingTrendsDTO): SpendingTrendsDTO => ({
   ...raw,
   points: raw.points ?? [],
+});
+
+const normSpendingTags = (raw: RawSpendingTagsResponseDTO): SpendingTagsResponseDTO => ({
+  ...raw,
+  tags: raw.tags ?? [],
+  by_category: raw.by_category ?? [],
+  by_member: raw.by_member ?? [],
+  items: raw.items
+    ? raw.items.map((item) => ({
+        ...item,
+        tags: item.tags ?? [],
+      }))
+    : undefined,
 });
 
 const normSettlementDetail = (
@@ -1380,6 +1406,37 @@ export const api = {
     return normSpendingTrends(
       await request<RawSpendingTrendsDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/spending/trends?${qs.toString()}`,
+        { signal },
+      ),
+    );
+  },
+
+  getSpendingTags: async (
+    groupId: string,
+    params: {
+      tag?: string;
+      untagged?: boolean;
+      scope?: 'group' | 'my_share';
+      includeItems?: boolean;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<SpendingTagsResponseDTO> => {
+    const qs = new URLSearchParams();
+    if (params.tag && params.tag.trim()) {
+      qs.set('tag', params.tag.trim());
+    } else if (params.untagged) {
+      qs.set('untagged', 'true');
+    }
+    if (params.scope === 'my_share') {
+      qs.set('scope', 'my_share');
+    }
+    if (params.includeItems === false) {
+      qs.set('include_items', 'false');
+    }
+    const query = qs.toString();
+    return normSpendingTags(
+      await request<RawSpendingTagsResponseDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/spending/tags${query ? `?${query}` : ''}`,
         { signal },
       ),
     );

@@ -292,6 +292,18 @@ type spendingTrendsOutput struct {
 	Body SpendingTrendsDTO
 }
 
+type spendingTagsInput struct {
+	GroupID      string `path:"groupId" doc:"Group identifier"`
+	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag to summarize across all time (mutually exclusive with untagged=true)"`
+	Untagged     bool   `query:"untagged" doc:"When true, summarize all-time untagged expenses and linked refunds; mutually exclusive with tag"`
+	Scope        string `query:"scope" maxLength:"16" doc:"Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)"`
+	IncludeItems bool   `query:"include_items" default:"true" doc:"When true (default), include matching expenses and linked refunds when a tag or untagged is selected"`
+}
+
+type spendingTagsOutput struct {
+	Body SpendingTagsResponseDTO
+}
+
 func (s *server) registerRefundRoutes(humaAPI huma.API) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID:   "create-refund",
@@ -347,6 +359,15 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Description: "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, and involved_only filters.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpendingTrends)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "get-group-spending-tags",
+		Method:      http.MethodGet,
+		Path:        "/api/groups/{groupId}/spending/tags",
+		Summary:     "Get all-time tag spending directory and breakdown",
+		Description: "Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.",
+		Tags:        []string{"Refunds"},
+	}, s.handleGetSpendingTags)
 
 	s.registerConvertRefundRoutes(humaAPI)
 }
@@ -1788,4 +1809,51 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 	}
 
 	return &spendingTrendsOutput{Body: trends}, nil
+}
+
+func (s *server) handleGetSpendingTags(ctx context.Context, in *spendingTagsInput) (*spendingTagsOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	scope, err := parseSpendingScope(in.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
+		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
+	}
+
+	_, selectedTag := normalizeSpendingFilters("", in.Tag)
+
+	var resp SpendingTagsResponseDTO
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		callerID, group, exps, itemsByExp, refunds, owedByExp, _, err := s.loadSpendingRowsForScopeTx(ctx, q, in.GroupID, true, false)
+		if err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		resp = aggregateSpendingTagsFromRows(group, exps, itemsByExp, refunds, SpendingTagsAggregationOptions{
+			Scope:          scope,
+			CallerID:       callerID,
+			OwedByExp:      owedByExp,
+			MemberNames:    members.Names,
+			SelectedTag:    selectedTag,
+			SelectUntagged: in.Untagged,
+			IncludeItems:   in.IncludeItems,
+		})
+		return nil
+	})
+	if err != nil {
+		var statusErr huma.StatusError
+		if errors.As(err, &statusErr) {
+			return nil, err
+		}
+		log.Printf("get spending tags failed: %v", err)
+		return nil, huma.Error500InternalServerError("failed to load spending tags")
+	}
+
+	return &spendingTagsOutput{Body: resp}, nil
 }

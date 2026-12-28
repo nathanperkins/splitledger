@@ -2,6 +2,7 @@ import type { SpendingItemDTO, SpendingSummaryDTO } from '../api/client.ts';
 
 export type SpendingPeriod = 'month' | 'quarter' | 'year' | 'all_time';
 export type SpendingScope = 'group' | 'my_share';
+export type SpendingViewMode = 'periods' | 'tags';
 
 export const SPENDING_PERIOD_OPTIONS: readonly { value: SpendingPeriod; label: string }[] = [
   { value: 'month', label: 'Monthly' },
@@ -13,6 +14,11 @@ export const SPENDING_PERIOD_OPTIONS: readonly { value: SpendingPeriod; label: s
 export const SPENDING_SCOPE_OPTIONS: readonly { value: SpendingScope; label: string }[] = [
   { value: 'group', label: 'Group' },
   { value: 'my_share', label: 'My Share' },
+];
+
+export const SPENDING_VIEW_MODE_OPTIONS: readonly { value: SpendingViewMode; label: string }[] = [
+  { value: 'periods', label: 'Periods' },
+  { value: 'tags', label: 'Tags' },
 ];
 
 export interface SpendingItemsTotals {
@@ -146,6 +152,13 @@ export function formatSpendingItemsCount(
       refundCount += 1;
     }
   }
+  return formatSpendingTagCounts(expenseCount, refundCount);
+}
+
+export function formatSpendingTagCounts(
+  expenseCount: number,
+  refundCount: number,
+): string {
   const parts: string[] = [];
   if (expenseCount > 0) {
     parts.push(`${expenseCount} ${expenseCount === 1 ? 'expense' : 'expenses'}`);
@@ -154,6 +167,164 @@ export function formatSpendingItemsCount(
     parts.push(`${refundCount} ${refundCount === 1 ? 'refund' : 'refunds'}`);
   }
   return parts.length > 0 ? parts.join(' · ') : '0 items';
+}
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+function formatPlainCalendarDate(isoDate: string, includeDay: boolean): string {
+  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(isoDate.trim());
+  if (!match) {
+    return isoDate.trim();
+  }
+  const year = match[1];
+  const monthIdx = Number(match[2]) - 1;
+  const monthName = SHORT_MONTHS[monthIdx];
+  if (!monthName) {
+    return isoDate.trim();
+  }
+  if (includeDay && match[3]) {
+    return `${monthName} ${Number(match[3])}, ${year}`;
+  }
+  return `${monthName} ${year}`;
+}
+
+export function formatSpendingDateSpan(
+  firstDate?: string,
+  lastDate?: string,
+  mode: 'month' | 'exact' = 'month',
+): string {
+  const first = (firstDate ?? '').trim();
+  const last = (lastDate ?? '').trim();
+  if (!first && !last) {
+    return '';
+  }
+  const includeDay = mode === 'exact';
+  const startStr = first ? formatPlainCalendarDate(first, includeDay) : '';
+  const endStr = last ? formatPlainCalendarDate(last, includeDay) : '';
+  if (!startStr) {
+    return endStr;
+  }
+  if (!endStr || startStr === endStr) {
+    return startStr;
+  }
+  return `${startStr} – ${endStr}`;
+}
+
+export function filterSpendingItemsByCategory(
+  items: readonly SpendingItemDTO[],
+  category: string,
+): SpendingItemDTO[] {
+  const norm = normalizeSpendingCategory(category).toLowerCase();
+  if (!norm) {
+    return [...items];
+  }
+  const out: SpendingItemDTO[] = [];
+  for (const item of items) {
+    const breakdown = item.category_breakdown;
+    if (breakdown && breakdown.length > 1) {
+      let sliceSum = 0;
+      let matched = false;
+      for (const slice of breakdown) {
+        if (normalizeSpendingCategory(slice.category).toLowerCase() === norm && slice.amount_minor !== 0) {
+          sliceSum += slice.amount_minor;
+          matched = true;
+        }
+      }
+      if (matched) {
+        out.push({
+          ...item,
+          filtered_category_minor: sliceSum !== item.amount_minor ? sliceSum : 0,
+        });
+      }
+      continue;
+    }
+    if (normalizeSpendingCategory(item.category).toLowerCase() === norm) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export interface SharedPersonalSplitDisplay {
+  sharedPct: number | null;
+  personalPct: number | null;
+  barSharedWidthPct: number;
+  barPersonalWidthPct: number;
+  hasNegativeNet: boolean;
+  isEmpty: boolean;
+}
+
+export function computeSharedPersonalSplit(input: {
+  shared_net_minor: number;
+  personal_net_minor: number;
+}): SharedPersonalSplitDisplay {
+  const shared = input.shared_net_minor;
+  const personal = input.personal_net_minor;
+  const hasNegativeNet = shared < 0 || personal < 0;
+  if (shared === 0 && personal === 0) {
+    return {
+      sharedPct: null,
+      personalPct: null,
+      barSharedWidthPct: 0,
+      barPersonalWidthPct: 0,
+      hasNegativeNet: false,
+      isEmpty: true,
+    };
+  }
+  if (shared > 0 && personal > 0) {
+    const total = shared + personal;
+    const sharedPct = Math.round((shared / total) * 100);
+    const personalPct = 100 - sharedPct;
+    return {
+      sharedPct,
+      personalPct,
+      barSharedWidthPct: sharedPct,
+      barPersonalWidthPct: personalPct,
+      hasNegativeNet: false,
+      isEmpty: false,
+    };
+  }
+  if (shared > 0 && personal <= 0) {
+    return {
+      sharedPct: personal === 0 ? 100 : null,
+      personalPct: personal === 0 ? 0 : null,
+      barSharedWidthPct: 100,
+      barPersonalWidthPct: 0,
+      hasNegativeNet,
+      isEmpty: false,
+    };
+  }
+  if (personal > 0 && shared <= 0) {
+    return {
+      sharedPct: shared === 0 ? 0 : null,
+      personalPct: shared === 0 ? 100 : null,
+      barSharedWidthPct: 0,
+      barPersonalWidthPct: 100,
+      hasNegativeNet,
+      isEmpty: false,
+    };
+  }
+  return {
+    sharedPct: null,
+    personalPct: null,
+    barSharedWidthPct: 0,
+    barPersonalWidthPct: 0,
+    hasNegativeNet: true,
+    isEmpty: false,
+  };
 }
 
 export function isDateOutsideMonth(isoDate: string | undefined, month: string): boolean {
