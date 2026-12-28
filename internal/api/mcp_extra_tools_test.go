@@ -2524,3 +2524,678 @@ func TestMCPGetMonthlySpendingUntagged(t *testing.T) {
 		t.Fatalf("unexpected untagged range payload: %+v", untRange)
 	}
 }
+
+func TestMCPListSettlements(t *testing.T) {
+	ctx := context.Background()
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+
+	// Create a third member so member filtering distinguishes between participants.
+	taylor, err := h.queries.CreateUser(ctx, sqlc.CreateUserParams{
+		ID: "u_taylor", Email: "taylor@example.com", Name: "Taylor", CreatedAt: db.NowRFC3339(),
+	})
+	if err != nil {
+		t.Fatalf("create taylor: %v", err)
+	}
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Household", "USD", []string{h.sam.ID, taylor.ID})
+	privateGroup := mustCreateGroup(t, h, h.sam.ID, "Sam Private", "USD", nil)
+
+	// 1. Verify list_settlements appears in tools/list under ledger:read.
+	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
+	roRec := h.postMCP(t, roTok, "2025-11-25", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/list",
+	}, nil)
+	if roRec.Code != http.StatusOK || !strings.Contains(roRec.Body.String(), `"list_settlements"`) {
+		t.Fatalf("expected list_settlements in ledger:read tools/list: HTTP %d body=%s", roRec.Code, roRec.Body.String())
+	}
+
+	now := time.Now().UTC()
+	d80 := now.AddDate(0, 0, -80).Format("2006-01-02")
+	d60 := now.AddDate(0, 0, -60).Format("2006-01-02")
+	d50 := now.AddDate(0, 0, -50).Format("2006-01-02")
+	d20 := now.AddDate(0, 0, -20).Format("2006-01-02")
+	d10 := now.AddDate(0, 0, -10).Format("2006-01-02")
+
+	// Expense 1 (Alex pays $100 for Alex+Sam) settled by stOld (80d ago) -> later closed by stLatestCP (60d ago).
+	_ = mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Old Rent 1",
+		"expense_date":    d80,
+		"amount_minor":    10000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	stOld := mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 5000, d80)
+	if _, err := h.srvDB.ExecContext(ctx, `UPDATE settlements SET created_at = ? WHERE id = ?`, d80+"T12:00:00Z", stOld); err != nil {
+		t.Fatalf("backdate stOld created_at: %v", err)
+	}
+
+	// Expense 2 (Alex pays $60 for Alex+Sam) settled by stLatestCP (60d ago, older than rolling 40d cutoff).
+	_ = mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Old Rent 2",
+		"expense_date":    d60,
+		"amount_minor":    6000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	stLatestCP := mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 3000, d60)
+	if _, err := h.srvDB.ExecContext(ctx, `UPDATE settlements SET created_at = ? WHERE id = ?`, d60+"T12:00:00Z", stLatestCP); err != nil {
+		t.Fatalf("backdate stLatestCP created_at: %v", err)
+	}
+
+	// Open/partial settlement (50d ago, older than rolling 40d cutoff, NOT settled by any checkpoint).
+	_ = mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Shared Dinner",
+		"expense_date":    d50,
+		"amount_minor":    10000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	stOpen := mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 1000, d50)
+
+	// Recent settlements between Sam and Taylor (for member filtering + tie-break pagination + FX metadata).
+	stTaylor := mustSettle(t, h, h.sam.ID, groupID, taylor.ID, h.sam.ID, 2500, d20)
+	if _, err := h.srvDB.ExecContext(ctx, `
+		UPDATE settlements
+		SET original_amount_minor = 3750, original_currency = 'JPY', fx_rate = '150.0000', fx_rate_date = ?, fx_source = 'frankfurter_v2'
+		WHERE id = ?`, d20, stTaylor); err != nil {
+		t.Fatalf("update settlement FX columns: %v", err)
+	}
+
+	// Two settlements on d10 with identical created_at to test deterministic id DESC tie-breaking.
+	stTieA := "st_tie_a"
+	stTieB := "st_tie_b"
+	tieTS := "2026-06-01T12:00:00Z"
+	for _, id := range []string{stTieA, stTieB} {
+		if _, err := h.srvDB.ExecContext(ctx, `
+			INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, note, settled_date, created_by, created_at, currency)
+			VALUES (?, ?, ?, ?, 500, 'bank', 'tie test', ?, ?, ?, 'USD')`,
+			id, groupID, h.sam.ID, h.alex.ID, d10, h.alex.ID, tieTS); err != nil {
+			t.Fatalf("insert tie settlement %s: %v", id, err)
+		}
+	}
+
+	// Find caller's latest checkpoint ID for deep link verification.
+	var latestCPID string
+	if err := h.srvDB.QueryRowContext(ctx, `
+		SELECT user_checkpoint_id FROM settlement_user_checkpoints
+		WHERE settlement_id = ? AND user_id = ?`, stLatestCP, h.alex.ID).Scan(&latestCPID); err != nil {
+		t.Fatalf("query latest checkpoint for stLatestCP: %v", err)
+	}
+
+	// 2. Unfiltered list_settlements enforces Section 7.6 visibility strictly.
+	res, body := h.callTool(t, roTok, "list_settlements", map[string]any{
+		"group_id": groupID,
+		"limit":    25,
+	})
+	if res.IsError {
+		t.Fatalf("list_settlements failed: %+v", body)
+	}
+	if _, ok := body["mcp_window"].(map[string]any); !ok {
+		t.Fatalf("expected mcp_window metadata in list_settlements: %+v", body)
+	}
+	sts := body["settlements"].([]any)
+	byID := make(map[string]map[string]any, len(sts))
+	order := make([]string, 0, len(sts))
+	for _, raw := range sts {
+		m := raw.(map[string]any)
+		id := m["id"].(string)
+		byID[id] = m
+		order = append(order, id)
+	}
+	if _, leaked := byID[stOld]; leaked {
+		t.Fatalf("older settled settlement %s leaked despite being outside rolling window and not latest checkpoint", stOld)
+	}
+	if got := byID[stLatestCP]; got == nil || got["is_latest_checkpoint"] != true || got["settled"] != true {
+		t.Fatalf("expected latest checkpoint %s visible with settled=true, is_latest_checkpoint=true, got %+v", stLatestCP, got)
+	} else {
+		wantURL := testMCPPublicURL + "/groups/" + groupID + "/settlements/" + latestCPID
+		if got["url"] != wantURL {
+			t.Fatalf("latest checkpoint url = %v, want %q", got["url"], wantURL)
+		}
+	}
+	if got := byID[stOpen]; got == nil || got["settled"] != false || got["is_latest_checkpoint"] != false {
+		t.Fatalf("expected open settlement %s visible with settled=false, got %+v", stOpen, got)
+	} else {
+		wantLedger := testMCPPublicURL + "/groups/" + groupID + "/ledger"
+		if got["url"] != wantLedger {
+			t.Fatalf("open settlement url = %v, want %q", got["url"], wantLedger)
+		}
+	}
+	if got := byID[stTaylor]; got == nil {
+		t.Fatalf("expected FX settlement %s visible", stTaylor)
+	} else {
+		if int64(got["original_amount_minor"].(float64)) != 3750 ||
+			got["original_currency"] != "JPY" ||
+			got["original_amount_formatted"] != "¥3,750" ||
+			got["fx_rate"] != "150.0000" ||
+			got["fx_rate_date"] != d20 ||
+			got["fx_source"] != "frankfurter_v2" {
+			t.Fatalf("unexpected FX metadata on settlement: %+v", got)
+		}
+	}
+	if _, hasFX := byID[stOpen]["original_amount_minor"]; hasFX {
+		t.Fatalf("expected FX fields omitted on non-FX settlement: %+v", byID[stOpen])
+	}
+	// Verify descending sort with id DESC tie-break: st_tie_b, st_tie_a, stTaylor, stOpen, stLatestCP.
+	wantOrder := []string{stTieB, stTieA, stTaylor, stOpen, stLatestCP}
+	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("sort order = %v, want %v", order, wantOrder)
+	}
+
+	// 3. Cursor pagination with limit=1 splits right across the equal-date/equal-created_at tie-break pair.
+	var walked []string
+	cursor := ""
+	for page := 0; page < len(wantOrder); page++ {
+		args := map[string]any{"group_id": groupID, "limit": 1}
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		pRes, pBody := h.callTool(t, roTok, "list_settlements", args)
+		if pRes.IsError {
+			t.Fatalf("paginated list_settlements page %d failed: %+v", page, pBody)
+		}
+		if int(pBody["total_count"].(float64)) != len(wantOrder) {
+			t.Fatalf("page %d total_count = %v, want %d", page, pBody["total_count"], len(wantOrder))
+		}
+		pageRows := pBody["settlements"].([]any)
+		if len(pageRows) != 1 {
+			t.Fatalf("page %d len = %d, want 1", page, len(pageRows))
+		}
+		walked = append(walked, pageRows[0].(map[string]any)["id"].(string))
+		wantMore := page < len(wantOrder)-1
+		if pBody["has_more"].(bool) != wantMore {
+			t.Fatalf("page %d has_more = %v, want %v", page, pBody["has_more"], wantMore)
+		}
+		if !wantMore {
+			if nc, _ := pBody["next_cursor"].(string); nc != "" {
+				t.Fatalf("final page next_cursor = %q, want empty", nc)
+			}
+			break
+		}
+		cursor = pBody["next_cursor"].(string)
+	}
+	if strings.Join(walked, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("cursor walk = %v, want %v", walked, wantOrder)
+	}
+
+	extractIDs := func(body map[string]any) string {
+		var ids []string
+		for _, raw := range body["settlements"].([]any) {
+			ids = append(ids, raw.(map[string]any)["id"].(string))
+		}
+		return strings.Join(ids, ",")
+	}
+
+	// 4. Member filters: "me" excludes Sam<->Taylor; "Taylor" returns only stTaylor; "Sam" matches both directions; invalid errors.
+	meRes, meBody := h.callTool(t, roTok, "list_settlements", map[string]any{
+		"group_id": groupID,
+		"member":   "me",
+	})
+	if meRes.IsError {
+		t.Fatalf("member=me failed: %+v", meBody)
+	}
+	if got := extractIDs(meBody); got != strings.Join([]string{stTieB, stTieA, stOpen, stLatestCP}, ",") {
+		t.Fatalf("member=me ids = %s, want %v", got, []string{stTieB, stTieA, stOpen, stLatestCP})
+	}
+	tayRes, tayBody := h.callTool(t, roTok, "list_settlements", map[string]any{
+		"group_id": groupID,
+		"member":   "Taylor",
+	})
+	if tayRes.IsError || extractIDs(tayBody) != stTaylor {
+		t.Fatalf("member=Taylor unexpected result: isError=%v body=%+v", tayRes.IsError, tayBody)
+	}
+	samRes, samBody := h.callTool(t, roTok, "list_settlements", map[string]any{
+		"group_id": groupID,
+		"member":   "Sam",
+	})
+	if samRes.IsError || extractIDs(samBody) != strings.Join(wantOrder, ",") {
+		t.Fatalf("member=Sam unexpected result: isError=%v body=%+v", samRes.IsError, samBody)
+	}
+	badMemRes, badMemBody := h.callTool(t, roTok, "list_settlements", map[string]any{
+		"group_id": groupID,
+		"member":   "NobodyHere",
+	})
+	if !badMemRes.IsError || badMemBody["error"] != "validation_error" {
+		t.Fatalf("invalid member expected validation_error, got isError=%v body=%+v", badMemRes.IsError, badMemBody)
+	}
+
+	// 5. Date filters & invalid date range.
+	dfRes, dfBody := h.callTool(t, roTok, "list_settlements", map[string]any{
+		"group_id":  groupID,
+		"date_from": d20,
+		"date_to":   d10,
+	})
+	if dfRes.IsError || extractIDs(dfBody) != strings.Join([]string{stTieB, stTieA, stTaylor}, ",") {
+		t.Fatalf("date range filter unexpected: isError=%v body=%+v", dfRes.IsError, dfBody)
+	}
+	badRangeRes, badRangeBody := h.callTool(t, roTok, "list_settlements", map[string]any{
+		"group_id":  groupID,
+		"date_from": d10,
+		"date_to":   d20,
+	})
+	if !badRangeRes.IsError || badRangeBody["error"] != "validation_error" {
+		t.Fatalf("invalid date range expected validation_error, got isError=%v body=%+v", badRangeRes.IsError, badRangeBody)
+	}
+
+	// 6. Write-only token rejected with insufficient_scope; non-member rejected with forbidden.
+	_, woTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:write", time.Now().UTC().Add(time.Hour))
+	woRes, woBody := h.callTool(t, woTok, "list_settlements", map[string]any{
+		"group_id": groupID,
+	})
+	if !woRes.IsError || woBody["error"] != "insufficient_scope" {
+		t.Fatalf("write-only token expected insufficient_scope, got isError=%v body=%+v", woRes.IsError, woBody)
+	}
+	forbRes, forbBody := h.callTool(t, roTok, "list_settlements", map[string]any{
+		"group_id": privateGroup,
+	})
+	if !forbRes.IsError || forbBody["error"] != "forbidden" {
+		t.Fatalf("non-member expected forbidden, got isError=%v body=%+v", forbRes.IsError, forbBody)
+	}
+}
+
+func TestMCPSearchExpensesFiltersAndPrivacy(t *testing.T) {
+	ctx := context.Background()
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Household", "USD", []string{h.sam.ID})
+
+	now := time.Now().UTC()
+	oldDate := now.AddDate(0, 0, -60).Format("2006-01-02")
+	settleDate := now.AddDate(0, 0, -55).Format("2006-01-02")
+	recentDate := now.AddDate(0, 0, -3).Format("2006-01-02")
+
+	// Out-of-window settled expense: tagged, recurring, personal — parent privacy check.
+	for _, rr := range []struct {
+		id, payee, splitMode string
+		amt                  int64
+	}{
+		{"rule_secret_old", "Secret Old Personal Bill", "personal", 4000},
+		{"rule_fiber", "Fiber Internet", "equal", 8000},
+	} {
+		if _, err := h.queries.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
+			ID:              rr.id,
+			GroupID:         groupID,
+			Payee:           rr.payee,
+			Category:        "Utilities",
+			TagsJson:        `[]`,
+			AmountMinor:     rr.amt,
+			Currency:        "USD",
+			PaidByUserID:    h.alex.ID,
+			SplitMode:       rr.splitMode,
+			SplitConfigJson: `{}`,
+			Frequency:       "monthly",
+			DayOfMonth:      1,
+			NextRunDate:     recentDate,
+			Active:          1,
+			CreatedBy:       h.alex.ID,
+			CreatedAt:       db.NowRFC3339(),
+			UpdatedAt:       db.NowRFC3339(),
+		}); err != nil {
+			t.Fatalf("create recurring rule %s: %v", rr.id, err)
+		}
+	}
+	oldExpID := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Secret Old Personal Bill",
+		"tags":            []string{"secret-parent-tag"},
+		"expense_date":    oldDate,
+		"amount_minor":    4000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "personal",
+	})
+	if _, err := h.srvDB.ExecContext(ctx, `UPDATE expenses SET recurring_rule_id = 'rule_secret_old' WHERE id = ?`, oldExpID); err != nil {
+		t.Fatalf("set old recurring_rule_id: %v", err)
+	}
+	// Balance-creating expense so settlement succeeds and pushes oldExpID beneath settlement line.
+	_ = mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Old Shared Rent",
+		"expense_date":    oldDate,
+		"amount_minor":    2000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 1000, settleDate)
+
+	// In-window refund on out-of-window parent (inserted directly via sqlc).
+	orphanRefID := "rf_orphan_parent"
+	nowTS := db.NowRFC3339()
+	if _, err := h.queries.CreateRefund(ctx, sqlc.CreateRefundParams{
+		ID:                orphanRefID,
+		GroupID:           groupID,
+		ExpenseID:         oldExpID,
+		Description:       "In-Window Mystery Refund",
+		RefundDate:        recentDate,
+		AmountMinor:       500,
+		Currency:          "USD",
+		ReceivedByUserID:  h.alex.ID,
+		Mode:              "proportional",
+		RefundedItemsJson: "[]",
+		SplitsJson:        fmt.Sprintf(`{%q:500}`, h.alex.ID),
+		Status:            "pending",
+		Note:              "",
+		CreatedBy:         h.alex.ID,
+		CreatedAt:         nowTS,
+		UpdatedAt:         nowTS,
+	}); err != nil {
+		t.Fatalf("insert orphan-parent refund: %v", err)
+	}
+
+	// Visible expenses covering every filter dimension.
+	expEqualRecReceipt := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Fiber Internet",
+		"tags":            []string{"utilities"},
+		"expense_date":    recentDate,
+		"amount_minor":    8000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+	if _, err := h.srvDB.ExecContext(ctx, `UPDATE expenses SET receipt_uri = '/api/attachments/internet.jpg', recurring_rule_id = 'rule_fiber' WHERE id = ?`, expEqualRecReceipt); err != nil {
+		t.Fatalf("update Fiber Internet receipt/recurring: %v", err)
+	}
+
+	expPersonalUntagged := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Solo Coffee",
+		"expense_date":    recentDate,
+		"amount_minor":    600,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "personal",
+	})
+	expExact := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Exact Split Dinner",
+		"expense_date":    recentDate,
+		"amount_minor":    5000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "exact",
+		"exact_minor": map[string]int64{
+			h.alex.ID: 3000,
+			h.sam.ID:  2000,
+		},
+	})
+
+	// Add a confirmed refund on expEqualRecReceipt (tagged, recurring, equal/shared).
+	rfRes, rfBody := h.callTool(t, h.alexToken, "add_refunds", map[string]any{
+		"group_id": groupID,
+		"refunds": []map[string]any{{
+			"expense_id":  expEqualRecReceipt,
+			"mode":        "proportional",
+			"amount":      "10.00",
+			"status":      "confirmed",
+			"description": "ISP promo credit",
+			"date":        recentDate,
+		}},
+	})
+	if rfRes.IsError {
+		t.Fatalf("add_refunds failed: %+v", rfBody)
+	}
+	confRefID := rfBody["results"].([]any)[0].(map[string]any)["refund_id"].(string)
+
+	searchWithSummary := func(args map[string]any) (map[string]bool, map[string]any) {
+		t.Helper()
+		a := map[string]any{"group_id": groupID, "limit": 50}
+		for k, v := range args {
+			a[k] = v
+		}
+		res, body := h.callTool(t, h.alexToken, "search_expenses", a)
+		if res.IsError {
+			t.Fatalf("search_expenses(%+v) failed: %+v", args, body)
+		}
+		if strings.Contains(res.Content[0].Text, "secret-parent-tag") || strings.Contains(res.Content[0].Text, "Secret Old Personal Bill") {
+			t.Fatalf("search_expenses leaked out-of-window parent: %s", res.Content[0].Text)
+		}
+		out := make(map[string]bool)
+		for _, raw := range body["items"].([]any) {
+			out[raw.(map[string]any)["id"].(string)] = true
+		}
+		return out, body["summary"].(map[string]any)
+	}
+	assertExactSet := func(label string, got map[string]bool, want ...string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s got %d items (%+v), want %v", label, len(got), got, want)
+		}
+		for _, id := range want {
+			if !got[id] {
+				t.Fatalf("%s missing %s in %+v", label, id, got)
+			}
+		}
+	}
+
+	// untagged true/false & privacy on out-of-window parent refund.
+	untaggedTrue, sumUT := searchWithSummary(map[string]any{"untagged": true})
+	assertExactSet("untagged=true", untaggedTrue, expPersonalUntagged, expExact)
+	if int(sumUT["expense_count"].(float64)) != 2 || int(sumUT["refund_count"].(float64)) != 0 {
+		t.Fatalf("untagged=true summary unexpected: %+v", sumUT)
+	}
+	untaggedFalse, _ := searchWithSummary(map[string]any{"untagged": false})
+	assertExactSet("untagged=false", untaggedFalse, expEqualRecReceipt, confRefID)
+	// untagged=false + tag is allowed and narrows consistently.
+	untaggedFalseTag, _ := searchWithSummary(map[string]any{"untagged": false, "tag": "utilities"})
+	assertExactSet("untagged=false+tag", untaggedFalseTag, expEqualRecReceipt, confRefID)
+	// Mutual exclusion: untagged=true + tag.
+	if res, body := h.callTool(t, h.alexToken, "search_expenses", map[string]any{
+		"group_id": groupID, "untagged": true, "tag": "utilities",
+	}); !res.IsError || body["error"] != "validation_error" {
+		t.Fatalf("expected validation_error for untagged=true + tag, got %+v", body)
+	}
+
+	// has_receipt true/false excludes all refunds.
+	hasRecTrue, sumHRT := searchWithSummary(map[string]any{"has_receipt": true})
+	assertExactSet("has_receipt=true", hasRecTrue, expEqualRecReceipt)
+	if int(sumHRT["expense_count"].(float64)) != 1 || int(sumHRT["refund_count"].(float64)) != 0 {
+		t.Fatalf("has_receipt=true summary unexpected: %+v", sumHRT)
+	}
+	hasRecFalse, sumHRF := searchWithSummary(map[string]any{"has_receipt": false})
+	assertExactSet("has_receipt=false", hasRecFalse, expPersonalUntagged, expExact)
+	if int(sumHRF["refund_count"].(float64)) != 0 {
+		t.Fatalf("has_receipt=false summary must exclude refunds: %+v", sumHRF)
+	}
+
+	// refund_status pending/confirmed returns refunds only + validation errors.
+	refPending, sumRP := searchWithSummary(map[string]any{"refund_status": "pending"})
+	assertExactSet("refund_status=pending", refPending, orphanRefID)
+	if int(sumRP["expense_count"].(float64)) != 0 || int64(sumRP["gross_total_minor"].(float64)) != 0 || int64(sumRP["pending_refunds_total_minor"].(float64)) <= 0 {
+		t.Fatalf("refund_status=pending summary unexpected: %+v", sumRP)
+	}
+	refConfirmed, sumRC := searchWithSummary(map[string]any{"refund_status": "confirmed"})
+	assertExactSet("refund_status=confirmed", refConfirmed, confRefID)
+	if int(sumRC["expense_count"].(float64)) != 0 || int64(sumRC["gross_total_minor"].(float64)) != 0 || int(sumRC["refund_count"].(float64)) != 1 || int64(sumRC["refunds_total_minor"].(float64)) <= 0 {
+		t.Fatalf("refund_status=confirmed summary unexpected: %+v", sumRC)
+	}
+	if res, body := h.callTool(t, h.alexToken, "search_expenses", map[string]any{
+		"group_id": groupID, "refund_status": "confirmed", "include_refunds": false,
+	}); !res.IsError || body["error"] != "validation_error" {
+		t.Fatalf("expected validation_error for refund_status with include_refunds=false, got %+v", body)
+	}
+	if res, body := h.callTool(t, h.alexToken, "search_expenses", map[string]any{
+		"group_id": groupID, "refund_status": "pending", "has_receipt": false,
+	}); !res.IsError || body["error"] != "validation_error" {
+		t.Fatalf("expected validation_error for refund_status with has_receipt, got %+v", body)
+	}
+	assertSchemaEnumRejected := func(args map[string]any, field string) {
+		t.Helper()
+		rec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
+			"jsonrpc": "2.0",
+			"id":      99,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      "search_expenses",
+				"arguments": args,
+			},
+		}, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("tools/call search_expenses (%s): HTTP %d body=%s", field, rec.Code, rec.Body.String())
+		}
+		var rpc jsonRPCResp
+		if err := json.Unmarshal(rec.Body.Bytes(), &rpc); err != nil {
+			t.Fatalf("decode rpc (%s): %v", field, err)
+		}
+		if rpc.Error != nil {
+			if !strings.Contains(rpc.Error.Message, field) {
+				t.Fatalf("expected RPC error mentioning %q, got %+v", field, rpc.Error)
+			}
+			return
+		}
+		var res mcpToolCallResp
+		if err := json.Unmarshal(rpc.Result, &res); err != nil {
+			t.Fatalf("decode result (%s): %v", field, err)
+		}
+		if !res.IsError || len(res.Content) != 1 || !strings.Contains(res.Content[0].Text, field) || !strings.Contains(res.Content[0].Text, "enum") {
+			t.Fatalf("expected schema enum rejection for %s, got isError=%v content=%+v", field, res.IsError, res.Content)
+		}
+	}
+	assertSchemaEnumRejected(map[string]any{"group_id": groupID, "refund_status": "bogus"}, "refund_status")
+
+	// recurring true/false & privacy on out-of-window parent refund.
+	recTrue, sumRec := searchWithSummary(map[string]any{"recurring": true})
+	assertExactSet("recurring=true", recTrue, expEqualRecReceipt, confRefID)
+	if int(sumRec["expense_count"].(float64)) != 1 || int(sumRec["refund_count"].(float64)) != 1 {
+		t.Fatalf("recurring=true summary unexpected: %+v", sumRec)
+	}
+	recFalse, _ := searchWithSummary(map[string]any{"recurring": false})
+	assertExactSet("recurring=false", recFalse, expPersonalUntagged, expExact)
+
+	// split_mode shared/personal/exact/equal & privacy on out-of-window parent refund.
+	smPersonal, _ := searchWithSummary(map[string]any{"split_mode": "personal"})
+	assertExactSet("split_mode=personal", smPersonal, expPersonalUntagged)
+	smShared, sumSh := searchWithSummary(map[string]any{"split_mode": "shared"})
+	assertExactSet("split_mode=shared", smShared, expEqualRecReceipt, expExact, confRefID)
+	if int(sumSh["expense_count"].(float64)) != 2 || int(sumSh["refund_count"].(float64)) != 1 {
+		t.Fatalf("split_mode=shared summary unexpected: %+v", sumSh)
+	}
+	smExact, _ := searchWithSummary(map[string]any{"split_mode": "exact"})
+	assertExactSet("split_mode=exact", smExact, expExact)
+	smEqual, _ := searchWithSummary(map[string]any{"split_mode": "equal"})
+	assertExactSet("split_mode=equal", smEqual, expEqualRecReceipt, confRefID)
+	for _, unusedMode := range []string{"percent", "shares", "itemized"} {
+		gotUnused, _ := searchWithSummary(map[string]any{"split_mode": unusedMode})
+		assertExactSet("split_mode="+unusedMode, gotUnused)
+	}
+	assertSchemaEnumRejected(map[string]any{"group_id": groupID, "split_mode": "invalid_mode"}, "split_mode")
+
+	// Unfiltered search still surfaces orphanRefID with no leaked parent metadata.
+	allIDs, _ := searchWithSummary(nil)
+	assertExactSet("unfiltered", allIDs, expEqualRecReceipt, expPersonalUntagged, expExact, confRefID, orphanRefID)
+}
+
+func TestMCPPendingRefundAgeDays(t *testing.T) {
+	if got := computePendingRefundAgeDays("not-a-date", time.Now().UTC()); got != nil {
+		t.Fatalf("expected nil age_days for invalid date, got %d", *got)
+	}
+
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Household", "USD", []string{h.sam.ID})
+
+	now := time.Now().UTC()
+	d7 := now.AddDate(0, 0, -7).Format("2006-01-02")
+	d5 := now.AddDate(0, 0, -5).Format("2006-01-02")
+	today := now.Format("2006-01-02")
+	future3 := now.AddDate(0, 0, 3).Format("2006-01-02")
+
+	expID := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Department Store",
+		"expense_date":    d7,
+		"amount_minor":    10000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{h.alex.ID, h.sam.ID},
+	})
+
+	rfRes, rfBody := h.callTool(t, h.alexToken, "add_refunds", map[string]any{
+		"group_id": groupID,
+		"refunds": []map[string]any{
+			{"expense_id": expID, "mode": "proportional", "amount": "10.00", "status": "pending", "date": d7, "description": "Pending 7d"},
+			{"expense_id": expID, "mode": "proportional", "amount": "10.00", "status": "confirmed", "date": d5, "description": "Confirmed 5d"},
+			{"expense_id": expID, "mode": "proportional", "amount": "10.00", "status": "pending", "date": today, "description": "Pending today"},
+			{"expense_id": expID, "mode": "proportional", "amount": "10.00", "status": "pending", "date": future3, "description": "Pending future"},
+		},
+	})
+	if rfRes.IsError {
+		t.Fatalf("add_refunds failed: %+v", rfBody)
+	}
+	results := rfBody["results"].([]any)
+	rf7 := results[0].(map[string]any)["refund_id"].(string)
+	rfConf := results[1].(map[string]any)["refund_id"].(string)
+	rfToday := results[2].(map[string]any)["refund_id"].(string)
+	rfFuture := results[3].(map[string]any)["refund_id"].(string)
+
+	assertRefundAgeMap := func(surface string, byID map[string]map[string]any) {
+		t.Helper()
+		if len(byID) != 4 {
+			t.Fatalf("%s refund count = %d, want 4", surface, len(byID))
+		}
+		if v, ok := byID[rf7]["age_days"]; !ok || int(v.(float64)) != 7 {
+			t.Fatalf("%s pending 7d refund age_days = %v (present=%v), want 7", surface, v, ok)
+		}
+		if _, exists := byID[rfConf]; !exists {
+			t.Fatalf("%s missing confirmed refund %s", surface, rfConf)
+		}
+		if v, ok := byID[rfConf]["age_days"]; ok {
+			t.Fatalf("%s confirmed refund must omit age_days, got %v", surface, v)
+		}
+		if v, ok := byID[rfToday]["age_days"]; !ok || int(v.(float64)) != 0 {
+			t.Fatalf("%s pending today refund age_days = %v (present=%v), want 0", surface, v, ok)
+		}
+		if v, ok := byID[rfFuture]["age_days"]; !ok || int(v.(float64)) != 0 {
+			t.Fatalf("%s pending future refund age_days = %v (present=%v), want 0", surface, v, ok)
+		}
+	}
+
+	// Fixed-clock unit checks for computePendingRefundAgeDays.
+	fixedNow := time.Date(2026, 12, 28, 23, 59, 0, 0, time.UTC)
+	if got := computePendingRefundAgeDays("2026-12-21", fixedNow); got == nil || *got != 7 {
+		t.Fatalf("computePendingRefundAgeDays(7d ago) = %v, want 7", got)
+	}
+	if got := computePendingRefundAgeDays("2026-12-28", fixedNow); got == nil || *got != 0 {
+		t.Fatalf("computePendingRefundAgeDays(today) = %v, want 0", got)
+	}
+	if got := computePendingRefundAgeDays("2027-01-02", fixedNow); got == nil || *got != 0 {
+		t.Fatalf("computePendingRefundAgeDays(future) = %v, want 0", got)
+	}
+	if got := computePendingRefundAgeDays("not-a-date", fixedNow); got != nil {
+		t.Fatalf("computePendingRefundAgeDays(invalid) = %v, want nil", got)
+	}
+
+	// 1. search_expenses
+	sRes, sBody := h.callTool(t, h.alexToken, "search_expenses", map[string]any{"group_id": groupID, "limit": 25})
+	if sRes.IsError {
+		t.Fatalf("search_expenses failed: %+v", sBody)
+	}
+	sByID := make(map[string]map[string]any)
+	for _, raw := range sBody["items"].([]any) {
+		m := raw.(map[string]any)
+		if m["item_type"] == "refund" {
+			sByID[m["id"].(string)] = m
+		}
+	}
+	assertRefundAgeMap("search_expenses", sByID)
+
+	// 2. get_expense_detail
+	dRes, dBody := h.callTool(t, h.alexToken, "get_expense_detail", map[string]any{"group_id": groupID, "expense_id": expID})
+	if dRes.IsError {
+		t.Fatalf("get_expense_detail failed: %+v", dBody)
+	}
+	dByID := make(map[string]map[string]any)
+	for _, raw := range dBody["refunds"].([]any) {
+		m := raw.(map[string]any)
+		dByID[m["id"].(string)] = m
+	}
+	assertRefundAgeMap("get_expense_detail", dByID)
+
+	// 3. get_group_summary
+	gRes, gBody := h.callTool(t, h.alexToken, "get_group_summary", map[string]any{"group_id": groupID, "limit": 25})
+	if gRes.IsError {
+		t.Fatalf("get_group_summary failed: %+v", gBody)
+	}
+	gByID := make(map[string]map[string]any)
+	for _, raw := range gBody["recent_items"].([]any) {
+		m := raw.(map[string]any)
+		if m["item_type"] == "refund" {
+			gByID[m["id"].(string)] = m
+		}
+	}
+	assertRefundAgeMap("get_group_summary", gByID)
+}

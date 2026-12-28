@@ -71,6 +71,11 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 				"payer":           map[string]any{"type": "string", "description": "Optional payer user_id, email, or unique display name."},
 				"settled":         map[string]any{"type": "boolean", "description": "Optional filter: true for settled items only, false for open-cycle items only."},
 				"include_refunds": map[string]any{"type": "boolean", "description": "Whether to include linked refunds (default true)."},
+				"untagged":        map[string]any{"type": "boolean", "description": "Optional filter: true for items with no tags, false for items with at least one tag. Mutually exclusive with tag when true. On refunds, matches only when the parent expense is inside the MCP visibility window."},
+				"has_receipt":     map[string]any{"type": "boolean", "description": "Optional filter: true for expenses with a receipt attached, false for expenses without a receipt. Refunds do not carry receipts and are excluded whenever has_receipt is set."},
+				"refund_status":   map[string]any{"type": "string", "enum": []string{"pending", "confirmed"}, "description": "Optional filter: return matching refund items only with this status (\"pending\" or \"confirmed\"). Requires include_refunds to not be false."},
+				"recurring":       map[string]any{"type": "boolean", "description": "Optional filter: true for items linked to a recurring bill rule, false for non-recurring items. On refunds, inherits the parent expense's recurring status only when the parent expense is inside the MCP visibility window."},
+				"split_mode":      map[string]any{"type": "string", "enum": []string{"shared", "personal", "equal", "exact", "percent", "shares", "itemized"}, "description": "Optional split mode filter. \"personal\" matches personal expenses; \"shared\" matches all non-personal expenses; exact mode matches that split mode. On refunds, inherits the parent expense's split mode only when the parent expense is inside the MCP visibility window."},
 				"sort_by":         map[string]any{"type": "string", "enum": []string{"date", "amount"}, "description": "Optional sort order (default \"date\", newest first; \"amount\" sorts highest group-currency amount first)."},
 				"limit":           map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Max items to return (default 25)."},
 				"cursor":          map[string]any{"type": "string", "description": "Opaque pagination cursor from a previous call."},
@@ -303,6 +308,7 @@ type mcpSummaryLedgerItem struct {
 	ToUserID                     string   `json:"to_user_id,omitempty"`
 	ToName                       string   `json:"to_name,omitempty"`
 	Status                       string   `json:"status,omitempty"`
+	AgeDays                      *int     `json:"age_days,omitempty"`
 	Settled                      bool     `json:"settled"`
 	HasOpenAdjustment            bool     `json:"has_open_adjustment,omitempty"`
 	OpenAdjustmentDeltaMinor     int64    `json:"open_adjustment_delta_minor,omitempty"`
@@ -464,6 +470,10 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 				tags = parseTagsJSON(parent.TagsJson)
 				itemURL = mcpExpenseURL(s.publicURL, group.ID, r.ExpenseID)
 			}
+			var ageDays *int
+			if r.Status == string(ledger.RefundPending) {
+				ageDays = computePendingRefundAgeDays(r.RefundDate, now)
+			}
 			recent = append(recent, mcpSummaryLedgerItem{
 				ItemType:         "refund",
 				ID:               r.ID,
@@ -482,6 +492,7 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 				PaidByUserID:     r.ReceivedByUserID,
 				PaidByName:       members.Names[r.ReceivedByUserID],
 				Status:           r.Status,
+				AgeDays:          ageDays,
 				Settled:          settled,
 				CreatedAt:        r.CreatedAt,
 				URL:              itemURL,
@@ -604,6 +615,11 @@ type mcpSearchExpensesInput struct {
 	Payer          string `json:"payer,omitempty" jsonschema:"Optional payer user_id, email, or unique display name."`
 	Settled        *bool  `json:"settled,omitempty" jsonschema:"Optional filter: true for settled items only, false for open-cycle items only."`
 	IncludeRefunds *bool  `json:"include_refunds,omitempty" jsonschema:"Whether to include linked refunds (default true)."`
+	Untagged       *bool  `json:"untagged,omitempty" jsonschema:"Optional filter: true for items with no tags, false for items with at least one tag (mutually exclusive with tag when true)."`
+	HasReceipt     *bool  `json:"has_receipt,omitempty" jsonschema:"Optional filter: true for expenses with receipts, false without (excludes refunds)."`
+	RefundStatus   string `json:"refund_status,omitempty" jsonschema:"Optional filter: return matching refund items only (pending or confirmed)."`
+	Recurring      *bool  `json:"recurring,omitempty" jsonschema:"Optional filter: true for recurring items, false for non-recurring items."`
+	SplitMode      string `json:"split_mode,omitempty" jsonschema:"Optional filter: shared, personal, equal, exact, percent, shares, or itemized."`
 	SortBy         string `json:"sort_by,omitempty" jsonschema:"Optional sort order: \"date\" (default, newest first) or \"amount\" (highest group-currency amount first)."`
 	Limit          int    `json:"limit,omitempty" jsonschema:"Max items to return (default 25, max 100)."`
 	Cursor         string `json:"cursor,omitempty" jsonschema:"Opaque pagination cursor from a previous call."`
@@ -618,6 +634,11 @@ type mcpSearchExpenseFilter struct {
 	PayerRef       string
 	Settled        *bool
 	IncludeRefunds bool
+	Untagged       *bool
+	HasReceipt     *bool
+	RefundStatus   string
+	Recurring      *bool
+	SplitMode      string
 	SortBy         string
 	Limit          int
 	Cursor         *mcpCursorPayload
@@ -682,6 +703,7 @@ type mcpSearchItem struct {
 	SplitMode                    string                      `json:"split_mode,omitempty"`
 	Status                       string                      `json:"status,omitempty"`
 	RefundStatus                 string                      `json:"refund_status,omitempty"`
+	AgeDays                      *int                        `json:"age_days,omitempty"`
 	HasReceipt                   *bool                       `json:"has_receipt,omitempty"`
 	CommentCount                 *int                        `json:"comment_count,omitempty"`
 	RefundCount                  *int                        `json:"refund_count,omitempty"`
@@ -914,6 +936,30 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		includeRefunds = *in.IncludeRefunds
 	}
 
+	if in.Untagged != nil && *in.Untagged && strings.TrimSpace(in.Tag) != "" {
+		return mcpErrorResult("validation_error", "untagged=true and tag cannot be used together", nil)
+	}
+
+	refundStatus := strings.ToLower(strings.TrimSpace(in.RefundStatus))
+	if refundStatus != "" {
+		if refundStatus != string(ledger.RefundPending) && refundStatus != string(ledger.RefundConfirmed) {
+			return mcpErrorResult("validation_error", fmt.Sprintf("invalid refund_status %q: must be \"pending\" or \"confirmed\"", in.RefundStatus), nil)
+		}
+		if !includeRefunds {
+			return mcpErrorResult("validation_error", "refund_status cannot be used when include_refunds is false", nil)
+		}
+		if in.HasReceipt != nil {
+			return mcpErrorResult("validation_error", "refund_status cannot be used with has_receipt", nil)
+		}
+	}
+
+	splitMode := strings.ToLower(strings.TrimSpace(in.SplitMode))
+	if splitMode != "" {
+		if _, ok := mcpValidSearchSplitModes[splitMode]; !ok {
+			return mcpErrorResult("validation_error", fmt.Sprintf("invalid split_mode %q: must be one of shared, personal, equal, exact, percent, shares, itemized", in.SplitMode), nil)
+		}
+	}
+
 	filter := mcpSearchExpenseFilter{
 		Query:          strings.ToLower(strings.TrimSpace(in.Query)),
 		Category:       strings.Join(strings.Fields(in.Category), " "),
@@ -922,6 +968,11 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		PayerRef:       strings.TrimSpace(in.Payer),
 		Settled:        in.Settled,
 		IncludeRefunds: includeRefunds,
+		Untagged:       in.Untagged,
+		HasReceipt:     in.HasReceipt,
+		RefundStatus:   refundStatus,
+		Recurring:      in.Recurring,
+		SplitMode:      splitMode,
 		SortBy:         sortBy,
 		Limit:          normalizeMCPLimit(in.Limit),
 		Cursor:         cursor,
@@ -973,6 +1024,43 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 }
 
 var errMCPValidation = errors.New("validation error")
+
+var mcpValidSearchSplitModes = map[string]struct{}{
+	"shared":   {},
+	"personal": {},
+	"equal":    {},
+	"exact":    {},
+	"percent":  {},
+	"shares":   {},
+	"itemized": {},
+}
+
+func matchesMCPSplitModeFilter(itemSplitMode, filterSplitMode string) bool {
+	if filterSplitMode == "" {
+		return true
+	}
+	switch filterSplitMode {
+	case "personal":
+		return itemSplitMode == "personal"
+	case "shared":
+		return itemSplitMode != "personal"
+	default:
+		return itemSplitMode == filterSplitMode
+	}
+}
+
+func computePendingRefundAgeDays(refundDate string, now time.Time) *int {
+	parsed, err := time.Parse("2006-01-02", strings.TrimSpace(refundDate))
+	if err != nil {
+		return nil
+	}
+	todayUTC := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
+	days := int(todayUTC.Sub(parsed) / (24 * time.Hour))
+	if days < 0 {
+		days = 0
+	}
+	return &days
+}
 
 // searchGroupItemsMCPTx is the dedicated filter + keyset pagination helper enforcing Section 7.6.
 func (s *server) searchGroupItemsMCPTx(
@@ -1070,6 +1158,9 @@ func (s *server) searchGroupItemsMCPTx(
 		if !visible {
 			continue
 		}
+		if f.RefundStatus != "" {
+			continue
+		}
 		if f.Settled != nil && settled != *f.Settled {
 			continue
 		}
@@ -1082,12 +1173,29 @@ func (s *server) searchGroupItemsMCPTx(
 		if f.DateTo != "" && exp.ExpenseDate > f.DateTo {
 			continue
 		}
+		hasReceipt := exp.ReceiptUri.Valid && strings.TrimSpace(exp.ReceiptUri.String) != ""
+		if f.HasReceipt != nil && hasReceipt != *f.HasReceipt {
+			continue
+		}
+		var recRuleID string
+		if exp.RecurringRuleID.Valid {
+			recRuleID = strings.TrimSpace(exp.RecurringRuleID.String)
+		}
+		if f.Recurring != nil && (recRuleID != "") != *f.Recurring {
+			continue
+		}
+		if !matchesMCPSplitModeFilter(exp.SplitMode, f.SplitMode) {
+			continue
+		}
 		cat := canonicalCat(exp.Category)
 		expAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
 		if !matchesAnyCategorySlice(expAlloc, f.Category) {
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
+		if f.Untagged != nil && (len(tags) == 0) != *f.Untagged {
+			continue
+		}
 		if !matchesTagFilter(tags, f.Tag) {
 			continue
 		}
@@ -1124,13 +1232,8 @@ func (s *server) searchGroupItemsMCPTx(
 			origCurr = exp.OriginalCurrency.String
 		}
 
-		hasReceipt := exp.ReceiptUri.Valid && strings.TrimSpace(exp.ReceiptUri.String) != ""
 		commentCnt := len(commentsByExp[exp.ID])
 		refundCnt := activeRefundCountByExp[exp.ID]
-		var recRuleID string
-		if exp.RecurringRuleID.Valid {
-			recRuleID = strings.TrimSpace(exp.RecurringRuleID.String)
-		}
 
 		item := mcpSearchItem{
 			ItemType:            "expense",
@@ -1170,9 +1273,12 @@ func (s *server) searchGroupItemsMCPTx(
 		matched = append(matched, item)
 	}
 
-	if f.IncludeRefunds {
+	if f.IncludeRefunds && f.HasReceipt == nil {
 		for _, r := range dd.refundRows {
 			if r.DeletedAt.Valid {
+				continue
+			}
+			if f.RefundStatus != "" && r.Status != f.RefundStatus {
 				continue
 			}
 			settled := win.IsRefundSettledForCaller(r, nil)
@@ -1220,8 +1326,25 @@ func (s *server) searchGroupItemsMCPTx(
 			if f.Category != "" && (!parentVisible || !matchesAnyCategorySlice(rAlloc, f.Category)) {
 				continue
 			}
+			if f.Untagged != nil && (!parentVisible || (len(tags) == 0) != *f.Untagged) {
+				continue
+			}
 			if f.Tag != "" && (!parentVisible || !matchesTagFilter(tags, f.Tag)) {
 				continue
+			}
+			if f.Recurring != nil {
+				if !parentVisible {
+					continue
+				}
+				parentRec := parent.RecurringRuleID.Valid && strings.TrimSpace(parent.RecurringRuleID.String) != ""
+				if parentRec != *f.Recurring {
+					continue
+				}
+			}
+			if f.SplitMode != "" {
+				if !parentVisible || !matchesMCPSplitModeFilter(parent.SplitMode, f.SplitMode) {
+					continue
+				}
 			}
 			if f.Query != "" {
 				fields := []string{r.Description, r.Note}
@@ -1245,6 +1368,10 @@ func (s *server) searchGroupItemsMCPTx(
 			if parentVisible {
 				refBreakdown = formatMCPCategoryBreakdown(categorySlicesToDTO(rAlloc, cat), r.Currency)
 			}
+			var ageDays *int
+			if r.Status == string(ledger.RefundPending) {
+				ageDays = computePendingRefundAgeDays(r.RefundDate, now)
+			}
 			matched = append(matched, mcpSearchItem{
 				ItemType:          "refund",
 				CategoryBreakdown: refBreakdown,
@@ -1265,6 +1392,7 @@ func (s *server) searchGroupItemsMCPTx(
 				PaidByName:        members.Names[r.ReceivedByUserID],
 				Status:            r.Status,
 				RefundStatus:      r.Status,
+				AgeDays:           ageDays,
 				UserNetMinor:      userNet,
 				UserNetFormatted:  formatMCPSignedMoney(userNet, r.Currency),
 				Settled:           settled,
@@ -1428,7 +1556,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 
 		refunds := make([]map[string]any, 0, len(detail.Refunds))
 		for _, rf := range detail.Refunds {
-			refunds = append(refunds, map[string]any{
+			rfEntry := map[string]any{
 				"id":                  rf.ID,
 				"description":         rf.Description,
 				"refund_date":         rf.RefundDate,
@@ -1443,7 +1571,13 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 				"user_net_formatted":  formatMCPSignedMoney(rf.UserNetMinor, rf.Currency),
 				"credited_by_user":    rf.CreditedByUser,
 				"credits":             mcpRefundCreditsList(rf.CreditedByUser, rf.Currency, members),
-			})
+			}
+			if rf.Status == string(ledger.RefundPending) {
+				if ageDays := computePendingRefundAgeDays(rf.RefundDate, now); ageDays != nil {
+					rfEntry["age_days"] = *ageDays
+				}
+			}
+			refunds = append(refunds, rfEntry)
 		}
 
 		payload = map[string]any{

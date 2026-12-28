@@ -65,6 +65,26 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 		},
 		Annotations: fxAnnotations,
 	}, s.mcpGetFXRate)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "list_settlements",
+		Title:       "List Settlements",
+		Description: "Lists settlements recorded in a SplitLedger group (newest first) within the caller's MCP visibility window, including open settlements and the caller's latest settlement checkpoint. Supports optional date range, member filter, and cursor pagination.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id":  map[string]any{"type": "string", "description": "Group identifier."},
+				"date_from": map[string]any{"type": "string", "description": "Optional inclusive start date (YYYY-MM-DD)."},
+				"date_to":   map[string]any{"type": "string", "description": "Optional inclusive end date (YYYY-MM-DD)."},
+				"member":    map[string]any{"type": "string", "description": "Optional member user_id, email, unique display name, or \"me\"/\"self\"; matches settlements where the member is either sender or recipient."},
+				"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Max settlements to return (default 25)."},
+				"cursor":    map[string]any{"type": "string", "description": "Opaque pagination cursor from a previous call."},
+			},
+			"required":             []string{"group_id"},
+			"additionalProperties": false,
+		},
+		Annotations: mcpReadOnlyAnnotations("List Settlements"),
+	}, s.mcpListSettlements)
 }
 
 // ---------------------------------------------------------------------------
@@ -674,4 +694,198 @@ func (s *server) mcpGetFXRate(ctx context.Context, _ *mcp.CallToolRequest, in mc
 		"rate":           b.Rate,
 		"source":         b.Source,
 	})
+}
+
+// ---------------------------------------------------------------------------
+// 12. list_settlements
+// ---------------------------------------------------------------------------
+
+type mcpListSettlementsInput struct {
+	GroupID  string `json:"group_id" jsonschema:"Group identifier."`
+	DateFrom string `json:"date_from,omitempty" jsonschema:"Optional inclusive start date (YYYY-MM-DD)."`
+	DateTo   string `json:"date_to,omitempty" jsonschema:"Optional inclusive end date (YYYY-MM-DD)."`
+	Member   string `json:"member,omitempty" jsonschema:"Optional member user_id, email, unique display name, or me/self."`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Max settlements to return (default 25, max 100)."`
+	Cursor   string `json:"cursor,omitempty" jsonschema:"Opaque pagination cursor from a previous call."`
+}
+
+func (s *server) mcpListSettlements(ctx context.Context, _ *mcp.CallToolRequest, in mcpListSettlementsInput) (*mcp.CallToolResult, any, error) {
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+	var dateFrom, dateTo string
+	if strings.TrimSpace(in.DateFrom) != "" {
+		d, err := validateISODate(in.DateFrom)
+		if err != nil {
+			return mcpErrorResult("validation_error", "date_from: "+err.Error(), nil)
+		}
+		dateFrom = d
+	}
+	if strings.TrimSpace(in.DateTo) != "" {
+		d, err := validateISODate(in.DateTo)
+		if err != nil {
+			return mcpErrorResult("validation_error", "date_to: "+err.Error(), nil)
+		}
+		dateTo = d
+	}
+	if dateFrom != "" && dateTo != "" && dateFrom > dateTo {
+		return mcpErrorResult("validation_error", "date_from must not be after date_to", nil)
+	}
+
+	cursor, err := decodeMCPCursor(in.Cursor)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+	limit := normalizeMCPLimit(in.Limit)
+	memberRef := strings.TrimSpace(in.Member)
+	now := time.Now().UTC()
+
+	var payload map[string]any
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+		if err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		var memberFilterID string
+		if memberRef != "" {
+			m, err := resolveMCPGroupMember(members, memberRef, caller.ID)
+			if err != nil {
+				return fmt.Errorf("%w: member: %s", errMCPValidation, err.Error())
+			}
+			memberFilterID = m.ID
+		}
+
+		win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, caller.ID, now)
+		if err != nil {
+			return err
+		}
+		stRows, err := q.ListGroupSettlements(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+
+		matched := make([]sqlc.Settlement, 0, len(stRows))
+		for _, st := range stRows {
+			// Enforce Section 7.6 visibility window with exact delete_settlement parity: open
+			// settlements, settlements dated or created within the rolling day floor, or the
+			// caller's latest checkpoint settlement.
+			isLatestCP := win.callerLatestCP != nil && st.ID == win.callerLatestCP.SettlementID
+			recentlyCreated := len(st.CreatedAt) >= 10 && st.CreatedAt[:10] >= win.rollingCutoffDate
+			if !win.IsSettlementVisible(st) && !recentlyCreated && !isLatestCP {
+				continue
+			}
+			if dateFrom != "" && st.SettledDate < dateFrom {
+				continue
+			}
+			if dateTo != "" && st.SettledDate > dateTo {
+				continue
+			}
+			if memberFilterID != "" && st.FromUserID != memberFilterID && st.ToUserID != memberFilterID {
+				continue
+			}
+			matched = append(matched, st)
+		}
+
+		slices.SortFunc(matched, func(a, b sqlc.Settlement) int {
+			if a.SettledDate != b.SettledDate {
+				return strings.Compare(b.SettledDate, a.SettledDate)
+			}
+			if a.CreatedAt != b.CreatedAt {
+				return strings.Compare(b.CreatedAt, a.CreatedAt)
+			}
+			return strings.Compare(b.ID, a.ID)
+		})
+
+		totalCount := len(matched)
+		start := 0
+		if cursor != nil {
+			start = totalCount
+			for i, st := range matched {
+				if cmpMCPKeyset(st.SettledDate, st.CreatedAt, st.ID, cursor) < 0 {
+					start = i
+					break
+				}
+			}
+		}
+
+		pageItems := make([]map[string]any, 0, limit)
+		hasMore := false
+		nextCursor := ""
+		if start < totalCount {
+			end := start + limit
+			if end < totalCount {
+				hasMore = true
+				last := matched[end-1]
+				nextCursor = encodeMCPCursor(last.SettledDate, last.CreatedAt, last.ID)
+			} else {
+				end = totalCount
+			}
+			for _, st := range matched[start:end] {
+				isLatestCP := win.callerLatestCP != nil && st.ID == win.callerLatestCP.SettlementID
+				itemURL := mcpGroupLedgerURL(s.publicURL, group.ID)
+				if cp, ok := win.settledCPByStUser[st.ID][caller.ID]; ok && cp.ID != "" {
+					if deep := mcpSettlementURL(s.publicURL, group.ID, cp.ID); deep != "" {
+						itemURL = deep
+					}
+				}
+				entry := map[string]any{
+					"id":                   st.ID,
+					"date":                 st.SettledDate,
+					"from_user_id":         st.FromUserID,
+					"from_member":          members.Names[st.FromUserID],
+					"to_user_id":           st.ToUserID,
+					"to_member":            members.Names[st.ToUserID],
+					"amount_minor":         st.AmountMinor,
+					"currency":             st.Currency,
+					"amount_formatted":     formatMCPMoney(st.AmountMinor, st.Currency),
+					"method":               st.Method,
+					"note":                 st.Note,
+					"settled":              win.IsSettlementSettledForCaller(st),
+					"is_latest_checkpoint": isLatestCP,
+					"created_at":           st.CreatedAt,
+					"url":                  itemURL,
+				}
+				if st.OriginalAmountMinor.Valid {
+					origCurr := st.OriginalCurrency.String
+					entry["original_amount_minor"] = st.OriginalAmountMinor.Int64
+					entry["original_currency"] = origCurr
+					entry["original_amount_formatted"] = formatMCPMoney(st.OriginalAmountMinor.Int64, origCurr)
+					entry["fx_rate"] = st.FxRate.String
+					entry["fx_rate_date"] = st.FxRateDate.String
+					entry["fx_source"] = st.FxSource
+				}
+				pageItems = append(pageItems, entry)
+			}
+		}
+
+		payload = map[string]any{
+			"group_id":    group.ID,
+			"group_name":  group.Name,
+			"settlements": pageItems,
+			"total_count": totalCount,
+			"has_more":    hasMore,
+			"next_cursor": nextCursor,
+			"mcp_window":  win.Meta(),
+			"url":         mcpGroupLedgerURL(s.publicURL, group.ID),
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errMCPValidation) {
+			return mcpErrorResult("validation_error", strings.TrimPrefix(err.Error(), errMCPValidation.Error()+": "), nil)
+		}
+		var statusErr interface{ GetStatus() int }
+		if errors.As(err, &statusErr) {
+			return mcpFromHumaError(err)
+		}
+		log.Printf("mcp list_settlements failed: %v", err)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list settlements")
+	}
+
+	return mcpJSONResult(payload)
 }
