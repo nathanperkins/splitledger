@@ -1,5 +1,6 @@
 import type {
   DefaultSplitConfigDTO,
+  ExpenseDetailDTO,
   ExpenseItemDTO,
   GroupMemberDTO,
 } from '../api/client.ts';
@@ -9,7 +10,9 @@ import {
   currencyExponent,
   formatMinor,
   formatNum,
+  isSupportedCurrency,
   minorToInputValue,
+  normalizeCurrency,
   parseDecimalToMinor,
   parseSignedDecimalToMinor,
 } from './money.ts';
@@ -808,3 +811,195 @@ export function compileSplitDraft(
     breakdown,
   };
 }
+
+/**
+ * Rebuilds a SplitDraftState from a persisted ExpenseDetailDTO.
+ * Pass `stripItemIds: true` when duplicating so server item IDs are never reused.
+ */
+export function buildSavedSplitDraft(
+  expense: Pick<
+    ExpenseDetailDTO,
+    'split_mode' | 'splits' | 'items' | 'tax_minor' | 'tip_minor' | 'amount_minor'
+  >,
+  members: GroupMemberDTO[],
+  primaryCur: string,
+  options: { stripItemIds?: boolean; skipItems?: boolean } = {},
+): SplitDraftState {
+  const rawMode = expense.split_mode as SplitMode;
+  const mode: SplitMode = options.skipItems && rawMode === 'itemized' ? 'equal' : rawMode;
+  const percents: Record<string, number> = {};
+  const shares: Record<string, number> = {};
+  const exacts: Record<string, number> = {};
+  const participants: string[] = [];
+  for (const sp of expense.splits) {
+    participants.push(sp.user_id);
+    if (mode === 'percent') {
+      percents[sp.user_id] = sp.share_value;
+    } else if (mode === 'shares') {
+      shares[sp.user_id] = sp.share_value;
+    } else if (mode === 'exact') {
+      exacts[sp.user_id] = sp.owed_minor;
+    }
+  }
+  const items = options.skipItems ? undefined : expense.items;
+  const draft = createInitialSplitDraft(members, mode, {
+    participants: mode === 'equal' && participants.length > 0 ? participants : undefined,
+    percents: mode === 'percent' ? percents : undefined,
+    shares: mode === 'shares' ? shares : undefined,
+    exacts: mode === 'exact' ? exacts : undefined,
+    items,
+    taxMinor: options.skipItems ? 0 : expense.tax_minor,
+    tipMinor: options.skipItems ? 0 : expense.tip_minor,
+    amountMinor: expense.amount_minor,
+    currency: primaryCur,
+  });
+  if (options.stripItemIds && draft.items.length > 0) {
+    const memberIdSet = new Set(members.map((m) => m.id));
+    const nonce = Date.now();
+    return {
+      ...draft,
+      items: draft.items.map((it, idx) => ({
+        ...it,
+        id: undefined,
+        key: `dup-item-${nonce}-${idx}`,
+        assignedUserIds: it.assignedUserIds.filter((id) => memberIdSet.has(id)),
+      })),
+    };
+  }
+  return draft;
+}
+
+export interface DuplicateExpensePrefill {
+  payee: string;
+  description: string;
+  expenseDate: string;
+  currency: string;
+  isForeign: boolean;
+  amountDollars: string;
+  paidBy: string;
+  category: string;
+  icon: string;
+  tagsText: string;
+  metadata: Record<string, string>;
+  splitDraft: SplitDraftState;
+  overrideSplit: boolean;
+  openMoreOptions: boolean;
+}
+
+/**
+ * Builds an AddExpenseDialog prefill from an existing expense.
+ * Keeps original payer, resets date to today, preserves foreign currency/amount without
+ * copying historical FX rates, strips server line-item IDs, and excludes comments/refunds/
+ * receipts/recurring links (handled by the dialog defaults).
+ */
+export function buildDuplicateExpenseDraft(
+  expense: Pick<
+    ExpenseDetailDTO,
+    | 'payee'
+    | 'description'
+    | 'paid_by_user_id'
+    | 'category'
+    | 'icon'
+    | 'tags'
+    | 'metadata'
+    | 'amount_minor'
+    | 'original_currency'
+    | 'original_amount_minor'
+    | 'split_mode'
+    | 'splits'
+    | 'items'
+    | 'tax_minor'
+    | 'tip_minor'
+  >,
+  group: {
+    currency: string;
+    members: GroupMemberDTO[];
+    categories: string[];
+    defaultSplitMode: 'equal' | 'percent' | 'shares';
+    defaultSplitConfig: DefaultSplitConfigDTO;
+    defaultSplitLabel: string;
+  },
+  fallbackUserId: string,
+  todayDate: string,
+): DuplicateExpensePrefill {
+  const groupCurrency = normalizeCurrency(group.currency);
+  const origCurRaw = expense.original_currency?.trim() ?? '';
+  const isForeign =
+    isSupportedCurrency(origCurRaw) &&
+    origCurRaw.toUpperCase() !== groupCurrency &&
+    expense.original_amount_minor != null &&
+    expense.original_amount_minor > 0;
+  const currency = isForeign ? normalizeCurrency(origCurRaw) : groupCurrency;
+  const amountDollars = isForeign
+    ? minorToInputValue(expense.original_amount_minor!, currency)
+    : minorToInputValue(expense.amount_minor, groupCurrency);
+
+  const memberIds = new Set(group.members.map((m) => m.id));
+  const paidBy = memberIds.has(expense.paid_by_user_id)
+    ? expense.paid_by_user_id
+    : fallbackUserId;
+
+  const trimmedCat = (expense.category ?? '').trim();
+  const matchedCategory = trimmedCat
+    ? (group.categories.find((c) => c.toLowerCase() === trimmedCat.toLowerCase()) ?? '')
+    : '';
+
+  const splitDraft = buildSavedSplitDraft(expense, group.members, groupCurrency, {
+    stripItemIds: true,
+    skipItems: isForeign,
+  });
+
+  // Drop archived or redundant parent-matching item categories so POST /expenses stays valid.
+  const catLookup = new Map(group.categories.map((c) => [c.toLowerCase(), c]));
+  const cleanedItems = splitDraft.items.map((it) => {
+    const ic = (it.category ?? '').trim();
+    if (!ic) {
+      return it;
+    }
+    const resolved = catLookup.get(ic.toLowerCase());
+    if (!resolved) {
+      return { ...it, category: '' };
+    }
+    if (
+      it.allocationMode !== 'proportional' &&
+      matchedCategory &&
+      resolved.toLowerCase() === matchedCategory.toLowerCase()
+    ) {
+      return { ...it, category: '' };
+    }
+    return { ...it, category: resolved };
+  });
+  const finalSplitDraft: SplitDraftState = { ...splitDraft, items: cleanedItems };
+
+  const groupDefault: GroupDefaultSplitSpec = {
+    mode: group.defaultSplitMode,
+    config: group.defaultSplitConfig,
+    label: group.defaultSplitLabel,
+  };
+  const overrideSplit =
+    finalSplitDraft.mode === 'itemized' ||
+    finalSplitDraft.mode === 'exact' ||
+    finalSplitDraft.mode === 'personal' ||
+    !isDraftMatchingGroupDefault(finalSplitDraft, group.members, groupDefault);
+
+  const hasItems =
+    !isForeign && (finalSplitDraft.mode === 'itemized' || Boolean(finalSplitDraft.includeItems));
+
+  return {
+    payee: expense.payee ?? '',
+    description: expense.description ?? '',
+    expenseDate: todayDate,
+    currency,
+    isForeign,
+    amountDollars,
+    paidBy,
+    category: matchedCategory,
+    icon: expense.icon ?? '',
+    tagsText: (expense.tags ?? []).join(', '),
+    metadata: { ...(expense.metadata ?? {}) },
+    splitDraft: finalSplitDraft,
+    overrideSplit,
+    openMoreOptions: hasItems || (isForeign && finalSplitDraft.mode === 'exact'),
+  };
+}
+

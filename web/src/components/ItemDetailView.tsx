@@ -49,6 +49,7 @@ import {
 import { UserAvatar } from './UserAvatar';
 import { ModalDialog } from './ModalDialog';
 import {
+  buildSavedSplitDraft,
   compileSplitDraft,
   computeItemizedGrandTotalMinor,
   createInitialSplitDraft,
@@ -57,7 +58,6 @@ import {
   switchSplitDraftMode,
   type GroupDefaultSplitSpec,
   type SplitDraftState,
-  type SplitMode,
 } from './SplitEditor';
 import { parseTagsText, TagsAutocompleteInput } from './TagsAutocompleteInput';
 
@@ -79,6 +79,7 @@ interface ItemDetailViewProps {
   currentUserName: string;
   backLabel?: string;
   onBack: () => void;
+  onDuplicate?: (expense: ExpenseDetailDTO) => void;
   onOpenRecurring?: (ruleId: string) => void;
   onMutated: () => void;
 }
@@ -311,6 +312,7 @@ export function ItemDetailView({
   currentUserName,
   backLabel = 'Back to Ledger',
   onBack,
+  onDuplicate,
   onOpenRecurring,
   onMutated,
 }: ItemDetailViewProps) {
@@ -502,38 +504,6 @@ export function ItemDetailView({
     setPreviewNote('');
   };
 
-  const buildSavedSplitDraft = (
-    expense: ExpenseDetailDTO,
-    primaryCur: SupportedCurrency,
-  ): SplitDraftState => {
-    const mode = expense.split_mode as SplitMode;
-    const percents: Record<string, number> = {};
-    const shares: Record<string, number> = {};
-    const exacts: Record<string, number> = {};
-    const participants: string[] = [];
-    for (const sp of expense.splits) {
-      participants.push(sp.user_id);
-      if (mode === 'percent') {
-        percents[sp.user_id] = sp.share_value;
-      } else if (mode === 'shares') {
-        shares[sp.user_id] = sp.share_value;
-      } else if (mode === 'exact') {
-        exacts[sp.user_id] = sp.owed_minor;
-      }
-    }
-    return createInitialSplitDraft(members, mode, {
-      participants: mode === 'equal' && participants.length > 0 ? participants : undefined,
-      percents: mode === 'percent' ? percents : undefined,
-      shares: mode === 'shares' ? shares : undefined,
-      exacts: mode === 'exact' ? exacts : undefined,
-      items: expense.items,
-      taxMinor: expense.tax_minor,
-      tipMinor: expense.tip_minor,
-      amountMinor: expense.amount_minor,
-      currency: primaryCur,
-    });
-  };
-
   const startEdit = () => {
     if (!detail) {
       return;
@@ -562,7 +532,7 @@ export function ItemDetailView({
     const nextIcon = detail.icon ?? '';
     const nextTags = detail.tags.join(', ');
     const nextMetadataPairs = createMetadataPairsFromRecord(detail.metadata);
-    const nextSplit = buildSavedSplitDraft(detail, primaryCur);
+    const nextSplit = buildSavedSplitDraft(detail, members, primaryCur);
     setEditPayee(nextPayee);
     setEditDesc(nextDesc);
     setEditDate(nextDate);
@@ -1391,6 +1361,15 @@ export function ItemDetailView({
                     Add Refund
                   </button>
                 )}
+                {!isDeleted && onDuplicate && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onDuplicate(detail)}
+                  >
+                    Duplicate
+                  </button>
+                )}
                 {!isDeleted && (
                   <button
                     type="button"
@@ -1447,7 +1426,7 @@ export function ItemDetailView({
                       const snapSplits = snap.splits ?? {};
                       let nextSplit: SplitDraftState | null = null;
                       if (detail.split_mode !== 'exact') {
-                        const savedDraft = buildSavedSplitDraft(detail, groupCurrency);
+                        const savedDraft = buildSavedSplitDraft(detail, members, groupCurrency);
                         const compiledSaved = compileSplitDraft(
                           savedDraft,
                           members,
