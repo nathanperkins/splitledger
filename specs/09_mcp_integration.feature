@@ -174,8 +174,8 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
   Scenario: Write tool annotations, idempotent restore_expenses, and audit trail
     Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
     When Gemini inspects MCP tool annotations
-    Then read tools have readOnlyHint true and write tools "add_expenses", "update_expenses", "delete_expenses", "add_refunds", "update_refunds", "delete_refunds", "record_settlement", "delete_settlement", "confirm_recurring_bill", "skip_recurring_bill", "create_recurring_bills", "update_recurring_bills", "stop_recurring_bills", "link_expenses_to_recurring_bill", "unlink_expenses_from_recurring_bill", "update_group_categories", and "add_comments" have destructiveHint true
-    And idempotent write tools "restore_expenses", "update_group_categories", "update_recurring_bills", "link_expenses_to_recurring_bill", and "unlink_expenses_from_recurring_bill" have idempotentHint true
+    Then read tools have readOnlyHint true and write tools "add_expenses", "update_expenses", "delete_expenses", "add_refunds", "update_refunds", "delete_refunds", "record_settlement", "delete_settlement", "confirm_recurring_bill", "skip_recurring_bill", "create_recurring_bills", "update_recurring_bills", "stop_recurring_bills", "link_expenses_to_recurring_bill", "unlink_expenses_from_recurring_bill", "update_group_categories", "add_comments", and "merge_tags" have destructiveHint true
+    And idempotent write tools "restore_expenses", "update_group_categories", "update_recurring_bills", "link_expenses_to_recurring_bill", "unlink_expenses_from_recurring_bill", and "merge_tags" have idempotentHint true
     And "restore_expenses" has destructiveHint false and idempotentHint true
     When "Alex" creates an expense via "add_expenses", soft-deletes it via "delete_expenses", restores it twice via "restore_expenses"
     Then both restore calls succeed without error, the expense is active, and the actions appear in the group's activity log attributed to "Alex"
