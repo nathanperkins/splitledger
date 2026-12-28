@@ -14,6 +14,7 @@ export type ActivityGroupActionBucket =
   | 'refund_updated'
   | 'refund_deleted'
   | 'refund_restored'
+  | 'refund_converted'
   | 'comment_created'
   | 'recurring_created'
   | 'recurring_linked'
@@ -120,6 +121,12 @@ const ACTION_BUCKET_META: Readonly<Record<ActivityGroupActionBucket, ActionBucke
     verb: 'restored',
     nounPlural: 'refunds',
   },
+  refund_converted: {
+    label: 'refund converted',
+    badgeClass: 'badge-accent',
+    verb: 'converted',
+    nounPlural: 'expenses to refunds',
+  },
   comment_created: {
     label: 'comment',
     badgeClass: '',
@@ -197,6 +204,7 @@ export function actionBadgeClass(action: string): string {
     case 'invite_created':
     case 'member_merged':
     case 'imported':
+    case 'refund_converted':
       return 'badge-accent';
     default:
       return '';
@@ -229,6 +237,8 @@ export function getGroupableActionBucket(
         return 'refund_deleted';
       case 'refund_restored':
         return 'refund_restored';
+      case 'refund_converted':
+        return 'refund_converted';
       case 'recurring_linked':
         return 'recurring_linked';
       case 'recurring_unlinked':
@@ -253,6 +263,8 @@ export function getGroupableActionBucket(
       case 'refund_restored':
       case 'restored':
         return 'refund_restored';
+      case 'refund_converted':
+        return 'refund_converted';
       default:
         return null;
     }

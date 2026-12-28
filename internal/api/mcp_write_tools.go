@@ -1744,6 +1744,7 @@ func (s *server) mcpRestoreExpenses(ctx context.Context, _ *mcp.CallToolRequest,
 			}
 			var statusErr huma.StatusError
 			if errors.As(err, &statusErr) && statusErr.GetStatus() == 409 {
+				origErr := err
 				// Treat already-active expense as a clean idempotent success, re-checking visibility atomically.
 				var (
 					detail             ExpenseDetailDTO
@@ -1776,6 +1777,9 @@ func (s *server) mcpRestoreExpenses(ctx context.Context, _ *mcp.CallToolRequest,
 						meta := win.Meta()
 						fallbackOutsideWin = &meta
 						return errMCPOutsideWindow
+					}
+					if exp.DeletedAt.Valid {
+						return origErr
 					}
 					d, dErr := s.loadExpenseDetailTx(ctx, q, group.ID, exp.ID, caller.ID)
 					if dErr != nil {

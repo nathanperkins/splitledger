@@ -34,6 +34,7 @@ import { buildExpenseDiffLines } from '../lib/expenseDiff';
 import { formatExpenseTitle, formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { AddRefundDialog } from './AddRefundDialog';
 import { ConfirmDialog, DiscardChangesDialog } from './ConfirmDialog';
+import { ConvertToRefundDialog } from './ConvertToRefundDialog';
 import { CopyLinkButton } from './CopyLinkButton';
 import { CreateRecurringDialog } from './CreateRecurringDialog';
 import { EmojiField } from './EmojiPicker';
@@ -81,6 +82,7 @@ interface ItemDetailViewProps {
   onBack: () => void;
   onDuplicate?: (expense: ExpenseDetailDTO) => void;
   onOpenRecurring?: (ruleId: string) => void;
+  onConvertedToRefund?: (parentExpenseId: string, refundId?: string) => void;
   onMutated: () => void;
 }
 
@@ -314,6 +316,7 @@ export function ItemDetailView({
   onBack,
   onDuplicate,
   onOpenRecurring,
+  onConvertedToRefund,
   onMutated,
 }: ItemDetailViewProps) {
   const [detail, setDetail] = useState<ExpenseDetailDTO | null>(null);
@@ -387,6 +390,7 @@ export function ItemDetailView({
   const [confirmDeleteExpenseOpen, setConfirmDeleteExpenseOpen] = useState(false);
   const [deleteExpenseError, setDeleteExpenseError] = useState('');
   const [addRefundOpen, setAddRefundOpen] = useState(false);
+  const [convertToRefundOpen, setConvertToRefundOpen] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [receiptImgError, setReceiptImgError] = useState(false);
   const [mutatingRefundIds, setMutatingRefundIds] = useState<Set<string>>(() => new Set());
@@ -434,6 +438,7 @@ export function ItemDetailView({
     setConfirmUnlinkRuleOpen(false);
     setUnlinkRuleError('');
     setAddRefundOpen(false);
+    setConvertToRefundOpen(false);
     setCreateRecurringOpen(false);
     setRecurringPickerOpen(false);
     setLastLinkedRule(null);
@@ -1016,11 +1021,15 @@ export function ItemDetailView({
   }
 
   const isDeleted = Boolean(detail.deleted_at);
+  const convertedRefundId = (detail.metadata?.converted_to_refund_id ?? '').trim();
+  const convertedParentExpenseId = (detail.metadata?.converted_to_parent_expense_id ?? '').trim();
   const hasFullRefund = detail.refunds.some((r) => r.mode === 'full');
   const totalRefundedMinor = detail.refunds.reduce((sum, r) => sum + r.amount_minor, 0);
   const isFullyRefunded =
     hasFullRefund || (detail.amount_minor > 0 && totalRefundedMinor >= detail.amount_minor);
-  const metadataEntries = Object.entries(detail.metadata);
+  const metadataEntries = Object.entries(detail.metadata).filter(
+    ([k]) => k !== 'converted_to_refund_id' && k !== 'converted_to_parent_expense_id',
+  );
   const fxBadge = formatForeignBadge(
     detail.original_amount_minor,
     detail.original_currency,
@@ -1266,6 +1275,15 @@ export function ItemDetailView({
                         {mutatingRecurringLink ? 'Unlinking…' : 'Unlink'}
                       </button>
                     )}
+                    {!isDeleted && detail.refunds.length === 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setConvertToRefundOpen(true)}
+                      >
+                        <span aria-hidden="true">↩</span> Convert to refund
+                      </button>
+                    )}
                   </>
                 ) : !linkedRuleId && !recurringPickerOpen ? (
                     <>
@@ -1288,6 +1306,15 @@ export function ItemDetailView({
                       >
                         <span aria-hidden="true">🔁</span> Make recurring
                       </button>
+                      {detail.refunds.length === 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setConvertToRefundOpen(true)}
+                        >
+                          <span aria-hidden="true">↩</span> Convert to refund
+                        </button>
+                      )}
                     </>
                   ) : (
                     <div className="item-recurring-picker">
@@ -1350,7 +1377,7 @@ export function ItemDetailView({
               </div>
             )}
 
-            {!isEditing && (
+            {!isEditing && !(isDeleted && convertedRefundId) && (
               <div className="detail-actions">
                 {!isDeleted && !isFullyRefunded && (
                   <button
@@ -1402,6 +1429,30 @@ export function ItemDetailView({
             )}
           </div>
         </header>
+
+        {isDeleted && convertedRefundId && (
+          <div className="alert" role="status">
+            This expense was converted into a linked refund (
+            <span className="mono">{convertedRefundId}</span>) and cannot be restored.
+            {convertedParentExpenseId && (
+              <>
+                {' '}
+                <a
+                  href={`/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(convertedParentExpenseId)}?refund=${encodeURIComponent(convertedRefundId)}`}
+                  className="convert-refund-parent-link"
+                  onClick={(e) => {
+                    if (onConvertedToRefund && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onConvertedToRefund(convertedParentExpenseId, convertedRefundId);
+                    }
+                  }}
+                >
+                  View linked refund on parent expense →
+                </a>
+              </>
+            )}
+          </div>
+        )}
 
         {actionError && (
           <div className="alert alert-danger" role="alert">
@@ -2200,7 +2251,8 @@ export function ItemDetailView({
               const toneClass =
                 h.event === 'settled' ||
                 h.event === 'refund_confirmed' ||
-                h.event === 'refund_restored'
+                h.event === 'refund_restored' ||
+                h.event === 'refund_converted'
                   ? 'tone-pos'
                   : h.event === 'edited' ||
                       h.event === 'refund_created' ||
@@ -2313,6 +2365,23 @@ export function ItemDetailView({
           setAddRefundOpen(false);
           onMutated();
           void refreshDetail();
+        }}
+      />
+
+      <ConvertToRefundDialog
+        open={convertToRefundOpen && !isDeleted && detail.refunds.length === 0}
+        onClose={() => setConvertToRefundOpen(false)}
+        groupId={groupId}
+        expense={detail}
+        members={members}
+        onConverted={(result) => {
+          setConvertToRefundOpen(false);
+          onMutated();
+          if (onConvertedToRefund) {
+            onConvertedToRefund(result.parent_expense_id, result.refund_id || undefined);
+          } else {
+            void refreshDetail();
+          }
         }}
       />
 

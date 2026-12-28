@@ -384,6 +384,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/expenses/{expenseId}/convert-to-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert reverse expense to linked refund
+         * @description Converts a standalone reverse expense into a confirmed linked refund on a parent expense. Swaps historical snapshots in place for settled expenses with zero balance impact and emits zero adjustments. Supports dry_run preview.
+         */
+        post: operations["convert-expense-to-refund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/expenses/{expenseId}/convert-to-refund/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List candidate parent expenses for refund conversion
+         * @description Evaluates a reverse expense's eligibility and returns ranked active same-currency parent expense candidates with remaining refundable capacity.
+         */
+        get: operations["list-convert-to-refund-candidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/expenses/{expenseId}/preview-edit": {
         parameters: {
             query?: never;
@@ -1532,6 +1572,97 @@ export interface components {
             readonly $schema?: string;
             expense: components["schemas"]["ExpenseDetailDTO"];
             rule: components["schemas"]["RecurringRuleDTO"];
+        };
+        ConvertExpenseToRefundInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ConvertExpenseToRefundInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description When true, validate and preview the conversion without modifying the database */
+            dry_run?: boolean;
+            /** @description Optional note override (max 500 characters; defaults to auto-built note preserving Splitwise ID, FX metadata, and comments) */
+            note?: string;
+            /** @description Active parent expense ID to attach the converted refund to */
+            parent_expense_id: string;
+            /** @description When true, convert using minimal net transfer amount instead of gross expense amount */
+            use_minimal_form?: boolean;
+        };
+        ConvertExpenseToRefundResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ConvertExpenseToRefundResponse.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            amount_minor: number;
+            checkpoint_ids: string[] | null;
+            converted_expense_id: string;
+            credited_by_user: {
+                [key: string]: number;
+            };
+            currency: string;
+            dry_run: boolean;
+            is_settled: boolean;
+            minimal_form_available: boolean;
+            minimal_form_required: boolean;
+            /** @enum {string} */
+            mode: "full" | "proportional" | "custom";
+            note: string;
+            parent_expense_id: string;
+            received_by_name: string;
+            received_by_user_id: string;
+            refund?: components["schemas"]["RefundDTO"];
+            refund_id: string;
+            /** Format: int64 */
+            snapshot_count: number;
+            use_minimal_form: boolean;
+            used_minimal_form: boolean;
+            warnings: string[] | null;
+        };
+        ConvertRefundCandidateDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            category: string;
+            /** @enum {string} */
+            confidence: "high" | "medium" | "low" | "none";
+            description: string;
+            eligible: boolean;
+            expense_date: string;
+            expense_id: string;
+            ineligible_reason?: string;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            payee: string;
+            /** Format: int64 */
+            proposed_amount_minor: number;
+            /** @enum {string} */
+            proposed_mode: "full" | "proportional" | "custom";
+            /** Format: int64 */
+            remaining_refundable_minor: number;
+            signals: string[] | null;
+            used_minimal_form: boolean;
+            warnings: string[] | null;
+        };
+        ConvertRefundCandidatesResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ConvertRefundCandidatesResponse.json
+             */
+            readonly $schema?: string;
+            candidates: components["schemas"]["ConvertRefundCandidateDTO"][] | null;
+            default_note: string;
+            is_settled: boolean;
+            proposed_received_by_name: string;
+            proposed_received_by_user_id: string;
+            reverse_expense_eligible: boolean;
+            reverse_expense_id: string;
+            reverse_ineligible_reasons: string[] | null;
+            /** Format: int64 */
+            snapshot_count: number;
         };
         CreateCommentInputBody: {
             /**
@@ -4468,6 +4599,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExpenseCommentDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "convert-expense-to-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Reverse expense identifier to convert */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConvertExpenseToRefundInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConvertExpenseToRefundResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-convert-to-refund-candidates": {
+        parameters: {
+            query?: {
+                /** @description Optional search text matching payee, description, category, date, or amount */
+                q?: string;
+                /** @description When true, only return candidates paid by a different member than the reverse expense */
+                opposite_payer?: boolean;
+                /** @description Maximum number of candidates to return (1-50, default 25) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Reverse expense identifier to convert */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConvertRefundCandidatesResponse"];
                 };
             };
             /** @description Error */

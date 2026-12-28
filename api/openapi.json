@@ -924,6 +924,329 @@
         ],
         "type": "object"
       },
+      "ConvertExpenseToRefundInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ConvertExpenseToRefundInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "When true, validate and preview the conversion without modifying the database",
+            "type": "boolean"
+          },
+          "note": {
+            "description": "Optional note override (max 500 characters; defaults to auto-built note preserving Splitwise ID, FX metadata, and comments)",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "parent_expense_id": {
+            "description": "Active parent expense ID to attach the converted refund to",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "use_minimal_form": {
+            "description": "When true, convert using minimal net transfer amount instead of gross expense amount",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "parent_expense_id"
+        ],
+        "type": "object"
+      },
+      "ConvertExpenseToRefundResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ConvertExpenseToRefundResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checkpoint_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "converted_expense_id": {
+            "type": "string"
+          },
+          "credited_by_user": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "is_settled": {
+            "type": "boolean"
+          },
+          "minimal_form_available": {
+            "type": "boolean"
+          },
+          "minimal_form_required": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "full",
+              "proportional",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "parent_expense_id": {
+            "type": "string"
+          },
+          "received_by_name": {
+            "type": "string"
+          },
+          "received_by_user_id": {
+            "type": "string"
+          },
+          "refund": {
+            "$ref": "#/components/schemas/RefundDTO"
+          },
+          "refund_id": {
+            "type": "string"
+          },
+          "snapshot_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "use_minimal_form": {
+            "type": "boolean"
+          },
+          "used_minimal_form": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "dry_run",
+          "refund_id",
+          "parent_expense_id",
+          "converted_expense_id",
+          "amount_minor",
+          "currency",
+          "mode",
+          "received_by_user_id",
+          "received_by_name",
+          "credited_by_user",
+          "use_minimal_form",
+          "used_minimal_form",
+          "minimal_form_available",
+          "minimal_form_required",
+          "is_settled",
+          "snapshot_count",
+          "checkpoint_ids",
+          "note",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "ConvertRefundCandidateDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none"
+            ],
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "ineligible_reason": {
+            "type": "string"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          },
+          "proposed_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "proposed_mode": {
+            "enum": [
+              "full",
+              "proportional",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "remaining_refundable_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "signals": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "used_minimal_form": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expense_id",
+          "payee",
+          "description",
+          "category",
+          "expense_date",
+          "paid_by_user_id",
+          "paid_by_name",
+          "amount_minor",
+          "remaining_refundable_minor",
+          "eligible",
+          "proposed_amount_minor",
+          "proposed_mode",
+          "used_minimal_form",
+          "warnings",
+          "confidence",
+          "signals"
+        ],
+        "type": "object"
+      },
+      "ConvertRefundCandidatesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ConvertRefundCandidatesResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ConvertRefundCandidateDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "default_note": {
+            "type": "string"
+          },
+          "is_settled": {
+            "type": "boolean"
+          },
+          "proposed_received_by_name": {
+            "type": "string"
+          },
+          "proposed_received_by_user_id": {
+            "type": "string"
+          },
+          "reverse_expense_eligible": {
+            "type": "boolean"
+          },
+          "reverse_expense_id": {
+            "type": "string"
+          },
+          "reverse_ineligible_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "snapshot_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reverse_expense_id",
+          "reverse_expense_eligible",
+          "reverse_ineligible_reasons",
+          "is_settled",
+          "snapshot_count",
+          "proposed_received_by_user_id",
+          "proposed_received_by_name",
+          "default_note",
+          "candidates"
+        ],
+        "type": "object"
+      },
       "CreateCommentInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -8601,6 +8924,160 @@
         "summary": "Add expense comment",
         "tags": [
           "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/{expenseId}/convert-to-refund": {
+      "post": {
+        "description": "Converts a standalone reverse expense into a confirmed linked refund on a parent expense. Swaps historical snapshots in place for settled expenses with zero balance impact and emits zero adjustments. Supports dry_run preview.",
+        "operationId": "convert-expense-to-refund",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Reverse expense identifier to convert",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Reverse expense identifier to convert",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertExpenseToRefundInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertExpenseToRefundResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Convert reverse expense to linked refund",
+        "tags": [
+          "Refunds"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/{expenseId}/convert-to-refund/candidates": {
+      "get": {
+        "description": "Evaluates a reverse expense's eligibility and returns ranked active same-currency parent expense candidates with remaining refundable capacity.",
+        "operationId": "list-convert-to-refund-candidates",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Reverse expense identifier to convert",
+            "in": "path",
+            "name": "expenseId",
+            "required": true,
+            "schema": {
+              "description": "Reverse expense identifier to convert",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional search text matching payee, description, category, date, or amount",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Optional search text matching payee, description, category, date, or amount",
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "description": "When true, only return candidates paid by a different member than the reverse expense",
+            "explode": false,
+            "in": "query",
+            "name": "opposite_payer",
+            "schema": {
+              "default": true,
+              "description": "When true, only return candidates paid by a different member than the reverse expense",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Maximum number of candidates to return (1-50, default 25)",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 25,
+              "description": "Maximum number of candidates to return (1-50, default 25)",
+              "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertRefundCandidatesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List candidate parent expenses for refund conversion",
+        "tags": [
+          "Refunds"
         ]
       }
     },

@@ -3200,6 +3200,23 @@ export function App() {
                 backExpenseId: selectedExpenseId,
               })
             }
+            onConvertedToRefund={(parentExpenseId, refundId) => {
+              setSelectedExpenseId(parentExpenseId);
+              setSelectedRefundId(refundId ?? null);
+              setSelectedCheckpointId(null);
+              setSelectedRecurringRuleId(null);
+              setRecurringInitialEdit(false);
+              setExpenseBackLabel('Back to Ledger');
+              navigate(
+                {
+                  kind: 'expense',
+                  groupId: syncedGroup.id,
+                  expenseId: parentExpenseId,
+                  ...(refundId ? { refundId } : {}),
+                },
+                { backTo: 'ledger', replace: true },
+              );
+            }}
             onMutated={bumpRefresh}
           />
         ) : selectedCheckpointId && syncedGroup ? (
