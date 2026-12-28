@@ -293,6 +293,83 @@ describe('router spending involvement query params', () => {
       tab: 'spending',
     });
   });
+
+  it('parses and formats view=tags with tag/untagged and scope while dropping period params', () => {
+    const tagged = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=tags&tag=%23Japan%202026&scope=my_share&period=quarter&quarter=2026-Q4&involved_only=true',
+    });
+    assert.deepEqual(tagged, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      spendingView: 'tags',
+      scope: 'my_share',
+      tag: 'japan-2026',
+    });
+    assert.equal(
+      buildRoutePath(tagged),
+      '/groups/grp-1/spending?view=tags&scope=my_share&tag=japan-2026',
+    );
+
+    const untaggedOne = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=TAGS&untagged=1',
+    });
+    assert.deepEqual(untaggedOne, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      spendingView: 'tags',
+      untagged: true,
+    });
+    assert.equal(
+      buildRoutePath(untaggedOne),
+      '/groups/grp-1/spending?view=tags&untagged=true',
+    );
+
+    const baseTags = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=tags&scope=group',
+    });
+    assert.deepEqual(baseTags, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      spendingView: 'tags',
+    });
+    assert.equal(buildRoutePath(baseTags), '/groups/grp-1/spending?view=tags');
+
+    // view=periods canonicalizes away cleanly.
+    const periods = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=periods&month=2026-11',
+    });
+    assert.deepEqual(periods, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      month: '2026-11',
+    });
+    assert.equal(buildRoutePath(periods), '/groups/grp-1/spending?month=2026-11');
+
+    // buildRoutePath omits period/month/quarter/year/category/involvedOnly when spendingView is tags.
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'spending',
+        spendingView: 'tags',
+        period: 'year',
+        year: '2025',
+        category: 'Travel',
+        tag: 'tokyo',
+        untagged: true,
+        involvedOnly: true,
+      }),
+      '/groups/grp-1/spending?view=tags&tag=tokyo',
+    );
+  });
 });
 
 describe('router', () => {

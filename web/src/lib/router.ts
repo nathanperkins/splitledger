@@ -3,6 +3,7 @@ import {
   normalizeSpendingTag,
   type SpendingPeriod,
   type SpendingScope,
+  type SpendingViewMode,
 } from './spending.ts';
 
 export type AppTab = 'ledger' | 'spending' | 'activity' | 'import' | 'recurring' | 'settings';
@@ -16,6 +17,7 @@ export type AppRoute =
       kind: 'tab';
       groupId: string;
       tab: AppTab;
+      spendingView?: SpendingViewMode;
       period?: SpendingPeriod;
       month?: string;
       quarter?: string;
@@ -97,6 +99,13 @@ export function parseValidSpendingScope(raw: string | null | undefined): Spendin
     return norm;
   }
   return undefined;
+}
+
+export function parseValidSpendingView(raw: string | null | undefined): SpendingViewMode | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  return raw.trim().toLowerCase() === 'tags' ? 'tags' : undefined;
 }
 
 export function parseBoolQueryParam(raw: string | null | undefined): boolean {
@@ -193,6 +202,22 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         return { kind: 'tab', groupId, tab: sub };
       }
       if (sub === 'spending') {
+        const spendingView = parseValidSpendingView(params.get('view'));
+        const parsedScope = parseValidSpendingScope(params.get('scope'));
+        const scope = parsedScope === 'my_share' ? 'my_share' : undefined;
+        const tag = normalizeSpendingTag(params.get('tag')) || undefined;
+        const untagged = !tag && parseBoolQueryParam(params.get('untagged'));
+        if (spendingView === 'tags') {
+          return {
+            kind: 'tab',
+            groupId,
+            tab: 'spending',
+            spendingView: 'tags',
+            ...(scope ? { scope } : {}),
+            ...(tag ? { tag } : {}),
+            ...(untagged ? { untagged: true } : {}),
+          };
+        }
         const parsedPeriod = parseValidSpendingPeriod(params.get('period'));
         const period = parsedPeriod && parsedPeriod !== 'month' ? parsedPeriod : undefined;
         const effectivePeriod: SpendingPeriod = period ?? 'month';
@@ -204,11 +229,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
             : undefined;
         const year =
           effectivePeriod === 'year' ? parseValidYear(params.get('year')) : undefined;
-        const parsedScope = parseValidSpendingScope(params.get('scope'));
-        const scope = parsedScope === 'my_share' ? 'my_share' : undefined;
         const category = normalizeSpendingCategory(params.get('category')) || undefined;
-        const tag = normalizeSpendingTag(params.get('tag')) || undefined;
-        const untagged = !tag && parseBoolQueryParam(params.get('untagged'));
         const involvedOnly = !scope && parseBoolQueryParam(params.get('involved_only'));
         return {
           kind: 'tab',
@@ -268,6 +289,19 @@ export function buildRoutePath(route: AppRoute): string {
       }
       if (route.tab === 'spending') {
         const qs = new URLSearchParams();
+        if (route.spendingView === 'tags') {
+          qs.set('view', 'tags');
+          if (route.scope === 'my_share') {
+            qs.set('scope', 'my_share');
+          }
+          const tag = normalizeSpendingTag(route.tag);
+          if (tag) {
+            qs.set('tag', tag);
+          } else if (route.untagged) {
+            qs.set('untagged', 'true');
+          }
+          return `/groups/${gid}/spending?${qs.toString()}`;
+        }
         const effectivePeriod: SpendingPeriod = route.period ?? 'month';
         if (effectivePeriod !== 'month') {
           qs.set('period', effectivePeriod);

@@ -48,6 +48,7 @@ import {
   normalizeSpendingTag,
   type SpendingPeriod,
   type SpendingScope,
+  type SpendingViewMode,
 } from './lib/spending';
 import {
   formatFrequencyAdjective,
@@ -267,6 +268,13 @@ export function App() {
   const [skipConfirmTarget, setSkipConfirmTarget] = useState<RecurringRuleDTO | null>(null);
   const [skipConfirmError, setSkipConfirmError] = useState('');
 
+  const [spendingView, setSpendingView] = useState<SpendingViewMode>(() =>
+    initialRoute.kind === 'tab' &&
+    initialRoute.tab === 'spending' &&
+    initialRoute.spendingView === 'tags'
+      ? 'tags'
+      : 'periods',
+  );
   const [spendingPeriod, setSpendingPeriod] = useState<SpendingPeriod>(() =>
     initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.period
       ? initialRoute.period
@@ -376,6 +384,8 @@ export function App() {
   tabRef.current = tab;
   const ledgerViewRef = useRef<LedgerViewMode>(ledgerView);
   ledgerViewRef.current = ledgerView;
+  const spendingViewRef = useRef<SpendingViewMode>(spendingView);
+  spendingViewRef.current = spendingView;
   const spendingPeriodRef = useRef<SpendingPeriod>(spendingPeriod);
   spendingPeriodRef.current = spendingPeriod;
   const spendingMonthRef = useRef(spendingMonth);
@@ -515,6 +525,7 @@ export function App() {
     (
       groupId: string,
       overrides?: {
+        spendingView?: SpendingViewMode;
         period?: SpendingPeriod;
         month?: string;
         quarter?: string;
@@ -526,6 +537,7 @@ export function App() {
         involvedOnly?: boolean;
       },
     ): AppRoute => {
+      const spendingView = overrides?.spendingView ?? spendingViewRef.current;
       const period = overrides?.period ?? spendingPeriodRef.current;
       const month = overrides?.month ?? spendingMonthRef.current;
       const quarter = overrides?.quarter ?? spendingQuarterRef.current;
@@ -549,6 +561,17 @@ export function App() {
         tag = '';
       } else if (tag && untagged) {
         untagged = false;
+      }
+      if (spendingView === 'tags') {
+        return {
+          kind: 'tab',
+          groupId,
+          tab: 'spending',
+          spendingView: 'tags',
+          ...(scope === 'my_share' ? { scope } : {}),
+          ...(tag ? { tag } : {}),
+          ...(untagged ? { untagged: true } : {}),
+        };
       }
       const involvedOnly =
         scope === 'my_share'
@@ -833,6 +856,63 @@ export function App() {
       );
     }
   }, [applyTabState, navigate]);
+
+  const handleChangeSpendingView = useCallback(
+    (nextView: SpendingViewMode) => {
+      setSpendingView(nextView);
+      if (nextView === 'periods') {
+        setSpendingTag('');
+        setSpendingUntagged(false);
+      }
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(
+          buildSpendingRoute(activeGroupIdRef.current, {
+            spendingView: nextView,
+            ...(nextView === 'periods' ? { tag: '', untagged: false } : {}),
+          }),
+          { replace: true },
+        );
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
+
+  const handleAutoSelectSpendingTag = useCallback(
+    (tag: string, untagged: boolean) => {
+      if (untagged) {
+        setSpendingTag('');
+        setSpendingUntagged(true);
+        if (activeGroupIdRef.current && tabRef.current === 'spending') {
+          navigate(
+            buildSpendingRoute(activeGroupIdRef.current, {
+              spendingView: 'tags',
+              tag: '',
+              untagged: true,
+            }),
+            { replace: true },
+          );
+        }
+        return;
+      }
+      const normalized = normalizeSpendingTag(tag);
+      if (!normalized) {
+        return;
+      }
+      setSpendingTag(normalized);
+      setSpendingUntagged(false);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(
+          buildSpendingRoute(activeGroupIdRef.current, {
+            spendingView: 'tags',
+            tag: normalized,
+            untagged: false,
+          }),
+          { replace: true },
+        );
+      }
+    },
+    [buildSpendingRoute, navigate],
+  );
 
   const handleChangeSpendingPeriod = useCallback(
     (nextPeriod: SpendingPeriod) => {
@@ -1170,6 +1250,7 @@ export function App() {
     setGroupDetail(null);
     setLedger(null);
     setSpending(null);
+    setSpendingView('periods');
     setSpendingPeriod('month');
     setSpendingMonth(currentYearMonth());
     setSpendingQuarter(currentYearQuarter());
@@ -1462,6 +1543,7 @@ export function App() {
       let nextExpenseId: string | null = null;
       let nextCheckpointId: string | null = null;
       let nextRecurringRuleId: string | null = null;
+      let nextSpendingView: SpendingViewMode | null = null;
       let nextPeriod: SpendingPeriod | null = null;
       let nextMonth: string | null = null;
       let nextQuarter: string | null = null;
@@ -1490,6 +1572,7 @@ export function App() {
       } else if (parsed.kind === 'tab') {
         nextTab = parsed.tab;
         if (parsed.tab === 'spending') {
+          nextSpendingView = parsed.spendingView === 'tags' ? 'tags' : 'periods';
           nextPeriod = parsed.period ?? 'month';
           nextMonth = parsed.month ?? currentYearMonth();
           nextQuarter = parsed.quarter ?? currentYearQuarter();
@@ -1498,7 +1581,10 @@ export function App() {
           nextSpendingCategory = parsed.category ?? '';
           nextSpendingTag = parsed.tag ?? '';
           nextSpendingUntagged = !parsed.tag && Boolean(parsed.untagged);
-          nextInvolvedOnly = nextScope === 'group' && Boolean(parsed.involvedOnly);
+          nextInvolvedOnly =
+            nextSpendingView === 'periods' &&
+            nextScope === 'group' &&
+            Boolean(parsed.involvedOnly);
         } else if (parsed.tab === 'ledger') {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
         }
@@ -1538,6 +1624,7 @@ export function App() {
           nextExpenseId = null;
           nextCheckpointId = null;
           nextRecurringRuleId = null;
+          nextSpendingView = null;
           nextMonth = null;
           nextSpendingCategory = null;
           nextSpendingTag = null;
@@ -1591,6 +1678,9 @@ export function App() {
       } else {
         setRecurringRuleTitle('');
         setRecurringBackLabel('Back to Recurring');
+      }
+      if (nextSpendingView !== null) {
+        setSpendingView(nextSpendingView);
       }
       if (nextPeriod !== null) {
         setSpendingPeriod(nextPeriod);
@@ -1697,6 +1787,7 @@ export function App() {
         let targetExpenseId: string | null = null;
         let targetCheckpointId: string | null = null;
         let targetRecurringRuleId: string | null = null;
+        let targetSpendingView: SpendingViewMode | undefined;
         let targetPeriod: SpendingPeriod | undefined;
         let targetMonth: string | undefined;
         let targetQuarter: string | undefined;
@@ -1747,6 +1838,10 @@ export function App() {
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'tab') {
             targetTab = currentRoute.tab;
+            targetSpendingView =
+              currentRoute.tab === 'spending'
+                ? (currentRoute.spendingView === 'tags' ? 'tags' : 'periods')
+                : undefined;
             targetPeriod =
               currentRoute.tab === 'spending'
                 ? (currentRoute.period ?? 'month')
@@ -1781,7 +1876,9 @@ export function App() {
                 : undefined;
             targetInvolvedOnly =
               currentRoute.tab === 'spending'
-                ? targetScope !== 'my_share' && Boolean(currentRoute.involvedOnly)
+                ? targetSpendingView === 'periods' &&
+                  targetScope !== 'my_share' &&
+                  Boolean(currentRoute.involvedOnly)
                 : undefined;
             targetLedgerView =
               currentRoute.tab === 'ledger' ? currentRoute.ledgerView : undefined;
@@ -1827,6 +1924,9 @@ export function App() {
         } else {
           setRecurringRuleTitle('');
           setRecurringBackLabel('Back to Recurring');
+        }
+        if (targetSpendingView !== undefined) {
+          setSpendingView(targetSpendingView);
         }
         if (targetPeriod !== undefined) {
           setSpendingPeriod(targetPeriod);
@@ -2292,9 +2392,9 @@ export function App() {
     chronologicalLoadingMore,
   ]);
 
-  // Load spending summary and adaptive trend buckets when Spending tab is active.
+  // Load spending summary and adaptive trend buckets when Spending Periods mode is active.
   useEffect(() => {
-    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending') {
+    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending' || spendingView !== 'periods') {
       return;
     }
     const controller = new AbortController();
@@ -2339,6 +2439,7 @@ export function App() {
     activeGroupAuthorized,
     activeGroupId,
     tab,
+    spendingView,
     spendingPeriod,
     spendingMonth,
     spendingQuarter,
@@ -3496,6 +3597,8 @@ export function App() {
                   groupCurrency={activeGroupCurrency}
                   groupCategoryIcons={syncedGroup?.category_icons}
                   currentUserId={user.id}
+                  viewMode={spendingView}
+                  onChangeViewMode={handleChangeSpendingView}
                   period={spendingPeriod}
                   onChangePeriod={handleChangeSpendingPeriod}
                   month={spendingMonth}
@@ -3516,6 +3619,7 @@ export function App() {
                   onSelectCategory={handleSelectSpendingCategory}
                   onSelectTag={handleSelectSpendingTag}
                   onSelectUntagged={handleSelectSpendingUntagged}
+                  onAutoSelectTag={handleAutoSelectSpendingTag}
                   onClearFilters={handleClearSpendingFilters}
                   onOpenExpense={(id) => handleOpenExpense(id, 'spending')}
                   onOpenSettings={handleOpenSettingsBackups}
@@ -3540,6 +3644,7 @@ export function App() {
                   error={spendingError}
                   trendMonths={spendingTrendMonths}
                   onChangeTrendMonths={setSpendingTrendMonths}
+                  refreshTick={refreshTick}
                 />
               </div>
             ) : tab === 'activity' ? (

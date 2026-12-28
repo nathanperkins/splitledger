@@ -20,8 +20,10 @@ import { formatForeignBadge, formatMinor } from '../lib/money';
 import {
   SPENDING_PERIOD_OPTIONS,
   SPENDING_SCOPE_OPTIONS,
+  SPENDING_VIEW_MODE_OPTIONS,
   type SpendingPeriod,
   type SpendingScope,
+  type SpendingViewMode,
   doesSpendingSummaryMatchFilters,
   formatSpendingItemsCount,
   isDateOutsidePeriod,
@@ -37,12 +39,15 @@ import {
 } from '../lib/spendingTrends';
 import { DateBadge } from './DateBadge';
 import { SpendingExportDialog } from './SpendingExportDialog';
+import { SpendingTagsView } from './SpendingTagsView';
 
 interface SpendingViewProps {
   groupId: string | null;
   groupCurrency?: string;
   groupCategoryIcons?: Record<string, string>;
   currentUserId?: string;
+  viewMode: SpendingViewMode;
+  onChangeViewMode: (next: SpendingViewMode) => void;
   period: SpendingPeriod;
   onChangePeriod: (next: SpendingPeriod) => void;
   month: string;
@@ -63,6 +68,7 @@ interface SpendingViewProps {
   onSelectCategory: (category: string) => void;
   onSelectTag: (tag: string) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onAutoSelectTag: (tag: string, untagged: boolean) => void;
   onClearFilters: () => void;
   onOpenExpense: (expenseId: string) => void;
   onOpenSettings?: () => void;
@@ -71,6 +77,7 @@ interface SpendingViewProps {
   error: string;
   trendMonths: TrendWindowMonths;
   onChangeTrendMonths: (next: TrendWindowMonths) => void;
+  refreshTick: number;
 }
 
 const PERIOD_TITLES: Record<SpendingPeriod, string> = {
@@ -143,6 +150,8 @@ export function SpendingView({
   groupCurrency = 'USD',
   groupCategoryIcons,
   currentUserId,
+  viewMode,
+  onChangeViewMode,
   period,
   onChangePeriod,
   month,
@@ -163,6 +172,7 @@ export function SpendingView({
   onSelectCategory,
   onSelectTag,
   onSelectUntagged,
+  onAutoSelectTag,
   onClearFilters,
   onOpenExpense,
   onOpenSettings,
@@ -171,6 +181,7 @@ export function SpendingView({
   error,
   trendMonths,
   onChangeTrendMonths,
+  refreshTick,
 }: SpendingViewProps) {
   const [exportDialogFormat, setExportDialogFormat] = useState<'csv' | 'json' | null>(null);
   const matchingSectionRef = useRef<HTMLElement | null>(null);
@@ -384,7 +395,7 @@ export function SpendingView({
   }
   const activeFilterLabel = activeFilterParts.join(' · ');
 
-  const renderMatchingItemRow = (item: SpendingItemDTO) => {
+  const renderMatchingItemRow = (item: SpendingItemDTO, isAllTime = false) => {
     const itemCurrency = item.currency || groupCurrency;
     const isRefund = item.kind === 'refund';
     const isConfirmedRefund = isRefund && item.refund_status === 'confirmed';
@@ -408,6 +419,7 @@ export function SpendingView({
       : null;
 
     const parentOutsidePeriod =
+      !isAllTime &&
       isRefund &&
       isDateOutsidePeriod(
         item.parent_date,
@@ -656,20 +668,46 @@ export function SpendingView({
         ? `${periodLabel} (${month})`
         : periodLabel;
 
+  const isTagsView = viewMode === 'tags';
+  const headingTitle = isTagsView ? 'Tag Spending Summaries' : PERIOD_TITLES[period];
+  const headingSubtitle = isTagsView
+    ? isMyShare
+      ? 'All-time your owed share minus confirmed refund credits by tag'
+      : 'All-time gross spend minus confirmed linked refunds by tag'
+    : getPeriodSubtitle(period, scope);
+
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
       <div className="card spending-header-card stack-sm">
         <div className="spending-header-row">
           <div>
             <h2 id="spending-heading" className="spending-title">
-              {PERIOD_TITLES[period]}
+              {headingTitle}
             </h2>
             <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
-              {getPeriodSubtitle(period, scope)}
+              {headingSubtitle}
             </p>
           </div>
 
           <div className="spending-header-controls">
+            <div
+              className="spending-segmented"
+              role="group"
+              aria-label="Spending view mode"
+            >
+              {SPENDING_VIEW_MODE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className="spending-segmented-btn"
+                  aria-pressed={viewMode === opt.value}
+                  onClick={() => onChangeViewMode(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             <div
               className="spending-segmented"
               role="group"
@@ -688,7 +726,7 @@ export function SpendingView({
               ))}
             </div>
 
-            {groupId && (
+            {!isTagsView && groupId && (
               <div className="export-actions" role="group" aria-label="Export spending report">
                 <button
                   type="button"
@@ -711,72 +749,90 @@ export function SpendingView({
           </div>
         </div>
 
-        <div className="spending-period-toolbar">
-          <div
-            className="spending-segmented spending-period-toggle"
-            role="group"
-            aria-label="Spending period"
-          >
-            {SPENDING_PERIOD_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className="spending-segmented-btn"
-                aria-pressed={period === opt.value}
-                onClick={() => onChangePeriod(opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {period === 'all_time' ? (
+        {!isTagsView && (
+          <div className="spending-period-toolbar">
             <div
-              className="month-picker spending-period-static"
-              role="region"
-              aria-label="Selected period"
-            >
-              <div className="month-picker-label">
-                <strong>{periodLabel}</strong>
-                <span className="mono muted">{periodSubLabel}</span>
-              </div>
-            </div>
-          ) : (
-            <div
-              className="month-picker"
+              className="spending-segmented spending-period-toggle"
               role="group"
-              aria-label={`Select ${period}`}
+              aria-label="Spending period"
             >
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label={`Previous ${period}`}
-                onClick={handlePrevPeriod}
-              >
-                ‹
-              </button>
-              <div className="month-picker-label">
-                <strong>{periodLabel}</strong>
-                <span className="mono muted">{periodSubLabel}</span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label={`Next ${period}`}
-                onClick={handleNextPeriod}
-              >
-                ›
-              </button>
+              {SPENDING_PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className="spending-segmented-btn"
+                  aria-pressed={period === opt.value}
+                  onClick={() => onChangePeriod(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
-          )}
-        </div>
+
+            {period === 'all_time' ? (
+              <div
+                className="month-picker spending-period-static"
+                role="region"
+                aria-label="Selected period"
+              >
+                <div className="month-picker-label">
+                  <strong>{periodLabel}</strong>
+                  <span className="mono muted">{periodSubLabel}</span>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="month-picker"
+                role="group"
+                aria-label={`Select ${period}`}
+              >
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label={`Previous ${period}`}
+                  onClick={handlePrevPeriod}
+                >
+                  ‹
+                </button>
+                <div className="month-picker-label">
+                  <strong>{periodLabel}</strong>
+                  <span className="mono muted">{periodSubLabel}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label={`Next ${period}`}
+                  onClick={handleNextPeriod}
+                >
+                  ›
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {error && (
-        <div className="alert alert-danger" role="alert">
-          {error}
-        </div>
-      )}
+      {isTagsView ? (
+        <SpendingTagsView
+          groupId={groupId}
+          groupCurrency={groupCurrency}
+          currentUserId={currentUserId}
+          scope={scope}
+          activeTag={activeTag}
+          activeUntagged={activeUntagged}
+          onSelectTag={onSelectTag}
+          onSelectUntagged={onSelectUntagged}
+          onAutoSelectTag={onAutoSelectTag}
+          refreshTick={refreshTick}
+          renderItem={(item) => renderMatchingItemRow(item, true)}
+        />
+      ) : (
+        <>
+          {error && (
+            <div className="alert alert-danger" role="alert">
+              {error}
+            </div>
+          )}
 
       {loading && !summary ? (
         <div className="card">
@@ -1204,7 +1260,7 @@ export function SpendingView({
                     </p>
                   ) : (
                     <div className={`feed-list spending-match-list${loading ? ' is-refreshing' : ''}`}>
-                      {matchingItems.map(renderMatchingItemRow)}
+                      {matchingItems.map((item) => renderMatchingItemRow(item, false))}
                     </div>
                   )}
                 </article>
@@ -1359,8 +1415,10 @@ export function SpendingView({
           )}
         </div>
       ) : null}
+        </>
+      )}
 
-      {groupId && (
+      {!isTagsView && groupId && (
         <SpendingExportDialog
           key={groupId}
           format={exportDialogFormat}

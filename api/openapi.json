@@ -6871,6 +6871,100 @@
         ],
         "type": "object"
       },
+      "SpendingMemberShareDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "net_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "personal_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shared_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor",
+          "shared_net_minor",
+          "personal_net_minor"
+        ],
+        "type": "object"
+      },
+      "SpendingSharedPersonalDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "personal_confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "personal_gross_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "personal_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "personal_pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shared_confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shared_gross_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shared_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shared_pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shared_gross_minor",
+          "shared_confirmed_refunds_minor",
+          "shared_net_minor",
+          "shared_pending_refunds_minor",
+          "personal_gross_minor",
+          "personal_confirmed_refunds_minor",
+          "personal_net_minor",
+          "personal_pending_refunds_minor"
+        ],
+        "type": "object"
+      },
       "SpendingSummaryDTO": {
         "additionalProperties": false,
         "properties": {
@@ -7008,6 +7102,163 @@
           "pending_refunds_minor",
           "by_category",
           "by_tag"
+        ],
+        "type": "object"
+      },
+      "SpendingTagOverviewDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expense_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "first_date": {
+            "description": "Earliest active expense or refund date (YYYY-MM-DD) under this tag",
+            "type": "string"
+          },
+          "gross_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_date": {
+            "description": "Latest active expense or refund date (YYYY-MM-DD) under this tag",
+            "type": "string"
+          },
+          "net_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "refund_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "untagged": {
+            "description": "True for the aggregate bucket of expenses and refunds with no tags",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tag",
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor",
+          "expense_count",
+          "refund_count"
+        ],
+        "type": "object"
+      },
+      "SpendingTagsResponseDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SpendingTagsResponseDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "by_category": {
+            "items": {
+              "$ref": "#/components/schemas/CategorySpendingDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "by_member": {
+            "items": {
+              "$ref": "#/components/schemas/SpendingMemberShareDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "from_date": {
+            "type": "string"
+          },
+          "gross_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SpendingItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "net_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "scope": {
+            "enum": [
+              "group",
+              "my_share"
+            ],
+            "type": "string"
+          },
+          "selected_tag": {
+            "type": "string"
+          },
+          "shared_vs_personal": {
+            "$ref": "#/components/schemas/SpendingSharedPersonalDTO"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/SpendingTagOverviewDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "to_date": {
+            "type": "string"
+          },
+          "untagged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "group_id",
+          "scope",
+          "tags",
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor",
+          "by_category",
+          "by_member"
         ],
         "type": "object"
       },
@@ -11019,6 +11270,93 @@
           }
         },
         "summary": "Get net spending summary",
+        "tags": [
+          "Refunds"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/spending/tags": {
+      "get": {
+        "description": "Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.",
+        "operationId": "get-group-spending-tags",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional exact tag to summarize across all time (mutually exclusive with untagged=true)",
+            "explode": false,
+            "in": "query",
+            "name": "tag",
+            "schema": {
+              "description": "Optional exact tag to summarize across all time (mutually exclusive with untagged=true)",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "When true, summarize all-time untagged expenses and linked refunds; mutually exclusive with tag",
+            "explode": false,
+            "in": "query",
+            "name": "untagged",
+            "schema": {
+              "description": "When true, summarize all-time untagged expenses and linked refunds; mutually exclusive with tag",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)",
+            "explode": false,
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "description": "Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)",
+              "maxLength": 16,
+              "type": "string"
+            }
+          },
+          {
+            "description": "When true (default), include matching expenses and linked refunds when a tag or untagged is selected",
+            "explode": false,
+            "in": "query",
+            "name": "include_items",
+            "schema": {
+              "default": true,
+              "description": "When true (default), include matching expenses and linked refunds when a tag or untagged is selected",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendingTagsResponseDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get all-time tag spending directory and breakdown",
         "tags": [
           "Refunds"
         ]
