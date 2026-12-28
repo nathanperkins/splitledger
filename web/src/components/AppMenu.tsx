@@ -16,6 +16,7 @@ interface AppMenuProps {
   onOpenProfile: () => void;
   mcpEnabled?: boolean;
   onOpenConnectedApps?: () => void;
+  onOpenShareReceipts?: () => void;
   onLogout: () => void;
 }
 
@@ -33,6 +34,7 @@ export function AppMenu({
   onOpenProfile,
   mcpEnabled = false,
   onOpenConnectedApps,
+  onOpenShareReceipts,
   onLogout,
 }: AppMenuProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -216,6 +218,35 @@ export function AppMenu({
                 </span>
               </span>
             </button>
+
+            {onOpenShareReceipts && (
+              <button
+                type="button"
+                className="app-menu-item"
+                onClick={() => {
+                  onClose();
+                  onOpenShareReceipts();
+                }}
+              >
+                <span className="app-menu-item-icon" aria-hidden="true">
+                  <svg
+                    width={16}
+                    height={16}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                    <polyline points="16 6 12 2 8 6" />
+                    <line x1="12" y1="2" x2="12" y2="15" />
+                  </svg>
+                </span>
+                <span className="app-menu-item-label">Share Receipts</span>
+              </button>
+            )}
 
             {mcpEnabled && onOpenConnectedApps && (
               <button

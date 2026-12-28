@@ -19,6 +19,51 @@ type MCPConfig struct {
 	HistoryDays int
 }
 
+// ResolvePublicURL validates and normalizes an optional PUBLIC_URL origin string.
+func ResolvePublicURL(env, rawPublicURL string) (string, error) {
+	pub := strings.TrimRight(strings.TrimSpace(rawPublicURL), "/")
+	if pub == "" {
+		return "", nil
+	}
+	normEnv := strings.ToLower(strings.TrimSpace(env))
+	isProd := normEnv == "production"
+
+	u, err := url.Parse(pub)
+	if err != nil || u.Host == "" || u.Opaque != "" {
+		return "", fmt.Errorf("PUBLIC_URL must be a valid origin URL")
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("PUBLIC_URL must not contain userinfo")
+	}
+	if u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
+		return "", fmt.Errorf("PUBLIC_URL must not contain a path, query, or fragment")
+	}
+
+	switch u.Scheme {
+	case "https":
+		// Allowed in all environments.
+	case "http":
+		if isProd {
+			return "", fmt.Errorf("PUBLIC_URL must use https:// when ENV=production and MCP_ENABLED=true")
+		}
+		host := u.Hostname()
+		if host != "localhost" && host != "127.0.0.1" {
+			return "", fmt.Errorf("PUBLIC_URL with http:// is only allowed for localhost or 127.0.0.1 in non-production environments")
+		}
+	default:
+		return "", fmt.Errorf("PUBLIC_URL must use https:// (or http://localhost / http://127.0.0.1 in non-production)")
+	}
+
+	if port := u.Port(); port != "" {
+		portNum, err := strconv.Atoi(port)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			return "", fmt.Errorf("PUBLIC_URL has an invalid port")
+		}
+	}
+
+	return u.Scheme + "://" + u.Host, nil
+}
+
 // ResolveMCPConfig validates and normalizes MCP_ENABLED, PUBLIC_URL, and MCP_HISTORY_DAYS.
 func ResolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays string, oauthCfg auth.OAuthConfig) (MCPConfig, error) {
 	cfg := MCPConfig{
@@ -49,48 +94,19 @@ func ResolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays string, oaut
 	normEnv := strings.ToLower(strings.TrimSpace(env))
 	isProd := normEnv == "production"
 
-	pub := strings.TrimRight(strings.TrimSpace(rawPublicURL), "/")
+	pub, err := ResolvePublicURL(env, rawPublicURL)
+	if err != nil {
+		return MCPConfig{}, err
+	}
 	if pub == "" {
 		return MCPConfig{}, fmt.Errorf("PUBLIC_URL is required when MCP_ENABLED=true")
-	}
-	u, err := url.Parse(pub)
-	if err != nil || u.Host == "" || u.Opaque != "" {
-		return MCPConfig{}, fmt.Errorf("PUBLIC_URL must be a valid origin URL")
-	}
-	if u.User != nil {
-		return MCPConfig{}, fmt.Errorf("PUBLIC_URL must not contain userinfo")
-	}
-	if u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
-		return MCPConfig{}, fmt.Errorf("PUBLIC_URL must not contain a path, query, or fragment")
-	}
-
-	switch u.Scheme {
-	case "https":
-		// Allowed in all environments.
-	case "http":
-		if isProd {
-			return MCPConfig{}, fmt.Errorf("PUBLIC_URL must use https:// when ENV=production and MCP_ENABLED=true")
-		}
-		host := u.Hostname()
-		if host != "localhost" && host != "127.0.0.1" {
-			return MCPConfig{}, fmt.Errorf("PUBLIC_URL with http:// is only allowed for localhost or 127.0.0.1 in non-production environments")
-		}
-	default:
-		return MCPConfig{}, fmt.Errorf("PUBLIC_URL must use https:// (or http://localhost / http://127.0.0.1 in non-production)")
-	}
-
-	if port := u.Port(); port != "" {
-		portNum, err := strconv.Atoi(port)
-		if err != nil || portNum < 1 || portNum > 65535 {
-			return MCPConfig{}, fmt.Errorf("PUBLIC_URL has an invalid port")
-		}
 	}
 
 	if isProd && !oauthCfg.Configured() {
 		return MCPConfig{}, fmt.Errorf("Google OAuth (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL) must be configured in production when MCP_ENABLED=true")
 	}
 
-	cfg.PublicURL = u.Scheme + "://" + u.Host
+	cfg.PublicURL = pub
 	return cfg, nil
 }
 

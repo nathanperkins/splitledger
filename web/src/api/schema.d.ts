@@ -1256,6 +1256,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/receipt-intake/{intakeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inspect a staged receipt intake
+         * @description Returns metadata for a short-lived staged receipt intake owned by the authenticated user.
+         */
+        get: operations["get-staged-receipt-intake"];
+        put?: never;
+        post?: never;
+        /**
+         * Discard a staged receipt intake
+         * @description Marks a staged receipt intake as consumed and deletes its temporary storage blobs.
+         */
+        delete: operations["discard-staged-receipt-intake"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/receipts/config": {
         parameters: {
             query?: never;
@@ -1271,6 +1295,34 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/me/receipt-intake-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get receipt intake token status
+         * @description Returns metadata for the authenticated user's active write-only receipt intake token.
+         */
+        get: operations["get-receipt-intake-token"];
+        put?: never;
+        /**
+         * Generate or rotate receipt intake token
+         * @description Revokes any existing active intake token for the user and returns a new write-only plaintext token once.
+         */
+        post: operations["create-receipt-intake-token"];
+        /**
+         * Revoke receipt intake token
+         * @description Revokes the authenticated user's active write-only receipt intake token.
+         */
+        delete: operations["delete-receipt-intake-token"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3011,6 +3063,49 @@ export interface components {
             /** @description Configured Gemini model name when live extraction is enabled */
             gemini_model: string;
         };
+        ReceiptIntakeDiscardOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReceiptIntakeDiscardOutputBody.json
+             */
+            readonly $schema?: string;
+            discarded: boolean;
+        };
+        ReceiptIntakeRevokeOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReceiptIntakeRevokeOutputBody.json
+             */
+            readonly $schema?: string;
+            revoked: boolean;
+        };
+        ReceiptIntakeTokenCreatedDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReceiptIntakeTokenCreatedDTO.json
+             */
+            readonly $schema?: string;
+            created_at: string;
+            intake_url: string;
+            token: string;
+            token_prefix: string;
+        };
+        ReceiptIntakeTokenStatusDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReceiptIntakeTokenStatusDTO.json
+             */
+            readonly $schema?: string;
+            active: boolean;
+            created_at?: string;
+            intake_url: string;
+            last_used_at?: string;
+            token_prefix?: string;
+        };
         ReconciliationCheckResultDTO: {
             /** Format: int64 */
             duration_ms: number;
@@ -3853,6 +3948,24 @@ export interface components {
             month: string;
             /** Format: int64 */
             net_spend_minor: number;
+        };
+        StagedReceiptIntakeDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/StagedReceiptIntakeDTO.json
+             */
+            readonly $schema?: string;
+            expires_at: string;
+            files: components["schemas"]["StagedReceiptIntakeFileDTO"][] | null;
+            intake_id: string;
+        };
+        StagedReceiptIntakeFileDTO: {
+            content_type: string;
+            filename: string;
+            id: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         SubscribePushInputBody: {
             /**
@@ -6703,6 +6816,68 @@ export interface operations {
             };
         };
     };
+    "get-staged-receipt-intake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                intakeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StagedReceiptIntakeDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "discard-staged-receipt-intake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                intakeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptIntakeDiscardOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-receipt-config": {
         parameters: {
             query?: never;
@@ -6719,6 +6894,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReceiptConfigOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-receipt-intake-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptIntakeTokenStatusDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-receipt-intake-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptIntakeTokenCreatedDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-receipt-intake-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptIntakeRevokeOutputBody"];
                 };
             };
             /** @description Error */

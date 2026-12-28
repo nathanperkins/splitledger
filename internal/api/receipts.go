@@ -167,12 +167,6 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	type uploadedReceiptFile struct {
-		data         []byte
-		filenameHint string
-		sniffedType  string
-		ext          string
-	}
 	var (
 		uploaded        []uploadedReceiptFile
 		totalBytes      int64
@@ -188,7 +182,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		if partErr != nil {
 			var maxErr *http.MaxBytesError
 			if errors.As(partErr, &maxErr) {
-				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 25 MiB total limit")
+				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 14 MiB total limit")
 				return
 			}
 			writeProblemError(w, http.StatusBadRequest, "malformed multipart upload")
@@ -212,7 +206,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			if readErr != nil {
 				var maxErr *http.MaxBytesError
 				if errors.As(readErr, &maxErr) {
-					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 25 MiB total limit")
+					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 14 MiB total limit")
 					return
 				}
 				log.Printf("read uploaded receipt failed: %v", truncateForLog(readErr.Error()))
@@ -229,7 +223,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			}
 			totalBytes += int64(len(buf))
 			if totalBytes > maxReceiptTotalBytes {
-				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 25 MiB total limit")
+				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 14 MiB total limit")
 				return
 			}
 			uploaded = append(uploaded, uploadedReceiptFile{data: buf, filenameHint: filenameHint})
@@ -247,7 +241,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			if readErr != nil {
 				var maxErr *http.MaxBytesError
 				if errors.As(readErr, &maxErr) {
-					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 25 MiB total limit")
+					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 14 MiB total limit")
 					return
 				}
 				writeProblemError(w, http.StatusBadRequest, "invalid allow_gemini field")
@@ -278,12 +272,32 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.scanAndRespondReceiptFiles(w, r, user, group, uploaded, totalBytes, allowGemini, true)
+}
+
+type uploadedReceiptFile struct {
+	data         []byte
+	filenameHint string
+	sniffedType  string
+	ext          string
+}
+
+func (s *server) scanAndRespondReceiptFiles(
+	w http.ResponseWriter,
+	r *http.Request,
+	user *sqlc.User,
+	group sqlc.Group,
+	uploaded []uploadedReceiptFile,
+	totalBytes int64,
+	allowGemini bool,
+	chargeUploadQuota bool,
+) bool {
 	pages := make([]receipt.Page, len(uploaded))
 	for i := range uploaded {
 		sniffedType, ext, fileStatus, fileErrMsg := validateReceiptFile(uploaded[i].data, uploaded[i].filenameHint)
 		if fileStatus != 0 {
 			writeProblemError(w, fileStatus, fileErrMsg)
-			return
+			return false
 		}
 		uploaded[i].sniffedType = sniffedType
 		uploaded[i].ext = ext
@@ -299,28 +313,30 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		suggestedCategory string
 	)
 	if allowGemini {
-		// Pre-check upload quota and storage budget before burning Gemini tokens.
-		if status, msg := s.checkAttachmentStorageCap(totalBytes); status != 0 {
-			writeProblemError(w, status, msg)
-			return
-		}
-		if allowed, reason, retrySec := s.uploadQuota.check(user.ID, totalBytes); !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
-			writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
-			return
+		if chargeUploadQuota {
+			// Pre-check upload quota and storage budget before burning Gemini tokens.
+			if status, msg := s.checkAttachmentStorageCap(totalBytes); status != 0 {
+				writeProblemError(w, status, msg)
+				return false
+			}
+			if allowed, reason, retrySec := s.uploadQuota.check(user.ID, totalBytes); !allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+				writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
+				return false
+			}
 		}
 
 		activeExps, err := s.deps.Queries.ListGroupActiveExpenses(r.Context(), group.ID)
 		if err != nil {
 			log.Printf("list expenses for receipt scan tag history failed: %v", truncateForLog(err.Error()))
 			writeProblemError(w, http.StatusInternalServerError, "failed to load group merchant history")
-			return
+			return false
 		}
 		history := buildMerchantHistory(activeExps)
 
 		if err := r.Context().Err(); err != nil {
 			writeProblemError(w, http.StatusRequestTimeout, "receipt scanning was canceled")
-			return
+			return false
 		}
 
 		extractor := s.deps.Receipts
@@ -358,7 +374,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
 					writeProblemError(w, http.StatusRequestTimeout, "receipt scanning was canceled")
-					return
+					return false
 				}
 				warningMsg := "Automatic receipt parsing failed — your receipt was saved and attached. Enter the details manually below."
 				if errors.Is(err, context.DeadlineExceeded) {
@@ -396,17 +412,19 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 	// Abort before writing storage/DB if the client disconnected during extraction.
 	if err := r.Context().Err(); err != nil {
 		writeProblemError(w, http.StatusRequestTimeout, "request canceled before saving receipt")
-		return
+		return false
 	}
 
-	if status, msg := s.checkAttachmentStorageCap(totalBytes); status != 0 {
-		writeProblemError(w, status, msg)
-		return
-	}
-	if allowed, reason, retrySec := s.uploadQuota.allow(user.ID, totalBytes); !allowed {
-		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
-		writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
-		return
+	if chargeUploadQuota {
+		if status, msg := s.checkAttachmentStorageCap(totalBytes); status != 0 {
+			writeProblemError(w, status, msg)
+			return false
+		}
+		if allowed, reason, retrySec := s.uploadQuota.allow(user.ID, totalBytes); !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
+			return false
+		}
 	}
 
 	attachments := make([]ReceiptAttachmentDTO, 0, len(uploaded))
@@ -429,7 +447,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			rollbackAttachments()
 			log.Printf("store receipt attachment failed: %s", truncateForLog(err.Error()))
 			writeProblemError(w, http.StatusInternalServerError, "failed to store receipt file")
-			return
+			return false
 		}
 		if _, err := s.deps.Queries.CreateAttachment(r.Context(), sqlc.CreateAttachmentParams{
 			ID:          attachmentID,
@@ -446,7 +464,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			rollbackAttachments()
 			log.Printf("insert attachment metadata failed: %s", truncateForLog(err.Error()))
 			writeProblemError(w, http.StatusInternalServerError, "failed to save receipt attachment metadata")
-			return
+			return false
 		}
 		attachments = append(attachments, ReceiptAttachmentDTO{
 			AttachmentID: attachmentID,
@@ -485,6 +503,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		log.Printf("encode scan receipt response failed: %s", truncateForLog(err.Error()))
 	}
+	return true
 }
 
 func validateReceiptFile(data []byte, filenameHint string) (mime, ext string, errStatus int, errMsg string) {
