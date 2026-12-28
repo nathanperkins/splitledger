@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -508,7 +509,7 @@ func TestSpendingExportPeriodsFiltersFormulaNeutralizationAndFullBackupUnchanged
 				report.Summary.PendingRefundsMinor != summary.PendingRefundsMinor {
 				t.Errorf("summary mismatch: report=%+v spending=%+v", report.Summary, summary)
 			}
-			if !slices.Equal(report.Summary.ByCategory, summary.ByCategory) {
+			if !reflect.DeepEqual(report.Summary.ByCategory, summary.ByCategory) {
 				t.Errorf("by_category mismatch: report=%+v spending=%+v", report.Summary.ByCategory, summary.ByCategory)
 			}
 			if !slices.Equal(report.Summary.ByTag, summary.ByTag) {

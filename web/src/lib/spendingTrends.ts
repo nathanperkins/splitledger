@@ -112,11 +112,29 @@ export interface TrendScaleMetrics {
   hasNegative: boolean;
   posZonePct: number;
   negZonePct: number;
+  avgLineBottomPct: number | null;
   bars: TrendBarGeometry[];
+}
+
+function computeHalfAwayAverage(
+  points: ReadonlyArray<{ net_spend_minor: number }>,
+): number {
+  if (points.length === 0) {
+    return 0;
+  }
+  let sum = 0;
+  for (const pt of points) {
+    sum += Number.isFinite(pt.net_spend_minor) ? Math.trunc(pt.net_spend_minor) : 0;
+  }
+  // Match backend big.Int half-away-from-zero rounding (e.g. -101 / 2 -> -51, not -50).
+  const avgMagnitude = Math.floor((Math.abs(sum) * 2 + points.length) / (points.length * 2));
+  const avg = sum < 0 ? -avgMagnitude : avgMagnitude;
+  return avg === 0 ? 0 : avg;
 }
 
 export function computeTrendBarScale(
   points: ReadonlyArray<{ net_spend_minor: number }>,
+  avgNetSpendMinor?: number,
 ): TrendScaleMetrics {
   if (points.length === 0) {
     return {
@@ -124,6 +142,7 @@ export function computeTrendBarScale(
       hasNegative: false,
       posZonePct: 100,
       negZonePct: 0,
+      avgLineBottomPct: null,
       bars: [],
     };
   }
@@ -146,6 +165,7 @@ export function computeTrendBarScale(
       hasNegative: false,
       posZonePct: 100,
       negZonePct: 0,
+      avgLineBottomPct: null,
       bars: points.map(() => ({
         posPct: 0,
         negPct: 0,
@@ -159,6 +179,19 @@ export function computeTrendBarScale(
   const hasNegative = maxNeg > 0;
   const posZonePct = hasNegative ? (maxPos / span) * 100 : 100;
   const negZonePct = hasNegative ? (maxNeg / span) * 100 : 0;
+
+  let avgLineBottomPct: number | null = null;
+  if (points.length >= 2) {
+    const avg =
+      avgNetSpendMinor !== undefined
+        ? Number.isFinite(avgNetSpendMinor)
+          ? Math.trunc(avgNetSpendMinor)
+          : 0
+        : computeHalfAwayAverage(points);
+    if (avg !== 0) {
+      avgLineBottomPct = Math.max(0, Math.min(100, ((avg + maxNeg) / span) * 100));
+    }
+  }
 
   const bars = points.map((pt) => {
     const val = Number.isFinite(pt.net_spend_minor) ? pt.net_spend_minor : 0;
@@ -194,6 +227,7 @@ export function computeTrendBarScale(
     hasNegative,
     posZonePct,
     negZonePct,
+    avgLineBottomPct,
     bars,
   };
 }
@@ -281,13 +315,7 @@ export function computeTrendBucketsSummary(
   if (buckets.length === 0) {
     return null;
   }
-  let sum = 0;
-  for (const b of buckets) {
-    sum += Number.isFinite(b.net_spend_minor) ? Math.trunc(b.net_spend_minor) : 0;
-  }
-  // Match backend big.Int half-away-from-zero rounding (e.g. -101 / 2 -> -51, not -50).
-  const avgMagnitude = Math.floor((Math.abs(sum) * 2 + buckets.length) / (buckets.length * 2));
-  const avg = sum < 0 ? -avgMagnitude : avgMagnitude;
+  const avg = computeHalfAwayAverage(buckets);
   let deltaMinor: number | null = null;
   let deltaPct: number | null = null;
   if (buckets.length >= 2) {
