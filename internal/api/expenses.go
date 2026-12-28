@@ -86,6 +86,7 @@ type createExpenseInput struct {
 		TaxMinor           int64              `json:"tax_minor,omitempty" minimum:"0" doc:"Optional tax amount in minor units"`
 		TipMinor           int64              `json:"tip_minor,omitempty" minimum:"0" doc:"Optional tip amount in minor units"`
 		ReceiptURI         string             `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional local:// receipt attachment URI"`
+		ReceiptURIs        []string           `json:"receipt_uris,omitempty" maxItems:"10" doc:"Optional ordered local:// receipt attachment URIs (max 10; page 1 syncs to receipt_uri)"`
 		Comment            string             `json:"comment,omitempty" maxLength:"2000" doc:"Optional initial comment"`
 		RepeatMonthly      bool               `json:"repeat_monthly,omitempty" doc:"When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses)"`
 		RecurringFrequency string             `json:"recurring_frequency,omitempty" enum:"weekly,biweekly,monthly,quarterly,yearly" doc:"Recurrence cadence when repeat_monthly is true (defaults to monthly)"`
@@ -114,6 +115,7 @@ type expenseEditFieldsBody struct {
 	TaxMinor     *int64             `json:"tax_minor,omitempty" minimum:"0"`
 	TipMinor     *int64             `json:"tip_minor,omitempty" minimum:"0"`
 	ReceiptURI   *string            `json:"receipt_uri,omitempty" maxLength:"256"`
+	ReceiptURIs  []string           `json:"receipt_uris,omitempty" maxItems:"10"`
 }
 
 type patchExpenseInput struct {
@@ -441,12 +443,18 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 	}
 
 	paidBy := strings.TrimSpace(in.Body.PaidByUserID)
-	var receiptURI sql.NullString
-	if rawURI := strings.TrimSpace(in.Body.ReceiptURI); rawURI != "" {
-		if _, err := storage.ParseLocalURI(rawURI); err != nil {
+	receiptURIs, err := resolveExpenseReceiptURIs(in.Body.ReceiptURI, in.Body.ReceiptURIs, in.Body.ReceiptURIs != nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range receiptURIs {
+		if _, err := storage.ParseLocalURI(u); err != nil {
 			return nil, huma.Error422UnprocessableEntity(err.Error())
 		}
-		receiptURI = sql.NullString{String: rawURI, Valid: true}
+	}
+	var receiptURI sql.NullString
+	if len(receiptURIs) > 0 {
+		receiptURI = sql.NullString{String: receiptURIs[0], Valid: true}
 	}
 
 	// Fetch/validate FX rate strictly BEFORE acquiring the SQLite write lock.
@@ -498,8 +506,8 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 		if _, ok := members.Set[paidBy]; !ok {
 			return huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
 		}
-		if receiptURI.Valid {
-			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, receiptURI.String, ""); err != nil {
+		for _, u := range receiptURIs {
+			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, u, ""); err != nil {
 				return err
 			}
 		}
@@ -642,6 +650,11 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 				return huma.Error409Conflict("receipt_uri is already attached to another expense")
 			}
 			return err
+		}
+		if len(receiptURIs) > 0 {
+			if err := syncExpenseAttachmentsTx(ctx, q, expID, receiptURIs, now); err != nil {
+				return err
+			}
 		}
 		if fxRes.isForeign {
 			origAmt, origCurr, fxRate, fxRateDate, fxSource := fxRes.dbColumns()
@@ -1048,9 +1061,19 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 				return huma.Error422UnprocessableEntity(err.Error())
 			}
 		}
-		if in.Body.ReceiptURI != nil {
+		if in.Body.ReceiptURIs != nil {
+			previewURIs, err := resolveExpenseReceiptURIs("", in.Body.ReceiptURIs, true)
+			if err != nil {
+				return err
+			}
+			for _, u := range previewURIs {
+				if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, u, existing.ID); err != nil {
+					return err
+				}
+			}
+		} else if in.Body.ReceiptURI != nil {
 			if rawURI := strings.TrimSpace(*in.Body.ReceiptURI); rawURI != "" {
-				if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ReceiptUri.String); err != nil {
+				if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ID); err != nil {
 					return err
 				}
 			}
@@ -1531,17 +1554,51 @@ func (s *server) applyExpenseUpdateTx(
 		paidBy = p
 	}
 
+	existingAttRows, err := q.ListExpenseAttachments(ctx, existing.ID)
+	if err != nil {
+		return expenseUpdateResult{}, err
+	}
+	existingAttURIs := make([]string, 0, len(existingAttRows))
+	for _, r := range existingAttRows {
+		existingAttURIs = append(existingAttURIs, r.AttachmentUri)
+	}
+	if len(existingAttURIs) == 0 && existing.ReceiptUri.Valid && strings.TrimSpace(existing.ReceiptUri.String) != "" {
+		existingAttURIs = []string{strings.TrimSpace(existing.ReceiptUri.String)}
+	}
+
 	receiptURI := existing.ReceiptUri
-	if fields.ReceiptURI != nil {
+	nextAttURIs := existingAttURIs
+	attachmentsChanged := false
+	if fields.ReceiptURIs != nil {
+		resolved, err := resolveExpenseReceiptURIs("", fields.ReceiptURIs, true)
+		if err != nil {
+			return expenseUpdateResult{}, err
+		}
+		for _, u := range resolved {
+			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, u, existing.ID); err != nil {
+				return expenseUpdateResult{}, err
+			}
+		}
+		nextAttURIs = resolved
+		if len(resolved) == 0 {
+			receiptURI = sql.NullString{}
+		} else {
+			receiptURI = sql.NullString{String: resolved[0], Valid: true}
+		}
+		attachmentsChanged = !slices.Equal(existingAttURIs, nextAttURIs)
+	} else if fields.ReceiptURI != nil {
 		rawURI := strings.TrimSpace(*fields.ReceiptURI)
 		if rawURI == "" {
 			receiptURI = sql.NullString{}
+			nextAttURIs = nil
 		} else {
-			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ReceiptUri.String); err != nil {
+			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ID); err != nil {
 				return expenseUpdateResult{}, err
 			}
 			receiptURI = sql.NullString{String: rawURI, Valid: true}
+			nextAttURIs = []string{rawURI}
 		}
+		attachmentsChanged = !slices.Equal(existingAttURIs, nextAttURIs)
 	}
 
 	mode, splitRes, dtoItems, taxMinor, tipMinor, itemsReplaced, err := computeSplitsForPatch(
@@ -1603,6 +1660,7 @@ func (s *server) applyExpenseUpdateTx(
 		tipMinor == existing.TipMinor &&
 		(!itemsReplaced || expenseItemsEqual(existingItems, dtoItems)) &&
 		nullStringEqual(existing.ReceiptUri, receiptURI) &&
+		!attachmentsChanged &&
 		nullStringEqual(existing.ImportFingerprint, nextFingerprint)
 	if isNoOp {
 		detail, err := s.loadExpenseDetailTx(ctx, q, group.ID, existing.ID, caller.ID)
@@ -1747,6 +1805,11 @@ func (s *server) applyExpenseUpdateTx(
 			return expenseUpdateResult{}, huma.Error409Conflict("receipt_uri is already attached to another expense")
 		}
 		return expenseUpdateResult{}, err
+	}
+	if attachmentsChanged {
+		if err := syncExpenseAttachmentsTx(ctx, q, existing.ID, nextAttURIs, now); err != nil {
+			return expenseUpdateResult{}, err
+		}
 	}
 	if fxUpdate != nil {
 		origAmt, origCurr, fxRate, fxRateDate, fxSource := fxUpdate.dbColumns()

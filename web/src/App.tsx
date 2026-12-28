@@ -3825,8 +3825,10 @@ export function App() {
                 ? groupSuggestions.metadataKeys
                 : []
             }
-            onCreated={() => {
-              setScanReceiptOpen(false);
+            onCreated={(opts) => {
+              if (!opts?.keepOpen) {
+                setScanReceiptOpen(false);
+              }
               bumpRefresh();
             }}
           />

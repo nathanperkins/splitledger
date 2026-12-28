@@ -286,6 +286,23 @@ func loadProtectedStorageURIs(ctx context.Context, sqlDB *sql.DB) (map[string]st
 		return nil, err
 	}
 
+	// Protect ALL expense_attachments.attachment_uri values (multi-page receipts on active & soft-deleted expenses).
+	eaRows, err := sqlDB.QueryContext(ctx, `SELECT attachment_uri FROM expense_attachments WHERE attachment_uri <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = eaRows.Close() }()
+	for eaRows.Next() {
+		var uri string
+		if err := eaRows.Scan(&uri); err != nil {
+			return nil, err
+		}
+		protected[uri] = struct{}{}
+	}
+	if err := eaRows.Err(); err != nil {
+		return nil, err
+	}
+
 	// Protect ALL users.avatar_uri values (avatars share LocalStorage with receipts).
 	userRows, err := sqlDB.QueryContext(ctx, `SELECT avatar_uri FROM users WHERE avatar_uri IS NOT NULL AND avatar_uri <> ''`)
 	if err != nil {
@@ -355,8 +372,9 @@ func claimAndDeleteUnreferencedAttachment(
 		ctx,
 		`SELECT
 			(SELECT COUNT(*) FROM expenses WHERE receipt_uri = ?) +
+			(SELECT COUNT(*) FROM expense_attachments WHERE attachment_uri = ?) +
 			(SELECT COUNT(*) FROM users WHERE avatar_uri = ?)`,
-		uri, uri,
+		uri, uri, uri,
 	).Scan(&refCount); err != nil {
 		return false, false, err
 	}
@@ -370,8 +388,9 @@ func claimAndDeleteUnreferencedAttachment(
 			`DELETE FROM attachments
 			 WHERE uri = ? AND created_at = ?
 			   AND NOT EXISTS (SELECT 1 FROM expenses WHERE receipt_uri = ?)
+			   AND NOT EXISTS (SELECT 1 FROM expense_attachments WHERE attachment_uri = ?)
 			   AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_uri = ?)`,
-			uri, expectedCreatedAt, uri, uri,
+			uri, expectedCreatedAt, uri, uri, uri,
 		)
 		if err != nil {
 			return false, false, err

@@ -340,3 +340,51 @@ func TestNormalizeNegativeProportionalDiscount(t *testing.T) {
 		t.Fatalf("expected exact total match with Cart Coupon (4000-1000+300=3300), got %v", out.Warnings)
 	}
 }
+
+func TestScannerMultiPageAndPDFMock(t *testing.T) {
+	s := NewScanner("", "")
+	s.nowFn = func() time.Time { return time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC) }
+
+	pdfRes, err := s.Extract(context.Background(), ExtractRequest{
+		Data:        []byte("%PDF-1.4\n%%EOF\n"),
+		ContentType: "application/pdf",
+		Filename:    "amazon-order.pdf",
+	})
+	if err != nil {
+		t.Fatalf("mock PDF Extract failed: %v", err)
+	}
+	if pdfRes.ParserMode != ModeMock || pdfRes.Merchant != "Amazon" || pdfRes.TotalMinor != 6480 || len(pdfRes.Items) != 2 {
+		t.Fatalf("unexpected PDF mock result: %+v", pdfRes)
+	}
+
+	req := ExtractRequest{
+		Pages: []Page{
+			{Data: []byte("p1"), ContentType: "image/jpeg", Filename: "p1.jpg"},
+			{Data: []byte("p2"), ContentType: "image/png", Filename: "p2.png"},
+		},
+	}
+	pages := req.effectivePages()
+	if len(pages) != 2 || pages[0].Filename != "p1.jpg" || pages[1].Filename != "p2.png" {
+		t.Fatalf("unexpected effectivePages: %+v", pages)
+	}
+
+	legacy := ExtractRequest{Data: []byte("single"), ContentType: "image/webp", Filename: "s.webp"}
+	legacyPages := legacy.effectivePages()
+	if len(legacyPages) != 1 || legacyPages[0].Filename != "s.webp" {
+		t.Fatalf("unexpected legacy effectivePages: %+v", legacyPages)
+	}
+
+	live := NewScanner("fake-key", "")
+	var gotReq ExtractRequest
+	live.generateFn = func(_ context.Context, _ string, r ExtractRequest) ([]byte, error) {
+		gotReq = r
+		return []byte(`{"merchant":"Costco","date":"2026-12-28","items":[{"name":"Milk","amount_minor":500,"quantity":1}],"tax_minor":0,"tip_minor":0,"total_minor":500}`), nil
+	}
+	multiRes, err := live.Extract(context.Background(), req)
+	if err != nil {
+		t.Fatalf("live multi-page Extract failed: %v", err)
+	}
+	if multiRes.Merchant != "Costco" || len(gotReq.effectivePages()) != 2 {
+		t.Fatalf("expected multi-page request forwarded to generateFn, got %+v / %+v", multiRes, gotReq.Pages)
+	}
+}

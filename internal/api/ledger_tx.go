@@ -19,6 +19,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
+	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 // ExpenseSplitDTO represents one member's share of an expense.
@@ -176,6 +177,7 @@ type ExpenseDetailDTO struct {
 	TaxMinor                int64                     `json:"tax_minor"`
 	TipMinor                int64                     `json:"tip_minor"`
 	ReceiptURI              string                    `json:"receipt_uri,omitempty"`
+	ReceiptAttachments      []ReceiptAttachmentDTO    `json:"receipt_attachments"`
 	DeletedAt               string                    `json:"deleted_at,omitempty"`
 	CreatedBy               string                    `json:"created_by"`
 	CreatedAt               string                    `json:"created_at"`
@@ -2640,6 +2642,44 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		recurringRuleID = exp.RecurringRuleID.String
 	}
 
+	attRows, err := q.ListExpenseAttachments(ctx, exp.ID)
+	if err != nil {
+		return ExpenseDetailDTO{}, err
+	}
+	receiptAttachments := make([]ReceiptAttachmentDTO, 0, len(attRows))
+	for _, row := range attRows {
+		attID := row.AttachmentID
+		if attID == "" {
+			if parsedID, parseErr := storage.ParseLocalURI(row.AttachmentUri); parseErr == nil {
+				attID = parsedID
+			}
+		}
+		if attID == "" {
+			continue
+		}
+		ct := row.ContentType
+		if ct == "" {
+			ct = storage.ContentTypeForExt(attID)
+		}
+		receiptAttachments = append(receiptAttachments, ReceiptAttachmentDTO{
+			AttachmentID: attID,
+			ReceiptURI:   row.AttachmentUri,
+			PreviewURL:   "/api/attachments/" + attID,
+			ContentType:  ct,
+			SizeBytes:    row.SizeBytes,
+		})
+	}
+	if len(receiptAttachments) == 0 && receiptURI != "" {
+		if attID, parseErr := storage.ParseLocalURI(receiptURI); parseErr == nil {
+			receiptAttachments = append(receiptAttachments, ReceiptAttachmentDTO{
+				AttachmentID: attID,
+				ReceiptURI:   receiptURI,
+				PreviewURL:   "/api/attachments/" + attID,
+				ContentType:  storage.ContentTypeForExt(attID),
+			})
+		}
+	}
+
 	var canonicalCat func(string) string
 	if grp, err := q.GetGroupByID(ctx, groupID); err == nil {
 		canonicalCat = makeCanonicalCategoryFn(parseGroupCategoriesJSON(grp.CategoriesJson))
@@ -2671,6 +2711,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		TaxMinor:                exp.TaxMinor,
 		TipMinor:                exp.TipMinor,
 		ReceiptURI:              receiptURI,
+		ReceiptAttachments:      receiptAttachments,
 		DeletedAt:               deletedAt,
 		CreatedBy:               exp.CreatedBy,
 		CreatedAt:               exp.CreatedAt,
