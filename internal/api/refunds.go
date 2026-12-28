@@ -916,6 +916,9 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 		URL:   expenseURL(in.GroupID, dto.ExpenseID),
 		Tag:   "refund-" + dto.ID,
 	})
+	if dto.Status == string(ledger.RefundConfirmed) {
+		s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, dto.RefundDate)
+	}
 
 	return &refundOutput{Body: dto}, nil
 }
@@ -932,10 +935,12 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 	}
 
 	var (
-		dto       RefundDTO
-		actorID   string
-		groupName string
-		pushBody  string
+		dto                  RefundDTO
+		actorID              string
+		groupName            string
+		pushBody             string
+		previousRefundStatus string
+		previousRefundDate   string
 	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
@@ -954,6 +959,8 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 			}
 			return err
 		}
+		previousRefundStatus = existing.Status
+		previousRefundDate = existing.RefundDate
 
 		parent, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 			ID:      existing.ExpenseID,
@@ -1103,6 +1110,9 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 			Tag:   "refund-" + dto.ID,
 		})
 	}
+	if previousRefundStatus == string(ledger.RefundConfirmed) || dto.Status == string(ledger.RefundConfirmed) {
+		s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, dto.RefundDate, previousRefundDate)
+	}
 
 	return &refundOutput{Body: dto}, nil
 }
@@ -1244,6 +1254,9 @@ func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput,
 			URL:   expenseURL(in.GroupID, parentExpenseID),
 			Tag:   "refund-" + dto.ID,
 		})
+		if dto.Status == string(ledger.RefundConfirmed) {
+			s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, dto.RefundDate)
+		}
 	}
 
 	return &refundOutput{Body: dto}, nil

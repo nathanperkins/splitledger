@@ -1631,6 +1631,7 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 			URL:   groupActivityURL(groupID),
 			Tag:   "import-" + in.DraftID,
 		})
+		s.checkAndNotifyBudgetThresholds(ctx, groupID)
 	}
 
 	return &commitImportDraftOutput{Body: resp}, nil

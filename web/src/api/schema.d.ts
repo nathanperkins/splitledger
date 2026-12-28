@@ -256,6 +256,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get monthly category budgets and status
+         * @description Returns optional monthly overall and per-category budget targets with exact shared net spend and pace indicators.
+         */
+        get: operations["get-group-budgets"];
+        /**
+         * Update monthly category budgets
+         * @description Atomically replaces optional overall and per-category monthly budget targets for a group.
+         */
+        put: operations["put-group-budgets"];
+        post?: never;
+        /**
+         * Clear all monthly budgets
+         * @description Removes all configured monthly budget targets and alert history for a group.
+         */
+        delete: operations["delete-group-budgets"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/default-split": {
         parameters: {
             query?: never;
@@ -1466,6 +1494,50 @@ export interface components {
             /** @description Authenticated user profile when signed in */
             user?: components["schemas"]["UserDTO"];
         };
+        BudgetCategoryTargetInput: {
+            alerts_enabled?: boolean;
+            category: string;
+            /** Format: int64 */
+            target_minor: number;
+        };
+        BudgetStatusRowDTO: {
+            /** @description Whether 80%/100% current-month Web Push alerts are enabled */
+            alerts_enabled: boolean;
+            /** @description Display category name, or empty string for overall monthly budget */
+            category: string;
+            /**
+             * Format: int64
+             * @description Spent minus pro-rata pace target (positive means spending ahead of pace)
+             */
+            pace_delta_minor: number;
+            /**
+             * Format: int64
+             * @description target_minor minus spent_minor (negative when over budget)
+             */
+            remaining_minor: number;
+            /** @description Empty string for overall budget, lowercased category key otherwise */
+            scope_key: string;
+            /**
+             * Format: int64
+             * @description Shared group net spend in integer minor units (excludes personal-only expenses)
+             */
+            spent_minor: number;
+            /**
+             * @description Budget status: ok (<80%), warning (80-99%), or over (>=100%)
+             * @enum {string}
+             */
+            status: "ok" | "warning" | "over";
+            /**
+             * Format: int64
+             * @description Configured monthly budget target in integer minor units
+             */
+            target_minor: number;
+            /**
+             * Format: int64
+             * @description Rounded integer percent of target used
+             */
+            used_pct: number;
+        };
         BulkAttachExpensesToRecurringInputBody: {
             /**
              * Format: uri
@@ -2336,6 +2408,31 @@ export interface components {
              */
             source: "identity" | "frankfurter_v2" | "manual";
         };
+        GroupBudgetsStatusDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/GroupBudgetsStatusDTO.json
+             */
+            readonly $schema?: string;
+            available_categories: string[] | null;
+            categories: components["schemas"]["BudgetStatusRowDTO"][] | null;
+            currency: string;
+            /** Format: int64 */
+            days_in_month: number;
+            /** Format: int64 */
+            elapsed_days: number;
+            group_id: string;
+            has_budgets: boolean;
+            is_current_month: boolean;
+            month: string;
+            overall?: components["schemas"]["BudgetStatusRowDTO"];
+            /**
+             * Format: int64
+             * @description Integer percent of the month elapsed (0 for future, 100 for past)
+             */
+            pace_pct: number;
+        };
         GroupDetailDTO: {
             /**
              * Format: uri
@@ -3001,6 +3098,22 @@ export interface components {
              * @description Number of active push subscriptions targeted
              */
             targets: number;
+        };
+        PutGroupBudgetsBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/PutGroupBudgetsBody.json
+             */
+            readonly $schema?: string;
+            categories: components["schemas"]["BudgetCategoryTargetInput"][] | null;
+            /** @description Whether push alerts are enabled for the overall budget (default true) */
+            overall_alerts_enabled?: boolean;
+            /**
+             * Format: int64
+             * @description Optional overall monthly budget in integer minor units; omit to disable
+             */
+            overall_target_minor?: number;
         };
         ReactionBody: {
             /**
@@ -4697,6 +4810,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivityOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-group-budgets": {
+        parameters: {
+            query?: {
+                /** @description Optional YYYY-MM month (defaults to current UTC month) */
+                month?: string;
+            };
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupBudgetsStatusDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "put-group-budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutGroupBudgetsBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupBudgetsStatusDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-group-budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOutputBody"];
                 };
             };
             /** @description Error */

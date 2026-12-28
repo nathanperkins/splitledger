@@ -2367,6 +2367,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 		URL:   expenseURL(in.GroupID, expenseDetail.ID),
 		Tag:   "recurring-" + updatedRule.ID,
 	})
+	s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, expenseDetail.ExpenseDate)
 
 	out := &confirmRecurringOutput{}
 	out.Body.Expense = expenseDetail

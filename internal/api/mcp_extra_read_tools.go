@@ -110,6 +110,22 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 		},
 		Annotations: mcpReadOnlyAnnotations("Get Spending Summary"),
 	}, s.mcpGetSpendingSummary)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "get_group_budgets",
+		Title:       "Get Group Budgets",
+		Description: "Returns optional monthly overall and per-category budget targets for a group along with exact shared net spend (excluding personal-only expenses), remaining amount, percent used, pace delta, and status in integer minor units.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"month":    map[string]any{"type": "string", "description": "Optional YYYY-MM month (defaults to current UTC month)."},
+			},
+			"required":             []string{"group_id"},
+			"additionalProperties": false,
+		},
+		Annotations: mcpReadOnlyAnnotations("Get Group Budgets"),
+	}, s.mcpGetGroupBudgets)
 }
 
 // ---------------------------------------------------------------------------
@@ -1538,5 +1554,89 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load spending summary")
 	}
 
+	return mcpJSONResult(payload)
+}
+
+// ---------------------------------------------------------------------------
+// 14. get_group_budgets
+// ---------------------------------------------------------------------------
+
+type mcpGetGroupBudgetsInput struct {
+	GroupID string `json:"group_id" jsonschema:"Group identifier."`
+	Month   string `json:"month,omitempty" jsonschema:"Optional YYYY-MM month (defaults to current UTC month)."`
+}
+
+func formatMCPBudgetRow(row BudgetStatusRowDTO, curr string) map[string]any {
+	return map[string]any{
+		"scope_key":            row.ScopeKey,
+		"category":             row.Category,
+		"target_minor":         row.TargetMinor,
+		"target_formatted":     formatMCPMoney(row.TargetMinor, curr),
+		"spent_minor":          row.SpentMinor,
+		"spent_formatted":      formatMCPMoney(row.SpentMinor, curr),
+		"remaining_minor":      row.RemainingMinor,
+		"remaining_formatted":  formatMCPMoney(row.RemainingMinor, curr),
+		"used_pct":             row.UsedPct,
+		"pace_delta_minor":     row.PaceDeltaMinor,
+		"pace_delta_formatted": formatMCPMoney(row.PaceDeltaMinor, curr),
+		"status":               row.Status,
+		"alerts_enabled":       row.AlertsEnabled,
+	}
+}
+
+func (s *server) mcpGetGroupBudgets(ctx context.Context, _ *mcp.CallToolRequest, in mcpGetGroupBudgetsInput) (*mcp.CallToolResult, any, error) {
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+	now := time.Now().UTC()
+	period, err := parseSpendingPeriod(string(SpendingPeriodMonth), strings.TrimSpace(in.Month), "", "", now)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+
+	var status GroupBudgetsStatusDTO
+	var groupName string
+	err = s.runReadTx(ctx, func(txCtx context.Context, q *sqlc.Queries) error {
+		_, group, err := s.requireGroupMemberTx(txCtx, q, groupID)
+		if err != nil {
+			return err
+		}
+		groupName = group.Name
+		status, err = s.computeGroupBudgetsStatusTx(txCtx, q, group, period, now)
+		return err
+	})
+	if err != nil {
+		var statusErr interface{ GetStatus() int }
+		if errors.As(err, &statusErr) {
+			return mcpFromHumaError(err)
+		}
+		log.Printf("mcp get_group_budgets failed: %v", err)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load group budgets")
+	}
+
+	categories := make([]map[string]any, 0, len(status.Categories))
+	for _, row := range status.Categories {
+		categories = append(categories, formatMCPBudgetRow(row, status.Currency))
+	}
+	payload := map[string]any{
+		"group_id":             status.GroupID,
+		"group_name":           groupName,
+		"currency":             status.Currency,
+		"month":                status.Month,
+		"days_in_month":        status.DaysInMonth,
+		"elapsed_days":         status.ElapsedDays,
+		"is_current_month":     status.IsCurrentMonth,
+		"pace_pct":             status.PacePct,
+		"has_budgets":          status.HasBudgets,
+		"categories":           categories,
+		"available_categories": status.AvailableCategories,
+	}
+	if status.Overall != nil {
+		payload["overall"] = formatMCPBudgetRow(*status.Overall, status.Currency)
+	}
+	if s.publicURL != "" {
+		payload["url"] = strings.TrimRight(s.publicURL, "/") + groupSpendingURL(status.GroupID)
+	}
 	return mcpJSONResult(payload)
 }
