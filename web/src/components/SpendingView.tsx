@@ -1,6 +1,5 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import {
-  api,
   type SpendingItemDTO,
   type SpendingSummaryDTO,
   type SpendingTrendBucketDTO,
@@ -37,6 +36,7 @@ import {
   formatTrendBucketDelta,
 } from '../lib/spendingTrends';
 import { DateBadge } from './DateBadge';
+import { SpendingExportDialog } from './SpendingExportDialog';
 
 interface SpendingViewProps {
   groupId: string | null;
@@ -65,6 +65,7 @@ interface SpendingViewProps {
   onSelectUntagged: (untagged: boolean) => void;
   onClearFilters: () => void;
   onOpenExpense: (expenseId: string) => void;
+  onOpenSettings?: () => void;
   summary: SpendingSummaryDTO | null;
   loading: boolean;
   error: string;
@@ -164,39 +165,20 @@ export function SpendingView({
   onSelectUntagged,
   onClearFilters,
   onOpenExpense,
+  onOpenSettings,
   summary,
   loading,
   error,
   trendMonths,
   onChangeTrendMonths,
 }: SpendingViewProps) {
-  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
-  const [exportError, setExportError] = useState('');
+  const [exportDialogFormat, setExportDialogFormat] = useState<'csv' | 'json' | null>(null);
   const matchingSectionRef = useRef<HTMLElement | null>(null);
   const pendingScrollToMatchingRef = useRef(false);
 
   useEffect(() => {
-    setExportError('');
+    setExportDialogFormat(null);
   }, [groupId]);
-
-  const handleExport = async (format: 'csv' | 'json') => {
-    if (!groupId || exportingFormat !== null) {
-      return;
-    }
-    setExportingFormat(format);
-    setExportError('');
-    try {
-      await api.downloadExport(groupId, format);
-    } catch (err) {
-      setExportError(
-        err instanceof Error
-          ? err.message
-          : `Failed to export ${format.toUpperCase()}.`,
-      );
-    } finally {
-      setExportingFormat(null);
-    }
-  };
 
   const activePeriodKey =
     period === 'month'
@@ -707,22 +689,22 @@ export function SpendingView({
             </div>
 
             {groupId && (
-              <div className="export-actions" role="group" aria-label="Export group data">
+              <div className="export-actions" role="group" aria-label="Export spending report">
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={exportingFormat !== null}
-                  onClick={() => void handleExport('csv')}
+                  aria-haspopup="dialog"
+                  onClick={() => setExportDialogFormat('csv')}
                 >
-                  {exportingFormat === 'csv' ? 'Exporting CSV…' : 'Export CSV'}
+                  Export CSV
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={exportingFormat !== null}
-                  onClick={() => void handleExport('json')}
+                  aria-haspopup="dialog"
+                  onClick={() => setExportDialogFormat('json')}
                 >
-                  {exportingFormat === 'json' ? 'Exporting JSON…' : 'Export JSON'}
+                  Export JSON
                 </button>
               </div>
             )}
@@ -789,12 +771,6 @@ export function SpendingView({
           )}
         </div>
       </div>
-
-      {exportError && (
-        <div className="alert alert-danger" role="alert">
-          {exportError}
-        </div>
-      )}
 
       {error && (
         <div className="alert alert-danger" role="alert">
@@ -1383,6 +1359,37 @@ export function SpendingView({
           )}
         </div>
       ) : null}
+
+      {groupId && (
+        <SpendingExportDialog
+          key={groupId}
+          format={exportDialogFormat}
+          groupId={groupId}
+          period={period}
+          periodLabel={periodLabel}
+          periodSubLabel={periodSubLabel}
+          month={month}
+          quarter={quarter}
+          year={year}
+          fromDate={summaryMatchesFilters ? summary?.from_date : undefined}
+          toDate={summaryMatchesFilters ? summary?.to_date : undefined}
+          scope={scope}
+          involvedOnly={effectiveInvolvedOnly}
+          activeCategory={
+            activeCategory && summaryMatchesFilters && summary?.active_category
+              ? summary.active_category
+              : activeCategory
+          }
+          activeTag={
+            !activeUntagged && activeTag && summaryMatchesFilters && summary?.active_tag
+              ? summary.active_tag
+              : activeTag
+          }
+          activeUntagged={activeUntagged}
+          onClose={() => setExportDialogFormat(null)}
+          onOpenSettings={onOpenSettings}
+        />
+      )}
     </section>
   );
 }

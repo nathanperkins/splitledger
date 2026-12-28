@@ -404,6 +404,7 @@ export function App() {
   const preserveLedgerErrorRef = useRef(false);
   const preserveRecurringErrorRef = useRef(false);
   const pendingScrollToRecurringRef = useRef(false);
+  const pendingScrollToBackupsRef = useRef(false);
   const ledgerTabRef = useRef<HTMLButtonElement>(null);
   const spendingTabRef = useRef<HTMLButtonElement>(null);
   const activityTabRef = useRef<HTMLButtonElement>(null);
@@ -502,6 +503,9 @@ export function App() {
         setImportDraftsError('');
       } else {
         bumpImportDrafts();
+      }
+      if (nextTab !== 'settings') {
+        pendingScrollToBackupsRef.current = false;
       }
     },
     [bumpImportDrafts],
@@ -1100,6 +1104,37 @@ export function App() {
     scrollAndFocusRecurringSection,
   ]);
 
+  const scrollAndFocusSettingsBackups = useCallback((): boolean => {
+    const el = document.getElementById('settings-backups-heading');
+    if (!el) {
+      return false;
+    }
+    const reduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    el.focus({ preventScroll: true });
+    return true;
+  }, []);
+
+  const handleOpenSettingsBackups = useCallback(() => {
+    pendingScrollToBackupsRef.current = true;
+    switchTab('settings');
+  }, [switchTab]);
+
+  useEffect(() => {
+    const hasCurrentGroup = groupDetail !== null && groupDetail.id === activeGroupId;
+    if (tab !== 'settings' || !hasCurrentGroup || !pendingScrollToBackupsRef.current) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (scrollAndFocusSettingsBackups()) {
+        pendingScrollToBackupsRef.current = false;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [tab, groupDetail, activeGroupId, scrollAndFocusSettingsBackups]);
+
   const tabBarVisible =
     auth.kind === 'signed_in' &&
     !inviteToken &&
@@ -1109,7 +1144,11 @@ export function App() {
     !selectedRecurringRuleId;
 
   useEffect(() => {
-    if (!tabBarVisible || pendingScrollToRecurringRef.current) {
+    if (
+      !tabBarVisible ||
+      pendingScrollToRecurringRef.current ||
+      pendingScrollToBackupsRef.current
+    ) {
       return;
     }
     const refs: Record<ActiveTab, RefObject<HTMLButtonElement | null>> = {
@@ -1181,6 +1220,7 @@ export function App() {
     busyRecurringIdsRef.current.clear();
     setBusyRecurringIds(new Set());
     pendingScrollToRecurringRef.current = false;
+    pendingScrollToBackupsRef.current = false;
     preserveLedgerErrorRef.current = false;
     preserveRecurringErrorRef.current = false;
     setLedgerError('');
@@ -1389,6 +1429,7 @@ export function App() {
             preserveLedgerErrorRef.current = false;
             setLedgerError('');
             pendingScrollToRecurringRef.current = false;
+            pendingScrollToBackupsRef.current = false;
             preserveRecurringErrorRef.current = false;
             setRecurringError('');
             setSpendingError('');
@@ -1516,6 +1557,7 @@ export function App() {
         preserveLedgerErrorRef.current = false;
         setLedgerError('');
         pendingScrollToRecurringRef.current = false;
+        pendingScrollToBackupsRef.current = false;
         preserveRecurringErrorRef.current = false;
         setRecurringError('');
         setRecurringStatus('');
@@ -3476,6 +3518,7 @@ export function App() {
                   onSelectUntagged={handleSelectSpendingUntagged}
                   onClearFilters={handleClearSpendingFilters}
                   onOpenExpense={(id) => handleOpenExpense(id, 'spending')}
+                  onOpenSettings={handleOpenSettingsBackups}
                   summary={
                     spending &&
                     spending.group_id === activeGroupId &&

@@ -1144,3 +1144,423 @@ func (s *server) buildJSONBackupTx(
 		ActivityLogs:   backupActs,
 	}, nil
 }
+
+// SpendingExportFiltersDTO records the resolved period and filters applied to a scoped spending export.
+type SpendingExportFiltersDTO struct {
+	Period       string `json:"period"`
+	PeriodLabel  string `json:"period_label"`
+	FromDate     string `json:"from_date,omitempty"`
+	ToDate       string `json:"to_date,omitempty"`
+	Scope        string `json:"scope"`
+	Category     string `json:"category,omitempty"`
+	Tag          string `json:"tag,omitempty"`
+	Untagged     bool   `json:"untagged"`
+	InvolvedOnly bool   `json:"involved_only"`
+}
+
+// SpendingExportSummaryDTO summarizes aggregate totals and breakdowns for a scoped spending export.
+type SpendingExportSummaryDTO struct {
+	GrossSpendMinor       int64                 `json:"gross_spend_minor"`
+	ConfirmedRefundsMinor int64                 `json:"confirmed_refunds_minor"`
+	NetSpendMinor         int64                 `json:"net_spend_minor"`
+	PendingRefundsMinor   int64                 `json:"pending_refunds_minor"`
+	ByCategory            []CategorySpendingDTO `json:"by_category"`
+	ByTag                 []TagSpendingDTO      `json:"by_tag"`
+}
+
+// SpendingReportExport is the scoped spending JSON report matching the active Spending tab range and filters.
+type SpendingReportExport struct {
+	ExportedAt string                   `json:"exported_at"`
+	GroupID    string                   `json:"group_id"`
+	GroupName  string                   `json:"group_name"`
+	Currency   string                   `json:"currency"`
+	Filters    SpendingExportFiltersDTO `json:"filters"`
+	Summary    SpendingExportSummaryDTO `json:"summary"`
+	Items      []SpendingItemDTO        `json:"items"`
+}
+
+func parseOptionalBoolQueryParam(raw, name string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "false", "0":
+		return false, nil
+	case "true", "1":
+		return true, nil
+	default:
+		return false, huma.Error400BadRequest(fmt.Sprintf("invalid %s value %q: expected true or false", name, raw))
+	}
+}
+
+func sanitizeAttachmentFilename(raw string) string {
+	var b strings.Builder
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' {
+			b.WriteByte(ch)
+		}
+	}
+	cleaned := strings.Trim(b.String(), ".")
+	if cleaned == "" {
+		return "splitledger-export"
+	}
+	return cleaned
+}
+
+func buildSpendingExportFilename(groupName string, period ResolvedSpendingPeriod, scope SpendingScope, format string) string {
+	slug := slugifyFilenamePart(groupName)
+	periodSlug := period.Key
+	if period.Period == SpendingPeriodAllTime {
+		periodSlug = "all-time"
+	}
+	scopeSuffix := ""
+	if scope == SpendingScopeMyShare {
+		scopeSuffix = "-my-share"
+	}
+	if format == "json" {
+		return sanitizeAttachmentFilename(fmt.Sprintf("splitledger-%s-%s%s-spending.json", slug, periodSlug, scopeSuffix))
+	}
+	return sanitizeAttachmentFilename(fmt.Sprintf("splitledger-%s-%s%s.csv", slug, periodSlug, scopeSuffix))
+}
+
+func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
+	// authCacheHeadersMiddleware already sets Cache-Control: private, no-store and Vary: Cookie.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+
+	groupID := chi.URLParam(r, "groupId")
+	if _, _, err := s.requireGroupMember(r.Context(), groupID); err != nil {
+		writeExportStatusError(w, err, "failed to authorize spending export")
+		return
+	}
+
+	qs := r.URL.Query()
+	format := strings.ToLower(strings.TrimSpace(qs.Get("format")))
+	if format == "" {
+		format = "csv"
+	}
+	if format != "csv" && format != "json" {
+		writeProblemError(w, http.StatusBadRequest, "invalid export format: expected csv or json")
+		return
+	}
+
+	now := time.Now().UTC()
+	period, err := parseSpendingPeriod(qs.Get("period"), qs.Get("month"), qs.Get("quarter"), qs.Get("year"), now)
+	if err != nil {
+		writeExportStatusError(w, err, "invalid spending period")
+		return
+	}
+	scope, err := parseSpendingScope(qs.Get("scope"))
+	if err != nil {
+		writeExportStatusError(w, err, "invalid spending scope")
+		return
+	}
+	untagged, err := parseOptionalBoolQueryParam(qs.Get("untagged"), "untagged")
+	if err != nil {
+		writeExportStatusError(w, err, "invalid untagged parameter")
+		return
+	}
+	involvedOnly, err := parseOptionalBoolQueryParam(qs.Get("involved_only"), "involved_only")
+	if err != nil {
+		writeExportStatusError(w, err, "invalid involved_only parameter")
+		return
+	}
+	rawTag := qs.Get("tag")
+	if untagged && strings.TrimSpace(rawTag) != "" {
+		writeProblemError(w, http.StatusUnprocessableEntity, "tag and untagged=true cannot be combined")
+		return
+	}
+
+	filterCategory, filterTag := normalizeSpendingFilters(qs.Get("category"), rawTag)
+	effectiveInvolvedOnly := involvedOnly && scope == SpendingScopeGroup
+	needSplits := scope == SpendingScopeMyShare || effectiveInvolvedOnly
+
+	var (
+		group      sqlc.Group
+		summary    SpendingSummaryDTO
+		exps       []sqlc.Expense
+		refunds    []sqlc.Refund
+		groupCurr  string
+		filename   string
+		csvBuf     bytes.Buffer
+		jsonOutput []byte
+	)
+
+	err = s.runReadTx(r.Context(), func(ctx context.Context, q *sqlc.Queries) error {
+		var callerID string
+		var itemsByExp map[string][]sqlc.ExpenseItem
+		var owedByExp map[string]map[string]int64
+		var involvement *spendingInvolvementFilter
+		var txErr error
+		callerID, group, exps, itemsByExp, refunds, owedByExp, involvement, txErr = s.loadSpendingRowsForScopeTx(
+			ctx, q, groupID, needSplits, effectiveInvolvedOnly,
+		)
+		if txErr != nil {
+			return txErr
+		}
+		if err := checkExportSectionCap("expenses", len(exps)); err != nil {
+			return err
+		}
+		if err := checkExportSectionCap("refunds", len(refunds)); err != nil {
+			return err
+		}
+		itemCount := 0
+		for _, expItems := range itemsByExp {
+			itemCount += len(expItems)
+		}
+		if err := checkExportSectionCap("expense_items", itemCount); err != nil {
+			return err
+		}
+		splitCount := 0
+		for _, byUser := range owedByExp {
+			splitCount += len(byUser)
+		}
+		if err := checkExportSectionCap("expense_splits", splitCount); err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+
+		groupCurr = strings.TrimSpace(group.Currency)
+		if groupCurr == "" {
+			groupCurr = ledger.DefaultCurrency
+		}
+		filename = buildSpendingExportFilename(group.Name, period, scope, format)
+
+		summary = aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
+			Period:         period,
+			Scope:          scope,
+			CallerID:       callerID,
+			OwedByExp:      owedByExp,
+			Involvement:    involvement,
+			FilterCategory: filterCategory,
+			FilterTag:      filterTag,
+			FilterUntagged: untagged,
+			IncludeItems:   true,
+			IncludeTrends:  false,
+			Now:            now,
+			MemberNames:    members.Names,
+		})
+
+		if format == "csv" {
+			return writeSpendingCSVExport(ctx, summary.Items, exps, refunds, groupCurr, &csvBuf)
+		}
+
+		items := summary.Items
+		if items == nil {
+			items = []SpendingItemDTO{}
+		}
+		byCategory := summary.ByCategory
+		if byCategory == nil {
+			byCategory = []CategorySpendingDTO{}
+		}
+		byTag := summary.ByTag
+		if byTag == nil {
+			byTag = []TagSpendingDTO{}
+		}
+		report := SpendingReportExport{
+			ExportedAt: db.NowRFC3339(),
+			GroupID:    group.ID,
+			GroupName:  group.Name,
+			Currency:   groupCurr,
+			Filters: SpendingExportFiltersDTO{
+				Period:       summary.Period,
+				PeriodLabel:  summary.PeriodLabel,
+				FromDate:     summary.FromDate,
+				ToDate:       summary.ToDate,
+				Scope:        summary.Scope,
+				Category:     summary.ActiveCategory,
+				Tag:          summary.ActiveTag,
+				Untagged:     summary.ActiveUntagged,
+				InvolvedOnly: summary.InvolvedOnly,
+			},
+			Summary: SpendingExportSummaryDTO{
+				GrossSpendMinor:       summary.GrossSpendMinor,
+				ConfirmedRefundsMinor: summary.ConfirmedRefundsMinor,
+				NetSpendMinor:         summary.NetSpendMinor,
+				PendingRefundsMinor:   summary.PendingRefundsMinor,
+				ByCategory:            byCategory,
+				ByTag:                 byTag,
+			},
+			Items: items,
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		b, err := json.Marshal(report)
+		if err != nil {
+			return err
+		}
+		if len(b)+1 > maxExportBytes {
+			return huma.Error413RequestEntityTooLarge("spending JSON export exceeds maximum allowed size")
+		}
+		jsonOutput = append(b, '\n')
+		return nil
+	})
+	if err != nil {
+		writeExportStatusError(w, err, "failed to export spending report")
+		return
+	}
+
+	if format == "csv" {
+		if csvBuf.Len() > maxExportBytes {
+			writeProblemError(w, http.StatusRequestEntityTooLarge, "spending CSV export exceeds maximum allowed size")
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(csvBuf.Bytes()); err != nil {
+			log.Printf("write spending CSV export failed: %v", err)
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(jsonOutput); err != nil {
+		log.Printf("write spending JSON export failed: %v", err)
+	}
+}
+
+func formatCategoryBreakdownCSV(slices []ExpenseCategorySliceDTO, currency string) string {
+	if len(slices) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(slices))
+	for _, sl := range slices {
+		parts = append(parts, fmt.Sprintf("%s: %s", sl.Category, formatDecimalMinor(sl.AmountMinor, currency)))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func writeSpendingCSVExport(
+	ctx context.Context,
+	items []SpendingItemDTO,
+	exps []sqlc.Expense,
+	refunds []sqlc.Refund,
+	groupCurr string,
+	buf *bytes.Buffer,
+) error {
+	expByID := make(map[string]sqlc.Expense, len(exps))
+	for _, exp := range exps {
+		expByID[exp.ID] = exp
+	}
+	refundByID := make(map[string]sqlc.Refund, len(refunds))
+	for _, ref := range refunds {
+		refundByID[ref.ID] = ref
+	}
+
+	cw := csv.NewWriter(buf)
+	if err := cw.Write([]string{
+		"record_type",
+		"date",
+		"id",
+		"payee",
+		"description",
+		"category",
+		"category_breakdown",
+		"tags",
+		"amount_minor",
+		"amount",
+		"total_amount_minor",
+		"total_amount",
+		"currency",
+		"paid_or_received_by",
+		"status",
+		"linked_expense_id",
+		"note",
+		"original_amount_minor",
+		"original_amount",
+		"original_currency",
+		"fx_rate",
+		"fx_rate_date",
+		"fx_source",
+	}); err != nil {
+		return err
+	}
+
+	for i, item := range items {
+		if i%512 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			cw.Flush()
+			if buf.Len() > maxExportBytes {
+				return huma.Error413RequestEntityTooLarge("spending CSV export exceeds maximum allowed size")
+			}
+		}
+
+		curr := strings.TrimSpace(item.Currency)
+		if curr == "" {
+			curr = groupCurr
+		}
+		effectiveMinor := item.AmountMinor
+		if item.FilteredCategoryMinor > 0 {
+			effectiveMinor = item.FilteredCategoryMinor
+		}
+		totalMinor := item.AmountMinor
+		if item.TotalAmountMinor != nil {
+			totalMinor = *item.TotalAmountMinor
+		}
+
+		var status, linkedExpenseID, note string
+		var origAmtMinorStr, origAmtStr, origCurrStr, fxRateStr, fxDateStr, fxSourceStr string
+		if item.Kind == "refund" {
+			status = item.RefundStatus
+			linkedExpenseID = item.ExpenseID
+			if ref, ok := refundByID[item.ID]; ok {
+				note = ref.Note
+			}
+		} else {
+			status = "active"
+			if exp, ok := expByID[item.ID]; ok {
+				if exp.OriginalAmountMinor.Valid && exp.OriginalCurrency.Valid {
+					origAmtMinorStr = strconv.FormatInt(exp.OriginalAmountMinor.Int64, 10)
+					origAmtStr = formatDecimalMinor(exp.OriginalAmountMinor.Int64, exp.OriginalCurrency.String)
+					origCurrStr = exp.OriginalCurrency.String
+				}
+				if exp.FxRate.Valid {
+					fxRateStr = exp.FxRate.String
+				}
+				if exp.FxRateDate.Valid {
+					fxDateStr = exp.FxRateDate.String
+				}
+				fxSourceStr = exp.FxSource
+			}
+		}
+
+		joinedTags := strings.Join(item.Tags, ",")
+		breakdown := formatCategoryBreakdownCSV(item.CategoryBreakdown, curr)
+
+		if err := cw.Write([]string{
+			item.Kind,
+			neutralizeCSVText(item.Date),
+			neutralizeCSVText(item.ID),
+			neutralizeCSVText(item.Payee),
+			neutralizeCSVText(item.Description),
+			neutralizeCSVText(item.Category),
+			neutralizeCSVText(breakdown),
+			neutralizeCSVText(joinedTags),
+			strconv.FormatInt(effectiveMinor, 10),
+			formatDecimalMinor(effectiveMinor, curr),
+			strconv.FormatInt(totalMinor, 10),
+			formatDecimalMinor(totalMinor, curr),
+			curr,
+			neutralizeCSVText(item.PaidByName),
+			status,
+			neutralizeCSVText(linkedExpenseID),
+			neutralizeCSVText(note),
+			origAmtMinorStr,
+			origAmtStr,
+			origCurrStr,
+			neutralizeCSVText(fxRateStr),
+			neutralizeCSVText(fxDateStr),
+			fxSourceStr,
+		}); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}

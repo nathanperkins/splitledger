@@ -184,6 +184,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(settings_panel.get_by_role("heading", name="General")).to_be_visible()
             expect(settings_panel.get_by_role("heading", name="Default Split")).to_be_visible()
             expect(settings_panel.get_by_role("heading", name="Members & Invite")).to_be_visible()
+            expect(settings_panel.get_by_role("heading", name="Data & Backups")).to_be_visible()
+            expect(settings_panel.get_by_role("button", name="Full Export CSV")).to_be_visible()
+            expect(settings_panel.get_by_role("button", name="Full Backup JSON")).to_be_visible()
             expect(settings_panel.locator("#recurring-bills-section")).to_have_count(0)
 
             assert_single_row_tab_bar(page, "desktop-light-settings")

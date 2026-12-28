@@ -5747,6 +5747,82 @@ dialog::backdrop {
   min-block-size: 1.25rem;
 }
 
+.export-summary-list {
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.export-summary-row {
+  display: grid;
+  grid-template-columns: minmax(6.25rem, auto) minmax(0, 1fr);
+  gap: 0.2rem 0.75rem;
+  align-items: baseline;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.export-summary-list dt {
+  font-weight: 650;
+  color: var(--color-muted);
+}
+
+.export-summary-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.export-dialog-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+}
+
+.export-dialog-note-copy {
+  margin: 0;
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--color-muted);
+}
+
+.settings-backup-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.settings-backup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 0.85rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+
+.settings-backup-copy {
+  min-inline-size: 0;
+  flex: 1 1 15rem;
+  display: grid;
+  gap: 0.15rem;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
 .settings-member-list {
   list-style: none;
   margin: 0;
@@ -7403,6 +7479,9 @@ dialog::backdrop {
   .bulk-action-bar-buttons .btn-sm,
   .month-picker .btn-sm,
   .export-actions .btn-sm,
+  .export-dialog-note .btn-sm,
+  dialog .form-actions .btn,
+  .settings-backup-row .btn-sm,
   .spending-filters-card .btn-sm,
   .share-link-btn,
   .bulk-select-toggle,
