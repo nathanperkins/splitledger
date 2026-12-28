@@ -406,7 +406,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 15 read tools + 18 write tools (33 total) for a read+write token, and NO excluded surfaces.
+	// 2. tools/list lists all 15 read tools + 19 write tools (34 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -469,6 +469,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"link_expenses_to_recurring_bill":     true,
 		"unlink_expenses_from_recurring_bill": true,
 		"update_group_categories":             true,
+		"merge_tags":                          true,
 		"add_comments":                        true,
 	}
 	if len(listRes.Tools) != len(wantRead)+len(wantWrite) {
@@ -503,6 +504,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 				t.Fatalf("restore_expenses expected destructiveHint=false")
 			}
 		} else if tool.Name == "update_group_categories" ||
+			tool.Name == "merge_tags" ||
 			tool.Name == "update_recurring_bills" ||
 			tool.Name == "link_expenses_to_recurring_bill" ||
 			tool.Name == "unlink_expenses_from_recurring_bill" {

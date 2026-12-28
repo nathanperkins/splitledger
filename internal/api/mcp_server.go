@@ -61,6 +61,7 @@ var mcpWriteToolNames = map[string]struct{}{
 	"link_expenses_to_recurring_bill":     {},
 	"unlink_expenses_from_recurring_bill": {},
 	"update_group_categories":             {},
+	"merge_tags":                          {},
 	"add_comments":                        {},
 }
 

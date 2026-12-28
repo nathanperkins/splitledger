@@ -41,10 +41,11 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		"link_expenses_to_recurring_bill",
 		"unlink_expenses_from_recurring_bill",
 		"update_group_categories",
+		"merge_tags",
 		"add_comments",
 	}
 
-	// 1. Read-write token exposes all 18 write tools with expected annotations.
+	// 1. Read-write token exposes all 19 write tools with expected annotations.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -101,6 +102,7 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 				t.Fatalf("restore_expenses expected idempotentHint=true")
 			}
 		} else if tool.Name == "update_group_categories" ||
+			tool.Name == "merge_tags" ||
 			tool.Name == "update_recurring_bills" ||
 			tool.Name == "link_expenses_to_recurring_bill" ||
 			tool.Name == "unlink_expenses_from_recurring_bill" {
@@ -123,7 +125,7 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		t.Fatalf("found %d write tools (%v), want %d", len(foundWrite), foundWrite, len(allWriteTools))
 	}
 
-	// 2. Read-only token omits ALL 18 write tools from tools/list (returns 15 read tools).
+	// 2. Read-only token omits ALL 19 write tools from tools/list (returns 15 read tools).
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 	roRec := h.postMCP(t, roTok, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
