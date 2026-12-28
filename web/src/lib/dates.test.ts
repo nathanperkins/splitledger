@@ -2,10 +2,16 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import {
+  currentYear,
+  currentYearQuarter,
   ensureTemporal,
   formatEventDateTime,
   formatEventTimeRange,
+  formatQuarterMonthsRange,
+  formatYearQuarter,
   isTimestampString,
+  shiftYear,
+  shiftYearQuarter,
 } from './dates.ts';
 
 describe('dates timestamp helpers', () => {
@@ -153,5 +159,38 @@ describe('dates timestamp helpers', () => {
         'Dec 27, 2026, 7:55 AM – 8:03 AM UTC',
       );
     });
+  });
+});
+
+describe('dates quarter and year helpers', () => {
+  it('computes currentYearQuarter and currentYear from YYYY-MM inputs', () => {
+    assert.equal(currentYearQuarter('2026-01'), '2026-Q1');
+    assert.equal(currentYearQuarter('2026-03'), '2026-Q1');
+    assert.equal(currentYearQuarter('2026-04'), '2026-Q2');
+    assert.equal(currentYearQuarter('2026-07'), '2026-Q3');
+    assert.equal(currentYearQuarter('2026-12'), '2026-Q4');
+    assert.equal(currentYear('2026-12'), '2026');
+    assert.equal(currentYear('2025-01-15'), '2025');
+  });
+
+  it('shifts quarters across year boundaries and clamps to 0001-Q1..9999-Q4', () => {
+    assert.equal(shiftYearQuarter('2026-Q1', -1), '2025-Q4');
+    assert.equal(shiftYearQuarter('2026-Q4', 1), '2027-Q1');
+    assert.equal(shiftYearQuarter('2026-Q2', 3), '2027-Q1');
+    assert.equal(shiftYearQuarter('0001-Q1', -1), '0001-Q1');
+    assert.equal(shiftYearQuarter('9999-Q4', 1), '9999-Q4');
+  });
+
+  it('shifts years with 0001..9999 clamping and formats quarter labels/ranges', () => {
+    assert.equal(shiftYear('2026', -1), '2025');
+    assert.equal(shiftYear('2026', 1), '2027');
+    assert.equal(shiftYear('0001', -1), '0001');
+    assert.equal(shiftYear('9999', 1), '9999');
+    assert.equal(formatYearQuarter('2026-Q4'), 'Q4 2026');
+    assert.equal(formatYearQuarter('2025-q2'), 'Q2 2025');
+    assert.equal(formatQuarterMonthsRange('2026-Q1'), 'Jan – Mar');
+    assert.equal(formatQuarterMonthsRange('2026-Q2'), 'Apr – Jun');
+    assert.equal(formatQuarterMonthsRange('2026-Q3'), 'Jul – Sep');
+    assert.equal(formatQuarterMonthsRange('2026-Q4'), 'Oct – Dec');
   });
 });

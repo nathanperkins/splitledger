@@ -142,6 +142,71 @@ export function formatYearMonth(ym: string): string {
   return trimmed;
 }
 
+const QUARTER_MONTH_RANGES: Record<number, string> = {
+  1: 'Jan – Mar',
+  2: 'Apr – Jun',
+  3: 'Jul – Sep',
+  4: 'Oct – Dec',
+};
+
+export function currentYearQuarter(ym = currentYearMonth()): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(ym.trim());
+  if (!match) {
+    const now = new Date();
+    const q = Math.floor(now.getMonth() / 3) + 1;
+    return `${String(now.getFullYear()).padStart(4, '0')}-Q${q}`;
+  }
+  const q = Math.floor((Number(match[2]) - 1) / 3) + 1;
+  return `${match[1]}-Q${q}`;
+}
+
+export function currentYear(ym = currentYearMonth()): string {
+  const match = /^(\d{4})/.exec(ym.trim());
+  if (match) {
+    return match[1];
+  }
+  return String(new Date().getFullYear()).padStart(4, '0');
+}
+
+export function shiftYearQuarter(yq: string, deltaQuarters: number): string {
+  const match = /^(\d{4})-Q([1-4])$/i.exec(yq.trim());
+  if (!match) {
+    return yq.trim();
+  }
+  const minTotal = 1 * 4;
+  const maxTotal = 9999 * 4 + 3;
+  const rawTotal = Number(match[1]) * 4 + (Number(match[2]) - 1) + deltaQuarters;
+  const total = Math.max(minTotal, Math.min(maxTotal, rawTotal));
+  const year = Math.floor(total / 4);
+  const q = (total % 4) + 1;
+  return `${String(year).padStart(4, '0')}-Q${q}`;
+}
+
+export function shiftYear(y: string, deltaYears: number): string {
+  const match = /^(\d{4})$/.exec(y.trim());
+  if (!match) {
+    return y.trim();
+  }
+  const next = Math.max(1, Math.min(9999, Number(match[1]) + deltaYears));
+  return String(next).padStart(4, '0');
+}
+
+export function formatYearQuarter(yq: string): string {
+  const match = /^(\d{4})-Q([1-4])$/i.exec(yq.trim());
+  if (!match) {
+    return yq.trim();
+  }
+  return `Q${match[2]} ${match[1]}`;
+}
+
+export function formatQuarterMonthsRange(yq: string): string {
+  const match = /^(\d{4})-Q([1-4])$/i.exec(yq.trim());
+  if (!match) {
+    return '';
+  }
+  return QUARTER_MONTH_RANGES[Number(match[2])] ?? '';
+}
+
 export function formatShortDate(isoDate: string): string {
   const trimmed = isoDate.trim();
   if (!trimmed) {

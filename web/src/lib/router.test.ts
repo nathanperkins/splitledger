@@ -198,6 +198,101 @@ describe('router spending involvement query params', () => {
     const state = makeHistoryState(2, 'spending');
     assert.equal(readHistoryBackTo(state), 'spending');
   });
+
+  it('parses and formats period (month, quarter, year, all_time) and scope (group, my_share)', () => {
+    // Quarter + my_share (case-insensitive Q normalized to uppercase; involved_only dropped for my_share).
+    const q = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?period=quarter&quarter=2026-q4&scope=my_share&involved_only=true&category=Groceries',
+    });
+    assert.deepEqual(q, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'quarter',
+      quarter: '2026-Q4',
+      scope: 'my_share',
+      category: 'Groceries',
+    });
+    assert.equal(
+      buildRoutePath(q),
+      '/groups/grp-1/spending?period=quarter&quarter=2026-Q4&scope=my_share&category=Groceries',
+    );
+
+    // Year route.
+    const y = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?period=year&year=2025&tag=travel',
+    });
+    assert.deepEqual(y, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'year',
+      year: '2025',
+      tag: 'travel',
+    });
+    assert.equal(
+      buildRoutePath(y),
+      '/groups/grp-1/spending?period=year&year=2025&tag=travel',
+    );
+
+    // All-time route omits month/quarter/year.
+    const all = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?period=all_time&month=2026-12&scope=my_share',
+    });
+    assert.deepEqual(all, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'all_time',
+      scope: 'my_share',
+    });
+    assert.equal(
+      buildRoutePath(all),
+      '/groups/grp-1/spending?period=all_time&scope=my_share',
+    );
+
+    // Default period=month and scope=group are canonicalized away.
+    const defaults = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?period=month&month=2026-11&scope=group',
+    });
+    assert.deepEqual(defaults, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      month: '2026-11',
+    });
+    assert.equal(
+      buildRoutePath(defaults),
+      '/groups/grp-1/spending?month=2026-11',
+    );
+
+    // buildRoutePath also drops involved_only when scope is my_share directly.
+    assert.equal(
+      buildRoutePath({
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'spending',
+        scope: 'my_share',
+        involvedOnly: true,
+      }),
+      '/groups/grp-1/spending?scope=my_share',
+    );
+
+    // Invalid period/quarter/year/scope ignored safely.
+    const invalid = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?period=decade&quarter=2026-Q9&year=99&scope=personal',
+    });
+    assert.deepEqual(invalid, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+    });
+  });
 });
 
 describe('router', () => {

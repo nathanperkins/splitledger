@@ -1,4 +1,9 @@
-import { normalizeSpendingCategory, normalizeSpendingTag } from './spending.ts';
+import {
+  normalizeSpendingCategory,
+  normalizeSpendingTag,
+  type SpendingPeriod,
+  type SpendingScope,
+} from './spending.ts';
 
 export type AppTab = 'ledger' | 'spending' | 'activity' | 'import' | 'recurring' | 'settings';
 export type LedgerViewMode = 'grouped' | 'chronological';
@@ -11,7 +16,11 @@ export type AppRoute =
       kind: 'tab';
       groupId: string;
       tab: AppTab;
+      period?: SpendingPeriod;
       month?: string;
+      quarter?: string;
+      year?: string;
+      scope?: SpendingScope;
       category?: string;
       tag?: string;
       untagged?: boolean;
@@ -39,6 +48,10 @@ const LEGACY_PENDING_INVITE_KEY = 'splitledger.pending_invite';
 
 // Strict YYYY-MM matcher: four-digit year >= 0001 and zero-padded month 01..12.
 const YEAR_MONTH_RE = /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/;
+// Strict YYYY-Q[1-4] matcher: four-digit year >= 0001.
+const YEAR_QUARTER_RE = /^(?!0000)\d{4}-Q[1-4]$/;
+// Strict YYYY matcher: four-digit year >= 0001.
+const YEAR_RE = /^(?!0000)\d{4}$/;
 
 export function parseValidYearMonth(raw: string | null | undefined): string | undefined {
   if (!raw) {
@@ -46,6 +59,44 @@ export function parseValidYearMonth(raw: string | null | undefined): string | un
   }
   const trimmed = raw.trim();
   return YEAR_MONTH_RE.test(trimmed) ? trimmed : undefined;
+}
+
+export function parseValidYearQuarter(raw: string | null | undefined): string | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  const trimmed = raw.trim().toUpperCase();
+  return YEAR_QUARTER_RE.test(trimmed) ? trimmed : undefined;
+}
+
+export function parseValidYear(raw: string | null | undefined): string | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  return YEAR_RE.test(trimmed) ? trimmed : undefined;
+}
+
+export function parseValidSpendingPeriod(raw: string | null | undefined): SpendingPeriod | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  const norm = raw.trim().toLowerCase();
+  if (norm === 'month' || norm === 'quarter' || norm === 'year' || norm === 'all_time') {
+    return norm;
+  }
+  return undefined;
+}
+
+export function parseValidSpendingScope(raw: string | null | undefined): SpendingScope | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  const norm = raw.trim().toLowerCase();
+  if (norm === 'group' || norm === 'my_share') {
+    return norm;
+  }
+  return undefined;
 }
 
 export function parseBoolQueryParam(raw: string | null | undefined): boolean {
@@ -142,16 +193,32 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         return { kind: 'tab', groupId, tab: sub };
       }
       if (sub === 'spending') {
-        const month = parseValidYearMonth(params.get('month'));
+        const parsedPeriod = parseValidSpendingPeriod(params.get('period'));
+        const period = parsedPeriod && parsedPeriod !== 'month' ? parsedPeriod : undefined;
+        const effectivePeriod: SpendingPeriod = period ?? 'month';
+        const month =
+          effectivePeriod === 'month' ? parseValidYearMonth(params.get('month')) : undefined;
+        const quarter =
+          effectivePeriod === 'quarter'
+            ? parseValidYearQuarter(params.get('quarter'))
+            : undefined;
+        const year =
+          effectivePeriod === 'year' ? parseValidYear(params.get('year')) : undefined;
+        const parsedScope = parseValidSpendingScope(params.get('scope'));
+        const scope = parsedScope === 'my_share' ? 'my_share' : undefined;
         const category = normalizeSpendingCategory(params.get('category')) || undefined;
         const tag = normalizeSpendingTag(params.get('tag')) || undefined;
         const untagged = !tag && parseBoolQueryParam(params.get('untagged'));
-        const involvedOnly = parseBoolQueryParam(params.get('involved_only'));
+        const involvedOnly = !scope && parseBoolQueryParam(params.get('involved_only'));
         return {
           kind: 'tab',
           groupId,
           tab: 'spending',
+          ...(period ? { period } : {}),
           ...(month ? { month } : {}),
+          ...(quarter ? { quarter } : {}),
+          ...(year ? { year } : {}),
+          ...(scope ? { scope } : {}),
           ...(category ? { category } : {}),
           ...(tag ? { tag } : {}),
           ...(untagged ? { untagged: true } : {}),
@@ -201,9 +268,28 @@ export function buildRoutePath(route: AppRoute): string {
       }
       if (route.tab === 'spending') {
         const qs = new URLSearchParams();
-        const validMonth = parseValidYearMonth(route.month);
-        if (validMonth) {
-          qs.set('month', validMonth);
+        const effectivePeriod: SpendingPeriod = route.period ?? 'month';
+        if (effectivePeriod !== 'month') {
+          qs.set('period', effectivePeriod);
+        }
+        if (effectivePeriod === 'month') {
+          const validMonth = parseValidYearMonth(route.month);
+          if (validMonth) {
+            qs.set('month', validMonth);
+          }
+        } else if (effectivePeriod === 'quarter') {
+          const validQuarter = parseValidYearQuarter(route.quarter);
+          if (validQuarter) {
+            qs.set('quarter', validQuarter);
+          }
+        } else if (effectivePeriod === 'year') {
+          const validYear = parseValidYear(route.year);
+          if (validYear) {
+            qs.set('year', validYear);
+          }
+        }
+        if (route.scope === 'my_share') {
+          qs.set('scope', 'my_share');
         }
         const category = normalizeSpendingCategory(route.category);
         if (category) {
@@ -215,7 +301,7 @@ export function buildRoutePath(route: AppRoute): string {
         } else if (route.untagged) {
           qs.set('untagged', 'true');
         }
-        if (route.involvedOnly) {
+        if (route.scope !== 'my_share' && route.involvedOnly) {
           qs.set('involved_only', 'true');
         }
         const query = qs.toString();

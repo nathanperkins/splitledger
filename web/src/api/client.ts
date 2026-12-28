@@ -304,14 +304,16 @@ export type RefundableItemDTO = Omit<RawRefundableItemDTO, 'assigned_user_ids'> 
 export type SpendingItemDTO = Omit<RawSpendingItemDTO, 'tags'> & {
   tags: string[];
 };
+export type SpendingTrendBucketDTO = components['schemas']['SpendingTrendBucketDTO'];
 export type SpendingSummaryDTO = Omit<
   RawSpendingSummaryDTO,
-  'available_categories' | 'available_tags' | 'by_category' | 'by_tag' | 'items'
+  'available_categories' | 'available_tags' | 'by_category' | 'by_tag' | 'trends' | 'items'
 > & {
   available_categories: string[];
   available_tags: string[];
   by_category: CategorySpendingDTO[];
   by_tag: TagSpendingDTO[];
+  trends: SpendingTrendBucketDTO[];
   items?: SpendingItemDTO[];
 };
 export type SpendingTrendPointDTO = components['schemas']['SpendingTrendPointDTO'];
@@ -489,6 +491,7 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   available_tags: raw.available_tags ?? [],
   by_category: raw.by_category ?? [],
   by_tag: raw.by_tag ?? [],
+  trends: raw.trends ?? [],
   items: raw.items
     ? raw.items.map((item) => ({
         ...item,
@@ -1215,6 +1218,11 @@ export const api = {
     groupId: string,
     month: string,
     params: {
+      period?: 'month' | 'quarter' | 'year' | 'all_time';
+      quarter?: string;
+      year?: string;
+      scope?: 'group' | 'my_share';
+      trendMonths?: number;
       category?: string;
       tag?: string;
       untagged?: boolean;
@@ -1223,7 +1231,24 @@ export const api = {
     } = {},
     signal?: AbortSignal,
   ): Promise<SpendingSummaryDTO> => {
-    const qs = new URLSearchParams({ month });
+    const period = params.period ?? 'month';
+    const qs = new URLSearchParams();
+    if (period !== 'month') {
+      qs.set('period', period);
+    }
+    if (period === 'month' && month) {
+      qs.set('month', month);
+    } else if (period === 'quarter' && params.quarter) {
+      qs.set('quarter', params.quarter);
+    } else if (period === 'year' && params.year) {
+      qs.set('year', params.year);
+    }
+    if (params.scope === 'my_share') {
+      qs.set('scope', 'my_share');
+    }
+    if (period === 'month' && params.trendMonths && params.trendMonths > 0) {
+      qs.set('trend_months', String(params.trendMonths));
+    }
     if (params.category && params.category.trim()) {
       qs.set('category', params.category.trim());
     }
@@ -1232,7 +1257,7 @@ export const api = {
     } else if (params.untagged) {
       qs.set('untagged', 'true');
     }
-    if (params.involvedOnly) {
+    if (params.scope !== 'my_share' && params.involvedOnly) {
       qs.set('involved_only', 'true');
     }
     if (params.includeItems) {

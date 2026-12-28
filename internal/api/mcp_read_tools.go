@@ -1636,6 +1636,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 		res, err := s.handleGetSpending(ctx, &spendingInput{
 			GroupID:      group.ID,
 			Month:        in.Month,
+			TrendMonths:  3,
 			Category:     in.Category,
 			Tag:          in.Tag,
 			Untagged:     in.Untagged,

@@ -1,28 +1,40 @@
-import { useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import {
   api,
   type SpendingItemDTO,
   type SpendingSummaryDTO,
-  type SpendingTrendsDTO,
+  type SpendingTrendBucketDTO,
   type TagSpendingDTO,
 } from '../api/client';
 import { resolveItemIcon } from '../lib/categories';
-import { formatDateWithYear, formatYearMonth, shiftYearMonth } from '../lib/dates';
+import {
+  formatDateWithYear,
+  formatQuarterMonthsRange,
+  formatYearMonth,
+  formatYearQuarter,
+  shiftYear,
+  shiftYearMonth,
+  shiftYearQuarter,
+} from '../lib/dates';
 import { formatRefundTitle, splitExpenseDisplay } from '../lib/expenseLabel';
 import { formatForeignBadge, formatMinor } from '../lib/money';
 import {
+  SPENDING_PERIOD_OPTIONS,
+  SPENDING_SCOPE_OPTIONS,
+  type SpendingPeriod,
+  type SpendingScope,
   doesSpendingSummaryMatchFilters,
   formatSpendingItemsCount,
-  isDateOutsideMonth,
+  isDateOutsidePeriod,
 } from '../lib/spending';
 import {
   TREND_WINDOW_OPTIONS,
   type TrendWindowMonths,
-  buildTrendBarAriaLabel,
+  buildTrendBucketAriaLabel,
   computeTrendBarScale,
+  computeTrendBucketsSummary,
   formatCompactTrendAmount,
-  formatTrendDelta,
-  parseTrendMonthLabel,
+  formatTrendBucketDelta,
 } from '../lib/spendingTrends';
 import { DateBadge } from './DateBadge';
 
@@ -31,8 +43,18 @@ interface SpendingViewProps {
   groupCurrency?: string;
   groupCategoryIcons?: Record<string, string>;
   currentUserId?: string;
+  period: SpendingPeriod;
+  onChangePeriod: (next: SpendingPeriod) => void;
   month: string;
   onChangeMonth: (nextMonth: string) => void;
+  quarter: string;
+  onChangeQuarter: (nextQuarter: string) => void;
+  year: string;
+  onChangeYear: (nextYear: string) => void;
+  scope: SpendingScope;
+  onChangeScope: (nextScope: SpendingScope) => void;
+  onDrillDownMonth: (targetMonth: string) => void;
+  onDrillDownYear: (targetYear: string) => void;
   involvedOnly: boolean;
   onChangeInvolvedOnly: (next: boolean) => void;
   activeCategory: string;
@@ -48,9 +70,71 @@ interface SpendingViewProps {
   error: string;
   trendMonths: TrendWindowMonths;
   onChangeTrendMonths: (next: TrendWindowMonths) => void;
-  trends: SpendingTrendsDTO | null;
-  trendsLoading: boolean;
-  trendsError: string;
+}
+
+const PERIOD_TITLES: Record<SpendingPeriod, string> = {
+  month: 'Monthly Net Spending',
+  quarter: 'Quarterly Net Spending',
+  year: 'Yearly Net Spending',
+  all_time: 'All-Time Net Spending',
+};
+
+function getPeriodHeadingLabel(
+  period: SpendingPeriod,
+  month: string,
+  quarter: string,
+  year: string,
+): string {
+  if (period === 'month') {
+    return formatYearMonth(month);
+  }
+  if (period === 'quarter') {
+    return formatYearQuarter(quarter);
+  }
+  if (period === 'year') {
+    return year;
+  }
+  return 'All Time';
+}
+
+function getPeriodSubLabel(
+  period: SpendingPeriod,
+  month: string,
+  quarter: string,
+  summary: SpendingSummaryDTO | null,
+): string {
+  if (period === 'month') {
+    return month;
+  }
+  if (period === 'quarter') {
+    return formatQuarterMonthsRange(quarter);
+  }
+  if (period === 'year') {
+    return 'Jan – Dec';
+  }
+  if (summary?.from_date && summary?.to_date) {
+    const startYear = summary.from_date.slice(0, 4);
+    const endYear = summary.to_date.slice(0, 4);
+    return startYear === endYear ? startYear : `${startYear} – ${endYear}`;
+  }
+  return 'All recorded history';
+}
+
+function getPeriodSubtitle(period: SpendingPeriod, scope: SpendingScope): string {
+  const lead =
+    scope === 'my_share'
+      ? 'Your owed share minus confirmed refund credits'
+      : 'Gross spend minus confirmed linked refunds';
+  switch (period) {
+    case 'month':
+      return `${lead} by calendar month`;
+    case 'quarter':
+      return `${lead} by calendar quarter`;
+    case 'year':
+      return `${lead} by calendar year (Jan–Dec)`;
+    case 'all_time':
+      return `${lead} across all recorded history`;
+  }
 }
 
 export function SpendingView({
@@ -58,8 +142,18 @@ export function SpendingView({
   groupCurrency = 'USD',
   groupCategoryIcons,
   currentUserId,
+  period,
+  onChangePeriod,
   month,
   onChangeMonth,
+  quarter,
+  onChangeQuarter,
+  year,
+  onChangeYear,
+  scope,
+  onChangeScope,
+  onDrillDownMonth,
+  onDrillDownYear,
   involvedOnly,
   onChangeInvolvedOnly,
   activeCategory,
@@ -75,9 +169,6 @@ export function SpendingView({
   error,
   trendMonths,
   onChangeTrendMonths,
-  trends,
-  trendsLoading,
-  trendsError,
 }: SpendingViewProps) {
   const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
   const [exportError, setExportError] = useState('');
@@ -107,7 +198,18 @@ export function SpendingView({
     }
   };
 
-  const monthLabel = formatYearMonth(month);
+  const activePeriodKey =
+    period === 'month'
+      ? month
+      : period === 'quarter'
+        ? quarter
+        : period === 'year'
+          ? year
+          : 'all_time';
+  const effectiveInvolvedOnly = scope === 'group' ? involvedOnly : false;
+  const periodLabel = getPeriodHeadingLabel(period, month, quarter, year);
+  const periodSubLabel = getPeriodSubLabel(period, month, quarter, summary);
+  const isMyShare = scope === 'my_share';
 
   const sortedCategories = summary
     ? [...summary.by_category].sort((a, b) => {
@@ -141,7 +243,9 @@ export function SpendingView({
   );
 
   const hasBreakdownFilter = Boolean(activeCategory || activeTag || activeUntagged);
-  const hasActiveFilter = Boolean(activeCategory || activeTag || activeUntagged || involvedOnly);
+  const hasActiveFilter = Boolean(
+    activeCategory || activeTag || activeUntagged || effectiveInvolvedOnly,
+  );
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
   const showUntaggedChip = Boolean(summary?.has_untagged) || activeUntagged;
@@ -166,17 +270,19 @@ export function SpendingView({
     : `${realTagCount} ${realTagCount === 1 ? 'tag' : 'tags'}`;
   const summaryMatchesFilters = doesSpendingSummaryMatchFilters(
     summary,
-    month,
+    activePeriodKey,
     activeCategory,
     activeTag,
     activeUntagged,
-    involvedOnly,
+    effectiveInvolvedOnly,
+    period,
+    scope,
   );
   const matchingItems =
     summaryMatchesFilters && Array.isArray(summary?.items)
       ? summary.items
       : null;
-  const isEmptyMonth =
+  const isEmptyPeriod =
     summary !== null &&
     summaryMatchesFilters &&
     summary.gross_spend_minor === 0 &&
@@ -186,8 +292,9 @@ export function SpendingView({
     (summary !== null &&
       (displayedCategories.length > 0 ||
         showTagsFilterGroup ||
+        scope === 'group' ||
         hasActiveFilter ||
-        !isEmptyMonth)) ||
+        !isEmptyPeriod)) ||
     hasActiveFilter ||
     Boolean(error) ||
     loading;
@@ -215,7 +322,7 @@ export function SpendingView({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [hasBreakdownFilter, activeCategory, activeTag, activeUntagged, isEmptyMonth, summaryMatchesFilters]);
+  }, [hasBreakdownFilter, activeCategory, activeTag, activeUntagged, isEmptyPeriod, summaryMatchesFilters]);
 
   const handleBarSelectCategory = (category: string) => {
     const isSelected = activeCategory.toLowerCase() === category.toLowerCase();
@@ -240,16 +347,57 @@ export function SpendingView({
     onSelectTag(isSelected ? '' : item.tag);
   };
 
+  const handlePrevPeriod = () => {
+    if (period === 'month') {
+      onChangeMonth(shiftYearMonth(month, -1));
+    } else if (period === 'quarter') {
+      onChangeQuarter(shiftYearQuarter(quarter, -1));
+    } else if (period === 'year') {
+      onChangeYear(shiftYear(year, -1));
+    }
+  };
+
+  const handleNextPeriod = () => {
+    if (period === 'month') {
+      onChangeMonth(shiftYearMonth(month, 1));
+    } else if (period === 'quarter') {
+      onChangeQuarter(shiftYearQuarter(quarter, 1));
+    } else if (period === 'year') {
+      onChangeYear(shiftYear(year, 1));
+    }
+  };
+
+  const handleTrendBucketClick = (bucket: SpendingTrendBucketDTO) => {
+    if (bucket.granularity === 'year') {
+      onDrillDownYear(bucket.key);
+      return;
+    }
+    if (period === 'month') {
+      onChangeMonth(bucket.key);
+    } else {
+      onDrillDownMonth(bucket.key);
+    }
+  };
+
   const activeFilterParts: string[] = [];
+  if (isMyShare) {
+    activeFilterParts.push('My Share');
+  }
   if (activeCategory) {
-    activeFilterParts.push(summaryMatchesFilters && summary?.active_category ? summary.active_category : activeCategory);
+    activeFilterParts.push(
+      summaryMatchesFilters && summary?.active_category
+        ? summary.active_category
+        : activeCategory,
+    );
   }
   if (activeUntagged) {
     activeFilterParts.push('No tag');
   } else if (activeTag) {
-    activeFilterParts.push(`#${summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag}`);
+    activeFilterParts.push(
+      `#${summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag}`,
+    );
   }
-  if (involvedOnly) {
+  if (effectiveInvolvedOnly) {
     activeFilterParts.push('Involving you');
   }
   const activeFilterLabel = activeFilterParts.join(' · ');
@@ -272,15 +420,25 @@ export function SpendingView({
       ? formatForeignBadge(
           item.original_amount_minor,
           item.original_currency,
-          item.amount_minor,
+          item.total_amount_minor ?? item.amount_minor,
           itemCurrency,
         )
       : null;
 
-    const parentOutsideMonth =
-      isRefund && isDateOutsideMonth(item.parent_date, month);
+    const parentOutsidePeriod =
+      isRefund &&
+      isDateOutsidePeriod(
+        item.parent_date,
+        period,
+        summary?.from_date,
+        summary?.to_date,
+      );
     const hasExpenseConfirmedRefund = !isRefund && (item.confirmed_refunds_minor ?? 0) > 0;
     const hasExpensePendingRefund = !isRefund && (item.pending_refunds_minor ?? 0) > 0;
+    const hasTotalDiff =
+      isMyShare &&
+      item.total_amount_minor !== undefined &&
+      item.total_amount_minor !== item.amount_minor;
 
     return (
       <article
@@ -370,12 +528,21 @@ export function SpendingView({
 
               <div className="card-meta spending-match-meta">
                 <span>{actorLabel}</span>
+                {hasTotalDiff && (
+                  <>
+                    {' · '}
+                    <span className="tabular">
+                      {isRefund ? 'Your credit' : 'Your share'} of{' '}
+                      {formatMinor(item.total_amount_minor!, itemCurrency)}
+                    </span>
+                  </>
+                )}
                 {isRefund && item.parent_description && (
                   <>
                     {' · '}
                     <span>
                       Linked to {item.parent_description}
-                      {parentOutsideMonth && item.parent_date
+                      {parentOutsidePeriod && item.parent_date
                         ? ` (${formatDateWithYear(item.parent_date)})`
                         : ''}
                     </span>
@@ -385,7 +552,8 @@ export function SpendingView({
                   <>
                     {' · '}
                     <span className="tone-pos tabular spending-match-inline-note">
-                      -{formatMinor(item.confirmed_refunds_minor ?? 0, itemCurrency)} refunded
+                      -{formatMinor(item.confirmed_refunds_minor ?? 0, itemCurrency)}{' '}
+                      {isMyShare ? 'credited' : 'refunded'}
                     </span>
                   </>
                 )}
@@ -437,13 +605,13 @@ export function SpendingView({
                         {isPendingRefund
                           ? `Excluded from net · of ${formatMinor(item.amount_minor, itemCurrency)}`
                           : isConfirmedRefund
-                            ? `Refund · of ${formatMinor(item.amount_minor, itemCurrency)}`
+                            ? `${isMyShare ? 'Credit' : 'Refund'} · of ${formatMinor(item.amount_minor, itemCurrency)}`
                             : `of ${formatMinor(item.amount_minor, itemCurrency)}`}
                       </div>
                     ) : isPendingRefund ? (
                       <div className="card-meta">Excluded from net</div>
                     ) : isConfirmedRefund ? (
-                      <div className="card-meta">Refund</div>
+                      <div className="card-meta">{isMyShare ? 'Credit' : 'Refund'}</div>
                     ) : null}
                   </>
                 );
@@ -455,65 +623,87 @@ export function SpendingView({
     );
   };
 
-  const trendPoints = trends?.points ?? [];
-  const trendScale = computeTrendBarScale(trendPoints);
-  const trendDelta = trends
-    ? formatTrendDelta(
-        trends.delta_vs_prior_minor,
-        trends.delta_vs_prior_pct,
+  const trendBuckets = summary?.trends ?? [];
+  const trendScale = computeTrendBarScale(trendBuckets);
+  const trendSummary = computeTrendBucketsSummary(trendBuckets);
+  const trendDelta = trendSummary
+    ? formatTrendBucketDelta(
+        trendSummary.deltaVsPriorMinor,
+        trendSummary.deltaVsPriorPct,
         groupCurrency,
+        trendSummary.comparisonUnit,
       )
     : null;
   const trendRangeLabel =
-    trendPoints.length >= 2
-      ? `${parseTrendMonthLabel(trendPoints[0].month, true).short} – ${parseTrendMonthLabel(
-          trendPoints[trendPoints.length - 1].month,
-          true,
-        ).short}`
-      : trendPoints.length === 1
-        ? parseTrendMonthLabel(trendPoints[0].month).full
+    trendBuckets.length >= 2
+      ? `${trendBuckets[0].full_label} – ${trendBuckets[trendBuckets.length - 1].full_label}`
+      : trendBuckets.length === 1
+        ? trendBuckets[0].full_label
         : '';
+  const trendAvgLabel =
+    period === 'all_time'
+      ? 'Annual avg:'
+      : period === 'quarter'
+        ? 'Quarter monthly avg:'
+        : `${trendBuckets.length}-month avg:`;
+  const trendHint =
+    period === 'all_time'
+      ? `Net spend per year${isMyShare ? ' (your share)' : ''}. Select any year bar to inspect its monthly breakdown.`
+      : period === 'month'
+        ? `Net spend per month${isMyShare ? ' (your share)' : ''} (confirmed refunds subtracted). Select any bar to inspect that month.`
+        : `Net spend per month${isMyShare ? ' (your share)' : ''}${period === 'year' ? ' (Jan–Dec)' : ''}. Select any bar to drill into that month.`;
+  const trendCaption =
+    period === 'all_time'
+      ? `Yearly net spend across ${trendBuckets.length} ${trendBuckets.length === 1 ? 'year' : 'years'}.`
+      : period === 'quarter'
+        ? `Monthly net spend for ${periodLabel}.`
+        : period === 'year'
+          ? `Monthly net spend for ${periodLabel} (January through December).`
+          : `Monthly net spend for the ${trendBuckets.length}-month window ending in ${periodLabel}.`;
 
+  const trendsMatchWindow = period !== 'month' || trendBuckets.length === trendMonths;
   const showTrendsCard =
-    Boolean(groupId) && (trendsLoading || Boolean(trendsError) || trends !== null);
+    Boolean(groupId) &&
+    (loading || (trendBuckets.length > 0 && ((summaryMatchesFilters && trendsMatchWindow) || !error)));
   const showSummarySections = Boolean(summary && (summaryMatchesFilters || !error));
   const isStaleSummary = !summaryMatchesFilters && loading;
+  const emptyContextLabel =
+    period === 'all_time'
+      ? 'all time'
+      : period === 'month'
+        ? `${periodLabel} (${month})`
+        : periodLabel;
 
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
-      <div className="card spending-header-card">
+      <div className="card spending-header-card stack-sm">
         <div className="spending-header-row">
           <div>
             <h2 id="spending-heading" className="spending-title">
-              Monthly Net Spending
+              {PERIOD_TITLES[period]}
             </h2>
             <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
-              Gross spend minus confirmed linked refunds by calendar month
+              {getPeriodSubtitle(period, scope)}
             </p>
           </div>
 
           <div className="spending-header-controls">
-            <div className="month-picker" role="group" aria-label="Select month">
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label="Previous month"
-                onClick={() => onChangeMonth(shiftYearMonth(month, -1))}
-              >
-                ‹
-              </button>
-              <div className="month-picker-label">
-                <strong>{monthLabel}</strong>
-                <span className="mono muted">{month}</span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label="Next month"
-                onClick={() => onChangeMonth(shiftYearMonth(month, 1))}
-              >
-                ›
-              </button>
+            <div
+              className="spending-segmented"
+              role="group"
+              aria-label="Spending scope"
+            >
+              {SPENDING_SCOPE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className="spending-segmented-btn"
+                  aria-pressed={scope === opt.value}
+                  onClick={() => onChangeScope(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
             {groupId && (
@@ -538,6 +728,66 @@ export function SpendingView({
             )}
           </div>
         </div>
+
+        <div className="spending-period-toolbar">
+          <div
+            className="spending-segmented spending-period-toggle"
+            role="group"
+            aria-label="Spending period"
+          >
+            {SPENDING_PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className="spending-segmented-btn"
+                aria-pressed={period === opt.value}
+                onClick={() => onChangePeriod(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {period === 'all_time' ? (
+            <div
+              className="month-picker spending-period-static"
+              role="region"
+              aria-label="Selected period"
+            >
+              <div className="month-picker-label">
+                <strong>{periodLabel}</strong>
+                <span className="mono muted">{periodSubLabel}</span>
+              </div>
+            </div>
+          ) : (
+            <div
+              className="month-picker"
+              role="group"
+              aria-label={`Select ${period}`}
+            >
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={`Previous ${period}`}
+                onClick={handlePrevPeriod}
+              >
+                ‹
+              </button>
+              <div className="month-picker-label">
+                <strong>{periodLabel}</strong>
+                <span className="mono muted">{periodSubLabel}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={`Next ${period}`}
+                onClick={handleNextPeriod}
+              >
+                ›
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {exportError && (
@@ -555,7 +805,7 @@ export function SpendingView({
       {loading && !summary ? (
         <div className="card">
           <p className="muted" style={{ margin: 0 }}>
-            Loading monthly spending…
+            Loading spending summary…
           </p>
         </div>
       ) : showSummarySections && summary ? (
@@ -569,7 +819,11 @@ export function SpendingView({
               {formatMinor(summary.gross_spend_minor, groupCurrency)}
             </div>
             <div className="spending-stat-sub">
-              {involvedOnly ? 'Expenses involving you' : 'Non-deleted expenses'}
+              {isMyShare
+                ? 'Your owed share of expenses'
+                : effectiveInvolvedOnly
+                  ? 'Expenses involving you'
+                  : 'Non-deleted expenses'}
             </div>
           </article>
 
@@ -580,7 +834,9 @@ export function SpendingView({
                 ? `-${formatMinor(summary.confirmed_refunds_minor, groupCurrency)}`
                 : formatMinor(0, groupCurrency)}
             </div>
-            <div className="spending-stat-sub">Subtracted from Net Spend</div>
+            <div className="spending-stat-sub">
+              {isMyShare ? 'Your credited refund share' : 'Subtracted from Net Spend'}
+            </div>
           </article>
 
           <article className="card spending-stat-card spending-stat-card-net">
@@ -588,7 +844,9 @@ export function SpendingView({
             <div className="spending-stat-value mono tabular">
               {formatMinor(summary.net_spend_minor, groupCurrency)}
             </div>
-            <div className="spending-stat-sub">Gross minus Confirmed</div>
+            <div className="spending-stat-sub">
+              {isMyShare ? 'Your share minus credits' : 'Gross minus Confirmed'}
+            </div>
           </article>
 
           <article className="card spending-stat-card">
@@ -596,16 +854,18 @@ export function SpendingView({
             <div className="spending-stat-value mono tabular tone-warn">
               {formatMinor(summary.pending_refunds_minor, groupCurrency)}
             </div>
-            <div className="spending-stat-sub">Excluded from Net Spend</div>
+            <div className="spending-stat-sub">
+              {isMyShare ? 'Your pending credits (excluded)' : 'Excluded from Net Spend'}
+            </div>
           </article>
         </div>
       ) : null}
 
       {showTrendsCard && (
         <article
-          className={`card stack-sm spending-trends-card${trendsLoading && trends ? ' is-refreshing' : ''}`}
+          className={`card stack-sm spending-trends-card${loading && summary ? ' is-refreshing' : ''}`}
           aria-labelledby="spending-trends-heading"
-          aria-busy={trendsLoading}
+          aria-busy={loading}
         >
           <div className="spending-trends-header">
             <div>
@@ -617,166 +877,174 @@ export function SpendingView({
               )}
             </div>
 
-            <div
-              className="spending-trends-window"
-              role="group"
-              aria-label="Trend window"
-            >
-              {TREND_WINDOW_OPTIONS.map((win) => (
-                <button
-                  key={win}
-                  type="button"
-                  className="chip spending-trends-window-btn"
-                  aria-pressed={trendMonths === win}
-                  onClick={() => onChangeTrendMonths(win)}
-                >
-                  {win}M
-                </button>
-              ))}
-            </div>
+            {period === 'month' && (
+              <div
+                className="spending-trends-window"
+                role="group"
+                aria-label="Trend window"
+              >
+                {TREND_WINDOW_OPTIONS.map((win) => (
+                  <button
+                    key={win}
+                    type="button"
+                    className="chip spending-trends-window-btn"
+                    aria-pressed={trendMonths === win}
+                    onClick={() => onChangeTrendMonths(win)}
+                  >
+                    {win}M
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {trendsError && (
-            <div className="alert alert-danger" role="alert">
-              {trendsError}
-            </div>
-          )}
-
-          {trendsLoading && !trends ? (
+          {loading && !summary ? (
             <p className="muted spending-trends-empty">Loading spending trends…</p>
-          ) : trends && trendPoints.length > 0 ? (
+          ) : trendBuckets.length > 0 ? (
             <>
-              <div className="spending-trends-summary">
-                <span className="spending-trends-avg">
-                  <span className="muted">{trends.months}-month avg:</span>
-                  <strong className="mono tabular">
-                    {formatMinor(trends.average_net_spend_minor, groupCurrency)}
-                  </strong>
-                </span>
-                {trendDelta && (
-                  <span
-                    className={`spending-trends-delta tabular${
-                      trendDelta.direction === 'down'
-                        ? ' tone-pos'
-                        : trendDelta.direction === 'up'
-                          ? ' tone-neg'
-                          : ' muted'
-                    }`}
-                  >
-                    <span aria-hidden="true">{trendDelta.symbol}</span>{' '}
-                    {trendDelta.label}
+              {trendSummary && (
+                <div className="spending-trends-summary">
+                  <span className="spending-trends-avg">
+                    <span className="muted">{trendAvgLabel}</span>
+                    <strong className="mono tabular">
+                      {formatMinor(trendSummary.averageNetSpendMinor, groupCurrency)}
+                    </strong>
                   </span>
-                )}
-              </div>
+                  {trendDelta && (
+                    <span
+                      className={`spending-trends-delta tabular${
+                        trendDelta.direction === 'down'
+                          ? ' tone-pos'
+                          : trendDelta.direction === 'up'
+                            ? ' tone-neg'
+                            : ' muted'
+                      }`}
+                    >
+                      <span aria-hidden="true">{trendDelta.symbol}</span>{' '}
+                      {trendDelta.label}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {!trendScale.hasAnyValue && (
                 <p className="spending-trends-zero-note muted">
-                  All months in this {trends.months}-month window have{' '}
-                  {formatMinor(0, groupCurrency)} net spend.
+                  All periods in this view have {formatMinor(0, groupCurrency)} net spend.
                 </p>
               )}
 
               <figure className="spending-trends-figure">
-                <figcaption className="visually-hidden">
-                  Monthly net spend for the {trends.months}-month window ending in{' '}
-                  {monthLabel}. Select any month bar to view its breakdown.
-                </figcaption>
+                <figcaption className="visually-hidden">{trendCaption}</figcaption>
 
                 <div
-                  className={`spending-trends-chart spending-trends-chart-${trends.months}${
-                    trendScale.hasNegative ? ' has-negative' : ''
-                  }`}
-                  role="group"
-                  aria-label={`Monthly net spend bar chart (${trends.months} months)`}
+                  className="spending-trends-scroller"
+                  role="region"
+                  tabIndex={0}
+                  aria-label={`${period === 'all_time' ? 'Yearly' : 'Monthly'} net spend chart scroll region`}
                 >
-                  {trendPoints.map((pt, idx) => {
-                    const geom = trendScale.bars[idx];
-                    const isSelected = pt.month === month;
-                    const showYear =
-                      trends.months === 3 &&
-                      (idx === 0 ||
-                        pt.month.endsWith('-01') ||
-                        (idx === trendPoints.length - 1 &&
-                          trendPoints[0]?.month.slice(0, 4) !==
-                            pt.month.slice(0, 4)));
-                    const labelParts = parseTrendMonthLabel(pt.month, showYear);
-                    const compactVal = formatCompactTrendAmount(
-                      pt.net_spend_minor,
-                      groupCurrency,
-                    );
-                    const ariaLabel = buildTrendBarAriaLabel(pt, groupCurrency);
+                  <div
+                    className={`spending-trends-chart spending-trends-chart-dynamic${
+                      period === 'all_time' ? ' is-yearly' : ''
+                    }${
+                      trendBuckets.length >= 10
+                        ? ' is-dense'
+                        : trendBuckets.length >= 6
+                          ? ' is-medium'
+                          : ''
+                    }${trendScale.hasNegative ? ' has-negative' : ''}`}
+                    style={{ '--trend-count': trendBuckets.length } as CSSProperties}
+                    role="group"
+                    aria-label={`${period === 'all_time' ? 'Yearly' : 'Monthly'} net spend bar chart (${trendBuckets.length} bars)`}
+                  >
+                    {trendBuckets.map((bucket, idx) => {
+                      const geom = trendScale.bars[idx];
+                      const isSelected = Boolean(bucket.is_active);
+                      const compactVal = formatCompactTrendAmount(
+                        bucket.net_spend_minor,
+                        groupCurrency,
+                      );
+                      const ariaLabel = buildTrendBucketAriaLabel(
+                        bucket,
+                        groupCurrency,
+                        isMyShare,
+                      );
+                      const initialLabel =
+                        bucket.granularity === 'year'
+                          ? `'${bucket.key.slice(2)}`
+                          : bucket.label.slice(0, 1);
 
-                    return (
-                      <button
-                        key={pt.month}
-                        type="button"
-                        className={`spending-trend-col${isSelected ? ' is-selected' : ''}${
-                          geom.isNegative ? ' is-negative' : ''
-                        }${geom.isZero ? ' is-zero' : ''}`}
-                        aria-pressed={isSelected}
-                        aria-label={ariaLabel}
-                        title={ariaLabel}
-                        onClick={() => onChangeMonth(pt.month)}
-                      >
-                        <span
-                          className="spending-trend-value mono tabular"
-                          aria-hidden="true"
+                      return (
+                        <button
+                          key={bucket.key}
+                          type="button"
+                          className={`spending-trend-col${isSelected ? ' is-selected' : ''}${
+                            geom.isNegative ? ' is-negative' : ''
+                          }${geom.isZero ? ' is-zero' : ''}`}
+                          aria-pressed={period === 'month' ? isSelected : undefined}
+                          aria-label={ariaLabel}
+                          title={ariaLabel}
+                          onClick={() => handleTrendBucketClick(bucket)}
                         >
-                          {compactVal}
-                        </span>
-
-                        <span className="spending-trend-plot" aria-hidden="true">
                           <span
-                            className="spending-trend-pos-zone"
-                            style={{ flexGrow: Math.max(0, trendScale.posZonePct) }}
+                            className="spending-trend-value mono tabular"
+                            aria-hidden="true"
                           >
-                            {geom.isPositive && (
-                              <span
-                                className="spending-trend-bar spending-trend-bar-pos"
-                                style={{ blockSize: `${geom.posPct}%` }}
-                              />
-                            )}
-                            {!trendScale.hasNegative && geom.isZero && (
-                              <span className="spending-trend-bar spending-trend-bar-zero" />
-                            )}
+                            {compactVal}
                           </span>
 
-                          {trendScale.hasNegative && (
+                          <span className="spending-trend-plot" aria-hidden="true">
                             <span
-                              className="spending-trend-neg-zone"
-                              style={{ flexGrow: Math.max(0, trendScale.negZonePct) }}
+                              className="spending-trend-pos-zone"
+                              style={{ flexGrow: Math.max(0, trendScale.posZonePct) }}
                             >
-                              {geom.isNegative && (
+                              {geom.isPositive && (
                                 <span
-                                  className="spending-trend-bar spending-trend-bar-neg"
-                                  style={{ blockSize: `${geom.negPct}%` }}
+                                  className="spending-trend-bar spending-trend-bar-pos"
+                                  style={{ blockSize: `${geom.posPct}%` }}
                                 />
                               )}
-                              {geom.isZero && (
-                                <span className="spending-trend-bar spending-trend-bar-zero-mid" />
+                              {!trendScale.hasNegative && geom.isZero && (
+                                <span className="spending-trend-bar spending-trend-bar-zero" />
                               )}
                             </span>
-                          )}
-                        </span>
 
-                        <span className="spending-trend-month" aria-hidden="true">
-                          <span className="spending-trend-month-full">
-                            {labelParts.short}
+                            {trendScale.hasNegative && (
+                              <span
+                                className="spending-trend-neg-zone"
+                                style={{ flexGrow: Math.max(0, trendScale.negZonePct) }}
+                              >
+                                {geom.isNegative && (
+                                  <span
+                                    className="spending-trend-bar spending-trend-bar-neg"
+                                    style={{ blockSize: `${geom.negPct}%` }}
+                                  />
+                                )}
+                                {geom.isZero && (
+                                  <span className="spending-trend-bar spending-trend-bar-zero-mid" />
+                                )}
+                              </span>
+                            )}
                           </span>
-                          {trends.months === 12 && (
-                            <span className="spending-trend-month-compact">
-                              {labelParts.initial}
+
+                          <span className="spending-trend-month" aria-hidden="true">
+                            <span className="spending-trend-month-full">
+                              {bucket.label}
                             </span>
-                          )}
-                        </span>
-                      </button>
-                    );
-                  })}
+                            {trendBuckets.length >= 10 && (
+                              <span className="spending-trend-month-compact">
+                                {initialLabel}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </figure>
 
               <p className="hint" style={{ margin: 0 }}>
-                Net spend per month (confirmed refunds subtracted). Click any bar to inspect that month.
+                {trendHint}
               </p>
             </>
           ) : null}
@@ -798,31 +1066,33 @@ export function SpendingView({
             )}
           </div>
 
-          <div className="spending-filter-group">
-            <span className="spending-filter-label">Scope</span>
-            <div
-              className="tag-chips"
-              role="group"
-              aria-label="Filter spending by involvement"
-            >
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={!involvedOnly}
-                onClick={() => onChangeInvolvedOnly(false)}
+          {scope === 'group' && (
+            <div className="spending-filter-group">
+              <span className="spending-filter-label">Participation</span>
+              <div
+                className="tag-chips"
+                role="group"
+                aria-label="Filter group spending by involvement"
               >
-                All group spending
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={involvedOnly}
-                onClick={() => onChangeInvolvedOnly(true)}
-              >
-                Involving me
-              </button>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={!involvedOnly}
+                  onClick={() => onChangeInvolvedOnly(false)}
+                >
+                  All group spending
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={involvedOnly}
+                  onClick={() => onChangeInvolvedOnly(true)}
+                >
+                  Involving me
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {displayedCategories.length > 0 && (
             <div className="spending-filter-group">
@@ -894,15 +1164,19 @@ export function SpendingView({
           className={`stack-md spending-stale-region${isStaleSummary ? ' is-loading' : ''}`}
           aria-busy={isStaleSummary ? true : undefined}
         >
-          {isEmptyMonth ? (
+          {isEmptyPeriod ? (
             <div className="empty-cycle">
-              {involvedOnly && hasBreakdownFilter
-                ? `No expenses or refunds involving you match the selected filter in ${monthLabel} (${month}).`
-                : involvedOnly
-                  ? `No expenses or refunds involving you recorded for ${monthLabel} (${month}).`
-                  : hasBreakdownFilter
-                    ? `No expenses or refunds match the selected filter in ${monthLabel} (${month}).`
-                    : `No expenses or refunds recorded for ${monthLabel} (${month}).`}
+              {isMyShare && hasBreakdownFilter
+                ? `No expenses or refund credits in your share match the selected filter for ${emptyContextLabel}.`
+                : isMyShare
+                  ? `No expenses or refund credits recorded for your share in ${emptyContextLabel}.`
+                  : effectiveInvolvedOnly && hasBreakdownFilter
+                    ? `No expenses or refunds involving you match the selected filter for ${emptyContextLabel}.`
+                    : effectiveInvolvedOnly
+                      ? `No expenses or refunds involving you recorded for ${emptyContextLabel}.`
+                      : hasBreakdownFilter
+                        ? `No expenses or refunds match the selected filter for ${emptyContextLabel}.`
+                        : `No expenses or refunds recorded for ${emptyContextLabel}.`}
             </div>
           ) : (
             <>
@@ -919,7 +1193,7 @@ export function SpendingView({
                         Matching Expenses
                       </h3>
                       <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
-                        {activeFilterLabel} in {monthLabel}
+                        {activeFilterLabel} · {periodLabel}
                       </p>
                     </div>
                     {matchingItems && (
@@ -950,7 +1224,7 @@ export function SpendingView({
                     )
                   ) : matchingItems.length === 0 ? (
                     <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-                      No expenses or refunds match {activeFilterLabel} in {monthLabel}.
+                      No expenses or refunds match {activeFilterLabel} in {periodLabel}.
                     </p>
                   ) : (
                     <div className={`feed-list spending-match-list${loading ? ' is-refreshing' : ''}`}>
@@ -971,7 +1245,7 @@ export function SpendingView({
 
                 {sortedCategories.length === 0 ? (
                   <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-                    No categorized spending in {monthLabel}.
+                    No categorized spending in {periodLabel}.
                   </p>
                 ) : (
                   <div className="spending-tag-list">
@@ -1003,7 +1277,7 @@ export function SpendingView({
                               <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>
                               {item.confirmed_refunds_minor > 0 && (
                                 <span className="tone-pos spending-tag-callout">
-                                  (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} refund)
+                                  (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} {isMyShare ? 'credit' : 'refund'})
                                 </span>
                               )}
                               {item.pending_refunds_minor > 0 && (
@@ -1040,7 +1314,7 @@ export function SpendingView({
 
                 {sortedTags.length === 0 ? (
                   <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-                    No tagged expenses in {monthLabel}. Add tags to expenses to see tag rollups.
+                    No tagged expenses in {periodLabel}. Add tags to expenses to see tag rollups.
                   </p>
                 ) : (
                   <div className="spending-tag-list">
@@ -1077,7 +1351,7 @@ export function SpendingView({
                               <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>
                               {item.confirmed_refunds_minor > 0 && (
                                 <span className="tone-pos spending-tag-callout">
-                                  (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} refund)
+                                  (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} {isMyShare ? 'credit' : 'refund'})
                                 </span>
                               )}
                               {item.pending_refunds_minor > 0 && (

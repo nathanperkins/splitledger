@@ -1,5 +1,20 @@
 import type { SpendingItemDTO, SpendingSummaryDTO } from '../api/client.ts';
 
+export type SpendingPeriod = 'month' | 'quarter' | 'year' | 'all_time';
+export type SpendingScope = 'group' | 'my_share';
+
+export const SPENDING_PERIOD_OPTIONS: readonly { value: SpendingPeriod; label: string }[] = [
+  { value: 'month', label: 'Monthly' },
+  { value: 'quarter', label: 'Quarterly' },
+  { value: 'year', label: 'Yearly' },
+  { value: 'all_time', label: 'All-Time' },
+];
+
+export const SPENDING_SCOPE_OPTIONS: readonly { value: SpendingScope; label: string }[] = [
+  { value: 'group', label: 'Group' },
+  { value: 'my_share', label: 'My Share' },
+];
+
 export interface SpendingItemsTotals {
   expenseCount: number;
   refundCount: number;
@@ -27,21 +42,38 @@ export function normalizeSpendingTag(raw?: string | null): string {
 export function doesSpendingSummaryMatchFilters(
   summary: Pick<
     SpendingSummaryDTO,
-    'month' | 'active_category' | 'active_tag' | 'active_untagged' | 'involved_only'
+    | 'month'
+    | 'period'
+    | 'scope'
+    | 'active_category'
+    | 'active_tag'
+    | 'active_untagged'
+    | 'involved_only'
   > | null,
-  month: string,
+  periodKey: string,
   category: string,
   tag: string,
   untagged: boolean,
   involvedOnly: boolean,
+  period: SpendingPeriod = 'month',
+  scope: SpendingScope = 'group',
 ): boolean {
   if (!summary) {
     return false;
   }
-  if (summary.month !== month) {
+  const summaryPeriod = (summary.period || 'month') as SpendingPeriod;
+  const summaryScope = (summary.scope || 'group') as SpendingScope;
+  if (summaryPeriod !== period) {
     return false;
   }
-  if (Boolean(summary.involved_only) !== involvedOnly) {
+  if (summaryScope !== scope) {
+    return false;
+  }
+  if (period !== 'all_time' && summary.month !== periodKey) {
+    return false;
+  }
+  const effectiveInvolved = scope === 'group' ? involvedOnly : false;
+  if (Boolean(summary.involved_only) !== effectiveInvolved) {
     return false;
   }
   if (
@@ -129,4 +161,23 @@ export function isDateOutsideMonth(isoDate: string | undefined, month: string): 
     return false;
   }
   return isoDate.slice(0, 7) !== month;
+}
+
+export function isDateOutsidePeriod(
+  isoDate: string | undefined,
+  period: SpendingPeriod,
+  fromDate?: string,
+  toDate?: string,
+): boolean {
+  if (!isoDate || period === 'all_time' || !fromDate || !toDate) {
+    return false;
+  }
+  const d = isoDate.slice(0, 10);
+  if (d.length < 7) {
+    return false;
+  }
+  if (d.length === 7) {
+    return d < fromDate.slice(0, 7) || d > toDate.slice(0, 7);
+  }
+  return d < fromDate || d > toDate;
 }

@@ -872,8 +872,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get monthly net spending summary
-         * @description Returns gross spend, confirmed refunds, net spend, pending returns, and category/tag rollups for the given YYYY-MM month. Optionally set untagged=true (mutually exclusive with tag) to filter to expenses and refunds with no tags, involved_only=true to include only expenses (and their linked refunds) involving the caller, and include_items=true to return the matching expenses and linked refunds.
+         * Get net spending summary
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups, and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.
          */
         get: operations["get-group-spending"];
         put?: never;
@@ -3349,6 +3349,11 @@ export interface components {
             /** @enum {string} */
             refund_status?: "pending" | "confirmed";
             tags: string[] | null;
+            /**
+             * Format: int64
+             * @description Full group expense or refund amount when scope=my_share and it differs from amount_minor
+             */
+            total_amount_minor?: number;
         };
         SpendingSummaryDTO: {
             /**
@@ -3366,14 +3371,46 @@ export interface components {
             by_tag: components["schemas"]["TagSpendingDTO"][] | null;
             /** Format: int64 */
             confirmed_refunds_minor: number;
+            /** @description Inclusive ISO start date (YYYY-MM-DD), if bounded */
+            from_date?: string;
             /** Format: int64 */
             gross_spend_minor: number;
             group_id: string;
-            /** @description True when any expense or refund in the month and involvement scope has no tags */
+            /** @description True when any expense or refund in the period and scope has no tags */
             has_untagged?: boolean;
             involved_only?: boolean;
             items?: components["schemas"]["SpendingItemDTO"][] | null;
             month: string;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            pending_refunds_minor: number;
+            /** @description Active period granularity: month, quarter, year, or all_time */
+            period?: string;
+            /** @description Human-readable label for the active period (e.g. December 2026, Q4 2026, 2026, All Time) */
+            period_label?: string;
+            /** @description Active scope: group or my_share */
+            scope?: string;
+            /** @description Inclusive ISO end date (YYYY-MM-DD), if bounded */
+            to_date?: string;
+            /** @description Chronological trend buckets matching the active period, scope, and filters */
+            trends?: components["schemas"]["SpendingTrendBucketDTO"][] | null;
+        };
+        SpendingTrendBucketDTO: {
+            /** Format: int64 */
+            confirmed_refunds_minor: number;
+            /** @description Accessible full label (e.g. December 2026 or 2026) */
+            full_label: string;
+            /** @enum {string} */
+            granularity: "month" | "year";
+            /** Format: int64 */
+            gross_spend_minor: number;
+            /** @description True when this bucket corresponds to the currently selected period */
+            is_active?: boolean;
+            /** @description Bucket key: YYYY-MM for monthly buckets or YYYY for yearly buckets */
+            key: string;
+            /** @description Short display label (e.g. Oct, Nov, Dec, Jan, or 2026) */
+            label: string;
             /** Format: int64 */
             net_spend_minor: number;
             /** Format: int64 */
@@ -5487,15 +5524,25 @@ export interface operations {
     "get-group-spending": {
         parameters: {
             query?: {
-                /** @description Month formatted as YYYY-MM */
+                /** @description Period granularity: month (default), quarter, year, or all_time */
+                period?: string;
+                /** @description Month formatted as YYYY-MM (used when period=month; defaults to current UTC month) */
                 month?: string;
+                /** @description Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter; defaults to current UTC quarter) */
+                quarter?: string;
+                /** @description Year formatted as YYYY (used when period=year; defaults to current UTC year) */
+                year?: string;
+                /** @description Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits) */
+                scope?: string;
+                /** @description Trailing months to include in trends when period=month (1-12, default 3) */
+                trend_months?: number;
                 /** @description Optional exact category filter (case-insensitive) */
                 category?: string;
                 /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
                 tag?: string;
                 /** @description When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag */
                 untagged?: boolean;
-                /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
+                /** @description When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
                 /** @description When true, include matching expenses and linked refunds contributing to the summary */
                 include_items?: boolean;

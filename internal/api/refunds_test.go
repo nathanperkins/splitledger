@@ -5,12 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
@@ -2598,3 +2600,501 @@ func TestSpendingUntaggedBucketAndFilter(t *testing.T) {
 		t.Fatalf("expected Alex Sep involved to have no untagged: %+v", sepInv)
 	}
 }
+
+func TestSpendingPeriodBreakoutsAndScopeAPI(t *testing.T) {
+	ts, sessions, _, alex, sam, _, _, _ := setupRefundAPITest(t)
+
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":           "Period Breakouts",
+		"member_ids":     []string{sam.ID},
+		"simplify_debts": false,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create group status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var grp GroupDetailDTO
+	if err := json.Unmarshal(body, &grp); err != nil {
+		t.Fatalf("decode group: %v", err)
+	}
+	gid := grp.ID
+
+	mustExp := func(actor string, payload map[string]any) ExpenseDetailDTO {
+		t.Helper()
+		r, b := doRefundReq(t, ts, sessions, actor, http.MethodPost, "/api/groups/"+gid+"/expenses", payload)
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create expense status=%d body=%s", r.StatusCode, string(b))
+		}
+		var out ExpenseDetailDTO
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode expense: %v", err)
+		}
+		return out
+	}
+	mustRef := func(actor, expID string, payload map[string]any) RefundDTO {
+		t.Helper()
+		r, b := doRefundReq(t, ts, sessions, actor, http.MethodPost, "/api/groups/"+gid+"/expenses/"+expID+"/refunds", payload)
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create refund status=%d body=%s", r.StatusCode, string(b))
+		}
+		var out RefundDTO
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode refund: %v", err)
+		}
+		return out
+	}
+	getSpending := func(actor, query string) SpendingSummaryDTO {
+		t.Helper()
+		r, b := doRefundReq(t, ts, sessions, actor, http.MethodGet, "/api/groups/"+gid+"/spending"+query, nil)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("GET spending%s status=%d body=%s", query, r.StatusCode, string(b))
+		}
+		var out SpendingSummaryDTO
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode spending%s: %v", query, err)
+		}
+		return out
+	}
+
+	// Validation: invalid period / quarter / year / scope / trend_months -> 400; invalid month -> 422.
+	for _, bad := range []string{
+		"?period=decade",
+		"?period=quarter&quarter=2026-Q5",
+		"?period=quarter&quarter=2026-12",
+		"?period=quarter&quarter=0000-Q1",
+		"?period=year&year=26",
+		"?period=year&year=0000",
+		"?period=month&month=2026-12&scope=personal",
+		"?period=month&month=2026-12&trend_months=0",
+		"?period=month&month=2026-12&trend_months=13",
+		"?period=month&month=2026-12&trend_months=-1",
+	} {
+		r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending"+bad, nil)
+		if r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("GET spending%s status=%d want 400 body=%s", bad, r.StatusCode, string(b))
+		}
+	}
+	for _, n := range []int{1, 12} {
+		s := getSpending(alex.ID, fmt.Sprintf("?period=month&month=2026-12&trend_months=%d", n))
+		if len(s.Trends) != n {
+			t.Fatalf("trend_months=%d got %d buckets", n, len(s.Trends))
+		}
+	}
+	r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?period=month&month=2026-13", nil)
+	if r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid month status=%d want 422 body=%s", r.StatusCode, string(b))
+	}
+
+	// Seed multi-year ledger data:
+	// 2024-06-15: Travel $200.00 (equal 50/50 -> Alex 10000, Sam 10000), tag "summer"
+	mustExp(alex.ID, map[string]any{
+		"description":     "2024 Flight",
+		"amount_minor":    20000,
+		"expense_date":    "2024-06-15",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Travel",
+		"tags":            []string{"summer"},
+	})
+	// 2025-12-20: Shopping $80.00 (equal -> Alex 4000, Sam 4000), tag "winter"
+	exp2025 := mustExp(alex.ID, map[string]any{
+		"description":     "2025 Winter Coat",
+		"amount_minor":    8000,
+		"expense_date":    "2025-12-20",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Shopping",
+		"tags":            []string{"winter"},
+	})
+	// Cross-period confirmed refund on 2026-01-10 for $20.00 (equal credit -> Alex 1000, Sam 1000)
+	mustRef(alex.ID, exp2025.ID, map[string]any{
+		"description":         "Coat partial refund",
+		"refund_date":         "2026-01-10",
+		"mode":                "custom",
+		"status":              "confirmed",
+		"received_by_user_id": alex.ID,
+		"amount_minor":        2000,
+		"custom_credits":      map[string]int64{alex.ID: 1000, sam.ID: 1000},
+	})
+	// 2026-10-05 (Q4): Groceries $100.00 (exact 60/40 -> Alex 6000, Sam 4000), tag "weekly"
+	expOct := mustExp(alex.ID, map[string]any{
+		"description":     "October Groceries",
+		"amount_minor":    10000,
+		"expense_date":    "2026-10-05",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "exact",
+		"exact_minor":    map[string]int64{alex.ID: 6000, sam.ID: 4000},
+		"category":        "Groceries",
+		"tags":            []string{"weekly"},
+	})
+	// CRITICAL: Refund received by SAM (received_by_user_id: sam.ID), NOT Alex,
+	// with custom credits {alex: 1500, sam: 1000}.
+	// Alex's my_share MUST drop by CreditedByUser[alex] = 1500 (NOT RefundUserNet = -1500 or 0)!
+	// Sam's my_share MUST drop by CreditedByUser[sam] = 1000 (NOT RefundUserNet = 1500)!
+	mustRef(sam.ID, expOct.ID, map[string]any{
+		"description":         "Damaged produce credit",
+		"refund_date":         "2026-11-02",
+		"mode":                "custom",
+		"status":              "confirmed",
+		"received_by_user_id": sam.ID,
+		"amount_minor":        2500,
+		"custom_credits":      map[string]int64{alex.ID: 1500, sam.ID: 1000},
+	})
+	// Pending refund in Q4 (2026-12-03): $10.00 (equal -> Alex 500, Sam 500)
+	mustRef(alex.ID, expOct.ID, map[string]any{
+		"description":         "Pending bottle return",
+		"refund_date":         "2026-12-03",
+		"mode":                "custom",
+		"status":              "pending",
+		"received_by_user_id": alex.ID,
+		"amount_minor":        1000,
+		"custom_credits":      map[string]int64{alex.ID: 500, sam.ID: 500},
+	})
+	// 2026-12-12 (Q4): Sam's personal expense $50.00 (Sam owes 5000, Alex owes 0)
+	mustExp(sam.ID, map[string]any{
+		"description":     "Sam Headphones",
+		"amount_minor":    5000,
+		"expense_date":    "2026-12-12",
+		"paid_by_user_id": sam.ID,
+		"split_mode":      "exact",
+		"exact_minor":    map[string]int64{sam.ID: 5000},
+		"category":        "Shopping",
+		"tags":            []string{"personal"},
+	})
+
+	// 1. Month period (backward compatible ?month=2026-11 with trends).
+	nov := getSpending(alex.ID, "?month=2026-11&trend_months=3")
+	if nov.Period != "month" || nov.Scope != "group" || nov.Month != "2026-11" || nov.PeriodLabel != "November 2026" {
+		t.Fatalf("unexpected nov metadata: %+v", nov)
+	}
+	if nov.FromDate != "2026-11-01" || nov.ToDate != "2026-11-30" {
+		t.Fatalf("unexpected nov bounds: %s..%s", nov.FromDate, nov.ToDate)
+	}
+	if nov.GrossSpendMinor != 0 || nov.ConfirmedRefundsMinor != 2500 || nov.NetSpendMinor != -2500 {
+		t.Fatalf("unexpected nov group totals: %+v", nov)
+	}
+	if len(nov.Trends) != 3 || nov.Trends[0].Key != "2026-09" || nov.Trends[1].Key != "2026-10" || nov.Trends[2].Key != "2026-11" || !nov.Trends[2].IsActive {
+		t.Fatalf("unexpected nov trends: %+v", nov.Trends)
+	}
+	if nov.Trends[1].NetSpendMinor != 10000 || nov.Trends[2].NetSpendMinor != -2500 {
+		t.Fatalf("unexpected nov trend values: %+v", nov.Trends)
+	}
+
+	// 2. Quarter period (2026-Q4): group vs my_share!
+	// Group Q4: gross = 10000 + 5000 = 15000, confirmed = 2500, net = 12500, pending = 1000
+	q4Group := getSpending(alex.ID, "?period=quarter&quarter=2026-Q4&scope=group&include_items=true")
+	if q4Group.Period != "quarter" || q4Group.Month != "2026-Q4" || q4Group.PeriodLabel != "Q4 2026" || q4Group.FromDate != "2026-10-01" || q4Group.ToDate != "2026-12-31" {
+		t.Fatalf("unexpected q4Group meta: %+v", q4Group)
+	}
+	if q4Group.GrossSpendMinor != 15000 || q4Group.ConfirmedRefundsMinor != 2500 || q4Group.NetSpendMinor != 12500 || q4Group.PendingRefundsMinor != 1000 {
+		t.Fatalf("unexpected q4Group totals: %+v", q4Group)
+	}
+	if len(q4Group.Trends) != 3 || q4Group.Trends[0].Key != "2026-10" || q4Group.Trends[1].Key != "2026-11" || q4Group.Trends[2].Key != "2026-12" {
+		t.Fatalf("unexpected q4Group trends: %+v", q4Group.Trends)
+	}
+	if q4Group.Trends[0].NetSpendMinor != 10000 || q4Group.Trends[1].NetSpendMinor != -2500 || q4Group.Trends[2].NetSpendMinor != 5000 {
+		t.Fatalf("unexpected q4Group trend amounts: %+v", q4Group.Trends)
+	}
+	assertSpendingItemsReconcile(t, "q4Group", q4Group)
+
+	// Alex my_share Q4 (refund received by SAM, credited 1500 to Alex!):
+	// Gross = 6000 (Sam's personal 5000 excluded!), Confirmed = 1500, Net = 4500, Pending = 500.
+	q4Alex := getSpending(alex.ID, "?period=quarter&quarter=2026-q4&scope=my_share&include_items=true")
+	if q4Alex.Month != "2026-Q4" || q4Alex.Scope != "my_share" {
+		t.Fatalf("unexpected q4Alex meta: %+v", q4Alex)
+	}
+	if q4Alex.GrossSpendMinor != 6000 || q4Alex.ConfirmedRefundsMinor != 1500 || q4Alex.NetSpendMinor != 4500 || q4Alex.PendingRefundsMinor != 500 {
+		t.Fatalf("unexpected q4Alex my_share totals (must use CreditedByUser, not RefundUserNet): %+v", q4Alex)
+	}
+	if q4Alex.Trends[0].NetSpendMinor != 6000 || q4Alex.Trends[1].NetSpendMinor != -1500 || q4Alex.Trends[2].NetSpendMinor != 0 {
+		t.Fatalf("unexpected q4Alex my_share trends: %+v", q4Alex.Trends)
+	}
+	assertSpendingItemsReconcile(t, "q4Alex", q4Alex)
+	// Verify total_amount_minor is populated on split items in my_share mode.
+	foundExpTotal := false
+	foundRefTotal := false
+	for _, it := range q4Alex.Items {
+		if it.Kind == "expense" && it.AmountMinor == 6000 && it.TotalAmountMinor != nil && *it.TotalAmountMinor == 10000 {
+			foundExpTotal = true
+		}
+		if it.Kind == "refund" && it.RefundStatus == "confirmed" && it.AmountMinor == 1500 && it.TotalAmountMinor != nil && *it.TotalAmountMinor == 2500 {
+			foundRefTotal = true
+		}
+	}
+	if !foundExpTotal || !foundRefTotal {
+		t.Fatalf("expected total_amount_minor on split my_share items, got %+v", q4Alex.Items)
+	}
+
+	// Sam my_share Q4 (Sam received $25 refund, credited only 1000!):
+	// Gross = 4000 + 5000 = 9000, Confirmed = 1000, Net = 8000, Pending = 500.
+	q4Sam := getSpending(sam.ID, "?period=quarter&quarter=2026-Q4&scope=my_share&include_items=true")
+	if q4Sam.GrossSpendMinor != 9000 || q4Sam.ConfirmedRefundsMinor != 1000 || q4Sam.NetSpendMinor != 8000 || q4Sam.PendingRefundsMinor != 500 {
+		t.Fatalf("unexpected q4Sam my_share totals: %+v", q4Sam)
+	}
+	assertSpendingItemsReconcile(t, "q4Sam", q4Sam)
+
+	// 3. Year period (2026): includes cross-period Jan 2026 refund (-2000 group, -1000 alex) + Q4 items.
+	// 12 monthly trend bars Jan..Dec.
+	y2026Group := getSpending(alex.ID, "?period=year&year=2026&scope=group")
+	if y2026Group.Period != "year" || y2026Group.Month != "2026" || y2026Group.FromDate != "2026-01-01" || y2026Group.ToDate != "2026-12-31" {
+		t.Fatalf("unexpected y2026Group meta: %+v", y2026Group)
+	}
+	if y2026Group.GrossSpendMinor != 15000 || y2026Group.ConfirmedRefundsMinor != 4500 || y2026Group.NetSpendMinor != 10500 || y2026Group.PendingRefundsMinor != 1000 {
+		t.Fatalf("unexpected y2026Group totals: %+v", y2026Group)
+	}
+	if len(y2026Group.Trends) != 12 || y2026Group.Trends[0].Key != "2026-01" || y2026Group.Trends[11].Key != "2026-12" {
+		t.Fatalf("expected 12 monthly trend buckets for year period, got %+v", y2026Group.Trends)
+	}
+	if y2026Group.Trends[0].NetSpendMinor != -2000 || y2026Group.Trends[9].NetSpendMinor != 10000 || y2026Group.Trends[10].NetSpendMinor != -2500 || y2026Group.Trends[11].NetSpendMinor != 5000 {
+		t.Fatalf("unexpected y2026Group trend values: %+v", y2026Group.Trends)
+	}
+
+	// Category + Tag filter across year period and my_share scope.
+	y2026AlexGroc := getSpending(alex.ID, "?period=year&year=2026&scope=my_share&category=Groceries&tag=weekly&include_items=true")
+	if y2026AlexGroc.GrossSpendMinor != 6000 || y2026AlexGroc.ConfirmedRefundsMinor != 1500 || y2026AlexGroc.NetSpendMinor != 4500 || y2026AlexGroc.PendingRefundsMinor != 500 {
+		t.Fatalf("unexpected y2026AlexGroc totals: %+v", y2026AlexGroc)
+	}
+	if y2026AlexGroc.Trends[0].NetSpendMinor != 0 || y2026AlexGroc.Trends[9].NetSpendMinor != 6000 || y2026AlexGroc.Trends[10].NetSpendMinor != -1500 {
+		t.Fatalf("unexpected y2026AlexGroc filtered trends: %+v", y2026AlexGroc.Trends)
+	}
+	assertSpendingItemsReconcile(t, "y2026AlexGroc", y2026AlexGroc)
+
+	// 4. All-time period: yearly bars spanning 2024 through max(2026, current UTC year).
+	// Group all-time: gross = 20000 + 8000 + 10000 + 5000 = 43000; confirmed = 2000 + 2500 = 4500; net = 38500; pending = 1000
+	expectedEndYear := 2026
+	if cur := time.Now().UTC().Year(); cur > expectedEndYear {
+		expectedEndYear = cur
+	}
+	expectedAllTimeLen := expectedEndYear - 2024 + 1
+
+	allGroup := getSpending(alex.ID, "?period=all_time&scope=group&include_items=true")
+	if allGroup.Period != "all_time" || allGroup.PeriodLabel != "All Time" || allGroup.FromDate != "2024-06-15" || allGroup.ToDate != "2026-12-12" {
+		t.Fatalf("unexpected allGroup meta: %+v", allGroup)
+	}
+	if allGroup.GrossSpendMinor != 43000 || allGroup.ConfirmedRefundsMinor != 4500 || allGroup.NetSpendMinor != 38500 || allGroup.PendingRefundsMinor != 1000 {
+		t.Fatalf("unexpected allGroup totals: %+v", allGroup)
+	}
+	if len(allGroup.Trends) != expectedAllTimeLen || allGroup.Trends[0].Key != "2024" || allGroup.Trends[1].Key != "2025" || allGroup.Trends[2].Key != "2026" {
+		t.Fatalf("unexpected allGroup yearly trend buckets (want len=%d): %+v", expectedAllTimeLen, allGroup.Trends)
+	}
+	if allGroup.Trends[0].Granularity != "year" || allGroup.Trends[0].NetSpendMinor != 20000 || allGroup.Trends[1].NetSpendMinor != 8000 || allGroup.Trends[2].NetSpendMinor != 10500 {
+		t.Fatalf("unexpected allGroup trend values: %+v", allGroup.Trends)
+	}
+	assertSpendingItemsReconcile(t, "allGroup", allGroup)
+
+	// Alex my_share all-time filtered by tag=winter (cross-year expense + refund):
+	// Gross = 4000 (2025), Confirmed = 1000 (2026), Net = 3000!
+	allAlexWinter := getSpending(alex.ID, "?period=all_time&scope=my_share&tag=winter&include_items=true")
+	if allAlexWinter.GrossSpendMinor != 4000 || allAlexWinter.ConfirmedRefundsMinor != 1000 || allAlexWinter.NetSpendMinor != 3000 {
+		t.Fatalf("unexpected allAlexWinter totals: %+v", allAlexWinter)
+	}
+	if len(allAlexWinter.Trends) != expectedAllTimeLen || allAlexWinter.Trends[0].NetSpendMinor != 0 || allAlexWinter.Trends[1].NetSpendMinor != 4000 || allAlexWinter.Trends[2].NetSpendMinor != -1000 {
+		t.Fatalf("unexpected allAlexWinter yearly trends (want len=%d): %+v", expectedAllTimeLen, allAlexWinter.Trends)
+	}
+	assertSpendingItemsReconcile(t, "allAlexWinter", allAlexWinter)
+
+	// 5. All-time on a brand-new empty group returns empty trends and zero totals.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":           "Empty Spending Group",
+		"member_ids":     []string{sam.ID},
+		"simplify_debts": false,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create empty group status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var emptyGrp GroupDetailDTO
+	if err := json.Unmarshal(body, &emptyGrp); err != nil {
+		t.Fatalf("decode emptyGrp: %v", err)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+emptyGrp.ID+"/spending?period=all_time&scope=my_share", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty all_time status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var emptySum SpendingSummaryDTO
+	if err := json.Unmarshal(body, &emptySum); err != nil {
+		t.Fatalf("decode emptySum: %v", err)
+	}
+	if emptySum.NetSpendMinor != 0 || emptySum.FromDate != "" || emptySum.ToDate != "" || len(emptySum.Trends) != 0 {
+		t.Fatalf("unexpected empty all_time summary: %+v", emptySum)
+	}
+}
+
+func TestSpendingEdgeCasesBreakoutsAndMyShare(t *testing.T) {
+	ts, sessions, _, alex, sam, _, _, _ := setupRefundAPITest(t)
+
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
+		"name":           "Edge Cases Group",
+		"member_ids":     []string{sam.ID},
+		"simplify_debts": false,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create group status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var grp GroupDetailDTO
+	if err := json.Unmarshal(body, &grp); err != nil {
+		t.Fatalf("decode group: %v", err)
+	}
+	gid := grp.ID
+
+	mustExp := func(actor string, payload map[string]any) ExpenseDetailDTO {
+		t.Helper()
+		r, b := doRefundReq(t, ts, sessions, actor, http.MethodPost, "/api/groups/"+gid+"/expenses", payload)
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create expense status=%d body=%s", r.StatusCode, string(b))
+		}
+		var out ExpenseDetailDTO
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode expense: %v", err)
+		}
+		return out
+	}
+	mustRef := func(actor, expID string, payload map[string]any) {
+		t.Helper()
+		r, b := doRefundReq(t, ts, sessions, actor, http.MethodPost, "/api/groups/"+gid+"/expenses/"+expID+"/refunds", payload)
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create refund status=%d body=%s", r.StatusCode, string(b))
+		}
+	}
+	getSpending := func(actor, query string) SpendingSummaryDTO {
+		t.Helper()
+		r, b := doRefundReq(t, ts, sessions, actor, http.MethodGet, "/api/groups/"+gid+"/spending"+query, nil)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("GET spending%s status=%d body=%s", query, r.StatusCode, string(b))
+		}
+		var out SpendingSummaryDTO
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode spending%s: %v", query, err)
+		}
+		return out
+	}
+
+	// 1. Mixed-category itemized receipt + partial refund in my_share: sum(by_category) == net_spend_minor.
+	mixed := mustExp(alex.ID, map[string]any{
+		"description":     "Target Mixed Run",
+		"amount_minor":    10000,
+		"tax_minor":       0,
+		"tip_minor":       0,
+		"expense_date":    "2026-02-14",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "exact",
+		"exact_minor":     map[string]int64{alex.ID: 6001, sam.ID: 3999},
+		"category":        "Shopping",
+		"items": []map[string]any{
+			{"name": "Apples", "amount_minor": 3000, "quantity": 1, "category": "Groceries", "assigned_user_ids": []string{alex.ID, sam.ID}},
+			{"name": "Lamp", "amount_minor": 7000, "quantity": 1, "category": "Household", "assigned_user_ids": []string{alex.ID, sam.ID}},
+		},
+	})
+	mustRef(sam.ID, mixed.ID, map[string]any{
+		"description":         "Partial mixed return",
+		"refund_date":         "2026-02-20",
+		"mode":                "custom",
+		"status":              "confirmed",
+		"received_by_user_id": sam.ID,
+		"amount_minor":        1500,
+		"custom_credits":      map[string]int64{alex.ID: 901, sam.ID: 599},
+	})
+	febAlex := getSpending(alex.ID, "?period=month&month=2026-02&scope=my_share&include_items=true")
+	if febAlex.GrossSpendMinor != 6001 || febAlex.ConfirmedRefundsMinor != 901 || febAlex.NetSpendMinor != 5100 {
+		t.Fatalf("unexpected febAlex mixed totals: %+v", febAlex)
+	}
+	var catSum int64
+	for _, c := range febAlex.ByCategory {
+		catSum += c.NetSpendMinor
+	}
+	if catSum != febAlex.NetSpendMinor {
+		t.Fatalf("mixed my_share by_category sum=%d != net=%d (%+v)", catSum, febAlex.NetSpendMinor, febAlex.ByCategory)
+	}
+	assertSpendingItemsReconcile(t, "febAlexMixed", febAlex)
+
+	// 2. scope=my_share&involved_only=true excludes caller-paid $0-owed expense (involved_only forced false in DTO).
+	mustExp(alex.ID, map[string]any{
+		"description":     "Paid for Sam only",
+		"amount_minor":    4000,
+		"expense_date":    "2026-02-25",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "exact",
+		"exact_minor":     map[string]int64{sam.ID: 4000},
+		"category":        "Dining",
+	})
+	febBoth := getSpending(alex.ID, "?period=month&month=2026-02&scope=my_share&involved_only=true")
+	if febBoth.InvolvedOnly {
+		t.Fatalf("expected involved_only=false when scope=my_share")
+	}
+	if febBoth.GrossSpendMinor != 6001 || febBoth.NetSpendMinor != 5100 {
+		t.Fatalf("expected caller-paid $0-owed expense excluded in my_share: %+v", febBoth)
+	}
+
+	// 3. Exact quarter and year boundaries: 2025-12-31, 2026-01-01, 2026-03-31, 2026-04-01.
+	mustExp(alex.ID, map[string]any{
+		"description":     "NYE 2025",
+		"amount_minor":    1000,
+		"expense_date":    "2025-12-31",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Dining",
+	})
+	mustExp(alex.ID, map[string]any{
+		"description":     "NYD 2026",
+		"amount_minor":    2000,
+		"expense_date":    "2026-01-01",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Dining",
+	})
+	mustExp(alex.ID, map[string]any{
+		"description":     "Q1 end",
+		"amount_minor":    3000,
+		"expense_date":    "2026-03-31",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Dining",
+	})
+	mustExp(alex.ID, map[string]any{
+		"description":     "Q2 start",
+		"amount_minor":    4000,
+		"expense_date":    "2026-04-01",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Dining",
+	})
+	q1 := getSpending(alex.ID, "?period=quarter&quarter=2026-Q1&scope=group")
+	// Includes 2026-01-01 (2000), 2026-02-14 (10000 - 1500 = 8500), 2026-02-25 (4000), 2026-03-31 (3000) -> 17500.
+	if q1.NetSpendMinor != 17500 {
+		t.Fatalf("expected Q1 net=17500 excluding 2025-12-31 and 2026-04-01, got %+v", q1)
+	}
+	y2025 := getSpending(alex.ID, "?period=year&year=2025&scope=group")
+	if y2025.NetSpendMinor != 1000 {
+		t.Fatalf("expected 2025 net=1000 (2025-12-31 only), got %+v", y2025)
+	}
+
+	// 4. Sparse-year all_time cap: typo year 1900 + 2026 preserves sum(trends) == net_spend_minor.
+	mustExp(alex.ID, map[string]any{
+		"description":     "Typo year 1900",
+		"amount_minor":    700,
+		"expense_date":    "1900-05-01",
+		"paid_by_user_id": alex.ID,
+		"split_mode":      "equal",
+		"participants":    []string{alex.ID, sam.ID},
+		"category":        "Other",
+	})
+	sparseAll := getSpending(alex.ID, "?period=all_time&scope=group")
+	if len(sparseAll.Trends) != 3 {
+		t.Fatalf("expected sparse 3 active years [1900, 2025, 2026], got %+v", sparseAll.Trends)
+	}
+	if sparseAll.Trends[0].Key != "1900" || sparseAll.Trends[1].Key != "2025" || sparseAll.Trends[2].Key != "2026" {
+		t.Fatalf("unexpected sparse years: %+v", sparseAll.Trends)
+	}
+	var trendSum int64
+	for _, b := range sparseAll.Trends {
+		trendSum += b.NetSpendMinor
+	}
+	if trendSum != sparseAll.NetSpendMinor {
+		t.Fatalf("sparse all_time trendSum=%d != net=%d", trendSum, sparseAll.NetSpendMinor)
+	}
+}
+
