@@ -1174,6 +1174,15 @@ body {
   margin-top: 0.05rem;
 }
 
+.date-badge-year {
+  font-size: 0.65rem;
+  font-weight: 600;
+  line-height: 1.1;
+  margin-top: 0.1rem;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
 /* Feed Cards */
 .feed-list {
   display: grid;

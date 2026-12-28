@@ -207,18 +207,43 @@ export function formatQuarterMonthsRange(yq: string): string {
   return QUARTER_MONTH_RANGES[Number(match[2])] ?? '';
 }
 
-export function formatShortDate(isoDate: string): string {
+export function formatShortDate(isoDate: string, referenceYear?: number): string {
   const trimmed = isoDate.trim();
   if (!trimmed) {
     return '';
   }
+  const refYear = referenceYear ?? Number(todayPlainDate().slice(0, 4));
   const temporal = getTemporal();
   if (temporal) {
     try {
       const plain = temporal.PlainDate.from(trimmed);
-      return plain.toLocaleString('en-US', { month: 'short', day: 'numeric' });
+      return plain.toLocaleString(
+        'en-US',
+        plain.year !== refYear
+          ? { month: 'short', day: 'numeric', year: 'numeric' }
+          : { month: 'short', day: 'numeric' },
+      );
     } catch {
       return trimmed;
+    }
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const probe = new Date(Date.UTC(y, m - 1, d));
+    if (
+      probe.getUTCFullYear() === y &&
+      probe.getUTCMonth() === m - 1 &&
+      probe.getUTCDate() === d
+    ) {
+      return new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        ...(y !== refYear ? { year: 'numeric' } : {}),
+        timeZone: 'UTC',
+      }).format(probe);
     }
   }
   return trimmed;
@@ -245,21 +270,43 @@ export function formatDateWithYear(isoDate: string): string {
   return trimmed;
 }
 
-export function formatEventDate(rfc3339OrDate: string): string {
+export function formatEventDate(rfc3339OrDate: string, referenceYear?: number): string {
   const trimmed = rfc3339OrDate.trim();
   if (!trimmed) {
     return '';
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    return formatShortDate(trimmed);
+    return formatShortDate(trimmed, referenceYear);
   }
+  const refYear = referenceYear ?? Number(todayPlainDate().slice(0, 4));
   const temporal = getTemporal();
   if (temporal) {
     try {
       const instant = temporal.Instant.from(trimmed);
       const tz = temporal.Now.timeZoneId();
       const localDate = instant.toZonedDateTimeISO(tz).toPlainDate();
-      return localDate.toLocaleString('en-US', { month: 'short', day: 'numeric' });
+      return localDate.toLocaleString(
+        'en-US',
+        localDate.year !== refYear
+          ? { month: 'short', day: 'numeric', year: 'numeric' }
+          : { month: 'short', day: 'numeric' },
+      );
+    } catch {
+      return trimmed.slice(0, 10);
+    }
+  }
+  const epochMs = parseInstantEpochMs(trimmed);
+  if (epochMs !== null) {
+    const tz = currentTimeZoneId();
+    try {
+      const localDay = resolveLocalCalendarDay(trimmed, epochMs, tz);
+      const localYear = Number(localDay.slice(0, 4));
+      return new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        ...(localYear !== refYear ? { year: 'numeric' } : {}),
+        timeZone: tz,
+      }).format(epochMs);
     } catch {
       return trimmed.slice(0, 10);
     }
@@ -520,6 +567,7 @@ const SHORT_MONTHS = [
 export function getDateBadgeParts(rfc3339OrDate: string): {
   month: string;
   day: string;
+  year: string;
   isoDate: string;
 } {
   const plain = resolvePlainDate(rfc3339OrDate);
@@ -528,18 +576,45 @@ export function getDateBadgeParts(rfc3339OrDate: string): {
     return {
       month: SHORT_MONTHS[monthIdx] ?? '',
       day: String(plain.day),
+      year: String(plain.year).padStart(4, '0'),
       isoDate: plain.toString().slice(0, 10),
     };
   }
   const trimmed = rfc3339OrDate.trim();
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
-  if (match) {
-    const monthIdx = Number(match[2]) - 1;
-    return {
-      month: SHORT_MONTHS[monthIdx] ?? match[2],
-      day: String(Number(match[3])),
-      isoDate: `${match[1]}-${match[2]}-${match[3]}`,
-    };
+  let candidateISO = '';
+  const epochMs = parseInstantEpochMs(trimmed);
+  if (epochMs !== null) {
+    try {
+      candidateISO = resolveLocalCalendarDay(trimmed, epochMs, currentTimeZoneId());
+    } catch {
+      candidateISO = '';
+    }
+  } else if (PLAIN_DATE_RE.test(trimmed)) {
+    candidateISO = trimmed;
   }
-  return { month: '', day: trimmed, isoDate: '' };
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(candidateISO);
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const probe = new Date(Date.UTC(y, m - 1, d));
+    probe.setUTCFullYear(y);
+    if (
+      m >= 1 &&
+      m <= 12 &&
+      d >= 1 &&
+      d <= 31 &&
+      probe.getUTCFullYear() === y &&
+      probe.getUTCMonth() === m - 1 &&
+      probe.getUTCDate() === d
+    ) {
+      return {
+        month: SHORT_MONTHS[m - 1] ?? match[2],
+        day: String(d),
+        year: match[1],
+        isoDate: candidateISO,
+      };
+    }
+  }
+  return { month: '', day: trimmed, year: '', isoDate: '' };
 }

@@ -57,7 +57,7 @@ function formatPeriodRange(startDate: string, endDate: string): string {
   const startYear = startDate.slice(0, 4);
   const endYear = endDate.slice(0, 4);
   if (startYear === endYear) {
-    return `${formatShortDate(startDate)} – ${formatDateWithYear(endDate)}`;
+    return `${formatShortDate(startDate, Number(endYear))} – ${formatDateWithYear(endDate)}`;
   }
   return `${formatDateWithYear(startDate)} – ${formatDateWithYear(endDate)}`;
 }

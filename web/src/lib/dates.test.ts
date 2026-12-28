@@ -5,13 +5,17 @@ import {
   currentYear,
   currentYearQuarter,
   ensureTemporal,
+  formatEventDate,
   formatEventDateTime,
   formatEventTimeRange,
   formatQuarterMonthsRange,
+  formatShortDate,
   formatYearQuarter,
+  getDateBadgeParts,
   isTimestampString,
   shiftYear,
   shiftYearQuarter,
+  todayPlainDate,
 } from './dates.ts';
 
 describe('dates timestamp helpers', () => {
@@ -192,5 +196,150 @@ describe('dates quarter and year helpers', () => {
     assert.equal(formatQuarterMonthsRange('2026-Q2'), 'Apr – Jun');
     assert.equal(formatQuarterMonthsRange('2026-Q3'), 'Jul – Sep');
     assert.equal(formatQuarterMonthsRange('2026-Q4'), 'Oct – Dec');
+  });
+});
+
+describe('dates year-aware short formatting and badge parts', () => {
+  const originalTz = process.env.TZ;
+
+  beforeEach(async () => {
+    await ensureTemporal();
+    process.env.TZ = 'America/Los_Angeles';
+  });
+
+  afterEach(() => {
+    if (originalTz === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = originalTz;
+    }
+  });
+
+  describe('formatShortDate', () => {
+    it('omits year for current year and includes year for prior/future years', () => {
+      const thisYear = Number(todayPlainDate().slice(0, 4));
+      assert.equal(formatShortDate(`${thisYear}-06-20`), 'Jun 20');
+      assert.equal(formatShortDate(`${thisYear - 1}-06-20`), `Jun 20, ${thisYear - 1}`);
+      assert.equal(formatShortDate(`${thisYear + 1}-06-20`), `Jun 20, ${thisYear + 1}`);
+    });
+
+    it('respects explicit referenceYear and handles empty/invalid input', () => {
+      assert.equal(formatShortDate('2025-11-01', 2025), 'Nov 1');
+      assert.equal(formatShortDate('2024-06-20', 2026), 'Jun 20, 2024');
+      assert.equal(formatShortDate('2027-01-05', 2026), 'Jan 5, 2027');
+      assert.equal(formatShortDate(''), '');
+      assert.equal(formatShortDate('not-a-date'), 'not-a-date');
+    });
+
+    it('falls back cleanly when Temporal is unavailable', () => {
+      const globalWithTemporal = globalThis as { Temporal?: unknown };
+      const savedTemporal = globalWithTemporal.Temporal;
+      globalWithTemporal.Temporal = undefined;
+      try {
+        assert.equal(formatShortDate('2025-11-01', 2025), 'Nov 1');
+        assert.equal(formatShortDate('2024-06-20', 2026), 'Jun 20, 2024');
+        assert.equal(formatShortDate('2024-02-30', 2026), '2024-02-30');
+      } finally {
+        globalWithTemporal.Temporal = savedTemporal;
+      }
+    });
+  });
+
+  describe('formatEventDate', () => {
+    it('passes referenceYear through for YYYY-MM-DD dates', () => {
+      assert.equal(formatEventDate('2025-11-01', 2025), 'Nov 1');
+      assert.equal(formatEventDate('2024-06-20', 2026), 'Jun 20, 2024');
+    });
+
+    it('includes year for RFC 3339 instants only when local year differs from referenceYear', () => {
+      const thisYear = Number(todayPlainDate().slice(0, 4));
+      assert.equal(formatEventDate(`${thisYear}-07-15T19:05:00Z`), 'Jul 15');
+      assert.equal(formatEventDate(`${thisYear - 2}-06-20T19:05:00Z`), `Jun 20, ${thisYear - 2}`);
+      // 2025-01-01T04:00:00Z is Dec 31, 2024 in America/Los_Angeles.
+      assert.equal(formatEventDate('2025-01-01T04:00:00Z', 2025), 'Dec 31, 2024');
+      assert.equal(formatEventDate('2025-01-01T04:00:00Z', 2024), 'Dec 31');
+      process.env.TZ = 'UTC';
+      assert.equal(formatEventDate('2025-01-01T04:00:00Z', 2025), 'Jan 1');
+    });
+
+    it('falls back cleanly across timezones when Temporal is unavailable', () => {
+      const globalWithTemporal = globalThis as { Temporal?: unknown };
+      const savedTemporal = globalWithTemporal.Temporal;
+      globalWithTemporal.Temporal = undefined;
+      try {
+        process.env.TZ = 'America/Los_Angeles';
+        assert.equal(formatEventDate('2025-01-01T04:00:00Z', 2025), 'Dec 31, 2024');
+        assert.equal(formatEventDate('2025-01-01T04:00:00Z', 2024), 'Dec 31');
+        process.env.TZ = 'UTC';
+        assert.equal(formatEventDate('2025-01-01T04:00:00Z', 2025), 'Jan 1');
+      } finally {
+        globalWithTemporal.Temporal = savedTemporal;
+      }
+    });
+  });
+
+  describe('getDateBadgeParts', () => {
+    it('returns 4-digit year for ISO dates, RFC 3339 instants, and empty string for invalid input', () => {
+      assert.deepEqual(getDateBadgeParts('2024-06-20'), {
+        month: 'JUN',
+        day: '20',
+        year: '2024',
+        isoDate: '2024-06-20',
+      });
+      // 2025-01-01T04:00:00Z is Dec 31, 2024 in America/Los_Angeles.
+      assert.deepEqual(getDateBadgeParts('2025-01-01T04:00:00Z'), {
+        month: 'DEC',
+        day: '31',
+        year: '2024',
+        isoDate: '2024-12-31',
+      });
+      assert.deepEqual(getDateBadgeParts('2024-02-30'), {
+        month: '',
+        day: '2024-02-30',
+        year: '',
+        isoDate: '',
+      });
+      assert.deepEqual(getDateBadgeParts('2024-13-45'), {
+        month: '',
+        day: '2024-13-45',
+        year: '',
+        isoDate: '',
+      });
+      assert.deepEqual(getDateBadgeParts('not-a-date'), {
+        month: '',
+        day: 'not-a-date',
+        year: '',
+        isoDate: '',
+      });
+      assert.deepEqual(getDateBadgeParts(''), {
+        month: '',
+        day: '',
+        year: '',
+        isoDate: '',
+      });
+    });
+
+    it('resolves local timezone for RFC 3339 instants when Temporal is unavailable', () => {
+      const globalWithTemporal = globalThis as { Temporal?: unknown };
+      const savedTemporal = globalWithTemporal.Temporal;
+      globalWithTemporal.Temporal = undefined;
+      try {
+        process.env.TZ = 'America/Los_Angeles';
+        assert.deepEqual(getDateBadgeParts('2025-01-01T04:00:00Z'), {
+          month: 'DEC',
+          day: '31',
+          year: '2024',
+          isoDate: '2024-12-31',
+        });
+        assert.deepEqual(getDateBadgeParts('2024-02-30'), {
+          month: '',
+          day: '2024-02-30',
+          year: '',
+          isoDate: '',
+        });
+      } finally {
+        globalWithTemporal.Temporal = savedTemporal;
+      }
+    });
   });
 });

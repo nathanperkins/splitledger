@@ -300,6 +300,116 @@ def run() -> None:
                 dlg_inel.get_by_role("button", name="Cancel").click()
                 expect(dlg_inel).to_be_hidden()
 
+                # #380 + #381: Seed a prior-year pair (2024) and verify year displays on DateBadge, detail, and convert dialog.
+                parent_2024 = api_post(
+                    page,
+                    base_url,
+                    f"/api/groups/{group_id}/expenses",
+                    {
+                        "payee": "IKEA",
+                        "description": "Bookshelf",
+                        "expense_date": "2024-06-20",
+                        "amount_minor": 14000,
+                        "paid_by_user_id": alex_id,
+                        "split_mode": "equal",
+                        "participants": [alex_id, sam_id],
+                    },
+                )
+                rev_2024 = api_post(
+                    page,
+                    base_url,
+                    f"/api/groups/{group_id}/expenses",
+                    {
+                        "payee": "IKEA",
+                        "description": "Bookshelf return",
+                        "expense_date": "2024-06-22",
+                        "amount_minor": 14000,
+                        "paid_by_user_id": sam_id,
+                        "split_mode": "equal",
+                        "participants": [alex_id, sam_id],
+                    },
+                )
+                page.goto(f"{base_url}/groups/{group_id}/ledger", wait_until="networkidle")
+                bookshelf_card = page.locator(".ledger-card").filter(has_text=parent_2024["description"]).filter(has_not_text=rev_2024["description"]).first
+                bookshelf_card.scroll_into_view_if_needed()
+                expect(bookshelf_card).to_be_visible()
+                badge_2024 = bookshelf_card.locator(".date-badge")
+                expect(badge_2024).to_contain_text("JUN")
+                expect(badge_2024).to_contain_text("20")
+                expect(badge_2024.locator(".date-badge-year")).to_have_text("2024")
+                current_card = page.locator(".ledger-card").filter(has_text="Parking Ticket").first
+                expect(current_card.locator(".date-badge-year")).to_have_count(0)
+                maybe_shot(page, shot_dir, "380-381-after-ledger-date-badge.png")
+
+                page.goto(f"{base_url}/groups/{group_id}/expenses/{rev_2024['id']}", wait_until="networkidle")
+                expect(page.get_by_text("Jun 22, 2024")).to_be_visible()
+                page.locator(".item-recurring-bar").get_by_role("button", name=re.compile(r"Convert to refund", re.I)).click()
+                dlg_2024 = page.get_by_role("dialog", name="Convert to Refund")
+                expect(dlg_2024).to_be_visible()
+                expect(dlg_2024.locator(".refund-parent-summary")).to_contain_text("Jun 22, 2024")
+                cand_2024 = dlg_2024.locator(".convert-refund-candidate").filter(has_text=parent_2024["description"])
+                expect(cand_2024).to_contain_text("Jun 20, 2024")
+                dlg_2024.get_by_label(re.compile(re.escape(parent_2024["description"]))).first.check()
+                preview_2024 = dlg_2024.get_by_label("Conversion preview")
+                expect(preview_2024).to_contain_text("Jun 20, 2024")
+                expect(dlg_2024.get_by_label("Use minimal form")).to_have_count(0)
+                expect(dlg_2024.get_by_text(re.compile(r"minimal form", re.I))).to_have_count(0)
+                maybe_shot(page, shot_dir, "380-381-after-convert-dialog.png")
+                dlg_2024.get_by_role("button", name="Cancel").click()
+                expect(dlg_2024).to_be_hidden()
+
+                # #380: Automatic minimal_form_required scenario shows plain-English notice with no checkbox and converts cleanly.
+                min_parent = api_post(
+                    page,
+                    base_url,
+                    f"/api/groups/{group_id}/expenses",
+                    {
+                        "payee": "Target",
+                        "description": "Lamp order",
+                        "expense_date": "2024-07-10",
+                        "amount_minor": 6000,
+                        "paid_by_user_id": alex_id,
+                        "split_mode": "equal",
+                        "participants": [alex_id, sam_id],
+                    },
+                )
+                min_rev = api_post(
+                    page,
+                    base_url,
+                    f"/api/groups/{group_id}/expenses",
+                    {
+                        "payee": "Target",
+                        "description": "Lamp return",
+                        "expense_date": "2024-07-12",
+                        "amount_minor": 8000,
+                        "paid_by_user_id": sam_id,
+                        "split_mode": "equal",
+                        "participants": [alex_id, sam_id],
+                    },
+                )
+                page.goto(f"{base_url}/groups/{group_id}/expenses/{min_rev['id']}", wait_until="networkidle")
+                page.locator(".item-recurring-bar").get_by_role("button", name=re.compile(r"Convert to refund", re.I)).click()
+                dlg_min = page.get_by_role("dialog", name="Convert to Refund")
+                expect(dlg_min).to_be_visible()
+                expect(dlg_min.get_by_label("Use minimal form")).to_have_count(0)
+                expect(dlg_min.get_by_text(re.compile(r"minimal form", re.I))).to_have_count(0)
+                min_cand = dlg_min.locator(".convert-refund-candidate").filter(has_text=min_parent["description"])
+                expect(min_cand).to_contain_text("net transfer only")
+                dlg_min.get_by_label(re.compile(re.escape(min_parent["description"]))).first.check()
+                min_preview = dlg_min.get_by_label("Conversion preview")
+                expect(min_preview).to_contain_text("$40.00")
+                expect(min_preview).to_contain_text(
+                    "Only the net transfer amount ($40.00) is credited because the full amount exceeds this expense's remaining refundable balance."
+                )
+                dlg_min.get_by_role("button", name="Convert to Refund").click()
+                expect(dlg_min).to_be_hidden()
+                expect(page).to_have_url(
+                    re.compile(rf"/groups/{re.escape(group_id)}/expenses/{re.escape(min_parent['id'])}\?refund=.+")
+                )
+                expect(page.get_by_role("heading", name=re.compile(r"Linked Refunds \(1\)"))).to_be_visible()
+                expect(page.get_by_text("Jul 12, 2024")).to_be_visible()
+                expect(page.get_by_text("$40.00").first).to_be_visible()
+
                 # Seed a settled pair (equal & opposite settles both users to $0) to check mobile badge wrapping at 390x844.
                 settled_parent = api_post(
                     page,
