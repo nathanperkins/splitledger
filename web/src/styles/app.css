@@ -58,6 +58,13 @@
   --palette-category-bar-light: #4338ca;
   --palette-category-bar-dark: #818cf8;
 
+  --palette-personal-bar-light: #818cf8;
+  --palette-personal-bar-dark: #818cf8;
+  --palette-fixed-bar-light: #9a3412;
+  --palette-fixed-bar-dark: #fb923c;
+  --palette-variable-bar-light: #94a3b8;
+  --palette-variable-bar-dark: #7a8a9e;
+
   /* Semantic tokens (light default + prefers-color-scheme fallback) */
   --color-bg: var(--palette-bg-light);
   --color-surface: var(--palette-surface-light);
@@ -83,6 +90,9 @@
   --color-category-fg: var(--palette-category-fg-light);
   --color-category-border: var(--palette-category-border-light);
   --color-category-bar: var(--palette-category-bar-light);
+  --color-personal-bar: var(--palette-personal-bar-light);
+  --color-fixed-bar: var(--palette-fixed-bar-light);
+  --color-variable-bar: var(--palette-variable-bar-light);
 
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
@@ -128,6 +138,9 @@
     --color-category-fg: var(--palette-category-fg-dark);
     --color-category-border: var(--palette-category-border-dark);
     --color-category-bar: var(--palette-category-bar-dark);
+    --color-personal-bar: var(--palette-personal-bar-dark);
+    --color-fixed-bar: var(--palette-fixed-bar-dark);
+    --color-variable-bar: var(--palette-variable-bar-dark);
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
   }
 }
@@ -190,6 +203,18 @@
     --color-category-bar: light-dark(
       var(--palette-category-bar-light),
       var(--palette-category-bar-dark)
+    );
+    --color-personal-bar: light-dark(
+      var(--palette-personal-bar-light),
+      var(--palette-personal-bar-dark)
+    );
+    --color-fixed-bar: light-dark(
+      var(--palette-fixed-bar-light),
+      var(--palette-fixed-bar-dark)
+    );
+    --color-variable-bar: light-dark(
+      var(--palette-variable-bar-light),
+      var(--palette-variable-bar-dark)
     );
   }
 }
@@ -3660,6 +3685,7 @@ dialog::backdrop {
   justify-content: flex-end;
   gap: 0.35rem;
   font-size: 0.82rem;
+  min-inline-size: 0;
 }
 
 .spending-tag-callout {
@@ -6093,6 +6119,7 @@ dialog::backdrop {
   font: inherit;
   color: inherit;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.3rem;
   padding: 0.45rem 0.55rem;
   margin-inline: -0.55rem;
@@ -8046,7 +8073,12 @@ dialog::backdrop {
 }
 
 .spending-split-seg-personal {
-  background-color: var(--color-category-bar);
+  background-color: var(--color-personal-bar);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 4px,
+    rgb(255 255 255 / 0.32) 4px 6px
+  );
 }
 
 .spending-split-legend {
@@ -8190,6 +8222,7 @@ dialog::backdrop {
 
   .spending-split-seg-personal {
     background-color: CanvasText;
+    background-image: none;
     forced-color-adjust: none;
   }
 
@@ -8197,4 +8230,129 @@ dialog::backdrop {
     border: 1px solid CanvasText;
     forced-color-adjust: none;
   }
+
+  .spending-split-seg-fixed {
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .spending-split-seg-variable {
+    background-color: CanvasText;
+    background-image: none;
+    forced-color-adjust: none;
+  }
+
+  .spending-merchant-bar-fill {
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .spending-bar-btn.is-selected :is(.tone-pos, .tone-warn),
+  .spending-merchant-btn.is-selected .spending-merchant-meta {
+    color: HighlightText;
+  }
+
+  .spending-merchant-btn.is-selected .spending-merchant-bar-fill {
+    background-color: HighlightText;
+  }
 }
+
+/* Spending data slices: Shared vs. Personal, Fixed vs. Variable, Top Merchants (#355) */
+.spending-slices-wrap {
+  min-inline-size: 0;
+}
+
+.spending-slices-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+@media (max-width: 680px) {
+  .spending-slices-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.spending-split-seg-fixed {
+  background-color: var(--color-fixed-bar);
+}
+
+.spending-split-seg-variable {
+  background-color: var(--color-variable-bar);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 4px,
+    rgb(255 255 255 / 0.32) 4px 6px
+  );
+}
+
+.spending-slices-head {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.spending-slices-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.spending-merchant-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+}
+
+.spending-merchant-list > li {
+  min-inline-size: 0;
+}
+
+.spending-merchant-btn {
+  min-inline-size: 0;
+}
+
+.spending-merchant-head {
+  min-inline-size: 0;
+}
+
+.spending-merchant-name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.spending-merchant-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.4rem;
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.spending-merchant-bar-fill {
+  block-size: 100%;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-accent);
+  transition: inline-size 160ms ease;
+}
+
+@media (pointer: coarse) {
+  .spending-merchant-btn,
+  .spending-slices-actions .btn-sm {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spending-merchant-bar-fill,
+  .spending-merchant-btn {
+    transition: none;
+  }
+}
+

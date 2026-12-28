@@ -3463,6 +3463,24 @@ export interface components {
             /** @description Required idempotency guard matching the rule's current next_run_date (YYYY-MM-DD) */
             expected_run_date: string;
         };
+        SpendingFixedVariableDTO: {
+            /** Format: int64 */
+            fixed_confirmed_refunds_minor: number;
+            /** Format: int64 */
+            fixed_gross_minor: number;
+            /** Format: int64 */
+            fixed_net_minor: number;
+            /** Format: int64 */
+            fixed_pending_refunds_minor: number;
+            /** Format: int64 */
+            variable_confirmed_refunds_minor: number;
+            /** Format: int64 */
+            variable_gross_minor: number;
+            /** Format: int64 */
+            variable_net_minor: number;
+            /** Format: int64 */
+            variable_pending_refunds_minor: number;
+        };
         SpendingItemDTO: {
             /** Format: int64 */
             amount_minor: number;
@@ -3486,6 +3504,8 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "expense" | "refund";
+            /** @description Normalized merchant grouping key matching top_merchants */
+            merchant_key?: string;
             /** Format: int64 */
             original_amount_minor?: number;
             original_currency?: string;
@@ -3522,6 +3542,24 @@ export interface components {
             shared_net_minor: number;
             user_id: string;
         };
+        SpendingMerchantDTO: {
+            /** Format: int64 */
+            avg_expense_minor: number;
+            /** Format: int64 */
+            confirmed_refunds_minor: number;
+            display_name: string;
+            /** Format: int64 */
+            gross_spend_minor: number;
+            merchant_key: string;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            pending_refunds_minor: number;
+            /** Format: int64 */
+            refund_count: number;
+            /** Format: int64 */
+            visit_count: number;
+        };
         SpendingSharedPersonalDTO: {
             /** Format: int64 */
             personal_confirmed_refunds_minor: number;
@@ -3556,6 +3594,8 @@ export interface components {
             by_tag: components["schemas"]["TagSpendingDTO"][] | null;
             /** Format: int64 */
             confirmed_refunds_minor: number;
+            /** @description Exact split between recurring-rule-linked (fixed) and variable spend */
+            fixed_vs_variable?: components["schemas"]["SpendingFixedVariableDTO"];
             /** @description Inclusive ISO start date (YYYY-MM-DD), if bounded */
             from_date?: string;
             /** Format: int64 */
@@ -3576,8 +3616,12 @@ export interface components {
             period_label?: string;
             /** @description Active scope: group or my_share */
             scope?: string;
+            /** @description Exact split between shared and personal (split_mode=personal) spend */
+            shared_vs_personal?: components["schemas"]["SpendingSharedPersonalDTO"];
             /** @description Inclusive ISO end date (YYYY-MM-DD), if bounded */
             to_date?: string;
+            /** @description Top merchants ranked by net spend descending (capped at 8) */
+            top_merchants?: components["schemas"]["SpendingMerchantDTO"][] | null;
             /** @description Chronological trend buckets matching the active period, scope, and filters */
             trends?: components["schemas"]["SpendingTrendBucketDTO"][] | null;
         };

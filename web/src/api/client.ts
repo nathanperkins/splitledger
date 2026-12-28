@@ -334,14 +334,17 @@ export type SpendingItemDTO = Omit<RawSpendingItemDTO, 'tags'> & {
   tags: string[];
 };
 export type SpendingTrendBucketDTO = components['schemas']['SpendingTrendBucketDTO'];
+export type SpendingFixedVariableDTO = components['schemas']['SpendingFixedVariableDTO'];
+export type SpendingMerchantDTO = components['schemas']['SpendingMerchantDTO'];
 export type SpendingSummaryDTO = Omit<
   RawSpendingSummaryDTO,
-  'available_categories' | 'available_tags' | 'by_category' | 'by_tag' | 'trends' | 'items'
+  'available_categories' | 'available_tags' | 'by_category' | 'by_tag' | 'trends' | 'items' | 'top_merchants'
 > & {
   available_categories: string[];
   available_tags: string[];
   by_category: CategorySpendingDTO[];
   by_tag: TagSpendingDTO[];
+  top_merchants: SpendingMerchantDTO[];
   trends: SpendingTrendBucketDTO[];
   items?: SpendingItemDTO[];
 };
@@ -532,6 +535,7 @@ const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   available_tags: raw.available_tags ?? [],
   by_category: raw.by_category ?? [],
   by_tag: raw.by_tag ?? [],
+  top_merchants: raw.top_merchants ?? [],
   trends: raw.trends ?? [],
   items: raw.items
     ? raw.items.map((item) => ({

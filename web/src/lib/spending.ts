@@ -258,6 +258,73 @@ export function filterSpendingItemsByCategory(
   return out;
 }
 
+export interface TwoWaySplitDisplay {
+  primaryPct: number | null;
+  secondaryPct: number | null;
+  barPrimaryWidthPct: number;
+  barSecondaryWidthPct: number;
+  hasNegativeNet: boolean;
+  isEmpty: boolean;
+}
+
+export function computeTwoWaySplit(
+  primary: number,
+  secondary: number,
+): TwoWaySplitDisplay {
+  const hasNegativeNet = primary < 0 || secondary < 0;
+  if (primary === 0 && secondary === 0) {
+    return {
+      primaryPct: null,
+      secondaryPct: null,
+      barPrimaryWidthPct: 0,
+      barSecondaryWidthPct: 0,
+      hasNegativeNet: false,
+      isEmpty: true,
+    };
+  }
+  if (primary > 0 && secondary > 0) {
+    const total = primary + secondary;
+    const primaryPct = Math.round((primary / total) * 100);
+    const secondaryPct = 100 - primaryPct;
+    return {
+      primaryPct,
+      secondaryPct,
+      barPrimaryWidthPct: primaryPct,
+      barSecondaryWidthPct: secondaryPct,
+      hasNegativeNet: false,
+      isEmpty: false,
+    };
+  }
+  if (primary > 0 && secondary <= 0) {
+    return {
+      primaryPct: secondary === 0 ? 100 : null,
+      secondaryPct: secondary === 0 ? 0 : null,
+      barPrimaryWidthPct: 100,
+      barSecondaryWidthPct: 0,
+      hasNegativeNet,
+      isEmpty: false,
+    };
+  }
+  if (secondary > 0 && primary <= 0) {
+    return {
+      primaryPct: primary === 0 ? 0 : null,
+      secondaryPct: primary === 0 ? 100 : null,
+      barPrimaryWidthPct: 0,
+      barSecondaryWidthPct: 100,
+      hasNegativeNet,
+      isEmpty: false,
+    };
+  }
+  return {
+    primaryPct: null,
+    secondaryPct: null,
+    barPrimaryWidthPct: 0,
+    barSecondaryWidthPct: 0,
+    hasNegativeNet: true,
+    isEmpty: false,
+  };
+}
+
 export interface SharedPersonalSplitDisplay {
   sharedPct: number | null;
   personalPct: number | null;
@@ -271,60 +338,58 @@ export function computeSharedPersonalSplit(input: {
   shared_net_minor: number;
   personal_net_minor: number;
 }): SharedPersonalSplitDisplay {
-  const shared = input.shared_net_minor;
-  const personal = input.personal_net_minor;
-  const hasNegativeNet = shared < 0 || personal < 0;
-  if (shared === 0 && personal === 0) {
-    return {
-      sharedPct: null,
-      personalPct: null,
-      barSharedWidthPct: 0,
-      barPersonalWidthPct: 0,
-      hasNegativeNet: false,
-      isEmpty: true,
-    };
-  }
-  if (shared > 0 && personal > 0) {
-    const total = shared + personal;
-    const sharedPct = Math.round((shared / total) * 100);
-    const personalPct = 100 - sharedPct;
-    return {
-      sharedPct,
-      personalPct,
-      barSharedWidthPct: sharedPct,
-      barPersonalWidthPct: personalPct,
-      hasNegativeNet: false,
-      isEmpty: false,
-    };
-  }
-  if (shared > 0 && personal <= 0) {
-    return {
-      sharedPct: personal === 0 ? 100 : null,
-      personalPct: personal === 0 ? 0 : null,
-      barSharedWidthPct: 100,
-      barPersonalWidthPct: 0,
-      hasNegativeNet,
-      isEmpty: false,
-    };
-  }
-  if (personal > 0 && shared <= 0) {
-    return {
-      sharedPct: shared === 0 ? 0 : null,
-      personalPct: shared === 0 ? 100 : null,
-      barSharedWidthPct: 0,
-      barPersonalWidthPct: 100,
-      hasNegativeNet,
-      isEmpty: false,
-    };
-  }
+  const split = computeTwoWaySplit(input.shared_net_minor, input.personal_net_minor);
   return {
-    sharedPct: null,
-    personalPct: null,
-    barSharedWidthPct: 0,
-    barPersonalWidthPct: 0,
-    hasNegativeNet: true,
-    isEmpty: false,
+    sharedPct: split.primaryPct,
+    personalPct: split.secondaryPct,
+    barSharedWidthPct: split.barPrimaryWidthPct,
+    barPersonalWidthPct: split.barSecondaryWidthPct,
+    hasNegativeNet: split.hasNegativeNet,
+    isEmpty: split.isEmpty,
   };
+}
+
+export interface FixedVariableSplitDisplay {
+  fixedPct: number | null;
+  variablePct: number | null;
+  barFixedWidthPct: number;
+  barVariableWidthPct: number;
+  hasNegativeNet: boolean;
+  isEmpty: boolean;
+}
+
+export function computeFixedVariableSplit(input: {
+  fixed_net_minor: number;
+  variable_net_minor: number;
+}): FixedVariableSplitDisplay {
+  const split = computeTwoWaySplit(input.fixed_net_minor, input.variable_net_minor);
+  return {
+    fixedPct: split.primaryPct,
+    variablePct: split.secondaryPct,
+    barFixedWidthPct: split.barPrimaryWidthPct,
+    barVariableWidthPct: split.barSecondaryWidthPct,
+    hasNegativeNet: split.hasNegativeNet,
+    isEmpty: split.isEmpty,
+  };
+}
+
+/**
+ * Computes a clamped 0..100 horizontal bar percentage.
+ * Returns 0 for non-positive values or non-positive maxima so callers omit zero/negative stubs.
+ */
+export function computeBarWidthPct(valueMinor: number, maxPositiveMinor: number): number {
+  if (valueMinor <= 0 || maxPositiveMinor <= 0) {
+    return 0;
+  }
+  return Math.max(0, Math.min(100, Math.round((valueMinor / maxPositiveMinor) * 100)));
+}
+
+export function formatMerchantCounts(visitCount: number, refundCount: number): string {
+  const visitLabel = `${visitCount} ${visitCount === 1 ? 'visit' : 'visits'}`;
+  if (refundCount > 0) {
+    return `${visitLabel} · ${refundCount} ${refundCount === 1 ? 'refund' : 'refunds'}`;
+  }
+  return visitLabel;
 }
 
 export function isDateOutsideMonth(isoDate: string | undefined, month: string): boolean {
