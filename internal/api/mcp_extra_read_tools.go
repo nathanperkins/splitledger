@@ -85,6 +85,31 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 		},
 		Annotations: mcpReadOnlyAnnotations("List Settlements"),
 	}, s.mcpListSettlements)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "get_spending_summary",
+		Title:       "Get Spending Summary",
+		Description: "Returns unrestricted aggregated spending analytics for a group over a month, quarter, year, or all_time period — including exact net totals, my_share_minor, shared_vs_personal, fixed_vs_variable, category/tag breakdowns with prior-period deltas, category-level insights (movers and current-month pace), and chronological trends. Never includes top_merchants, wrapped highlights, daily_net, or by_category_net in aggregate mode. Set include_by_payee=true to opt in to a merchant rollup strictly filtered to the caller's MCP visibility window.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id":         map[string]any{"type": "string", "description": "Group identifier."},
+				"period":           map[string]any{"type": "string", "enum": []string{"month", "quarter", "year", "all_time"}, "description": "Period granularity (default \"month\")."},
+				"month":            map[string]any{"type": "string", "description": "Optional YYYY-MM month when period is \"month\" (defaults to current UTC month)."},
+				"year":             map[string]any{"type": "integer", "minimum": 1, "maximum": 9999, "description": "Optional calendar year for period \"quarter\" or \"year\" (defaults to current UTC year)."},
+				"quarter":          map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "description": "Optional quarter 1-4 when period is \"quarter\" (defaults to current UTC quarter)."},
+				"scope":            map[string]any{"type": "string", "enum": []string{"group", "my_share"}, "description": "Spending scope: \"group\" (default) or \"my_share\"."},
+				"category":         map[string]any{"type": "string", "description": "Optional category filter."},
+				"tag":              map[string]any{"type": "string", "description": "Optional tag filter (mutually exclusive with untagged=true)."},
+				"untagged":         map[string]any{"type": "boolean", "description": "Optional filter: true for untagged expenses and refunds only (mutually exclusive with tag)."},
+				"involved_only":    map[string]any{"type": "boolean", "description": "Optional filter: true to include only expenses involving the caller when scope is \"group\"."},
+				"include_by_payee": map[string]any{"type": "boolean", "description": "Opt-in merchant rollup strictly bounded by the caller's MCP visibility window (default false)."},
+			},
+			"required":             []string{"group_id"},
+			"additionalProperties": false,
+		},
+		Annotations: mcpReadOnlyAnnotations("Get Spending Summary"),
+	}, s.mcpGetSpendingSummary)
 }
 
 // ---------------------------------------------------------------------------
@@ -885,6 +910,632 @@ func (s *server) mcpListSettlements(ctx context.Context, _ *mcp.CallToolRequest,
 		}
 		log.Printf("mcp list_settlements failed: %v", err)
 		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list settlements")
+	}
+
+	return mcpJSONResult(payload)
+}
+
+// ---------------------------------------------------------------------------
+// 13. get_spending_summary (unrestricted aggregates; opt-in windowed by_payee)
+// ---------------------------------------------------------------------------
+
+const maxMCPByPayee = 25
+
+type mcpGetSpendingSummaryInput struct {
+	GroupID        string `json:"group_id"`
+	Period         string `json:"period,omitempty"`
+	Month          string `json:"month,omitempty"`
+	Year           *int   `json:"year,omitempty"`
+	Quarter        *int   `json:"quarter,omitempty"`
+	Scope          string `json:"scope,omitempty"`
+	Category       string `json:"category,omitempty"`
+	Tag            string `json:"tag,omitempty"`
+	Untagged       bool   `json:"untagged,omitempty"`
+	InvolvedOnly   bool   `json:"involved_only,omitempty"`
+	IncludeByPayee bool   `json:"include_by_payee,omitempty"`
+}
+
+func resolveMCPSpendingPeriod(in mcpGetSpendingSummaryInput, now time.Time) (ResolvedSpendingPeriod, error) {
+	periodNorm := strings.ToLower(strings.TrimSpace(in.Period))
+	if periodNorm == "" {
+		periodNorm = string(SpendingPeriodMonth)
+	}
+	rawMonth := strings.TrimSpace(in.Month)
+
+	var rawQuarter, rawYear string
+	switch SpendingPeriod(periodNorm) {
+	case SpendingPeriodMonth:
+		if in.Year != nil {
+			return ResolvedSpendingPeriod{}, errors.New("year is only valid when period is \"quarter\" or \"year\"")
+		}
+		if in.Quarter != nil {
+			return ResolvedSpendingPeriod{}, errors.New("quarter is only valid when period is \"quarter\"")
+		}
+	case SpendingPeriodQuarter:
+		if rawMonth != "" {
+			return ResolvedSpendingPeriod{}, errors.New("month is only valid when period is \"month\"")
+		}
+		if in.Quarter != nil && (*in.Quarter < 1 || *in.Quarter > 4) {
+			return ResolvedSpendingPeriod{}, errors.New("quarter must be between 1 and 4")
+		}
+		if in.Year != nil && (*in.Year < 1 || *in.Year > 9999) {
+			return ResolvedSpendingPeriod{}, errors.New("year must be between 1 and 9999")
+		}
+		if in.Year != nil || in.Quarter != nil {
+			y := now.UTC().Year()
+			if in.Year != nil {
+				y = *in.Year
+			}
+			q := (int(now.UTC().Month())-1)/3 + 1
+			if in.Quarter != nil {
+				q = *in.Quarter
+			}
+			rawQuarter = fmt.Sprintf("%04d-Q%d", y, q)
+		}
+	case SpendingPeriodYear:
+		if rawMonth != "" {
+			return ResolvedSpendingPeriod{}, errors.New("month is only valid when period is \"month\"")
+		}
+		if in.Quarter != nil {
+			return ResolvedSpendingPeriod{}, errors.New("quarter is only valid when period is \"quarter\"")
+		}
+		if in.Year != nil {
+			if *in.Year < 1 || *in.Year > 9999 {
+				return ResolvedSpendingPeriod{}, errors.New("year must be between 1 and 9999")
+			}
+			rawYear = fmt.Sprintf("%04d", *in.Year)
+		}
+	case SpendingPeriodAllTime:
+		if rawMonth != "" {
+			return ResolvedSpendingPeriod{}, errors.New("month is only valid when period is \"month\"")
+		}
+		if in.Year != nil {
+			return ResolvedSpendingPeriod{}, errors.New("year is only valid when period is \"quarter\" or \"year\"")
+		}
+		if in.Quarter != nil {
+			return ResolvedSpendingPeriod{}, errors.New("quarter is only valid when period is \"quarter\"")
+		}
+	default:
+		return ResolvedSpendingPeriod{}, fmt.Errorf("invalid period %q: expected month, quarter, year, or all_time", in.Period)
+	}
+
+	return parseSpendingPeriod(periodNorm, rawMonth, rawQuarter, rawYear, now)
+}
+
+func formatMCPCategorySpendingWithDeltas(rows []CategorySpendingDTO, curr string) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, c := range rows {
+		entry := map[string]any{
+			"category":                    c.Category,
+			"gross_spend_minor":           c.GrossSpendMinor,
+			"gross_spend_formatted":       formatMCPMoney(c.GrossSpendMinor, curr),
+			"confirmed_refunds_minor":     c.ConfirmedRefundsMinor,
+			"confirmed_refunds_formatted": formatMCPMoney(c.ConfirmedRefundsMinor, curr),
+			"net_spend_minor":             c.NetSpendMinor,
+			"net_spend_formatted":         formatMCPMoney(c.NetSpendMinor, curr),
+			"pending_refunds_minor":       c.PendingRefundsMinor,
+			"pending_refunds_formatted":   formatMCPMoney(c.PendingRefundsMinor, curr),
+		}
+		if c.PriorNetMinor != nil {
+			entry["prior_net_minor"] = *c.PriorNetMinor
+			entry["prior_net_formatted"] = formatMCPMoney(*c.PriorNetMinor, curr)
+		}
+		if c.DeltaMinor != nil {
+			entry["delta_minor"] = *c.DeltaMinor
+			entry["delta_formatted"] = formatMCPSignedMoney(*c.DeltaMinor, curr)
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func formatMCPSharedPersonal(sp *SpendingSharedPersonalDTO, curr string) map[string]any {
+	if sp == nil {
+		sp = &SpendingSharedPersonalDTO{}
+	}
+	return map[string]any{
+		"shared_gross_minor":                   sp.SharedGrossMinor,
+		"shared_gross_formatted":               formatMCPMoney(sp.SharedGrossMinor, curr),
+		"shared_confirmed_refunds_minor":       sp.SharedConfirmedRefundsMinor,
+		"shared_confirmed_refunds_formatted":   formatMCPMoney(sp.SharedConfirmedRefundsMinor, curr),
+		"shared_net_minor":                     sp.SharedNetMinor,
+		"shared_net_formatted":                 formatMCPMoney(sp.SharedNetMinor, curr),
+		"shared_pending_refunds_minor":         sp.SharedPendingRefundsMinor,
+		"shared_pending_refunds_formatted":     formatMCPMoney(sp.SharedPendingRefundsMinor, curr),
+		"personal_gross_minor":                 sp.PersonalGrossMinor,
+		"personal_gross_formatted":             formatMCPMoney(sp.PersonalGrossMinor, curr),
+		"personal_confirmed_refunds_minor":     sp.PersonalConfirmedRefundsMinor,
+		"personal_confirmed_refunds_formatted": formatMCPMoney(sp.PersonalConfirmedRefundsMinor, curr),
+		"personal_net_minor":                   sp.PersonalNetMinor,
+		"personal_net_formatted":               formatMCPMoney(sp.PersonalNetMinor, curr),
+		"personal_pending_refunds_minor":       sp.PersonalPendingRefundsMinor,
+		"personal_pending_refunds_formatted":   formatMCPMoney(sp.PersonalPendingRefundsMinor, curr),
+	}
+}
+
+func formatMCPFixedVariable(fv *SpendingFixedVariableDTO, curr string) map[string]any {
+	if fv == nil {
+		fv = &SpendingFixedVariableDTO{}
+	}
+	return map[string]any{
+		"fixed_gross_minor":                    fv.FixedGrossMinor,
+		"fixed_gross_formatted":                formatMCPMoney(fv.FixedGrossMinor, curr),
+		"fixed_confirmed_refunds_minor":        fv.FixedConfirmedRefundsMinor,
+		"fixed_confirmed_refunds_formatted":    formatMCPMoney(fv.FixedConfirmedRefundsMinor, curr),
+		"fixed_net_minor":                      fv.FixedNetMinor,
+		"fixed_net_formatted":                  formatMCPMoney(fv.FixedNetMinor, curr),
+		"fixed_pending_refunds_minor":          fv.FixedPendingRefundsMinor,
+		"fixed_pending_refunds_formatted":      formatMCPMoney(fv.FixedPendingRefundsMinor, curr),
+		"variable_gross_minor":                 fv.VariableGrossMinor,
+		"variable_gross_formatted":             formatMCPMoney(fv.VariableGrossMinor, curr),
+		"variable_confirmed_refunds_minor":     fv.VariableConfirmedRefundsMinor,
+		"variable_confirmed_refunds_formatted": formatMCPMoney(fv.VariableConfirmedRefundsMinor, curr),
+		"variable_net_minor":                   fv.VariableNetMinor,
+		"variable_net_formatted":               formatMCPMoney(fv.VariableNetMinor, curr),
+		"variable_pending_refunds_minor":       fv.VariablePendingRefundsMinor,
+		"variable_pending_refunds_formatted":   formatMCPMoney(fv.VariablePendingRefundsMinor, curr),
+	}
+}
+
+func formatMCPInsights(ins *SpendingInsightsDTO, curr string) map[string]any {
+	if ins == nil {
+		return nil
+	}
+	out := make(map[string]any)
+	if ins.PriorPeriodLabel != "" {
+		out["prior_period_label"] = ins.PriorPeriodLabel
+	}
+	if len(ins.CategoryMovers) > 0 {
+		movers := make([]map[string]any, 0, len(ins.CategoryMovers))
+		for _, m := range ins.CategoryMovers {
+			entry := map[string]any{
+				"category":              m.Category,
+				"current_net_minor":     m.CurrentNetMinor,
+				"current_net_formatted": formatMCPMoney(m.CurrentNetMinor, curr),
+				"prior_net_minor":       m.PriorNetMinor,
+				"prior_net_formatted":   formatMCPMoney(m.PriorNetMinor, curr),
+				"delta_minor":           m.DeltaMinor,
+				"delta_formatted":       formatMCPSignedMoney(m.DeltaMinor, curr),
+			}
+			if m.DeltaPct != nil {
+				entry["delta_pct"] = *m.DeltaPct
+			}
+			movers = append(movers, entry)
+		}
+		out["category_movers"] = movers
+	}
+	if ins.Pace != nil {
+		p := ins.Pace
+		out["pace"] = map[string]any{
+			"days_elapsed":            p.DaysElapsed,
+			"days_in_month":           p.DaysInMonth,
+			"daily_avg_minor":         p.DailyAvgMinor,
+			"daily_avg_formatted":     formatMCPMoney(p.DailyAvgMinor, curr),
+			"projected_net_minor":     p.ProjectedNetMinor,
+			"projected_net_formatted": formatMCPMoney(p.ProjectedNetMinor, curr),
+			"rolling_avg_minor":       p.RollingAvgMinor,
+			"rolling_avg_formatted":   formatMCPMoney(p.RollingAvgMinor, curr),
+			"rolling_avg_months":      p.RollingAvgMonths,
+			"delta_vs_avg_minor":      p.DeltaVsAvgMinor,
+			"delta_vs_avg_formatted":  formatMCPSignedMoney(p.DeltaVsAvgMinor, curr),
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func formatMCPTrendBuckets(buckets []SpendingTrendBucketDTO, curr string) []map[string]any {
+	out := make([]map[string]any, 0, len(buckets))
+	for _, b := range buckets {
+		// Deliberately exclude by_category_net from MCP trend buckets.
+		out = append(out, map[string]any{
+			"key":                     b.Key,
+			"label":                   b.Label,
+			"full_label":              b.FullLabel,
+			"granularity":             b.Granularity,
+			"gross_spend_minor":       b.GrossSpendMinor,
+			"confirmed_refunds_minor": b.ConfirmedRefundsMinor,
+			"net_spend_minor":         b.NetSpendMinor,
+			"net_spend_formatted":     formatMCPMoney(b.NetSpendMinor, curr),
+			"pending_refunds_minor":   b.PendingRefundsMinor,
+			"is_active":               b.IsActive,
+		})
+	}
+	return out
+}
+
+type mcpByPayeeAggEntry struct {
+	key           string
+	gross         int64
+	confirmed     int64
+	pending       int64
+	visitCount    int
+	refundCount   int
+	hasExpense    bool
+	minExp        int64
+	maxExp        int64
+	hasRecurring  bool
+	expPayeeNames map[string]int
+	expDescNames  map[string]int
+	refPayeeNames map[string]int
+	refDescNames  map[string]int
+}
+
+func (e *mcpByPayeeAggEntry) displayName() string {
+	if len(e.expPayeeNames) > 0 {
+		return pickPreferredMerchantName(e.expPayeeNames)
+	}
+	if len(e.expDescNames) > 0 {
+		return pickPreferredMerchantName(e.expDescNames)
+	}
+	if len(e.refPayeeNames) > 0 {
+		return pickPreferredMerchantName(e.refPayeeNames)
+	}
+	if len(e.refDescNames) > 0 {
+		return pickPreferredMerchantName(e.refDescNames)
+	}
+	return unknownMerchantDisplayName
+}
+
+func aggregateMCPByPayee(
+	group sqlc.Group,
+	exps []sqlc.Expense,
+	itemsByExp map[string][]sqlc.ExpenseItem,
+	splitsByExp map[string][]sqlc.ExpenseSplit,
+	refunds []sqlc.Refund,
+	opts SpendingAggregationOptions,
+	win *mcpVisibilityWindow,
+	curr string,
+) ([]map[string]any, int, int) {
+	groupCatCanonical := make(map[string]string)
+	for _, c := range parseGroupCategoriesJSON(group.CategoriesJson) {
+		groupCatCanonical[strings.ToLower(c)] = c
+	}
+	canonicalCat := func(raw string) string {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			c = ledger.DefaultFallbackCategory
+		}
+		if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
+			return canon
+		}
+		return c
+	}
+
+	expByID := make(map[string]sqlc.Expense, len(exps))
+	expVisibleByID := make(map[string]bool, len(exps))
+	for _, exp := range exps {
+		expByID[exp.ID] = exp
+		if exp.DeletedAt.Valid {
+			expVisibleByID[exp.ID] = false
+			continue
+		}
+		expVisibleByID[exp.ID] = win.IsExpenseVisible(exp, splitsByExp[exp.ID])
+	}
+
+	agg := make(map[string]*mcpByPayeeAggEntry)
+	ensure := func(key string) *mcpByPayeeAggEntry {
+		e, ok := agg[key]
+		if !ok {
+			e = &mcpByPayeeAggEntry{key: key}
+			agg[key] = e
+		}
+		return e
+	}
+
+	hiddenExpenseCount := 0
+	for _, exp := range exps {
+		if exp.DeletedAt.Valid || !opts.Period.MatchesDate(exp.ExpenseDate) {
+			continue
+		}
+		contrib, ok := resolveExpenseContribution(exp, itemsByExp[exp.ID], opts, canonicalCat)
+		if !ok {
+			continue
+		}
+		if !matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged) ||
+			!matchesAnyCategorySlice(contrib.alloc, opts.FilterCategory) {
+			continue
+		}
+		if !expVisibleByID[exp.ID] {
+			hiddenExpenseCount++
+			continue
+		}
+
+		matchedMinor := contrib.amountMinor
+		if opts.FilterCategory != "" {
+			matchedMinor = matchedCategorySliceAmount(contrib.alloc, opts.FilterCategory)
+		}
+		mKey, mDisplay, mFromPayee := resolveMerchantIdentity(exp.Payee, exp.Description)
+		entry := ensure(mKey)
+		entry.gross += matchedMinor
+		entry.visitCount++
+		if !entry.hasExpense {
+			entry.minExp = matchedMinor
+			entry.maxExp = matchedMinor
+			entry.hasExpense = true
+		} else {
+			if matchedMinor < entry.minExp {
+				entry.minExp = matchedMinor
+			}
+			if matchedMinor > entry.maxExp {
+				entry.maxExp = matchedMinor
+			}
+		}
+		if isRecurringExpense(exp) {
+			entry.hasRecurring = true
+		}
+		if mFromPayee {
+			recordMerchantName(&entry.expPayeeNames, mDisplay)
+		} else {
+			recordMerchantName(&entry.expDescNames, mDisplay)
+		}
+	}
+
+	for _, r := range refunds {
+		if r.DeletedAt.Valid || !opts.Period.MatchesDate(r.RefundDate) {
+			continue
+		}
+		if r.Status != string(ledger.RefundConfirmed) && r.Status != string(ledger.RefundPending) {
+			continue
+		}
+		if !win.IsRefundVisible(r, nil) {
+			continue
+		}
+
+		// Never read payee, description, category, tags, or items from an out-of-window or deleted parent.
+		parent, hasParent := expByID[r.ExpenseID]
+		parentVisible := hasParent && !parent.DeletedAt.Valid && expVisibleByID[r.ExpenseID]
+		var parentArg sqlc.Expense
+		var parentItems []sqlc.ExpenseItem
+		if parentVisible {
+			parentArg = parent
+			parentItems = itemsByExp[r.ExpenseID]
+		}
+		contrib, ok := resolveRefundContribution(r, parentArg, parentVisible, parentItems, opts, canonicalCat)
+		if !ok {
+			continue
+		}
+		if !matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged) ||
+			!matchesAnyCategorySlice(contrib.alloc, opts.FilterCategory) {
+			continue
+		}
+
+		matchedMinor := contrib.amountMinor
+		if opts.FilterCategory != "" {
+			matchedMinor = matchedCategorySliceAmount(contrib.alloc, opts.FilterCategory)
+		}
+		var mKey, mDisplay string
+		var mFromPayee bool
+		if parentVisible {
+			mKey, mDisplay, mFromPayee = resolveMerchantIdentity(parent.Payee, parent.Description)
+		} else {
+			mKey, mDisplay, mFromPayee = resolveMerchantIdentity("", r.Description)
+		}
+
+		entry := ensure(mKey)
+		if r.Status == string(ledger.RefundConfirmed) {
+			entry.confirmed += matchedMinor
+		} else {
+			entry.pending += matchedMinor
+		}
+		entry.refundCount++
+		if mFromPayee {
+			recordMerchantName(&entry.refPayeeNames, mDisplay)
+		} else {
+			recordMerchantName(&entry.refDescNames, mDisplay)
+		}
+	}
+
+	type sortedRow struct {
+		entry *mcpByPayeeAggEntry
+		net   int64
+	}
+	rows := make([]sortedRow, 0, len(agg))
+	for _, e := range agg {
+		rows = append(rows, sortedRow{entry: e, net: e.gross - e.confirmed})
+	}
+	slices.SortFunc(rows, func(a, b sortedRow) int {
+		if a.net != b.net {
+			if a.net > b.net {
+				return -1
+			}
+			return 1
+		}
+		if a.entry.visitCount != b.entry.visitCount {
+			return b.entry.visitCount - a.entry.visitCount
+		}
+		return strings.Compare(a.entry.key, b.entry.key)
+	})
+
+	totalMerchants := len(rows)
+	if len(rows) > maxMCPByPayee {
+		rows = rows[:maxMCPByPayee]
+	}
+
+	out := make([]map[string]any, 0, len(rows))
+	for _, sr := range rows {
+		e := sr.entry
+		var minExp, maxExp, avgExp int64
+		if e.visitCount > 0 {
+			minExp = e.minExp
+			maxExp = e.maxExp
+			avgExp = roundHalfAwayFromZeroDiv(e.gross, int64(e.visitCount))
+		}
+		out = append(out, map[string]any{
+			"merchant_key":                e.key,
+			"payee":                       e.displayName(),
+			"net_spend_minor":             sr.net,
+			"net_spend_formatted":         formatMCPMoney(sr.net, curr),
+			"gross_spend_minor":           e.gross,
+			"gross_spend_formatted":       formatMCPMoney(e.gross, curr),
+			"confirmed_refunds_minor":     e.confirmed,
+			"confirmed_refunds_formatted": formatMCPMoney(e.confirmed, curr),
+			"pending_refunds_minor":       e.pending,
+			"pending_refunds_formatted":   formatMCPMoney(e.pending, curr),
+			"visit_count":                 e.visitCount,
+			"refund_count":                e.refundCount,
+			"min_expense_minor":           minExp,
+			"min_expense_formatted":       formatMCPMoney(minExp, curr),
+			"max_expense_minor":           maxExp,
+			"max_expense_formatted":       formatMCPMoney(maxExp, curr),
+			"avg_expense_minor":           avgExp,
+			"avg_expense_formatted":       formatMCPMoney(avgExp, curr),
+			"has_recurring":               e.hasRecurring,
+		})
+	}
+	return out, hiddenExpenseCount, totalMerchants
+}
+
+func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolRequest, in mcpGetSpendingSummaryInput) (*mcp.CallToolResult, any, error) {
+	groupID := strings.TrimSpace(in.GroupID)
+	if groupID == "" {
+		return mcpErrorResult("validation_error", "group_id is required", nil)
+	}
+	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
+		return mcpErrorResult("validation_error", "tag and untagged=true cannot be combined", nil)
+	}
+
+	now := time.Now().UTC()
+	period, err := resolveMCPSpendingPeriod(in, now)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+	scope, err := parseSpendingScope(in.Scope)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
+
+	var payload map[string]any
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
+		if err != nil {
+			return err
+		}
+		curr := strings.TrimSpace(group.Currency)
+		if curr == "" {
+			curr = ledger.DefaultCurrency
+		}
+
+		exps, err := q.ListGroupExpenses(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		itemRows, err := q.ListGroupExpenseItems(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		itemsByExp := groupItemsByExpense(itemRows)
+		refunds, err := q.ListGroupRefunds(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
+		if err != nil {
+			return err
+		}
+		owedByExp := buildOwedByExpense(splitRows)
+
+		var involvement *spendingInvolvementFilter
+		if in.InvolvedOnly && scope != SpendingScopeMyShare {
+			involvement = &spendingInvolvementFilter{
+				CallerID:  caller.ID,
+				OwedByExp: owedByExp,
+			}
+		}
+
+		opts := SpendingAggregationOptions{
+			Period:             period,
+			Scope:              scope,
+			CallerID:           caller.ID,
+			OwedByExp:          owedByExp,
+			Involvement:        involvement,
+			FilterCategory:     filterCategory,
+			FilterTag:          filterTag,
+			FilterUntagged:     in.Untagged,
+			IncludeItems:       false,
+			IncludeTrends:      true,
+			SkipWrappedMembers: true,
+			TrendMonths:        3,
+			Now:                now,
+		}
+		sum := aggregateSpendingFromRows(group, exps, itemsByExp, refunds, opts)
+
+		myShareMinor := sum.NetSpendMinor
+		if scope == SpendingScopeGroup {
+			myOpts := opts
+			myOpts.Scope = SpendingScopeMyShare
+			myOpts.Involvement = nil
+			myOpts.IncludeTrends = false
+			mySum := aggregateSpendingFromRows(group, exps, itemsByExp, refunds, myOpts)
+			myShareMinor = mySum.NetSpendMinor
+		}
+
+		payload = map[string]any{
+			"group_id":                    sum.GroupID,
+			"group_name":                  group.Name,
+			"currency":                    curr,
+			"period":                      sum.Period,
+			"period_label":                sum.PeriodLabel,
+			"from_date":                   sum.FromDate,
+			"to_date":                     sum.ToDate,
+			"scope":                       sum.Scope,
+			"active_category":             sum.ActiveCategory,
+			"active_tag":                  sum.ActiveTag,
+			"active_untagged":             sum.ActiveUntagged,
+			"involved_only":               sum.InvolvedOnly,
+			"available_categories":        sum.AvailableCategories,
+			"available_tags":              sum.AvailableTags,
+			"has_untagged":                sum.HasUntagged,
+			"gross_spend_minor":           sum.GrossSpendMinor,
+			"gross_spend_formatted":       formatMCPMoney(sum.GrossSpendMinor, curr),
+			"confirmed_refunds_minor":     sum.ConfirmedRefundsMinor,
+			"confirmed_refunds_formatted": formatMCPMoney(sum.ConfirmedRefundsMinor, curr),
+			"net_spend_minor":             sum.NetSpendMinor,
+			"net_spend_formatted":         formatMCPMoney(sum.NetSpendMinor, curr),
+			"pending_refunds_minor":       sum.PendingRefundsMinor,
+			"pending_refunds_formatted":   formatMCPMoney(sum.PendingRefundsMinor, curr),
+			"my_share_minor":              myShareMinor,
+			"my_share_formatted":          formatMCPMoney(myShareMinor, curr),
+			"shared_vs_personal":          formatMCPSharedPersonal(sum.SharedVsPersonal, curr),
+			"fixed_vs_variable":           formatMCPFixedVariable(sum.FixedVsVariable, curr),
+			"by_category":                 formatMCPCategorySpendingWithDeltas(sum.ByCategory, curr),
+			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
+			"trends":                      formatMCPTrendBuckets(sum.Trends, curr),
+			"history_limit_applied":       false,
+			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategory, sum.ActiveTag, sum.ActiveUntagged, sum.InvolvedOnly),
+		}
+		if ins := formatMCPInsights(sum.Insights, curr); ins != nil {
+			payload["insights"] = ins
+		}
+
+		if in.IncludeByPayee {
+			win, err := s.loadMCPVisibilityWindowTx(ctx, q, group.ID, caller.ID, now)
+			if err != nil {
+				return err
+			}
+			splitsByExp := make(map[string][]sqlc.ExpenseSplit, len(exps))
+			for _, sp := range splitRows {
+				splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], sp)
+			}
+			byPayee, hiddenCount, totalMerchants := aggregateMCPByPayee(group, exps, itemsByExp, splitsByExp, refunds, opts, win, curr)
+			payload["by_payee"] = byPayee
+			payload["by_payee_window_applied"] = true
+			payload["by_payee_hidden_expense_count"] = hiddenCount
+			payload["by_payee_total_merchants"] = totalMerchants
+			payload["mcp_window"] = win.Meta()
+		}
+		return nil
+	})
+	if err != nil {
+		var statusErr interface{ GetStatus() int }
+		if errors.As(err, &statusErr) {
+			return mcpFromHumaError(err)
+		}
+		log.Printf("mcp get_spending_summary failed: %v", err)
+		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load spending summary")
 	}
 
 	return mcpJSONResult(payload)
