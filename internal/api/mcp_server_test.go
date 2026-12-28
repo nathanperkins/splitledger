@@ -406,7 +406,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 14 read tools + 18 write tools (32 total) for a read+write token, and NO excluded surfaces.
+	// 2. tools/list lists all 15 read tools + 18 write tools (33 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -440,6 +440,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"search_expenses":                  true,
 		"get_expense_detail":               true,
 		"get_monthly_spending":             true,
+		"get_spending_summary":             true,
 		"list_recurring_bills":             true,
 		"get_recurring_bill":               true,
 		"list_linkable_recurring_expenses": true,
@@ -1529,6 +1530,23 @@ func TestMCPConnectedAppsPolish(t *testing.T) {
 	assertEnum(propOf(byName["search_expenses"].Schema, "refund_status"), "search_expenses.refund_status", []string{"pending", "confirmed"})
 	assertEnum(propOf(byName["search_expenses"].Schema, "split_mode"), "search_expenses.split_mode", []string{"shared", "personal", "equal", "exact", "percent", "shares", "itemized"})
 	assertEnum(propOf(byName["list_activity_events"].Schema, "category"), "list_activity_events.category", []string{"expenses", "refunds", "settlements", "comments", "recurring", "group", "other"})
+	assertEnum(propOf(byName["get_spending_summary"].Schema, "period"), "get_spending_summary.period", []string{"month", "quarter", "year", "all_time"})
+	assertEnum(propOf(byName["get_spending_summary"].Schema, "scope"), "get_spending_summary.scope", []string{"group", "my_share"})
+	quarterProp := propOf(byName["get_spending_summary"].Schema, "quarter")
+	if quarterProp["minimum"] != float64(1) || quarterProp["maximum"] != float64(4) {
+		t.Fatalf("get_spending_summary.quarter bounds = min:%v max:%v, want 1..4", quarterProp["minimum"], quarterProp["maximum"])
+	}
+	yearProp := propOf(byName["get_spending_summary"].Schema, "year")
+	if yearProp["minimum"] != float64(1) || yearProp["maximum"] != float64(9999) {
+		t.Fatalf("get_spending_summary.year bounds = min:%v max:%v, want 1..9999", yearProp["minimum"], yearProp["maximum"])
+	}
+	gssSchema := byName["get_spending_summary"].Schema
+	if addl, ok := gssSchema["additionalProperties"].(bool); !ok || addl {
+		t.Fatalf("get_spending_summary.additionalProperties = %v, want false", gssSchema["additionalProperties"])
+	}
+	if reqRaw, ok := gssSchema["required"].([]any); !ok || len(reqRaw) != 1 || reqRaw[0] != "group_id" {
+		t.Fatalf("get_spending_summary.required = %#v, want [\"group_id\"]", gssSchema["required"])
+	}
 	wantRecSplitModes := []string{"default", "equal", "exact", "percent", "shares", "personal"}
 	wantRecFreqs := []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"}
 	assertEnum(propOf(itemPropsOf("create_recurring_bills", "bills"), "currency"), "create_recurring_bills.bills[].currency", wantCurr)

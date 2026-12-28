@@ -105,7 +105,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_recurring_bills",
 		Title:       "List Recurring Bills",
-		Description: "Lists active SplitLedger recurring bill rules for a group with due/upcoming status, schedule, usual payer, and linked historical expense details filtered by the caller's MCP visibility window.",
+		Description: "Lists active SplitLedger recurring bill rules for a group with due/upcoming status, schedule, usual payer, linked historical expense details filtered by the caller's MCP visibility window, and a 30/60/90-day upcoming_schedule projection (including has_truncated_rules/truncated_rule_ids if a long-overdue rule hits the 128-occurrence cap).",
 		Meta:        mcpUIToolMeta(mcpUIRecurringBillsURI),
 		Annotations: mcpReadOnlyAnnotations("List Recurring Bills"),
 	}, s.mcpListRecurringBills)
@@ -1994,6 +1994,12 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 			return err
 		}
 
+		groupCurr := strings.TrimSpace(group.Currency)
+		if groupCurr == "" {
+			groupCurr = ledger.DefaultCurrency
+		}
+
+		activeDTOs := make([]RecurringRuleDTO, 0, len(rows))
 		rules := make([]map[string]any, 0, len(rows))
 		for _, r := range rows {
 			if r.Active != 1 {
@@ -2001,6 +2007,7 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 			}
 			dto := recurringRuleToDTO(r, members.Names, asOf)
 			dto.InstanceCount = counts[r.ID]
+			activeDTOs = append(activeDTOs, dto)
 
 			visibleLinked := make([]map[string]any, 0)
 			hiddenCount := 0
@@ -2054,12 +2061,13 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 		}
 
 		payload = map[string]any{
-			"group_id":   group.ID,
-			"group_name": group.Name,
-			"as_of":      asOf,
-			"rules":      rules,
-			"mcp_window": win.Meta(),
-			"url":        mcpRecurringURL(s.publicURL, group.ID),
+			"group_id":          group.ID,
+			"group_name":        group.Name,
+			"as_of":             asOf,
+			"rules":             rules,
+			"upcoming_schedule": buildMCPRecurringUpcomingSchedule(activeDTOs, asOf, groupCurr),
+			"mcp_window":        win.Meta(),
+			"url":               mcpRecurringURL(s.publicURL, group.ID),
 		}
 		return nil
 	})
@@ -2073,6 +2081,221 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 	}
 
 	return mcpJSONResult(payload)
+}
+
+const maxRecurringScheduleIterations = 128
+
+func buildMCPRecurringUpcomingSchedule(activeRules []RecurringRuleDTO, asOf, groupCurr string) map[string]any {
+	asOfTime, err := time.Parse("2006-01-02", asOf)
+	if err != nil {
+		asOfTime = time.Now().UTC()
+		asOf = asOfTime.Format("2006-01-02")
+	}
+	clampScheduleEnd := func(t time.Time, days int) string {
+		d := t.AddDate(0, 0, days)
+		if d.Year() > 9999 {
+			return "9999-12-31"
+		}
+		return d.Format("2006-01-02")
+	}
+	end30 := clampScheduleEnd(asOfTime, 30)
+	end60 := clampScheduleEnd(asOfTime, 60)
+	end90 := clampScheduleEnd(asOfTime, 90)
+
+	type occ struct {
+		date            string
+		ruleID          string
+		payee           string
+		description     string
+		category        string
+		paidByUserID    string
+		paidByName      string
+		amountMinor     int64
+		currency        string
+		amountFormatted string
+		isDue           bool
+	}
+
+	occurrences := make([]occ, 0)
+	var truncatedRuleIDs []string
+	for _, dto := range activeRules {
+		cur := strings.TrimSpace(dto.NextRunDate)
+		parsed, err := time.Parse("2006-01-02", cur)
+		if err != nil || parsed.Format("2006-01-02") != cur {
+			continue
+		}
+		curr := strings.TrimSpace(dto.Currency)
+		if curr == "" {
+			curr = groupCurr
+		}
+		cat := strings.TrimSpace(dto.Category)
+		if cat == "" {
+			cat = ledger.DefaultFallbackCategory
+		}
+		iter := 0
+		for ; iter < maxRecurringScheduleIterations && cur <= end90; iter++ {
+			occurrences = append(occurrences, occ{
+				date:            cur,
+				ruleID:          dto.ID,
+				payee:           dto.Payee,
+				description:     dto.Description,
+				category:        cat,
+				paidByUserID:    dto.PaidByUserID,
+				paidByName:      dto.PaidByName,
+				amountMinor:     dto.AmountMinor,
+				currency:        curr,
+				amountFormatted: formatMCPMoney(dto.AmountMinor, curr),
+				isDue:           cur <= asOf,
+			})
+			next, err := ledger.AdvanceRecurringDate(cur, dto.DayOfMonth, dto.Frequency)
+			if err != nil || next <= cur {
+				break
+			}
+			cur = next
+		}
+		if iter == maxRecurringScheduleIterations && cur <= end90 {
+			truncatedRuleIDs = append(truncatedRuleIDs, dto.ID)
+		}
+	}
+	slices.Sort(truncatedRuleIDs)
+
+	slices.SortFunc(occurrences, func(a, b occ) int {
+		if a.date != b.date {
+			return strings.Compare(a.date, b.date)
+		}
+		if a.payee != b.payee {
+			return strings.Compare(a.payee, b.payee)
+		}
+		return strings.Compare(a.ruleID, b.ruleID)
+	})
+
+	buildBucket := func(endDate string) map[string]any {
+		type payerAgg struct {
+			userID string
+			name   string
+			total  int64
+			count  int
+		}
+		type catAgg struct {
+			category string
+			total    int64
+			count    int
+		}
+		payers := make(map[string]*payerAgg)
+		cats := make(map[string]*catAgg)
+		var totalMinor int64
+		var occCount int
+
+		for _, o := range occurrences {
+			if o.date > endDate {
+				continue
+			}
+			occCount++
+			totalMinor += o.amountMinor
+
+			pa, ok := payers[o.paidByUserID]
+			if !ok {
+				pa = &payerAgg{userID: o.paidByUserID, name: o.paidByName}
+				payers[o.paidByUserID] = pa
+			}
+			pa.total += o.amountMinor
+			pa.count++
+
+			ca, ok := cats[o.category]
+			if !ok {
+				ca = &catAgg{category: o.category}
+				cats[o.category] = ca
+			}
+			ca.total += o.amountMinor
+			ca.count++
+		}
+
+		payerList := make([]*payerAgg, 0, len(payers))
+		for _, pa := range payers {
+			payerList = append(payerList, pa)
+		}
+		slices.SortFunc(payerList, func(a, b *payerAgg) int {
+			if a.total != b.total {
+				if a.total > b.total {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.userID, b.userID)
+		})
+		byPayer := make([]map[string]any, 0, len(payerList))
+		for _, pa := range payerList {
+			byPayer = append(byPayer, map[string]any{
+				"user_id":          pa.userID,
+				"name":             pa.name,
+				"total_minor":      pa.total,
+				"total_formatted":  formatMCPMoney(pa.total, groupCurr),
+				"occurrence_count": pa.count,
+			})
+		}
+
+		catList := make([]*catAgg, 0, len(cats))
+		for _, ca := range cats {
+			catList = append(catList, ca)
+		}
+		slices.SortFunc(catList, func(a, b *catAgg) int {
+			if a.total != b.total {
+				if a.total > b.total {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.category, b.category)
+		})
+		byCategory := make([]map[string]any, 0, len(catList))
+		for _, ca := range catList {
+			byCategory = append(byCategory, map[string]any{
+				"category":         ca.category,
+				"total_minor":      ca.total,
+				"total_formatted":  formatMCPMoney(ca.total, groupCurr),
+				"occurrence_count": ca.count,
+			})
+		}
+
+		return map[string]any{
+			"end_date":         endDate,
+			"occurrence_count": occCount,
+			"total_minor":      totalMinor,
+			"total_formatted":  formatMCPMoney(totalMinor, groupCurr),
+			"by_payer":         byPayer,
+			"by_category":      byCategory,
+		}
+	}
+
+	occOut := make([]map[string]any, 0, len(occurrences))
+	for _, o := range occurrences {
+		occOut = append(occOut, map[string]any{
+			"date":             o.date,
+			"rule_id":          o.ruleID,
+			"payee":            o.payee,
+			"description":      o.description,
+			"category":         o.category,
+			"paid_by_user_id":  o.paidByUserID,
+			"paid_by_name":     o.paidByName,
+			"amount_minor":     o.amountMinor,
+			"currency":         o.currency,
+			"amount_formatted": o.amountFormatted,
+			"is_due":           o.isDue,
+		})
+	}
+
+	sched := map[string]any{
+		"as_of":           asOf,
+		"next_30_days":    buildBucket(end30),
+		"next_60_days":    buildBucket(end60),
+		"next_90_days":    buildBucket(end90),
+		"occurrences_90d": occOut,
+	}
+	if len(truncatedRuleIDs) > 0 {
+		sched["has_truncated_rules"] = true
+		sched["truncated_rule_ids"] = truncatedRuleIDs
+	}
+	return sched
 }
 
 // ---------------------------------------------------------------------------
