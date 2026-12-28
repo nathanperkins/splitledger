@@ -1,4 +1,17 @@
-/* SplitLedger PWA Service Worker: Web Push delivery + Web Share Target handoff (no HTML/API caching). */
+/* SplitLedger PWA Service Worker: Web Push delivery + Web Share Target handoff + static app-shell offline cache (no API/auth caching). */
+
+const SHELL_CACHE = 'splitledger-shell-v1';
+const SHELL_PRECACHE_URLS = [
+  '/',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-512-maskable.png',
+  '/apple-touch-icon.png',
+  '/badge-96.png',
+];
+const STATIC_ASSET_SET = new Set(SHELL_PRECACHE_URLS);
 
 const SHARE_DB_NAME = 'splitledger-share-intake';
 const SHARE_STORE_NAME = 'shares';
@@ -13,6 +26,20 @@ const SUPPORTED_RECEIPT_TYPES = new Set([
   'application/pdf',
 ]);
 const SUPPORTED_RECEIPT_EXT_RE = /\.(jpe?g|png|webp|pdf)$/i;
+
+function isNonCacheablePath(pathname) {
+  return (
+    pathname.startsWith('/api/') ||
+    pathname === '/api' ||
+    pathname.startsWith('/oauth/') ||
+    pathname === '/oauth' ||
+    pathname === '/mcp' ||
+    pathname.startsWith('/mcp/') ||
+    pathname === '/share-receipt' ||
+    pathname.startsWith('/share-receipt/') ||
+    pathname.startsWith('/.well-known/')
+  );
+}
 
 function isSupportedReceiptFile(file) {
   const type = typeof file.type === 'string' ? file.type.trim().toLowerCase() : '';
@@ -162,33 +189,99 @@ function safeRelativeUrl(raw) {
   }
 }
 
+async function networkFirstShell(request, fallbackKey) {
+  try {
+    const response = await fetch(request);
+    if (response && response.ok && response.type === 'basic') {
+      const cache = await caches.open(SHELL_CACHE);
+      await cache.put(fallbackKey, response.clone());
+    }
+    return response;
+  } catch {
+    const cache = await caches.open(SHELL_CACHE);
+    const cached = await cache.match(fallbackKey);
+    if (cached) {
+      return cached;
+    }
+    return new Response('Offline — please reconnect to load SplitLedger.', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
+}
+
+async function cacheFirstAsset(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  const cached = await cache.match(request);
+  if (cached) {
+    return cached;
+  }
+  const response = await fetch(request);
+  const contentType = (response?.headers.get('content-type') || '').toLowerCase();
+  if (response && response.ok && response.type === 'basic' && !contentType.startsWith('text/html')) {
+    await cache.put(request, response.clone());
+  }
+  return response;
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    caches
+      .open(SHELL_CACHE)
+      .then((cache) =>
+        Promise.allSettled(
+          SHELL_PRECACHE_URLS.map((url) =>
+            cache.add(new Request(url, { cache: 'reload' })),
+          ),
+        ),
+      )
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== SHELL_CACHE)
+            .map((key) => caches.delete(key)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'POST') {
-    return;
-  }
   let url;
   try {
     url = new URL(event.request.url);
   } catch {
     return;
   }
-  if (url.origin !== self.location.origin || url.pathname !== '/share-receipt') {
+  if (url.origin !== self.location.origin) {
     return;
   }
-  event.respondWith(handleShareReceiptPost(event.request));
+  if (event.request.method === 'POST' && url.pathname === '/share-receipt') {
+    event.respondWith(handleShareReceiptPost(event.request));
+    return;
+  }
+  if (event.request.method !== 'GET' || isNonCacheablePath(url.pathname)) {
+    return;
+  }
+  if (event.request.mode === 'navigate') {
+    event.respondWith(networkFirstShell(event.request, '/'));
+    return;
+  }
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(cacheFirstAsset(event.request));
+    return;
+  }
+  if (STATIC_ASSET_SET.has(url.pathname)) {
+    event.respondWith(networkFirstShell(event.request, url.pathname));
+  }
 });
 
 self.addEventListener('push', (event) => {
