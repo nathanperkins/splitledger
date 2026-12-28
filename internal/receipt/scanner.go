@@ -2,6 +2,7 @@ package receipt
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"google.golang.org/genai"
+	"google.golang.org/genai/interactions/models/interactions"
+	"google.golang.org/genai/interactions/models/operations"
 
 	"github.com/nathanperkins/splitledger/internal/ledger"
 )
@@ -155,8 +158,8 @@ func (s *Scanner) Mode() string {
 	return ModeGemini
 }
 
-// Extract analyzes req.Data using Gemini (with a 25s timeout and typed JSON schema)
-// or returns deterministic offline mock data when no API key is configured.
+// Extract analyzes req.Data using the Gemini Interactions API (with a 45s timeout, store=false,
+// low thinking level, and JSON schema output) or returns deterministic offline mock data when no API key is configured.
 func (s *Scanner) Extract(ctx context.Context, req ExtractRequest) (ExtractionResult, error) {
 	if s == nil || s.apiKey == "" {
 		now := time.Now().UTC()
@@ -217,84 +220,167 @@ func (s *Scanner) getClient() (*genai.Client, error) {
 	return client, nil
 }
 
-func receiptResponseSchema(allowedCategories []string) *genai.Schema {
-	minZero := 0.0
-	minOne := 1.0
-	itemCatSchema := &genai.Schema{
-		Type:        genai.TypeString,
-		Description: "Optional category for this line item (omit or leave empty if same as receipt category).",
+func receiptResponseSchema(allowedCategories []string) map[string]any {
+	itemCatSchema := map[string]any{
+		"type":        "string",
+		"description": "Optional category for this line item (omit or leave empty if same as receipt category).",
 	}
 	if len(allowedCategories) > 0 {
-		itemCatSchema.Enum = append([]string(nil), allowedCategories...)
-		itemCatSchema.Description = "Category for this line item chosen strictly from the allowed group categories list."
+		itemCatSchema["enum"] = append([]string(nil), allowedCategories...)
+		itemCatSchema["description"] = "Category for this line item chosen strictly from the allowed group categories list."
 	}
-	return &genai.Schema{
-		Type: genai.TypeObject,
-		Properties: map[string]*genai.Schema{
-			"merchant": {
-				Type:        genai.TypeString,
-				Description: "Store or restaurant name printed on the receipt.",
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"merchant": map[string]any{
+				"type":        "string",
+				"description": "Store or restaurant name printed on the receipt.",
 			},
-			"date": {
-				Type:        genai.TypeString,
-				Description: "Receipt date formatted as YYYY-MM-DD, or empty string if unreadable.",
+			"date": map[string]any{
+				"type":        "string",
+				"description": "Receipt date formatted as YYYY-MM-DD, or empty string if unreadable.",
 			},
-			"icon": {
-				Type:        genai.TypeString,
-				Description: "Single emoji representing the merchant type.",
+			"icon": map[string]any{
+				"type":        "string",
+				"description": "Single emoji representing the merchant type.",
 			},
-			"suggested_tags": {
-				Type:        genai.TypeArray,
-				Description: "1 to 3 concise lowercase freeform category tags.",
-				Items:       &genai.Schema{Type: genai.TypeString},
+			"suggested_tags": map[string]any{
+				"type":        "array",
+				"description": "1 to 3 concise lowercase freeform category tags.",
+				"items":       map[string]any{"type": "string"},
 			},
-			"items": {
-				Type:        genai.TypeArray,
-				Description: "Purchased line items with integer cent line totals.",
-				Items: &genai.Schema{
-					Type: genai.TypeObject,
-					Properties: map[string]*genai.Schema{
-						"name": {
-							Type:        genai.TypeString,
-							Description: "Concise item description.",
+			"items": map[string]any{
+				"type":        "array",
+				"description": "Purchased line items with integer cent line totals.",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"name": map[string]any{
+							"type":        "string",
+							"description": "Concise item description.",
 						},
-						"amount_minor": {
-							Type:        genai.TypeInteger,
-							Description: "Line total in integer USD cents. Non-negative for regular items; negative ONLY for receipt-wide/cart-wide proportional discounts or coupons (with allocation_mode='proportional' and no category).",
+						"amount_minor": map[string]any{
+							"type":        "integer",
+							"description": "Line total in integer USD cents. Non-negative for regular items; negative ONLY for receipt-wide/cart-wide proportional discounts or coupons (with allocation_mode='proportional' and no category).",
 						},
-						"quantity": {
-							Type:        genai.TypeInteger,
-							Minimum:     &minOne,
-							Description: "Item quantity (integer >= 1).",
+						"quantity": map[string]any{
+							"type":        "integer",
+							"minimum":     1,
+							"description": "Item quantity (integer >= 1).",
 						},
 						"category": itemCatSchema,
-						"allocation_mode": {
-							Type:        genai.TypeString,
-							Enum:        []string{"assigned", "proportional"},
-							Description: "Use 'assigned' (default) for regular items, or 'proportional' for receipt-wide fees, shipping, or discounts/coupons.",
+						"allocation_mode": map[string]any{
+							"type":        "string",
+							"enum":        []string{"assigned", "proportional"},
+							"description": "Use 'assigned' (default) for regular items, or 'proportional' for receipt-wide fees, shipping, or discounts/coupons.",
 						},
 					},
-					Required: []string{"name", "amount_minor", "quantity"},
+					"required": []string{"name", "amount_minor", "quantity"},
 				},
 			},
-			"tax_minor": {
-				Type:        genai.TypeInteger,
-				Minimum:     &minZero,
-				Description: "Total tax in integer USD cents.",
+			"tax_minor": map[string]any{
+				"type":        "integer",
+				"minimum":     0,
+				"description": "Total tax in integer USD cents.",
 			},
-			"tip_minor": {
-				Type:        genai.TypeInteger,
-				Minimum:     &minZero,
-				Description: "Total tip or gratuity in integer USD cents.",
+			"tip_minor": map[string]any{
+				"type":        "integer",
+				"minimum":     0,
+				"description": "Total tip or gratuity in integer USD cents.",
 			},
-			"total_minor": {
-				Type:        genai.TypeInteger,
-				Minimum:     &minZero,
-				Description: "Final printed grand total in integer USD cents.",
+			"total_minor": map[string]any{
+				"type":        "integer",
+				"minimum":     0,
+				"description": "Final printed grand total in integer USD cents.",
 			},
 		},
-		Required: []string{"merchant", "date", "icon", "suggested_tags", "items", "tax_minor", "tip_minor", "total_minor"},
+		"required": []string{"merchant", "date", "icon", "suggested_tags", "items", "tax_minor", "tip_minor", "total_minor"},
 	}
+}
+
+func pageContentBlock(p Page) (interactions.Content, error) {
+	mimeType := strings.ToLower(strings.TrimSpace(p.ContentType))
+	if idx := strings.IndexByte(mimeType, ';'); idx >= 0 {
+		mimeType = strings.TrimSpace(mimeType[:idx])
+	}
+	encoded := base64.StdEncoding.EncodeToString(p.Data)
+	if mimeType == "application/pdf" {
+		return interactions.NewContent(interactions.DocumentContent{
+			Data:     genai.Ptr(encoded),
+			MimeType: interactions.DocumentContentMimeTypeApplicationPdf.ToPointer(),
+		}), nil
+	}
+	var imgMime interactions.ImageContentMimeType
+	switch mimeType {
+	case "image/png":
+		imgMime = interactions.ImageContentMimeTypeImagePng
+	case "image/jpeg", "image/jpg":
+		imgMime = interactions.ImageContentMimeTypeImageJpeg
+	case "image/webp":
+		imgMime = interactions.ImageContentMimeTypeImageWebp
+	case "image/heic":
+		imgMime = interactions.ImageContentMimeTypeImageHeic
+	case "image/heif":
+		imgMime = interactions.ImageContentMimeTypeImageHeif
+	case "image/gif":
+		imgMime = interactions.ImageContentMimeTypeImageGif
+	case "image/bmp":
+		imgMime = interactions.ImageContentMimeTypeImageBmp
+	case "image/tiff":
+		imgMime = interactions.ImageContentMimeTypeImageTiff
+	default:
+		return interactions.Content{}, fmt.Errorf("unsupported receipt content type: %q", p.ContentType)
+	}
+	return interactions.NewContent(interactions.ImageContent{
+		Data:     genai.Ptr(encoded),
+		MimeType: imgMime.ToPointer(),
+	}), nil
+}
+
+func buildReceiptInteractionRequest(model string, req ExtractRequest) (operations.CreateInteractionRequest, error) {
+	pages := req.effectivePages()
+	if len(pages) == 0 {
+		return operations.CreateInteractionRequest{}, errors.New("no receipt pages provided")
+	}
+
+	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from the provided receipt image(s) or PDF document(s). Do not invent tax or tip if absent; use 0. Ensure sum(items.amount_minor) + tax_minor + tip_minor matches total_minor: keep item-specific discounts folded directly into the corresponding item's amount_minor, and for receipt-wide/cart-wide coupons or discounts emit a negative amount_minor line item with allocation_mode='proportional' and no category. Regular items use allocation_mode='assigned'."
+	if len(pages) > 1 {
+		prompt += " Multiple pages are provided for ONE single receipt. Treat all pages as a single continuous receipt, deduplicate any overlapping lines repeated across page boundaries, and emit one combined item list with a single tax_minor, tip_minor, and total_minor."
+	}
+	if len(req.Categories) > 0 {
+		prompt += " For each non-discount line item, suggest a category chosen strictly from these allowed group categories: " + strings.Join(req.Categories, ", ") + "."
+	}
+
+	contents := make([]interactions.Content, 0, len(pages)+1)
+	contents = append(contents, interactions.NewContent(interactions.TextContent{Text: prompt}))
+	for _, p := range pages {
+		block, err := pageContentBlock(p)
+		if err != nil {
+			return operations.CreateInteractionRequest{}, err
+		}
+		contents = append(contents, block)
+	}
+
+	input := interactions.NewInteractionsInput(contents)
+	format := interactions.NewCreateModelInteractionResponseFormat(
+		interactions.NewResponseFormat(interactions.TextResponseFormat{
+			MimeType: interactions.TextResponseFormatMimeTypeApplicationJSON.ToPointer(),
+			Schema:   receiptResponseSchema(req.Categories),
+		}),
+	)
+
+	return operations.CreateInteractionRequest{
+		Body: operations.NewCreateInteractionRequestBody(interactions.CreateModelInteraction{
+			Model: interactions.Model(model),
+			// Keep Store=false so receipt photos/PDFs are never retained in Google API logs.
+			Store: genai.Ptr(false),
+			Input: &input,
+			GenerationConfig: &interactions.GenerationConfig{
+				ThinkingLevel: interactions.ThinkingLevelLow.ToPointer(),
+			},
+			ResponseFormat: &format,
+		}),
+	}, nil
 }
 
 func (s *Scanner) callGemini(ctx context.Context, req ExtractRequest) ([]byte, error) {
@@ -303,38 +389,21 @@ func (s *Scanner) callGemini(ctx context.Context, req ExtractRequest) ([]byte, e
 		return nil, err
 	}
 
-	pages := req.effectivePages()
-	if len(pages) == 0 {
-		return nil, errors.New("no receipt pages provided")
-	}
-
-	autoCont := false
-	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from the provided receipt image(s) or PDF document(s). Do not invent tax or tip if absent; use 0. Ensure sum(items.amount_minor) + tax_minor + tip_minor matches total_minor: keep item-specific discounts folded directly into the corresponding item's amount_minor, and for receipt-wide/cart-wide coupons or discounts emit a negative amount_minor line item with allocation_mode='proportional' and no category. Regular items use allocation_mode='assigned'."
-	if len(pages) > 1 {
-		prompt += " Multiple pages are provided for ONE single receipt. Treat all pages as a single continuous receipt, deduplicate any overlapping lines repeated across page boundaries, and emit one combined item list with a single tax_minor, tip_minor, and total_minor."
-	}
-	if len(req.Categories) > 0 {
-		prompt += " For each non-discount line item, suggest a category chosen strictly from these allowed group categories: " + strings.Join(req.Categories, ", ") + "."
-	}
-	parts := make([]*genai.Part, 0, len(pages)+1)
-	parts = append(parts, genai.NewPartFromText(prompt))
-	for _, p := range pages {
-		parts = append(parts, genai.NewPartFromBytes(p.Data, p.ContentType))
-	}
-	contents := []*genai.Content{
-		genai.NewContentFromParts(parts, genai.RoleUser),
-	}
-	cfg := &genai.GenerateContentConfig{
-		ResponseMIMEType:      "application/json",
-		ResponseSchema:        receiptResponseSchema(req.Categories),
-		AutomaticContinuation: &autoCont,
-	}
-
-	resp, err := client.Models.GenerateContent(ctx, s.Model(), contents, cfg)
+	interactionReq, err := buildReceiptInteractionRequest(s.Model(), req)
 	if err != nil {
-		return nil, fmt.Errorf("gemini generate content: %w", err)
+		return nil, err
 	}
-	text := strings.TrimSpace(resp.Text())
+
+	resp, err := client.Interactions.Create(ctx, interactionReq, operations.WithAutomaticContinuation(false))
+	if err != nil {
+		return nil, fmt.Errorf("gemini interaction create: %w", err)
+	}
+	var text string
+	if resp != nil && resp.Interaction != nil {
+		if out := resp.Interaction.GetOutputText(); out != nil {
+			text = strings.TrimSpace(*out)
+		}
+	}
 	if text == "" {
 		return nil, errors.New("gemini returned empty response")
 	}

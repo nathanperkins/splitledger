@@ -464,7 +464,7 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				writeProblemError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
-			if errors.Is(err, context.DeadlineExceeded) {
+			if isTimeoutError(err) {
 				writeProblemError(w, http.StatusGatewayTimeout, "PDF statement extraction timed out")
 				return
 			}

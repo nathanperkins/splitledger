@@ -21,6 +21,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
+	"google.golang.org/genai"
+	"google.golang.org/genai/interactions/models/apierrors"
 
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
@@ -377,7 +379,7 @@ func (s *server) scanAndRespondReceiptFiles(
 					return false
 				}
 				warningMsg := "Automatic receipt parsing failed — your receipt was saved and attached. Enter the details manually below."
-				if errors.Is(err, context.DeadlineExceeded) {
+				if isTimeoutError(err) {
 					warningMsg = "Automatic receipt parsing timed out — your receipt was saved and attached. Enter the details manually below."
 				}
 				log.Printf("receipt extraction failed (falling back to manual entry): %s", truncateForLog(err.Error()))
@@ -702,4 +704,28 @@ func syncExpenseAttachmentsTx(ctx context.Context, q *sqlc.Queries, expenseID st
 		}
 	}
 	return nil
+}
+
+func isTimeoutError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var iaErr *apierrors.APIError
+	if errors.As(err, &iaErr) && iaErr.StatusCode == http.StatusGatewayTimeout {
+		return true
+	}
+	var srvErr *apierrors.CreateInteractionServerError
+	if errors.As(err, &srvErr) {
+		if srvErr.HTTPMeta.Response != nil && srvErr.HTTPMeta.Response.StatusCode == http.StatusGatewayTimeout {
+			return true
+		}
+		if srvErr.Error_.Code != nil && strings.EqualFold(*srvErr.Error_.Code, "DEADLINE_EXCEEDED") {
+			return true
+		}
+	}
+	var gErr genai.APIError
+	if errors.As(err, &gErr) && (gErr.Code == http.StatusGatewayTimeout || strings.EqualFold(gErr.Status, "DEADLINE_EXCEEDED")) {
+		return true
+	}
+	return false
 }

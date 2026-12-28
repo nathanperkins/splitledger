@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"google.golang.org/genai"
+	"google.golang.org/genai/interactions/models/interactions"
+	"google.golang.org/genai/interactions/models/operations"
 )
 
 const (
@@ -779,50 +782,81 @@ func (e *GeminiPDFExtractor) getClient() (*genai.Client, error) {
 	return client, nil
 }
 
-func statementPDFResponseSchema() *genai.Schema {
-	minOne := 1.0
-	return &genai.Schema{
-		Type: genai.TypeObject,
-		Properties: map[string]*genai.Schema{
-			"transactions": {
-				Type:        genai.TypeArray,
-				Description: "Candidate purchases and merchant refunds/credits extracted from the statement. Exclude credit-card autopay and bill-payment rows.",
-				Items: &genai.Schema{
-					Type: genai.TypeObject,
-					Properties: map[string]*genai.Schema{
-						"date": {
-							Type:        genai.TypeString,
-							Description: "Transaction date formatted as YYYY-MM-DD.",
+func statementPDFResponseSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"transactions": map[string]any{
+				"type":        "array",
+				"description": "Candidate purchases and merchant refunds/credits extracted from the statement. Exclude credit-card autopay and bill-payment rows.",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"date": map[string]any{
+							"type":        "string",
+							"description": "Transaction date formatted as YYYY-MM-DD.",
 						},
-						"description": {
-							Type:        genai.TypeString,
-							Description: "Merchant or transaction description.",
+						"description": map[string]any{
+							"type":        "string",
+							"description": "Merchant or transaction description.",
 						},
-						"amount_minor": {
-							Type:        genai.TypeInteger,
-							Minimum:     &minOne,
-							Description: "Positive transaction amount in integer USD cents.",
+						"amount_minor": map[string]any{
+							"type":        "integer",
+							"minimum":     1,
+							"description": "Positive transaction amount in integer USD cents.",
 						},
-						"is_refund": {
-							Type:        genai.TypeBoolean,
-							Description: "True for merchant refunds or credits, false for purchases.",
+						"is_refund": map[string]any{
+							"type":        "boolean",
+							"description": "True for merchant refunds or credits, false for purchases.",
 						},
-						"suggested_tags": {
-							Type:        genai.TypeArray,
-							Description: "0 to 3 concise lowercase category tags.",
-							Items:       &genai.Schema{Type: genai.TypeString},
+						"suggested_tags": map[string]any{
+							"type":        "array",
+							"description": "0 to 3 concise lowercase category tags.",
+							"items":       map[string]any{"type": "string"},
 						},
 					},
-					Required: []string{"date", "description", "amount_minor", "is_refund"},
+					"required": []string{"date", "description", "amount_minor", "is_refund"},
 				},
 			},
-			"warnings": {
-				Type:        genai.TypeArray,
-				Description: "Optional extraction warnings.",
-				Items:       &genai.Schema{Type: genai.TypeString},
+			"warnings": map[string]any{
+				"type":        "array",
+				"description": "Optional extraction warnings.",
+				"items":       map[string]any{"type": "string"},
 			},
 		},
-		Required: []string{"transactions"},
+		"required": []string{"transactions"},
+	}
+}
+
+func buildStatementPDFInteractionRequest(model string, req PDFExtractRequest) operations.CreateInteractionRequest {
+	prompt := "Extract every purchase and merchant refund/credit transaction from this bank or credit card statement PDF. Return date (YYYY-MM-DD), description, positive integer amount_minor (USD cents), is_refund (true for merchant returns/credits, false for purchases), and optional concise lowercase suggested_tags. Skip autopay, online payment, and bill-payment rows."
+	encoded := base64.StdEncoding.EncodeToString(req.Data)
+	contents := []interactions.Content{
+		interactions.NewContent(interactions.TextContent{Text: prompt}),
+		interactions.NewContent(interactions.DocumentContent{
+			Data:     genai.Ptr(encoded),
+			MimeType: interactions.DocumentContentMimeTypeApplicationPdf.ToPointer(),
+		}),
+	}
+	input := interactions.NewInteractionsInput(contents)
+	format := interactions.NewCreateModelInteractionResponseFormat(
+		interactions.NewResponseFormat(interactions.TextResponseFormat{
+			MimeType: interactions.TextResponseFormatMimeTypeApplicationJSON.ToPointer(),
+			Schema:   statementPDFResponseSchema(),
+		}),
+	)
+
+	return operations.CreateInteractionRequest{
+		Body: operations.NewCreateInteractionRequestBody(interactions.CreateModelInteraction{
+			Model: interactions.Model(model),
+			// Keep Store=false so bank/credit-card statement PDFs are never retained in Google API logs.
+			Store: genai.Ptr(false),
+			Input: &input,
+			GenerationConfig: &interactions.GenerationConfig{
+				ThinkingLevel: interactions.ThinkingLevelLow.ToPointer(),
+			},
+			ResponseFormat: &format,
+		}),
 	}
 }
 
@@ -832,25 +866,17 @@ func (e *GeminiPDFExtractor) callGemini(ctx context.Context, req PDFExtractReque
 		return nil, err
 	}
 
-	autoCont := false
-	prompt := "Extract every purchase and merchant refund/credit transaction from this bank or credit card statement PDF. Return date (YYYY-MM-DD), description, positive integer amount_minor (USD cents), is_refund (true for merchant returns/credits, false for purchases), and optional concise lowercase suggested_tags. Skip autopay, online payment, and bill-payment rows."
-	contents := []*genai.Content{
-		genai.NewContentFromParts([]*genai.Part{
-			genai.NewPartFromText(prompt),
-			genai.NewPartFromBytes(req.Data, "application/pdf"),
-		}, genai.RoleUser),
-	}
-	cfg := &genai.GenerateContentConfig{
-		ResponseMIMEType:      "application/json",
-		ResponseSchema:        statementPDFResponseSchema(),
-		AutomaticContinuation: &autoCont,
-	}
-
-	resp, err := client.Models.GenerateContent(ctx, e.Model(), contents, cfg)
+	interactionReq := buildStatementPDFInteractionRequest(e.Model(), req)
+	resp, err := client.Interactions.Create(ctx, interactionReq, operations.WithAutomaticContinuation(false))
 	if err != nil {
-		return nil, fmt.Errorf("gemini pdf generate content: %w", err)
+		return nil, fmt.Errorf("gemini pdf interaction create: %w", err)
 	}
-	text := strings.TrimSpace(resp.Text())
+	var text string
+	if resp != nil && resp.Interaction != nil {
+		if out := resp.Interaction.GetOutputText(); out != nil {
+			text = strings.TrimSpace(*out)
+		}
+	}
 	if text == "" {
 		return nil, errors.New("gemini returned empty PDF extraction response")
 	}

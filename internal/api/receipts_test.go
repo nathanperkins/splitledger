@@ -21,6 +21,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"google.golang.org/genai"
+	"google.golang.org/genai/interactions/models/apierrors"
+	"google.golang.org/genai/interactions/models/components"
+	"google.golang.org/genai/interactions/models/interactions"
+
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
@@ -536,6 +541,14 @@ func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
 	}{
 		{"upstream", errors.New("gemini down " + strings.Repeat("x", 500)), "failed"},
 		{"timeout", context.DeadlineExceeded, "timed out"},
+		{"interactions_api_504", &apierrors.APIError{StatusCode: http.StatusGatewayTimeout, Message: "Deadline expired"}, "timed out"},
+		{"interactions_server_504", &apierrors.CreateInteractionServerError{
+			HTTPMeta: components.HTTPMetadata{Response: &http.Response{StatusCode: http.StatusGatewayTimeout}},
+		}, "timed out"},
+		{"interactions_server_deadline_code", &apierrors.CreateInteractionServerError{
+			Error_: interactions.Error{Code: genai.Ptr("DEADLINE_EXCEEDED")},
+		}, "timed out"},
+		{"genai_504", genai.APIError{Code: http.StatusGatewayTimeout, Status: "DEADLINE_EXCEEDED"}, "timed out"},
 	} {
 		eh := newReceiptTestHarness(t, stubExtractor{err: tc.err})
 		eg := mustCreateGroup(t, eh, "ErrGroup", nil, true, eh.alex.ID)
@@ -698,7 +711,7 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	}
 
 	// Configured scanner reports gemini_configured=true, extraction_mode=gemini.
-	liveH := newReceiptTestHarness(t, receipt.NewScanner("fake-key", "gemini-2.5-pro"))
+	liveH := newReceiptTestHarness(t, receipt.NewScanner("fake-key", "gemini-flash-lite-latest"))
 	liveRec := liveH.doJSON(t, http.MethodGet, "/api/receipts/config", nil, liveH.sessionCookie(t, liveH.alex.ID))
 	if liveRec.Code != http.StatusOK {
 		t.Fatalf("live config = %d: %s", liveRec.Code, liveRec.Body.String())
@@ -706,7 +719,7 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	if err := json.Unmarshal(liveRec.Body.Bytes(), &cfgBody); err != nil {
 		t.Fatalf("decode live config: %v", err)
 	}
-	if !cfgBody.GeminiConfigured || cfgBody.ExtractionMode != receipt.ModeGemini || cfgBody.GeminiModel != "gemini-2.5-pro" {
+	if !cfgBody.GeminiConfigured || cfgBody.ExtractionMode != receipt.ModeGemini || cfgBody.GeminiModel != "gemini-flash-lite-latest" {
 		t.Fatalf("unexpected live config: %+v", cfgBody)
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -552,6 +553,52 @@ func TestGeminiPDFExtractorClientDefaultAPIVersionAndOverride(t *testing.T) {
 			t.Fatalf("APIVersion = %q, want %q", got, "v1")
 		}
 	})
+}
+
+func TestBuildStatementPDFInteractionRequest(t *testing.T) {
+	req := buildStatementPDFInteractionRequest("gemini-flash-latest", PDFExtractRequest{
+		Data:     []byte("%PDF-1.4\n%%EOF\n"),
+		Filename: "statement.pdf",
+	})
+	body := req.Body.CreateModelInteraction
+	if body == nil {
+		t.Fatal("expected CreateModelInteraction body")
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal interaction body: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal interaction JSON: %v", err)
+	}
+	if payload["model"] != "gemini-flash-latest" {
+		t.Fatalf("model = %v, want gemini-flash-latest", payload["model"])
+	}
+	if store, ok := payload["store"].(bool); !ok || store {
+		t.Fatalf("store = %#v, want false", payload["store"])
+	}
+	genCfg, _ := payload["generation_config"].(map[string]any)
+	if genCfg["thinking_level"] != "low" {
+		t.Fatalf("generation_config.thinking_level = %#v, want low", genCfg["thinking_level"])
+	}
+	inputSlice, _ := payload["input"].([]any)
+	if len(inputSlice) != 2 {
+		t.Fatalf("input len = %d, want 2 (text + pdf document)", len(inputSlice))
+	}
+	docBlock, _ := inputSlice[1].(map[string]any)
+	if docBlock["type"] != "document" || docBlock["mime_type"] != "application/pdf" || docBlock["data"] == "" {
+		t.Fatalf("unexpected document block: %#v", docBlock)
+	}
+	respFmt, _ := payload["response_format"].(map[string]any)
+	if respFmt["type"] != "text" || respFmt["mime_type"] != "application/json" {
+		t.Fatalf("unexpected response_format: %#v", respFmt)
+	}
+	schema, _ := respFmt["schema"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	if props["transactions"] == nil {
+		t.Fatalf("expected transactions property in response_format.schema: %#v", schema)
+	}
 }
 
 func TestParseCSV_BiltRealFormatAndLegacyType(t *testing.T) {
