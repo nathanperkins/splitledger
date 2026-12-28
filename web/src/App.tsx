@@ -4,6 +4,7 @@ import {
   ApiError,
   onMaintenanceBlocked,
   type ActivityLogDTO,
+  type ExpenseDetailDTO,
   type GroupDetailDTO,
   type GroupSummaryDTO,
   type ImportDraftSummaryDTO,
@@ -309,6 +310,9 @@ export function App() {
   const [importDraftsError, setImportDraftsError] = useState('');
 
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
+  const [duplicateExpense, setDuplicateExpense] = useState<ExpenseDetailDTO | null>(null);
+  const [addExpenseSession, setAddExpenseSession] = useState(0);
+  const [expenseDetailRefreshTick, setExpenseDetailRefreshTick] = useState(0);
   const [scanReceiptOpen, setScanReceiptOpen] = useState(false);
   const [settleUpOpen, setSettleUpOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
@@ -1010,6 +1014,8 @@ export function App() {
     setStopConfirmTarget(null);
     setSkipConfirmTarget(null);
     setSkipConfirmError('');
+    setAddExpenseOpen(false);
+    setDuplicateExpense(null);
     setScanReceiptOpen(false);
     setInvitePartnerOpen(false);
     setSearchQuery('');
@@ -1118,6 +1124,7 @@ export function App() {
       if (!isCurrentUserAdminRef.current) {
         switchSeqRef.current += 1;
         setAddExpenseOpen(false);
+        setDuplicateExpense(null);
         setScanReceiptOpen(false);
         setSettleUpOpen(false);
         setNewGroupOpen(false);
@@ -1184,6 +1191,7 @@ export function App() {
   useEffect(() => {
     const closeTransientModals = () => {
       setAddExpenseOpen(false);
+      setDuplicateExpense(null);
       setScanReceiptOpen(false);
       setSettleUpOpen(false);
       setNewGroupOpen(false);
@@ -2342,6 +2350,7 @@ export function App() {
     setConnectedAppsOpen(false);
     setMaintenanceDialogOpen(false);
     setAddExpenseOpen(false);
+    setDuplicateExpense(null);
     setScanReceiptOpen(false);
     setSettleUpOpen(false);
     setNewGroupOpen(false);
@@ -3000,6 +3009,7 @@ export function App() {
           )
         ) : selectedExpenseId && syncedGroup ? (
           <ItemDetailView
+            key={`${syncedGroup.id}:${expenseDetailRefreshTick}`}
             groupId={syncedGroup.id}
             expenseId={selectedExpenseId}
             focusRefundId={selectedRefundId ?? undefined}
@@ -3023,6 +3033,11 @@ export function App() {
             currentUserName={user.name}
             backLabel={expenseBackLabel}
             onBack={handleBackFromExpense}
+            onDuplicate={(expense) => {
+              setDuplicateExpense(expense);
+              setAddExpenseSession((s) => s + 1);
+              setAddExpenseOpen(true);
+            }}
             onOpenRecurring={(rid) =>
               handleOpenRecurring(rid, {
                 origin: 'expense',
@@ -3088,7 +3103,11 @@ export function App() {
                 group={syncedGroup}
                 ledger={syncedLedger}
                 currentUserId={user.id}
-                onAddExpense={() => setAddExpenseOpen(true)}
+                onAddExpense={() => {
+                  setDuplicateExpense(null);
+                  setAddExpenseSession((s) => s + 1);
+                  setAddExpenseOpen(true);
+                }}
                 onScanReceipt={() => setScanReceiptOpen(true)}
                 onSettleUp={() => setSettleUpOpen(true)}
               />
@@ -3442,7 +3461,10 @@ export function App() {
         <>
           <AddExpenseDialog
             open={addExpenseOpen}
-            onClose={() => setAddExpenseOpen(false)}
+            onClose={() => {
+              setAddExpenseOpen(false);
+              setDuplicateExpense(null);
+            }}
             group={syncedGroup}
             currentUserId={user.id}
             suggestedTags={
@@ -3453,9 +3475,34 @@ export function App() {
                 ? groupSuggestions.metadataKeys
                 : []
             }
-            onCreated={() => {
+            duplicateExpense={duplicateExpense}
+            sessionKey={addExpenseSession}
+            onCreated={(created) => {
+              const wasDuplicate = duplicateExpense !== null;
+              const prevExpenseId = selectedExpenseId;
               setAddExpenseOpen(false);
+              setDuplicateExpense(null);
               bumpRefresh();
+              if (wasDuplicate && activeGroupIdRef.current) {
+                const gid = activeGroupIdRef.current;
+                setSelectedExpenseId(created.id);
+                setSelectedRefundId(null);
+                setSelectedCheckpointId(null);
+                setSelectedRecurringRuleId(null);
+                setRecurringInitialEdit(false);
+                if (created.id === prevExpenseId) {
+                  setExpenseDetailRefreshTick((t) => t + 1);
+                }
+                navigate(
+                  { kind: 'expense', groupId: gid, expenseId: created.id },
+                  {
+                    replace: true,
+                    backTo: readHistoryBackTo(window.history.state),
+                    backCheckpointId: readHistoryBackCheckpointId(window.history.state),
+                    backRuleId: readHistoryBackRuleId(window.history.state),
+                  },
+                );
+              }
             }}
           />
 

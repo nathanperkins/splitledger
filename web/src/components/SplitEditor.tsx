@@ -17,6 +17,8 @@ import {
 import {
   applyGroupDefaultToDraft,
   applyItemAmountInputChange,
+  buildDuplicateExpenseDraft,
+  buildSavedSplitDraft,
   compileSplitDraft,
   compileStoredItems,
   computeItemizedGrandTotalMinor,
@@ -25,6 +27,7 @@ import {
   serializeSplitDraft,
   switchSplitDraftMode,
   type CompiledSplitPayload,
+  type DuplicateExpensePrefill,
   type GroupDefaultSplitSpec,
   type SplitDraftItem,
   type SplitDraftState,
@@ -34,6 +37,8 @@ import {
 export {
   applyGroupDefaultToDraft,
   applyItemAmountInputChange,
+  buildDuplicateExpenseDraft,
+  buildSavedSplitDraft,
   compileSplitDraft,
   compileStoredItems,
   computeItemizedGrandTotalMinor,
@@ -42,6 +47,7 @@ export {
   serializeSplitDraft,
   switchSplitDraftMode,
   type CompiledSplitPayload,
+  type DuplicateExpensePrefill,
   type GroupDefaultSplitSpec,
   type SplitDraftItem,
   type SplitDraftState,

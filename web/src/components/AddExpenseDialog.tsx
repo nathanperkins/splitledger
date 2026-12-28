@@ -42,6 +42,7 @@ import { EmojiField } from './EmojiPicker';
 import { FxRateFields, useFxRate } from './FxRateFields';
 import {
   compileMetadataDraft,
+  createMetadataPairsFromRecord,
   MetadataPairsEditor,
   serializeMetadataPairs,
   type MetadataPairRow,
@@ -49,6 +50,7 @@ import {
 import { ModalDialog } from './ModalDialog';
 import {
   applyGroupDefaultToDraft,
+  buildDuplicateExpenseDraft,
   compileSplitDraft,
   compileStoredItems,
   computeItemizedGrandTotalMinor,
@@ -69,7 +71,9 @@ interface AddExpenseDialogProps {
   currentUserId: string;
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
-  onCreated: () => void;
+  duplicateExpense?: ExpenseDetailDTO | null;
+  sessionKey?: number;
+  onCreated: (created: ExpenseDetailDTO) => void;
 }
 
 function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
@@ -89,6 +93,8 @@ export function AddExpenseDialog({
   currentUserId,
   suggestedTags = [],
   suggestedMetadataKeys = [],
+  duplicateExpense = null,
+  sessionKey = 0,
   onCreated,
 }: AddExpenseDialogProps) {
   const [submitting, setSubmitting] = useState(false);
@@ -114,6 +120,8 @@ export function AddExpenseDialog({
     onClose();
   };
 
+  const isDuplicate = duplicateExpense !== null;
+
   return (
     <>
       <ModalDialog
@@ -128,23 +136,28 @@ export function AddExpenseDialog({
             onClose();
           }
         }}
-        title="Add Expense"
-        subtitle={`Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`}
+        title={isDuplicate ? 'Duplicate Expense' : 'Add Expense'}
+        subtitle={
+          isDuplicate
+            ? 'Review and edit before saving — nothing is saved automatically.'
+            : `Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`
+        }
         wide
       >
         <AddExpenseForm
-          key={group.id}
+          key={`${group.id}:${sessionKey}:${duplicateExpense?.id ?? 'new'}`}
           group={group}
           currentUserId={currentUserId}
           suggestedTags={suggestedTags}
           suggestedMetadataKeys={suggestedMetadataKeys}
+          duplicateExpense={duplicateExpense}
           onSubmittingChange={setSubmitting}
           onDirtyChange={setIsDirty}
           onCancel={requestClose}
-          onCreated={() => {
+          onCreated={(created) => {
             setIsDirty(false);
             setConfirmDiscardOpen(false);
-            onCreated();
+            onCreated(created);
           }}
         />
       </ModalDialog>
@@ -166,6 +179,7 @@ function AddExpenseForm({
   currentUserId,
   suggestedTags,
   suggestedMetadataKeys,
+  duplicateExpense,
   onSubmittingChange,
   onDirtyChange,
   onCancel,
@@ -175,34 +189,62 @@ function AddExpenseForm({
   currentUserId: string;
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
+  duplicateExpense: ExpenseDetailDTO | null;
   onSubmittingChange: (submitting: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
   onCancel: () => void;
-  onCreated: () => void;
+  onCreated: (created: ExpenseDetailDTO) => void;
 }) {
   const groupCurrency = normalizeCurrency(group.currency);
-  const [payee, setPayee] = useState('');
-  const [description, setDescription] = useState('');
-  const [icon, setIcon] = useState('');
-  const [iconTouched, setIconTouched] = useState(false);
-  const [category, setCategory] = useState('');
+  const [prefill] = useState(() => {
+    if (!duplicateExpense) {
+      return null;
+    }
+    const defaultSplitMode = (
+      ['equal', 'percent', 'shares'].includes(group.default_split_mode)
+        ? group.default_split_mode
+        : 'equal'
+    ) as 'equal' | 'percent' | 'shares';
+    return buildDuplicateExpenseDraft(
+      duplicateExpense,
+      {
+        currency: groupCurrency,
+        members: group.members,
+        categories: group.categories,
+        defaultSplitMode,
+        defaultSplitConfig: group.default_split_config,
+        defaultSplitLabel: defaultSplitRatioLabel(group),
+      },
+      currentUserId,
+      todayPlainDate(),
+    );
+  });
+  const [payee, setPayee] = useState(() => prefill?.payee ?? '');
+  const [description, setDescription] = useState(() => prefill?.description ?? '');
+  const [icon, setIcon] = useState(() => prefill?.icon ?? '');
+  const [iconTouched, setIconTouched] = useState(() => Boolean(prefill?.icon.trim()));
+  const [category, setCategory] = useState(() => prefill?.category ?? '');
   const [suggestedCategory, setSuggestedCategory] = useState('');
-  const [tagsText, setTagsText] = useState('');
-  const [tagsTouched, setTagsTouched] = useState(false);
-  const [expenseDate, setExpenseDate] = useState(() => todayPlainDate());
-  const [currency, setCurrency] = useState<SupportedCurrency>(groupCurrency);
+  const [tagsText, setTagsText] = useState(() => prefill?.tagsText ?? '');
+  const [tagsTouched, setTagsTouched] = useState(() => Boolean(prefill?.tagsText.trim()));
+  const [expenseDate, setExpenseDate] = useState(() => prefill?.expenseDate ?? todayPlainDate());
+  const [currency, setCurrency] = useState<SupportedCurrency>(() =>
+    normalizeCurrency(prefill?.currency ?? groupCurrency),
+  );
   const [manualRate, setManualRate] = useState('');
-  const [amountDollars, setAmountDollars] = useState('');
-  const [paidBy, setPaidBy] = useState(currentUserId);
-  const [overrideSplit, setOverrideSplit] = useState(false);
+  const [amountDollars, setAmountDollars] = useState(() => prefill?.amountDollars ?? '');
+  const [paidBy, setPaidBy] = useState(() => prefill?.paidBy ?? currentUserId);
+  const [overrideSplit, setOverrideSplit] = useState(() => prefill?.overrideSplit ?? false);
   const [splitDraft, setSplitDraft] = useState<SplitDraftState>(() =>
-    buildDefaultSplitDraft(group),
+    prefill ? prefill.splitDraft : buildDefaultSplitDraft(group),
   );
   const [comment, setComment] = useState('');
-  const [metadataPairs, setMetadataPairs] = useState<MetadataPairRow[]>([]);
+  const [metadataPairs, setMetadataPairs] = useState<MetadataPairRow[]>(() =>
+    prefill ? createMetadataPairsFromRecord(prefill.metadata) : [],
+  );
   const [repeatMonthly, setRepeatMonthly] = useState(false);
   const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>('monthly');
-  const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
+  const [moreOptionsOpen, setMoreOptionsOpen] = useState(() => prefill?.openMoreOptions ?? false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [missingNameError, setMissingNameError] = useState(false);
@@ -457,6 +499,9 @@ function AddExpenseForm({
 
   // Auto-suggest category, tags & icon as payee or description is typed (description beats payee).
   useEffect(() => {
+    if (duplicateExpense !== null) {
+      return;
+    }
     const p = payee.trim();
     const q = description.trim();
     if (p.length < 3 && q.length < 3) {
@@ -501,7 +546,7 @@ function AddExpenseForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [group.id, payee, description, tagsTouched, iconTouched, category]);
+  }, [group.id, payee, description, tagsTouched, iconTouched, category, duplicateExpense]);
 
   const validateForeignRate = (): string | null => {
     if (!isForeign) {
@@ -605,7 +650,7 @@ function AddExpenseForm({
         if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId || !proceed) {
           return;
         }
-        await api.createExpense(targetGroupId, {
+        const created = await api.createExpense(targetGroupId, {
           payee: trimmedPayee || undefined,
           description: desc || undefined,
           expense_date: expenseDate,
@@ -625,7 +670,7 @@ function AddExpenseForm({
         if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
           return;
         }
-        onCreated();
+        onCreated(created);
       } catch (err) {
         if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
           const message = err instanceof Error ? err.message : 'Failed to create expense.';
@@ -661,7 +706,7 @@ function AddExpenseForm({
       if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId || !proceed) {
         return;
       }
-      await api.createExpense(targetGroupId, {
+      const created = await api.createExpense(targetGroupId, {
         payee: trimmedPayee || undefined,
         description: desc || undefined,
         expense_date: expenseDate,
@@ -688,7 +733,7 @@ function AddExpenseForm({
       if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
         return;
       }
-      onCreated();
+      onCreated(created);
     } catch (err) {
       if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
         const message = err instanceof Error ? err.message : 'Failed to create expense.';
@@ -962,7 +1007,7 @@ function AddExpenseForm({
     setSubmitting(true);
     setReplaceState((prev) => (prev ? { ...prev, submitError: '' } : prev));
     try {
-      await api.updateExpense(
+      const updated = await api.updateExpense(
         targetGroupId,
         replaceState.existing.id,
         replaceState.patchBody,
@@ -970,7 +1015,7 @@ function AddExpenseForm({
       if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
         return;
       }
-      onCreated();
+      onCreated(updated);
     } catch (err) {
       if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
         setReplaceState((prev) =>
