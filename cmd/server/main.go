@@ -145,6 +145,14 @@ func run() error {
 		}
 	}
 
+	publicURL := mcpCfg.PublicURL
+	if publicURL == "" {
+		publicURL, err = api.ResolvePublicURL(env, os.Getenv("PUBLIC_URL"))
+		if err != nil {
+			return fmt.Errorf("PUBLIC_URL configuration: %w", err)
+		}
+	}
+
 	quotaCfg, err := resolveQuotaConfig(os.Getenv)
 	if err != nil {
 		return fmt.Errorf("quota configuration: %w", err)
@@ -171,7 +179,7 @@ func run() error {
 		Env:                 env,
 		DevAuth:             devAuth,
 		MCPEnabled:          mcpCfg.Enabled,
-		PublicURL:           mcpCfg.PublicURL,
+		PublicURL:           publicURL,
 		MCPHistoryDays:      mcpCfg.HistoryDays,
 		MCPIconURL:          mcpIconURL,
 		Quota:               &quotaCfg,

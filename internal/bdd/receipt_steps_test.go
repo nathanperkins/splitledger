@@ -92,6 +92,12 @@ func registerReceiptSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^the scan returns (\d+) attachments in order$`, sc.thenScanReturnsAttachmentsCount)
 	ctx.Step(`^"([^"]+)" saves the multi-page receipt as an expense paid by "([^"]+)"$`, sc.whenUserSavesMultiPageReceipt)
 	ctx.Step(`^the expense detail lists (\d+) receipt_attachments in order$`, sc.thenExpenseDetailListsReceiptAttachments)
+	ctx.Step(`^"([^"]+)" generates a receipt intake token$`, sc.whenUserGeneratesIntakeToken)
+	ctx.Step(`^the intake token cannot access "([^"]+)"$`, sc.thenIntakeTokenRejectedAt)
+	ctx.Step(`^"([^"]+)" stages receipt photo "([^"]+)" with the intake token$`, sc.whenUserStagesReceiptWithToken)
+	ctx.Step(`^the staged intake returns an open_url containing "([^"]+)"$`, sc.thenStagedIntakeHasOpenURL)
+	ctx.Step(`^"([^"]+)" scans the staged intake into group "([^"]+)"$`, sc.whenUserScansStagedIntake)
+	ctx.Step(`^fetching the consumed staged intake returns HTTP (\d+)$`, sc.thenFetchingConsumedIntakeReturnsHTTP)
 }
 
 func (sc *scenarioContext) uploadReceiptAPI(asUserID, filename string, data []byte, allowGemini string) (*api.ScanReceiptResponse, error) {
@@ -1209,6 +1215,132 @@ func (sc *scenarioContext) thenExpenseDetailListsReceiptAttachments(wantCount in
 		if sc.lastExpense.ReceiptAttachments[i].ReceiptURI != a.ReceiptURI {
 			return fmt.Errorf("page %d mismatch: got %q want %q", i, sc.lastExpense.ReceiptAttachments[i].ReceiptURI, a.ReceiptURI)
 		}
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserGeneratesIntakeToken(userName string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	var out api.ReceiptIntakeTokenCreatedDTO
+	code, body, err := sc.doJSON(http.MethodPost, "/api/users/me/receipt-intake-token", nil, u.ID, &out)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("POST receipt-intake-token = %d: %s", code, string(body))
+	}
+	sc.lastIntakeToken = out.Token
+	return nil
+}
+
+func (sc *scenarioContext) thenIntakeTokenRejectedAt(path string) error {
+	req, err := http.NewRequest(http.MethodGet, sc.server.URL+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+sc.lastIntakeToken)
+	resp, err := sc.client.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("expected intake token GET %s -> 401, got %d", path, resp.StatusCode)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserStagesReceiptWithToken(userName, filename string) error {
+	if _, err := sc.userByName(userName); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="files"; filename="%s"`, filename))
+	hdr.Set("Content-Type", "image/jpeg")
+	part, err := mw.CreatePart(hdr)
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(bddSampleJPEG); err != nil {
+		return err
+	}
+	if err := mw.Close(); err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, sc.server.URL+"/api/receipt-intake", &buf)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+sc.lastIntakeToken)
+	resp, err := sc.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("POST /api/receipt-intake = %d: %s", resp.StatusCode, string(body))
+	}
+	var out api.ReceiptIntakeUploadResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		return err
+	}
+	sc.lastIntakeID = out.IntakeID
+	sc.lastIntakeOpenURL = out.OpenURL
+	return nil
+}
+
+func (sc *scenarioContext) thenStagedIntakeHasOpenURL(substr string) error {
+	if !strings.Contains(sc.lastIntakeOpenURL, substr) {
+		return fmt.Errorf("open_url %q missing %q", sc.lastIntakeOpenURL, substr)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserScansStagedIntake(userName, groupName string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	gid := sc.activeGroup
+	if strings.TrimSpace(groupName) != "" {
+		if resolved, ok := sc.groupsByName[groupName]; ok && resolved != "" {
+			gid = resolved
+		}
+	}
+	var out api.ScanReceiptResponse
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/receipts/scan-intake/%s", gid, sc.lastIntakeID), map[string]any{}, u.ID, &out)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("scan-intake = %d: %s", code, string(body))
+	}
+	sc.lastScan = &out
+	return nil
+}
+
+func (sc *scenarioContext) thenFetchingConsumedIntakeReturnsHTTP(wantStatus int) error {
+	actorID := sc.activeUserID
+	if actorID == "" {
+		actor, err := sc.userByName("Alex")
+		if err != nil {
+			return err
+		}
+		actorID = actor.ID
+	}
+	code, body, _, err := sc.do(http.MethodGet, "/api/receipt-intake/"+sc.lastIntakeID, nil, actorID)
+	if err != nil {
+		return err
+	}
+	if code != wantStatus {
+		return fmt.Errorf("GET consumed intake = %d, want %d (body=%s)", code, wantStatus, string(body))
 	}
 	return nil
 }
