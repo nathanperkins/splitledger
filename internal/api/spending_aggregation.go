@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -509,6 +510,190 @@ func trendBucketKeyForDate(period SpendingPeriod, isoDate string) (string, bool)
 	return ym, true
 }
 
+const (
+	maxCategoryMovers    = 3
+	maxPaceRollingMonths = 6
+)
+
+type priorCatAggEntry struct {
+	category  string
+	gross     int64
+	confirmed int64
+}
+
+func resolvePriorSpendingPeriod(p ResolvedSpendingPeriod) (ResolvedSpendingPeriod, bool) {
+	switch p.Period {
+	case SpendingPeriodMonth:
+		t := time.Date(p.Year, time.Month(p.Month), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+		if t.Year() < 1 {
+			return ResolvedSpendingPeriod{}, false
+		}
+		fromDate, toDate := monthDateBounds(t.Year(), int(t.Month()))
+		return ResolvedSpendingPeriod{
+			Period:   SpendingPeriodMonth,
+			Key:      t.Format("2006-01"),
+			Label:    t.Format("January 2006"),
+			FromDate: fromDate,
+			ToDate:   toDate,
+			Year:     t.Year(),
+			Month:    int(t.Month()),
+		}, true
+	case SpendingPeriodQuarter:
+		prevYear := p.Year
+		prevQuarter := p.Quarter - 1
+		if prevQuarter < 1 {
+			prevQuarter = 4
+			prevYear--
+		}
+		if prevYear < 1 {
+			return ResolvedSpendingPeriod{}, false
+		}
+		fromDate, toDate := quarterDateBounds(prevYear, prevQuarter)
+		return ResolvedSpendingPeriod{
+			Period:   SpendingPeriodQuarter,
+			Key:      fmt.Sprintf("%04d-Q%d", prevYear, prevQuarter),
+			Label:    fmt.Sprintf("Q%d %04d", prevQuarter, prevYear),
+			FromDate: fromDate,
+			ToDate:   toDate,
+			Year:     prevYear,
+			Quarter:  prevQuarter,
+		}, true
+	case SpendingPeriodYear:
+		prevYear := p.Year - 1
+		if prevYear < 1 {
+			return ResolvedSpendingPeriod{}, false
+		}
+		key := fmt.Sprintf("%04d", prevYear)
+		return ResolvedSpendingPeriod{
+			Period:   SpendingPeriodYear,
+			Key:      key,
+			Label:    key,
+			FromDate: fmt.Sprintf("%04d-01-01", prevYear),
+			ToDate:   fmt.Sprintf("%04d-12-31", prevYear),
+			Year:     prevYear,
+		}, true
+	default:
+		return ResolvedSpendingPeriod{}, false
+	}
+}
+
+func roundHalfAwayFromZeroBigDiv(numerator *big.Int, denominator int64) int64 {
+	if numerator == nil || denominator <= 0 {
+		return 0
+	}
+	neg := numerator.Sign() < 0
+	num := new(big.Int).Abs(numerator)
+	den := big.NewInt(denominator)
+	q, r := new(big.Int).QuoRem(num, den, new(big.Int))
+	if new(big.Int).Lsh(r, 1).Cmp(den) >= 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	if neg {
+		q.Neg(q)
+	}
+	return q.Int64()
+}
+
+func roundHalfAwayFromZeroMulDiv(a, b, denominator int64) int64 {
+	if denominator <= 0 {
+		return 0
+	}
+	prod := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
+	return roundHalfAwayFromZeroBigDiv(prod, denominator)
+}
+
+func computeDeltaPct(delta, prior int64) *float64 {
+	if prior <= 0 {
+		return nil
+	}
+	pct := math.Round((float64(delta)/float64(prior))*1000) / 10
+	if pct == 0 {
+		pct = 0
+	}
+	return &pct
+}
+
+func cmpAbsInt64Desc(a, b int64) int {
+	absA := new(big.Int).Abs(big.NewInt(a))
+	absB := new(big.Int).Abs(big.NewInt(b))
+	return absB.Cmp(absA)
+}
+
+func recordPriorCategoryDelta(agg map[string]*priorCatAggEntry, alloc map[string]int64, isRefund bool) {
+	for sliceCat, sliceMinor := range alloc {
+		if sliceMinor == 0 {
+			continue
+		}
+		lowKey := strings.ToLower(sliceCat)
+		pe, exists := agg[lowKey]
+		if !exists {
+			pe = &priorCatAggEntry{category: sliceCat}
+			agg[lowKey] = pe
+		}
+		if isRefund {
+			pe.confirmed += sliceMinor
+		} else {
+			pe.gross += sliceMinor
+		}
+	}
+}
+
+func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map[string]*priorCatAggEntry) []SpendingCategoryMoverDTO {
+	seen := make(map[string]struct{}, len(catAgg)+len(priorCatAgg))
+	movers := make([]SpendingCategoryMoverDTO, 0)
+	addKey := func(lowKey string) {
+		if _, done := seen[lowKey]; done {
+			return
+		}
+		seen[lowKey] = struct{}{}
+		var currNet, priorNet int64
+		var category string
+		if ce, ok := catAgg[lowKey]; ok {
+			currNet = ce.NetSpendMinor
+			category = ce.Category
+		}
+		if pe, ok := priorCatAgg[lowKey]; ok {
+			priorNet = pe.gross - pe.confirmed
+			if category == "" {
+				category = pe.category
+			}
+		}
+		delta := currNet - priorNet
+		if delta == 0 {
+			return
+		}
+		movers = append(movers, SpendingCategoryMoverDTO{
+			Category:        category,
+			CurrentNetMinor: currNet,
+			PriorNetMinor:   priorNet,
+			DeltaMinor:      delta,
+			DeltaPct:        computeDeltaPct(delta, priorNet),
+		})
+	}
+	for k := range catAgg {
+		addKey(k)
+	}
+	for k := range priorCatAgg {
+		addKey(k)
+	}
+	if len(movers) == 0 {
+		return nil
+	}
+	slices.SortFunc(movers, func(a, b SpendingCategoryMoverDTO) int {
+		if cmp := cmpAbsInt64Desc(a.DeltaMinor, b.DeltaMinor); cmp != 0 {
+			return cmp
+		}
+		if cmp := strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category)); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.Category, b.Category)
+	})
+	if len(movers) > maxCategoryMovers {
+		movers = movers[:maxCategoryMovers]
+	}
+	return movers
+}
+
 func aggregateSpendingFromRows(
 	group sqlc.Group,
 	exps []sqlc.Expense,
@@ -521,6 +706,11 @@ func aggregateSpendingFromRows(
 		scope = SpendingScopeGroup
 	}
 	opts.Scope = scope
+
+	now := time.Now().UTC()
+	if !opts.Now.IsZero() {
+		now = opts.Now.UTC()
+	}
 
 	groupCurrency := strings.TrimSpace(group.Currency)
 	if groupCurrency == "" {
@@ -624,10 +814,35 @@ func aggregateSpendingFromRows(
 		toDate = maxActiveDate
 	}
 
+	priorPeriod, hasPriorPeriod := resolvePriorSpendingPeriod(opts.Period)
+	if len(opts.MonthSet) > 0 {
+		hasPriorPeriod = false
+	}
+	var priorCatAgg map[string]*priorCatAggEntry
+	if hasPriorPeriod {
+		priorCatAgg = make(map[string]*priorCatAggEntry)
+	}
+
+	isCurrentMonth := len(opts.MonthSet) == 0 &&
+		opts.Period.Period == SpendingPeriodMonth &&
+		opts.Period.Key == now.Format("2006-01")
+	var paceMonths []string
+	var paceWindowNet map[string]int64
+	var paceWindowStart, paceWindowEnd string
+	var earliestActiveMonthBeforeCurrent string
+	if isCurrentMonth && hasPriorPeriod {
+		paceMonths = expandTrailingMonths(priorPeriod.Key, maxPaceRollingMonths)
+		if len(paceMonths) > 0 {
+			paceWindowStart = paceMonths[0]
+			paceWindowEnd = paceMonths[len(paceMonths)-1]
+			paceWindowNet = make(map[string]int64, len(paceMonths))
+		}
+	}
+
 	var trendBuckets []SpendingTrendBucketDTO
 	var trendByKey map[string]*SpendingTrendBucketDTO
 	if opts.IncludeTrends {
-		trendBuckets, trendByKey = makeTrendBuckets(opts.Period, opts.TrendMonths, minActiveYear, maxActiveYear, activeYears, opts.Now)
+		trendBuckets, trendByKey = makeTrendBuckets(opts.Period, opts.TrendMonths, minActiveYear, maxActiveYear, activeYears, now)
 	}
 
 	availCatMap := make(map[string]string)
@@ -690,19 +905,27 @@ func aggregateSpendingFromRows(
 			continue
 		}
 		inPeriod := matchesRowDate(exp.ExpenseDate)
+		inPriorPeriod := hasPriorPeriod && priorPeriod.MatchesDate(exp.ExpenseDate)
+		expYM, hasExpYM := extractYearMonth(exp.ExpenseDate)
+		inPaceWindow := isCurrentMonth && hasExpYM && paceWindowStart != "" && expYM >= paceWindowStart && expYM <= paceWindowEnd
+		needsPriorActivityScan := isCurrentMonth && hasExpYM && expYM < opts.Period.Key
 		var trendBucket *SpendingTrendBucketDTO
 		if opts.IncludeTrends {
 			if bk, ok := trendBucketKeyForDate(opts.Period.Period, exp.ExpenseDate); ok {
 				trendBucket = trendByKey[bk]
 			}
 		}
-		if !inPeriod && trendBucket == nil {
+		if !inPeriod && trendBucket == nil && !inPriorPeriod && !inPaceWindow && !needsPriorActivityScan {
 			continue
 		}
 
 		contrib, ok := resolveExpenseContribution(exp, itemsByExp[exp.ID], opts, canonicalCat)
 		if !ok {
 			continue
+		}
+
+		if needsPriorActivityScan && (earliestActiveMonthBeforeCurrent == "" || expYM < earliestActiveMonthBeforeCurrent) {
+			earliestActiveMonthBeforeCurrent = expYM
 		}
 
 		if inPeriod {
@@ -724,7 +947,12 @@ func aggregateSpendingFromRows(
 			}
 		}
 
-		if !matchesAnyCategorySlice(contrib.alloc, opts.FilterCategory) || !matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged) {
+		matchesTag := matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged)
+		if inPriorPeriod && matchesTag {
+			recordPriorCategoryDelta(priorCatAgg, contrib.alloc, false)
+		}
+
+		if !matchesAnyCategorySlice(contrib.alloc, opts.FilterCategory) || !matchesTag {
 			continue
 		}
 
@@ -733,6 +961,9 @@ func aggregateSpendingFromRows(
 			matchedMinor = matchedCategorySliceAmount(contrib.alloc, opts.FilterCategory)
 		}
 
+		if inPaceWindow {
+			paceWindowNet[expYM] += matchedMinor
+		}
 		if trendBucket != nil {
 			trendBucket.GrossSpendMinor += matchedMinor
 		}
@@ -824,13 +1055,17 @@ func aggregateSpendingFromRows(
 			continue
 		}
 		inPeriod := matchesRowDate(r.RefundDate)
+		inPriorPeriod := hasPriorPeriod && priorPeriod.MatchesDate(r.RefundDate)
+		rYM, hasRYM := extractYearMonth(r.RefundDate)
+		inPaceWindow := isCurrentMonth && hasRYM && paceWindowStart != "" && rYM >= paceWindowStart && rYM <= paceWindowEnd
+		needsPriorActivityScan := isCurrentMonth && hasRYM && rYM < opts.Period.Key
 		var trendBucket *SpendingTrendBucketDTO
 		if opts.IncludeTrends {
 			if bk, ok := trendBucketKeyForDate(opts.Period.Period, r.RefundDate); ok {
 				trendBucket = trendByKey[bk]
 			}
 		}
-		if !inPeriod && trendBucket == nil {
+		if !inPeriod && trendBucket == nil && !inPriorPeriod && !inPaceWindow && !needsPriorActivityScan {
 			continue
 		}
 
@@ -838,6 +1073,10 @@ func aggregateSpendingFromRows(
 		contrib, ok := resolveRefundContribution(r, parent, hasParent, itemsByExp[r.ExpenseID], opts, canonicalCat)
 		if !ok {
 			continue
+		}
+
+		if needsPriorActivityScan && r.Status == string(ledger.RefundConfirmed) && (earliestActiveMonthBeforeCurrent == "" || rYM < earliestActiveMonthBeforeCurrent) {
+			earliestActiveMonthBeforeCurrent = rYM
 		}
 
 		if inPeriod {
@@ -859,7 +1098,12 @@ func aggregateSpendingFromRows(
 			}
 		}
 
-		if !matchesAnyCategorySlice(contrib.alloc, opts.FilterCategory) || !matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged) {
+		matchesTag := matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged)
+		if inPriorPeriod && r.Status == string(ledger.RefundConfirmed) && matchesTag {
+			recordPriorCategoryDelta(priorCatAgg, contrib.alloc, true)
+		}
+
+		if !matchesAnyCategorySlice(contrib.alloc, opts.FilterCategory) || !matchesTag {
 			continue
 		}
 
@@ -868,6 +1112,9 @@ func aggregateSpendingFromRows(
 			matchedMinor = matchedCategorySliceAmount(contrib.alloc, opts.FilterCategory)
 		}
 
+		if inPaceWindow && r.Status == string(ledger.RefundConfirmed) {
+			paceWindowNet[rYM] -= matchedMinor
+		}
 		if trendBucket != nil {
 			if r.Status == string(ledger.RefundConfirmed) {
 				trendBucket.ConfirmedRefundsMinor += matchedMinor
@@ -1057,6 +1304,15 @@ func aggregateSpendingFromRows(
 	byCategory := make([]CategorySpendingDTO, 0, len(catAgg))
 	for _, entry := range catAgg {
 		entry.NetSpendMinor = entry.GrossSpendMinor - entry.ConfirmedRefundsMinor
+		if hasPriorPeriod {
+			var priorNet int64
+			if pe, ok := priorCatAgg[strings.ToLower(entry.Category)]; ok {
+				priorNet = pe.gross - pe.confirmed
+			}
+			delta := entry.NetSpendMinor - priorNet
+			entry.PriorNetMinor = &priorNet
+			entry.DeltaMinor = &delta
+		}
 		byCategory = append(byCategory, *entry)
 	}
 	slices.SortFunc(byCategory, func(a, b CategorySpendingDTO) int {
@@ -1074,6 +1330,60 @@ func aggregateSpendingFromRows(
 		}
 		return strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category))
 	})
+
+	var categoryMovers []SpendingCategoryMoverDTO
+	if hasPriorPeriod && opts.FilterCategory == "" {
+		categoryMovers = buildCategoryMovers(catAgg, priorCatAgg)
+	}
+
+	netSpend := gross - confirmed
+	var pace *SpendingPaceDTO
+	if isCurrentMonth {
+		daysElapsed := now.Day()
+		daysInMonth := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		var dailyAvg, projected int64
+		if netSpend > 0 {
+			dailyAvg = roundHalfAwayFromZeroDiv(netSpend, int64(daysElapsed))
+			projected = roundHalfAwayFromZeroMulDiv(netSpend, int64(daysInMonth), int64(daysElapsed))
+		}
+		var rollingMonths int
+		var rollingAvg, deltaVsAvg int64
+		if earliestActiveMonthBeforeCurrent != "" && len(paceMonths) > 0 {
+			rollingSum := new(big.Int)
+			for i := len(paceMonths) - 1; i >= 0; i-- {
+				ym := paceMonths[i]
+				if ym < earliestActiveMonthBeforeCurrent {
+					break
+				}
+				rollingMonths++
+				rollingSum.Add(rollingSum, big.NewInt(paceWindowNet[ym]))
+			}
+			if rollingMonths > 0 {
+				rollingAvg = roundHalfAwayFromZeroBigDiv(rollingSum, int64(rollingMonths))
+				deltaVsAvg = projected - rollingAvg
+			}
+		}
+		pace = &SpendingPaceDTO{
+			DaysElapsed:       daysElapsed,
+			DaysInMonth:       daysInMonth,
+			DailyAvgMinor:     dailyAvg,
+			ProjectedNetMinor: projected,
+			RollingAvgMinor:   rollingAvg,
+			RollingAvgMonths:  rollingMonths,
+			DeltaVsAvgMinor:   deltaVsAvg,
+		}
+	}
+
+	var insights *SpendingInsightsDTO
+	if len(categoryMovers) > 0 || pace != nil {
+		insights = &SpendingInsightsDTO{
+			CategoryMovers: categoryMovers,
+			Pace:           pace,
+		}
+		if hasPriorPeriod {
+			insights.PriorPeriodLabel = priorPeriod.Label
+		}
+	}
 
 	byTagCap := len(tagAgg)
 	if untaggedEntry != nil {
@@ -1131,11 +1441,12 @@ func aggregateSpendingFromRows(
 		HasUntagged:           hasUntagged,
 		GrossSpendMinor:       gross,
 		ConfirmedRefundsMinor: confirmed,
-		NetSpendMinor:         gross - confirmed,
+		NetSpendMinor:         netSpend,
 		PendingRefundsMinor:   pending,
 		SharedVsPersonal:      &sharedPersonal,
 		FixedVsVariable:       &fixedVariable,
 		TopMerchants:          topMerchants,
+		Insights:              insights,
 		ByCategory:            byCategory,
 		ByTag:                 byTag,
 		Trends:                trendBuckets,

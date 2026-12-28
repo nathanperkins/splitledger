@@ -235,4 +235,87 @@ describe('spendingTrends helpers', () => {
     ]);
     assert.equal(negHalf?.averageNetSpendMinor, -51);
   });
+
+  it('computes exact avgLineBottomPct across positive, mixed, negative, single, and zero windows', () => {
+    // All-zero -> null
+    assert.equal(
+      computeTrendBarScale([{ net_spend_minor: 0 }, { net_spend_minor: 0 }]).avgLineBottomPct,
+      null,
+    );
+    // Single bucket -> null
+    assert.equal(
+      computeTrendBarScale([{ net_spend_minor: 5000 }]).avgLineBottomPct,
+      null,
+    );
+    // Average equals zero -> null
+    assert.equal(
+      computeTrendBarScale([{ net_spend_minor: 5000 }, { net_spend_minor: -5000 }])
+        .avgLineBottomPct,
+      null,
+    );
+    // Positive-only: [5000, 0, 10000] -> avg 5000 -> 50%
+    assert.equal(
+      computeTrendBarScale([
+        { net_spend_minor: 5000 },
+        { net_spend_minor: 0 },
+        { net_spend_minor: 10000 },
+      ]).avgLineBottomPct,
+      50,
+    );
+    // Mixed positive/negative with positive avg: [10000, -2500, 0] -> avg 2500, span 12500 -> (2500+2500)/12500 = 40%
+    assert.equal(
+      computeTrendBarScale([
+        { net_spend_minor: 10000 },
+        { net_spend_minor: -2500 },
+        { net_spend_minor: 0 },
+      ]).avgLineBottomPct,
+      40,
+    );
+    // Mixed positive/negative with negative avg: [2000, -10000] -> avg -4000, span 12000 -> (-4000+10000)/12000 = 50%
+    assert.equal(
+      computeTrendBarScale([
+        { net_spend_minor: 2000 },
+        { net_spend_minor: -10000 },
+      ]).avgLineBottomPct,
+      50,
+    );
+    // All-negative: [-500, -1000] -> avg -750, span 1000 -> (-750+1000)/1000 = 25%
+    assert.equal(
+      computeTrendBarScale([
+        { net_spend_minor: -500 },
+        { net_spend_minor: -1000 },
+      ]).avgLineBottomPct,
+      25,
+    );
+    // All-equal positive -> 100%, all-equal negative -> 0%
+    assert.equal(
+      computeTrendBarScale([
+        { net_spend_minor: 5000 },
+        { net_spend_minor: 5000 },
+      ]).avgLineBottomPct,
+      100,
+    );
+    assert.equal(
+      computeTrendBarScale([
+        { net_spend_minor: -5000 },
+        { net_spend_minor: -5000 },
+      ]).avgLineBottomPct,
+      0,
+    );
+    // Explicit override avgNetSpendMinor respected and clamped safely
+    assert.equal(
+      computeTrendBarScale(
+        [{ net_spend_minor: 10000 }, { net_spend_minor: 5000 }],
+        7500,
+      ).avgLineBottomPct,
+      75,
+    );
+    assert.equal(
+      computeTrendBarScale(
+        [{ net_spend_minor: 10000 }, { net_spend_minor: 5000 }],
+        0,
+      ).avgLineBottomPct,
+      null,
+    );
+  });
 });

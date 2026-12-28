@@ -913,7 +913,7 @@ export interface paths {
         };
         /**
          * Get net spending summary
-         * @description Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups, and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.
          */
         get: operations["get-group-spending"];
         put?: never;
@@ -1508,12 +1508,22 @@ export interface components {
             category: string;
             /** Format: int64 */
             confirmed_refunds_minor: number;
+            /**
+             * Format: int64
+             * @description Net spend change relative to the immediately preceding bounded period
+             */
+            delta_minor?: number;
             /** Format: int64 */
             gross_spend_minor: number;
             /** Format: int64 */
             net_spend_minor: number;
             /** Format: int64 */
             pending_refunds_minor: number;
+            /**
+             * Format: int64
+             * @description Net spend for this category in the immediately preceding bounded period
+             */
+            prior_net_minor?: number;
         };
         CheckDuplicatesInputBody: {
             /**
@@ -3463,6 +3473,20 @@ export interface components {
             /** @description Required idempotency guard matching the rule's current next_run_date (YYYY-MM-DD) */
             expected_run_date: string;
         };
+        SpendingCategoryMoverDTO: {
+            category: string;
+            /** Format: int64 */
+            current_net_minor: number;
+            /** Format: int64 */
+            delta_minor: number;
+            /**
+             * Format: double
+             * @description Percentage change vs prior period rounded to 1 decimal place (omitted when prior_net_minor <= 0)
+             */
+            delta_pct?: number;
+            /** Format: int64 */
+            prior_net_minor: number;
+        };
         SpendingFixedVariableDTO: {
             /** Format: int64 */
             fixed_confirmed_refunds_minor: number;
@@ -3480,6 +3504,11 @@ export interface components {
             variable_net_minor: number;
             /** Format: int64 */
             variable_pending_refunds_minor: number;
+        };
+        SpendingInsightsDTO: {
+            category_movers?: components["schemas"]["SpendingCategoryMoverDTO"][] | null;
+            pace?: components["schemas"]["SpendingPaceDTO"];
+            prior_period_label?: string;
         };
         SpendingItemDTO: {
             /** Format: int64 */
@@ -3560,6 +3589,22 @@ export interface components {
             /** Format: int64 */
             visit_count: number;
         };
+        SpendingPaceDTO: {
+            /** Format: int64 */
+            daily_avg_minor: number;
+            /** Format: int64 */
+            days_elapsed: number;
+            /** Format: int64 */
+            days_in_month: number;
+            /** Format: int64 */
+            delta_vs_avg_minor: number;
+            /** Format: int64 */
+            projected_net_minor: number;
+            /** Format: int64 */
+            rolling_avg_minor: number;
+            /** Format: int64 */
+            rolling_avg_months: number;
+        };
         SpendingSharedPersonalDTO: {
             /** Format: int64 */
             personal_confirmed_refunds_minor: number;
@@ -3603,6 +3648,8 @@ export interface components {
             group_id: string;
             /** @description True when any expense or refund in the period and scope has no tags */
             has_untagged?: boolean;
+            /** @description Zero-LLM insights including biggest category movers and current-month pace */
+            insights?: components["schemas"]["SpendingInsightsDTO"];
             involved_only?: boolean;
             items?: components["schemas"]["SpendingItemDTO"][] | null;
             month: string;

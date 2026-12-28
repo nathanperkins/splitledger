@@ -95,13 +95,45 @@ type SettledRefundDTO struct {
 	CreatedAt        string           `json:"created_at"`
 }
 
-// CategorySpendingDTO aggregates monthly spend and linked refund rollups for a single exclusive category.
+// CategorySpendingDTO aggregates spend and linked refund rollups for a single exclusive category.
 type CategorySpendingDTO struct {
 	Category              string `json:"category"`
 	GrossSpendMinor       int64  `json:"gross_spend_minor"`
 	ConfirmedRefundsMinor int64  `json:"confirmed_refunds_minor"`
 	NetSpendMinor         int64  `json:"net_spend_minor"`
 	PendingRefundsMinor   int64  `json:"pending_refunds_minor"`
+	PriorNetMinor         *int64 `json:"prior_net_minor,omitempty" doc:"Net spend for this category in the immediately preceding bounded period"`
+	DeltaMinor            *int64 `json:"delta_minor,omitempty" doc:"Net spend change relative to the immediately preceding bounded period"`
+}
+
+// SpendingCategoryMoverDTO reports a category whose net spend shifted relative to the immediately preceding bounded period.
+type SpendingCategoryMoverDTO struct {
+	Category        string   `json:"category"`
+	CurrentNetMinor int64    `json:"current_net_minor"`
+	PriorNetMinor   int64    `json:"prior_net_minor"`
+	DeltaMinor      int64    `json:"delta_minor"`
+	DeltaPct        *float64 `json:"delta_pct,omitempty" doc:"Percentage change vs prior period rounded to 1 decimal place (omitted when prior_net_minor <= 0)"`
+}
+
+// SpendingPaceDTO projects current-month end-of-month net spend from elapsed UTC days against a rolling monthly average.
+// When current-month net spend <= 0, daily_avg_minor and projected_net_minor are clamped to 0 rather than extrapolating negative credits.
+// rolling_avg_months counts consecutive immediately preceding closed months (up to 6) back to the earliest active month
+// in the active scope/involvement, or 0 when no prior closed months have recorded activity.
+type SpendingPaceDTO struct {
+	DaysElapsed       int   `json:"days_elapsed"`
+	DaysInMonth       int   `json:"days_in_month"`
+	DailyAvgMinor     int64 `json:"daily_avg_minor"`
+	ProjectedNetMinor int64 `json:"projected_net_minor"`
+	RollingAvgMinor   int64 `json:"rolling_avg_minor"`
+	RollingAvgMonths  int   `json:"rolling_avg_months"`
+	DeltaVsAvgMinor   int64 `json:"delta_vs_avg_minor"`
+}
+
+// SpendingInsightsDTO provides zero-LLM period insights including biggest category movers and current-month pace.
+type SpendingInsightsDTO struct {
+	PriorPeriodLabel string                     `json:"prior_period_label,omitempty"`
+	CategoryMovers   []SpendingCategoryMoverDTO `json:"category_movers,omitempty"`
+	Pace             *SpendingPaceDTO           `json:"pace,omitempty"`
 }
 
 // TagSpendingDTO aggregates monthly spend and linked refund rollups for a single tag.
@@ -158,7 +190,7 @@ type SpendingTrendBucketDTO struct {
 	IsActive              bool   `json:"is_active,omitempty" doc:"True when this bucket corresponds to the currently selected period"`
 }
 
-// SpendingSummaryDTO summarizes gross spend, confirmed/pending refunds, net spend, category/tag rollups, data slices, and adaptive trends.
+// SpendingSummaryDTO summarizes gross spend, confirmed/pending refunds, net spend, category/tag rollups, data slices, insights, and adaptive trends.
 type SpendingSummaryDTO struct {
 	GroupID               string                     `json:"group_id"`
 	Month                 string                     `json:"month"`
@@ -181,6 +213,7 @@ type SpendingSummaryDTO struct {
 	SharedVsPersonal      *SpendingSharedPersonalDTO `json:"shared_vs_personal,omitempty" doc:"Exact split between shared and personal (split_mode=personal) spend"`
 	FixedVsVariable       *SpendingFixedVariableDTO  `json:"fixed_vs_variable,omitempty" doc:"Exact split between recurring-rule-linked (fixed) and variable spend"`
 	TopMerchants          []SpendingMerchantDTO      `json:"top_merchants,omitempty" doc:"Top merchants ranked by net spend descending (capped at 8)"`
+	Insights              *SpendingInsightsDTO       `json:"insights,omitempty" doc:"Zero-LLM insights including biggest category movers and current-month pace"`
 	ByCategory            []CategorySpendingDTO      `json:"by_category"`
 	ByTag                 []TagSpendingDTO           `json:"by_tag"`
 	Trends                []SpendingTrendBucketDTO   `json:"trends,omitempty" doc:"Chronological trend buckets matching the active period, scope, and filters"`
@@ -351,7 +384,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/spending",
 		Summary:     "Get net spending summary",
-		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups, and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
+		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), and adaptive trend buckets for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpending)
 
