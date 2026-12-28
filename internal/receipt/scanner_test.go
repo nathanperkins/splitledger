@@ -2,6 +2,7 @@ package receipt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -30,9 +31,9 @@ func TestScannerDefaultModelAndMode(t *testing.T) {
 		t.Fatalf("configured key mode = %q, want %q", live.Mode(), ModeGemini)
 	}
 
-	custom := NewScanner("test-key", "gemini-2.5-pro")
-	if custom.Model() != "gemini-2.5-pro" {
-		t.Fatalf("custom model = %q, want gemini-2.5-pro", custom.Model())
+	custom := NewScanner("test-key", "gemini-flash-lite-latest")
+	if custom.Model() != "gemini-flash-lite-latest" {
+		t.Fatalf("custom model = %q, want gemini-flash-lite-latest", custom.Model())
 	}
 }
 
@@ -261,12 +262,17 @@ func TestScannerBadJSONAndNegativeTotals(t *testing.T) {
 func TestScannerItemCategoryNormalizationAndSchema(t *testing.T) {
 	allowed := []string{"Groceries", "Gaming", "Household", "Other"}
 	schema := receiptResponseSchema(allowed)
-	catProp := schema.Properties["items"].Items.Properties["category"]
+	props, _ := schema["properties"].(map[string]any)
+	items, _ := props["items"].(map[string]any)
+	itemSchema, _ := items["items"].(map[string]any)
+	itemProps, _ := itemSchema["properties"].(map[string]any)
+	catProp, _ := itemProps["category"].(map[string]any)
 	if catProp == nil {
 		t.Fatal("expected category property in receipt response schema items")
 	}
-	if !slices.Equal(catProp.Enum, allowed) {
-		t.Fatalf("schema category enum = %v, want %v", catProp.Enum, allowed)
+	enumVals, _ := catProp["enum"].([]string)
+	if !slices.Equal(enumVals, allowed) {
+		t.Fatalf("schema category enum = %v, want %v", enumVals, allowed)
 	}
 
 	s := NewScanner("fake-api-key", "")
@@ -413,4 +419,71 @@ func TestScannerClientDefaultAPIVersionAndOverride(t *testing.T) {
 			t.Fatalf("APIVersion = %q, want %q", got, "v1")
 		}
 	})
+}
+
+func TestBuildReceiptInteractionRequest(t *testing.T) {
+	req, err := buildReceiptInteractionRequest("gemini-flash-latest", ExtractRequest{
+		Pages: []Page{
+			{Data: []byte("img-bytes"), ContentType: "image/jpeg; charset=binary", Filename: "p1.jpg"},
+			{Data: []byte("%PDF-1.4\n%%EOF\n"), ContentType: "application/pdf", Filename: "p2.pdf"},
+		},
+		Categories: []string{"Groceries", "Household"},
+	})
+	if err != nil {
+		t.Fatalf("buildReceiptInteractionRequest failed: %v", err)
+	}
+	body := req.Body.CreateModelInteraction
+	if body == nil {
+		t.Fatal("expected CreateModelInteraction body")
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal interaction body: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal interaction JSON: %v", err)
+	}
+	if payload["model"] != "gemini-flash-latest" {
+		t.Fatalf("model = %v, want gemini-flash-latest", payload["model"])
+	}
+	if store, ok := payload["store"].(bool); !ok || store {
+		t.Fatalf("store = %#v, want false", payload["store"])
+	}
+	genCfg, _ := payload["generation_config"].(map[string]any)
+	if genCfg["thinking_level"] != "low" {
+		t.Fatalf("generation_config.thinking_level = %#v, want low", genCfg["thinking_level"])
+	}
+	inputSlice, _ := payload["input"].([]any)
+	if len(inputSlice) != 3 {
+		t.Fatalf("input len = %d, want 3 (text + image + pdf document)", len(inputSlice))
+	}
+	imgBlock, _ := inputSlice[1].(map[string]any)
+	if imgBlock["type"] != "image" || imgBlock["mime_type"] != "image/jpeg" || imgBlock["data"] == "" {
+		t.Fatalf("unexpected image block: %#v", imgBlock)
+	}
+	docBlock, _ := inputSlice[2].(map[string]any)
+	if docBlock["type"] != "document" || docBlock["mime_type"] != "application/pdf" || docBlock["data"] == "" {
+		t.Fatalf("unexpected document block: %#v", docBlock)
+	}
+	respFmt, _ := payload["response_format"].(map[string]any)
+	if respFmt["type"] != "text" || respFmt["mime_type"] != "application/json" {
+		t.Fatalf("unexpected response_format: %#v", respFmt)
+	}
+	schema, _ := respFmt["schema"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	if props["items"] == nil || props["total_minor"] == nil {
+		t.Fatalf("expected items and total_minor in response_format.schema: %#v", schema)
+	}
+
+	if _, err := buildReceiptInteractionRequest("gemini-flash-latest", ExtractRequest{
+		Data:        []byte("nope"),
+		ContentType: "application/octet-stream",
+	}); err == nil {
+		t.Fatal("expected error for unsupported receipt content type")
+	}
+
+	if _, err := buildReceiptInteractionRequest("gemini-flash-latest", ExtractRequest{}); err == nil {
+		t.Fatal("expected error when no pages are provided")
+	}
 }
