@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,10 @@ import (
 const (
 	// DefaultModel is the default Gemini model used for receipt extraction.
 	DefaultModel = "gemini-flash-latest"
+
+	// DefaultAPIVersion keeps the rolling gemini-flash-latest alias resolving on v1beta
+	// (google.golang.org/genai v1.85.0+ defaults BackendGeminiAPI to v1, which 404s on *-latest aliases).
+	DefaultAPIVersion = "v1beta"
 
 	// ModeGemini indicates live Gemini API extraction was used.
 	ModeGemini = "gemini"
@@ -197,10 +202,14 @@ func (s *Scanner) getClient() (*genai.Client, error) {
 		return s.client, nil
 	}
 	// Use context.Background() so a canceled request never poisons the cached client.
-	client, err := genai.NewClient(context.Background(), &genai.ClientConfig{
+	cfg := &genai.ClientConfig{
 		APIKey:  s.apiKey,
 		Backend: genai.BackendGeminiAPI,
-	})
+	}
+	if strings.TrimSpace(os.Getenv("GOOGLE_GENAI_API_VERSION")) == "" {
+		cfg.HTTPOptions = genai.HTTPOptions{APIVersion: DefaultAPIVersion}
+	}
+	client, err := genai.NewClient(context.Background(), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create gemini client: %w", err)
 	}

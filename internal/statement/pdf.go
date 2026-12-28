@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -763,10 +764,14 @@ func (e *GeminiPDFExtractor) getClient() (*genai.Client, error) {
 		return e.client, nil
 	}
 	// Use context.Background() so a canceled request never poisons the cached client.
-	client, err := genai.NewClient(context.Background(), &genai.ClientConfig{
+	cfg := &genai.ClientConfig{
 		APIKey:  e.apiKey,
 		Backend: genai.BackendGeminiAPI,
-	})
+	}
+	if strings.TrimSpace(os.Getenv("GOOGLE_GENAI_API_VERSION")) == "" {
+		cfg.HTTPOptions = genai.HTTPOptions{APIVersion: DefaultAPIVersion}
+	}
+	client, err := genai.NewClient(context.Background(), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create gemini client: %w", err)
 	}
