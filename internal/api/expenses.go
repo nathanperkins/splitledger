@@ -2207,6 +2207,9 @@ func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInp
 		if !existing.DeletedAt.Valid {
 			return huma.Error409Conflict("expense is not deleted")
 		}
+		if convertedToRefundID(existing.MetadataJson) != "" {
+			return huma.Error409Conflict("This expense was converted into a linked refund and cannot be restored.")
+		}
 
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {

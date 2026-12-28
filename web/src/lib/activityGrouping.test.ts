@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  actionBadgeClass,
   formatActivityAgentLabel,
   formatActivityGroupSummary,
   getGroupableActionBucket,
@@ -361,6 +362,7 @@ describe('activityGrouping', () => {
       { entity_type: 'expense', action: 'refund_updated', expectedSummary: 'Nathan Perkins updated 2 refunds' },
       { entity_type: 'expense', action: 'refund_deleted', expectedSummary: 'Nathan Perkins deleted 2 refunds' },
       { entity_type: 'expense', action: 'refund_restored', expectedSummary: 'Nathan Perkins restored 2 refunds' },
+      { entity_type: 'expense', action: 'refund_converted', expectedSummary: 'Nathan Perkins converted 2 expenses to refunds' },
       { entity_type: 'expense', action: 'comment', expectedSummary: 'Nathan Perkins commented on 2 expenses' },
     ];
 
@@ -373,6 +375,39 @@ describe('activityGrouping', () => {
       assert.equal(feed[0].kind, 'group');
       assert.equal(formatActivityGroupSummary(feed[0]), testCase.expectedSummary);
     }
+  });
+
+  it('keeps refund_converted distinct from refund_created and checks badge/label metadata', () => {
+    assert.equal(actionBadgeClass('refund_converted'), 'badge-accent');
+
+    const groupedRefund = groupActivities([
+      makeActivity({
+        id: 'rc-1',
+        entity_type: 'refund',
+        action: 'refund_converted',
+        created_at: isoMinutesAgo(0),
+      }),
+      makeActivity({
+        id: 'rc-2',
+        entity_type: 'expense',
+        action: 'refund_converted',
+        created_at: isoMinutesAgo(1),
+      }),
+      makeActivity({
+        id: 'cr-1',
+        entity_type: 'expense',
+        action: 'refund_created',
+        created_at: isoMinutesAgo(2),
+      }),
+    ]);
+
+    assert.equal(groupedRefund.length, 2);
+    assert.equal(groupedRefund[0].kind, 'group');
+    assert.equal(groupedRefund[0].action_bucket, 'refund_converted');
+    assert.equal(groupedRefund[0].action_label, 'refund converted');
+    assert.equal(groupedRefund[0].badge_class, 'badge-accent');
+    assert.equal(groupedRefund[1].kind, 'single');
+    assert.equal(groupedRefund[1].item.action, 'refund_created');
   });
 
   it('groups pure recurring_created bursts and preserves MCP provenance', () => {

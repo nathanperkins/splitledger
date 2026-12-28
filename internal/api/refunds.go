@@ -347,6 +347,8 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Description: "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, and involved_only filters.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpendingTrends)
+
+	s.registerConvertRefundRoutes(humaAPI)
 }
 
 func validateMonth(raw string) (string, error) {

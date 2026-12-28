@@ -509,6 +509,9 @@ func validateMetadata(meta map[string]string) (map[string]string, error) {
 		if trimmedKey == "" {
 			return nil, errors.New("metadata keys must not be empty")
 		}
+		if trimmedKey == convertedToRefundMetadataKey || trimmedKey == convertedToParentExpenseMetadataKey {
+			return nil, fmt.Errorf("metadata key %q is reserved and cannot be set manually", trimmedKey)
+		}
 		if len(trimmedKey) > maxMetadataKeyLength {
 			return nil, fmt.Errorf("metadata key %q exceeds maximum length of %d bytes", trimmedKey, maxMetadataKeyLength)
 		}
@@ -1891,7 +1894,7 @@ func eventSortPriority(event string) int {
 		return 2
 	case "edited":
 		return 3
-	case "refund_created":
+	case "refund_created", "refund_converted":
 		return 4
 	case "refund_confirmed":
 		return 5
@@ -2288,7 +2291,7 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		}
 		summary := a.Summary
 		switch a.Action {
-		case "refund_created", "refund_confirmed":
+		case "refund_created", "refund_confirmed", "refund_converted":
 			parentTitle := expenseDisplayTitle(exp.Payee, exp.Description)
 			if strings.HasSuffix(summary, " refund on ") {
 				summary = strings.TrimSpace(summary)
@@ -2299,14 +2302,21 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 				}
 			}
 			if afterStr != "" {
-				var rs refundAuditState
+				var rs struct {
+					refundAuditState
+					SourceExpenseID string `json:"source_expense_id,omitempty"`
+					IsSettled       bool   `json:"is_settled,omitempty"`
+					UsedMinimalForm bool   `json:"used_minimal_form,omitempty"`
+				}
 				if json.Unmarshal([]byte(afterStr), &rs) == nil {
-					if a.Action == "refund_created" && rs.RefundID != "" {
+					if (a.Action == "refund_created" || a.Action == "refund_converted") && rs.RefundID != "" {
 						seenRefundCreatedIDs[rs.RefundID] = true
 					}
 					if rs.AmountMinor > 0 {
 						label := "Refund"
-						if rs.Status == string(ledger.RefundPending) {
+						if a.Action == "refund_converted" {
+							label = "Converted refund"
+						} else if rs.Status == string(ledger.RefundPending) {
 							label = "Pending refund"
 						} else if a.Action == "refund_confirmed" {
 							label = "Confirmed refund"
@@ -2325,6 +2335,14 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 						} else {
 							detail = fmt.Sprintf("%s of %s on %s",
 								label, ledger.FormatMinorCurrency(rs.AmountMinor, exp.Currency), rs.RefundDate)
+						}
+						if a.Action == "refund_converted" {
+							if rs.IsSettled {
+								detail += " · historical snapshots swapped in place"
+							}
+							if rs.UsedMinimalForm {
+								detail += " · minimal net-transfer form"
+							}
 						}
 					}
 				}

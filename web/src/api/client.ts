@@ -16,6 +16,9 @@ type RawGroupSuggestionsResponse = components['schemas']['GroupSuggestionsRespon
 type RawCreateSettlementResponse = components['schemas']['CreateSettlementOutputBody'];
 type RawRefundDTO = components['schemas']['RefundDTO'];
 type RawRefundableItemDTO = components['schemas']['RefundableItemDTO'];
+type RawConvertRefundCandidateDTO = components['schemas']['ConvertRefundCandidateDTO'];
+type RawConvertRefundCandidatesResponse = components['schemas']['ConvertRefundCandidatesResponse'];
+type RawConvertExpenseToRefundResponse = components['schemas']['ConvertExpenseToRefundResponse'];
 type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
 type RawSpendingItemDTO = components['schemas']['SpendingItemDTO'];
 type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
@@ -301,6 +304,31 @@ export type RefundDTO = Omit<RawRefundDTO, 'refunded_items'> & {
 export type RefundableItemDTO = Omit<RawRefundableItemDTO, 'assigned_user_ids'> & {
   assigned_user_ids: string[];
 };
+export type ConvertRefundCandidateDTO = Omit<
+  RawConvertRefundCandidateDTO,
+  'warnings' | 'signals'
+> & {
+  warnings: string[];
+  signals: string[];
+};
+export type ConvertRefundCandidatesResponse = Omit<
+  RawConvertRefundCandidatesResponse,
+  'reverse_ineligible_reasons' | 'candidates'
+> & {
+  reverse_ineligible_reasons: string[];
+  candidates: ConvertRefundCandidateDTO[];
+};
+export type ConvertExpenseToRefundResponse = Omit<
+  RawConvertExpenseToRefundResponse,
+  'refund' | 'credited_by_user' | 'checkpoint_ids' | 'warnings'
+> & {
+  refund?: RefundDTO;
+  credited_by_user: Record<string, number>;
+  checkpoint_ids: string[];
+  warnings: string[];
+};
+export type ConvertExpenseToRefundInput =
+  components['schemas']['ConvertExpenseToRefundInputBody'];
 export type SpendingItemDTO = Omit<RawSpendingItemDTO, 'tags'> & {
   tags: string[];
 };
@@ -1213,6 +1241,57 @@ export const api = {
         { method: 'POST' },
       ),
     ),
+
+  listConvertToRefundCandidates: async (
+    groupId: string,
+    expenseId: string,
+    params: { q?: string; oppositePayer?: boolean; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<ConvertRefundCandidatesResponse> => {
+    const qs = new URLSearchParams();
+    if (params.q && params.q.trim()) {
+      qs.set('q', params.q.trim());
+    }
+    if (params.oppositePayer !== undefined) {
+      qs.set('opposite_payer', String(params.oppositePayer));
+    }
+    if (params.limit && params.limit > 0) {
+      qs.set('limit', String(params.limit));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const raw = await request<RawConvertRefundCandidatesResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}/convert-to-refund/candidates${suffix}`,
+      { signal },
+    );
+    return {
+      ...raw,
+      reverse_ineligible_reasons: raw.reverse_ineligible_reasons ?? [],
+      candidates: (raw.candidates ?? []).map((c) => ({
+        ...c,
+        warnings: c.warnings ?? [],
+        signals: c.signals ?? [],
+      })),
+    };
+  },
+
+  convertExpenseToRefund: async (
+    groupId: string,
+    expenseId: string,
+    body: ConvertExpenseToRefundInput,
+    signal?: AbortSignal,
+  ): Promise<ConvertExpenseToRefundResponse> => {
+    const raw = await request<RawConvertExpenseToRefundResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}/convert-to-refund`,
+      { method: 'POST', body, signal },
+    );
+    return {
+      ...raw,
+      refund: raw.refund ? normRefund(raw.refund) : undefined,
+      credited_by_user: raw.credited_by_user ?? {},
+      checkpoint_ids: raw.checkpoint_ids ?? [],
+      warnings: raw.warnings ?? [],
+    };
+  },
 
   getSpending: async (
     groupId: string,
