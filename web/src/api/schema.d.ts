@@ -1754,6 +1754,8 @@ export interface components {
             };
             /** @description Optional local:// receipt attachment URI */
             receipt_uri?: string;
+            /** @description Optional ordered local:// receipt attachment URIs (max 10; page 1 syncs to receipt_uri) */
+            receipt_uris?: string[] | null;
             /**
              * @description Recurrence cadence when repeat_monthly is true (defaults to monthly)
              * @enum {string}
@@ -2143,6 +2145,7 @@ export interface components {
             paid_by_user_id: string;
             payee: string;
             reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+            receipt_attachments: components["schemas"]["ReceiptAttachmentDTO"][] | null;
             receipt_uri?: string;
             recurring_rule_id?: string;
             refundable_items: components["schemas"]["RefundableItemDTO"][] | null;
@@ -2192,6 +2195,7 @@ export interface components {
                 [key: string]: number;
             };
             receipt_uri?: string;
+            receipt_uris?: string[] | null;
             shares?: {
                 [key: string]: number;
             };
@@ -2981,6 +2985,14 @@ export interface components {
             entity_id: string;
             entity_type: string;
             reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+        };
+        ReceiptAttachmentDTO: {
+            attachment_id: string;
+            content_type: string;
+            preview_url: string;
+            receipt_uri: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         ReceiptConfigOutputBody: {
             /**

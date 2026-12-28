@@ -7,6 +7,7 @@ import {
   type ExpenseEditFields,
   type GroupDetailDTO,
   type GroupMemberDTO,
+  type ReceiptAttachmentDTO,
   type RecurringRuleDTO,
 } from '../api/client';
 import {
@@ -257,6 +258,39 @@ function buildEditPayload(
   };
 }
 
+function isPdfReceiptAtt(att: {
+  content_type?: string;
+  attachment_id?: string;
+  receipt_uri?: string;
+}): boolean {
+  return (
+    att.content_type === 'application/pdf' ||
+    (att.attachment_id ?? '').toLowerCase().endsWith('.pdf') ||
+    (att.receipt_uri ?? '').toLowerCase().endsWith('.pdf')
+  );
+}
+
+function normalizeReceiptAttachments(detail: ExpenseDetailDTO): ReceiptAttachmentDTO[] {
+  if (detail.receipt_attachments && detail.receipt_attachments.length > 0) {
+    return detail.receipt_attachments;
+  }
+  const fallbackUrl = receiptPreviewUrl(detail.receipt_uri);
+  if (detail.receipt_uri && fallbackUrl) {
+    return [
+      {
+        attachment_id: detail.receipt_uri.split('/').pop() ?? detail.receipt_uri,
+        receipt_uri: detail.receipt_uri,
+        preview_url: fallbackUrl,
+        content_type: detail.receipt_uri.toLowerCase().endsWith('.pdf')
+          ? 'application/pdf'
+          : 'image/jpeg',
+        size_bytes: 0,
+      },
+    ];
+  }
+  return [];
+}
+
 function formatNameList(names: string[], max = 3): string {
   if (names.length <= max) {
     return names.join(', ');
@@ -392,7 +426,8 @@ export function ItemDetailView({
   const [addRefundOpen, setAddRefundOpen] = useState(false);
   const [convertToRefundOpen, setConvertToRefundOpen] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
-  const [receiptImgError, setReceiptImgError] = useState(false);
+  const [receiptModalIdx, setReceiptModalIdx] = useState(0);
+  const [failedAttachmentIds, setFailedAttachmentIds] = useState<Record<string, boolean>>({});
   const [mutatingRefundIds, setMutatingRefundIds] = useState<Set<string>>(() => new Set());
   const mutatingRefundIdsRef = useRef<Set<string>>(new Set());
   const [pendingDeleteRefund, setPendingDeleteRefund] = useState<
@@ -443,7 +478,8 @@ export function ItemDetailView({
     setRecurringPickerOpen(false);
     setLastLinkedRule(null);
     setReceiptModalOpen(false);
-    setReceiptImgError(false);
+    setReceiptModalIdx(0);
+    setFailedAttachmentIds({});
     setActionError('');
     setCommentText('');
     api
@@ -468,8 +504,9 @@ export function ItemDetailView({
   }, [groupId, expenseId]);
 
   useEffect(() => {
-    setReceiptImgError(false);
-  }, [detail?.receipt_uri, detail?.deleted_at]);
+    setFailedAttachmentIds({});
+    setReceiptModalIdx(0);
+  }, [detail?.receipt_uri, detail?.receipt_attachments?.length, detail?.deleted_at]);
 
   const serializeExpenseEditForm = (vals: {
     payee: string;
@@ -1922,49 +1959,119 @@ export function ItemDetailView({
         )}
 
         {(() => {
-          const previewUrl = receiptPreviewUrl(detail.receipt_uri);
-          if (!previewUrl) {
+          const rawAtts = normalizeReceiptAttachments(detail);
+          if (rawAtts.length === 0) {
             return null;
           }
+          const isPdfAtt = isPdfReceiptAtt;
+          const attUrl = (att: ReceiptAttachmentDTO) =>
+            att.preview_url.startsWith('/api/attachments/')
+              ? att.preview_url
+              : receiptPreviewUrl(att.receipt_uri);
+          const imageAtts = rawAtts.filter((a) => !isPdfAtt(a));
+          const heading =
+            rawAtts.length > 1
+              ? `Receipts (${rawAtts.length})`
+              : isPdfAtt(rawAtts[0])
+                ? 'Receipt PDF'
+                : 'Receipt Photo';
+          const singleUrl = rawAtts.length === 1 ? attUrl(rawAtts[0]) : null;
           return (
             <section className="detail-receipt-section" aria-labelledby="detail-receipt-heading">
               <div className="flex-between">
                 <h3 id="detail-receipt-heading" className="history-heading">
-                  Receipt Photo
+                  {heading}
                 </h3>
-                {!receiptImgError && !isDeleted && (
-                  <a
-                    href={previewUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hint"
-                  >
-                    Open full image ↗
-                  </a>
-                )}
+                {rawAtts.length === 1 &&
+                  singleUrl &&
+                  !isPdfAtt(rawAtts[0]) &&
+                  !failedAttachmentIds[rawAtts[0].attachment_id] &&
+                  !isDeleted && (
+                    <a
+                      href={singleUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hint"
+                    >
+                      Open full image ↗
+                    </a>
+                  )}
               </div>
-              {receiptImgError || isDeleted ? (
+              {isDeleted ? (
                 <div className="alert" role="status">
-                  Receipt image unavailable{isDeleted ? ' (expense is deleted).' : '.'}
+                  Receipt unavailable (expense is deleted).
                 </div>
               ) : (
-                <div className="detail-receipt-row">
-                  <button
-                    type="button"
-                    className="detail-receipt-thumb-btn"
-                    aria-label={`View full receipt photo for ${formatExpenseTitle(detail.payee, detail.description)}`}
-                    onClick={() => setReceiptModalOpen(true)}
-                  >
-                    <img
-                      src={previewUrl}
-                      alt={`Receipt photo for ${formatExpenseTitle(detail.payee, detail.description)}`}
-                      className="detail-receipt-thumb"
-                      onError={() => setReceiptImgError(true)}
-                    />
-                  </button>
-                  <span className="hint">
-                    Click thumbnail to inspect full receipt photo.
-                  </span>
+                <div className="form-stack">
+                  {rawAtts.map((att, idx) => {
+                    const url = attUrl(att);
+                    if (!url) {
+                      return (
+                        <div key={att.attachment_id} className="alert" role="status">
+                          Receipt unavailable.
+                        </div>
+                      );
+                    }
+                    if (isPdfAtt(att)) {
+                      return (
+                        <div key={att.attachment_id} className="receipt-pdf-card">
+                          <span className="receipt-pdf-icon" aria-hidden="true">
+                            📄
+                          </span>
+                          <div className="receipt-pdf-meta">
+                            <span className="receipt-pdf-name">
+                              {rawAtts.length > 1 ? `Page ${idx + 1} · PDF` : 'PDF Receipt'}
+                            </span>
+                            <span className="hint">{att.attachment_id}</span>
+                          </div>
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-sm"
+                          >
+                            Download PDF ↗
+                          </a>
+                        </div>
+                      );
+                    }
+                    if (failedAttachmentIds[att.attachment_id]) {
+                      return (
+                        <div key={att.attachment_id} className="alert" role="status">
+                          Receipt image unavailable.
+                        </div>
+                      );
+                    }
+                    const imgIdx = imageAtts.findIndex((a) => a.attachment_id === att.attachment_id);
+                    return (
+                      <div key={att.attachment_id} className="detail-receipt-row">
+                        <button
+                          type="button"
+                          className="detail-receipt-thumb-btn"
+                          aria-label={`View full receipt photo${rawAtts.length > 1 ? ` page ${idx + 1}` : ''} for ${formatExpenseTitle(detail.payee, detail.description)}`}
+                          onClick={() => {
+                            setReceiptModalIdx(Math.max(0, imgIdx));
+                            setReceiptModalOpen(true);
+                          }}
+                        >
+                          <img
+                            src={url}
+                            alt={`Receipt photo${rawAtts.length > 1 ? ` page ${idx + 1}` : ''} for ${formatExpenseTitle(detail.payee, detail.description)}`}
+                            className="detail-receipt-thumb"
+                            onError={() =>
+                              setFailedAttachmentIds((prev) => ({
+                                ...prev,
+                                [att.attachment_id]: true,
+                              }))
+                            }
+                          />
+                        </button>
+                        <span className="hint">
+                          {rawAtts.length > 1 ? `Page ${idx + 1} — ` : ''}Click thumbnail to inspect full receipt photo.
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -2409,37 +2516,87 @@ export function ItemDetailView({
       />
 
       {(() => {
-        const previewUrl = receiptPreviewUrl(detail.receipt_uri);
-        if (!previewUrl) {
+        const rawAtts = normalizeReceiptAttachments(detail);
+        const imageAtts = rawAtts.filter((a) => !isPdfReceiptAtt(a));
+        if (imageAtts.length === 0) {
           return null;
         }
+        const safeIdx = Math.min(receiptModalIdx, imageAtts.length - 1);
+        const activeImg = imageAtts[safeIdx];
+        const previewUrl = activeImg.preview_url.startsWith('/api/attachments/')
+          ? activeImg.preview_url
+          : receiptPreviewUrl(activeImg.receipt_uri);
+        const activeFailed = !previewUrl || Boolean(failedAttachmentIds[activeImg.attachment_id]);
         return (
           <ModalDialog
-            open={receiptModalOpen && !receiptImgError && !isDeleted}
+            open={receiptModalOpen && !isDeleted && (imageAtts.length > 1 || !activeFailed)}
             onClose={() => setReceiptModalOpen(false)}
-            title="Receipt Photo"
+            title={
+              imageAtts.length > 1
+                ? `Receipt Photo (Image ${safeIdx + 1} of ${imageAtts.length})`
+                : 'Receipt Photo'
+            }
             subtitle={formatExpenseTitle(detail.payee, detail.description)}
             xl
           >
             <div className="form-stack">
-              <img
-                src={previewUrl}
-                alt={`Full receipt photo for ${formatExpenseTitle(detail.payee, detail.description)}`}
-                className="detail-receipt-full-img"
-                onError={() => {
-                  setReceiptImgError(true);
-                  setReceiptModalOpen(false);
-                }}
-              />
+              {activeFailed || !previewUrl ? (
+                <div className="alert" role="status">
+                  Receipt image unavailable for image {safeIdx + 1}.
+                </div>
+              ) : (
+                <img
+                  key={activeImg.attachment_id}
+                  src={previewUrl}
+                  alt={`Full receipt photo${imageAtts.length > 1 ? ` ${safeIdx + 1} of ${imageAtts.length}` : ''} for ${formatExpenseTitle(detail.payee, detail.description)}`}
+                  className="detail-receipt-full-img"
+                  onError={() => {
+                    setFailedAttachmentIds((prev) => ({
+                      ...prev,
+                      [activeImg.attachment_id]: true,
+                    }));
+                    if (imageAtts.length <= 1) {
+                      setReceiptModalOpen(false);
+                    }
+                  }}
+                />
+              )}
               <div className="form-actions">
-                <a
-                  href={previewUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn"
-                >
-                  Open in new tab ↗
-                </a>
+                {imageAtts.length > 1 && (
+                  <div className="flex-wrap" style={{ marginInlineEnd: 'auto' }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={safeIdx <= 0}
+                      onClick={() => setReceiptModalIdx((i) => Math.max(0, i - 1))}
+                    >
+                      ← Prev
+                    </button>
+                    <span className="hint mono" aria-live="polite">
+                      Image {safeIdx + 1} of {imageAtts.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={safeIdx >= imageAtts.length - 1}
+                      onClick={() =>
+                        setReceiptModalIdx((i) => Math.min(imageAtts.length - 1, i + 1))
+                      }
+                    >
+                      Next →
+                    </button>
+                  </div>
+                )}
+                {!activeFailed && previewUrl && (
+                  <a
+                    href={previewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn"
+                  >
+                    Open in new tab ↗
+                  </a>
+                )}
                 <button
                   type="button"
                   className="btn btn-primary"

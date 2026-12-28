@@ -102,3 +102,112 @@ func (q *Queries) GetExpenseByReceiptURI(ctx context.Context, receiptUri sql.Nul
 	err := row.Scan(&i.ID, &i.GroupID, &i.DeletedAt)
 	return i, err
 }
+
+const deleteExpenseAttachmentsByExpense = `-- name: DeleteExpenseAttachmentsByExpense :exec
+DELETE FROM expense_attachments
+WHERE expense_id = ?
+`
+
+func (q *Queries) DeleteExpenseAttachmentsByExpense(ctx context.Context, expenseID string) error {
+	_, err := q.db.ExecContext(ctx, deleteExpenseAttachmentsByExpense, expenseID)
+	return err
+}
+
+const getExpenseByAttachmentURI = `-- name: GetExpenseByAttachmentURI :one
+SELECT e.id, e.group_id, e.deleted_at
+FROM expense_attachments ea
+JOIN expenses e ON e.id = ea.expense_id
+WHERE ea.attachment_uri = ?
+LIMIT 1
+`
+
+type GetExpenseByAttachmentURIRow struct {
+	ID        string         `json:"id"`
+	GroupID   string         `json:"group_id"`
+	DeletedAt sql.NullString `json:"deleted_at"`
+}
+
+func (q *Queries) GetExpenseByAttachmentURI(ctx context.Context, attachmentUri string) (GetExpenseByAttachmentURIRow, error) {
+	row := q.db.QueryRowContext(ctx, getExpenseByAttachmentURI, attachmentUri)
+	var i GetExpenseByAttachmentURIRow
+	err := row.Scan(&i.ID, &i.GroupID, &i.DeletedAt)
+	return i, err
+}
+
+const insertExpenseAttachment = `-- name: InsertExpenseAttachment :exec
+INSERT INTO expense_attachments (
+    expense_id, attachment_uri, position, created_at
+) VALUES (
+    ?, ?, ?, ?
+)
+`
+
+type InsertExpenseAttachmentParams struct {
+	ExpenseID     string `json:"expense_id"`
+	AttachmentUri string `json:"attachment_uri"`
+	Position      int64  `json:"position"`
+	CreatedAt     string `json:"created_at"`
+}
+
+func (q *Queries) InsertExpenseAttachment(ctx context.Context, arg InsertExpenseAttachmentParams) error {
+	_, err := q.db.ExecContext(ctx, insertExpenseAttachment,
+		arg.ExpenseID,
+		arg.AttachmentUri,
+		arg.Position,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const listExpenseAttachments = `-- name: ListExpenseAttachments :many
+SELECT
+    ea.expense_id,
+    ea.attachment_uri,
+    ea.position,
+    ea.created_at,
+    COALESCE(a.id, '') AS attachment_id,
+    COALESCE(a.content_type, '') AS content_type,
+    COALESCE(a.size_bytes, 0) AS size_bytes
+FROM expense_attachments ea
+LEFT JOIN attachments a ON a.uri = ea.attachment_uri
+WHERE ea.expense_id = ?
+ORDER BY ea.position ASC
+`
+
+type ListExpenseAttachmentsRow struct {
+	ExpenseID     string `json:"expense_id"`
+	AttachmentUri string `json:"attachment_uri"`
+	Position      int64  `json:"position"`
+	CreatedAt     string `json:"created_at"`
+	AttachmentID  string `json:"attachment_id"`
+	ContentType   string `json:"content_type"`
+	SizeBytes     int64  `json:"size_bytes"`
+}
+
+func (q *Queries) ListExpenseAttachments(ctx context.Context, expenseID string) ([]ListExpenseAttachmentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listExpenseAttachments, expenseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpenseAttachmentsRow{}
+	for rows.Next() {
+		var i ListExpenseAttachmentsRow
+		if err := rows.Scan(
+			&i.ExpenseID,
+			&i.AttachmentUri,
+			&i.Position,
+			&i.CreatedAt,
+			&i.AttachmentID,
+			&i.ContentType,
+			&i.SizeBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

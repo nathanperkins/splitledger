@@ -595,6 +595,11 @@ func TestRunAttachmentGCConservativeSafety(t *testing.T) {
 		VALUES ('e_active', 'g_gc', 'Active', '2026-12-20', 100, 'u_gc', 'equal', ?, 'u_gc', ?, ?)`, activeURI, oldStr, oldStr); err != nil {
 		t.Fatalf("insert active expense: %v", err)
 	}
+	// Page 2 attachment referenced ONLY via expense_attachments (>24h old) -> KEEP (protected).
+	page2URI := putWithTime("active_page2_keep.jpg", oldTime, true, oldStr)
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO expense_attachments (expense_id, attachment_uri, position, created_at) VALUES ('e_active', ?, 1, ?)`, page2URI, oldStr); err != nil {
+		t.Fatalf("insert page2 expense_attachment: %v", err)
+	}
 
 	// Soft-deleted expense receipt (>24h old) -> KEEP (protected, must remain restorable).
 	deletedExpURI := putWithTime("softdel_keep.jpg", oldTime, true, oldStr)
@@ -640,7 +645,7 @@ func TestRunAttachmentGCConservativeSafety(t *testing.T) {
 		t.Fatalf("insert missing-file row: %v", err)
 	}
 
-	// Missing-file DB rows that MUST be preserved: recent (#6), malformed ts (#7), and referenced (#4 protected).
+	// Missing-file DB rows that MUST be preserved: recent (#6), malformed ts (#7), and referenced (#5 protected).
 	missingRecentURI := "local://missing_recent.jpg"
 	if _, err := queries.CreateAttachment(ctx, sqlc.CreateAttachmentParams{
 		ID: "missing_recent.jpg", GroupID: "g_gc", Uri: missingRecentURI, ContentType: "image/jpeg", SizeBytes: 10, UploadedBy: "u_gc", CreatedAt: recentStr,
@@ -682,14 +687,15 @@ func TestRunAttachmentGCConservativeSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunAttachmentGC error: %v", err)
 	}
-	if res.ScannedFiles != 10 || res.DeletedFiles != 2 || res.DeletedRows != 2 ||
-		res.SkippedProtected != 4 || res.SkippedRecent != 7 || res.Errors != 0 {
+	if res.ScannedFiles != 11 || res.DeletedFiles != 2 || res.DeletedRows != 2 ||
+		res.SkippedProtected != 5 || res.SkippedRecent != 7 || res.Errors != 0 {
 		t.Fatalf("unexpected GC result: %+v", res)
 	}
 
 	for _, mustExist := range []string{
 		"avatar_keep.jpg",
 		"active_keep.jpg",
+		"active_page2_keep.jpg",
 		"softdel_keep.jpg",
 		"recent_orphan.jpg",
 		"boundary_keep.jpg",
@@ -715,7 +721,7 @@ func TestRunAttachmentGCConservativeSafety(t *testing.T) {
 			t.Errorf("expected DB row %s deleted", goneURI)
 		}
 	}
-	for _, keptURI := range []string{missingRecentURI, missingBadTSURI, missingRefURI} {
+	for _, keptURI := range []string{missingRecentURI, missingBadTSURI, missingRefURI, page2URI} {
 		if _, err := queries.GetAttachmentByURI(ctx, keptURI); err != nil {
 			t.Errorf("expected DB row %s preserved, err=%v", keptURI, err)
 		}

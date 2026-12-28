@@ -73,3 +73,17 @@ Feature: Receipt Photo Attachment & Automatic AI Extraction
     Then the receipt expense request is rejected with HTTP 422
     When "Alex" adds a negative proportional discount of "-$4.00" so items plus tax match "$40.00"
     Then the equal expense saves with status 201 and preserves 3 stored items
+
+  Scenario: Uploading a PDF receipt stores the PDF safely and extracts mock invoice details
+    Given "GEMINI_API_KEY" is not configured
+    When "Alex" uploads a receipt PDF "amazon-invoice.pdf"
+    Then the uploaded PDF is saved with content type "application/pdf" and a ".pdf" URI
+    And the parsed result includes parser mode "mock" and 1 attachment in attachments
+
+  Scenario: Uploading multiple receipt pages attaches every page to one expense
+    Given "GEMINI_API_KEY" is not configured
+    When "Alex" uploads 2 receipt photos "page1.jpg" and "page2.jpg" together
+    Then the scan returns 2 attachments in order
+    When "Alex" saves the multi-page receipt as an expense paid by "Alex"
+    Then the expense detail lists 2 receipt_attachments in order
+

@@ -27,12 +27,15 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 	"github.com/nathanperkins/splitledger/internal/receipt"
+	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 const (
-	maxReceiptUploadBytes     = 10 << 20 // 10 MiB max image bytes
-	maxMultipartOverhead      = 64 << 10 // 64 KiB framing headroom so exact 10 MiB uploads succeed
+	maxReceiptUploadBytes     = 10 << 20 // 10 MiB max per file
+	maxReceiptTotalBytes      = 14 << 20 // 14 MiB max total across multi-page upload (~18.7 MiB base64 < 20 MB Gemini inline limit)
+	maxReceiptPages           = 10
+	maxMultipartOverhead      = 256 << 10 // 256 KiB framing headroom for multi-file uploads
 	maxReceiptDimension       = 10_000
 	maxReceiptPixels          = int64(40_000_000)
 	maxConcurrentReceiptScans = 4
@@ -41,26 +44,36 @@ const (
 	maxLoggedErrorLen         = 300
 )
 
+// ReceiptAttachmentDTO describes a single stored receipt file (image or PDF).
+type ReceiptAttachmentDTO struct {
+	AttachmentID string `json:"attachment_id"`
+	ReceiptURI   string `json:"receipt_uri"`
+	PreviewURL   string `json:"preview_url"`
+	ContentType  string `json:"content_type"`
+	SizeBytes    int64  `json:"size_bytes"`
+}
+
 // ScanReceiptResponse is returned by POST /api/groups/{groupId}/receipts/scan.
 type ScanReceiptResponse struct {
-	AttachmentID         string             `json:"attachment_id"`
-	ReceiptURI           string             `json:"receipt_uri"`
-	PreviewURL           string             `json:"preview_url"`
-	ContentType          string             `json:"content_type"`
-	SizeBytes            int64              `json:"size_bytes"`
-	Merchant             string             `json:"merchant"`
-	SuggestedPayee       string             `json:"suggested_payee"`
-	SuggestedDescription string             `json:"suggested_description"`
-	Date                 string             `json:"date"`
-	Icon                 string             `json:"icon"`
-	SuggestedCategory    string             `json:"suggested_category"`
-	SuggestedTags        []string           `json:"suggested_tags"`
-	Items                []receipt.LineItem `json:"items"`
-	TaxMinor             int64              `json:"tax_minor"`
-	TipMinor             int64              `json:"tip_minor"`
-	TotalMinor           int64              `json:"total_minor"`
-	ParserMode           string             `json:"parser_mode"`
-	Warnings             []string           `json:"warnings"`
+	AttachmentID         string                 `json:"attachment_id"`
+	ReceiptURI           string                 `json:"receipt_uri"`
+	PreviewURL           string                 `json:"preview_url"`
+	ContentType          string                 `json:"content_type"`
+	SizeBytes            int64                  `json:"size_bytes"`
+	Attachments          []ReceiptAttachmentDTO `json:"attachments"`
+	Merchant             string                 `json:"merchant"`
+	SuggestedPayee       string                 `json:"suggested_payee"`
+	SuggestedDescription string                 `json:"suggested_description"`
+	Date                 string                 `json:"date"`
+	Icon                 string                 `json:"icon"`
+	SuggestedCategory    string                 `json:"suggested_category"`
+	SuggestedTags        []string               `json:"suggested_tags"`
+	Items                []receipt.LineItem     `json:"items"`
+	TaxMinor             int64                  `json:"tax_minor"`
+	TipMinor             int64                  `json:"tip_minor"`
+	TotalMinor           int64                  `json:"total_minor"`
+	ParserMode           string                 `json:"parser_mode"`
+	Warnings             []string               `json:"warnings"`
 }
 
 type modeAwareReceiptExtractor interface {
@@ -147,17 +160,22 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxReceiptUploadBytes+maxMultipartOverhead)
+	r.Body = http.MaxBytesReader(w, r.Body, maxReceiptTotalBytes+maxMultipartOverhead)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		writeProblemError(w, http.StatusBadRequest, "expected multipart/form-data upload with a \"file\" field")
 		return
 	}
 
+	type uploadedReceiptFile struct {
+		data         []byte
+		filenameHint string
+		sniffedType  string
+		ext          string
+	}
 	var (
-		data            []byte
-		filenameHint    string
-		foundFile       bool
+		uploaded        []uploadedReceiptFile
+		totalBytes      int64
 		allowGemini     = true
 		seenAllowGemini bool
 	)
@@ -170,7 +188,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		if partErr != nil {
 			var maxErr *http.MaxBytesError
 			if errors.As(partErr, &maxErr) {
-				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt image exceeds 10 MiB limit")
+				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 25 MiB total limit")
 				return
 			}
 			writeProblemError(w, http.StatusBadRequest, "malformed multipart upload")
@@ -178,12 +196,14 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		}
 
 		switch part.FormName() {
-		case "file":
-			if foundFile {
+		case "file", "files":
+			if len(uploaded) >= maxReceiptPages {
 				_, _ = io.Copy(io.Discard, part)
 				_ = part.Close()
-				continue
+				writeProblemError(w, http.StatusUnprocessableEntity, "maximum 10 files per receipt scan")
+				return
 			}
+			var filenameHint string
 			if rawName := part.FileName(); rawName != "" {
 				filenameHint = filepath.Base(rawName)
 			}
@@ -192,15 +212,27 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			if readErr != nil {
 				var maxErr *http.MaxBytesError
 				if errors.As(readErr, &maxErr) {
-					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt image exceeds 10 MiB limit")
+					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 25 MiB total limit")
 					return
 				}
 				log.Printf("read uploaded receipt failed: %v", truncateForLog(readErr.Error()))
 				writeProblemError(w, http.StatusBadRequest, "failed to read uploaded file")
 				return
 			}
-			data = buf
-			foundFile = true
+			if len(buf) == 0 {
+				writeProblemError(w, http.StatusUnprocessableEntity, "uploaded file is empty")
+				return
+			}
+			if len(buf) > maxReceiptUploadBytes {
+				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt file exceeds 10 MiB limit")
+				return
+			}
+			totalBytes += int64(len(buf))
+			if totalBytes > maxReceiptTotalBytes {
+				writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 25 MiB total limit")
+				return
+			}
+			uploaded = append(uploaded, uploadedReceiptFile{data: buf, filenameHint: filenameHint})
 
 		case "allow_gemini":
 			if seenAllowGemini {
@@ -215,7 +247,7 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 			if readErr != nil {
 				var maxErr *http.MaxBytesError
 				if errors.As(readErr, &maxErr) {
-					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt image exceeds 10 MiB limit")
+					writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt upload exceeds 25 MiB total limit")
 					return
 				}
 				writeProblemError(w, http.StatusBadRequest, "invalid allow_gemini field")
@@ -241,23 +273,25 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !foundFile {
+	if len(uploaded) == 0 {
 		writeProblemError(w, http.StatusBadRequest, "missing multipart file field \"file\"")
 		return
 	}
-	if len(data) == 0 {
-		writeProblemError(w, http.StatusUnprocessableEntity, "uploaded file is empty")
-		return
-	}
-	if len(data) > maxReceiptUploadBytes {
-		writeProblemError(w, http.StatusRequestEntityTooLarge, "receipt image exceeds 10 MiB limit")
-		return
-	}
 
-	sniffedType, ext, imgStatus, imgErrMsg := validateReceiptImage(data)
-	if imgStatus != 0 {
-		writeProblemError(w, imgStatus, imgErrMsg)
-		return
+	pages := make([]receipt.Page, len(uploaded))
+	for i := range uploaded {
+		sniffedType, ext, fileStatus, fileErrMsg := validateReceiptFile(uploaded[i].data, uploaded[i].filenameHint)
+		if fileStatus != 0 {
+			writeProblemError(w, fileStatus, fileErrMsg)
+			return
+		}
+		uploaded[i].sniffedType = sniffedType
+		uploaded[i].ext = ext
+		pages[i] = receipt.Page{
+			Data:        uploaded[i].data,
+			ContentType: sniffedType,
+			Filename:    uploaded[i].filenameHint,
+		}
 	}
 
 	var (
@@ -266,11 +300,11 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 	)
 	if allowGemini {
 		// Pre-check upload quota and storage budget before burning Gemini tokens.
-		if status, msg := s.checkAttachmentStorageCap(int64(len(data))); status != 0 {
+		if status, msg := s.checkAttachmentStorageCap(totalBytes); status != 0 {
 			writeProblemError(w, status, msg)
 			return
 		}
-		if allowed, reason, retrySec := s.uploadQuota.check(user.ID, int64(len(data))); !allowed {
+		if allowed, reason, retrySec := s.uploadQuota.check(user.ID, totalBytes); !allowed {
 			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
 			writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
 			return
@@ -314,9 +348,10 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 
 			// Run extraction before persisting so client cancellations never leave orphan blobs or DB rows.
 			extracted, err = extractor.Extract(r.Context(), receipt.ExtractRequest{
-				Data:            data,
-				ContentType:     sniffedType,
-				Filename:        filenameHint,
+				Data:            pages[0].Data,
+				ContentType:     pages[0].ContentType,
+				Filename:        pages[0].Filename,
+				Pages:           pages,
 				MerchantHistory: history,
 				Categories:      groupCats,
 			})
@@ -364,47 +399,72 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if status, msg := s.checkAttachmentStorageCap(int64(len(data))); status != 0 {
+	if status, msg := s.checkAttachmentStorageCap(totalBytes); status != 0 {
 		writeProblemError(w, status, msg)
 		return
 	}
-	if allowed, reason, retrySec := s.uploadQuota.allow(user.ID, int64(len(data))); !allowed {
+	if allowed, reason, retrySec := s.uploadQuota.allow(user.ID, totalBytes); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
 		writeProblemError(w, http.StatusTooManyRequests, uploadQuotaMessage(reason))
 		return
 	}
 
-	attachmentID := db.NewID() + ext
-	uri, err := s.deps.Storage.Put(r.Context(), attachmentID, data)
-	if err != nil {
-		log.Printf("store receipt attachment failed: %s", truncateForLog(err.Error()))
-		writeProblemError(w, http.StatusInternalServerError, "failed to store receipt image")
-		return
-	}
-
-	if _, err := s.deps.Queries.CreateAttachment(r.Context(), sqlc.CreateAttachmentParams{
-		ID:          attachmentID,
-		GroupID:     group.ID,
-		Uri:         uri,
-		ContentType: sniffedType,
-		SizeBytes:   int64(len(data)),
-		UploadedBy:  user.ID,
-		CreatedAt:   db.NowRFC3339(),
-	}); err != nil {
-		if delErr := s.deps.Storage.Delete(context.Background(), uri); delErr != nil {
-			log.Printf("cleanup orphan receipt %q failed after DB error: %s", uri, truncateForLog(delErr.Error()))
+	attachments := make([]ReceiptAttachmentDTO, 0, len(uploaded))
+	rollbackAttachments := func() {
+		for _, att := range attachments {
+			if err := s.deps.Queries.DeleteAttachmentByURI(context.Background(), att.ReceiptURI); err != nil {
+				log.Printf("cleanup attachment row %q failed: %s", att.ReceiptURI, truncateForLog(err.Error()))
+			}
+			if delErr := s.deps.Storage.Delete(context.Background(), att.ReceiptURI); delErr != nil {
+				log.Printf("cleanup orphan receipt %q failed: %s", att.ReceiptURI, truncateForLog(delErr.Error()))
+			}
 		}
-		log.Printf("insert attachment metadata failed: %s", truncateForLog(err.Error()))
-		writeProblemError(w, http.StatusInternalServerError, "failed to save receipt attachment metadata")
-		return
 	}
 
+	nowStr := db.NowRFC3339()
+	for _, f := range uploaded {
+		attachmentID := db.NewID() + f.ext
+		uri, err := s.deps.Storage.Put(r.Context(), attachmentID, f.data)
+		if err != nil {
+			rollbackAttachments()
+			log.Printf("store receipt attachment failed: %s", truncateForLog(err.Error()))
+			writeProblemError(w, http.StatusInternalServerError, "failed to store receipt file")
+			return
+		}
+		if _, err := s.deps.Queries.CreateAttachment(r.Context(), sqlc.CreateAttachmentParams{
+			ID:          attachmentID,
+			GroupID:     group.ID,
+			Uri:         uri,
+			ContentType: f.sniffedType,
+			SizeBytes:   int64(len(f.data)),
+			UploadedBy:  user.ID,
+			CreatedAt:   nowStr,
+		}); err != nil {
+			if delErr := s.deps.Storage.Delete(context.Background(), uri); delErr != nil {
+				log.Printf("cleanup orphan receipt %q failed after DB error: %s", uri, truncateForLog(delErr.Error()))
+			}
+			rollbackAttachments()
+			log.Printf("insert attachment metadata failed: %s", truncateForLog(err.Error()))
+			writeProblemError(w, http.StatusInternalServerError, "failed to save receipt attachment metadata")
+			return
+		}
+		attachments = append(attachments, ReceiptAttachmentDTO{
+			AttachmentID: attachmentID,
+			ReceiptURI:   uri,
+			PreviewURL:   "/api/attachments/" + attachmentID,
+			ContentType:  f.sniffedType,
+			SizeBytes:    int64(len(f.data)),
+		})
+	}
+
+	primary := attachments[0]
 	resp := ScanReceiptResponse{
-		AttachmentID:         attachmentID,
-		ReceiptURI:           uri,
-		PreviewURL:           "/api/attachments/" + attachmentID,
-		ContentType:          sniffedType,
-		SizeBytes:            int64(len(data)),
+		AttachmentID:         primary.AttachmentID,
+		ReceiptURI:           primary.ReceiptURI,
+		PreviewURL:           primary.PreviewURL,
+		ContentType:          primary.ContentType,
+		SizeBytes:            primary.SizeBytes,
+		Attachments:          attachments,
 		Merchant:             extracted.Merchant,
 		SuggestedPayee:       extracted.Merchant,
 		SuggestedDescription: "",
@@ -425,6 +485,26 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		log.Printf("encode scan receipt response failed: %s", truncateForLog(err.Error()))
 	}
+}
+
+func validateReceiptFile(data []byte, filenameHint string) (mime, ext string, errStatus int, errMsg string) {
+	mime, ext, status, msg := validateReceiptImage(data)
+	if status == 0 {
+		return mime, ext, 0, ""
+	}
+	if status == http.StatusUnprocessableEntity {
+		return "", "", status, msg
+	}
+	if statement.IsPDFBytes(data) {
+		if err := statement.ValidatePDFSafety(data); err != nil {
+			return "", "", http.StatusUnprocessableEntity, err.Error()
+		}
+		return "application/pdf", ".pdf", 0, ""
+	}
+	if strings.HasSuffix(strings.ToLower(filenameHint), ".pdf") {
+		return "", "", http.StatusUnprocessableEntity, statement.ErrInvalidPDF.Error()
+	}
+	return "", "", status, "unsupported file type: only JPEG, PNG, WebP images and PDF files are allowed"
 }
 
 func validateReceiptImage(data []byte) (mime, ext string, errStatus int, errMsg string) {
@@ -523,12 +603,9 @@ func truncateForLog(s string) string {
 	return s[:cut] + "...(truncated)"
 }
 
-func verifyReceiptURIForGroupTx(ctx context.Context, q *sqlc.Queries, groupID, rawURI, currentExpenseURI string) error {
+func verifyReceiptURIForGroupTx(ctx context.Context, q *sqlc.Queries, groupID, rawURI, currentExpenseID string) error {
 	if _, err := storage.ParseLocalURI(rawURI); err != nil {
 		return huma.Error422UnprocessableEntity(err.Error())
-	}
-	if currentExpenseURI != "" && rawURI == currentExpenseURI {
-		return nil
 	}
 	att, err := q.GetAttachmentByURI(ctx, rawURI)
 	if err != nil {
@@ -540,10 +617,70 @@ func verifyReceiptURIForGroupTx(ctx context.Context, q *sqlc.Queries, groupID, r
 	if att.GroupID != groupID {
 		return huma.Error403Forbidden("receipt_uri belongs to another group")
 	}
-	if _, err := q.GetExpenseByReceiptURI(ctx, sql.NullString{String: rawURI, Valid: true}); err == nil {
-		return huma.Error409Conflict("receipt_uri is already attached to another expense")
+	if expRow, err := q.GetExpenseByReceiptURI(ctx, sql.NullString{String: rawURI, Valid: true}); err == nil {
+		if currentExpenseID == "" || expRow.ID != currentExpenseID {
+			return huma.Error409Conflict("receipt_uri is already attached to another expense")
+		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if eaRow, err := q.GetExpenseByAttachmentURI(ctx, rawURI); err == nil {
+		if currentExpenseID == "" || eaRow.ID != currentExpenseID {
+			return huma.Error409Conflict("receipt_uri is already attached to another expense")
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return nil
+}
+
+// resolveExpenseReceiptURIs normalizes and deduplicates receipt URIs (max 10) preserving order.
+// When listURIs is non-nil (even empty), it takes precedence; otherwise legacyURI is used.
+func resolveExpenseReceiptURIs(legacyURI string, listURIs []string, hasList bool) ([]string, error) {
+	var raw []string
+	if hasList {
+		raw = listURIs
+	} else if trimmed := strings.TrimSpace(legacyURI); trimmed != "" {
+		raw = []string{trimmed}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, r := range raw {
+		u := strings.TrimSpace(r)
+		if u == "" {
+			continue
+		}
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		if len(out) >= maxReceiptPages {
+			return nil, huma.Error422UnprocessableEntity("maximum 10 receipt attachments per expense")
+		}
+		seen[u] = struct{}{}
+		out = append(out, u)
+	}
+	return out, nil
+}
+
+func syncExpenseAttachmentsTx(ctx context.Context, q *sqlc.Queries, expenseID string, uris []string, now string) error {
+	if err := q.DeleteExpenseAttachmentsByExpense(ctx, expenseID); err != nil {
+		return err
+	}
+	for i, u := range uris {
+		if err := q.InsertExpenseAttachment(ctx, sqlc.InsertExpenseAttachmentParams{
+			ExpenseID:     expenseID,
+			AttachmentUri: u,
+			Position:      int64(i),
+			CreatedAt:     now,
+		}); err != nil {
+			if isSQLiteUniqueConstraintError(err) {
+				return huma.Error409Conflict("receipt_uri is already attached to another expense")
+			}
+			return err
+		}
 	}
 	return nil
 }

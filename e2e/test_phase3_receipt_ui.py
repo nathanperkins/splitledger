@@ -149,8 +149,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         # Let rAF initial focus settle before verifying hidden input geometry & capturing screenshot.
         page.wait_for_timeout(120)
         file_input = dialog.locator('input[type="file"][name="receipt"]')
-        assert file_input.get_attribute("accept") == "image/jpeg,image/png,image/webp"
-        assert file_input.get_attribute("capture") == "environment"
+        assert file_input.get_attribute("accept") == "image/jpeg,image/png,image/webp,application/pdf,.pdf"
+        assert file_input.get_attribute("capture") is None
+        assert file_input.get_attribute("multiple") is not None
         box = file_input.bounding_box()
         assert box is not None and box["width"] <= 2 and box["height"] <= 2, (
             f"Expected permanently clipped sr-only file input, got bounding box {box}"

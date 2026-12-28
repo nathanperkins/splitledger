@@ -6,6 +6,7 @@ import {
   type ExpenseDetailDTO,
   type ExpenseEditFields,
   type GroupDetailDTO,
+  type ReceiptAttachmentDTO,
   type ReceiptConfigDTO,
   type ScanReceiptResponse,
 } from '../api/client';
@@ -65,7 +66,34 @@ interface ScanReceiptDialogProps {
   currentUserId: string;
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
-  onCreated: () => void;
+  onCreated: (opts?: { keepOpen?: boolean }) => void;
+}
+
+const MAX_RECEIPT_FILES = 10;
+
+function isPdfFile(file: File): boolean {
+  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+}
+
+function isPdfAttachment(att: { content_type?: string; attachment_id?: string; receipt_uri?: string }): boolean {
+  return (
+    att.content_type === 'application/pdf' ||
+    (att.attachment_id ?? '').toLowerCase().endsWith('.pdf') ||
+    (att.receipt_uri ?? '').toLowerCase().endsWith('.pdf')
+  );
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '';
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${Math.round(bytes / 1024)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 interface DraftReceiptItem {
@@ -145,7 +173,7 @@ export function ScanReceiptDialog({
         }
       }}
       title="Scan Receipt"
-      subtitle="Upload or snap a receipt — SplitLedger parses items with Gemini and attaches the receipt automatically"
+      subtitle="Upload photos or PDFs — SplitLedger parses items with Gemini and attaches every page automatically"
       xl
     >
       <ScanReceiptFlow
@@ -202,7 +230,7 @@ function ScanReceiptFlow({
   onDiscard: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onSavingChange: (saving: boolean) => void;
-  onCreated: () => void;
+  onCreated: (opts?: { keepOpen?: boolean }) => void;
 }) {
   const fileInputId = useId();
   const idPrefix = useId();
@@ -218,11 +246,17 @@ function ScanReceiptFlow({
   const [receiptConfig, setReceiptConfig] = useState<ReceiptConfigDTO | null>(null);
   const [receiptConfigStatus, setReceiptConfigStatus] = useState<'loading' | 'ready' | 'error'>('loading');
 
+  const [stagedFiles, setStagedFiles] = useState<File[]>([]);
+  const [multiMode, setMultiMode] = useState<'multipage' | 'queue'>('multipage');
+  const [queueFiles, setQueueFiles] = useState<File[]>([]);
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [activePageIdx, setActivePageIdx] = useState(0);
+  const [failedPages, setFailedPages] = useState<Record<string, boolean>>({});
+
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
   const [scan, setScan] = useState<ScanReceiptResponse | null>(null);
-  const [previewFailed, setPreviewFailed] = useState(false);
 
   const [payee, setPayee] = useState('');
   const [description, setDescription] = useState('');
@@ -378,8 +412,8 @@ function ScanReceiptFlow({
     }) !== initialFormSnapshot;
 
   useEffect(() => {
-    onDirtyChange(scan !== null || hasManualEdits);
-  }, [scan, hasManualEdits, onDirtyChange]);
+    onDirtyChange(scan !== null || stagedFiles.length > 0 || queueFiles.length > 0 || hasManualEdits);
+  }, [scan, stagedFiles.length, queueFiles.length, hasManualEdits, onDirtyChange]);
 
   useEffect(() => {
     onSavingChange(saving);
@@ -405,7 +439,10 @@ function ScanReceiptFlow({
 
   const populateFromScan = (res: ScanReceiptResponse) => {
     setScan(res);
-    setPreviewFailed(false);
+    setActivePageIdx(0);
+    setFailedPages({});
+    setMetadataPairs([]);
+    setAutoSwitchNote('');
     setPaidBy(currentUserId);
     // Always default to the group's default split mode while keeping extracted line items stored.
     setSplitDraft(buildGroupDefaultSplitDraft(group));
@@ -468,8 +505,8 @@ function ScanReceiptFlow({
     );
   };
 
-  const handleFileSelected = async (file: File | null | undefined) => {
-    if (!file || scanningRef.current || savingRef.current) {
+  const scanFiles = async (files: File[]) => {
+    if (files.length === 0 || scanningRef.current || savingRef.current) {
       return;
     }
     const targetGroupId = group.id;
@@ -483,7 +520,7 @@ function ScanReceiptFlow({
     setScanError('');
     setSubmitError('');
     try {
-      const res = await api.scanReceipt(targetGroupId, file, {
+      const res = await api.scanReceipt(targetGroupId, files, {
         signal: controller.signal,
       });
       if (
@@ -503,7 +540,7 @@ function ScanReceiptFlow({
         return;
       }
       setScanError(
-        err instanceof Error ? err.message : 'Failed to upload receipt photo.',
+        err instanceof Error ? err.message : 'Failed to upload receipt file.',
       );
     } finally {
       if (
@@ -517,6 +554,88 @@ function ScanReceiptFlow({
         }
       }
     }
+  };
+
+  const handleFilesSelected = (fileList: FileList | File[] | null | undefined) => {
+    if (!fileList || scanningRef.current || savingRef.current) {
+      return;
+    }
+    const arr = Array.from(fileList);
+    if (arr.length === 0) {
+      return;
+    }
+    if (arr.length > MAX_RECEIPT_FILES) {
+      setScanError(`Please choose at most ${MAX_RECEIPT_FILES} files at a time.`);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      return;
+    }
+    if (arr.length === 1 || scan !== null) {
+      setStagedFiles([]);
+      void scanFiles(arr);
+      return;
+    }
+    setScanError('');
+    setStagedFiles(arr);
+    setMultiMode(arr.every(isPdfFile) ? 'queue' : 'multipage');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleStartStaged = () => {
+    if (stagedFiles.length === 0 || scanningRef.current || savingRef.current) {
+      return;
+    }
+    if (multiMode === 'multipage' || stagedFiles.length === 1) {
+      const toScan = stagedFiles.slice();
+      setStagedFiles([]);
+      setQueueFiles([]);
+      setQueueIndex(0);
+      void scanFiles(toScan);
+      return;
+    }
+    const q = stagedFiles.slice();
+    setStagedFiles([]);
+    setQueueFiles(q);
+    setQueueIndex(0);
+    void scanFiles([q[0]]);
+  };
+
+  const advanceQueue = (action: 'saved' | 'skipped') => {
+    replaceAbortRef.current?.abort();
+    replaceAbortRef.current = null;
+    replacingRef.current = false;
+    setReplacingId(null);
+
+    const hasMore = queueFiles.length > 1 && queueIndex + 1 < queueFiles.length;
+    if (!hasMore) {
+      setQueueFiles([]);
+      setQueueIndex(0);
+      onDirtyChange(false);
+      onSavingChange(false);
+      if (action === 'saved') {
+        onCreated();
+      } else {
+        onDiscard();
+      }
+      return;
+    }
+    if (action === 'saved') {
+      onCreated({ keepOpen: true });
+    }
+    const nextIdx = queueIndex + 1;
+    setQueueIndex(nextIdx);
+    setScan(null);
+    setReplaceState(null);
+    setActivePageIdx(0);
+    setFailedPages({});
+    setMetadataPairs([]);
+    setAutoSwitchNote('');
+    setScanError('');
+    setSubmitError('');
+    void scanFiles([queueFiles[nextIdx]]);
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -539,10 +658,7 @@ function ScanReceiptFlow({
     if (scanningRef.current || savingRef.current) {
       return;
     }
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      void handleFileSelected(file);
-    }
+    handleFilesSelected(e.dataTransfer.files);
   };
 
   const handleSplitDraftChange = (next: SplitDraftState) => {
@@ -790,10 +906,23 @@ function ScanReceiptFlow({
       !w.toLowerCase().includes('differ from printed total'),
   );
 
-  const safePreviewSrc =
-    scan && scan.preview_url.startsWith('/api/attachments/')
-      ? scan.preview_url
-      : receiptPreviewUrl(scan?.receipt_uri);
+  const scanAttachments: ReceiptAttachmentDTO[] = scan
+    ? scan.attachments && scan.attachments.length > 0
+      ? scan.attachments
+      : [
+          {
+            attachment_id: scan.attachment_id,
+            receipt_uri: scan.receipt_uri,
+            preview_url: scan.preview_url,
+            content_type: scan.receipt_uri.toLowerCase().endsWith('.pdf')
+              ? 'application/pdf'
+              : 'image/jpeg',
+            size_bytes: scan.size_bytes,
+          },
+        ]
+    : [];
+  const clampedPageIdx = Math.min(activePageIdx, Math.max(0, scanAttachments.length - 1));
+  const activeAtt = scanAttachments[clampedPageIdx] ?? null;
 
   const dupCheck = useDuplicateCheck({
     groupId: group.id,
@@ -870,6 +999,7 @@ function ScanReceiptFlow({
         metadata: compiledMeta.hasEntries ? compiledMeta.metadata : undefined,
         paid_by_user_id: paidBy,
         receipt_uri: scan.receipt_uri,
+        receipt_uris: scanAttachments.map((a) => a.receipt_uri),
         ...splitPayload,
       });
       if (
@@ -878,8 +1008,14 @@ function ScanReceiptFlow({
       ) {
         return;
       }
-      onDirtyChange(false);
-      onCreated();
+      if (queueFiles.length > 1) {
+        savingRef.current = false;
+        setSaving(false);
+        advanceQueue('saved');
+      } else {
+        onDirtyChange(false);
+        onCreated();
+      }
     } catch (err) {
       if (
         activeGroupIdRef.current === targetGroupId &&
@@ -982,6 +1118,7 @@ function ScanReceiptFlow({
       // if an existing photo is present, preserve it unless the user explicitly checks the toggle.
       if (!existing.receipt_uri) {
         patchBody.receipt_uri = scan.receipt_uri;
+        patchBody.receipt_uris = scanAttachments.map((a) => a.receipt_uri);
       }
 
       const paidByName =
@@ -1066,16 +1203,24 @@ function ScanReceiptFlow({
       const payload: ExpenseEditFields = { ...replaceState.patchBody };
       if (!replaceState.existing.receipt_uri || replaceReceiptPhoto) {
         payload.receipt_uri = scan.receipt_uri;
+        payload.receipt_uris = scanAttachments.map((a) => a.receipt_uri);
       } else {
         delete payload.receipt_uri;
+        delete payload.receipt_uris;
       }
       await api.updateExpense(targetGroupId, replaceState.existing.id, payload);
       if (activeGroupIdRef.current !== targetGroupId || switchSeqRef.current !== seq) {
         return;
       }
-      onDirtyChange(false);
-      onSavingChange(false);
-      onCreated();
+      if (queueFiles.length > 1) {
+        savingRef.current = false;
+        setSaving(false);
+        advanceQueue('saved');
+      } else {
+        onDirtyChange(false);
+        onSavingChange(false);
+        onCreated();
+      }
     } catch (err) {
       if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         setReplaceState((prev) =>
@@ -1162,63 +1307,235 @@ function ScanReceiptFlow({
   }
 
   if (!scan) {
+    const remainingQueued = queueFiles.length > 1 ? queueFiles.length - queueIndex : 0;
+    const discardPrompt =
+      remainingQueued > 1
+        ? `Discard this receipt and ${remainingQueued - 1} remaining queued receipt${remainingQueued - 1 === 1 ? '' : 's'}?`
+        : stagedFiles.length > 0
+          ? 'Discard the selected receipt files?'
+          : 'Discard this scanned receipt and your item assignments?';
     return (
       <div className="form-stack">
+        {confirmDiscard && (
+          <div className="alert alert-warn discard-confirm-bar" role="alert">
+            <span id={discardMsgId}>{discardPrompt}</span>
+            <div className="flex-wrap">
+              <button
+                ref={keepEditingBtnRef}
+                type="button"
+                className="btn btn-sm"
+                aria-describedby={discardMsgId}
+                onClick={onKeepEditing}
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                aria-describedby={discardMsgId}
+                onClick={onDiscard}
+              >
+                Discard receipt
+              </button>
+            </div>
+          </div>
+        )}
+
+        {queueFiles.length > 1 && (
+          <div className="alert" role="status" aria-live="polite">
+            <strong>
+              Receipt {queueIndex + 1} of {queueFiles.length}
+            </strong>
+            {queueFiles[queueIndex]?.name ? ` — ${queueFiles[queueIndex].name}` : ''}
+          </div>
+        )}
+
         {scanError && (
           <div className="alert alert-danger" role="alert">
             {scanError}
           </div>
         )}
 
-        <div
-          className={`receipt-dropzone${isDragOver ? ' is-dragover' : ''}`}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-        >
-          <div className="receipt-dropzone-icon" aria-hidden="true">
-            🧾
+        {stagedFiles.length > 0 ? (
+          <div className="form-stack">
+            <p className="hint" style={{ margin: 0 }}>
+              <strong>
+                {stagedFiles.length} file{stagedFiles.length === 1 ? '' : 's'} selected.
+              </strong>{' '}
+              {stagedFiles.length > 1 ? 'Choose how to scan them:' : 'Ready to scan.'}
+            </p>
+            <ul className="receipt-staging-list" aria-label="Selected receipt files">
+              {stagedFiles.map((file, idx) => (
+                <li key={`${file.name}-${file.size}-${idx}`} className="receipt-staging-item">
+                  <div className="receipt-staging-meta">
+                    <span className="badge">{isPdfFile(file) ? 'PDF' : 'Image'}</span>
+                    <span className="receipt-staging-name" title={file.name}>
+                      {file.name}
+                    </span>
+                    <span className="hint mono">{formatFileSize(file.size)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    aria-label={`Remove ${file.name}`}
+                    disabled={scanning}
+                    onClick={() => {
+                      setStagedFiles((prev) => {
+                        const next = prev.filter((_, i) => i !== idx);
+                        if (next.length > 1 && next.every(isPdfFile)) {
+                          setMultiMode('queue');
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            {stagedFiles.length > 1 && (
+              <fieldset className="receipt-mode-picker fieldset-plain">
+                <legend className="visually-hidden">Multi-file scan mode</legend>
+                <label className="receipt-mode-option">
+                  <input
+                    type="radio"
+                    name="multi-receipt-mode"
+                    value="multipage"
+                    checked={multiMode === 'multipage'}
+                    disabled={scanning}
+                    onChange={() => setMultiMode('multipage')}
+                  />
+                  <span>
+                    <strong>One multi-page receipt</strong>
+                    <br />
+                    <span className="hint">
+                      Combine all files into one expense — best for long receipts split across photos.
+                    </span>
+                  </span>
+                </label>
+                <label className="receipt-mode-option">
+                  <input
+                    type="radio"
+                    name="multi-receipt-mode"
+                    value="queue"
+                    checked={multiMode === 'queue'}
+                    disabled={scanning}
+                    onChange={() => setMultiMode('queue')}
+                  />
+                  <span>
+                    <strong>Separate receipts (queue)</strong>
+                    <br />
+                    <span className="hint">
+                      Review and save each file as its own expense one by one.
+                    </span>
+                  </span>
+                </label>
+              </fieldset>
+            )}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={scanning}
+                onClick={() => {
+                  setStagedFiles([]);
+                  setScanError('');
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={scanning}
+                onClick={handleStartStaged}
+              >
+                {scanning ? 'Scanning…' : 'Start Scan'}
+              </button>
+            </div>
           </div>
-          <p className="receipt-dropzone-title">
-            Drop a receipt photo here, or choose a file
-          </p>
-          <p className="hint" style={{ margin: 0 }}>
-            JPEG, PNG, or WebP up to 10 MiB. On mobile, opens your camera directly.
-          </p>
-          <input
-            ref={fileInputRef}
-            id={fileInputId}
-            name="receipt"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            capture="environment"
-            className="sr-only-file-input"
-            disabled={scanning}
-            data-initial-focus="true"
-            onChange={(e) => void handleFileSelected(e.target.files?.[0])}
-          />
-          <label htmlFor={fileInputId} className="btn btn-primary">
-            {scanning ? 'Scanning Receipt…' : 'Choose or Snap Receipt'}
-          </label>
-        </div>
+        ) : (
+          <>
+            <div
+              className={`receipt-dropzone${isDragOver ? ' is-dragover' : ''}`}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+            >
+              <div className="receipt-dropzone-icon" aria-hidden="true">
+                🧾
+              </div>
+              <p className="receipt-dropzone-title">
+                Drop receipt photos or PDFs here, or choose files
+              </p>
+              <p className="hint" style={{ margin: 0 }}>
+                JPEG, PNG, WebP, or PDF up to 10 MiB each (up to {MAX_RECEIPT_FILES} files / 14 MiB total).
+              </p>
+              <input
+                ref={fileInputRef}
+                id={fileInputId}
+                name="receipt"
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
+                multiple
+                className="sr-only-file-input"
+                disabled={scanning}
+                data-initial-focus="true"
+                onChange={(e) => handleFilesSelected(e.target.files)}
+              />
+              <label htmlFor={fileInputId} className="btn btn-primary">
+                {scanning ? 'Scanning Receipt…' : 'Choose Photos or PDFs'}
+              </label>
+            </div>
 
-        {showMockHint && (
-          <p className="hint" style={{ margin: 0, textAlign: 'center' }}>
-            Offline mock mode: returns sample extracted line items for review.
-          </p>
+            {showMockHint && (
+              <p className="hint" style={{ margin: 0, textAlign: 'center' }}>
+                Offline mock mode: returns sample extracted line items for review.
+              </p>
+            )}
+
+            {scanning && (
+              <div className="alert" role="status" aria-live="polite">
+                Uploading receipt and extracting line items…
+              </div>
+            )}
+
+            <div className="form-actions">
+              {queueFiles.length > 1 ? (
+                <>
+                  <button type="button" className="btn" onClick={onRequestClose}>
+                    Cancel Queue
+                  </button>
+                  {!scanning && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => advanceQueue('skipped')}
+                    >
+                      Skip
+                    </button>
+                  )}
+                  {!scanning && queueFiles[queueIndex] && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void scanFiles([queueFiles[queueIndex]])}
+                    >
+                      Retry Scan
+                    </button>
+                  )}
+                </>
+              ) : (
+                <button type="button" className="btn" onClick={onRequestClose}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </>
         )}
-
-        {scanning && (
-          <div className="alert" role="status" aria-live="polite">
-            Uploading receipt and extracting line items…
-          </div>
-        )}
-
-        <div className="form-actions">
-          <button type="button" className="btn" onClick={onRequestClose}>
-            Cancel
-          </button>
-        </div>
       </div>
     );
   }
@@ -1249,6 +1566,15 @@ function ScanReceiptFlow({
               Discard receipt
             </button>
           </div>
+        </div>
+      )}
+
+      {queueFiles.length > 1 && (
+        <div className="alert" role="status" aria-live="polite">
+          <strong>
+            Receipt {queueIndex + 1} of {queueFiles.length}
+          </strong>
+          {queueFiles[queueIndex]?.name ? ` — ${queueFiles[queueIndex].name}` : ''}
         </div>
       )}
 
@@ -1311,34 +1637,94 @@ function ScanReceiptFlow({
         <div className="receipt-preview-panel">
           <div className="flex-between">
             <span className="hint" style={{ fontWeight: 700 }}>
-              Receipt Photo
+              {scanAttachments.length > 1
+                ? `Receipt (${scanAttachments.length} pages)`
+                : activeAtt && isPdfAttachment(activeAtt)
+                  ? 'Receipt PDF'
+                  : 'Receipt Photo'}
             </span>
             <input
               ref={fileInputRef}
               id={fileInputId}
               name="receipt"
               type="file"
-              accept="image/jpeg,image/png,image/webp"
-              capture="environment"
+              accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
+              multiple
               className="sr-only-file-input"
               disabled={scanning || saving}
-              onChange={(e) => void handleFileSelected(e.target.files?.[0])}
+              onChange={(e) => handleFilesSelected(e.target.files)}
             />
             <label htmlFor={fileInputId} className="btn btn-sm">
               {scanning ? 'Uploading…' : 'Replace'}
             </label>
           </div>
-          {previewFailed || !safePreviewSrc ? (
-            <div className="receipt-preview-fallback hint">
-              Preview unavailable — receipt is still attached ({scan.attachment_id}).
+          {(() => {
+            const activeUrl =
+              activeAtt && activeAtt.preview_url.startsWith('/api/attachments/')
+                ? activeAtt.preview_url
+                : receiptPreviewUrl(activeAtt?.receipt_uri);
+            if (activeAtt && isPdfAttachment(activeAtt)) {
+              return (
+                <div className="receipt-pdf-card">
+                  <span className="receipt-pdf-icon" aria-hidden="true">
+                    📄
+                  </span>
+                  <div className="receipt-pdf-meta">
+                    <span className="receipt-pdf-name">
+                      {scanAttachments.length > 1
+                        ? `Page ${clampedPageIdx + 1} · PDF`
+                        : 'PDF Receipt'}
+                    </span>
+                    <span className="hint">{activeAtt.attachment_id}</span>
+                  </div>
+                  {activeUrl && (
+                    <a
+                      href={activeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-sm"
+                    >
+                      Open / Download PDF ↗
+                    </a>
+                  )}
+                </div>
+              );
+            }
+            if (!activeUrl || (activeAtt && failedPages[activeAtt.attachment_id])) {
+              return (
+                <div className="receipt-preview-fallback hint">
+                  Preview unavailable — receipt is still attached ({activeAtt?.attachment_id ?? scan.attachment_id}).
+                </div>
+              );
+            }
+            return (
+              <img
+                key={activeAtt?.attachment_id ?? scan.attachment_id}
+                src={activeUrl}
+                alt={`Uploaded receipt${scanAttachments.length > 1 ? ` page ${clampedPageIdx + 1}` : ''} for ${formatExpenseTitle(payee, description) || scan.merchant || 'receipt'}`}
+                className="receipt-preview-img"
+                onError={() => {
+                  if (activeAtt) {
+                    setFailedPages((prev) => ({ ...prev, [activeAtt.attachment_id]: true }));
+                  }
+                }}
+              />
+            );
+          })()}
+          {scanAttachments.length > 1 && (
+            <div className="receipt-page-strip" role="group" aria-label="Receipt pages">
+              {scanAttachments.map((att, idx) => (
+                <button
+                  key={att.attachment_id}
+                  type="button"
+                  className="receipt-page-chip"
+                  aria-pressed={idx === clampedPageIdx}
+                  onClick={() => setActivePageIdx(idx)}
+                >
+                  Page {idx + 1}
+                </button>
+              ))}
             </div>
-          ) : (
-            <img
-              src={safePreviewSrc}
-              alt={`Uploaded receipt for ${formatExpenseTitle(payee, description) || scan.merchant || 'receipt'}`}
-              className="receipt-preview-img"
-              onError={() => setPreviewFailed(true)}
-            />
           )}
           {printedTotalMinor > 0 && (
             <div className="receipt-printed-meta tabular">
@@ -2183,9 +2569,25 @@ function ScanReceiptFlow({
       />
 
       <div className="form-actions">
-        <button type="button" className="btn" disabled={saving} onClick={onRequestClose}>
-          Cancel
-        </button>
+        {queueFiles.length > 1 ? (
+          <>
+            <button type="button" className="btn" disabled={saving} onClick={onRequestClose}>
+              Cancel Queue
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={saving || scanning || replacingId !== null}
+              onClick={() => advanceQueue('skipped')}
+            >
+              Skip
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn" disabled={saving} onClick={onRequestClose}>
+            Cancel
+          </button>
+        )}
         <button
           type="submit"
           className="btn btn-primary"
@@ -2197,9 +2599,13 @@ function ScanReceiptFlow({
               : 'Saving…'
             : dupCheck.hasMatches
               ? 'Save Anyway'
-              : effectiveTotalMinor
-                ? `Save Expense (${formatMinor(effectiveTotalMinor, groupCurrency)})`
-                : 'Save Expense'}
+              : queueFiles.length > 1 && queueIndex + 1 < queueFiles.length
+                ? effectiveTotalMinor
+                  ? `Save & Next (${formatMinor(effectiveTotalMinor, groupCurrency)})`
+                  : 'Save & Next'
+                : effectiveTotalMinor
+                  ? `Save Expense (${formatMinor(effectiveTotalMinor, groupCurrency)})`
+                  : 'Save Expense'}
         </button>
       </div>
     </form>

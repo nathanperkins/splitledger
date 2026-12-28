@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -279,14 +280,13 @@ func TestReceiptScanAuthMimeDimensionsBoundaryAndFormats(t *testing.T) {
 		t.Fatalf("non-multipart scan = %d ct=%q", nonMPRec.Code, nonMPRec.Header().Get("Content-Type"))
 	}
 
-	// Spoofed Content-Type / SVG / HTML / PDF / EXE rejected with 415.
+	// Spoofed Content-Type / SVG / HTML / EXE rejected with 415.
 	badPayloads := []struct {
 		name string
 		data []byte
 	}{
 		{"evil.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)},
 		{"page.html", []byte(`<!DOCTYPE html><html><body>hi</body></html>`)},
-		{"doc.pdf", []byte(`%PDF-1.4 fake pdf document`)},
 		{"prog.exe", []byte{'M', 'Z', 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}},
 	}
 	for _, tc := range badPayloads {
@@ -814,5 +814,425 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	}
 	if got := ext.calls.Load(); got != 3 {
 		t.Fatalf("expected duplicate allow_gemini to skip extraction (calls=3), got %d", got)
+	}
+}
+
+type nthFailStorage struct {
+	inner       storage.Adapter
+	failOnPut   int32
+	puts        atomic.Int32
+	deleteCalls atomic.Int32
+}
+
+func (n *nthFailStorage) Put(ctx context.Context, id string, data []byte) (string, error) {
+	if n.puts.Add(1) == n.failOnPut {
+		return "", errors.New("simulated second-page disk error")
+	}
+	return n.inner.Put(ctx, id, data)
+}
+
+func (n *nthFailStorage) Open(ctx context.Context, uri string) (io.ReadCloser, error) {
+	return n.inner.Open(ctx, uri)
+}
+
+func (n *nthFailStorage) Delete(ctx context.Context, uri string) error {
+	n.deleteCalls.Add(1)
+	return n.inner.Delete(ctx, uri)
+}
+
+func doMultiFileUpload(t *testing.T, h *testHarness, path string, files []struct {
+	name string
+	ct   string
+	data []byte
+}, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range files {
+		hdr := make(textproto.MIMEHeader)
+		hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="files"; filename="%s"`, f.name))
+		hdr.Set("Content-Type", f.ct)
+		part, err := mw.CreatePart(hdr)
+		if err != nil {
+			t.Fatalf("create multipart part: %v", err)
+		}
+		if _, err := part.Write(f.data); err != nil {
+			t.Fatalf("write multipart part: %v", err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, path, &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, req)
+	return rec
+}
+
+func makeBombPDF() []byte {
+	// Decompresses to > 4 MiB (exceeding maxPDFDecompressedStreamBytes) from tiny input.
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	chunk := bytes.Repeat([]byte("A"), 64*1024)
+	for range 80 { // 5 MiB uncompressed
+		_, _ = zw.Write(chunk)
+	}
+	_ = zw.Close()
+	compressed := zbuf.Bytes()
+	var pdf bytes.Buffer
+	fmt.Fprintf(&pdf, "%%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /Length %d >>\nstream\n", len(compressed))
+	pdf.Write(compressed)
+	pdf.WriteString("\nendstream\nendobj\n%%EOF\n")
+	return pdf.Bytes()
+}
+
+func TestPDFAndMultiPageReceipts(t *testing.T) {
+	h := newReceiptTestHarness(t, receipt.NewScanner("", ""))
+	g := mustCreateGroup(t, h, "Household", []string{h.sam.Email}, true, h.alex.ID)
+	alexCookie := h.sessionCookie(t, h.alex.ID)
+	jordanCookie := h.sessionCookie(t, h.jordan.ID)
+	scanPath := fmt.Sprintf("/api/groups/%s/receipts/scan", g.ID)
+	expPath := fmt.Sprintf("/api/groups/%s/expenses", g.ID)
+
+	// 1. Corrupt / truncated PDF -> 422.
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"fake.pdf", []byte("%PDF-1.4 fake pdf document without trailer")},
+		{"text.pdf", []byte("plain text pretending to be a pdf")},
+		{"bomb.pdf", makeBombPDF()},
+	} {
+		rec := doMultipartUpload(t, h, scanPath, "file", tc.name, "application/pdf", tc.data, alexCookie)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("bad PDF %s = %d, want 422 (body=%s)", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Valid PDF receipt -> 201, content_type=application/pdf, .pdf URI, mock Amazon invoice.
+	validPDF := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n")
+	pdfRec := doMultipartUpload(t, h, scanPath, "file", "amazon-order.pdf", "application/pdf", validPDF, alexCookie)
+	if pdfRec.Code != http.StatusCreated {
+		t.Fatalf("valid PDF scan = %d: %s", pdfRec.Code, pdfRec.Body.String())
+	}
+	var pdfScan api.ScanReceiptResponse
+	if err := json.Unmarshal(pdfRec.Body.Bytes(), &pdfScan); err != nil {
+		t.Fatalf("decode pdf scan: %v", err)
+	}
+	if pdfScan.ContentType != "application/pdf" || !strings.HasSuffix(pdfScan.ReceiptURI, ".pdf") || len(pdfScan.Attachments) != 1 {
+		t.Fatalf("unexpected pdf scan response: %+v", pdfScan)
+	}
+	if pdfScan.Merchant != "Amazon" || pdfScan.ParserMode != receipt.ModeMock {
+		t.Fatalf("expected mock Amazon invoice for PDF, got %+v", pdfScan)
+	}
+
+	// 3. >10 files rejected with 422.
+	tooMany := make([]struct {
+		name string
+		ct   string
+		data []byte
+	}, 11)
+	for i := range tooMany {
+		tooMany[i] = struct {
+			name string
+			ct   string
+			data []byte
+		}{name: fmt.Sprintf("p%d.jpg", i), ct: "image/jpeg", data: sampleJPEG}
+	}
+	if rec := doMultiFileUpload(t, h, scanPath, tooMany, alexCookie); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("11 files scan = %d, want 422 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// 4. Multi-page 2-file scan returns ordered attachments and persists on create + patch.
+	multiRec := doMultiFileUpload(t, h, scanPath, []struct {
+		name string
+		ct   string
+		data []byte
+	}{
+		{name: "page1.jpg", ct: "image/jpeg", data: sampleJPEG},
+		{name: "page2.pdf", ct: "application/pdf", data: validPDF},
+	}, alexCookie)
+	if multiRec.Code != http.StatusCreated {
+		t.Fatalf("multi-page scan = %d: %s", multiRec.Code, multiRec.Body.String())
+	}
+	var multiScan api.ScanReceiptResponse
+	if err := json.Unmarshal(multiRec.Body.Bytes(), &multiScan); err != nil {
+		t.Fatalf("decode multi-page scan: %v", err)
+	}
+	if len(multiScan.Attachments) != 2 || multiScan.ReceiptURI != multiScan.Attachments[0].ReceiptURI {
+		t.Fatalf("unexpected multi-page attachments: %+v", multiScan)
+	}
+
+	createBody := fmt.Sprintf(`{
+		"description": "Two page receipt",
+		"expense_date": "2026-12-28",
+		"amount_minor": 4400,
+		"paid_by_user_id": %q,
+		"split_mode": "equal",
+		"participants": [%q, %q],
+		"receipt_uri": %q,
+		"receipt_uris": [%q, %q]
+	}`, h.alex.ID, h.alex.ID, h.sam.ID, multiScan.Attachments[0].ReceiptURI, multiScan.Attachments[0].ReceiptURI, multiScan.Attachments[1].ReceiptURI)
+	createReq := httptest.NewRequest(http.MethodPost, expPath, strings.NewReader(createBody))
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.AddCookie(alexCookie)
+	createRes := httptest.NewRecorder()
+	h.router.ServeHTTP(createRes, createReq)
+	if createRes.Code != http.StatusCreated {
+		t.Fatalf("create multi-page expense = %d: %s", createRes.Code, createRes.Body.String())
+	}
+	var exp api.ExpenseDetailDTO
+	if err := json.Unmarshal(createRes.Body.Bytes(), &exp); err != nil {
+		t.Fatalf("decode created expense: %v", err)
+	}
+	if len(exp.ReceiptAttachments) != 2 ||
+		exp.ReceiptAttachments[0].ReceiptURI != multiScan.Attachments[0].ReceiptURI ||
+		exp.ReceiptAttachments[1].ReceiptURI != multiScan.Attachments[1].ReceiptURI {
+		t.Fatalf("expected 2 ordered receipt_attachments, got %+v", exp.ReceiptAttachments)
+	}
+
+	// 5. Page 2+ auth: non-member gets 403; cross-expense theft gets 409; soft-deleted gets 404.
+	page2Path := multiScan.Attachments[1].PreviewURL
+	nonMemReq := httptest.NewRequest(http.MethodGet, page2Path, nil)
+	nonMemReq.AddCookie(jordanCookie)
+	nonMemRes := httptest.NewRecorder()
+	h.router.ServeHTTP(nonMemRes, nonMemReq)
+	if nonMemRes.Code != http.StatusForbidden {
+		t.Fatalf("non-member GET page2 = %d, want 403", nonMemRes.Code)
+	}
+
+	theftBody := fmt.Sprintf(`{
+		"description": "Steal page 2",
+		"expense_date": "2026-12-28",
+		"amount_minor": 1000,
+		"paid_by_user_id": %q,
+		"split_mode": "equal",
+		"participants": [%q, %q],
+		"receipt_uri": %q
+	}`, h.alex.ID, h.alex.ID, h.sam.ID, multiScan.Attachments[1].ReceiptURI)
+	theftReq := httptest.NewRequest(http.MethodPost, expPath, strings.NewReader(theftBody))
+	theftReq.Header.Set("Content-Type", "application/json")
+	theftReq.AddCookie(alexCookie)
+	theftRes := httptest.NewRecorder()
+	h.router.ServeHTTP(theftRes, theftReq)
+	if theftRes.Code != http.StatusConflict {
+		t.Fatalf("cross-expense page2 theft = %d, want 409 (body=%s)", theftRes.Code, theftRes.Body.String())
+	}
+
+	// Patching receipt_uris down to 1 page updates expense_attachments cleanly.
+	patchBody := fmt.Sprintf(`{"receipt_uris": [%q]}`, multiScan.Attachments[0].ReceiptURI)
+	patchReq := httptest.NewRequest(http.MethodPatch, expPath+"/"+exp.ID, strings.NewReader(patchBody))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq.AddCookie(alexCookie)
+	patchRes := httptest.NewRecorder()
+	h.router.ServeHTTP(patchRes, patchReq)
+	if patchRes.Code != http.StatusOK {
+		t.Fatalf("patch receipt_uris = %d: %s", patchRes.Code, patchRes.Body.String())
+	}
+	var patched api.ExpenseDetailDTO
+	_ = json.Unmarshal(patchRes.Body.Bytes(), &patched)
+	if len(patched.ReceiptAttachments) != 1 || patched.ReceiptAttachments[0].ReceiptURI != multiScan.Attachments[0].ReceiptURI {
+		t.Fatalf("expected 1 receipt_attachment after patch, got %+v", patched.ReceiptAttachments)
+	}
+
+	// Soft-delete hides page 2 attachment (re-attach page 2 first, then delete).
+	reattachReq := httptest.NewRequest(http.MethodPatch, expPath+"/"+exp.ID, strings.NewReader(fmt.Sprintf(`{"receipt_uris": [%q, %q]}`, multiScan.Attachments[0].ReceiptURI, multiScan.Attachments[1].ReceiptURI)))
+	reattachReq.Header.Set("Content-Type", "application/json")
+	reattachReq.AddCookie(alexCookie)
+	reattachRes := httptest.NewRecorder()
+	h.router.ServeHTTP(reattachRes, reattachReq)
+	if reattachRes.Code != http.StatusOK {
+		t.Fatalf("reattach page2 = %d: %s", reattachRes.Code, reattachRes.Body.String())
+	}
+	delReq := httptest.NewRequest(http.MethodDelete, expPath+"/"+exp.ID, nil)
+	delReq.AddCookie(alexCookie)
+	delRes := httptest.NewRecorder()
+	h.router.ServeHTTP(delRes, delReq)
+	if delRes.Code != http.StatusOK {
+		t.Fatalf("delete expense = %d: %s", delRes.Code, delRes.Body.String())
+	}
+	goneReq := httptest.NewRequest(http.MethodGet, page2Path, nil)
+	goneReq.AddCookie(alexCookie)
+	goneRes := httptest.NewRecorder()
+	h.router.ServeHTTP(goneRes, goneReq)
+	if goneRes.Code != http.StatusNotFound {
+		t.Fatalf("soft-deleted GET page2 = %d, want 404", goneRes.Code)
+	}
+
+	// 6. Partial storage failure on page 2 rolls back page 1 with zero orphan blobs/rows.
+	baseStore, err := storage.NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("new local storage: %v", err)
+	}
+	defer func() { _ = baseStore.Close() }()
+	flaky := &nthFailStorage{inner: baseStore, failOnPut: 2}
+	hFail := newReceiptTestHarnessWithStorage(t, receipt.NewScanner("", ""), flaky)
+	gFail := mustCreateGroup(t, hFail, "Household", []string{hFail.sam.Email}, true, hFail.alex.ID)
+	failRes := doMultiFileUpload(t, hFail, fmt.Sprintf("/api/groups/%s/receipts/scan", gFail.ID), []struct {
+		name string
+		ct   string
+		data []byte
+	}{
+		{name: "p1.jpg", ct: "image/jpeg", data: sampleJPEG},
+		{name: "p2.jpg", ct: "image/jpeg", data: sampleJPEG},
+	}, hFail.sessionCookie(t, hFail.alex.ID))
+	if failRes.Code != http.StatusInternalServerError {
+		t.Fatalf("partial put failure = %d, want 500 (body=%s)", failRes.Code, failRes.Body.String())
+	}
+	if flaky.deleteCalls.Load() != 1 {
+		t.Fatalf("expected rollback Delete of page 1 (1 call), got %d", flaky.deleteCalls.Load())
+	}
+	var attCount int
+	if err := hFail.db.QueryRow(`SELECT COUNT(*) FROM attachments`).Scan(&attCount); err != nil {
+		t.Fatalf("count attachments: %v", err)
+	}
+	if attCount != 0 {
+		t.Fatalf("expected 0 attachment rows after rollback, got %d", attCount)
+	}
+
+	// 7. ValidatePDFSafety bypass attempts rejected with 422.
+	makeNestedDictBomb := func() []byte {
+		var zbuf bytes.Buffer
+		zw := zlib.NewWriter(&zbuf)
+		chunk := bytes.Repeat([]byte("B"), 64*1024)
+		for range 80 {
+			_, _ = zw.Write(chunk)
+		}
+		_ = zw.Close()
+		c := zbuf.Bytes()
+		var b bytes.Buffer
+		fmt.Fprintf(&b, "%%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /DecodeParms << /Columns 4 >> /Length %d >>\nstream\n", len(c))
+		b.Write(c)
+		b.WriteString("\nendstream\nendobj\n%%EOF\n")
+		return b.Bytes()
+	}
+	makeImageSubtypeBomb := func() []byte {
+		var zbuf bytes.Buffer
+		zw := zlib.NewWriter(&zbuf)
+		chunk := bytes.Repeat([]byte("C"), 64*1024)
+		for range 80 {
+			_, _ = zw.Write(chunk)
+		}
+		_ = zw.Close()
+		c := zbuf.Bytes()
+		var b bytes.Buffer
+		fmt.Fprintf(&b, "%%PDF-1.4\n1 0 obj\n<< /Subtype /Image /Filter /Flate#44ecode /Length %d >>\nstream\n", len(c))
+		b.Write(c)
+		b.WriteString("\nendstream\nendobj\n%%EOF\n")
+		return b.Bytes()
+	}
+	makeManyStreamsPDF := func() []byte {
+		var b bytes.Buffer
+		b.WriteString("%PDF-1.4\n")
+		for i := range 260 {
+			fmt.Fprintf(&b, "%d 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n", i+1)
+		}
+		b.WriteString("%%EOF\n")
+		return b.Bytes()
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"nested-dict-bomb.pdf", makeNestedDictBomb()},
+		{"image-subtype-escaped-bomb.pdf", makeImageSubtypeBomb()},
+		{"too-many-streams.pdf", makeManyStreamsPDF()},
+	} {
+		rec := doMultipartUpload(t, h, scanPath, "file", tc.name, "application/pdf", tc.data, alexCookie)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("bypass PDF %s = %d, want 422 (body=%s)", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 8. Valid JPEG containing %PDF- bytes in trailing comment/metadata is still sniffed as image/jpeg.
+	jpegWithPDFMarker := append(append([]byte(nil), sampleJPEG[:2]...), append([]byte{0xff, 0xfe, 0x00, 0x0c, '%', 'P', 'D', 'F', '-', '1', '.', '4', 'x', 'x'}, sampleJPEG[2:]...)...)
+	jpgRec := doMultipartUpload(t, h, scanPath, "file", "exif-pdf.jpg", "image/jpeg", jpegWithPDFMarker, alexCookie)
+	if jpgRec.Code != http.StatusCreated {
+		t.Fatalf("JPEG with %%PDF- comment = %d: %s", jpgRec.Code, jpgRec.Body.String())
+	}
+	var jpgScan api.ScanReceiptResponse
+	_ = json.Unmarshal(jpgRec.Body.Bytes(), &jpgScan)
+	if jpgScan.ContentType != "image/jpeg" || !strings.HasSuffix(jpgScan.ReceiptURI, ".jpg") {
+		t.Fatalf("expected image/jpeg for JPEG with %%PDF- comment, got ct=%q uri=%q", jpgScan.ContentType, jpgScan.ReceiptURI)
+	}
+
+	// 9. GET PDF attachment sets safe download headers.
+	pdfGetReq := httptest.NewRequest(http.MethodGet, pdfScan.PreviewURL, nil)
+	pdfGetReq.AddCookie(alexCookie)
+	pdfGetRes := httptest.NewRecorder()
+	h.router.ServeHTTP(pdfGetRes, pdfGetReq)
+	if pdfGetRes.Code != http.StatusOK {
+		t.Fatalf("GET pdf attachment = %d", pdfGetRes.Code)
+	}
+	if pdfGetRes.Header().Get("Content-Type") != "application/pdf" {
+		t.Fatalf("PDF Content-Type = %q, want application/pdf", pdfGetRes.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(pdfGetRes.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("PDF Content-Disposition = %q, want attachment", pdfGetRes.Header().Get("Content-Disposition"))
+	}
+	if pdfGetRes.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("PDF X-Content-Type-Options = %q, want nosniff", pdfGetRes.Header().Get("X-Content-Type-Options"))
+	}
+	if !strings.Contains(pdfGetRes.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("PDF CSP = %q, want sandbox", pdfGetRes.Header().Get("Content-Security-Policy"))
+	}
+
+	// 10. PATCH reorder & PATCH receipt_uris: [] clear.
+	reordScan := doMultiFileUpload(t, h, scanPath, []struct {
+		name string
+		ct   string
+		data []byte
+	}{
+		{name: "r1.jpg", ct: "image/jpeg", data: sampleJPEG},
+		{name: "r2.jpg", ct: "image/jpeg", data: sampleJPEG},
+	}, alexCookie)
+	var rs api.ScanReceiptResponse
+	_ = json.Unmarshal(reordScan.Body.Bytes(), &rs)
+	c2Req := httptest.NewRequest(http.MethodPost, expPath, strings.NewReader(fmt.Sprintf(`{
+		"description": "Reorder test",
+		"expense_date": "2026-12-28",
+		"amount_minor": 1200,
+		"paid_by_user_id": %q,
+		"split_mode": "equal",
+		"participants": [%q, %q],
+		"receipt_uris": [%q, %q]
+	}`, h.alex.ID, h.alex.ID, h.sam.ID, rs.Attachments[0].ReceiptURI, rs.Attachments[1].ReceiptURI)))
+	c2Req.Header.Set("Content-Type", "application/json")
+	c2Req.AddCookie(alexCookie)
+	c2Res := httptest.NewRecorder()
+	h.router.ServeHTTP(c2Res, c2Req)
+	var exp2 api.ExpenseDetailDTO
+	_ = json.Unmarshal(c2Res.Body.Bytes(), &exp2)
+
+	reorderReq := httptest.NewRequest(http.MethodPatch, expPath+"/"+exp2.ID, strings.NewReader(fmt.Sprintf(`{"receipt_uris": [%q, %q]}`, rs.Attachments[1].ReceiptURI, rs.Attachments[0].ReceiptURI)))
+	reorderReq.Header.Set("Content-Type", "application/json")
+	reorderReq.AddCookie(alexCookie)
+	reorderRes := httptest.NewRecorder()
+	h.router.ServeHTTP(reorderRes, reorderReq)
+	if reorderRes.Code != http.StatusOK {
+		t.Fatalf("reorder receipt_uris = %d: %s", reorderRes.Code, reorderRes.Body.String())
+	}
+	var exp2Reord api.ExpenseDetailDTO
+	_ = json.Unmarshal(reorderRes.Body.Bytes(), &exp2Reord)
+	if exp2Reord.ReceiptURI != rs.Attachments[1].ReceiptURI {
+		t.Fatalf("expected primary receipt_uri updated to page 2 %q, got %q", rs.Attachments[1].ReceiptURI, exp2Reord.ReceiptURI)
+	}
+
+	clearReq := httptest.NewRequest(http.MethodPatch, expPath+"/"+exp2.ID, strings.NewReader(`{"receipt_uris": []}`))
+	clearReq.Header.Set("Content-Type", "application/json")
+	clearReq.AddCookie(alexCookie)
+	clearRes := httptest.NewRecorder()
+	h.router.ServeHTTP(clearRes, clearReq)
+	if clearRes.Code != http.StatusOK {
+		t.Fatalf("clear receipt_uris = %d: %s", clearRes.Code, clearRes.Body.String())
+	}
+	var exp2Cleared api.ExpenseDetailDTO
+	_ = json.Unmarshal(clearRes.Body.Bytes(), &exp2Cleared)
+	if exp2Cleared.ReceiptURI != "" || len(exp2Cleared.ReceiptAttachments) != 0 {
+		t.Fatalf("expected receipt_uri and receipt_attachments cleared, got uri=%q len=%d", exp2Cleared.ReceiptURI, len(exp2Cleared.ReceiptAttachments))
 	}
 }

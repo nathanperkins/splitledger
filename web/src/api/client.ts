@@ -471,6 +471,7 @@ export type ExpenseDetailDTO = Omit<
   | 'refundable_items'
   | 'settled_participant_names'
   | 'open_participant_names'
+  | 'receipt_attachments'
 > & {
   tags: string[];
   splits: ExpenseSplitDTO[];
@@ -483,6 +484,7 @@ export type ExpenseDetailDTO = Omit<
   refundable_items: RefundableItemDTO[];
   settled_participant_names?: string[];
   open_participant_names?: string[];
+  receipt_attachments: ReceiptAttachmentDTO[];
 };
 export type EditPreviewResponse = Omit<
   RawEditPreviewResponse,
@@ -670,6 +672,7 @@ const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({
   refundable_items: (raw.refundable_items ?? []).map(normRefundableItem),
   settled_participant_names: raw.settled_participant_names ?? undefined,
   open_participant_names: raw.open_participant_names ?? undefined,
+  receipt_attachments: raw.receipt_attachments ?? [],
 });
 
 const normPreview = (raw: RawEditPreviewResponse): EditPreviewResponse => ({
@@ -1699,11 +1702,14 @@ export const api = {
 
   scanReceipt: async (
     groupId: string,
-    file: File,
+    files: File | File[],
     options?: { signal?: AbortSignal },
   ): Promise<ScanReceiptResponse> => {
     const formData = new FormData();
-    formData.append('file', file);
+    const list = Array.isArray(files) ? files : [files];
+    for (const f of list) {
+      formData.append('file', f);
+    }
     const res = await fetch(
       `/api/groups/${encodeURIComponent(groupId)}/receipts/scan`,
       {
@@ -2020,12 +2026,21 @@ export interface ScanReceiptLineItem {
   category?: string;
 }
 
+export interface ReceiptAttachmentDTO {
+  attachment_id: string;
+  receipt_uri: string;
+  preview_url: string;
+  content_type: string;
+  size_bytes: number;
+}
+
 export interface ScanReceiptResponse {
   attachment_id: string;
   receipt_uri: string;
   preview_url: string;
   content_type: string;
   size_bytes: number;
+  attachments?: ReceiptAttachmentDTO[];
   merchant: string;
   suggested_payee?: string;
   suggested_description?: string;

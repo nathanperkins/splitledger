@@ -85,6 +85,13 @@ func registerReceiptSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^"([^"]+)" attempts to save an equal expense of "([^"]+)" with tax "([^"]+)" and stored items totaling "([^"]+)"$`, sc.whenAttemptEqualReceiptTotalMismatch)
 	ctx.Step(`^"([^"]+)" adds a negative proportional discount of "([^"]+)" so items plus tax match "([^"]+)"$`, sc.whenAddNegDiscountSoEqualReceiptMatches)
 	ctx.Step(`^the equal expense saves with status (\d+) and preserves (\d+) stored items$`, sc.thenEqualExpenseSavedWithItems)
+	ctx.Step(`^"([^"]+)" uploads a receipt PDF "([^"]+)"$`, sc.whenUserUploadsReceiptPDF)
+	ctx.Step(`^the uploaded PDF is saved with content type "([^"]+)" and a "\.pdf" URI$`, sc.thenUploadedPDFSaved)
+	ctx.Step(`^the parsed result includes parser mode "([^"]+)" and (\d+) attachment in attachments$`, sc.thenParsedModeAndAttachmentCount)
+	ctx.Step(`^"([^"]+)" uploads 2 receipt photos "([^"]+)" and "([^"]+)" together$`, sc.whenUserUploadsTwoReceiptPhotos)
+	ctx.Step(`^the scan returns (\d+) attachments in order$`, sc.thenScanReturnsAttachmentsCount)
+	ctx.Step(`^"([^"]+)" saves the multi-page receipt as an expense paid by "([^"]+)"$`, sc.whenUserSavesMultiPageReceipt)
+	ctx.Step(`^the expense detail lists (\d+) receipt_attachments in order$`, sc.thenExpenseDetailListsReceiptAttachments)
 }
 
 func (sc *scenarioContext) uploadReceiptAPI(asUserID, filename string, data []byte, allowGemini string) (*api.ScanReceiptResponse, error) {
@@ -1039,6 +1046,169 @@ func (sc *scenarioContext) thenEqualExpenseSavedWithItems(wantStatus, wantCount 
 	}
 	if sc.lastExpense == nil || len(sc.lastExpense.Items) != wantCount {
 		return fmt.Errorf("expected %d stored items, got %+v", wantCount, sc.lastExpense)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) uploadReceiptFilesAPI(asUserID string, files []struct {
+	name string
+	ct   string
+	data []byte
+}) (*api.ScanReceiptResponse, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range files {
+		hdr := make(textproto.MIMEHeader)
+		hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="files"; filename="%s"`, f.name))
+		hdr.Set("Content-Type", f.ct)
+		part, err := mw.CreatePart(hdr)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := part.Write(f.data); err != nil {
+			return nil, err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, sc.server.URL+fmt.Sprintf("/api/groups/%s/receipts/scan", sc.activeGroup), &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	c, err := sc.cookieFor(asUserID)
+	if err != nil {
+		return nil, err
+	}
+	req.AddCookie(c)
+	resp, err := sc.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	sc.lastStatus, sc.lastBody, sc.lastResp = resp.StatusCode, body, resp
+	if resp.StatusCode != http.StatusCreated {
+		return nil, fmt.Errorf("POST receipts/scan failed (%d): %s", resp.StatusCode, string(body))
+	}
+	var out api.ScanReceiptResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
+	sc.lastScan = &out
+	return &out, nil
+}
+
+func (sc *scenarioContext) whenUserUploadsReceiptPDF(userName, filename string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	pdf := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n")
+	_, err = sc.uploadReceiptFilesAPI(u.ID, []struct {
+		name string
+		ct   string
+		data []byte
+	}{{name: filename, ct: "application/pdf", data: pdf}})
+	return err
+}
+
+func (sc *scenarioContext) thenUploadedPDFSaved(wantCT string) error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan recorded")
+	}
+	if sc.lastScan.ContentType != wantCT || !strings.HasSuffix(sc.lastScan.ReceiptURI, ".pdf") {
+		return fmt.Errorf("unexpected PDF scan metadata: ct=%q uri=%q", sc.lastScan.ContentType, sc.lastScan.ReceiptURI)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenParsedModeAndAttachmentCount(wantMode string, wantCount int) error {
+	if sc.lastScan == nil {
+		return fmt.Errorf("no scan recorded")
+	}
+	if sc.lastScan.ParserMode != wantMode || len(sc.lastScan.Attachments) != wantCount {
+		return fmt.Errorf("got mode=%q attachments=%d, want mode=%q count=%d", sc.lastScan.ParserMode, len(sc.lastScan.Attachments), wantMode, wantCount)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserUploadsTwoReceiptPhotos(userName, f1, f2 string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	_, err = sc.uploadReceiptFilesAPI(u.ID, []struct {
+		name string
+		ct   string
+		data []byte
+	}{
+		{name: f1, ct: "image/jpeg", data: bddSampleJPEG},
+		{name: f2, ct: "image/jpeg", data: bddSampleJPEG},
+	})
+	return err
+}
+
+func (sc *scenarioContext) thenScanReturnsAttachmentsCount(wantCount int) error {
+	if sc.lastScan == nil || len(sc.lastScan.Attachments) != wantCount {
+		return fmt.Errorf("expected %d attachments in scan, got %+v", wantCount, sc.lastScan)
+	}
+	if sc.lastScan.ReceiptURI != sc.lastScan.Attachments[0].ReceiptURI {
+		return fmt.Errorf("primary receipt_uri %q != attachments[0] %q", sc.lastScan.ReceiptURI, sc.lastScan.Attachments[0].ReceiptURI)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) whenUserSavesMultiPageReceipt(actorName, paidByName string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	payer, err := sc.userByName(paidByName)
+	if err != nil {
+		return err
+	}
+	sam, err := sc.userByName("Sam")
+	if err != nil {
+		return err
+	}
+	uris := make([]string, 0, len(sc.lastScan.Attachments))
+	for _, a := range sc.lastScan.Attachments {
+		uris = append(uris, a.ReceiptURI)
+	}
+	var detail api.ExpenseDetailDTO
+	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
+		"description":     "Multi-page receipt",
+		"expense_date":    "2026-12-28",
+		"amount_minor":    4400,
+		"paid_by_user_id": payer.ID,
+		"split_mode":      "equal",
+		"participants":    []string{payer.ID, sam.ID},
+		"receipt_uri":     sc.lastScan.ReceiptURI,
+		"receipt_uris":    uris,
+	}, actor.ID, &detail)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create multi-page expense = %d: %s", code, string(body))
+	}
+	sc.lastExpense = &detail
+	return nil
+}
+
+func (sc *scenarioContext) thenExpenseDetailListsReceiptAttachments(wantCount int) error {
+	if sc.lastExpense == nil || len(sc.lastExpense.ReceiptAttachments) != wantCount {
+		return fmt.Errorf("expected %d receipt_attachments, got %+v", wantCount, sc.lastExpense)
+	}
+	for i, a := range sc.lastScan.Attachments {
+		if sc.lastExpense.ReceiptAttachments[i].ReceiptURI != a.ReceiptURI {
+			return fmt.Errorf("page %d mismatch: got %q want %q", i, sc.lastExpense.ReceiptAttachments[i].ReceiptURI, a.ReceiptURI)
+		}
 	}
 	return nil
 }

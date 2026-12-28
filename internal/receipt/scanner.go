@@ -33,7 +33,7 @@ const (
 	// MockWarningText is surfaced whenever GEMINI_API_KEY is unset and mock data is returned.
 	MockWarningText = "Mock mode: GEMINI_API_KEY is not configured — showing sample extracted receipt items. Review and edit before saving."
 
-	extractTimeout  = 25 * time.Second
+	extractTimeout  = 45 * time.Second
 	maxMergedTags   = 5
 	maxItems        = 200
 	maxItemQuantity = 10000
@@ -68,17 +68,40 @@ type ExtractionResult struct {
 	Warnings      []string   `json:"warnings"`
 }
 
-// ExtractRequest provides image bytes, sniffed MIME type, optional client filename hint,
-// group merchant history for tag suggestions, and allowed group categories for per-item categorization.
+// Page represents a single receipt image or PDF document sent together for one extraction.
+type Page struct {
+	Data        []byte
+	ContentType string
+	Filename    string
+}
+
+// ExtractRequest provides image/PDF bytes (single or multi-page), sniffed MIME type(s),
+// optional client filename hint(s), group merchant history for tag suggestions, and
+// allowed group categories for per-item categorization.
 type ExtractRequest struct {
 	Data            []byte
 	ContentType     string
 	Filename        string
+	Pages           []Page
 	MerchantHistory map[string][]string
 	Categories      []string
 }
 
-// Extractor parses a receipt image into structured line items, totals, tags, and warnings.
+func (r ExtractRequest) effectivePages() []Page {
+	if len(r.Pages) > 0 {
+		return r.Pages
+	}
+	if len(r.Data) > 0 {
+		return []Page{{
+			Data:        r.Data,
+			ContentType: r.ContentType,
+			Filename:    r.Filename,
+		}}
+	}
+	return nil
+}
+
+// Extractor parses a receipt (image(s) or PDF) into structured line items, totals, tags, and warnings.
 type Extractor interface {
 	Extract(ctx context.Context, req ExtractRequest) (ExtractionResult, error)
 }
@@ -135,7 +158,12 @@ func (s *Scanner) Extract(ctx context.Context, req ExtractRequest) (ExtractionRe
 		if s != nil && s.nowFn != nil {
 			now = s.nowFn()
 		}
-		return NormalizeAndCheckWithCategories(mockExtract(req.Filename, now), req.MerchantHistory, req.Categories, ""), nil
+		pages := req.effectivePages()
+		filename := req.Filename
+		if filename == "" && len(pages) > 0 {
+			filename = pages[0].Filename
+		}
+		return NormalizeAndCheckWithCategories(mockExtract(filename, now), req.MerchantHistory, req.Categories, ""), nil
 	}
 
 	extractCtx, cancel := context.WithTimeout(ctx, extractTimeout)
@@ -266,16 +294,26 @@ func (s *Scanner) callGemini(ctx context.Context, req ExtractRequest) ([]byte, e
 		return nil, err
 	}
 
+	pages := req.effectivePages()
+	if len(pages) == 0 {
+		return nil, errors.New("no receipt pages provided")
+	}
+
 	autoCont := false
-	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from this receipt image. Do not invent tax or tip if absent; use 0. Ensure sum(items.amount_minor) + tax_minor + tip_minor matches total_minor: keep item-specific discounts folded directly into the corresponding item's amount_minor, and for receipt-wide/cart-wide coupons or discounts emit a negative amount_minor line item with allocation_mode='proportional' and no category. Regular items use allocation_mode='assigned'."
+	prompt := "Extract the merchant name, receipt date (YYYY-MM-DD or empty string if unreadable), single emoji icon, 1-3 concise lowercase suggested_tags, every purchased line item with line total in integer USD cents (amount_minor) and integer quantity (>=1), tax_minor, tip_minor, and final printed total_minor from the provided receipt image(s) or PDF document(s). Do not invent tax or tip if absent; use 0. Ensure sum(items.amount_minor) + tax_minor + tip_minor matches total_minor: keep item-specific discounts folded directly into the corresponding item's amount_minor, and for receipt-wide/cart-wide coupons or discounts emit a negative amount_minor line item with allocation_mode='proportional' and no category. Regular items use allocation_mode='assigned'."
+	if len(pages) > 1 {
+		prompt += " Multiple pages are provided for ONE single receipt. Treat all pages as a single continuous receipt, deduplicate any overlapping lines repeated across page boundaries, and emit one combined item list with a single tax_minor, tip_minor, and total_minor."
+	}
 	if len(req.Categories) > 0 {
 		prompt += " For each non-discount line item, suggest a category chosen strictly from these allowed group categories: " + strings.Join(req.Categories, ", ") + "."
 	}
+	parts := make([]*genai.Part, 0, len(pages)+1)
+	parts = append(parts, genai.NewPartFromText(prompt))
+	for _, p := range pages {
+		parts = append(parts, genai.NewPartFromBytes(p.Data, p.ContentType))
+	}
 	contents := []*genai.Content{
-		genai.NewContentFromParts([]*genai.Part{
-			genai.NewPartFromText(prompt),
-			genai.NewPartFromBytes(req.Data, req.ContentType),
-		}, genai.RoleUser),
+		genai.NewContentFromParts(parts, genai.RoleUser),
 	}
 	cfg := &genai.GenerateContentConfig{
 		ResponseMIMEType:      "application/json",
@@ -324,6 +362,28 @@ func mockExtract(filename string, now time.Time) ExtractionResult {
 			},
 			TaxMinor:   500,
 			TipMinor:   1000,
+			TotalMinor: total,
+			ParserMode: ModeMock,
+			Warnings:   []string{MockWarningText},
+		}
+	}
+
+	if strings.HasSuffix(lower, ".pdf") {
+		total := int64(6480)
+		if isMismatch {
+			total = 6680
+		}
+		return ExtractionResult{
+			Merchant:      "Amazon",
+			Date:          dateStr,
+			Icon:          "📦",
+			SuggestedTags: []string{"shopping", "household"},
+			Items: []LineItem{
+				{Name: "LED Desk Lamp", AmountMinor: 3500, Quantity: 1, Category: "Household"},
+				{Name: "USB-C Cable (2-Pack)", AmountMinor: 2500, Quantity: 1, Category: "Shopping"},
+			},
+			TaxMinor:   480,
+			TipMinor:   0,
 			TotalMinor: total,
 			ParserMode: ModeMock,
 			Warnings:   []string{MockWarningText},

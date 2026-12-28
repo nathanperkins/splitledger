@@ -2,22 +2,25 @@
 
 ## 1. User Flow
 
-1. User opens **Scan Receipt** on desktop (file picker) or mobile (native camera capture via `accept="image/jpeg,image/png,image/webp" capture="environment"`).
-2. Receipt uploads **always** parse via Gemini automatically (or deterministic local mock mode when `GEMINI_API_KEY` is unset) and always store & attach the receipt file — no opt-in checkbox is required. A compact hint indicates offline mock mode when `GEMINI_API_KEY` is unset.
-3. SplitLedger validates and uploads the image through `StorageAdapter`, assigning a scheme-based **`receipt_uri`** (`local://<uuid>.<ext>`; non-`local://` schemes are currently rejected with `422`).
-   - Upload validation enforces **10 MiB** max size, JPEG/PNG/WebP only, and max `10,000 px` per side / `40M` pixels.
-   - By default (`allow_gemini` omitted or `true`), extraction runs via **`gemini-flash-latest`** (overridable with `GEMINI_MODEL`) using a typed JSON `ResponseSchema` (including the group's categories as enum values), or falls back to deterministic local mock mode when `GEMINI_API_KEY` is unset. Passing `allow_gemini=false` explicitly skips extraction and returns `parser_mode: "attach_only"`.
-   - **Graceful fallback:** If Gemini extraction fails, times out, or hits Gemini quota limits, the server still stores & attaches the uploaded receipt and returns `201 Created` with `parser_mode: "attach_only"`, empty draft fields (`items: []`), and a warning banner so the user can enter details manually without losing the receipt (client cancellations still return `408` with no orphan blob; storage cap `507` and upload quota `429` still enforce hard limits).
+1. User opens **Scan Receipt** on desktop or mobile (file picker with `accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" multiple` so both photos and PDFs can be selected).
+2. Receipt uploads **always** parse via Gemini automatically (or deterministic local mock mode when `GEMINI_API_KEY` is unset) and always store & attach the receipt file(s) — no opt-in checkbox is required. A compact hint indicates offline mock mode when `GEMINI_API_KEY` is unset.
+   - Selecting **2–10 files** presents a staging choice:
+     - **One multi-page receipt** (default when any image is present): sends all files in a single Gemini call instructing boundary deduplication across overlapping pages, stores every page, and attaches all of them to one expense via the `expense_attachments` join table (`receipt_uri` stays the primary page for compatibility).
+     - **Separate receipts (queue)** (default when all files are PDFs): scans and reviews each file sequentially with **Save & Next**, **Skip**, and **Cancel Queue**.
+3. SplitLedger validates and uploads each file through `StorageAdapter`, assigning a scheme-based **`receipt_uri`** (`local://<uuid>.<ext>`; non-`local://` schemes are currently rejected with `422`).
+   - Upload validation enforces **10 MiB** max per file, **10 files / 14 MiB** total per multi-page scan (safely within Gemini's inline base64 request cap), JPEG/PNG/WebP (max `10,000 px` per side / `40M` pixels) or safe PDF (`ValidatePDFSafety` rejecting corrupt/oversized/bomb PDFs).
+   - By default (`allow_gemini` omitted or `true`), extraction runs via **`gemini-flash-latest`** (overridable with `GEMINI_MODEL`) using a typed JSON `ResponseSchema` (including the group's categories as enum values), or falls back to deterministic local mock mode when `GEMINI_API_KEY` is unset (returning a sample Amazon invoice for `.pdf` uploads). Passing `allow_gemini=false` explicitly skips extraction and returns `parser_mode: "attach_only"`.
+   - **Graceful fallback:** If Gemini extraction fails, times out, or hits Gemini quota limits, the server still stores & attaches all uploaded receipt files and returns `201 Created` with `parser_mode: "attach_only"`, empty draft fields (`items: []`), and a warning banner so the user can enter details manually without losing the receipt (client cancellations still return `408` with no orphan blob; storage cap `507` and upload quota `429` still enforce hard limits). Partial storage/DB failures during multi-file upload roll back cleanly with zero orphan blobs.
 4. After upload, the form defaults to the **group's default split mode** (`equal`, `percent`, or `shares`) while still populating and saving all extracted **`items[]`**, **`tax_minor`**, and **`tip_minor`** in an editable **Stored Line Items** view for visibility, category rollups, and single-item refunds. Users can switch to **`itemized`** split at any time for per-item assignment and signed proportional pool allocation, or to **`personal`** mode (preserving unassigned `items[]`, `tax_minor`, and `tip_minor` with `$0.00` balance impact).
-5. Saving stores the expense with `receipt_uri` and optional `items[]`, `tax_minor`, and `tip_minor` across **any** of the 6 split modes. Duplicate detection & in-place replacement inside `ScanReceiptDialog` preserves existing items on `attach_only` replacements (`applyAttachOnlyPatchGuard`) and defaults to keeping an existing receipt photo unless the user opts to replace it. Opening or editing the expense later preserves the original photo and line-item structure.
+5. Saving stores the expense with `receipt_uri` / `receipt_uris[]` and optional `items[]`, `tax_minor`, and `tip_minor` across **any** of the 6 split modes. Duplicate detection & in-place replacement inside `ScanReceiptDialog` preserves existing items on `attach_only` replacements (`applyAttachOnlyPatchGuard`) and defaults to keeping existing receipt attachment(s) unless the user opts to replace them. Opening or editing the expense later preserves all attached pages (`receipt_attachments[]`), renders PDFs as download cards (never broken `<img>`), and provides `Prev` / `Next` navigation in the photo lightbox.
 
 ---
 
 ## 2. Structured Extraction Output
 
 - `GET /api/receipts/config` (authenticated): returns `{ gemini_configured, gemini_model, extraction_mode }`.
-- `POST /api/groups/{groupId}/receipts/scan` (`multipart/form-data` with `file` and optional boolean `allow_gemini`, defaulting to `true`):
-  - `attachment_id`, `receipt_uri`, `preview_url`, `content_type`, `size_bytes`
+- `POST /api/groups/{groupId}/receipts/scan` (`multipart/form-data` with `file` or multiple `files` and optional boolean `allow_gemini`, defaulting to `true`):
+  - `attachment_id`, `receipt_uri`, `preview_url`, `content_type`, `size_bytes`, and `attachments[]` (all uploaded pages in order)
   - `merchant` / `suggested_payee` (string — pre-fills the expense's `Payee` input)
   - `suggested_description` (string — currently returned as `""`, reserved for forward compatibility)
   - `date` (`YYYY-MM-DD`, empty string if unreadable)
