@@ -730,6 +730,22 @@ function notifyMaintenanceBlocked(state: MaintenanceState): void {
   }
 }
 
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+function notifyUnauthorized(): void {
+  for (const listener of unauthorizedListeners) {
+    listener();
+  }
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly details: string[];
@@ -2132,6 +2148,9 @@ export interface ScanReceiptResponse {
 }
 
 async function readApiError(res: Response, fallback: string): Promise<ApiError> {
+  if (res.status === 401) {
+    notifyUnauthorized();
+  }
   let message = fallback;
   const details: string[] = [];
   let code: string | undefined;

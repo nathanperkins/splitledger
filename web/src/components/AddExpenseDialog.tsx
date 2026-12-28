@@ -10,6 +10,12 @@ import {
 import { resolveCategoryIcon } from '../lib/categories';
 import { todayPlainDate } from '../lib/dates';
 import {
+  clearExpenseDraft,
+  loadExpenseDraft,
+  saveExpenseDraft,
+  type ExpenseDraftPayload,
+} from '../lib/expenseDraft';
+import {
   convertMinorWithRate,
   currencyInputMode,
   currencyInputPlaceholder,
@@ -73,6 +79,7 @@ interface AddExpenseDialogProps {
   suggestedMetadataKeys?: string[];
   duplicateExpense?: ExpenseDetailDTO | null;
   sessionKey?: number;
+  readOnlyOffline?: boolean;
   onCreated: (created: ExpenseDetailDTO) => void;
 }
 
@@ -95,6 +102,7 @@ export function AddExpenseDialog({
   suggestedMetadataKeys = [],
   duplicateExpense = null,
   sessionKey = 0,
+  readOnlyOffline = false,
   onCreated,
 }: AddExpenseDialogProps) {
   const [submitting, setSubmitting] = useState(false);
@@ -136,35 +144,44 @@ export function AddExpenseDialog({
             onClose();
           }
         }}
-        title={isDuplicate ? 'Duplicate Expense' : 'Add Expense'}
+        title={isDuplicate ? 'Duplicate Expense' : readOnlyOffline ? 'Draft Expense (Offline)' : 'Add Expense'}
         subtitle={
           isDuplicate
             ? 'Review and edit before saving — nothing is saved automatically.'
-            : `Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`
+            : readOnlyOffline
+              ? 'Offline — changes auto-save as a local draft until you reconnect.'
+              : `Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`
         }
         wide
       >
-        <AddExpenseForm
-          key={`${group.id}:${sessionKey}:${duplicateExpense?.id ?? 'new'}`}
-          group={group}
-          currentUserId={currentUserId}
-          suggestedTags={suggestedTags}
-          suggestedMetadataKeys={suggestedMetadataKeys}
-          duplicateExpense={duplicateExpense}
-          onSubmittingChange={setSubmitting}
-          onDirtyChange={setIsDirty}
-          onCancel={requestClose}
-          onCreated={(created) => {
-            setIsDirty(false);
-            setConfirmDiscardOpen(false);
-            onCreated(created);
-          }}
-        />
+        {open && (
+          <AddExpenseForm
+            key={`${group.id}:${sessionKey}:${duplicateExpense?.id ?? 'new'}`}
+            group={group}
+            currentUserId={currentUserId}
+            suggestedTags={suggestedTags}
+            suggestedMetadataKeys={suggestedMetadataKeys}
+            duplicateExpense={duplicateExpense}
+            readOnlyOffline={readOnlyOffline}
+            onSubmittingChange={setSubmitting}
+            onDirtyChange={setIsDirty}
+            onCancel={requestClose}
+            onCreated={(created) => {
+              clearExpenseDraft(currentUserId, group.id);
+              setIsDirty(false);
+              setConfirmDiscardOpen(false);
+              onCreated(created);
+            }}
+          />
+        )}
       </ModalDialog>
       <DiscardChangesDialog
         open={open && confirmDiscardOpen}
         onKeepEditing={() => setConfirmDiscardOpen(false)}
         onDiscard={() => {
+          if (!isDuplicate) {
+            clearExpenseDraft(currentUserId, group.id);
+          }
           setConfirmDiscardOpen(false);
           setIsDirty(false);
           onClose();
@@ -180,6 +197,7 @@ function AddExpenseForm({
   suggestedTags,
   suggestedMetadataKeys,
   duplicateExpense,
+  readOnlyOffline,
   onSubmittingChange,
   onDirtyChange,
   onCancel,
@@ -190,12 +208,16 @@ function AddExpenseForm({
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
   duplicateExpense: ExpenseDetailDTO | null;
+  readOnlyOffline: boolean;
   onSubmittingChange: (submitting: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
   onCancel: () => void;
   onCreated: (created: ExpenseDetailDTO) => void;
 }) {
   const groupCurrency = normalizeCurrency(group.currency);
+  const [pendingDraft, setPendingDraft] = useState<ExpenseDraftPayload | null>(() =>
+    duplicateExpense ? null : loadExpenseDraft(currentUserId, group.id),
+  );
   const [prefill] = useState(() => {
     if (!duplicateExpense) {
       return null;
@@ -258,6 +280,50 @@ function AddExpenseForm({
     submitError: string;
   } | null>(null);
 
+  const handleRestoreDraft = () => {
+    if (!pendingDraft) {
+      return;
+    }
+    setPayee(pendingDraft.payee);
+    setDescription(pendingDraft.description);
+    setIcon(pendingDraft.icon);
+    setIconTouched(pendingDraft.iconTouched);
+    setCategory(pendingDraft.category);
+    setTagsText(pendingDraft.tagsText);
+    setTagsTouched(pendingDraft.tagsTouched);
+    setExpenseDate(pendingDraft.expenseDate);
+    setCurrency(normalizeCurrency(pendingDraft.currency));
+    setManualRate(pendingDraft.manualRate);
+    setAmountDollars(pendingDraft.amountDollars);
+    const validPaidBy = group.members.some((m) => m.id === pendingDraft.paidBy)
+      ? pendingDraft.paidBy
+      : currentUserId;
+    setPaidBy(validPaidBy);
+    setOverrideSplit(pendingDraft.overrideSplit);
+    setSplitDraft(pendingDraft.splitDraft);
+    setComment(pendingDraft.comment);
+    setMetadataPairs(Array.isArray(pendingDraft.metadataPairs) ? pendingDraft.metadataPairs : []);
+    setRepeatMonthly(Boolean(pendingDraft.repeatMonthly));
+    setRepeatFrequency(pendingDraft.repeatFrequency ?? 'monthly');
+    setMoreOptionsOpen(
+      Boolean(
+        pendingDraft.moreOptionsOpen ||
+          pendingDraft.overrideSplit ||
+          pendingDraft.comment ||
+          pendingDraft.repeatMonthly ||
+          (pendingDraft.currency && pendingDraft.currency !== groupCurrency) ||
+          (Array.isArray(pendingDraft.metadataPairs) && pendingDraft.metadataPairs.length > 0),
+      ),
+    );
+    setPendingDraft(null);
+    setError('');
+  };
+
+  const handleDiscardSavedDraft = () => {
+    clearExpenseDraft(currentUserId, group.id);
+    setPendingDraft(null);
+  };
+
   const expandIfHiddenFieldError = (message: string) => {
     if (
       /(?:^|[^a-z0-9])(?:currency|exchange rate|fx|fx_rate(?:_date)?|icon|emoji|tags?|split|percents?|shares?|exact|itemized|items?|tax|tip|tax_minor|tip_minor|amount_minor|assignees?|comment|metadata|repeat|repeat_monthly|recurring|recurring_frequency|frequency)(?:$|[^a-z0-9])/i.test(
@@ -269,7 +335,7 @@ function AddExpenseForm({
   };
 
   const isForeign = currency !== groupCurrency;
-  const fx = useFxRate(currency, groupCurrency, expenseDate, isForeign);
+  const fx = useFxRate(currency, groupCurrency, expenseDate, isForeign && !readOnlyOffline);
 
   const submittingRef = useRef(false);
   const replacingRef = useRef(false);
@@ -442,6 +508,80 @@ function AddExpenseForm({
     onDirtyChange(currentSnapshot !== initialSnapshot);
   }, [currentSnapshot, initialSnapshot, onDirtyChange]);
 
+  const draftPayloadRef = useRef<Omit<ExpenseDraftPayload, 'version' | 'savedAt'> | null>(null);
+  const isDirtyDraft = !duplicateExpense && currentSnapshot !== initialSnapshot;
+  if (isDirtyDraft) {
+    draftPayloadRef.current = {
+      payee,
+      description,
+      icon,
+      iconTouched,
+      category,
+      tagsText,
+      tagsTouched,
+      expenseDate,
+      currency,
+      manualRate,
+      amountDollars,
+      paidBy,
+      overrideSplit,
+      splitDraft,
+      comment,
+      metadataPairs,
+      repeatMonthly,
+      repeatFrequency,
+      moreOptionsOpen,
+    };
+  } else {
+    draftPayloadRef.current = null;
+  }
+
+  // Persist new-expense drafts with debounce; never overwrite an existing prompt until the user edits.
+  useEffect(() => {
+    if (duplicateExpense || !isDirtyDraft) {
+      return;
+    }
+    if (pendingDraft) {
+      setPendingDraft(null);
+    }
+    const timer = window.setTimeout(() => {
+      if (draftPayloadRef.current) {
+        saveExpenseDraft(currentUserId, group.id, draftPayloadRef.current);
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    duplicateExpense,
+    isDirtyDraft,
+    currentSnapshot,
+    moreOptionsOpen,
+    currentUserId,
+    group.id,
+    pendingDraft,
+  ]);
+
+  useEffect(() => {
+    if (duplicateExpense) {
+      return;
+    }
+    const flush = () => {
+      if (draftPayloadRef.current) {
+        saveExpenseDraft(currentUserId, group.id, draftPayloadRef.current);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flush();
+      }
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [duplicateExpense, currentUserId, group.id]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -495,11 +635,12 @@ function AddExpenseForm({
     description,
     expenseDate,
     amountMinor: canonicalAmountMinor,
+    enabled: !readOnlyOffline,
   });
 
   // Auto-suggest category, tags & icon as payee or description is typed (description beats payee).
   useEffect(() => {
-    if (duplicateExpense !== null) {
+    if (duplicateExpense !== null || readOnlyOffline) {
       return;
     }
     const p = payee.trim();
@@ -546,7 +687,7 @@ function AddExpenseForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [group.id, payee, description, tagsTouched, iconTouched, category, duplicateExpense]);
+  }, [group.id, payee, description, tagsTouched, iconTouched, category, duplicateExpense, readOnlyOffline]);
 
   const validateForeignRate = (): string | null => {
     if (!isForeign) {
@@ -1103,6 +1244,43 @@ function AddExpenseForm({
       onSubmit={handleSubmit}
       onInvalidCapture={handleFormInvalidCapture}
     >
+      {pendingDraft && (
+        <div className="alert alert-warn flex-between" role="status">
+          <span>
+            Saved draft from{' '}
+            {new Date(pendingDraft.savedAt).toLocaleString(undefined, {
+              month: 'short',
+              day: 'numeric',
+              hour: 'numeric',
+              minute: '2-digit',
+            })}
+            {pendingDraft.payee.trim() ? ` (${pendingDraft.payee.trim()})` : ''}
+          </span>
+          <div className="flex-wrap" style={{ gap: '0.4rem' }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={handleRestoreDraft}
+            >
+              Restore draft
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={handleDiscardSavedDraft}
+            >
+              Discard draft
+            </button>
+          </div>
+        </div>
+      )}
+
+      {readOnlyOffline && (
+        <div className="alert" role="status">
+          Offline mode — your changes auto-save locally as a draft. Reconnect to submit.
+        </div>
+      )}
+
       {error && (
         <div className="alert alert-danger" role="alert">
           {error}
@@ -1594,15 +1772,17 @@ function AddExpenseForm({
         <button
           type="submit"
           className="btn btn-primary"
-          disabled={submitting || replacingId !== null}
+          disabled={readOnlyOffline || submitting || replacingId !== null}
         >
-          {submitting
-            ? dupCheck.checking
-              ? 'Checking…'
-              : 'Adding…'
-            : dupCheck.hasMatches
-              ? 'Add Anyway'
-              : 'Add Expense'}
+          {readOnlyOffline
+            ? 'Reconnect to save'
+            : submitting
+              ? dupCheck.checking
+                ? 'Checking…'
+                : 'Adding…'
+              : dupCheck.hasMatches
+                ? 'Add Anyway'
+                : 'Add Expense'}
         </button>
       </div>
     </form>

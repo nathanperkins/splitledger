@@ -3,6 +3,7 @@ import {
   api,
   ApiError,
   onMaintenanceBlocked,
+  onUnauthorized,
   type ActivityLogDTO,
   type ExpenseDetailDTO,
   type GroupDetailDTO,
@@ -15,6 +16,13 @@ import {
   type StagedReceiptIntakeDTO,
   type UserDTO,
 } from './api/client';
+import { clearAllExpenseDrafts } from './lib/expenseDraft';
+import {
+  clearOfflineSnapshot,
+  isNetworkError,
+  loadOfflineSnapshot,
+  saveOfflineSnapshot,
+} from './lib/offlineCache';
 import {
   clearAllPendingIntakes,
   clearAllSharedFiles,
@@ -378,6 +386,14 @@ export function App() {
   const [stagedReceiptIntake, setStagedReceiptIntake] = useState<StagedReceiptIntakeDTO | null>(null);
   const [shareIntakeBanner, setShareIntakeBanner] = useState('');
   const [shareIntakeTick, setShareIntakeTick] = useState(0);
+  const [offlineSnapshotSavedAt, setOfflineSnapshotSavedAt] = useState<string | null>(null);
+  const offlineSnapshotSavedAtRef = useRef<string | null>(null);
+  offlineSnapshotSavedAtRef.current = offlineSnapshotSavedAt;
+  const [offlineRetrying, setOfflineRetrying] = useState(false);
+  const [isBrowserOnline, setIsBrowserOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+  );
+  const [bootstrapTick, setBootstrapTick] = useState(0);
   const [mcpConfig, setMcpConfig] = useState<{ enabled: boolean; url: string }>({
     enabled: false,
     url: '',
@@ -1368,13 +1384,20 @@ export function App() {
           url: session.mcp_url ?? '',
         });
         if (session.authenticated && session.user) {
+          setOfflineSnapshotSavedAt(null);
+          setOfflineRetrying(false);
           setAuth({
             kind: 'signed_in',
             user: session.user,
             devUsers,
             devAuthEnabled: session.dev_auth_enabled,
           });
+          bumpRefresh();
         } else {
+          setOfflineSnapshotSavedAt(null);
+          setOfflineRetrying(false);
+          clearOfflineSnapshot();
+          clearAllExpenseDrafts();
           setAuth({
             kind: 'signed_out',
             devUsers,
@@ -1385,9 +1408,32 @@ export function App() {
         if (cancelled) {
           return;
         }
+        setOfflineRetrying(false);
         const maintStatus = await maintenancePromise;
         if (!cancelled && maintStatus) {
           setMaintenance(maintStatus);
+        }
+        if (isNetworkError(err)) {
+          const snapshot = loadOfflineSnapshot();
+          if (snapshot) {
+            setAuthError('');
+            setGroupsError('');
+            setLedgerError('');
+            setOfflineSnapshotSavedAt(snapshot.savedAt);
+            setGroups([snapshot.group]);
+            setGroupDetail(snapshot.group);
+            setLedger(snapshot.ledger);
+            setActiveGroupId(snapshot.group.id);
+            setGroupsReadyForUser(snapshot.user.id);
+            setTab('ledger');
+            setAuth({
+              kind: 'signed_in',
+              user: snapshot.user,
+              devUsers: [],
+              devAuthEnabled: false,
+            });
+            return;
+          }
         }
         setAuthError(
           err instanceof Error ? err.message : 'Unable to reach backend server.',
@@ -1400,6 +1446,36 @@ export function App() {
     return () => {
       cancelled = true;
       controller.abort();
+    };
+  }, [bootstrapTick, bumpRefresh]);
+
+  // Clear cached offline snapshot and drafts immediately on any 401 response.
+  useEffect(() => {
+    return onUnauthorized(() => {
+      clearOfflineSnapshot();
+      clearAllExpenseDrafts();
+      setOfflineSnapshotSavedAt(null);
+      setAddExpenseOpen(false);
+    });
+  }, []);
+
+  // Track browser online/offline state and automatically retry when connectivity returns.
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsBrowserOnline(true);
+      if (offlineSnapshotSavedAtRef.current) {
+        setOfflineRetrying(true);
+        setBootstrapTick((t) => t + 1);
+      }
+    };
+    const handleOffline = () => {
+      setIsBrowserOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
   }, []);
 
@@ -1774,6 +1850,9 @@ export function App() {
       }
       return;
     }
+    if (offlineSnapshotSavedAt) {
+      return;
+    }
     const controller = new AbortController();
     setGroupsError('');
     api
@@ -2003,7 +2082,7 @@ export function App() {
         }
       });
     return () => controller.abort();
-  }, [currentUserId, maintenanceBlocksCurrentUser, refreshTick, navigate, resetGroupViewState]);
+  }, [currentUserId, maintenanceBlocksCurrentUser, offlineSnapshotSavedAt, refreshTick, navigate, resetGroupViewState]);
 
   const activeGroupAuthorized =
     Boolean(currentUserId) &&
@@ -2013,7 +2092,7 @@ export function App() {
 
   // Load active group detail.
   useEffect(() => {
-    if (!activeGroupAuthorized || !activeGroupId) {
+    if (!activeGroupAuthorized || !activeGroupId || offlineSnapshotSavedAt) {
       return;
     }
     const controller = new AbortController();
@@ -2032,11 +2111,11 @@ export function App() {
         }
       });
     return () => controller.abort();
-  }, [activeGroupAuthorized, activeGroupId, refreshTick]);
+  }, [activeGroupAuthorized, activeGroupId, offlineSnapshotSavedAt, refreshTick]);
 
   // Load group tag and metadata-key autocomplete suggestions (refreshed on mutations).
   useEffect(() => {
-    if (!activeGroupAuthorized || !activeGroupId) {
+    if (!activeGroupAuthorized || !activeGroupId || offlineSnapshotSavedAt) {
       return;
     }
     const controller = new AbortController();
@@ -2056,11 +2135,11 @@ export function App() {
         // Non-critical autocomplete hint
       });
     return () => controller.abort();
-  }, [activeGroupAuthorized, activeGroupId, refreshTick]);
+  }, [activeGroupAuthorized, activeGroupId, offlineSnapshotSavedAt, refreshTick]);
 
   // Load ledger feed (with optional search/category/tag/view/include_settled).
   useEffect(() => {
-    if (!activeGroupAuthorized || !activeGroupId) {
+    if (!activeGroupAuthorized || !activeGroupId || offlineSnapshotSavedAt) {
       return;
     }
     settledLoadMoreAbortRef.current?.abort();
@@ -2137,6 +2216,22 @@ export function App() {
           if (controller.signal.aborted) {
             return;
           }
+          if (isNetworkError(err)) {
+            const snapshot = loadOfflineSnapshot(currentUserId);
+            if (snapshot && snapshot.group.id === activeGroupId) {
+              setOfflineSnapshotSavedAt(snapshot.savedAt);
+              setGroupDetail(snapshot.group);
+              setLedger(snapshot.ledger);
+              setSearchQuery('');
+              setActiveCategory('all');
+              setActiveTag('all');
+              setLedgerView('grouped');
+              setLedgerError('');
+              setSettledLoading(false);
+              setChronologicalLoading(false);
+              return;
+            }
+          }
           setLedgerError(
             err instanceof Error ? err.message : 'Failed to load ledger.',
           );
@@ -2152,6 +2247,8 @@ export function App() {
   }, [
     activeGroupAuthorized,
     activeGroupId,
+    currentUserId,
+    offlineSnapshotSavedAt,
     searchQuery,
     activeCategory,
     activeTag,
@@ -2613,6 +2710,9 @@ export function App() {
       setShareReceiptsOpen(false);
       setSharedReceiptFiles(undefined);
       setStagedReceiptIntake(null);
+      clearOfflineSnapshot();
+      clearAllExpenseDrafts();
+      setOfflineSnapshotSavedAt(null);
       if (isSwitchingUser) {
         consumingShareIdRef.current = null;
         consumingIntakeIdRef.current = null;
@@ -2705,6 +2805,9 @@ export function App() {
     setShareIntakeBanner('');
     clearAllPendingIntakes();
     void clearAllSharedFiles();
+    clearOfflineSnapshot();
+    clearAllExpenseDrafts();
+    setOfflineSnapshotSavedAt(null);
     setMaintenanceDialogOpen(false);
     setAddExpenseOpen(false);
     setDuplicateExpense(null);
@@ -3036,6 +3139,32 @@ export function App() {
   );
 
   const hasSyncedGroup = Boolean(syncedGroup);
+
+  // Cache the last viewed group's unfiltered ledger read-only for offline viewing.
+  useEffect(() => {
+    if (
+      auth.kind !== 'signed_in' ||
+      offlineSnapshotSavedAt ||
+      !syncedGroup ||
+      !syncedLedger ||
+      ledgerView !== 'grouped' ||
+      searchQuery.trim() !== '' ||
+      activeCategory !== 'all' ||
+      activeTag !== 'all'
+    ) {
+      return;
+    }
+    saveOfflineSnapshot(auth.user, syncedGroup, syncedLedger);
+  }, [
+    auth,
+    offlineSnapshotSavedAt,
+    syncedGroup,
+    syncedLedger,
+    ledgerView,
+    searchQuery,
+    activeCategory,
+    activeTag,
+  ]);
 
   // Capture Android PWA share_id, iOS Shortcut intake_id, or share_error from URL immediately,
   // stripping query params so reloads never re-trigger or leak identifiers.
@@ -3471,6 +3600,40 @@ export function App() {
         />
       </header>
 
+      {(offlineSnapshotSavedAt || !isBrowserOnline) && (
+        <div className="alert alert-warn flex-between" role="status" aria-live="polite">
+          <span>
+            {offlineSnapshotSavedAt ? (
+              <>
+                <strong>Offline — read-only view.</strong> Showing cached snapshot from{' '}
+                {new Date(offlineSnapshotSavedAt).toLocaleString(undefined, {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}
+                .
+              </>
+            ) : (
+              <>
+                <strong>You appear to be offline.</strong> Changes to new expenses auto-save as
+                local drafts.
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={offlineRetrying}
+            onClick={() => {
+              setOfflineRetrying(true);
+              setBootstrapTick((t) => t + 1);
+            }}
+          >
+            {offlineRetrying ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
+      )}
       {shareIntakeBanner && (
         <div className="alert alert-warn flex-between" role="alert">
           <span>{shareIntakeBanner}</span>
@@ -3636,6 +3799,7 @@ export function App() {
                 group={syncedGroup}
                 ledger={syncedLedger}
                 currentUserId={user.id}
+                readOnlyOffline={Boolean(offlineSnapshotSavedAt) || !isBrowserOnline}
                 onAddExpense={() => {
                   setDuplicateExpense(null);
                   setAddExpenseSession((s) => s + 1);
@@ -4044,6 +4208,7 @@ export function App() {
             }
             duplicateExpense={duplicateExpense}
             sessionKey={addExpenseSession}
+            readOnlyOffline={Boolean(offlineSnapshotSavedAt) || !isBrowserOnline}
             onCreated={(created) => {
               const wasDuplicate = duplicateExpense !== null;
               const prevExpenseId = selectedExpenseId;

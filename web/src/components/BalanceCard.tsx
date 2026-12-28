@@ -6,6 +6,7 @@ interface BalanceCardProps {
   group: GroupDetailDTO;
   ledger: LedgerResponse;
   currentUserId: string;
+  readOnlyOffline?: boolean;
   onAddExpense: () => void;
   onScanReceipt: () => void;
   onSettleUp: () => void;
@@ -41,6 +42,7 @@ export function BalanceCard({
   group,
   ledger,
   currentUserId,
+  readOnlyOffline = false,
   onAddExpense,
   onScanReceipt,
   onSettleUp,
@@ -101,6 +103,12 @@ export function BalanceCard({
           <div id="your-balance-heading" className="balance-eyebrow">
             Your Balance · {group.icon ? `${group.icon} ` : ''}
             {group.name} ({describeDefaultSplit(group)})
+            {readOnlyOffline && (
+              <>
+                {' '}
+                <span className="badge badge-warn">Offline · Read-only</span>
+              </>
+            )}
           </div>
           <div
             className={`balance-amount tabular ${
@@ -126,6 +134,7 @@ export function BalanceCard({
             <button
               type="button"
               className="btn btn-primary"
+              disabled={readOnlyOffline}
               onClick={onSettleUp}
             >
               {groupCurrency === 'USD' ? 'Settle Up (Venmo)' : 'Settle Up'}
@@ -134,6 +143,7 @@ export function BalanceCard({
             <button
               type="button"
               className="btn btn-secondary"
+              disabled={readOnlyOffline}
               onClick={onSettleUp}
             >
               Record Payment
@@ -168,9 +178,9 @@ export function BalanceCard({
 
       <div className="quick-actions">
         <button type="button" className="btn btn-primary btn-sm" onClick={onAddExpense}>
-          + Add Expense
+          {readOnlyOffline ? '+ Draft Expense' : '+ Add Expense'}
         </button>
-        <button type="button" className="btn btn-sm" onClick={onScanReceipt}>
+        <button type="button" className="btn btn-sm" disabled={readOnlyOffline} onClick={onScanReceipt}>
           Scan Receipt
         </button>
       </div>
