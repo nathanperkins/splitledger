@@ -14,6 +14,7 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -346,23 +347,25 @@ func TestReceiptAndPDFShareGeminiQuotaAndStorageCap(t *testing.T) {
 		t.Fatalf("1st gemini PDF = %d (calls=%d, body=%s)", pdfRec1.Code, pdfExt.calls.Load(), pdfRec1.Body.String())
 	}
 
-	// Next Gemini receipt scan -> 429 with positive integer Retry-After, extractor NOT called.
-	scanDeniedReq := makeMultipartReq(t, "/api/groups/"+groupID+"/receipts/scan", "file", "r.jpg", "image/jpeg", jpegBytes, map[string]string{"allow_gemini": "true"}, cookie)
+	// Next receipt scan after Gemini quota exhaustion gracefully falls back to 201 attach_only with warning, extractor NOT called.
+	scanDeniedReq := makeMultipartReq(t, "/api/groups/"+groupID+"/receipts/scan", "file", "r.jpg", "image/jpeg", jpegBytes, nil, cookie)
 	scanDeniedRec := httptest.NewRecorder()
 	router.ServeHTTP(scanDeniedRec, scanDeniedReq)
-	if scanDeniedRec.Code != http.StatusTooManyRequests {
-		t.Fatalf("denied gemini scan = %d (body=%s)", scanDeniedRec.Code, scanDeniedRec.Body.String())
+	if scanDeniedRec.Code != http.StatusCreated {
+		t.Fatalf("quota-exhausted scan = %d, want 201 (body=%s)", scanDeniedRec.Code, scanDeniedRec.Body.String())
 	}
-	assertPositiveRetryAfter(t, scanDeniedRec, "denied gemini scan")
-	var problem struct {
-		Status int    `json:"status"`
-		Detail string `json:"detail"`
+	var fallback ScanReceiptResponse
+	if err := json.NewDecoder(scanDeniedRec.Body).Decode(&fallback); err != nil {
+		t.Fatalf("decode quota fallback scan: %v", err)
 	}
-	if err := json.NewDecoder(scanDeniedRec.Body).Decode(&problem); err != nil || problem.Status != http.StatusTooManyRequests || problem.Detail == "" {
-		t.Fatalf("unexpected 429 problem+json: %+v (err=%v)", problem, err)
+	if fallback.ParserMode != receipt.ModeAttachOnly || fallback.Items == nil || len(fallback.Items) != 0 || fallback.SuggestedTags == nil || fallback.SuggestedCategory != "" || !strings.HasPrefix(fallback.ReceiptURI, "local://") {
+		t.Fatalf("unexpected quota fallback scan: %+v", fallback)
+	}
+	if len(fallback.Warnings) == 0 || !strings.Contains(strings.ToLower(fallback.Warnings[0]), "hourly ai scan quota") {
+		t.Fatalf("expected hourly quota warning, got %v", fallback.Warnings)
 	}
 	if recExt.calls.Load() != 1 {
-		t.Fatalf("expected denied scan not to invoke Gemini extractor, calls=%d", recExt.calls.Load())
+		t.Fatalf("expected quota-exhausted scan not to invoke Gemini extractor, calls=%d", recExt.calls.Load())
 	}
 
 	// Attach-only scan (allow_gemini=false) must STILL succeed after Gemini quota is exhausted.

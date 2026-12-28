@@ -157,11 +157,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         )
         maybe_shot(page, shot_dir, "desktop-scan-receipt-empty.png", full_page=False)
 
-        # Verify Gemini opt-in checkbox starts unchecked, then opt in before uploading target-receipt.jpg.
-        opt_in = dialog.locator('input[type="checkbox"][name="allow_gemini"]')
-        expect(opt_in).not_to_be_checked()
-        opt_in.check()
-        expect(opt_in).to_be_checked()
+        # Verify Gemini opt-in checkbox is removed — receipt parsing runs automatically.
+        expect(dialog.locator('input[type="checkbox"][name="allow_gemini"]')).to_have_count(0)
 
         # Upload target-receipt.jpg -> mock extraction + authenticated preview + Payee focus.
         file_input.set_input_files(str(target_jpg))
@@ -295,7 +292,6 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
         mdialog = mpage.locator("dialog[open]")
         expect(mdialog).to_be_visible()
-        mdialog.locator('input[type="checkbox"][name="allow_gemini"]').check()
         mdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(mismatch_jpg))
         wait_for_img_loaded(mpage, "dialog[open] img.receipt-preview-img")
 

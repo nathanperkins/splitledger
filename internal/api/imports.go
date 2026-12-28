@@ -344,14 +344,14 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 		data         []byte
 		filenameHint string
 		foundFile    bool
-		allowGemini  bool
+		allowGemini  = true
 	)
 	// Always wipe raw statement bytes from memory before returning (zero-retention guarantee).
 	defer func() {
 		clear(data)
 	}()
 
-	// Loop through all parts so "allow_gemini_pdf" is read regardless of multipart field order.
+	// Loop through all parts so optional "allow_gemini_pdf" overrides work regardless of field order.
 	for {
 		part, partErr := mr.NextPart()
 		if errors.Is(partErr, io.EOF) {

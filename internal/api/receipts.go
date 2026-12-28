@@ -72,7 +72,7 @@ type receiptConfigOutput struct {
 	Body struct {
 		GeminiConfigured bool   `json:"gemini_configured" doc:"Whether a live Gemini API key is configured on the server"`
 		GeminiModel      string `json:"gemini_model" doc:"Configured Gemini model name when live extraction is enabled"`
-		ExtractionMode   string `json:"extraction_mode" enum:"gemini,mock" doc:"Extraction mode used when the user opts in to parsing"`
+		ExtractionMode   string `json:"extraction_mode" enum:"gemini,mock" doc:"Extraction mode used automatically when scanning receipts"`
 	}
 }
 
@@ -82,7 +82,7 @@ func (s *server) registerReceiptRoutes(r *chi.Mux, humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/receipts/config",
 		Summary:     "Get receipt scanner configuration",
-		Description: "Reports whether live Gemini extraction is configured on the server or whether opt-in parsing runs in deterministic mock mode.",
+		Description: "Reports whether live Gemini extraction is configured on the server or whether automatic receipt parsing runs in deterministic mock mode.",
 		Tags:        []string{"Receipts"},
 	}, s.handleGetReceiptConfig)
 
@@ -158,10 +158,10 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		data            []byte
 		filenameHint    string
 		foundFile       bool
-		allowGemini     bool
+		allowGemini     = true
 		seenAllowGemini bool
 	)
-	// Loop through all parts so "allow_gemini" is read regardless of multipart field order.
+	// Loop through all parts so optional "allow_gemini" overrides work regardless of field order.
 	for {
 		part, partErr := mr.NextPart()
 		if errors.Is(partErr, io.EOF) {
@@ -297,43 +297,57 @@ func (s *server) handleScanReceipt(w http.ResponseWriter, r *http.Request) {
 		if ma, ok := extractor.(modeAwareReceiptExtractor); ok && strings.TrimSpace(ma.Mode()) != "" {
 			mode = ma.Mode()
 		}
-		if allowed, reason, retrySec := s.geminiQuota.allow(user.ID, "receipt_scan", mode); !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
-			writeProblemError(w, http.StatusTooManyRequests, geminiQuotaMessage(reason))
-			return
-		}
-
-		groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
-
-		// Run extraction before persisting so extractor failures never leave orphan blobs or DB rows.
-		extracted, err = extractor.Extract(r.Context(), receipt.ExtractRequest{
-			Data:            data,
-			ContentType:     sniffedType,
-			Filename:        filenameHint,
-			MerchantHistory: history,
-			Categories:      groupCats,
-		})
-		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				writeProblemError(w, http.StatusGatewayTimeout, "receipt scanning timed out")
-				return
+		if allowed, reason, _ := s.geminiQuota.allow(user.ID, "receipt_scan", mode); !allowed {
+			msg := geminiQuotaMessage(reason)
+			if len(msg) > 0 {
+				msg = strings.ToUpper(msg[:1]) + msg[1:]
 			}
-			if errors.Is(err, context.Canceled) {
-				writeProblemError(w, http.StatusRequestTimeout, "receipt scanning was canceled")
-				return
+			extracted = receipt.ExtractionResult{
+				Icon:          "",
+				SuggestedTags: []string{},
+				Items:         []receipt.LineItem{},
+				ParserMode:    receipt.ModeAttachOnly,
+				Warnings:      []string{msg + " — your receipt was saved and attached. Enter the details manually below."},
 			}
-			log.Printf("receipt extraction failed: %s", truncateForLog(err.Error()))
-			writeProblemError(w, http.StatusBadGateway, "receipt scanning failed; please try again or enter items manually")
-			return
+		} else {
+			groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+
+			// Run extraction before persisting so client cancellations never leave orphan blobs or DB rows.
+			extracted, err = extractor.Extract(r.Context(), receipt.ExtractRequest{
+				Data:            data,
+				ContentType:     sniffedType,
+				Filename:        filenameHint,
+				MerchantHistory: history,
+				Categories:      groupCats,
+			})
+			if err != nil {
+				if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
+					writeProblemError(w, http.StatusRequestTimeout, "receipt scanning was canceled")
+					return
+				}
+				warningMsg := "Automatic receipt parsing failed — your receipt was saved and attached. Enter the details manually below."
+				if errors.Is(err, context.DeadlineExceeded) {
+					warningMsg = "Automatic receipt parsing timed out — your receipt was saved and attached. Enter the details manually below."
+				}
+				log.Printf("receipt extraction failed (falling back to manual entry): %s", truncateForLog(err.Error()))
+				extracted = receipt.ExtractionResult{
+					Icon:          "",
+					SuggestedTags: []string{},
+					Items:         []receipt.LineItem{},
+					ParserMode:    receipt.ModeAttachOnly,
+					Warnings:      []string{warningMsg},
+				}
+			} else {
+				suggestedCategory, _ = ledger.SuggestCategoryFromFields(
+					extracted.Merchant,
+					"",
+					extracted.SuggestedTags,
+					buildCategoryHistory(activeExps),
+					groupCats,
+				)
+				extracted = receipt.NormalizeAndCheckWithCategories(extracted, history, groupCats, suggestedCategory)
+			}
 		}
-		suggestedCategory, _ = ledger.SuggestCategoryFromFields(
-			extracted.Merchant,
-			"",
-			extracted.SuggestedTags,
-			buildCategoryHistory(activeExps),
-			groupCats,
-		)
-		extracted = receipt.NormalizeAndCheckWithCategories(extracted, history, groupCats, suggestedCategory)
 	} else {
 		extracted = receipt.ExtractionResult{
 			Icon:          "",

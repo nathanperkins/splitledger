@@ -21,11 +21,9 @@ Auto-detects and parses:
 
 Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`, and common date formats (`YYYY-MM-DD`, `MM/DD/YYYY`, `MM/DD/YY`). Automatically skips credit-card autopay and bill-payment rows (e.g., *AUTOPAY PAYMENT - THANK YOU*), Citi `Pending` rows, and non-USD rows; extracts bank metadata (`raw_merchant`, MCC, etc.) and `category_hint`; caps parsed CSV/PDF rows at **1,000**.
 
-### 2.2 PDF Parsing (Privacy-First + Explicit Per-Upload Opt-In)
-1. **Default (local only):** Attempts local PDF text extraction and structured row detection without sending any data off-server.
-2. **Optional transient AI fallback:** Each upload includes an explicit, **unchecked-by-default** toggle: *"Allow sending this PDF transiently to Gemini if local parsing cannot read it."*
-   - When unchecked: PDF bytes never leave the server; if local extraction cannot parse rows cleanly, the UI explains the option to retry with opt-in enabled.
-   - When checked: PDF bytes are sent strictly in memory to **`gemini-flash-latest`** (overridable via `GEMINI_MODEL`) using a typed JSON `ResponseSchema`, then immediately discarded. Shares the Gemini quota (`30/hr/user`, `100/day/user`, `250/day global`, charged only when local extraction fails), and falls back to `parser_mode: "mock_pdf"` with a warning when `GEMINI_API_KEY` is unset.
+### 2.2 PDF Parsing (Local First + Automatic Transient Gemini Fallback)
+1. **Local text extraction first:** Attempts fast pure-Go local PDF text extraction and structured row detection without sending any data off-server.
+2. **Automatic transient AI fallback:** When local extraction yields zero valid transactions (e.g., scanned/image PDFs), the backend automatically sends the PDF bytes strictly in memory to **`gemini-flash-latest`** (overridable via `GEMINI_MODEL`) using a typed JSON `ResponseSchema`, then immediately discards them — no checkbox or retry toggle required in the UI. Decompression bombs are always rejected with `422` and never forwarded to Gemini. Shares the Gemini quota (`30/hr/user`, `100/day/user`, `250/day global`, charged only when local extraction fails), and falls back to `parser_mode: "mock_pdf"` with a warning when `GEMINI_API_KEY` is unset. (API callers may still pass `allow_gemini_pdf=false` explicitly to disable fallback.)
 
 ### 2.3 Splitwise JSON Export Import (100% Local + Historical FX)
 1. **Inspect step:** Uploads the Splitwise JSON export strictly in memory (up to 20 MiB) to discover groups (plus a synthetic non-group expenses scope with per-friend breakdowns), `currency_counts` per group and `target_group_currency`, member directories, date bounds, latest settlement dates, skipped deleted/unsupported-currency counts (`skipped_non_usd_count` / `skipped.non_usd` retained for compatibility), case-insensitive email/name mapping suggestions against active non-stub group members, and whether the target group already has recorded history.
@@ -47,7 +45,7 @@ Handles UTF-8 BOM, currency symbols, commas, parenthesized negatives `($12.34)`,
 - **Settlement duplicate detection:** Flags candidate settlement rows matching an existing settlement's `(from_user_id, to_user_id, amount_minor, settled_date)` as `existing_settlement` and defaults them **unchecked**.
 - **Matches are ranked strongest first:** `exact_fingerprint` → `similar_expense` → `same_amount_date`, then smallest `|day_diff|`, highest `overlap_score`, newest `expense_date`, and ascending `expense_id`.
 - **Refund detection:** Positive credits / return rows flag `is_refund = true` and suggest the best matching parent expense (overlap coefficient `|A ∩ B| / min(|A|, |B|) >= 0.4`, `amount_minor <= parent`, within `-3..+60` days).
-- **Auto-tagging & default split:** Each candidate row receives auto-suggested `tags[]` (from group merchant history including overlap fallback, local keyword rules, or opt-in AI extraction) and inherits the target group's **default split** unless edited in the draft (Splitwise JSON expenses preserve exact per-member shares).
+- **Auto-tagging & default split:** Each candidate row receives auto-suggested `tags[]` (from group merchant history including overlap fallback, local keyword rules, or automatic AI fallback extraction) and inherits the target group's **default split** unless edited in the draft (Splitwise JSON expenses preserve exact per-member shares).
 
 ---
 

@@ -8,7 +8,6 @@ import {
 } from 'react';
 import {
   api,
-  ApiError,
   type GroupDetailDTO,
   type GroupMemberDTO,
   type ImportDraftDTO,
@@ -588,17 +587,11 @@ export function ImportView({
   onViewLedger,
 }: ImportViewProps) {
   const fileInputId = useId();
-  const geminiCheckboxId = useId();
   const headingId = useId();
   const reviewHeadingId = useId();
 
-  const [allowGeminiPdf, setAllowGeminiPdf] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
-  const [retryPdfState, setRetryPdfState] = useState<{
-    file: File;
-    message: string;
-  } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const [activeDraft, setActiveDraft] = useState<ImportDraftDTO | null>(null);
@@ -717,8 +710,6 @@ export function ImportView({
 
     setUploading(false);
     setUploadError('');
-    setRetryPdfState(null);
-    setAllowGeminiPdf(false);
     setSplitwiseInspectState(null);
     setSplitwiseBusy(false);
     setSplitwiseError('');
@@ -868,7 +859,6 @@ export function ImportView({
 
   const handleParseFile = async (
     file: File | null | undefined,
-    geminiOptIn: boolean,
   ) => {
     if (
       !file ||
@@ -879,9 +869,6 @@ export function ImportView({
       busyRowIdsRef.current.size > 0
     ) {
       return;
-    }
-    if (retryPdfState && file !== retryPdfState.file) {
-      setRetryPdfState(null);
     }
     const isSWJson = isJSONFilename(file.name);
     const maxBytes = isSWJson ? MAX_SPLITWISE_UPLOAD_BYTES : MAX_IMPORT_UPLOAD_BYTES;
@@ -922,8 +909,6 @@ export function ImportView({
         ) {
           return;
         }
-        setRetryPdfState(null);
-        setAllowGeminiPdf(false);
         splitwiseInspectSeqRef.current += 1;
         setSplitwiseInspectState({ file, inspected });
         setStatusMessage(
@@ -936,7 +921,6 @@ export function ImportView({
       const draft = await api.parseStatement(
         targetGroupId,
         file,
-        geminiOptIn,
         controller.signal,
       );
       if (
@@ -946,8 +930,6 @@ export function ImportView({
       ) {
         return;
       }
-      setRetryPdfState(null);
-      setAllowGeminiPdf(false);
       applyNewActiveDraft(draft);
       setStatusMessage(
         `Parsed ${draft.total_rows} candidate ${draft.total_rows === 1 ? 'row' : 'rows'} from "${draft.filename_hint || file.name}" into private draft.`,
@@ -961,19 +943,9 @@ export function ImportView({
       ) {
         return;
       }
-      if (
-        err instanceof ApiError &&
-        err.status === 422 &&
-        (err.code === 'pdf_local_extraction_failed' || err.allowGeminiRetry)
-      ) {
-        setRetryPdfState({ file, message: err.message });
-        setUploadError('');
-      } else {
-        setRetryPdfState(null);
-        setUploadError(
-          err instanceof Error ? err.message : 'Failed to parse statement.',
-        );
-      }
+      setUploadError(
+        err instanceof Error ? err.message : 'Failed to parse statement.',
+      );
     } finally {
       if (
         parseAbortRef.current === controller &&
@@ -2001,7 +1973,7 @@ export function ImportView({
     }
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      void handleParseFile(file, allowGeminiPdf);
+      void handleParseFile(file);
     }
   };
 
@@ -2428,44 +2400,6 @@ export function ImportView({
           </div>
         )}
 
-        {retryPdfState && (
-          <div className="alert alert-warn import-retry-callout" role="alert">
-            <div className="stack-sm" style={{ gap: '0.35rem' }}>
-              <div>
-                <strong>Local PDF parsing could not extract transactions</strong>
-                {retryPdfState.file.name ? ` from ${retryPdfState.file.name}` : ''}.
-              </div>
-              <p className="hint" style={{ margin: 0, color: 'inherit' }}>
-                {retryPdfState.message} Raw PDF bytes stay strictly in memory and are discarded immediately after parsing.
-              </p>
-              <div className="flex-wrap">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={globalBusy}
-                  onClick={() => {
-                    setAllowGeminiPdf(true);
-                    void handleParseFile(retryPdfState.file, true);
-                  }}
-                >
-                  {uploading ? 'Retrying…' : 'Retry with Gemini opt-in'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={globalBusy}
-                  onClick={() => {
-                    setRetryPdfState(null);
-                    setAllowGeminiPdf(false);
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         <div
           className={`receipt-dropzone import-dropzone${isDragOver ? ' is-dragover' : ''}`}
           onDragOver={handleDragOver}
@@ -2479,7 +2413,7 @@ export function ImportView({
             Drop a CSV, PDF, or Splitwise JSON file here, or choose a file
           </p>
           <p className="hint" style={{ margin: 0 }}>
-            Up to 10 MiB (CSV/PDF) or 20 MiB (Splitwise JSON). Autopay and bill-payment rows are skipped automatically.
+            Up to 10 MiB (CSV/PDF) or 20 MiB (Splitwise JSON). PDFs parse locally first and automatically fall back to Gemini if needed; raw files are never stored.
           </p>
           <input
             ref={fileInputRef}
@@ -2489,26 +2423,12 @@ export function ImportView({
             accept=".csv,text/csv,application/pdf,.pdf,.json,application/json"
             className="sr-only-file-input"
             disabled={globalBusy}
-            onChange={(e) => void handleParseFile(e.target.files?.[0], allowGeminiPdf)}
+            onChange={(e) => void handleParseFile(e.target.files?.[0])}
           />
           <label htmlFor={fileInputId} className="btn btn-primary">
             {uploading ? 'Parsing Statement…' : 'Choose Statement File'}
           </label>
         </div>
-
-        <label htmlFor={geminiCheckboxId} className="import-optin-row">
-          <input
-            id={geminiCheckboxId}
-            name="allow_gemini_pdf"
-            type="checkbox"
-            checked={allowGeminiPdf}
-            disabled={globalBusy}
-            onChange={(e) => setAllowGeminiPdf(e.target.checked)}
-          />
-          <span>
-            Allow sending this PDF transiently to Gemini if local parsing cannot read it
-          </span>
-        </label>
       </section>
 
       {splitwiseInspectState && (

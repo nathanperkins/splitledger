@@ -31,11 +31,8 @@ Feature: Ephemeral Statement Import and Private Drafts
       | bilt      |
       | splitwise |
 
-  Scenario: PDF parsing tries local text extraction first and only calls gemini-flash-latest with explicit opt-in
-    When "Alex" uploads an unstructured PDF statement "bilt.pdf" with Gemini opt-in unchecked
-    Then the backend does NOT send the PDF bytes to Gemini
-    And informs the user they can opt in per upload to use transient Gemini extraction
-    When "Alex" re-uploads "bilt.pdf" with the explicit per-upload Gemini opt-in toggle enabled
+  Scenario: PDF parsing tries local text extraction first and automatically falls back to gemini-flash-latest
+    When "Alex" uploads an unstructured PDF statement "bilt.pdf"
     Then the backend sends the PDF bytes transiently in memory to "gemini-flash-latest"
     And still discards the raw PDF bytes immediately after returning candidate rows
 

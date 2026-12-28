@@ -528,27 +528,57 @@ func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
 		t.Fatalf("non-member GET soft-deleted receipt = %d, want 403", rec.Code)
 	}
 
-	// Extractor failures: generic error -> 502, deadline exceeded -> 504; zero persisted rows.
+	// Extractor failures: upstream error and deadline exceeded gracefully fall back to 201 attach_only with warning and persisted receipt.
 	for _, tc := range []struct {
-		name string
-		err  error
-		want int
+		name        string
+		err         error
+		wantWarning string
 	}{
-		{"upstream", errors.New("gemini down " + strings.Repeat("x", 500)), http.StatusBadGateway},
-		{"timeout", context.DeadlineExceeded, http.StatusGatewayTimeout},
+		{"upstream", errors.New("gemini down " + strings.Repeat("x", 500)), "failed"},
+		{"timeout", context.DeadlineExceeded, "timed out"},
 	} {
 		eh := newReceiptTestHarness(t, stubExtractor{err: tc.err})
 		eg := mustCreateGroup(t, eh, "ErrGroup", nil, true, eh.alex.ID)
-		rec := doMultipartUploadWithFields(t, eh, fmt.Sprintf("/api/groups/%s/receipts/scan", eg.ID), "file", "r.jpg", "image/jpeg", sampleJPEG, map[string]string{"allow_gemini": "true"}, true, eh.sessionCookie(t, eh.alex.ID))
-		if rec.Code != tc.want {
-			t.Fatalf("extractor %s status = %d, want %d", tc.name, rec.Code, tc.want)
+		rec := doMultipartUploadWithFields(t, eh, fmt.Sprintf("/api/groups/%s/receipts/scan", eg.ID), "file", "r.jpg", "image/jpeg", sampleJPEG, nil, true, eh.sessionCookie(t, eh.alex.ID))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("extractor %s status = %d, want 201 (body=%s)", tc.name, rec.Code, rec.Body.String())
+		}
+		var out api.ScanReceiptResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode fallback response: %v", err)
+		}
+		if out.ParserMode != receipt.ModeAttachOnly || out.Items == nil || len(out.Items) != 0 || out.SuggestedTags == nil || out.SuggestedCategory != "" || !strings.HasPrefix(out.ReceiptURI, "local://") {
+			t.Fatalf("extractor %s unexpected fallback response: %+v", tc.name, out)
+		}
+		if strings.Contains(rec.Body.String(), "gemini down") {
+			t.Fatalf("extractor %s leaked raw upstream error to client: %s", tc.name, rec.Body.String())
+		}
+		if len(out.Warnings) == 0 || !strings.Contains(strings.ToLower(out.Warnings[0]), tc.wantWarning) {
+			t.Fatalf("extractor %s expected warning containing %q, got %v", tc.name, tc.wantWarning, out.Warnings)
 		}
 		var cnt int
 		if err := eh.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM attachments").Scan(&cnt); err != nil {
 			t.Fatalf("count attachments: %v", err)
 		}
+		if cnt != 1 {
+			t.Fatalf("extractor %s persisted %d rows, want 1", tc.name, cnt)
+		}
+	}
+
+	// Client cancellation during extraction still returns 408 with zero persisted rows.
+	{
+		ch := newReceiptTestHarness(t, stubExtractor{err: context.Canceled})
+		cg := mustCreateGroup(t, ch, "CancelGroup", nil, true, ch.alex.ID)
+		rec := doMultipartUploadWithFields(t, ch, fmt.Sprintf("/api/groups/%s/receipts/scan", cg.ID), "file", "r.jpg", "image/jpeg", sampleJPEG, nil, true, ch.sessionCookie(t, ch.alex.ID))
+		if rec.Code != http.StatusRequestTimeout {
+			t.Fatalf("extractor canceled status = %d, want 408 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var cnt int
+		if err := ch.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM attachments").Scan(&cnt); err != nil {
+			t.Fatalf("count attachments: %v", err)
+		}
 		if cnt != 0 {
-			t.Fatalf("extractor %s persisted %d rows, want 0", tc.name, cnt)
+			t.Fatalf("extractor canceled persisted %d rows, want 0", cnt)
 		}
 	}
 
@@ -680,25 +710,42 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 		t.Fatalf("unexpected live config: %+v", cfgBody)
 	}
 
-	// Omitted allow_gemini and explicit allow_gemini=false both skip extraction (0 calls).
-	for _, fields := range []map[string]string{nil, {"allow_gemini": "false"}} {
-		rec := doMultipartUploadWithFields(t, h, scanPath, "file", "plain.jpg", "image/jpeg", sampleJPEG, fields, false, alexCookie)
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("attach_only scan (%v) = %d: %s", fields, rec.Code, rec.Body.String())
-		}
-		var out api.ScanReceiptResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("decode attach_only: %v", err)
-		}
-		if out.ParserMode != receipt.ModeAttachOnly || len(out.Items) != 0 || out.Merchant != "" || out.TotalMinor != 0 {
-			t.Fatalf("unexpected attach_only response: %+v", out)
-		}
-		if !strings.HasPrefix(out.ReceiptURI, "local://") {
-			t.Fatalf("expected valid receipt_uri, got %q", out.ReceiptURI)
-		}
+	// Omitted allow_gemini runs extraction by default (1 call).
+	defaultScan := doMultipartUploadWithFields(t, h, scanPath, "file", "default.jpg", "image/jpeg", sampleJPEG, nil, false, alexCookie)
+	if defaultScan.Code != http.StatusCreated {
+		t.Fatalf("default scan = %d: %s", defaultScan.Code, defaultScan.Body.String())
 	}
-	if got := ext.calls.Load(); got != 0 {
-		t.Fatalf("expected 0 extractor calls when allow_gemini omitted/false, got %d", got)
+	var defaultOut api.ScanReceiptResponse
+	if err := json.Unmarshal(defaultScan.Body.Bytes(), &defaultOut); err != nil {
+		t.Fatalf("decode default scan: %v", err)
+	}
+	if defaultOut.ParserMode != receipt.ModeGemini || len(defaultOut.Items) != 1 || defaultOut.Merchant != "Trader Joe's" {
+		t.Fatalf("unexpected default scan response: %+v", defaultOut)
+	}
+	if !strings.HasPrefix(defaultOut.ReceiptURI, "local://") {
+		t.Fatalf("expected valid receipt_uri, got %q", defaultOut.ReceiptURI)
+	}
+	if got := ext.calls.Load(); got != 1 {
+		t.Fatalf("expected 1 extractor call when allow_gemini omitted, got %d", got)
+	}
+
+	// Explicit allow_gemini=false skips extraction (still 1 total call).
+	rec := doMultipartUploadWithFields(t, h, scanPath, "file", "plain.jpg", "image/jpeg", sampleJPEG, map[string]string{"allow_gemini": "false"}, false, alexCookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("attach_only scan = %d: %s", rec.Code, rec.Body.String())
+	}
+	var attachOut api.ScanReceiptResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &attachOut); err != nil {
+		t.Fatalf("decode attach_only: %v", err)
+	}
+	if attachOut.ParserMode != receipt.ModeAttachOnly || len(attachOut.Items) != 0 || attachOut.Merchant != "" || attachOut.TotalMinor != 0 {
+		t.Fatalf("unexpected attach_only response: %+v", attachOut)
+	}
+	if !strings.HasPrefix(attachOut.ReceiptURI, "local://") {
+		t.Fatalf("expected valid receipt_uri, got %q", attachOut.ReceiptURI)
+	}
+	if got := ext.calls.Load(); got != 1 {
+		t.Fatalf("expected no extra extractor call when allow_gemini=false, got %d", got)
 	}
 
 	// Invalid boolean allow_gemini -> 422 problem+json.
@@ -719,8 +766,8 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	if out.ParserMode != receipt.ModeGemini || len(out.Items) != 1 || out.Merchant != "Trader Joe's" {
 		t.Fatalf("unexpected opt-in response: %+v", out)
 	}
-	if got := ext.calls.Load(); got != 1 {
-		t.Fatalf("expected 1 extractor call when allow_gemini=true, got %d", got)
+	if got := ext.calls.Load(); got != 2 {
+		t.Fatalf("expected 2 total extractor calls when allow_gemini=true, got %d", got)
 	}
 
 	// Whitespace/uppercase booleans parse cleanly via strconv.ParseBool after TrimSpace.
@@ -730,7 +777,7 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	}
 	var wsOut api.ScanReceiptResponse
 	_ = json.Unmarshal(wsFalse.Body.Bytes(), &wsOut)
-	if wsOut.ParserMode != receipt.ModeAttachOnly || ext.calls.Load() != 1 {
+	if wsOut.ParserMode != receipt.ModeAttachOnly || ext.calls.Load() != 2 {
 		t.Fatalf("expected attach_only and 0 extra calls for ' FALSE ', got mode=%q calls=%d", wsOut.ParserMode, ext.calls.Load())
 	}
 	wsTrue := doMultipartUploadWithFields(t, h, scanPath, "file", "ws2.jpg", "image/jpeg", sampleJPEG, map[string]string{"allow_gemini": " True "}, false, alexCookie)
@@ -739,8 +786,8 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	}
 	var wsTrueOut api.ScanReceiptResponse
 	_ = json.Unmarshal(wsTrue.Body.Bytes(), &wsTrueOut)
-	if wsTrueOut.ParserMode != receipt.ModeGemini || ext.calls.Load() != 2 {
-		t.Fatalf("expected gemini and 2 total calls for ' True ', got mode=%q calls=%d", wsTrueOut.ParserMode, ext.calls.Load())
+	if wsTrueOut.ParserMode != receipt.ModeGemini || ext.calls.Load() != 3 {
+		t.Fatalf("expected gemini and 3 total calls for ' True ', got mode=%q calls=%d", wsTrueOut.ParserMode, ext.calls.Load())
 	}
 
 	// Duplicate allow_gemini parts fail closed with 422.
@@ -765,7 +812,7 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	if dupRec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("duplicate allow_gemini = %d, want 422 (body=%s)", dupRec.Code, dupRec.Body.String())
 	}
-	if got := ext.calls.Load(); got != 2 {
-		t.Fatalf("expected duplicate allow_gemini to skip extraction (calls=2), got %d", got)
+	if got := ext.calls.Load(); got != 3 {
+		t.Fatalf("expected duplicate allow_gemini to skip extraction (calls=3), got %d", got)
 	}
 }

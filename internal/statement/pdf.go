@@ -48,16 +48,16 @@ func IsPDFBytes(data []byte) bool {
 	return bytes.Contains(head, []byte("%PDF-"))
 }
 
-// ParsePDF attempts pure-Go local text extraction first. Only when local extraction yields
-// zero valid transactions AND req.AllowGemini is true does it invoke req.Extractor transiently
-// in memory. Never touches disk or logs raw PDF bytes.
+// ParsePDF attempts pure-Go local text extraction first. When local extraction yields
+// zero valid transactions and req.AllowGemini is true (the API default), it invokes
+// req.Extractor transiently in memory. Never touches disk or logs raw PDF bytes.
 func ParsePDF(ctx context.Context, req PDFParseRequest) (ParseResult, error) {
 	if !IsPDFBytes(req.Data) {
 		return ParseResult{}, ErrInvalidPDF
 	}
 
 	localRes, bombDetected := parseLocalPDF(req.Data)
-	// Never forward a decompression bomb to Gemini even if the user checked opt-in.
+	// Never forward a decompression bomb to Gemini.
 	if bombDetected {
 		return ParseResult{}, fmt.Errorf("%w: PDF stream exceeded safe decompression limits", ErrInvalidPDF)
 	}

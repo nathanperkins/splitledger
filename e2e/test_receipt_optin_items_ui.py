@@ -99,7 +99,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
     with sync_playwright() as p:
         browser = p.chromium.launch()
 
-        # --- Desktop light: unchecked default opt-in & attach_only flow ---
+        # --- Desktop light: automatic Gemini/mock extraction with no opt-in checkbox ---
         desktop_ctx = browser.new_context(
             viewport={"width": 1280, "height": 860},
             color_scheme="light",
@@ -115,39 +115,21 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         dialog = page.locator("dialog[open]")
         expect(dialog).to_be_visible()
 
-        opt_in = dialog.locator('input[type="checkbox"][name="allow_gemini"]')
-        expect(opt_in).to_be_visible()
-        expect(opt_in).not_to_be_checked()
-        expect(dialog.get_by_text("Parse receipt with Gemini")).to_be_visible()
+        expect(dialog.locator('input[type="checkbox"][name="allow_gemini"]')).to_have_count(0)
+        expect(dialog.get_by_text("Parse receipt with Gemini")).to_have_count(0)
         expect(dialog.get_by_text("offline mock mode", exact=False)).to_be_visible()
         assert_no_horizontal_overflow(page, "desktop-receipt-optin-light")
         maybe_shot(page, shot_dir, "desktop-receipt-optin-light.png", full_page=False)
 
-        # Upload with checkbox UNCHECKED -> attach_only, empty fields, zero line items.
-        dialog.locator('input[type="file"][name="receipt"]').set_input_files(str(receipt_jpg))
-        wait_for_img_loaded(page, "dialog[open] img.receipt-preview-img")
-        expect(dialog.get_by_text("Photo attached:")).to_be_visible()
-        expect(dialog.locator(".badge").filter(has_text="attach_only")).to_be_visible()
-        expect(dialog.locator('input[name="payee"]')).to_have_value("")
-        expect(dialog.locator('input[name="amount"]')).to_have_value("")
-        expect(dialog.get_by_text("Stored Line Items (0)")).to_be_visible()
-
-        # Discard attach-only draft and reopen to test opt-in extraction -> default Equal split + stored items.
         dialog.get_by_role("button", name="Cancel").click()
-        expect(dialog.get_by_role("button", name="Discard receipt")).to_be_visible()
-        dialog.get_by_role("button", name="Discard receipt").click()
         expect(dialog).to_be_hidden()
 
-        # --- Desktop dark: opt-in extraction saving Equal split WITH stored line items ---
+        # --- Desktop dark: automatic extraction saving Equal split WITH stored line items ---
         page.emulate_media(color_scheme="dark")
         page.get_by_role("button", name="Scan Receipt").click()
         dialog = page.locator("dialog[open]")
         expect(dialog).to_be_visible()
-
-        opt_in = dialog.locator('input[type="checkbox"][name="allow_gemini"]')
-        expect(opt_in).not_to_be_checked()
-        opt_in.check()
-        expect(opt_in).to_be_checked()
+        expect(dialog.locator('input[type="checkbox"][name="allow_gemini"]')).to_have_count(0)
 
         dialog.locator('input[type="file"][name="receipt"]').set_input_files(str(receipt_jpg))
         wait_for_img_loaded(page, "dialog[open] img.receipt-preview-img")
@@ -160,8 +142,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(dialog.locator('input[name="item_name_0"]')).to_have_value("Dish Soap")
         expect(dialog.locator('input[name="item_name_1"]')).to_have_value("Running Hat")
 
-        # Verify inline Replace opt-in resets to unchecked after every upload.
-        expect(dialog.locator('input[type="checkbox"][name="allow_gemini_replace"]')).not_to_be_checked()
+        # Verify inline Replace opt-in checkbox is removed too.
+        expect(dialog.locator('input[type="checkbox"][name="allow_gemini_replace"]')).to_have_count(0)
 
         # Give it a distinct description so duplicate detection stays clean on fresh DB.
         dialog.locator('input[name="description"]').fill("Receipt Equal Test")
@@ -196,22 +178,68 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
         desktop_ctx.close()
 
-        # --- Config fetch error context: never claims offline mock mode when unverified ---
+        # --- Config fetch error context: never falsely claims offline mock mode when unverified ---
         err_ctx = browser.new_context(viewport={"width": 1280, "height": 860})
         epage = err_ctx.new_page()
         epage.route("**/api/receipts/config", lambda route: route.abort())
         epage.goto(base_url, wait_until="networkidle")
         epage.get_by_role("button", name="Alex", exact=False).first.click()
-        epage.get_by_role("button", name="Scan Receipt").click()
+        with epage.expect_event("requestfailed", lambda r: "/api/receipts/config" in r.url):
+            epage.get_by_role("button", name="Scan Receipt").click()
         edialog = epage.locator("dialog[open]")
         expect(edialog).to_be_visible()
-        eopt = edialog.locator('input[type="checkbox"][name="allow_gemini"]')
-        expect(eopt).not_to_be_checked()
-        expect(edialog).to_contain_text("Could not verify whether Gemini is configured")
-        eopt.check()
-        expect(edialog).to_contain_text("may send your photo to Google Gemini")
-        expect(edialog).not_to_contain_text("no external API call")
+        expect(edialog.locator('input[type="checkbox"][name="allow_gemini"]')).to_have_count(0)
+        expect(edialog).not_to_contain_text("Offline mock mode:")
         err_ctx.close()
+
+        # --- Graceful attach_only fallback context: warning shown once, fields empty, receipt preserved ---
+        fb_ctx = browser.new_context(viewport={"width": 1280, "height": 860})
+        fbpage = fb_ctx.new_page()
+        attach_error_listeners(fbpage, console_errors, page_errors)
+        fallback_msg = "Automatic receipt parsing failed — your receipt was saved and attached. Enter the details manually below."
+        fbpage.route(
+            "**/api/attachments/fb-1.jpg",
+            lambda route: route.fulfill(
+                status=200,
+                content_type="image/jpeg",
+                body=receipt_jpg.read_bytes(),
+            ),
+        )
+        fbpage.route(
+            "**/api/groups/*/receipts/scan",
+            lambda route: route.fulfill(
+                status=201,
+                content_type="application/json",
+                body=(
+                    '{"attachment_id":"fb-1.jpg","receipt_uri":"local://fb-1.jpg",'
+                    '"preview_url":"/api/attachments/fb-1.jpg","content_type":"image/jpeg","size_bytes":123,'
+                    '"merchant":"","suggested_payee":"","suggested_description":"","date":"",'
+                    '"icon":"","suggested_category":"","suggested_tags":[],"items":[],'
+                    '"tax_minor":0,"tip_minor":0,"total_minor":0,"parser_mode":"attach_only",'
+                    f'"warnings":["{fallback_msg}"]}}'
+                ),
+            ),
+        )
+        fbpage.goto(base_url, wait_until="networkidle")
+        fbpage.get_by_role("button", name="Alex", exact=False).first.click()
+        fbpage.get_by_role("button", name="Scan Receipt").click()
+        fbdialog = fbpage.locator("dialog[open]")
+        expect(fbdialog).to_be_visible()
+        fbdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(receipt_jpg))
+        fb_banner = fbdialog.locator(".alert-warn").filter(has_text="Photo attached:")
+        expect(fb_banner).to_be_visible()
+        expect(fb_banner).to_contain_text(fallback_msg)
+        # Ensure fallback warning is NOT duplicated by extraWarnings.
+        expect(fbdialog.locator(".alert-warn").filter(has_text=fallback_msg)).to_have_count(1)
+        expect(fbdialog.locator(".badge").filter(has_text="attach_only")).to_be_visible()
+        expect(fbdialog.locator('input[name="payee"]')).to_have_value("")
+        expect(fbdialog.locator('input[name="amount"]')).to_have_value("")
+        expect(fbdialog.get_by_text("Stored Line Items (0)")).to_be_visible()
+        fbdialog.get_by_role("button", name="Cancel").click()
+        expect(fbdialog.get_by_role("button", name="Discard receipt")).to_be_visible()
+        fbdialog.get_by_role("button", name="Discard receipt").click()
+        expect(fbdialog).to_be_hidden()
+        fb_ctx.close()
 
         # --- Mobile 390x844: single-item refund on equal-split receipt expense ---
         mobile_ctx = browser.new_context(viewport={"width": 390, "height": 844})
@@ -370,7 +398,6 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         ppage.get_by_role("button", name="Scan Receipt").click()
         pdialog = ppage.locator("dialog[open]")
         expect(pdialog).to_be_visible()
-        pdialog.locator('input[type="checkbox"][name="allow_gemini"]').check()
         pdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(receipt_jpg))
         wait_for_img_loaded(ppage, "dialog[open] img.receipt-preview-img")
 
@@ -414,7 +441,6 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         ppage.get_by_role("button", name="Scan Receipt").click()
         rdialog = ppage.locator("dialog[open]")
         expect(rdialog).to_be_visible()
-        rdialog.locator('input[type="checkbox"][name="allow_gemini"]').check()
         rdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(receipt_jpg))
         wait_for_img_loaded(ppage, "dialog[open] img.receipt-preview-img")
 
