@@ -6,7 +6,14 @@ import {
   type SpendingTrendBucketDTO,
   type TagSpendingDTO,
 } from '../api/client';
-import { resolveItemIcon } from '../lib/categories';
+import { resolveCategoryIcon, resolveItemIcon } from '../lib/categories';
+import {
+  buildCategoryColorMap,
+  buildStackedTrendData,
+  categoryColorVar,
+  computeCategorySharePct,
+  normalizeCategoryColorKey,
+} from '../lib/categoryColors';
 import {
   formatDateWithYear,
   formatQuarterMonthsRange,
@@ -40,10 +47,16 @@ import {
   formatTrendBucketDelta,
 } from '../lib/spendingTrends';
 import { DateBadge } from './DateBadge';
+import { SpendingCalendarHeatmap } from './SpendingCalendarHeatmap';
+import {
+  type CompositionChartMode,
+  SpendingCompositionChart,
+} from './SpendingCompositionChart';
 import { SpendingExportDialog } from './SpendingExportDialog';
 import { SpendingInsightsStrip } from './SpendingInsightsStrip';
 import { SpendingSlicesCards } from './SpendingSlicesCards';
 import { SpendingTagsView } from './SpendingTagsView';
+import { SpendingWrappedCard } from './SpendingWrappedCard';
 
 interface SpendingViewProps {
   groupId: string | null;
@@ -188,6 +201,9 @@ export function SpendingView({
   refreshTick,
 }: SpendingViewProps) {
   const [exportDialogFormat, setExportDialogFormat] = useState<'csv' | 'json' | null>(null);
+  const [compositionMode, setCompositionMode] = useState<CompositionChartMode>('bar');
+  const [trendChartMode, setTrendChartMode] = useState<'total' | 'category'>('total');
+  const [selectedDay, setSelectedDay] = useState('');
   const [activeMerchantKey, setActiveMerchantKey] = useState('');
   const [selectedMerchantLabel, setSelectedMerchantLabel] = useState('');
   const [merchantItemsState, setMerchantItemsState] = useState<{
@@ -227,6 +243,11 @@ export function SpendingView({
   }, [groupId]);
 
   useEffect(() => {
+    setCompositionMode('bar');
+  }, [groupId, viewMode]);
+
+  useEffect(() => {
+    setSelectedDay('');
     setActiveMerchantKey('');
     setSelectedMerchantLabel('');
     setMerchantItemsState(null);
@@ -247,6 +268,8 @@ export function SpendingView({
         return a.category.localeCompare(b.category);
       })
     : [];
+
+  const catColorInfo = buildCategoryColorMap(sortedCategories);
 
   const maxCatNet = Math.max(
     1,
@@ -271,14 +294,15 @@ export function SpendingView({
   );
 
   const hasBreakdownFilter = Boolean(
-    activeCategory || activeTag || activeUntagged || activeMerchantKey,
+    activeCategory || activeTag || activeUntagged || activeMerchantKey || selectedDay,
   );
   const hasActiveFilter = Boolean(
     activeCategory ||
       activeTag ||
       activeUntagged ||
       effectiveInvolvedOnly ||
-      activeMerchantKey,
+      activeMerchantKey ||
+      selectedDay,
   );
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
@@ -312,12 +336,18 @@ export function SpendingView({
     period,
     scope,
   );
+  const summaryMatchesPeriod = Boolean(
+    summary &&
+      summary.group_id === groupId &&
+      (summary.period ?? 'month') === period &&
+      summary.month === activePeriodKey,
+  );
   const summaryHasItems =
     summaryMatchesFilters && Array.isArray(summary?.items);
   const needMerchantItemsFetch =
     viewMode === 'periods' &&
     Boolean(groupId) &&
-    Boolean(activeMerchantKey) &&
+    Boolean(activeMerchantKey || selectedDay) &&
     summaryMatchesFilters &&
     !summaryHasItems;
 
@@ -365,7 +395,7 @@ export function SpendingView({
       .catch((err) => {
         if (!controller.signal.aborted) {
           setMerchantItemsError(
-            err instanceof Error ? err.message : 'Failed to load merchant items.',
+            err instanceof Error ? err.message : 'Failed to load filtered items.',
           );
           setMerchantItemsLoading(false);
         }
@@ -397,21 +427,25 @@ export function SpendingView({
 
   const baseMatchingItems = summaryHasItems
     ? (summary?.items ?? null)
-    : activeMerchantKey && merchantItemsState?.key === merchantFetchKey
+    : (activeMerchantKey || selectedDay) && merchantItemsState?.key === merchantFetchKey
       ? merchantItemsState.items
       : null;
 
   const matchingItems =
     baseMatchingItems === null
       ? null
-      : activeMerchantKey
-        ? baseMatchingItems.filter(
-            (item) => (item.merchant_key || '') === activeMerchantKey,
-          )
-        : baseMatchingItems;
+      : baseMatchingItems.filter((item) => {
+          if (activeMerchantKey && (item.merchant_key || '') !== activeMerchantKey) {
+            return false;
+          }
+          if (selectedDay && item.date.slice(0, 10) !== selectedDay) {
+            return false;
+          }
+          return true;
+        });
 
   const matchingNetMinor =
-    activeMerchantKey && matchingItems !== null
+    (activeMerchantKey || selectedDay) && matchingItems !== null
       ? computeSpendingItemsTotals(matchingItems).netMinor
       : (summary?.net_spend_minor ?? 0);
 
@@ -461,6 +495,7 @@ export function SpendingView({
     activeTag,
     activeUntagged,
     activeMerchantKey,
+    selectedDay,
     isEmptyPeriod,
     summaryMatchesFilters,
   ]);
@@ -504,7 +539,16 @@ export function SpendingView({
     setSelectedMerchantLabel(matched?.display_name ?? merchantKey);
   };
 
+  const handleSelectDay = (date: string) => {
+    setMerchantItemsError('');
+    if (date && date !== selectedDay) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    setSelectedDay(date);
+  };
+
   const handleClearAllFilters = () => {
+    setSelectedDay('');
     setActiveMerchantKey('');
     setSelectedMerchantLabel('');
     setMerchantItemsError('');
@@ -566,6 +610,9 @@ export function SpendingView({
   }
   if (activeMerchantKey) {
     activeFilterParts.push(selectedMerchantName || activeMerchantKey);
+  }
+  if (selectedDay) {
+    activeFilterParts.push(formatDateWithYear(selectedDay));
   }
   const activeFilterLabel = activeFilterParts.join(' · ');
 
@@ -798,6 +845,10 @@ export function SpendingView({
     trendBuckets,
     trendSummary?.averageNetSpendMinor,
   );
+  const stackedTrendData = buildStackedTrendData(trendBuckets);
+  const showStackedBars = trendChartMode === 'category' && stackedTrendData.canStack;
+  const showStackedConflictNote =
+    trendChartMode === 'category' && stackedTrendData.hasNegativeConflict;
   let activeOrLatestTrendIdx = trendBuckets.findIndex((b) => b.is_active);
   if (activeOrLatestTrendIdx < 0) {
     for (let i = trendBuckets.length - 1; i >= 0; i -= 1) {
@@ -1043,6 +1094,7 @@ export function SpendingView({
         <SpendingTagsView
           groupId={groupId}
           groupCurrency={groupCurrency}
+          categoryIcons={groupCategoryIcons}
           currentUserId={currentUserId}
           scope={scope}
           activeTag={activeTag}
@@ -1050,6 +1102,7 @@ export function SpendingView({
           onSelectTag={onSelectTag}
           onSelectUntagged={onSelectUntagged}
           onAutoSelectTag={onAutoSelectTag}
+          onOpenExpense={onOpenExpense}
           refreshTick={refreshTick}
           renderItem={(item) => renderMatchingItemRow(item, true)}
         />
@@ -1130,6 +1183,28 @@ export function SpendingView({
         />
       )}
 
+      {showSummarySections &&
+        summary &&
+        summaryMatchesPeriod &&
+        (period === 'quarter' || period === 'year' || period === 'all_time') &&
+        summary.wrapped && (
+          <div
+            className={`spending-stale-region${isStaleSummary ? ' is-loading' : ''}`}
+            aria-busy={isStaleSummary ? true : undefined}
+          >
+            <SpendingWrappedCard
+              wrapped={summary.wrapped}
+              contextLabel={periodLabel}
+              groupCurrency={groupCurrency}
+              groupCategoryIcons={groupCategoryIcons}
+              currentUserId={currentUserId}
+              isMyShare={isMyShare}
+              showByMember={true}
+              onOpenExpense={onOpenExpense}
+            />
+          </div>
+        )}
+
       {showTrendsCard && (
         <article
           className={`card stack-sm spending-trends-card${loading && summary ? ' is-refreshing' : ''}`}
@@ -1146,25 +1221,52 @@ export function SpendingView({
               )}
             </div>
 
-            {period === 'month' && (
-              <div
-                className="spending-trends-window"
-                role="group"
-                aria-label="Trend window"
-              >
-                {TREND_WINDOW_OPTIONS.map((win) => (
+            <div className="spending-trends-controls">
+              {(stackedTrendData.canStack || stackedTrendData.hasNegativeConflict) && (
+                <div
+                  className="spending-segmented spending-trends-mode-toggle"
+                  role="group"
+                  aria-label="Trend bar breakdown"
+                >
                   <button
-                    key={win}
                     type="button"
-                    className="chip spending-trends-window-btn"
-                    aria-pressed={trendMonths === win}
-                    onClick={() => onChangeTrendMonths(win)}
+                    className="spending-segmented-btn spending-trends-mode-btn"
+                    aria-pressed={trendChartMode === 'total'}
+                    onClick={() => setTrendChartMode('total')}
                   >
-                    {win}M
+                    Total
                   </button>
-                ))}
-              </div>
-            )}
+                  <button
+                    type="button"
+                    className="spending-segmented-btn spending-trends-mode-btn"
+                    aria-pressed={trendChartMode === 'category'}
+                    onClick={() => setTrendChartMode('category')}
+                  >
+                    By Category
+                  </button>
+                </div>
+              )}
+
+              {period === 'month' && (
+                <div
+                  className="spending-trends-window"
+                  role="group"
+                  aria-label="Trend window"
+                >
+                  {TREND_WINDOW_OPTIONS.map((win) => (
+                    <button
+                      key={win}
+                      type="button"
+                      className="chip spending-trends-window-btn"
+                      aria-pressed={trendMonths === win}
+                      onClick={() => onChangeTrendMonths(win)}
+                    >
+                      {win}M
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {loading && !summary ? (
@@ -1194,6 +1296,12 @@ export function SpendingView({
                     </span>
                   )}
                 </div>
+              )}
+
+              {showStackedConflictNote && (
+                <p className="hint spending-trends-zero-note" role="status">
+                  Stacked category view is unavailable when any period or category has negative net spend (refunds exceed spend). Showing total bars.
+                </p>
               )}
 
               {!trendScale.hasAnyValue && (
@@ -1253,11 +1361,20 @@ export function SpendingView({
                         bucket.net_spend_minor,
                         groupCurrency,
                       );
-                      const ariaLabel = buildTrendBucketAriaLabel(
+                      const stackedSegs = showStackedBars
+                        ? (stackedTrendData.segmentsByBucketKey[bucket.key] ?? [])
+                        : [];
+                      const baseAriaLabel = buildTrendBucketAriaLabel(
                         bucket,
                         groupCurrency,
                         isMyShare,
                       );
+                      const ariaLabel =
+                        showStackedBars && stackedSegs.length > 0
+                          ? `${baseAriaLabel}. Breakdown: ${stackedSegs
+                              .map((seg) => `${seg.label} ${formatMinor(seg.amountMinor, groupCurrency)}`)
+                              .join(', ')}`
+                          : baseAriaLabel;
                       const initialLabel =
                         bucket.granularity === 'year'
                           ? `'${bucket.key.slice(2)}`
@@ -1288,12 +1405,29 @@ export function SpendingView({
                               className="spending-trend-pos-zone"
                               style={{ flexGrow: Math.max(0, trendScale.posZonePct) }}
                             >
-                              {geom.isPositive && (
-                                <span
-                                  className="spending-trend-bar spending-trend-bar-pos"
-                                  style={{ blockSize: `${geom.posPct}%` }}
-                                />
-                              )}
+                              {geom.isPositive &&
+                                (showStackedBars && stackedSegs.length > 0 ? (
+                                  <span
+                                    className="spending-trend-bar spending-trend-bar-pos spending-trend-bar-stacked"
+                                    style={{ blockSize: `${geom.posPct}%` }}
+                                  >
+                                    {stackedSegs.map((seg) => (
+                                      <span
+                                        key={seg.key}
+                                        className="spending-trend-seg"
+                                        style={{
+                                          flexGrow: Math.max(0.001, seg.amountMinor),
+                                          backgroundColor: categoryColorVar(seg.colorToken),
+                                        }}
+                                      />
+                                    ))}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="spending-trend-bar spending-trend-bar-pos"
+                                    style={{ blockSize: `${geom.posPct}%` }}
+                                  />
+                                ))}
                               {!trendScale.hasNegative && geom.isZero && (
                                 <span className="spending-trend-bar spending-trend-bar-zero" />
                               )}
@@ -1334,12 +1468,51 @@ export function SpendingView({
                 </div>
               </figure>
 
+              {showStackedBars && stackedTrendData.legend.length > 0 && (
+                <ul className="spending-trend-legend" role="list" aria-label="Stacked category colors">
+                  {stackedTrendData.legend.map((item) => (
+                    <li key={item.key} className="spending-trend-legend-item">
+                      <span
+                        className="spending-comp-swatch"
+                        style={{ backgroundColor: categoryColorVar(item.colorToken) }}
+                        aria-hidden="true"
+                      />
+                      {!item.isOther && (
+                        <span aria-hidden="true">
+                          {resolveCategoryIcon(item.label, groupCategoryIcons)}
+                        </span>
+                      )}
+                      <span>{item.label}</span>
+                      <span className="hint mono tabular">
+                        {formatCompactTrendAmount(item.totalMinor, groupCurrency)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
               <p className="hint" style={{ margin: 0 }}>
                 {trendHint}
               </p>
             </>
           ) : null}
         </article>
+      )}
+
+      {showSummarySections && summary && summaryMatchesPeriod && period === 'month' && (
+        <div
+          className={`spending-stale-region${isStaleSummary ? ' is-loading' : ''}`}
+          aria-busy={isStaleSummary ? true : undefined}
+        >
+          <SpendingCalendarHeatmap
+            month={month}
+            dailyNet={summary.daily_net}
+            groupCurrency={groupCurrency}
+            isMyShare={isMyShare}
+            selectedDate={selectedDay}
+            onSelectDate={handleSelectDay}
+          />
+        </div>
       )}
 
       {showFilterCard && (
@@ -1488,6 +1661,15 @@ export function SpendingView({
                       </p>
                     </div>
                     <div className="spending-slices-actions">
+                      {selectedDay && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleSelectDay('')}
+                        >
+                          Clear day
+                        </button>
+                      )}
                       {activeMerchantKey && (
                         <button
                           type="button"
@@ -1576,6 +1758,19 @@ export function SpendingView({
                   </span>
                 </div>
 
+                {summaryMatchesPeriod && sortedCategories.length > 0 && (
+                  <SpendingCompositionChart
+                    colorInfo={catColorInfo}
+                    totalNetMinor={summary.net_spend_minor}
+                    groupCurrency={groupCurrency}
+                    groupCategoryIcons={groupCategoryIcons}
+                    activeCategory={activeCategory}
+                    onSelectCategory={handleBarSelectCategory}
+                    mode={compositionMode}
+                    onModeChange={setCompositionMode}
+                  />
+                )}
+
                 {sortedCategories.length === 0 ? (
                   <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
                     No categorized spending in {periodLabel}.
@@ -1592,6 +1787,16 @@ export function SpendingView({
                           ),
                         ),
                       );
+                      const sharePct = computeCategorySharePct(
+                        item.net_spend_minor,
+                        summary.net_spend_minor,
+                        catColorInfo.hasNegative,
+                      );
+                      const catToken =
+                        catColorInfo.colorByKey.get(normalizeCategoryColorKey(item.category)) ??
+                        'cat-other';
+                      const catColor = categoryColorVar(catToken);
+                      const catIcon = resolveCategoryIcon(item.category, groupCategoryIcons);
                       const isSelected =
                         activeCategory.toLowerCase() === item.category.toLowerCase();
                       return (
@@ -1603,11 +1808,22 @@ export function SpendingView({
                           onClick={() => handleBarSelectCategory(item.category)}
                         >
                           <div className="spending-tag-head">
-                            <span className="spending-tag-name">
-                              {item.category}
+                            <span className="spending-tag-name spending-cat-name-enriched">
+                              <span
+                                className="spending-cat-swatch"
+                                style={{ backgroundColor: catColor }}
+                                aria-hidden="true"
+                              />
+                              <span aria-hidden="true">{catIcon}</span>
+                              <span>{item.category}</span>
                             </span>
                             <span className="spending-tag-amounts mono tabular">
                               <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>{' '}
+                              {sharePct !== null && (
+                                <span className="hint spending-tag-callout tabular">
+                                  {sharePct}%
+                                </span>
+                              )}
                               {summaryMatchesFilters &&
                                 item.delta_minor !== undefined &&
                                 item.delta_minor !== 0 && (
@@ -1654,7 +1870,7 @@ export function SpendingView({
                           <div className="spending-bar-track" aria-hidden="true">
                             <div
                               className="spending-bar-fill spending-bar-fill-category"
-                              style={{ inlineSize: `${pct}%` }}
+                              style={{ inlineSize: `${pct}%`, backgroundColor: catColor }}
                             />
                           </div>
                         </button>

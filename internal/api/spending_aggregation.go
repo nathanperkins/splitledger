@@ -69,20 +69,21 @@ func (p ResolvedSpendingPeriod) MatchesDate(isoDate string) bool {
 // SpendingAggregationOptions configures the shared integer minor-unit spending aggregation engine.
 // Designed for reuse across Spending breakouts (#356), Tags (#351), Insights (#355), Scoped Exports (#357), and MCP (#359).
 type SpendingAggregationOptions struct {
-	Period         ResolvedSpendingPeriod
-	MonthSet       map[string]struct{} // Optional exact YYYY-MM set override (e.g. MCP multi-month ranges)
-	Scope          SpendingScope
-	CallerID       string
-	OwedByExp      map[string]map[string]int64
-	Involvement    *spendingInvolvementFilter
-	FilterCategory string
-	FilterTag      string
-	FilterUntagged bool
-	IncludeItems   bool
-	IncludeTrends  bool
-	TrendMonths    int
-	Now            time.Time
-	MemberNames    map[string]string
+	Period             ResolvedSpendingPeriod
+	MonthSet           map[string]struct{} // Optional exact YYYY-MM set override (e.g. MCP multi-month ranges)
+	Scope              SpendingScope
+	CallerID           string
+	OwedByExp          map[string]map[string]int64
+	Involvement        *spendingInvolvementFilter
+	FilterCategory     string
+	FilterTag          string
+	FilterUntagged     bool
+	IncludeItems       bool
+	IncludeTrends      bool
+	SkipWrappedMembers bool
+	TrendMonths        int
+	Now                time.Time
+	MemberNames        map[string]string
 }
 
 func validateQuarter(raw string) (int, int, string, error) {
@@ -841,8 +842,72 @@ func aggregateSpendingFromRows(
 
 	var trendBuckets []SpendingTrendBucketDTO
 	var trendByKey map[string]*SpendingTrendBucketDTO
+	var trendCatAgg map[string]map[string]*priorCatAggEntry
 	if opts.IncludeTrends {
 		trendBuckets, trendByKey = makeTrendBuckets(opts.Period, opts.TrendMonths, minActiveYear, maxActiveYear, activeYears, now)
+		trendCatAgg = make(map[string]map[string]*priorCatAggEntry, len(trendBuckets))
+	}
+
+	includeDailyNet := len(opts.MonthSet) == 0 && opts.Period.Period == SpendingPeriodMonth
+	var dailyAgg map[string]*SpendingDailyPointDTO
+	if includeDailyNet {
+		dailyAgg = make(map[string]*SpendingDailyPointDTO)
+	}
+
+	includeWrapped := len(opts.MonthSet) == 0 &&
+		(opts.Period.Period == SpendingPeriodQuarter ||
+			opts.Period.Period == SpendingPeriodYear ||
+			opts.Period.Period == SpendingPeriodAllTime)
+	var wrappedBiggest *SpendingWrappedExpenseDTO
+	var wrappedExpenseCount, wrappedConfirmedRefundCount int
+	var wrappedMonthNet map[string]int64
+	var wrappedMemberAgg map[string]*SpendingMemberShareDTO
+	if includeWrapped {
+		wrappedMonthNet = make(map[string]int64)
+		if !opts.SkipWrappedMembers && len(opts.OwedByExp) > 0 {
+			wrappedMemberAgg = make(map[string]*SpendingMemberShareDTO)
+		}
+	}
+
+	recordTrendCatDelta := func(bucketKey string, alloc map[string]int64, isRefund bool) {
+		bm := trendCatAgg[bucketKey]
+		if bm == nil {
+			bm = make(map[string]*priorCatAggEntry)
+			trendCatAgg[bucketKey] = bm
+		}
+		for sliceCat, sliceMinor := range alloc {
+			if sliceMinor == 0 {
+				continue
+			}
+			if opts.FilterCategory != "" && !matchesCategoryFilter(sliceCat, opts.FilterCategory) {
+				continue
+			}
+			lowKey := strings.ToLower(sliceCat)
+			entry := bm[lowKey]
+			if entry == nil {
+				entry = &priorCatAggEntry{category: sliceCat}
+				bm[lowKey] = entry
+			}
+			if isRefund {
+				entry.confirmed += sliceMinor
+			} else {
+				entry.gross += sliceMinor
+			}
+		}
+	}
+
+	recordDailyPoint := func(isoDate string, netDelta int64) {
+		if !includeDailyNet || len(isoDate) < 10 {
+			return
+		}
+		dateKey := isoDate[:10]
+		pt := dailyAgg[dateKey]
+		if pt == nil {
+			pt = &SpendingDailyPointDTO{Date: dateKey}
+			dailyAgg[dateKey] = pt
+		}
+		pt.NetSpendMinor += netDelta
+		pt.ItemCount++
 	}
 
 	availCatMap := make(map[string]string)
@@ -966,12 +1031,36 @@ func aggregateSpendingFromRows(
 		}
 		if trendBucket != nil {
 			trendBucket.GrossSpendMinor += matchedMinor
+			recordTrendCatDelta(trendBucket.Key, contrib.alloc, false)
 		}
 		if !inPeriod {
 			continue
 		}
 
 		gross += matchedMinor
+		recordDailyPoint(exp.ExpenseDate, matchedMinor)
+		if includeWrapped {
+			wrappedExpenseCount++
+			if hasExpYM {
+				wrappedMonthNet[expYM] += matchedMinor
+			}
+			if wrappedMemberAgg != nil {
+				isPersonalExp := exp.SplitMode == string(ledger.SplitPersonal)
+				expMemberMap := scaleMemberMapForFilter(opts.Scope, opts.CallerID, opts.OwedByExp[exp.ID], contrib.amountMinor, matchedMinor, opts.FilterCategory != "")
+				accumulateExpenseMembers(wrappedMemberAgg, expMemberMap, isPersonalExp, opts.Scope, opts.CallerID, opts.MemberNames)
+			}
+			expCatLabel := matchedCategoryDisplay(contrib.alloc, opts.FilterCategory, contrib.category)
+			if isBetterBiggestExpense(wrappedBiggest, matchedMinor, exp.ExpenseDate, exp.ID) {
+				wrappedBiggest = &SpendingWrappedExpenseDTO{
+					ExpenseID:   exp.ID,
+					Date:        exp.ExpenseDate,
+					Payee:       exp.Payee,
+					Description: exp.Description,
+					Category:    expCatLabel,
+					AmountMinor: matchedMinor,
+				}
+			}
+		}
 		isPersonal := exp.SplitMode == string(ledger.SplitPersonal)
 		accumulateSharedPersonalExpense(&sharedPersonal, isPersonal, matchedMinor)
 		isFixed := isRecurringExpense(exp)
@@ -1118,6 +1207,7 @@ func aggregateSpendingFromRows(
 		if trendBucket != nil {
 			if r.Status == string(ledger.RefundConfirmed) {
 				trendBucket.ConfirmedRefundsMinor += matchedMinor
+				recordTrendCatDelta(trendBucket.Key, contrib.alloc, true)
 			} else if r.Status == string(ledger.RefundPending) {
 				trendBucket.PendingRefundsMinor += matchedMinor
 			}
@@ -1138,6 +1228,17 @@ func aggregateSpendingFromRows(
 
 		if r.Status == string(ledger.RefundConfirmed) {
 			confirmed += matchedMinor
+			recordDailyPoint(r.RefundDate, -matchedMinor)
+			if includeWrapped {
+				wrappedConfirmedRefundCount++
+				if hasRYM {
+					wrappedMonthNet[rYM] -= matchedMinor
+				}
+				if wrappedMemberAgg != nil {
+					refMemberMap := scaleMemberMapForFilter(opts.Scope, opts.CallerID, refundModelToDomain(r).CreditedByUser, contrib.amountMinor, matchedMinor, opts.FilterCategory != "")
+					accumulateRefundMembers(wrappedMemberAgg, refMemberMap, isPersonal, r.Status, opts.Scope, opts.CallerID, opts.MemberNames)
+				}
+			}
 			accumulateSharedPersonalRefund(&sharedPersonal, isPersonal, r.Status, matchedMinor)
 			accumulateFixedVariableRefund(&fixedVariable, isFixed, r.Status, matchedMinor)
 			mEntry := ensureMerchantAgg(merchantAgg, mKey)
@@ -1255,6 +1356,18 @@ func aggregateSpendingFromRows(
 	if opts.IncludeTrends {
 		for i := range trendBuckets {
 			trendBuckets[i].NetSpendMinor = trendBuckets[i].GrossSpendMinor - trendBuckets[i].ConfirmedRefundsMinor
+			if bm := trendCatAgg[trendBuckets[i].Key]; len(bm) > 0 {
+				catMap := make(map[string]int64, len(bm))
+				for _, ce := range bm {
+					net := ce.gross - ce.confirmed
+					if net != 0 {
+						catMap[ce.category] = net
+					}
+				}
+				if len(catMap) > 0 {
+					trendBuckets[i].ByCategoryNet = catMap
+				}
+			}
 		}
 	}
 
@@ -1424,6 +1537,34 @@ func aggregateSpendingFromRows(
 	finalizeFixedVariable(&fixedVariable)
 	topMerchants := finalizeTopMerchants(merchantAgg)
 
+	var dailyNet []SpendingDailyPointDTO
+	if includeDailyNet && len(dailyAgg) > 0 {
+		dailyNet = make([]SpendingDailyPointDTO, 0, len(dailyAgg))
+		for _, pt := range dailyAgg {
+			dailyNet = append(dailyNet, *pt)
+		}
+		slices.SortFunc(dailyNet, func(a, b SpendingDailyPointDTO) int {
+			return strings.Compare(a.Date, b.Date)
+		})
+	}
+
+	var wrapped *SpendingWrappedDTO
+	if includeWrapped && (wrappedExpenseCount > 0 || wrappedConfirmedRefundCount > 0) {
+		var wrappedMembers []SpendingMemberShareDTO
+		if wrappedMemberAgg != nil {
+			wrappedMembers = finalizeMemberShares(wrappedMemberAgg)
+		}
+		wrapped = &SpendingWrappedDTO{
+			BiggestExpense:             wrappedBiggest,
+			MostVisitedMerchant:        pickMostVisitedMerchant(merchantAgg),
+			HighestSpendMonth:          pickHighestSpendMonth(wrappedMonthNet),
+			TotalRefundsRecoveredMinor: confirmed,
+			ExpenseCount:               wrappedExpenseCount,
+			RefundCount:                wrappedConfirmedRefundCount,
+			ByMember:                   wrappedMembers,
+		}
+	}
+
 	return SpendingSummaryDTO{
 		GroupID:               group.ID,
 		Month:                 opts.Period.Key,
@@ -1447,6 +1588,8 @@ func aggregateSpendingFromRows(
 		FixedVsVariable:       &fixedVariable,
 		TopMerchants:          topMerchants,
 		Insights:              insights,
+		DailyNet:              dailyNet,
+		Wrapped:               wrapped,
 		ByCategory:            byCategory,
 		ByTag:                 byTag,
 		Trends:                trendBuckets,
@@ -1511,6 +1654,7 @@ type SpendingTagsResponseDTO struct {
 	NetSpendMinor         int64                      `json:"net_spend_minor"`
 	PendingRefundsMinor   int64                      `json:"pending_refunds_minor"`
 	SharedVsPersonal      *SpendingSharedPersonalDTO `json:"shared_vs_personal,omitempty"`
+	Wrapped               *SpendingWrappedDTO        `json:"wrapped,omitempty" doc:"Notable highlights for the selected tag or untagged bucket (by_member omitted since top-level by_member is already present)"`
 	ByCategory            []CategorySpendingDTO      `json:"by_category"`
 	ByMember              []SpendingMemberShareDTO   `json:"by_member"`
 	Items                 []SpendingItemDTO          `json:"items,omitempty"`
@@ -1963,14 +2107,15 @@ func aggregateSpendingTagsFromRows(
 			Key:    string(SpendingPeriodAllTime),
 			Label:  "All Time",
 		},
-		Scope:          scope,
-		CallerID:       opts.CallerID,
-		OwedByExp:      opts.OwedByExp,
-		FilterTag:      selectedTag,
-		FilterUntagged: selectUntagged,
-		IncludeItems:   opts.IncludeItems,
-		IncludeTrends:  false,
-		MemberNames:    opts.MemberNames,
+		Scope:              scope,
+		CallerID:           opts.CallerID,
+		OwedByExp:          opts.OwedByExp,
+		FilterTag:          selectedTag,
+		FilterUntagged:     selectUntagged,
+		IncludeItems:       opts.IncludeItems,
+		IncludeTrends:      false,
+		SkipWrappedMembers: true,
+		MemberNames:        opts.MemberNames,
 	}
 
 	expByID := make(map[string]sqlc.Expense, len(exps))
@@ -2134,6 +2279,13 @@ func aggregateSpendingTagsFromRows(
 		}
 	}
 
+	var wrapped *SpendingWrappedDTO
+	if detail.Wrapped != nil {
+		wCopy := *detail.Wrapped
+		wCopy.ByMember = nil
+		wrapped = &wCopy
+	}
+
 	resp.SelectedTag = selectedTag
 	resp.Untagged = selectUntagged
 	resp.FromDate = fromDate
@@ -2143,6 +2295,7 @@ func aggregateSpendingTagsFromRows(
 	resp.NetSpendMinor = detail.NetSpendMinor
 	resp.PendingRefundsMinor = detail.PendingRefundsMinor
 	resp.SharedVsPersonal = &sharedPersonal
+	resp.Wrapped = wrapped
 	resp.ByCategory = detail.ByCategory
 	resp.ByMember = finalizeMemberShares(memberAgg)
 	if opts.IncludeItems {
@@ -2154,4 +2307,125 @@ func aggregateSpendingTagsFromRows(
 	}
 
 	return resp
+}
+
+func matchedCategoryDisplay(alloc map[string]int64, filterCategory, fallback string) string {
+	if filterCategory == "" {
+		return fallback
+	}
+	for sliceCat, sliceMinor := range alloc {
+		if sliceMinor != 0 && matchesCategoryFilter(sliceCat, filterCategory) {
+			return sliceCat
+		}
+	}
+	return fallback
+}
+
+// scaleMemberMapForFilter allocates a category-filtered slice across members proportionally
+// to the expense/refund's OwedByExp/CreditedByUser map (matching mixed-receipt my_share
+// proportional scaling parity) so wrapped.by_member strictly sums to net_spend_minor.
+// Falls back to the unscaled memberMap when empty, when any member weight is negative,
+// when no positive weights exist, or on allocation error (e.g. math.MinInt64).
+func scaleMemberMapForFilter(
+	scope SpendingScope,
+	callerID string,
+	memberMap map[string]int64,
+	totalMinor, matchedMinor int64,
+	isFiltered bool,
+) map[string]int64 {
+	if !isFiltered || matchedMinor == totalMinor {
+		return memberMap
+	}
+	if scope == SpendingScopeMyShare {
+		return map[string]int64{callerID: matchedMinor}
+	}
+	if len(memberMap) == 0 {
+		return memberMap
+	}
+	posWeights := make(map[string]int64, len(memberMap))
+	for uid, amt := range memberMap {
+		if amt < 0 {
+			// Cannot allocate proportionally against mixed-sign weights without flipping intent.
+			return memberMap
+		}
+		if amt > 0 {
+			posWeights[uid] = amt
+		}
+	}
+	if len(posWeights) == 0 {
+		return memberMap
+	}
+	scaled, err := ledger.AllocateSignedExactWeights(matchedMinor, posWeights)
+	if err != nil {
+		return memberMap
+	}
+	return scaled
+}
+
+func isBetterBiggestExpense(current *SpendingWrappedExpenseDTO, amountMinor int64, date, id string) bool {
+	if current == nil {
+		return true
+	}
+	if amountMinor != current.AmountMinor {
+		return amountMinor > current.AmountMinor
+	}
+	if date != current.Date {
+		return date > current.Date
+	}
+	return id < current.ExpenseID
+}
+
+func pickMostVisitedMerchant(agg map[string]*merchantAggEntry) *SpendingWrappedMerchantDTO {
+	var best *merchantAggEntry
+	var bestNet int64
+	for _, entry := range agg {
+		if entry.visitCount <= 0 {
+			continue
+		}
+		net := entry.gross - entry.confirmed
+		if best == nil ||
+			entry.visitCount > best.visitCount ||
+			(entry.visitCount == best.visitCount && net > bestNet) ||
+			(entry.visitCount == best.visitCount && net == bestNet && entry.key < best.key) {
+			best = entry
+			bestNet = net
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	return &SpendingWrappedMerchantDTO{
+		MerchantKey:   best.key,
+		DisplayName:   best.displayName(),
+		VisitCount:    best.visitCount,
+		NetSpendMinor: bestNet,
+	}
+}
+
+func pickHighestSpendMonth(monthNet map[string]int64) *SpendingWrappedMonthDTO {
+	if len(monthNet) <= 1 {
+		return nil
+	}
+	var bestMonth string
+	var bestNet int64
+	hasBest := false
+	for ym, net := range monthNet {
+		if !hasBest || net > bestNet || (net == bestNet && ym > bestMonth) {
+			bestMonth = ym
+			bestNet = net
+			hasBest = true
+		}
+	}
+	if !hasBest || bestNet <= 0 {
+		return nil
+	}
+	label := bestMonth
+	if t, err := time.Parse("2006-01", bestMonth); err == nil {
+		label = t.Format("January 2006")
+	}
+	return &SpendingWrappedMonthDTO{
+		Month:         bestMonth,
+		Label:         label,
+		NetSpendMinor: bestNet,
+	}
 }
