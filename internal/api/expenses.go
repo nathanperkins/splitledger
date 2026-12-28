@@ -825,6 +825,7 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 		URL:   expenseURL(in.GroupID, detail.ID),
 		Tag:   "expense-" + detail.ID,
 	})
+	s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, detail.ExpenseDate)
 
 	return &expenseDetailOutput{Body: detail}, nil
 }
@@ -1977,9 +1978,10 @@ func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInp
 	}
 
 	var (
-		res       expenseUpdateResult
-		actorID   string
-		groupName string
+		res                 expenseUpdateResult
+		actorID             string
+		groupName           string
+		previousExpenseDate string
 	)
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
@@ -2007,6 +2009,7 @@ func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInp
 			}
 			return err
 		}
+		previousExpenseDate = existing.ExpenseDate
 		if guard != nil {
 			spRows, err := q.ListExpenseSplits(ctx, existing.ID)
 			if err != nil {
@@ -2045,6 +2048,7 @@ func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInp
 			URL:   expenseURL(in.GroupID, res.Detail.ID),
 			Tag:   "expense-" + res.Detail.ID,
 		})
+		s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, res.Detail.ExpenseDate, previousExpenseDate)
 	}
 
 	return &expenseDetailOutput{Body: res.Detail}, nil
@@ -2373,6 +2377,7 @@ func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInp
 			URL:   expenseURL(in.GroupID, detail.ID),
 			Tag:   "expense-" + detail.ID,
 		})
+		s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, detail.ExpenseDate)
 	}
 
 	return &expenseDetailOutput{Body: detail}, nil

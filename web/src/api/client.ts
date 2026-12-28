@@ -24,6 +24,9 @@ type RawSpendingItemDTO = components['schemas']['SpendingItemDTO'];
 type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
 type RawSpendingTrendsDTO = components['schemas']['SpendingTrendsDTO'];
 type RawSpendingTagsResponseDTO = components['schemas']['SpendingTagsResponseDTO'];
+type RawGroupBudgetsStatusDTO = components['schemas']['GroupBudgetsStatusDTO'];
+type RawBudgetStatusRowDTO = components['schemas']['BudgetStatusRowDTO'];
+type RawPutGroupBudgetsBody = components['schemas']['PutGroupBudgetsBody'];
 type RawSettlementCheckpointDetailResponse =
   components['schemas']['SettlementCheckpointDetailResponse'];
 type RawSettlementDetailExpenseDTO =
@@ -369,6 +372,16 @@ export type SpendingTrendPointDTO = components['schemas']['SpendingTrendPointDTO
 export type SpendingTrendsDTO = Omit<RawSpendingTrendsDTO, 'points'> & {
   points: SpendingTrendPointDTO[];
 };
+export type BudgetStatusRowDTO = RawBudgetStatusRowDTO;
+export type GroupBudgetsStatusDTO = Omit<
+  RawGroupBudgetsStatusDTO,
+  'categories' | 'available_categories'
+> & {
+  categories: BudgetStatusRowDTO[];
+  available_categories: string[];
+};
+export type BudgetCategoryTargetInput = components['schemas']['BudgetCategoryTargetInput'];
+export type PutGroupBudgetsBody = RawPutGroupBudgetsBody;
 export type SpendingSharedPersonalDTO = components['schemas']['SpendingSharedPersonalDTO'];
 export type SpendingMemberShareDTO = components['schemas']['SpendingMemberShareDTO'];
 export type SpendingTagOverviewDTO = components['schemas']['SpendingTagOverviewDTO'];
@@ -556,6 +569,12 @@ const normWrapped = (raw: RawSpendingWrappedDTO | undefined): SpendingWrappedDTO
         by_member: raw.by_member ?? undefined,
       }
     : undefined;
+
+const normGroupBudgets = (raw: RawGroupBudgetsStatusDTO): GroupBudgetsStatusDTO => ({
+  ...raw,
+  categories: raw.categories ?? [],
+  available_categories: raw.available_categories ?? [],
+});
 
 const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => ({
   ...raw,
@@ -1431,6 +1450,48 @@ export const api = {
         `/api/groups/${encodeURIComponent(groupId)}/spending?${qs.toString()}`,
         { signal },
       ),
+    );
+  },
+
+  getGroupBudgets: async (
+    groupId: string,
+    month?: string,
+    signal?: AbortSignal,
+  ): Promise<GroupBudgetsStatusDTO> => {
+    const qs = new URLSearchParams();
+    if (month && month.trim()) {
+      qs.set('month', month.trim());
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return normGroupBudgets(
+      await request<RawGroupBudgetsStatusDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/budgets${suffix}`,
+        { signal },
+      ),
+    );
+  },
+
+  putGroupBudgets: async (
+    groupId: string,
+    body: PutGroupBudgetsBody,
+  ): Promise<GroupBudgetsStatusDTO> => {
+    return normGroupBudgets(
+      await request<RawGroupBudgetsStatusDTO>(
+        `/api/groups/${encodeURIComponent(groupId)}/budgets`,
+        {
+          method: 'PUT',
+          body,
+        },
+      ),
+    );
+  },
+
+  deleteGroupBudgets: async (groupId: string): Promise<{ ok: boolean }> => {
+    return request<{ ok: boolean }>(
+      `/api/groups/${encodeURIComponent(groupId)}/budgets`,
+      {
+        method: 'DELETE',
+      },
     );
   },
 

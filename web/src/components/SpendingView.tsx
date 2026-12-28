@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import {
   api,
+  type GroupBudgetsStatusDTO,
   type SpendingItemDTO,
   type SpendingSummaryDTO,
   type SpendingTrendBucketDTO,
@@ -52,6 +53,8 @@ import {
   type CompositionChartMode,
   SpendingCompositionChart,
 } from './SpendingCompositionChart';
+import { SpendingBudgetsDialog } from './SpendingBudgetsDialog';
+import { SpendingBudgetsSection } from './SpendingBudgetsSection';
 import { SpendingExportDialog } from './SpendingExportDialog';
 import { SpendingInsightsStrip } from './SpendingInsightsStrip';
 import { SpendingSlicesCards } from './SpendingSlicesCards';
@@ -201,6 +204,9 @@ export function SpendingView({
   refreshTick,
 }: SpendingViewProps) {
   const [exportDialogFormat, setExportDialogFormat] = useState<'csv' | 'json' | null>(null);
+  const [budgetsDialogOpen, setBudgetsDialogOpen] = useState(false);
+  const [budgetsStatus, setBudgetsStatus] = useState<GroupBudgetsStatusDTO | null>(null);
+  const [budgetsRefreshTick, setBudgetsRefreshTick] = useState(0);
   const [compositionMode, setCompositionMode] = useState<CompositionChartMode>('bar');
   const [trendChartMode, setTrendChartMode] = useState<'total' | 'category'>('total');
   const [selectedDay, setSelectedDay] = useState('');
@@ -240,7 +246,27 @@ export function SpendingView({
 
   useEffect(() => {
     setExportDialogFormat(null);
+    setBudgetsDialogOpen(false);
+    setBudgetsStatus(null);
   }, [groupId]);
+
+  useEffect(() => {
+    if (!groupId || viewMode === 'tags' || period !== 'month') {
+      return;
+    }
+    const controller = new AbortController();
+    api
+      .getGroupBudgets(groupId, month, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setBudgetsStatus(res);
+        }
+      })
+      .catch(() => {
+        // Leave existing budget state unchanged on transient/offline failure.
+      });
+    return () => controller.abort();
+  }, [groupId, viewMode, period, month, refreshTick, budgetsRefreshTick]);
 
   useEffect(() => {
     setCompositionMode('bar');
@@ -1005,7 +1031,15 @@ export function SpendingView({
             </div>
 
             {!isTagsView && groupId && (
-              <div className="export-actions" role="group" aria-label="Export spending report">
+              <div className="export-actions" role="group" aria-label="Budgets and export spending report">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-haspopup="dialog"
+                  onClick={() => setBudgetsDialogOpen(true)}
+                >
+                  Budgets
+                </button>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -1172,6 +1206,20 @@ export function SpendingView({
           </article>
         </div>
       ) : null}
+
+      {!isTagsView &&
+        period === 'month' &&
+        budgetsStatus &&
+        budgetsStatus.group_id === groupId &&
+        budgetsStatus.month === month &&
+        budgetsStatus.has_budgets && (
+          <SpendingBudgetsSection
+            status={budgetsStatus}
+            groupCategoryIcons={groupCategoryIcons}
+            onEdit={() => setBudgetsDialogOpen(true)}
+            onSelectCategory={handleBarSelectCategory}
+          />
+        )}
 
       {showSummarySections && summary && summaryMatchesFilters && summary.insights && (
         <SpendingInsightsStrip
@@ -1967,34 +2015,59 @@ export function SpendingView({
       )}
 
       {!isTagsView && groupId && (
-        <SpendingExportDialog
-          key={groupId}
-          format={exportDialogFormat}
-          groupId={groupId}
-          period={period}
-          periodLabel={periodLabel}
-          periodSubLabel={periodSubLabel}
-          month={month}
-          quarter={quarter}
-          year={year}
-          fromDate={summaryMatchesFilters ? summary?.from_date : undefined}
-          toDate={summaryMatchesFilters ? summary?.to_date : undefined}
-          scope={scope}
-          involvedOnly={effectiveInvolvedOnly}
-          activeCategory={
-            activeCategory && summaryMatchesFilters && summary?.active_category
-              ? summary.active_category
-              : activeCategory
-          }
-          activeTag={
-            !activeUntagged && activeTag && summaryMatchesFilters && summary?.active_tag
-              ? summary.active_tag
-              : activeTag
-          }
-          activeUntagged={activeUntagged}
-          onClose={() => setExportDialogFormat(null)}
-          onOpenSettings={onOpenSettings}
-        />
+        <>
+          <SpendingBudgetsDialog
+            key={groupId}
+            open={budgetsDialogOpen}
+            groupId={groupId}
+            currency={budgetsStatus?.currency || groupCurrency || 'USD'}
+            status={budgetsStatus?.group_id === groupId ? budgetsStatus : null}
+            availableCategories={availableCategories}
+            onClose={() => setBudgetsDialogOpen(false)}
+            onSaved={(updated) => {
+              if (updated.group_id === groupId && updated.month === month) {
+                setBudgetsStatus(updated);
+              }
+              setBudgetsRefreshTick((n) => n + 1);
+            }}
+            onCleared={() => {
+              setBudgetsStatus((prev) =>
+                prev && prev.group_id === groupId
+                  ? { ...prev, has_budgets: false, overall: undefined, categories: [] }
+                  : prev,
+              );
+              setBudgetsRefreshTick((n) => n + 1);
+            }}
+          />
+          <SpendingExportDialog
+            key={groupId}
+            format={exportDialogFormat}
+            groupId={groupId}
+            period={period}
+            periodLabel={periodLabel}
+            periodSubLabel={periodSubLabel}
+            month={month}
+            quarter={quarter}
+            year={year}
+            fromDate={summaryMatchesFilters ? summary?.from_date : undefined}
+            toDate={summaryMatchesFilters ? summary?.to_date : undefined}
+            scope={scope}
+            involvedOnly={effectiveInvolvedOnly}
+            activeCategory={
+              activeCategory && summaryMatchesFilters && summary?.active_category
+                ? summary.active_category
+                : activeCategory
+            }
+            activeTag={
+              !activeUntagged && activeTag && summaryMatchesFilters && summary?.active_tag
+                ? summary.active_tag
+                : activeTag
+            }
+            activeUntagged={activeUntagged}
+            onClose={() => setExportDialogFormat(null)}
+            onOpenSettings={onOpenSettings}
+          />
+        </>
       )}
     </section>
   );

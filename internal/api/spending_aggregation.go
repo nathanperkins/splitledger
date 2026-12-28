@@ -78,6 +78,7 @@ type SpendingAggregationOptions struct {
 	FilterCategory     string
 	FilterTag          string
 	FilterUntagged     bool
+	ExcludePersonal    bool
 	IncludeItems       bool
 	IncludeTrends      bool
 	SkipWrappedMembers bool
@@ -969,6 +970,9 @@ func aggregateSpendingFromRows(
 		if exp.DeletedAt.Valid {
 			continue
 		}
+		if opts.ExcludePersonal && exp.SplitMode == string(ledger.SplitPersonal) {
+			continue
+		}
 		inPeriod := matchesRowDate(exp.ExpenseDate)
 		inPriorPeriod := hasPriorPeriod && priorPeriod.MatchesDate(exp.ExpenseDate)
 		expYM, hasExpYM := extractYearMonth(exp.ExpenseDate)
@@ -1159,6 +1163,9 @@ func aggregateSpendingFromRows(
 		}
 
 		parent, hasParent := expByID[r.ExpenseID]
+		if opts.ExcludePersonal && hasParent && parent.SplitMode == string(ledger.SplitPersonal) {
+			continue
+		}
 		contrib, ok := resolveRefundContribution(r, parent, hasParent, itemsByExp[r.ExpenseID], opts, canonicalCat)
 		if !ok {
 			continue

@@ -406,7 +406,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 15 read tools + 19 write tools (34 total) for a read+write token, and NO excluded surfaces.
+	// 2. tools/list lists all 16 read tools + 19 write tools (35 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -441,6 +441,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"get_expense_detail":               true,
 		"get_monthly_spending":             true,
 		"get_spending_summary":             true,
+		"get_group_budgets":                true,
 		"list_recurring_bills":             true,
 		"get_recurring_bill":               true,
 		"list_linkable_recurring_expenses": true,

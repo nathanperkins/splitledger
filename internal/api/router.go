@@ -220,6 +220,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerExpenseRoutes(humaAPI)
 	s.registerDuplicateRoutes(humaAPI)
 	s.registerRefundRoutes(humaAPI)
+	s.registerBudgetRoutes(humaAPI)
 	s.registerSettlementRoutes(humaAPI)
 	s.registerRecurringAndExportRoutes(humaAPI, r)
 	s.registerReceiptRoutes(r, humaAPI)
