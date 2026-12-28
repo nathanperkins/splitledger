@@ -2724,7 +2724,7 @@ func TestSpendingPeriodBreakoutsAndScopeAPI(t *testing.T) {
 		"expense_date":    "2026-10-05",
 		"paid_by_user_id": alex.ID,
 		"split_mode":      "exact",
-		"exact_minor":    map[string]int64{alex.ID: 6000, sam.ID: 4000},
+		"exact_minor":     map[string]int64{alex.ID: 6000, sam.ID: 4000},
 		"category":        "Groceries",
 		"tags":            []string{"weekly"},
 	})
@@ -2758,7 +2758,7 @@ func TestSpendingPeriodBreakoutsAndScopeAPI(t *testing.T) {
 		"expense_date":    "2026-12-12",
 		"paid_by_user_id": sam.ID,
 		"split_mode":      "exact",
-		"exact_minor":    map[string]int64{sam.ID: 5000},
+		"exact_minor":     map[string]int64{sam.ID: 5000},
 		"category":        "Shopping",
 		"tags":            []string{"personal"},
 	})
@@ -3097,4 +3097,3 @@ func TestSpendingEdgeCasesBreakoutsAndMyShare(t *testing.T) {
 		t.Fatalf("sparse all_time trendSum=%d != net=%d", trendSum, sparseAll.NetSpendMinor)
 	}
 }
-
