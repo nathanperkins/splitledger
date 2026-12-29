@@ -24,6 +24,9 @@ import (
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
+	"google.golang.org/genai"
+	"google.golang.org/genai/interactions/models/apierrors"
+	"google.golang.org/genai/interactions/models/interactions"
 )
 
 type spyStatementPDFExtractor struct {
@@ -2046,5 +2049,41 @@ func TestImports_BatchHistoryEdgeCases(t *testing.T) {
 	}
 	if refundAudit.RefundID != refundID || refundAudit.Deleted {
 		t.Fatalf("expected synthesized refund_created after_json deleted=false, got %+v", refundAudit)
+	}
+}
+
+func TestImports_PDFGeminiCreditsExhausted(t *testing.T) {
+	env := newImportTestEnv(t, false)
+	env.pdfSpy.err = &apierrors.CreateInteractionClientError{
+		Error_: interactions.Error{
+			Code:    genai.Ptr("payment_required"),
+			Message: genai.Ptr("Your prepayment credits are depleted."),
+		},
+	}
+
+	unstructuredPDF := []byte("%PDF-1.4\n1 0 obj\n<< /Length 22 >>\nstream\nBT (No table rows) Tj ET\nendstream\nendobj\n%%EOF\n")
+	resp, body := env.uploadStatement(t, env.alex.ID, "bilt.pdf", unstructuredPDF, "", true, nil)
+	env.assertPrivateNoStore(t, resp)
+	if resp.StatusCode != http.StatusPaymentRequired {
+		t.Fatalf("expected 402 Payment Required, got %d: %s", resp.StatusCode, string(body))
+	}
+	raw := string(body)
+	if strings.Contains(strings.ToLower(raw), "prepayment credits are depleted") {
+		t.Fatalf("leaked raw upstream error to client: %s", raw)
+	}
+	var problem struct {
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+		Title  string `json:"title"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil {
+		t.Fatalf("decode 402 problem body: %v (raw=%s)", err, raw)
+	}
+	if problem.Code != "gemini_credits_exhausted" {
+		t.Fatalf("problem.code = %q, want gemini_credits_exhausted (raw=%s)", problem.Code, raw)
+	}
+	combined := strings.ToLower(problem.Detail + " " + problem.Title)
+	if !strings.Contains(combined, "out of credits") {
+		t.Fatalf("expected out of credits message in 402 response, got %s", raw)
 	}
 }
