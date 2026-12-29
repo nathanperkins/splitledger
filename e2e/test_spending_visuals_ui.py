@@ -6,7 +6,6 @@ from __future__ import annotations
 import calendar
 import datetime
 import re
-import time
 
 from playwright.sync_api import Page, expect, sync_playwright
 
@@ -282,18 +281,10 @@ def run() -> None:
             assert_mobile_containment(page, f"yearly {prev_year} with stacked trends & wrapped")
 
             # Confirm scroller still auto-scrolls on narrow mobile viewport with stacked bars.
-            scroll_deadline = time.monotonic() + 5.0
-            scroll_left = 0.0
-            while time.monotonic() < scroll_deadline:
-                scroll_left = float(
-                    page.evaluate(
-                        "(() => { const el = document.querySelector('.spending-trends-scroller'); return el ? el.scrollLeft : 0; })()"
-                    )
-                )
-                if scroll_left > 0:
-                    break
-                time.sleep(0.05)
-            assert scroll_left > 0, f"Expected mobile trend scroller to auto-scroll, got {scroll_left}"
+            page.wait_for_function(
+                "() => { const el = document.querySelector('.spending-trends-scroller'); return Boolean(el && el.scrollLeft > 0); }",
+                timeout=5_000,
+            )
 
             assert not console_errors, f"Console errors: {console_errors}"
             assert not page_errors, f"Page errors: {page_errors}"

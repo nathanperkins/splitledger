@@ -62,7 +62,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         dlg = page.locator("dialog[open]")
         dlg.get_by_label("Payee (optional)").fill("Garage Parking")
         dlg.get_by_label("Amount ($)").fill("18.50")
-        page.wait_for_timeout(450)
+        page.wait_for_function(
+            "() => Object.keys(localStorage).some(k => { if (!k.startsWith('splitledger:expense_draft_v1:')) return false; const v = localStorage.getItem(k) || ''; return v.includes('Garage Parking') && v.includes('18.50'); })",
+            timeout=10_000,
+        )
         page.reload(wait_until="networkidle")
         expect(page.get_by_role("button", name="+ Add Expense")).to_be_visible(timeout=10_000)
 
@@ -79,7 +82,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(page.locator("article").filter(has_text="Garage Parking").first).to_be_visible(timeout=10_000)
 
         page.evaluate("() => window.dispatchEvent(new Event('pagehide'))")
-        page.wait_for_timeout(400)
+        page.wait_for_function(
+            "() => Object.keys(localStorage).filter(k => k.startsWith('splitledger:expense_draft_v1:')).length === 0",
+            timeout=5_000,
+        )
         draft_keys = page.evaluate(
             "() => Object.keys(localStorage).filter(k => k.startsWith('splitledger:expense_draft_v1:'))"
         )
@@ -89,7 +95,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         page.get_by_role("button", name="+ Add Expense").click()
         dlg = page.locator("dialog[open]")
         dlg.get_by_label("Payee (optional)").fill("Temporary Coffee")
-        page.wait_for_timeout(450)
+        page.wait_for_function(
+            "() => Object.keys(localStorage).some(k => k.startsWith('splitledger:expense_draft_v1:') && (localStorage.getItem(k) || '').includes('Temporary Coffee'))",
+            timeout=10_000,
+        )
         page.reload(wait_until="networkidle")
         page.get_by_role("button", name="+ Add Expense").click()
         dlg = page.locator("dialog[open]")
@@ -99,8 +108,12 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         dlg.get_by_label("Payee (optional)").fill("Aborted Entry")
         dlg.get_by_role("button", name="Cancel").click()
         page.locator("dialog[open]").last.get_by_role("button", name="Discard changes").click()
+        expect(page.locator("dialog[open]")).to_have_count(0)
         page.evaluate("() => window.dispatchEvent(new Event('pagehide'))")
-        page.wait_for_timeout(400)
+        page.wait_for_function(
+            "() => Object.keys(localStorage).filter(k => k.startsWith('splitledger:expense_draft_v1:')).length === 0",
+            timeout=5_000,
+        )
         draft_keys = page.evaluate(
             "() => Object.keys(localStorage).filter(k => k.startsWith('splitledger:expense_draft_v1:'))"
         )
@@ -127,7 +140,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
         # Retry while STILL offline must keep cached view intact without red error alerts.
         page.get_by_role("button", name="Retry").click()
-        page.wait_for_timeout(500)
+        expect(page.get_by_role("button", name="Retry", exact=True)).to_be_enabled(timeout=10_000)
         expect(page.get_by_text("Offline mode.", exact=False)).to_be_visible()
         expect(page.locator("article").filter(has_text="Garage Parking").first).to_be_visible()
         expect(page.locator(".alert-danger")).to_have_count(0)

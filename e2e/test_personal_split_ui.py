@@ -7,7 +7,7 @@ import re
 
 from playwright.sync_api import expect, sync_playwright
 
-from harness import attach_error_listeners, get_shot_dir, maybe_shot, run_server
+from harness import attach_error_listeners, get_shot_dir, maybe_shot, run_server, wait_for_animations
 
 
 def run() -> None:
@@ -88,20 +88,27 @@ def run() -> None:
             expect(bal_banner).to_have_text(initial_balance)
 
             card.scroll_into_view_if_needed()
-            page.wait_for_timeout(150)
+            expect(card).to_be_in_viewport()
+            wait_for_animations(page, "body")
             maybe_shot(page, shot_dir, "personal_ledger_desktop_light.png")
 
             # Dark mode desktop screenshot.
             page.emulate_media(color_scheme="dark")
+            page.wait_for_function("() => window.matchMedia('(prefers-color-scheme: dark)').matches")
             card.scroll_into_view_if_needed()
-            page.wait_for_timeout(150)
+            expect(card).to_be_in_viewport()
+            wait_for_animations(page, "body")
             maybe_shot(page, shot_dir, "personal_ledger_desktop_dark.png")
 
             # Mobile 390px screenshot + overflow check.
             page.emulate_media(color_scheme="light")
             page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_function(
+                "() => window.matchMedia('(prefers-color-scheme: light)').matches && window.innerWidth === 390"
+            )
             card.scroll_into_view_if_needed()
-            page.wait_for_timeout(150)
+            expect(card).to_be_in_viewport()
+            wait_for_animations(page, "body")
             overflow = page.evaluate(
                 "() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })"
             )

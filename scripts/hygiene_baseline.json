@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "metrics": {
-    "e2e_wait_for_timeout_calls": 12,
+    "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
       "limit": 43,
       "reason": "Added focused tx_errors.go helper to remove 45 duplicated huma.StatusError blocks"

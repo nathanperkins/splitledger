@@ -7,7 +7,7 @@ import pathlib
 
 from playwright.sync_api import expect, sync_playwright
 
-from harness import ROOT, maybe_shot, parse_screenshots_arg, run_server
+from harness import ROOT, maybe_shot, parse_screenshots_arg, run_server, wait_for_animations
 
 
 def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
@@ -127,7 +127,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
         # Verify mobile viewport (390x844) has no horizontal overflow.
         page.set_viewport_size({"width": 390, "height": 844})
-        page.wait_for_timeout(150)
+        page.wait_for_function("() => window.innerWidth === 390")
+        wait_for_animations(page, "body")
         overflow = page.evaluate(
             "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
         )
