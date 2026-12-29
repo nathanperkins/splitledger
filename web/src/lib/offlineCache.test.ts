@@ -47,7 +47,7 @@ const sampleUser: UserDTO = {
   created_at: '2026-01-01T00:00:00Z',
 };
 
-const sampleGroup = {
+const sampleGroup: GroupDetailDTO = {
   id: 'g_house',
   name: 'Household',
   icon: '🏡',
@@ -63,12 +63,17 @@ const sampleGroup = {
       name: 'Alex',
       email: 'alex@example.com',
       role: 'member',
-      is_active: true,
-      is_placeholder: false,
+      venmo_handle: 'alex',
+      avatar_url: '',
+      avatar_color: '',
+      avatar_emoji: '',
+      avatar_photo_url: '',
+      is_stub: false,
+      joined_at: '2026-01-01T00:00:00Z',
     },
   ],
   created_at: '2026-01-01T00:00:00Z',
-} as unknown as GroupDetailDTO;
+};
 
 const sampleLedger = {
   group_id: 'g_house',
