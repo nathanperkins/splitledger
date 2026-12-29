@@ -25,6 +25,12 @@ jobs:
       - name: Validate Gherkin specs and Markdown links
         run: python3 scripts/check_specs.py
 
+      - name: Run codebase hygiene ratchet linter
+        run: python3 scripts/check_hygiene.py
+
+      - name: Run hygiene linter unit tests
+        run: python3 -B -m unittest scripts/test_check_hygiene.py
+
       - name: Check workflow YAML syntax
         run: |
           ruby -ryaml -e '
