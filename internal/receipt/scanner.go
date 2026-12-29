@@ -23,11 +23,11 @@ import (
 
 const (
 	// DefaultModel is the default Gemini model used for receipt extraction.
-	DefaultModel = "gemini-flash-latest"
+	DefaultModel = "gemini-3.5-flash-lite"
 
-	// DefaultAPIVersion keeps the rolling gemini-flash-latest alias resolving on v1beta
-	// (google.golang.org/genai v1.85.0+ defaults BackendGeminiAPI to v1, which 404s on *-latest aliases).
-	DefaultAPIVersion = "v1beta"
+	// DefaultAPIVersion targets the GA v1 Gemini API by default.
+	// Override with GOOGLE_GENAI_API_VERSION (e.g. "v1beta" when using rolling *-latest aliases).
+	DefaultAPIVersion = "v1"
 
 	// ModeGemini indicates live Gemini API extraction was used.
 	ModeGemini = "gemini"
@@ -129,7 +129,7 @@ type Scanner struct {
 }
 
 // NewScanner builds a receipt Scanner. When apiKey is blank, offline mock mode is used.
-// When model is blank, it defaults to DefaultModel ("gemini-flash-latest").
+// When model is blank, it defaults to DefaultModel ("gemini-3.5-flash-lite").
 func NewScanner(apiKey, model string) *Scanner {
 	cleanModel := strings.TrimSpace(model)
 	if cleanModel == "" {

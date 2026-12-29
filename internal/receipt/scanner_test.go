@@ -16,16 +16,16 @@ import (
 
 func TestScannerDefaultModelAndMode(t *testing.T) {
 	mock := NewScanner("", "")
-	if mock.Model() != "gemini-flash-latest" {
-		t.Fatalf("default model = %q, want gemini-flash-latest", mock.Model())
+	if mock.Model() != "gemini-3.5-flash-lite" {
+		t.Fatalf("default model = %q, want gemini-3.5-flash-lite", mock.Model())
 	}
 	if mock.Mode() != ModeMock {
 		t.Fatalf("empty key mode = %q, want %q", mock.Mode(), ModeMock)
 	}
 
 	live := NewScanner("test-key", "  ")
-	if live.Model() != "gemini-flash-latest" {
-		t.Fatalf("blank model = %q, want gemini-flash-latest", live.Model())
+	if live.Model() != "gemini-3.5-flash-lite" {
+		t.Fatalf("blank model = %q, want gemini-3.5-flash-lite", live.Model())
 	}
 	if live.Mode() != ModeGemini {
 		t.Fatalf("configured key mode = %q, want %q", live.Mode(), ModeGemini)
@@ -136,8 +136,8 @@ func TestScannerLiveGeminiSanitizationTagMergeAndMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("live Extract failed: %v", err)
 	}
-	if gotModel != "gemini-flash-latest" {
-		t.Fatalf("model passed to Gemini = %q, want gemini-flash-latest", gotModel)
+	if gotModel != "gemini-3.5-flash-lite" {
+		t.Fatalf("model passed to Gemini = %q, want gemini-3.5-flash-lite", gotModel)
 	}
 	if res.ParserMode != ModeGemini {
 		t.Fatalf("parser_mode = %q, want gemini", res.ParserMode)
@@ -396,20 +396,8 @@ func TestScannerMultiPageAndPDFMock(t *testing.T) {
 }
 
 func TestScannerClientDefaultAPIVersionAndOverride(t *testing.T) {
-	t.Run("defaults to v1beta", func(t *testing.T) {
+	t.Run("defaults to v1", func(t *testing.T) {
 		t.Setenv("GOOGLE_GENAI_API_VERSION", "")
-		s := NewScanner("test-key", "")
-		client, err := s.getClient()
-		if err != nil {
-			t.Fatalf("getClient failed: %v", err)
-		}
-		if got := client.ClientConfig().HTTPOptions.APIVersion; got != "v1beta" {
-			t.Fatalf("APIVersion = %q, want %q", got, "v1beta")
-		}
-	})
-
-	t.Run("honors GOOGLE_GENAI_API_VERSION override", func(t *testing.T) {
-		t.Setenv("GOOGLE_GENAI_API_VERSION", "v1")
 		s := NewScanner("test-key", "")
 		client, err := s.getClient()
 		if err != nil {
@@ -419,10 +407,22 @@ func TestScannerClientDefaultAPIVersionAndOverride(t *testing.T) {
 			t.Fatalf("APIVersion = %q, want %q", got, "v1")
 		}
 	})
+
+	t.Run("honors GOOGLE_GENAI_API_VERSION override", func(t *testing.T) {
+		t.Setenv("GOOGLE_GENAI_API_VERSION", "v1beta")
+		s := NewScanner("test-key", "")
+		client, err := s.getClient()
+		if err != nil {
+			t.Fatalf("getClient failed: %v", err)
+		}
+		if got := client.ClientConfig().HTTPOptions.APIVersion; got != "v1beta" {
+			t.Fatalf("APIVersion = %q, want %q", got, "v1beta")
+		}
+	})
 }
 
 func TestBuildReceiptInteractionRequest(t *testing.T) {
-	req, err := buildReceiptInteractionRequest("gemini-flash-latest", ExtractRequest{
+	req, err := buildReceiptInteractionRequest("gemini-3.5-flash-lite", ExtractRequest{
 		Pages: []Page{
 			{Data: []byte("img-bytes"), ContentType: "image/jpeg; charset=binary", Filename: "p1.jpg"},
 			{Data: []byte("%PDF-1.4\n%%EOF\n"), ContentType: "application/pdf", Filename: "p2.pdf"},
@@ -444,8 +444,8 @@ func TestBuildReceiptInteractionRequest(t *testing.T) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatalf("unmarshal interaction JSON: %v", err)
 	}
-	if payload["model"] != "gemini-flash-latest" {
-		t.Fatalf("model = %v, want gemini-flash-latest", payload["model"])
+	if payload["model"] != "gemini-3.5-flash-lite" {
+		t.Fatalf("model = %v, want gemini-3.5-flash-lite", payload["model"])
 	}
 	if store, ok := payload["store"].(bool); !ok || store {
 		t.Fatalf("store = %#v, want false", payload["store"])
@@ -476,14 +476,14 @@ func TestBuildReceiptInteractionRequest(t *testing.T) {
 		t.Fatalf("expected items and total_minor in response_format.schema: %#v", schema)
 	}
 
-	if _, err := buildReceiptInteractionRequest("gemini-flash-latest", ExtractRequest{
+	if _, err := buildReceiptInteractionRequest("gemini-3.5-flash-lite", ExtractRequest{
 		Data:        []byte("nope"),
 		ContentType: "application/octet-stream",
 	}); err == nil {
 		t.Fatal("expected error for unsupported receipt content type")
 	}
 
-	if _, err := buildReceiptInteractionRequest("gemini-flash-latest", ExtractRequest{}); err == nil {
+	if _, err := buildReceiptInteractionRequest("gemini-3.5-flash-lite", ExtractRequest{}); err == nil {
 		t.Fatal("expected error when no pages are provided")
 	}
 }

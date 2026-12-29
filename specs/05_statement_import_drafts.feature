@@ -31,9 +31,9 @@ Feature: Ephemeral Statement Import and Private Drafts
       | bilt      |
       | splitwise |
 
-  Scenario: PDF parsing tries local text extraction first and automatically falls back to gemini-flash-latest
+  Scenario: PDF parsing tries local text extraction first and automatically falls back to gemini-3.5-flash-lite
     When "Alex" uploads an unstructured PDF statement "bilt.pdf"
-    Then the backend sends the PDF bytes transiently in memory to "gemini-flash-latest"
+    Then the backend sends the PDF bytes transiently in memory to "gemini-3.5-flash-lite"
     And still discards the raw PDF bytes immediately after returning candidate rows
 
   Scenario: Duplicate detection, refund matching, auto-tags, and group default split populate the draft
