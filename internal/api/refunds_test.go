@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -22,61 +21,20 @@ import (
 func setupRefundAPITest(t *testing.T) (*httptest.Server, *auth.SessionManager, *sqlc.Queries, sqlc.User, sqlc.User, sqlc.User, string, string) {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
+	ts, _, q, sessions := newInternalTestServer(t)
 
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("refund-api-test-secret-32-bytes!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
-
-	now := db.NowRFC3339()
-	createUser := func(id, email, name, venmo string) sqlc.User {
-		u, err := q.CreateUser(ctx, sqlc.CreateUserParams{
-			ID: id, Email: email, Name: name, VenmoHandle: venmo, CreatedAt: now,
-		})
-		if err != nil {
-			t.Fatalf("create user %s: %v", name, err)
-		}
-		return u
-	}
-	alex := createUser("u-alex", "alex@example.com", "Alex", "alex-v")
-	sam := createUser("u-sam", "sam@example.com", "Sam", "sam-v")
-	eve := createUser("u-eve", "eve@example.com", "Eve", "eve-v")
+	alex := seedInternalTestUser(t, ctx, q, "u-alex", "alex@example.com", "Alex", "alex-v")
+	sam := seedInternalTestUser(t, ctx, q, "u-sam", "sam@example.com", "Sam", "sam-v")
+	eve := seedInternalTestUser(t, ctx, q, "u-eve", "eve@example.com", "Eve", "eve-v")
 
 	doJSON := func(userID, method, path string, body any, want int, out any) {
 		t.Helper()
-		var buf bytes.Buffer
-		if body != nil {
-			if err := json.NewEncoder(&buf).Encode(body); err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
-		}
-		req, _ := http.NewRequest(method, ts.URL+path, &buf)
-		req.Header.Set("Content-Type", "application/json")
-		tok, _ := sessions.Sign(userID)
-		req.AddCookie(sessions.BuildCookie(tok))
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("%s %s: %v", method, path, err)
-		}
-		defer func() { _ = resp.Body.Close() }()
+		resp, raw := doInternalServerJSON(t, ts.URL, sessions, userID, method, path, body)
 		if resp.StatusCode != want {
-			var raw bytes.Buffer
-			_, _ = raw.ReadFrom(resp.Body)
-			t.Fatalf("%s %s status=%d want=%d body=%s", method, path, resp.StatusCode, want, raw.String())
+			t.Fatalf("%s %s status=%d want=%d body=%s", method, path, resp.StatusCode, want, string(raw))
 		}
 		if out != nil {
-			if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			if err := json.Unmarshal(raw, out); err != nil {
 				t.Fatalf("decode %s %s: %v", method, path, err)
 			}
 		}
@@ -99,31 +57,7 @@ func setupRefundAPITest(t *testing.T) (*httptest.Server, *auth.SessionManager, *
 
 func doRefundReq(t *testing.T, ts *httptest.Server, sessions *auth.SessionManager, userID, method, path string, body any) (*http.Response, []byte) {
 	t.Helper()
-	var buf bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&buf).Encode(body); err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-	}
-	req, err := http.NewRequest(method, ts.URL+path, &buf)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if userID != "" {
-		tok, _ := sessions.Sign(userID)
-		req.AddCookie(sessions.BuildCookie(tok))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("do %s %s: %v", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var out bytes.Buffer
-	_, _ = out.ReadFrom(resp.Body)
-	return resp, out.Bytes()
+	return doInternalServerJSON(t, ts.URL, sessions, userID, method, path, body)
 }
 
 func TestRefundAPI_AuthIDORAndSettledImmutability(t *testing.T) {
@@ -1663,35 +1597,12 @@ func assertSpendingItemsReconcile(t *testing.T, label string, s SpendingSummaryD
 
 func TestSpendingIncludeItemsReconciliation(t *testing.T) {
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("spending-items-test-secret-32b!!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
-
+	ts, sqlDB, q, sessions := newInternalTestServer(t)
 	now := db.NowRFC3339()
-	mkUser := func(id, email, name string) sqlc.User {
-		u, err := q.CreateUser(ctx, sqlc.CreateUserParams{
-			ID: id, Email: email, Name: name, CreatedAt: now,
-		})
-		if err != nil {
-			t.Fatalf("create user %s: %v", name, err)
-		}
-		return u
-	}
-	alex := mkUser("u_alex_si", "alex-si@example.com", "Alex")
-	sam := mkUser("u_sam_si", "sam-si@example.com", "Sam")
-	eve := mkUser("u_eve_si", "eve-si@example.com", "Eve")
+
+	alex := seedInternalTestUser(t, ctx, q, "u_alex_si", "alex-si@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, q, "u_sam_si", "sam-si@example.com", "Sam", "")
+	eve := seedInternalTestUser(t, ctx, q, "u_eve_si", "eve-si@example.com", "Eve", "")
 
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
 		"name":           "Spending Items Group",
@@ -1907,7 +1818,7 @@ func TestSpendingIncludeItemsReconciliation(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated spending include_items status=%d, want 401", resp.StatusCode)
 	}
-	outsider := mkUser("u_outsider_si", "outsider-si@example.com", "Outsider")
+	outsider := seedInternalTestUser(t, ctx, q, "u_outsider_si", "outsider-si@example.com", "Outsider", "")
 	resp, _ = doRefundReq(t, ts, sessions, outsider.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&include_items=true", nil)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("non-member spending include_items status=%d, want 403", resp.StatusCode)
@@ -3451,35 +3362,12 @@ func TestSpendingTagsModeAPI(t *testing.T) {
 
 func TestSpendingTagsModeAPI_EdgeCases(t *testing.T) {
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("tags-edge-test-secret-32-bytes!!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
-
+	ts, sqlDB, q, sessions := newInternalTestServer(t)
 	now := db.NowRFC3339()
-	createUser := func(id, email, name string) sqlc.User {
-		u, err := q.CreateUser(ctx, sqlc.CreateUserParams{
-			ID: id, Email: email, Name: name, CreatedAt: now,
-		})
-		if err != nil {
-			t.Fatalf("create user %s: %v", name, err)
-		}
-		return u
-	}
-	alex := createUser("u-alex", "alex@example.com", "Alex")
-	sam := createUser("u-sam", "sam@example.com", "Sam")
-	pat := createUser("u-pat", "pat@example.com", "Pat")
+
+	alex := seedInternalTestUser(t, ctx, q, "u-alex", "alex@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, q, "u-sam", "sam@example.com", "Sam", "")
+	pat := seedInternalTestUser(t, ctx, q, "u-pat", "pat@example.com", "Pat", "")
 
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
 		"name":           "Tags Edge Group",
@@ -3696,31 +3584,11 @@ func assertSpendingSlicesConserved(t *testing.T, label string, s SpendingSummary
 
 func TestSpendingSlices_ConservationRecurringAndMerchants(t *testing.T) {
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("slices-test-secret-32-bytes!!!!!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
-
+	ts, _, q, sessions := newInternalTestServer(t)
 	now := db.NowRFC3339()
-	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u-alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u-sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
+
+	alex := seedInternalTestUser(t, ctx, q, "u-alex", "alex@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, q, "u-sam", "sam@example.com", "Sam", "")
 
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
 		"name":           "Slices Group",
@@ -4217,31 +4085,10 @@ func TestMCPGetMonthlySpending_NoTopMerchantsLeak(t *testing.T) {
 
 func TestSpendingInsights_MoversAndCategoryDeltas(t *testing.T) {
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("insights-test-secret-32-bytes!!!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
+	ts, _, q, sessions := newInternalTestServer(t)
 
-	now := db.NowRFC3339()
-	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u-alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u-sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
+	alex := seedInternalTestUser(t, ctx, q, "u-alex", "alex@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, q, "u-sam", "sam@example.com", "Sam", "")
 
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
 		"name":           "Insights Group",
@@ -4790,31 +4637,10 @@ func TestResolvePriorSpendingPeriod(t *testing.T) {
 
 func TestSpendingVisuals_ByCategoryNetAndDailyNet(t *testing.T) {
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("visuals-test-secret-32-bytes!!!!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
+	ts, _, q, sessions := newInternalTestServer(t)
 
-	now := db.NowRFC3339()
-	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u-alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u-sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
+	alex := seedInternalTestUser(t, ctx, q, "u-alex", "alex@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, q, "u-sam", "sam@example.com", "Sam", "")
 
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
 		"name":           "Visuals Group",
@@ -5114,31 +4940,10 @@ func TestSpendingVisuals_ByCategoryNetAndDailyNet(t *testing.T) {
 
 func TestSpendingWrapped_HighlightsAndTags(t *testing.T) {
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("wrapped-test-secret-32-bytes!!!!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
+	ts, _, q, sessions := newInternalTestServer(t)
 
-	now := db.NowRFC3339()
-	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u-alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u-sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
+	alex := seedInternalTestUser(t, ctx, q, "u-alex", "alex@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, q, "u-sam", "sam@example.com", "Sam", "")
 
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
 		"name":           "Wrapped Group",

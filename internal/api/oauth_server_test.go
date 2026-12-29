@@ -37,24 +37,9 @@ func newOAuthTestHarness(t *testing.T, env string, mcpEnabled bool, publicURL st
 	sqlDB := openTestDB(t)
 
 	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed alex: %v", err)
-	}
-	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed sam: %v", err)
-	}
-
-	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), env == "production")
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
+	alex := seedInternalTestUser(t, ctx, queries, "u_alex", "alex@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, queries, "u_sam", "sam@example.com", "Sam", "")
+	sessions := newInternalTestSessions(t, env == "production")
 
 	r, _ := NewRouter(Deps{
 		DB:            sqlDB,
@@ -78,18 +63,39 @@ func newOAuthTestHarness(t *testing.T, env string, mcpEnabled bool, publicURL st
 
 func (h *oauthTestHarness) sessionCookie(t *testing.T, userID string) *http.Cookie {
 	t.Helper()
-	tok, err := h.sessions.Sign(userID)
-	if err != nil {
-		t.Fatalf("sign session: %v", err)
-	}
-	return h.sessions.BuildCookie(tok)
+	return signInternalSessionCookie(t, h.sessions, userID)
 }
 
 func (h *oauthTestHarness) registerClient(t *testing.T, payload map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
-	raw, _ := json.Marshal(payload)
-	req := httptest.NewRequest(http.MethodPost, "/oauth/register", bytes.NewReader(raw))
-	req.Header.Set("Content-Type", "application/json")
+	return doInternalJSON(t, h.router, "", http.MethodPost, "/oauth/register", payload, nil, nil)
+}
+
+func (h *oauthTestHarness) getPath(t *testing.T, path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for _, c := range cookies {
+		if c != nil {
+			req.AddCookie(c)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, req)
+	return rec
+}
+
+func (h *oauthTestHarness) postForm(t *testing.T, path string, form url.Values, headers map[string]string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	for _, c := range cookies {
+		if c != nil {
+			req.AddCookie(c)
+		}
+	}
 	rec := httptest.NewRecorder()
 	h.router.ServeHTTP(rec, req)
 	return rec
@@ -164,9 +170,7 @@ func TestOAuthDisabledReturns404(t *testing.T) {
 		{http.MethodDelete, "/api/auth/oauth-apps/g1"},
 		{http.MethodPost, "/mcp"},
 	} {
-		req := httptest.NewRequest(tc.method, tc.path, nil)
-		rec := httptest.NewRecorder()
-		h.router.ServeHTTP(rec, req)
+		rec := doInternalJSON(t, h.router, "", tc.method, tc.path, nil, nil, nil)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s %s with MCP_ENABLED=false: got %d, want 404", tc.method, tc.path, rec.Code)
 		}
@@ -177,9 +181,7 @@ func TestOAuthDiscoveryMetadata(t *testing.T) {
 	h := newOAuthTestHarness(t, "production", true, "https://ledger.example.com/", nil, auth.OAuthConfig{})
 
 	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		rec := httptest.NewRecorder()
-		h.router.ServeHTTP(rec, req)
+		rec := h.getPath(t, path)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: got %d, want 200", path, rec.Code)
 		}
@@ -200,17 +202,13 @@ func TestOAuthDiscoveryMetadata(t *testing.T) {
 	}
 
 	// Unknown subpath returns 404.
-	req404 := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/other", nil)
-	rec404 := httptest.NewRecorder()
-	h.router.ServeHTTP(rec404, req404)
+	rec404 := h.getPath(t, "/.well-known/oauth-protected-resource/other")
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("unknown protected resource subpath: got %d, want 404", rec404.Code)
 	}
 
 	// Authorization server metadata.
-	asReq := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil)
-	asRec := httptest.NewRecorder()
-	h.router.ServeHTTP(asRec, asReq)
+	asRec := h.getPath(t, "/.well-known/oauth-authorization-server")
 	if asRec.Code != http.StatusOK {
 		t.Fatalf("GET authorization-server metadata: got %d, want 200", asRec.Code)
 	}
@@ -294,9 +292,7 @@ func TestOAuthInvalidAuthorizeRendersLocal400NoRedirect(t *testing.T) {
 	challenge := auth.ComputePKCES256Challenge(verifier)
 
 	// Unknown client_id.
-	req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?client_id=unknown&redirect_uri=https://evil.example.com/cb&response_type=code&code_challenge="+challenge+"&code_challenge_method=S256", nil)
-	rec := httptest.NewRecorder()
-	h.router.ServeHTTP(rec, req)
+	rec := h.getPath(t, "/oauth/authorize?client_id=unknown&redirect_uri=https://evil.example.com/cb&response_type=code&code_challenge="+challenge+"&code_challenge_method=S256")
 	if rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
 		t.Fatalf("unknown client_id: got %d Location=%q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -330,9 +326,7 @@ func TestOAuthInvalidAuthorizeRendersLocal400NoRedirect(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+tc.query.Encode(), nil)
-			w := httptest.NewRecorder()
-			h.router.ServeHTTP(w, r)
+			w := h.getPath(t, "/oauth/authorize?"+tc.query.Encode())
 			if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
 				t.Fatalf("%s: got %d Location=%q", tc.name, w.Code, w.Header().Get("Location"))
 			}
@@ -365,7 +359,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 	challenge := auth.ComputePKCES256Challenge(verifier)
 
 	// Unauthenticated GET /oauth/authorize -> stores pending auth, sets signed cookie, redirects to /api/auth/google/login (NO return_to).
-	authReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+	authRec := h.getPath(t, "/oauth/authorize?"+url.Values{
 		"client_id":             {reg.ClientID},
 		"redirect_uri":          {reg.RedirectURIs[0]},
 		"response_type":         {"code"},
@@ -373,9 +367,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 		"code_challenge_method": {"S256"},
 		"state":                 {"st-123"},
 		"resource":              {"https://ledger.example.com/mcp"},
-	}.Encode(), nil)
-	authRec := httptest.NewRecorder()
-	h.router.ServeHTTP(authRec, authReq)
+	}.Encode())
 	if authRec.Code != http.StatusFound {
 		t.Fatalf("unauth authorize: got %d, want 302", authRec.Code)
 	}
@@ -395,9 +387,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 	}
 
 	// Simulate Google login start + callback with pending cookie present.
-	loginReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/login", nil)
-	loginRec := httptest.NewRecorder()
-	h.router.ServeHTTP(loginRec, loginReq)
+	loginRec := h.getPath(t, "/api/auth/google/login")
 	var stateCookie *http.Cookie
 	for _, c := range loginRec.Result().Cookies() {
 		if c.Name == auth.OAuthStateCookieName {
@@ -409,11 +399,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 		t.Fatal("missing Google OAuth state cookie")
 	}
 
-	cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?code=g_code&state="+url.QueryEscape(stateCookie.Value), nil)
-	cbReq.AddCookie(stateCookie)
-	cbReq.AddCookie(pendingCookie)
-	cbRec := httptest.NewRecorder()
-	h.router.ServeHTTP(cbRec, cbReq)
+	cbRec := h.getPath(t, "/api/auth/google/callback?code=g_code&state="+url.QueryEscape(stateCookie.Value), stateCookie, pendingCookie)
 	if cbRec.Code != http.StatusFound {
 		t.Fatalf("google callback: got %d body=%s", cbRec.Code, cbRec.Body.String())
 	}
@@ -441,10 +427,7 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 	}
 
 	// Resume consent page -> verify XSS escaping, SplitLedger branding, CSP form-action, X-Frame-Options, Cache-Control.
-	consentReq := httptest.NewRequest(http.MethodGet, resumeLoc, nil)
-	consentReq.AddCookie(sessionCookie)
-	consentRec := httptest.NewRecorder()
-	h.router.ServeHTTP(consentRec, consentReq)
+	consentRec := h.getPath(t, resumeLoc, sessionCookie)
 	if consentRec.Code != http.StatusOK {
 		t.Fatalf("resume consent: got %d body=%s", consentRec.Code, consentRec.Body.String())
 	}
@@ -470,23 +453,14 @@ func TestOAuthUnauthenticatedPendingGoogleLoginAndConsentCSRF(t *testing.T) {
 
 	// Invalid CSRF token -> 403.
 	badForm := url.Values{"pending_auth_id": {pendingID}, "csrf_token": {"wrong"}, "decision": {"allow"}}
-	badReq := httptest.NewRequest(http.MethodPost, "/oauth/authorize/decision", strings.NewReader(badForm.Encode()))
-	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	badReq.AddCookie(sessionCookie)
-	badReq.AddCookie(csrfCookie)
-	badRec := httptest.NewRecorder()
-	h.router.ServeHTTP(badRec, badReq)
-	if badRec.Code != http.StatusForbidden {
+	if badRec := h.postForm(t, "/oauth/authorize/decision", badForm, nil, sessionCookie, csrfCookie); badRec.Code != http.StatusForbidden {
 		t.Fatalf("invalid consent CSRF: got %d, want 403", badRec.Code)
 	}
 
 	// Cross-origin POST /api/* -> 403.
-	xOrigAPIReq := httptest.NewRequest(http.MethodPost, "https://ledger.example.com/api/auth/logout", nil)
-	xOrigAPIReq.Host = "ledger.example.com"
-	xOrigAPIReq.Header.Set("Origin", "https://evil.example.com")
-	xOrigAPIRec := httptest.NewRecorder()
-	h.router.ServeHTTP(xOrigAPIRec, xOrigAPIReq)
-	if xOrigAPIRec.Code != http.StatusForbidden {
+	if xOrigAPIRec := doInternalJSON(t, h.router, "ledger.example.com", http.MethodPost, "https://ledger.example.com/api/auth/logout", nil, nil, map[string]string{
+		"Origin": "https://evil.example.com",
+	}); xOrigAPIRec.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin API request: got %d, want 403", xOrigAPIRec.Code)
 	}
 
@@ -521,17 +495,14 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 	challenge := auth.ComputePKCES256Challenge(verifier)
 
 	// Authorize + approve both scopes.
-	authReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+	authRec := h.getPath(t, "/oauth/authorize?"+url.Values{
 		"client_id":             {reg.ClientID},
 		"redirect_uri":          {reg.RedirectURIs[0]},
 		"response_type":         {"code"},
 		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
 		"state":                 {"xyz"},
-	}.Encode(), nil)
-	authReq.AddCookie(alexCookie)
-	authRec := httptest.NewRecorder()
-	h.router.ServeHTTP(authRec, authReq)
+	}.Encode(), alexCookie)
 	pendingID, csrfToken, csrfCookie := extractConsentForm(t, authRec.Body.String(), authRec.Result().Cookies())
 
 	decForm := url.Values{
@@ -540,12 +511,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		"decision":        {"allow"},
 		"scope_write":     {"ledger:write"},
 	}
-	decReq := httptest.NewRequest(http.MethodPost, "/oauth/authorize/decision", strings.NewReader(decForm.Encode()))
-	decReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	decReq.AddCookie(alexCookie)
-	decReq.AddCookie(csrfCookie)
-	decRec := httptest.NewRecorder()
-	h.router.ServeHTTP(decRec, decReq)
+	decRec := h.postForm(t, "/oauth/authorize/decision", decForm, nil, alexCookie, csrfCookie)
 	redirURL := extractOAuthRedirectURL(t, decRec)
 	code := redirURL.Query().Get("code")
 	if code == "" || redirURL.Query().Get("state") != "xyz" || redirURL.Query().Get("iss") != "https://ledger.example.com" {
@@ -553,17 +519,14 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 	}
 
 	// Cancel decision -> error=access_denied with state and RFC 9207 iss.
-	cancelAuthReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+	cancelAuthRec := h.getPath(t, "/oauth/authorize?"+url.Values{
 		"client_id":             {reg.ClientID},
 		"redirect_uri":          {reg.RedirectURIs[0]},
 		"response_type":         {"code"},
 		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
 		"state":                 {"cancel-state"},
-	}.Encode(), nil)
-	cancelAuthReq.AddCookie(alexCookie)
-	cancelAuthRec := httptest.NewRecorder()
-	h.router.ServeHTTP(cancelAuthRec, cancelAuthReq)
+	}.Encode(), alexCookie)
 	cancelPendingID, cancelCSRF, cancelCSRFCookie := extractConsentForm(t, cancelAuthRec.Body.String(), cancelAuthRec.Result().Cookies())
 
 	cancelDecForm := url.Values{
@@ -571,12 +534,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		"csrf_token":      {cancelCSRF},
 		"decision":        {"cancel"},
 	}
-	cancelDecReq := httptest.NewRequest(http.MethodPost, "/oauth/authorize/decision", strings.NewReader(cancelDecForm.Encode()))
-	cancelDecReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	cancelDecReq.AddCookie(alexCookie)
-	cancelDecReq.AddCookie(cancelCSRFCookie)
-	cancelDecRec := httptest.NewRecorder()
-	h.router.ServeHTTP(cancelDecRec, cancelDecReq)
+	cancelDecRec := h.postForm(t, "/oauth/authorize/decision", cancelDecForm, nil, alexCookie, cancelCSRFCookie)
 	cancelRedirURL := extractOAuthRedirectURL(t, cancelDecRec)
 	if cancelRedirURL.Query().Get("error") != "access_denied" ||
 		cancelRedirURL.Query().Get("state") != "cancel-state" ||
@@ -593,10 +551,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		"redirect_uri":  {reg.RedirectURIs[0]},
 		"code_verifier": {badVerifier},
 	}
-	badTokReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(badTokForm.Encode()))
-	badTokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	badTokRec := httptest.NewRecorder()
-	h.router.ServeHTTP(badTokRec, badTokReq)
+	badTokRec := h.postForm(t, "/oauth/token", badTokForm, nil)
 	if badTokRec.Code != http.StatusBadRequest || !strings.Contains(badTokRec.Body.String(), "invalid_grant") {
 		t.Fatalf("bad verifier: got %d body=%s", badTokRec.Code, badTokRec.Body.String())
 	}
@@ -609,10 +564,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		"redirect_uri":  {reg.RedirectURIs[0]},
 		"code_verifier": {verifier},
 	}
-	tokReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(tokForm.Encode()))
-	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	tokRec := httptest.NewRecorder()
-	h.router.ServeHTTP(tokRec, tokReq)
+	tokRec := h.postForm(t, "/oauth/token", tokForm, nil)
 	if tokRec.Code != http.StatusOK {
 		t.Fatalf("token exchange: got %d body=%s", tokRec.Code, tokRec.Body.String())
 	}
@@ -656,10 +608,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		"refresh_token": {tokResp.RefreshToken},
 		"scope":         {"ledger:read ledger:admin"},
 	}
-	escReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(escForm.Encode()))
-	escReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	escRec := httptest.NewRecorder()
-	h.router.ServeHTTP(escRec, escReq)
+	escRec := h.postForm(t, "/oauth/token", escForm, nil)
 	if escRec.Code != http.StatusBadRequest || !strings.Contains(escRec.Body.String(), "invalid_scope") {
 		t.Fatalf("invalid refresh scope: got %d body=%s", escRec.Code, escRec.Body.String())
 	}
@@ -672,10 +621,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		"refresh_token": {tokResp.RefreshToken},
 		"scope":         {"ledger:read"},
 	}
-	refReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(refForm.Encode()))
-	refReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	refRec := httptest.NewRecorder()
-	h.router.ServeHTTP(refRec, refReq)
+	refRec := h.postForm(t, "/oauth/token", refForm, nil)
 	if refRec.Code != http.StatusOK {
 		t.Fatalf("refresh token: got %d body=%s", refRec.Code, refRec.Body.String())
 	}
@@ -691,10 +637,7 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		t.Fatalf("expected downscoped ledger:read, got %q", refResp.Scope)
 	}
 	// Prior refresh token from public client is immediately invalid after rotation.
-	oldRefReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(refForm.Encode()))
-	oldRefReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	oldRefRec := httptest.NewRecorder()
-	h.router.ServeHTTP(oldRefRec, oldRefReq)
+	oldRefRec := h.postForm(t, "/oauth/token", refForm, nil)
 	if oldRefRec.Code != http.StatusBadRequest || !strings.Contains(oldRefRec.Body.String(), "invalid_grant") {
 		t.Fatalf("rotated-away refresh token: got %d body=%s", oldRefRec.Code, oldRefRec.Body.String())
 	}
@@ -718,19 +661,13 @@ func TestOAuthFullPKCEFlowNonRotatingRefreshAndReplayRevocation(t *testing.T) {
 		"refresh_token": {refResp.RefreshToken},
 		"scope":         {"ledger:read ledger:write"},
 	}
-	reEscReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(reEscForm.Encode()))
-	reEscReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reEscRec := httptest.NewRecorder()
-	h.router.ServeHTTP(reEscRec, reEscReq)
+	reEscRec := h.postForm(t, "/oauth/token", reEscForm, nil)
 	if reEscRec.Code != http.StatusBadRequest || !strings.Contains(reEscRec.Body.String(), "invalid_scope") {
 		t.Fatalf("refresh escalation: got %d body=%s", reEscRec.Code, reEscRec.Body.String())
 	}
 
 	// Replay original authorization code -> rejected with invalid_grant AND revokes the issued grant!
-	replayReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(tokForm.Encode()))
-	replayReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	replayRec := httptest.NewRecorder()
-	h.router.ServeHTTP(replayRec, replayReq)
+	replayRec := h.postForm(t, "/oauth/token", tokForm, nil)
 	if replayRec.Code != http.StatusBadRequest || !strings.Contains(replayRec.Body.String(), "invalid_grant") {
 		t.Fatalf("code replay: got %d body=%s", replayRec.Code, replayRec.Body.String())
 	}
@@ -762,33 +699,21 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 	// Mint grant for client A.
 	verifier, _ := auth.GenerateOpaqueToken()
 	challenge := auth.ComputePKCES256Challenge(verifier)
-	authReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+	authRec := h.getPath(t, "/oauth/authorize?"+url.Values{
 		"client_id": {clientA.ClientID}, "redirect_uri": {clientA.RedirectURIs[0]},
 		"response_type": {"code"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
-	}.Encode(), nil)
-	authReq.AddCookie(alexCookie)
-	authRec := httptest.NewRecorder()
-	h.router.ServeHTTP(authRec, authReq)
+	}.Encode(), alexCookie)
 	pendingID, csrfToken, csrfCookie := extractConsentForm(t, authRec.Body.String(), authRec.Result().Cookies())
-	decReq := httptest.NewRequest(http.MethodPost, "/oauth/authorize/decision", strings.NewReader(url.Values{
+	decRec := h.postForm(t, "/oauth/authorize/decision", url.Values{
 		"pending_auth_id": {pendingID}, "csrf_token": {csrfToken}, "decision": {"allow"},
-	}.Encode()))
-	decReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	decReq.AddCookie(alexCookie)
-	decReq.AddCookie(csrfCookie)
-	decRec := httptest.NewRecorder()
-	h.router.ServeHTTP(decRec, decReq)
+	}, nil, alexCookie, csrfCookie)
 	u := extractOAuthRedirectURL(t, decRec)
 	code := u.Query().Get("code")
 
 	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(clientA.ClientID)+":"+url.QueryEscape(clientA.ClientSecret)))
-	tokReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+	tokRec := h.postForm(t, "/oauth/token", url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {clientA.RedirectURIs[0]}, "code_verifier": {verifier},
-	}.Encode()))
-	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	tokReq.Header.Set("Authorization", basicAuth)
-	tokRec := httptest.NewRecorder()
-	h.router.ServeHTTP(tokRec, tokReq)
+	}, map[string]string{"Authorization": basicAuth})
 	if tokRec.Code != http.StatusOK {
 		t.Fatalf("basic auth token exchange: got %d body=%s", tokRec.Code, tokRec.Body.String())
 	}
@@ -800,13 +725,9 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 	if _, err := h.srvDB.Exec(`UPDATE oauth_tokens SET created_at = ? WHERE client_id = ?`, nearCapCreatedAt, clientA.ClientID); err != nil {
 		t.Fatalf("backdate created_at near cap: %v", err)
 	}
-	confRefReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+	confRefRec := h.postForm(t, "/oauth/token", url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken},
-	}.Encode()))
-	confRefReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	confRefReq.Header.Set("Authorization", basicAuth)
-	confRefRec := httptest.NewRecorder()
-	h.router.ServeHTTP(confRefRec, confRefReq)
+	}, map[string]string{"Authorization": basicAuth})
 	if confRefRec.Code != http.StatusOK {
 		t.Fatalf("confidential refresh: got %d body=%s", confRefRec.Code, confRefRec.Body.String())
 	}
@@ -827,12 +748,9 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 	tok.AccessToken = confRef.AccessToken
 
 	// Client B attempting to revoke Client A's token -> 200 OK no-op.
-	revBReq := httptest.NewRequest(http.MethodPost, "/oauth/revoke", strings.NewReader(url.Values{
+	revBRec := h.postForm(t, "/oauth/revoke", url.Values{
 		"client_id": {clientB.ClientID}, "client_secret": {clientB.ClientSecret}, "token": {tok.AccessToken},
-	}.Encode()))
-	revBReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	revBRec := httptest.NewRecorder()
-	h.router.ServeHTTP(revBRec, revBReq)
+	}, nil)
 	if revBRec.Code != http.StatusOK {
 		t.Fatalf("cross-client revoke: got %d, want 200", revBRec.Code)
 	}
@@ -842,13 +760,9 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 
 	// Client A wrong secret on refresh -> 401 invalid_client.
 	wrongBasic := "Basic " + base64.StdEncoding.EncodeToString([]byte(clientA.ClientID+":wrong-secret"))
-	badRefReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+	badRefRec := h.postForm(t, "/oauth/token", url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken},
-	}.Encode()))
-	badRefReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	badRefReq.Header.Set("Authorization", wrongBasic)
-	badRefRec := httptest.NewRecorder()
-	h.router.ServeHTTP(badRefRec, badRefReq)
+	}, map[string]string{"Authorization": wrongBasic})
 	if badRefRec.Code != http.StatusUnauthorized || !strings.Contains(badRefRec.Body.String(), "invalid_client") {
 		t.Fatalf("wrong secret refresh: got %d body=%s", badRefRec.Code, badRefRec.Body.String())
 	}
@@ -858,25 +772,17 @@ func TestOAuthConfidentialClientsAndRevocation(t *testing.T) {
 	if _, err := h.srvDB.Exec(`UPDATE oauth_tokens SET created_at = ? WHERE client_id = ?`, pastCapCreatedAt, clientA.ClientID); err != nil {
 		t.Fatalf("backdate created_at past cap: %v", err)
 	}
-	capRefReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+	capRefRec := h.postForm(t, "/oauth/token", url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken},
-	}.Encode()))
-	capRefReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	capRefReq.Header.Set("Authorization", basicAuth)
-	capRefRec := httptest.NewRecorder()
-	h.router.ServeHTTP(capRefRec, capRefReq)
+	}, map[string]string{"Authorization": basicAuth})
 	if capRefRec.Code != http.StatusBadRequest || !strings.Contains(capRefRec.Body.String(), "invalid_grant") {
 		t.Fatalf("past max lifetime refresh: got %d body=%s", capRefRec.Code, capRefRec.Body.String())
 	}
 
 	// Client A revokes its own token via refresh_token -> 200 and grant is revoked.
-	revAReq := httptest.NewRequest(http.MethodPost, "/oauth/revoke", strings.NewReader(url.Values{
+	revARec := h.postForm(t, "/oauth/revoke", url.Values{
 		"token": {tok.RefreshToken}, "token_type_hint": {"refresh_token"},
-	}.Encode()))
-	revAReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	revAReq.Header.Set("Authorization", basicAuth)
-	revARec := httptest.NewRecorder()
-	h.router.ServeHTTP(revARec, revAReq)
+	}, map[string]string{"Authorization": basicAuth})
 	if revARec.Code != http.StatusOK {
 		t.Fatalf("client A revoke: got %d, want 200", revARec.Code)
 	}
@@ -906,49 +812,35 @@ func TestOAuthDCRGrantTypesAndScopeEnforcement(t *testing.T) {
 	challenge := auth.ComputePKCES256Challenge(verifier)
 
 	// Requesting ledger:write exceeds client's registered ledger:read scope -> local 400.
-	escAuthReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+	escAuthRec := h.getPath(t, "/oauth/authorize?"+url.Values{
 		"client_id": {reg.ClientID}, "redirect_uri": {reg.RedirectURIs[0]},
 		"response_type": {"code"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
 		"scope": {"ledger:read ledger:write"},
-	}.Encode(), nil)
-	escAuthReq.AddCookie(alexCookie)
-	escAuthRec := httptest.NewRecorder()
-	h.router.ServeHTTP(escAuthRec, escAuthReq)
+	}.Encode(), alexCookie)
 	if escAuthRec.Code != http.StatusBadRequest || escAuthRec.Header().Get("Location") != "" {
 		t.Fatalf("authorize exceeding client scope: got %d Location=%q", escAuthRec.Code, escAuthRec.Header().Get("Location"))
 	}
 
 	// Omitting scope defaults to client's registered ledger:read (no write checkbox).
-	authReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+url.Values{
+	authRec := h.getPath(t, "/oauth/authorize?"+url.Values{
 		"client_id": {reg.ClientID}, "redirect_uri": {reg.RedirectURIs[0]},
 		"response_type": {"code"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
-	}.Encode(), nil)
-	authReq.AddCookie(alexCookie)
-	authRec := httptest.NewRecorder()
-	h.router.ServeHTTP(authRec, authReq)
+	}.Encode(), alexCookie)
 	if authRec.Code != http.StatusOK || strings.Contains(authRec.Body.String(), `name="scope_write"`) {
 		t.Fatalf("expected consent page limited to ledger:read, status=%d", authRec.Code)
 	}
 	pendingID, csrfToken, csrfCookie := extractConsentForm(t, authRec.Body.String(), authRec.Result().Cookies())
-	decReq := httptest.NewRequest(http.MethodPost, "/oauth/authorize/decision", strings.NewReader(url.Values{
+	decRec := h.postForm(t, "/oauth/authorize/decision", url.Values{
 		"pending_auth_id": {pendingID}, "csrf_token": {csrfToken}, "decision": {"allow"}, "scope_write": {"ledger:write"},
-	}.Encode()))
-	decReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	decReq.AddCookie(alexCookie)
-	decReq.AddCookie(csrfCookie)
-	decRec := httptest.NewRecorder()
-	h.router.ServeHTTP(decRec, decReq)
+	}, nil, alexCookie, csrfCookie)
 	u := extractOAuthRedirectURL(t, decRec)
 	code := u.Query().Get("code")
 
 	// Token exchange omits refresh_token because refresh_token is not in grant_types_json.
-	tokReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+	tokRec := h.postForm(t, "/oauth/token", url.Values{
 		"grant_type": {"authorization_code"}, "client_id": {reg.ClientID},
 		"code": {code}, "redirect_uri": {reg.RedirectURIs[0]}, "code_verifier": {verifier},
-	}.Encode()))
-	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	tokRec := httptest.NewRecorder()
-	h.router.ServeHTTP(tokRec, tokReq)
+	}, nil)
 	if tokRec.Code != http.StatusOK {
 		t.Fatalf("code-only exchange: got %d body=%s", tokRec.Code, tokRec.Body.String())
 	}
@@ -962,12 +854,9 @@ func TestOAuthDCRGrantTypesAndScopeEnforcement(t *testing.T) {
 	}
 
 	// grant_type=refresh_token rejected with unauthorized_client.
-	refReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+	refRec := h.postForm(t, "/oauth/token", url.Values{
 		"grant_type": {"refresh_token"}, "client_id": {reg.ClientID}, "refresh_token": {"dummy"},
-	}.Encode()))
-	refReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	refRec := httptest.NewRecorder()
-	h.router.ServeHTTP(refRec, refReq)
+	}, nil)
 	if refRec.Code != http.StatusBadRequest || !strings.Contains(refRec.Body.String(), "unauthorized_client") {
 		t.Fatalf("refresh for code-only client: got %d body=%s", refRec.Code, refRec.Body.String())
 	}
@@ -1003,18 +892,12 @@ func TestOAuthAppsManagementOwnershipAndRevoke(t *testing.T) {
 	}
 
 	// Unauthenticated -> 401.
-	unauthReq := httptest.NewRequest(http.MethodGet, "/api/auth/oauth-apps", nil)
-	unauthRec := httptest.NewRecorder()
-	h.router.ServeHTTP(unauthRec, unauthReq)
-	if unauthRec.Code != http.StatusUnauthorized {
+	if unauthRec := h.getPath(t, "/api/auth/oauth-apps"); unauthRec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth list oauth-apps: got %d, want 401", unauthRec.Code)
 	}
 
 	// Alex sees grant-1 without hashes or secrets.
-	listReq := httptest.NewRequest(http.MethodGet, "/api/auth/oauth-apps", nil)
-	listReq.AddCookie(alexCookie)
-	listRec := httptest.NewRecorder()
-	h.router.ServeHTTP(listRec, listReq)
+	listRec := h.getPath(t, "/api/auth/oauth-apps", alexCookie)
 	if listRec.Code != http.StatusOK {
 		t.Fatalf("list oauth-apps: got %d body=%s", listRec.Code, listRec.Body.String())
 	}
@@ -1027,31 +910,21 @@ func TestOAuthAppsManagementOwnershipAndRevoke(t *testing.T) {
 	}
 
 	// Sam cannot revoke Alex's grant.
-	samDelReq := httptest.NewRequest(http.MethodDelete, "/api/auth/oauth-apps/grant-1", nil)
-	samDelReq.AddCookie(samCookie)
-	samDelRec := httptest.NewRecorder()
-	h.router.ServeHTTP(samDelRec, samDelReq)
-	if samDelRec.Code != http.StatusNotFound {
+	if samDelRec := doInternalJSON(t, h.router, "", http.MethodDelete, "/api/auth/oauth-apps/grant-1", nil, samCookie, nil); samDelRec.Code != http.StatusNotFound {
 		t.Fatalf("sam revoke alex grant: got %d, want 404", samDelRec.Code)
 	}
 
 	// Alex revokes grant-1 -> access token invalid immediately and refresh fails.
-	alexDelReq := httptest.NewRequest(http.MethodDelete, "/api/auth/oauth-apps/grant-1", nil)
-	alexDelReq.AddCookie(alexCookie)
-	alexDelRec := httptest.NewRecorder()
-	h.router.ServeHTTP(alexDelRec, alexDelReq)
+	alexDelRec := doInternalJSON(t, h.router, "", http.MethodDelete, "/api/auth/oauth-apps/grant-1", nil, alexCookie, nil)
 	if alexDelRec.Code != http.StatusOK {
 		t.Fatalf("alex revoke grant-1: got %d body=%s", alexDelRec.Code, alexDelRec.Body.String())
 	}
 	if _, err := auth.ValidateBearerToken(context.Background(), h.queries, nil, rawAccess, now); err == nil {
 		t.Fatal("expected revoked access token to fail validation")
 	}
-	refReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(url.Values{
+	refRec := h.postForm(t, "/oauth/token", url.Values{
 		"grant_type": {"refresh_token"}, "client_id": {"c1"}, "refresh_token": {rawRefresh},
-	}.Encode()))
-	refReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	refRec := httptest.NewRecorder()
-	h.router.ServeHTTP(refRec, refReq)
+	}, nil)
 	if refRec.Code != http.StatusBadRequest || !strings.Contains(refRec.Body.String(), "invalid_grant") {
 		t.Fatalf("refresh after revoke: got %d body=%s", refRec.Code, refRec.Body.String())
 	}
@@ -1289,9 +1162,7 @@ func TestOAuthOpportunisticCleanupAndCheckConstraints(t *testing.T) {
 func TestAuthSessionMCPFields(t *testing.T) {
 	t.Run("disabled omits mcp_url", func(t *testing.T) {
 		h := newOAuthTestHarness(t, "production", false, "https://ledger.example.com", nil, auth.OAuthConfig{})
-		req := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
-		rec := httptest.NewRecorder()
-		h.router.ServeHTTP(rec, req)
+		rec := h.getPath(t, "/api/auth/session")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("session status = %d, want 200", rec.Code)
 		}
@@ -1309,9 +1180,7 @@ func TestAuthSessionMCPFields(t *testing.T) {
 
 	t.Run("enabled returns normalized publicURL plus /mcp", func(t *testing.T) {
 		h := newOAuthTestHarness(t, "production", true, "https://ledger.example.com/", nil, auth.OAuthConfig{})
-		req := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
-		rec := httptest.NewRecorder()
-		h.router.ServeHTTP(rec, req)
+		rec := h.getPath(t, "/api/auth/session")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("session status = %d, want 200", rec.Code)
 		}
@@ -1329,9 +1198,7 @@ func TestAuthSessionMCPFields(t *testing.T) {
 
 	t.Run("enabled with empty publicURL omits mcp_url", func(t *testing.T) {
 		h := newOAuthTestHarness(t, "development", true, "", nil, auth.OAuthConfig{})
-		req := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
-		rec := httptest.NewRecorder()
-		h.router.ServeHTTP(rec, req)
+		rec := h.getPath(t, "/api/auth/session")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("session status = %d, want 200", rec.Code)
 		}

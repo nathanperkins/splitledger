@@ -19,36 +19,12 @@ import (
 func setupConvertRefundTestEnv(t *testing.T) (*httptest.Server, *sql.DB, *auth.SessionManager, *sqlc.Queries, sqlc.User, sqlc.User, sqlc.User, sqlc.User, string, string) {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("convert-refund-test-secret-32by!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
+	ts, sqlDB, q, sessions := newInternalTestServer(t)
 
-	now := db.NowRFC3339()
-	mkUser := func(id, email, name string) sqlc.User {
-		u, err := q.CreateUser(ctx, sqlc.CreateUserParams{
-			ID: id, Email: email, Name: name, VenmoHandle: id, CreatedAt: now,
-		})
-		if err != nil {
-			t.Fatalf("create user %s: %v", name, err)
-		}
-		return u
-	}
-	alex := mkUser("u-alex", "alex@example.com", "Alex")
-	sam := mkUser("u-sam", "sam@example.com", "Sam")
-	pat := mkUser("u-pat", "pat@example.com", "Pat")
-	eve := mkUser("u-eve", "eve@example.com", "Eve")
+	alex := seedInternalTestUser(t, ctx, q, "u-alex", "alex@example.com", "Alex", "u-alex")
+	sam := seedInternalTestUser(t, ctx, q, "u-sam", "sam@example.com", "Sam", "u-sam")
+	pat := seedInternalTestUser(t, ctx, q, "u-pat", "pat@example.com", "Pat", "u-pat")
+	eve := seedInternalTestUser(t, ctx, q, "u-eve", "eve@example.com", "Eve", "u-eve")
 
 	var gA, gB GroupDetailDTO
 	resp, raw := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{

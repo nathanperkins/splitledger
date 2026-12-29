@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/fx"
@@ -297,68 +296,26 @@ func TestMCPListSuggestionsNoWindowLeak(t *testing.T) {
 }
 
 func TestMCPGetFXRateOutsideDBLock(t *testing.T) {
-	ctx := context.Background()
 	today := time.Now().UTC().Format("2006-01-02")
 
 	var fxHits atomic.Int32
-	sqlDB := openTestDB(t)
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fxHits.Add(1)
-		// Prove SQLite is not write-locked during outbound FX HTTP call.
-		pingCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		defer cancel()
-		var one int
-		if err := sqlDB.QueryRowContext(pingCtx, "SELECT 1").Scan(&one); err != nil {
-			t.Errorf("SQLite lock contention during get_fx_rate HTTP call: %v", err)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.0067}`, today)
-	}))
-	t.Cleanup(fxServer.Close)
-	fxSvc := fx.NewService(queries, fx.WithBaseURL(fxServer.URL))
-	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:             sqlDB,
-		Queries:        queries,
-		Sessions:       sessions,
-		FXService:      fxSvc,
-		AllowedEmails:  []string{"alex@example.com"},
-		Env:            "test",
-		MCPEnabled:     true,
-		PublicURL:      testMCPPublicURL,
-		MCPHistoryDays: 40,
+	h := newMCPTestHarnessWithConfigure(t, []string{"alex@example.com"}, nil, 40, func(sqlDB *sql.DB, queries *sqlc.Queries, deps *Deps) {
+		fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fxHits.Add(1)
+			// Prove SQLite is not write-locked during outbound FX HTTP call.
+			pingCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			var one int
+			if err := sqlDB.QueryRowContext(pingCtx, "SELECT 1").Scan(&one); err != nil {
+				t.Errorf("SQLite lock contention during get_fx_rate HTTP call: %v", err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.0067}`, today)
+		}))
+		t.Cleanup(fxServer.Close)
+		deps.FXService = fx.NewService(queries, fx.WithBaseURL(fxServer.URL))
 	})
-	_, err = queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
-		ID:                      "cli_fx_read",
-		ClientName:              "FX Read Test",
-		RedirectUrisJson:        `["https://oauth-redirect.googleusercontent.com/r/splitledger"]`,
-		GrantTypesJson:          `["authorization_code","refresh_token"]`,
-		Scope:                   "ledger:read",
-		TokenEndpointAuthMethod: auth.OAuthAuthMethodNone,
-		CreatedAt:               now,
-	})
-	if err != nil {
-		t.Fatalf("create oauth client: %v", err)
-	}
-	_, roTok := seedOAuthGrant(t, queries, "cli_fx_read", alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
-	h := &mcpTestHarness{
-		router:    router,
-		srvDB:     sqlDB,
-		queries:   queries,
-		sessions:  sessions,
-		alex:      alex,
-		clientID:  "cli_fx_read",
-		alexToken: roTok,
-	}
+	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 
 	// 1. Identity pair returns rate="1" with 0 HTTP hits.
 	idRes, idBody := h.callTool(t, roTok, "get_fx_rate", map[string]any{
@@ -1205,15 +1162,7 @@ func TestMCPDeleteSettlementWindowAndUndo(t *testing.T) {
 	}
 
 	// 4. Cross-group settlement ID (real settlement in a separate group) returns not_found with zero leakage.
-	casey, err := h.queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID:        "u_casey_st",
-		Email:     "casey@example.com",
-		Name:      "Casey",
-		CreatedAt: db.NowRFC3339(),
-	})
-	if err != nil {
-		t.Fatalf("create casey: %v", err)
-	}
+	casey := seedInternalTestUser(t, ctx, h.queries, "u_casey_st", "casey@example.com", "Casey", "")
 	samCaseyGroup := mustCreateGroup(t, h, h.sam.ID, "Sam Casey Group", "USD", []string{casey.ID})
 	mustCreateExpense(t, h, h.sam.ID, samCaseyGroup, map[string]any{
 		"payee":           "Sam Casey Trip",
@@ -2234,16 +2183,7 @@ func TestMCPExtraReviewEdgeCases(t *testing.T) {
 func TestMCPGetMonthlySpendingInvolvementFilter(t *testing.T) {
 	ctx := context.Background()
 	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com", "eve@example.com"}, nil, 40)
-	eve, err := h.queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID:          db.NewID(),
-		Email:       "eve@example.com",
-		Name:        "Eve",
-		VenmoHandle: "eve-v",
-		CreatedAt:   db.NowRFC3339(),
-	})
-	if err != nil {
-		t.Fatalf("create eve user: %v", err)
-	}
+	eve := seedInternalTestUser(t, ctx, h.queries, db.NewID(), "eve@example.com", "Eve", "eve-v")
 	groupID := mustCreateGroup(t, h, h.alex.ID, "House MCP", "USD", []string{h.sam.ID, eve.ID})
 	mustRef := func(actor, expID string, rfBody map[string]any) {
 		t.Helper()
@@ -2532,12 +2472,7 @@ func TestMCPListSettlements(t *testing.T) {
 	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
 
 	// Create a third member so member filtering distinguishes between participants.
-	taylor, err := h.queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_taylor", Email: "taylor@example.com", Name: "Taylor", CreatedAt: db.NowRFC3339(),
-	})
-	if err != nil {
-		t.Fatalf("create taylor: %v", err)
-	}
+	taylor := seedInternalTestUser(t, ctx, h.queries, "u_taylor", "taylor@example.com", "Taylor", "")
 	groupID := mustCreateGroup(t, h, h.alex.ID, "Household", "USD", []string{h.sam.ID, taylor.ID})
 	privateGroup := mustCreateGroup(t, h, h.sam.ID, "Sam Private", "USD", nil)
 

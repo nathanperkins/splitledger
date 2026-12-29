@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -992,70 +993,24 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 	// 5. Foreign-currency add_expenses rejects itemized/tax/tip/items BEFORE FX lookup,
 	// and uses a SINGLE outbound FX lookup + FX duplicate guard on valid foreign-currency expense.
 	var fxHits atomic.Int32
-	sqlDB := openTestDB(t)
-	fxQueries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-	alex, err := fxQueries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := fxQueries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
-	fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fxHits.Add(1)
-		// Ensure outbound FX HTTP never runs inside SQLite's write lock.
-		pingCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		defer cancel()
-		var one int
-		if err := sqlDB.QueryRowContext(pingCtx, "SELECT 1").Scan(&one); err != nil {
-			t.Errorf("SQLite lock contention during FX HTTP call: %v", err)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.01}`, today)
-	}))
-	t.Cleanup(fxServer.Close)
-	fxSvc := fx.NewService(fxQueries, fx.WithBaseURL(fxServer.URL))
-	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
-	fxRouter, _ := NewRouter(Deps{
-		DB:             sqlDB,
-		Queries:        fxQueries,
-		Sessions:       sessions,
-		FXService:      fxSvc,
-		AllowedEmails:  []string{"alex@example.com", "sam@example.com"},
-		Env:            "test",
-		MCPEnabled:     true,
-		PublicURL:      testMCPPublicURL,
-		MCPHistoryDays: 40,
+	fxHarness := newMCPTestHarnessWithConfigure(t, []string{"alex@example.com", "sam@example.com"}, nil, 40, func(sqlDB *sql.DB, fxQueries *sqlc.Queries, deps *Deps) {
+		fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fxHits.Add(1)
+			// Ensure outbound FX HTTP never runs inside SQLite's write lock.
+			pingCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			var one int
+			if err := sqlDB.QueryRowContext(pingCtx, "SELECT 1").Scan(&one); err != nil {
+				t.Errorf("SQLite lock contention during FX HTTP call: %v", err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.01}`, today)
+		}))
+		t.Cleanup(fxServer.Close)
+		deps.FXService = fx.NewService(fxQueries, fx.WithBaseURL(fxServer.URL))
 	})
-	_, err = fxQueries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
-		ID:                      "cli_fx",
-		ClientName:              "Gemini FX",
-		RedirectUrisJson:        `["https://oauth-redirect.googleusercontent.com/r/splitledger"]`,
-		GrantTypesJson:          `["authorization_code","refresh_token"]`,
-		Scope:                   "ledger:read ledger:write",
-		TokenEndpointAuthMethod: auth.OAuthAuthMethodNone,
-		CreatedAt:               now,
-	})
-	if err != nil {
-		t.Fatalf("create fx client: %v", err)
-	}
-	_, fxTok := seedOAuthGrant(t, fxQueries, "cli_fx", alex.ID, "ledger:read ledger:write", time.Now().UTC().Add(time.Hour))
-	fxHarness := &mcpTestHarness{
-		router:    fxRouter,
-		srvDB:     sqlDB,
-		queries:   fxQueries,
-		sessions:  sessions,
-		alex:      alex,
-		sam:       sam,
-		clientID:  "cli_fx",
-		alexToken: fxTok,
-	}
-	usdGroup := mustCreateGroup(t, fxHarness, alex.ID, "US Home", "USD", []string{sam.ID})
+	fxTok := fxHarness.alexToken
+	usdGroup := mustCreateGroup(t, fxHarness, fxHarness.alex.ID, "US Home", "USD", []string{fxHarness.sam.ID})
 
 	for _, badItem := range []map[string]any{
 		{"payee": "Sushi", "currency": "JPY", "amount": "1000", "date": today, "paid_by": "Alex", "tax": "100"},
@@ -1414,74 +1369,27 @@ func TestMCPBatchDeleteAndRestoreExpenses(t *testing.T) {
 }
 
 func TestMCPBatchAddExpenses(t *testing.T) {
-	ctx := context.Background()
 	today := time.Now().UTC().Format("2006-01-02")
 
 	var fxHits atomic.Int32
-	sqlDB := openTestDB(t)
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
-	fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fxHits.Add(1)
-		// Verify FX HTTP call never runs inside SQLite write lock.
-		pingCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		defer cancel()
-		var one int
-		if err := sqlDB.QueryRowContext(pingCtx, "SELECT 1").Scan(&one); err != nil {
-			t.Errorf("SQLite lock contention during batch FX HTTP call: %v", err)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.01}`, today)
-	}))
-	t.Cleanup(fxServer.Close)
-	fxSvc := fx.NewService(queries, fx.WithBaseURL(fxServer.URL))
-	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:             sqlDB,
-		Queries:        queries,
-		Sessions:       sessions,
-		FXService:      fxSvc,
-		AllowedEmails:  []string{"alex@example.com", "sam@example.com"},
-		Env:            "test",
-		MCPEnabled:     true,
-		PublicURL:      testMCPPublicURL,
-		MCPHistoryDays: 40,
+	h := newMCPTestHarnessWithConfigure(t, []string{"alex@example.com", "sam@example.com"}, nil, 40, func(sqlDB *sql.DB, queries *sqlc.Queries, deps *Deps) {
+		fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fxHits.Add(1)
+			// Verify FX HTTP call never runs inside SQLite write lock.
+			pingCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			var one int
+			if err := sqlDB.QueryRowContext(pingCtx, "SELECT 1").Scan(&one); err != nil {
+				t.Errorf("SQLite lock contention during batch FX HTTP call: %v", err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.01}`, today)
+		}))
+		t.Cleanup(fxServer.Close)
+		deps.FXService = fx.NewService(queries, fx.WithBaseURL(fxServer.URL))
 	})
-	_, err = queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
-		ID:                      "cli_batch_add",
-		ClientName:              "Batch Add Test",
-		RedirectUrisJson:        `["https://oauth-redirect.googleusercontent.com/r/splitledger"]`,
-		GrantTypesJson:          `["authorization_code","refresh_token"]`,
-		Scope:                   "ledger:read ledger:write",
-		TokenEndpointAuthMethod: auth.OAuthAuthMethodNone,
-		CreatedAt:               now,
-	})
-	if err != nil {
-		t.Fatalf("create oauth client: %v", err)
-	}
-	_, rwTok := seedOAuthGrant(t, queries, "cli_batch_add", alex.ID, "ledger:read ledger:write", time.Now().UTC().Add(time.Hour))
-	_, roTok := seedOAuthGrant(t, queries, "cli_batch_add", alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
-	h := &mcpTestHarness{
-		router:    router,
-		srvDB:     sqlDB,
-		queries:   queries,
-		sessions:  sessions,
-		alex:      alex,
-		sam:       sam,
-		clientID:  "cli_batch_add",
-		alexToken: rwTok,
-	}
+	alex, sam, rwTok := h.alex, h.sam, h.alexToken
+	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 	groupID := mustCreateGroup(t, h, alex.ID, "Household", "USD", []string{sam.ID})
 
 	// Seed an existing expense to trigger possible_duplicate.
@@ -1704,62 +1612,16 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 	today := time.Now().UTC().Format("2006-01-02")
 
 	var fxHits atomic.Int32
-	sqlDB := openTestDB(t)
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
-	fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fxHits.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.01}`, today)
-	}))
-	t.Cleanup(fxServer.Close)
-	fxSvc := fx.NewService(queries, fx.WithBaseURL(fxServer.URL))
-	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:             sqlDB,
-		Queries:        queries,
-		Sessions:       sessions,
-		FXService:      fxSvc,
-		AllowedEmails:  []string{"alex@example.com", "sam@example.com"},
-		Env:            "test",
-		MCPEnabled:     true,
-		PublicURL:      testMCPPublicURL,
-		MCPHistoryDays: 40,
+	h := newMCPTestHarnessWithConfigure(t, []string{"alex@example.com", "sam@example.com"}, nil, 40, func(_ *sql.DB, queries *sqlc.Queries, deps *Deps) {
+		fxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fxHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"base":"JPY","quote":"USD","date":%q,"rate":0.01}`, today)
+		}))
+		t.Cleanup(fxServer.Close)
+		deps.FXService = fx.NewService(queries, fx.WithBaseURL(fxServer.URL))
 	})
-	_, err = queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
-		ID:                      "cli_review",
-		ClientName:              "Review Test",
-		RedirectUrisJson:        `["https://oauth-redirect.googleusercontent.com/r/splitledger"]`,
-		GrantTypesJson:          `["authorization_code","refresh_token"]`,
-		Scope:                   "ledger:read ledger:write",
-		TokenEndpointAuthMethod: auth.OAuthAuthMethodNone,
-		CreatedAt:               now,
-	})
-	if err != nil {
-		t.Fatalf("create oauth client: %v", err)
-	}
-	_, rwTok := seedOAuthGrant(t, queries, "cli_review", alex.ID, "ledger:read ledger:write", time.Now().UTC().Add(time.Hour))
-	h := &mcpTestHarness{
-		router:    router,
-		srvDB:     sqlDB,
-		queries:   queries,
-		sessions:  sessions,
-		alex:      alex,
-		sam:       sam,
-		clientID:  "cli_review",
-		alexToken: rwTok,
-	}
+	alex, sam, rwTok := h.alex, h.sam, h.alexToken
 
 	groupID := mustCreateGroup(t, h, alex.ID, "Household", "USD", []string{sam.ID})
 	privateGroup := mustCreateGroup(t, h, sam.ID, "Sam Private", "USD", nil)
@@ -1795,7 +1657,7 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 			t.Fatalf("cross-group %s result[0]=%+v, want status=failed error=not_found", tc.tool, r0)
 		}
 	}
-	privRow, err := queries.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{ID: privateExpID, GroupID: privateGroup})
+	privRow, err := h.queries.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{ID: privateExpID, GroupID: privateGroup})
 	if err != nil || privRow.Payee != "Sam Secret Dinner" || privRow.DeletedAt.Valid {
 		t.Fatalf("private expense modified via cross-group batch call: row=%+v err=%v", privRow, err)
 	}
@@ -1920,7 +1782,7 @@ func TestMCPBatchReviewFixesEdgeCases(t *testing.T) {
 	}
 
 	// 4. Direct Go-level validation checks for len == 0 and len > maxMCPBatchSize on batch handlers.
-	srv := &server{deps: Deps{DB: sqlDB, Queries: queries}}
+	srv := &server{deps: Deps{DB: h.srvDB, Queries: h.queries}}
 	tooManyAdd := make([]mcpAddExpenseItemInput, maxMCPBatchSize+1)
 	tooManyUpd := make([]mcpUpdateExpenseItemInput, maxMCPBatchSize+1)
 	assertHandlerValidationErr := func(label string, res *mcp.CallToolResult, err error) {
@@ -3302,12 +3164,7 @@ func TestMCPBatchJSONResult(t *testing.T) {
 func TestMCPEqualDefaultUseDefaultSplitAndCallerAliases(t *testing.T) {
 	ctx := context.Background()
 	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com", "pat@example.com"}, nil, 40)
-	pat, err := h.queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_pat", Email: "pat@example.com", Name: "Pat", CreatedAt: db.NowRFC3339(),
-	})
-	if err != nil {
-		t.Fatalf("create pat: %v", err)
-	}
+	pat := seedInternalTestUser(t, ctx, h.queries, "u_pat", "pat@example.com", "Pat", "")
 	groupID := mustCreateGroup(t, h, h.alex.ID, "Three Way", "USD", []string{h.sam.ID, pat.ID})
 	today := time.Now().UTC().Format("2006-01-02")
 
