@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"net/http"
 	"slices"
@@ -745,12 +744,7 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("bulk update expenses failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to bulk update expenses")
+		return nil, mapTxError(err, "bulk update expenses failed", "failed to bulk update expenses")
 	}
 
 	if len(updatedIDs) > 0 {

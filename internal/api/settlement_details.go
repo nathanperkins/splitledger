@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log"
 	"slices"
 	"strings"
 
@@ -660,12 +659,7 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get settlement checkpoint detail failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load settlement details")
+		return nil, mapTxError(err, "get settlement checkpoint detail failed", "failed to load settlement details")
 	}
 
 	return &getSettlementCheckpointDetailOutput{Body: resp}, nil

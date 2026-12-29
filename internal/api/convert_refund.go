@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"math"
 	"math/big"
@@ -284,12 +283,7 @@ func (s *server) handleListConvertToRefundCandidates(ctx context.Context, in *li
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("list convert-to-refund candidates failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load conversion candidates")
+		return nil, mapTxError(err, "list convert-to-refund candidates failed", "failed to load conversion candidates")
 	}
 
 	return &listConvertToRefundCandidatesOutput{Body: resp}, nil
@@ -356,12 +350,7 @@ func (s *server) handleConvertExpenseToRefund(ctx context.Context, in *convertEx
 			return nil
 		})
 		if err != nil {
-			var statusErr huma.StatusError
-			if errors.As(err, &statusErr) {
-				return nil, err
-			}
-			log.Printf("convert-to-refund dry run failed: %v", err)
-			return nil, huma.Error500InternalServerError("failed to preview refund conversion")
+			return nil, mapTxError(err, "convert-to-refund dry run failed", "failed to preview refund conversion")
 		}
 		return &convertExpenseToRefundOutput{Body: resp}, nil
 	}
@@ -600,12 +589,7 @@ func (s *server) handleConvertExpenseToRefund(ctx context.Context, in *convertEx
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("convert expense to refund failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to convert expense to refund")
+		return nil, mapTxError(err, "convert expense to refund failed", "failed to convert expense to refund")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

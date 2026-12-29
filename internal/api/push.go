@@ -268,12 +268,7 @@ func (s *server) handleSubscribePush(ctx context.Context, in *subscribePushInput
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("upsert push subscription failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to save push subscription")
+		return nil, mapTxError(err, "upsert push subscription failed", "failed to save push subscription")
 	}
 
 	return &subscribePushOutput{

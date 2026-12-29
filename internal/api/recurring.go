@@ -689,12 +689,7 @@ func (s *server) handleListRecurring(ctx context.Context, in *listRecurringInput
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("list recurring rules failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to list recurring bills")
+		return nil, mapTxError(err, "list recurring rules failed", "failed to list recurring bills")
 	}
 
 	out := &listRecurringOutput{}
@@ -794,12 +789,7 @@ func (s *server) handleGetRecurringRule(ctx context.Context, in *getRecurringInp
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load recurring bill")
+		return nil, mapTxError(err, "get recurring rule failed", "failed to load recurring bill")
 	}
 	return &recurringRuleDetailOutput{Body: detail}, nil
 }
@@ -1045,12 +1035,7 @@ func (s *server) updateRecurringRuleWithTagPatch(ctx context.Context, in *update
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("update recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to update recurring bill")
+		return nil, mapTxError(err, "update recurring rule failed", "failed to update recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -1212,12 +1197,7 @@ func (s *server) handleListLinkableExpenses(ctx context.Context, in *listLinkabl
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("list linkable recurring expenses failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to list linkable expenses")
+		return nil, mapTxError(err, "list linkable recurring expenses failed", "failed to list linkable expenses")
 	}
 	hasMore := totalCount > maxLinkableExpenses
 	out := &listLinkableExpensesOutput{}
@@ -1356,12 +1336,7 @@ func (s *server) handleAttachExpenseToRecurring(ctx context.Context, in *attachE
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("attach expense to recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to link expense to recurring bill")
+		return nil, mapTxError(err, "attach expense to recurring rule failed", "failed to link expense to recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -1724,12 +1699,7 @@ func (s *server) handleDetachExpenseFromRecurring(ctx context.Context, in *detac
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("detach expense from recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to unlink expense from recurring bill")
+		return nil, mapTxError(err, "detach expense from recurring rule failed", "failed to unlink expense from recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -2359,12 +2329,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("confirm recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to confirm recurring bill")
+		return nil, mapTxError(err, "confirm recurring rule failed", "failed to confirm recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -2464,12 +2429,7 @@ func (s *server) handleSkipRecurring(ctx context.Context, in *skipRecurringInput
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("skip recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to skip recurring bill")
+		return nil, mapTxError(err, "skip recurring rule failed", "failed to skip recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -2545,12 +2505,7 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("stop recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to stop recurring bill")
+		return nil, mapTxError(err, "stop recurring rule failed", "failed to stop recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

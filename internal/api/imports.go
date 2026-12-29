@@ -780,12 +780,7 @@ func (s *server) handleGetImportDraft(ctx context.Context, in *importDraftPathIn
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get import draft failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load import draft")
+		return nil, mapTxError(err, "get import draft failed", "failed to load import draft")
 	}
 	return &importDraftOutput{Body: dto}, nil
 }
@@ -1241,12 +1236,7 @@ func (s *server) handleUpdateImportDraftRow(ctx context.Context, in *patchImport
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("update import draft row failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to update import draft row")
+		return nil, mapTxError(err, "update import draft row failed", "failed to update import draft row")
 	}
 	return &importDraftOutput{Body: dto}, nil
 }
@@ -1328,12 +1318,7 @@ func (s *server) handleDeleteImportDraftRow(ctx context.Context, in *importDraft
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("delete import draft row failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to delete import draft row")
+		return nil, mapTxError(err, "delete import draft row failed", "failed to delete import draft row")
 	}
 	return &importDraftOutput{Body: dto}, nil
 }
@@ -1626,12 +1611,7 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("commit import draft failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to commit import draft")
+		return nil, mapTxError(err, "commit import draft failed", "failed to commit import draft")
 	}
 
 	s.notifyGroupChanged(groupID)
@@ -2299,12 +2279,7 @@ func (s *server) handleDeleteImportDraft(ctx context.Context, in *importDraftPat
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("delete import draft failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to discard import draft")
+		return nil, mapTxError(err, "delete import draft failed", "failed to discard import draft")
 	}
 	out := &okOutput{}
 	out.Body.OK = true
@@ -3303,12 +3278,7 @@ func (s *server) handleListImportBatchItems(ctx context.Context, in *listImportB
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("list import batch items failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load import batch items")
+		return nil, mapTxError(err, "list import batch items failed", "failed to load import batch items")
 	}
 
 	out := &listImportBatchItemsOutput{}

@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -15,10 +16,8 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
-	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/fx"
-	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 func csvHeaderIndex(header []string) map[string]int {
@@ -31,101 +30,48 @@ func csvHeaderIndex(header []string) map[string]int {
 
 func newFXTestHarness(t *testing.T, fxStatus int, fxHandler func(base, quote, date string) (string, string)) (*testHarness, *atomic.Int64, *httptest.Server) {
 	t.Helper()
-	ctx := context.Background()
 
-	sqlDB := api.OpenTestDB(t)
-
-	store, err := storage.NewLocalStorage(t.TempDir())
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	sessions, err := auth.NewSessionManager(secret, false)
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
-
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed alex: %v", err)
-	}
-	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed sam: %v", err)
-	}
-	jordan, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_jordan", Email: "jordan@example.com", Name: "Jordan", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed jordan: %v", err)
-	}
-
-	var hits atomic.Int64
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-
-		// Concurrency invariant check: outbound FX HTTP must NEVER execute while
-		// holding SQLite's single-connection write transaction lock.
-		pingCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		defer cancel()
-		var one int
-		if err := sqlDB.QueryRowContext(pingCtx, "SELECT 1").Scan(&one); err != nil {
-			t.Errorf("SQLite lock contention during FX HTTP call: %v", err)
-		}
-
-		if fxStatus != 0 && fxStatus != http.StatusOK {
-			w.WriteHeader(fxStatus)
-			_, _ = w.Write([]byte(`{"error":"upstream failure"}`))
-			return
-		}
-		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v2/rate/"), "/")
-		if len(parts) != 2 {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		base, quote := parts[0], parts[1]
-		reqDate := r.URL.Query().Get("date")
-		rate, effDate := fxHandler(base, quote, reqDate)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"base":%q,"quote":%q,"date":%q,"rate":%s}`, base, quote, effDate, rate)
-	}))
-	t.Cleanup(provider.Close)
-
-	fxSvc := fx.NewService(
-		queries,
-		fx.WithBaseURL(provider.URL),
-		fx.WithNow(func() time.Time { return time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC) }),
+	var (
+		hits     atomic.Int64
+		provider *httptest.Server
 	)
+	h := newTestHarnessWithConfigure(t, "development", true, func(sqlDB *sql.DB, queries *sqlc.Queries, deps *api.Deps) {
+		provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
 
-	r, _ := api.NewRouter(api.Deps{
-		DB:        sqlDB,
-		Queries:   queries,
-		Sessions:  sessions,
-		Storage:   store,
-		FXService: fxSvc,
-		Env:       "development",
-		DevAuth:   true,
+			// Concurrency invariant check: outbound FX HTTP must NEVER execute while
+			// holding SQLite's single-connection write transaction lock.
+			pingCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			var one int
+			if err := sqlDB.QueryRowContext(pingCtx, "SELECT 1").Scan(&one); err != nil {
+				t.Errorf("SQLite lock contention during FX HTTP call: %v", err)
+			}
+
+			if fxStatus != 0 && fxStatus != http.StatusOK {
+				w.WriteHeader(fxStatus)
+				_, _ = w.Write([]byte(`{"error":"upstream failure"}`))
+				return
+			}
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v2/rate/"), "/")
+			if len(parts) != 2 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			base, quote := parts[0], parts[1]
+			reqDate := r.URL.Query().Get("date")
+			rate, effDate := fxHandler(base, quote, reqDate)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"base":%q,"quote":%q,"date":%q,"rate":%s}`, base, quote, effDate, rate)
+		}))
+		t.Cleanup(provider.Close)
+
+		deps.FXService = fx.NewService(
+			queries,
+			fx.WithBaseURL(provider.URL),
+			fx.WithNow(func() time.Time { return time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC) }),
+		)
 	})
-
-	h := &testHarness{
-		router:   r,
-		db:       sqlDB,
-		queries:  queries,
-		sessions: sessions,
-		store:    store,
-		alex:     alex,
-		sam:      sam,
-		jordan:   jordan,
-	}
 	return h, &hits, provider
 }
 

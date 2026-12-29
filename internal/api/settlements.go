@@ -636,12 +636,7 @@ func (s *server) handleGetLedger(ctx context.Context, in *getLedgerInput) (*getL
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get ledger failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load ledger")
+		return nil, mapTxError(err, "get ledger failed", "failed to load ledger")
 	}
 	return out, nil
 }
@@ -1960,12 +1955,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		return err
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("create settlement failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to record settlement")
+		return nil, mapTxError(err, "create settlement failed", "failed to record settlement")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -2106,12 +2096,7 @@ func (s *server) handleGetVenmoLink(ctx context.Context, in *venmoLinkInput) (*v
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get venmo link failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to generate Venmo link")
+		return nil, mapTxError(err, "get venmo link failed", "failed to generate Venmo link")
 	}
 	return out, nil
 }
@@ -3341,12 +3326,7 @@ func (s *server) handleGetActivity(ctx context.Context, in *getActivityInput) (*
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get activity failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load activity log")
+		return nil, mapTxError(err, "get activity failed", "failed to load activity log")
 	}
 
 	out := &activityOutput{}

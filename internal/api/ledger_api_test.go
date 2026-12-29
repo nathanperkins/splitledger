@@ -11,36 +11,6 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 )
 
-func mustCreateGroup(t *testing.T, h *testHarness, name string, memberEmails []string, simplifyDebts bool, ownerID string) api.GroupDetailDTO {
-	t.Helper()
-	rec := h.doJSON(t, http.MethodPost, "/api/groups", map[string]any{
-		"name":           name,
-		"member_emails":  memberEmails,
-		"simplify_debts": simplifyDebts,
-	}, h.sessionCookie(t, ownerID))
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create group %q = %d, want 201 (body=%s)", name, rec.Code, rec.Body.String())
-	}
-	var g api.GroupDetailDTO
-	if err := json.NewDecoder(rec.Body).Decode(&g); err != nil {
-		t.Fatalf("decode group: %v", err)
-	}
-	return g
-}
-
-func mustCreateExpense(t *testing.T, h *testHarness, groupID, actorID string, payload map[string]any) api.ExpenseDetailDTO {
-	t.Helper()
-	rec := h.doJSON(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", groupID), payload, h.sessionCookie(t, actorID))
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create expense = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
-	}
-	var exp api.ExpenseDetailDTO
-	if err := json.NewDecoder(rec.Body).Decode(&exp); err != nil {
-		t.Fatalf("decode expense: %v", err)
-	}
-	return exp
-}
-
 func TestCrossGroupIDORBlockedForExpensesCommentsAndReactions(t *testing.T) {
 	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
 
