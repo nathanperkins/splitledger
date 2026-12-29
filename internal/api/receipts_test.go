@@ -549,6 +549,25 @@ func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
 			Error_: interactions.Error{Code: genai.Ptr("DEADLINE_EXCEEDED")},
 		}, "timed out"},
 		{"genai_504", genai.APIError{Code: http.StatusGatewayTimeout, Status: "DEADLINE_EXCEEDED"}, "timed out"},
+		{"interactions_client_402_status", &apierrors.CreateInteractionClientError{
+			HTTPMeta: components.HTTPMetadata{Response: &http.Response{StatusCode: http.StatusPaymentRequired}},
+			Error_:   interactions.Error{Message: genai.Ptr("Your prepayment credits are depleted.")},
+		}, "out of credits"},
+		{"interactions_client_payment_required_code", &apierrors.CreateInteractionClientError{
+			Error_: interactions.Error{
+				Code:    genai.Ptr("payment_required"),
+				Message: genai.Ptr("Your prepayment credits are depleted."),
+			},
+		}, "out of credits"},
+		{"interactions_api_402", &apierrors.APIError{
+			StatusCode: http.StatusPaymentRequired,
+			Message:    "Your prepayment credits are depleted.",
+		}, "out of credits"},
+		{"genai_402", genai.APIError{
+			Code:    http.StatusPaymentRequired,
+			Status:  "PAYMENT_REQUIRED",
+			Message: "Your prepayment credits are depleted.",
+		}, "out of credits"},
 	} {
 		eh := newReceiptTestHarness(t, stubExtractor{err: tc.err})
 		eg := mustCreateGroup(t, eh, "ErrGroup", nil, true, eh.alex.ID)
@@ -563,7 +582,7 @@ func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
 		if out.ParserMode != receipt.ModeAttachOnly || out.Items == nil || len(out.Items) != 0 || out.SuggestedTags == nil || out.SuggestedCategory != "" || !strings.HasPrefix(out.ReceiptURI, "local://") {
 			t.Fatalf("extractor %s unexpected fallback response: %+v", tc.name, out)
 		}
-		if strings.Contains(rec.Body.String(), "gemini down") {
+		if strings.Contains(rec.Body.String(), "gemini down") || strings.Contains(strings.ToLower(rec.Body.String()), "prepayment credits are depleted") {
 			t.Fatalf("extractor %s leaked raw upstream error to client: %s", tc.name, rec.Body.String())
 		}
 		if len(out.Warnings) == 0 || !strings.Contains(strings.ToLower(out.Warnings[0]), tc.wantWarning) {

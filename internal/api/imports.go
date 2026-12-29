@@ -464,6 +464,17 @@ func (s *server) handleParseStatementImport(w http.ResponseWriter, r *http.Reque
 				writeProblemError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
+			if isGeminiCreditsExhaustedError(err) {
+				log.Printf("statement PDF extraction failed (Gemini credits depleted): %s", truncateForLog(err.Error()))
+				writeProblemErrorWithCode(
+					w,
+					http.StatusPaymentRequired,
+					"gemini_credits_exhausted",
+					"PDF statement extraction failed because the Gemini API key is out of credits — add credits or check billing in Google AI Studio, then try again.",
+					nil,
+				)
+				return
+			}
 			if isTimeoutError(err) {
 				writeProblemError(w, http.StatusGatewayTimeout, "PDF statement extraction timed out")
 				return

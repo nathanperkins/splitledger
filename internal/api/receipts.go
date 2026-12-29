@@ -379,7 +379,9 @@ func (s *server) scanAndRespondReceiptFiles(
 					return false
 				}
 				warningMsg := "Automatic receipt parsing failed — your receipt was saved and attached. Enter the details manually below."
-				if isTimeoutError(err) {
+				if isGeminiCreditsExhaustedError(err) {
+					warningMsg = "Automatic receipt parsing is unavailable because the Gemini API key is out of credits — your receipt was saved and attached. Enter the details manually below, and check billing in Google AI Studio."
+				} else if isTimeoutError(err) {
 					warningMsg = "Automatic receipt parsing timed out — your receipt was saved and attached. Enter the details manually below."
 				}
 				log.Printf("receipt extraction failed (falling back to manual entry): %s", truncateForLog(err.Error()))
@@ -725,6 +727,36 @@ func isTimeoutError(err error) bool {
 	}
 	var gErr genai.APIError
 	if errors.As(err, &gErr) && (gErr.Code == http.StatusGatewayTimeout || strings.EqualFold(gErr.Status, "DEADLINE_EXCEEDED")) {
+		return true
+	}
+	return false
+}
+
+func isGeminiCreditsExhaustedError(err error) bool {
+	var iaErr *apierrors.APIError
+	if errors.As(err, &iaErr) && iaErr.StatusCode == http.StatusPaymentRequired {
+		return true
+	}
+	var clientErr *apierrors.CreateInteractionClientError
+	if errors.As(err, &clientErr) {
+		if clientErr.HTTPMeta.Response != nil && clientErr.HTTPMeta.Response.StatusCode == http.StatusPaymentRequired {
+			return true
+		}
+		if clientErr.Error_.Code != nil && strings.EqualFold(*clientErr.Error_.Code, "payment_required") {
+			return true
+		}
+	}
+	var srvErr *apierrors.CreateInteractionServerError
+	if errors.As(err, &srvErr) {
+		if srvErr.HTTPMeta.Response != nil && srvErr.HTTPMeta.Response.StatusCode == http.StatusPaymentRequired {
+			return true
+		}
+		if srvErr.Error_.Code != nil && strings.EqualFold(*srvErr.Error_.Code, "payment_required") {
+			return true
+		}
+	}
+	var gErr genai.APIError
+	if errors.As(err, &gErr) && (gErr.Code == http.StatusPaymentRequired || strings.EqualFold(gErr.Status, "PAYMENT_REQUIRED")) {
 		return true
 	}
 	return false
