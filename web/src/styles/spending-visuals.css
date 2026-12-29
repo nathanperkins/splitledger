@@ -1,0 +1,803 @@
+/* ===== Spending Visuals, Calendar Heatmap & Wrapped Highlights (#355) ===== */
+
+.spending-cat-name-enriched {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.spending-cat-swatch,
+.spending-comp-swatch {
+  display: inline-block;
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: 0.2rem;
+  border: 1px solid rgb(0 0 0 / 0.14);
+  flex-shrink: 0;
+}
+
+.spending-comp {
+  padding-block-end: 0.75rem;
+  border-block-end: 1px solid var(--color-border);
+  min-inline-size: 0;
+}
+
+.spending-comp-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.spending-comp-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.spending-comp-toggle {
+  padding: 0.15rem;
+}
+
+.spending-comp-toggle-btn {
+  padding: 0.2rem 0.55rem;
+  min-block-size: 1.75rem;
+  font-size: 0.75rem;
+}
+
+.spending-comp-note {
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+}
+
+.spending-comp-bar {
+  display: flex;
+  align-items: stretch;
+  block-size: 1.125rem;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  gap: 1px;
+  min-inline-size: 0;
+}
+
+.spending-comp-seg {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0.2rem;
+  cursor: pointer;
+  transition: opacity 120ms ease, filter 120ms ease;
+}
+
+.spending-comp-seg.is-other {
+  cursor: default;
+}
+
+.spending-comp-seg:not(.is-other):hover {
+  filter: brightness(1.08);
+}
+
+.spending-comp-seg:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.spending-comp-seg.is-selected {
+  outline: 2px solid var(--color-text);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.spending-donut-wrap {
+  display: flex;
+  justify-content: center;
+  padding-block: 0.25rem;
+  min-inline-size: 0;
+}
+
+.spending-donut-stage {
+  position: relative;
+  inline-size: min(13rem, 100%);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+
+.spending-donut-svg {
+  inline-size: 100%;
+  block-size: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.spending-donut-track {
+  stroke: var(--color-surface-subtle);
+}
+
+.spending-donut-slice {
+  transition: stroke-width 140ms ease, opacity 140ms ease;
+}
+
+.spending-donut-slice.is-dimmed {
+  opacity: 0.42;
+}
+
+.spending-donut-slice.is-interactive {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.spending-donut-slice.is-interactive:hover {
+  stroke-width: 29;
+}
+
+.spending-donut-slice.is-interactive:focus-visible {
+  /* Replaced by per-slice inner/outer .spending-donut-halo arcs directly around the focused arc. */
+  outline: none;
+}
+
+.spending-donut-halo {
+  stroke: var(--color-text);
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.spending-donut-halo.is-focused {
+  stroke: var(--color-accent);
+  stroke-width: 3.5;
+  opacity: 1;
+}
+
+.spending-donut-center {
+  position: absolute;
+  inset: 25%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+  gap: 0.1rem;
+}
+
+.spending-donut-center-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+}
+
+.spending-donut-center-value {
+  font-size: clamp(0.8rem, 2vw, 0.94rem);
+  font-weight: 800;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+
+.spending-comp-legend,
+.spending-trend-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  min-inline-size: 0;
+}
+
+.spending-comp-legend-item,
+.spending-trend-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  min-inline-size: 0;
+}
+
+.spending-comp-legend-btn,
+.spending-comp-legend-static {
+  appearance: none;
+  font: inherit;
+  color: var(--color-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  min-inline-size: 0;
+}
+
+.spending-comp-legend-btn {
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.spending-comp-legend-btn:hover {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border-strong);
+}
+
+.spending-comp-legend-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.spending-comp-legend-btn.is-selected {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  font-weight: 700;
+}
+
+.spending-comp-legend-name {
+  overflow-wrap: anywhere;
+}
+
+.spending-trends-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.55rem;
+}
+
+.spending-trends-mode-toggle {
+  padding: 0.15rem;
+}
+
+.spending-trends-mode-btn {
+  padding: 0.22rem 0.55rem;
+  min-block-size: 1.85rem;
+  font-size: 0.75rem;
+}
+
+.spending-trend-bar-stacked {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  overflow: hidden;
+  padding: 0;
+  gap: 1px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-block-end: 0;
+}
+
+.spending-trend-col:hover .spending-trend-bar-stacked,
+.spending-trend-col.is-selected .spending-trend-bar-stacked {
+  background-color: var(--color-surface);
+  opacity: 1;
+}
+
+.spending-trend-seg {
+  display: block;
+  min-block-size: 1px;
+}
+
+.spending-heatmap-card {
+  padding: clamp(0.75rem, 2.5vw, 1rem);
+  min-inline-size: 0;
+}
+
+.spending-heatmap-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.spending-heatmap-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.55rem;
+  min-inline-size: 0;
+}
+
+.spending-heatmap-nospend {
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+}
+
+.spending-heatmap-grid {
+  display: grid;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.spending-heatmap-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.spending-heatmap-weekday {
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--color-muted);
+  padding-block: 0.1rem;
+}
+
+.spending-heatmap-gridcell,
+.spending-heatmap-empty {
+  min-inline-size: 0;
+}
+
+.spending-heatmap-cell {
+  appearance: none;
+  font: inherit;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  aspect-ratio: 1 / 0.85;
+  min-block-size: 2.25rem;
+  padding: 0.15rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-heat-0);
+  color: var(--color-text);
+  cursor: pointer;
+  transition: transform 100ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.spending-heatmap-cell:hover {
+  border-color: var(--color-border-strong);
+}
+
+.spending-heatmap-cell:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  z-index: 1;
+}
+
+.spending-heatmap-cell.is-tier-0 {
+  background-color: var(--color-heat-0);
+  color: var(--color-muted);
+}
+
+.spending-heatmap-cell.is-tier-0.is-zero-activity {
+  color: var(--color-text);
+  border-style: dotted;
+  border-color: var(--color-border-strong);
+}
+
+.spending-heatmap-cell.is-tier-1 {
+  background-color: var(--color-heat-1);
+  color: var(--color-heat-1-fg);
+  border-color: var(--color-border);
+}
+
+.spending-heatmap-cell.is-tier-2 {
+  background-color: var(--color-heat-2);
+  color: var(--color-heat-2-fg);
+  border-color: var(--color-border-strong);
+}
+
+.spending-heatmap-cell.is-tier-3 {
+  background-color: var(--color-heat-3);
+  color: var(--color-heat-3-fg);
+  border-color: var(--color-accent);
+}
+
+.spending-heatmap-cell.is-tier-4 {
+  background-color: var(--color-heat-4);
+  color: var(--color-heat-4-fg);
+  border-color: var(--color-accent);
+}
+
+.spending-heatmap-cell.is-credit {
+  background-color: var(--color-ok-bg);
+  color: var(--color-ok-fg);
+  border: 1.5px dashed var(--color-ok-border);
+}
+
+.spending-heatmap-cell.is-future.is-tier-0:not(.is-zero-activity) {
+  background-color: transparent;
+  border-style: dashed;
+  color: var(--color-muted);
+}
+
+.spending-heatmap-cell.is-today {
+  box-shadow: inset 0 0 0 1.5px var(--color-text);
+}
+
+.spending-heatmap-cell.is-selected {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-color: var(--color-accent);
+  z-index: 1;
+}
+
+.spending-heatmap-day {
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.spending-heatmap-marker {
+  font-size: 0.65rem;
+  font-weight: 800;
+  line-height: 0.85;
+}
+
+.spending-heatmap-dot {
+  display: block;
+  inline-size: 0.3rem;
+  block-size: 0.3rem;
+  border-radius: 50%;
+  background-color: currentColor;
+  margin-block-start: 0.1rem;
+}
+
+.spending-heatmap-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+.spending-heatmap-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.spending-heatmap-legend-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: 0.5rem;
+}
+
+.spending-heatmap-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 0.85rem;
+  block-size: 0.85rem;
+  border-radius: 0.2rem;
+  border: 1px solid var(--color-border);
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.spending-heatmap-swatch.is-tier-0 {
+  background-color: var(--color-heat-0);
+}
+
+.spending-heatmap-swatch.is-tier-1 {
+  background-color: var(--color-heat-1);
+}
+
+.spending-heatmap-swatch.is-tier-2 {
+  background-color: var(--color-heat-2);
+}
+
+.spending-heatmap-swatch.is-tier-3 {
+  background-color: var(--color-heat-3);
+}
+
+.spending-heatmap-swatch.is-tier-4 {
+  background-color: var(--color-heat-4);
+}
+
+.spending-heatmap-swatch.is-credit {
+  background-color: var(--color-ok-bg);
+  color: var(--color-ok-fg);
+  border-style: dashed;
+  border-color: var(--color-ok-border);
+}
+
+.spending-wrapped-card {
+  padding: clamp(0.85rem, 2.5vw, 1.1rem);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-strong);
+  min-inline-size: 0;
+}
+
+.spending-wrapped-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.spending-wrapped-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.65rem;
+  min-inline-size: 0;
+}
+
+.spending-wrapped-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  min-inline-size: 0;
+}
+
+.spending-wrapped-tile-interactive {
+  padding: 0;
+  background-color: transparent;
+}
+
+.spending-wrapped-tile-interactive > .spending-wrapped-label {
+  padding: 0.6rem 0.85rem 0;
+}
+
+.spending-wrapped-dd {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-inline-size: 0;
+}
+
+.spending-wrapped-exp-btn {
+  appearance: none;
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-surface-subtle);
+  border: 0;
+  border-radius: 0 0 calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px);
+  padding: 0.15rem 0.85rem 0.7rem;
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  cursor: pointer;
+  inline-size: 100%;
+  min-inline-size: 0;
+  transition: background-color 120ms ease;
+}
+
+.spending-wrapped-exp-btn:hover {
+  background-color: var(--color-accent-soft);
+}
+
+.spending-wrapped-exp-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.spending-wrapped-exp-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 0.5rem;
+  min-inline-size: 0;
+}
+
+.spending-wrapped-exp-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.spending-wrapped-label {
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  color: var(--color-muted);
+}
+
+.spending-wrapped-primary {
+  font-size: 0.95rem;
+  font-weight: 750;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.spending-wrapped-value {
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.spending-wrapped-sub {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.spending-wrapped-members {
+  display: grid;
+  gap: 0.4rem;
+  padding-block-start: 0.55rem;
+  border-block-start: 1px solid var(--color-border);
+}
+
+.spending-wrapped-member-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.spending-wrapped-member-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  max-inline-size: 100%;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  font-size: 0.8rem;
+}
+
+.spending-wrapped-member-name {
+  font-weight: 600;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .spending-heatmap-grid,
+  .spending-heatmap-row {
+    gap: 0.18rem;
+  }
+
+  .spending-heatmap-cell {
+    aspect-ratio: 1;
+    min-block-size: 2.1rem;
+    padding: 0.1rem;
+  }
+
+  .spending-heatmap-day {
+    font-size: 0.72rem;
+  }
+
+  .spending-wrapped-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .spending-comp-toggle-btn,
+  .spending-trends-mode-btn,
+  .spending-comp-legend-btn {
+    min-block-size: 2.75rem;
+  }
+
+  .spending-heatmap-cell {
+    min-block-size: 2.45rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .spending-cat-swatch,
+  .spending-comp-swatch,
+  .spending-comp-seg,
+  .spending-trend-seg {
+    forced-color-adjust: none;
+  }
+
+  .spending-cat-swatch,
+  .spending-comp-swatch {
+    border-color: CanvasText;
+  }
+
+  .spending-comp-bar,
+  .spending-comp-legend-btn,
+  .spending-comp-legend-static,
+  .spending-wrapped-tile,
+  .spending-wrapped-member-chip,
+  .spending-heatmap-nospend {
+    border-color: CanvasText;
+  }
+
+  .spending-comp-seg.is-selected,
+  .spending-comp-legend-btn.is-selected,
+  .spending-heatmap-cell.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+    border-color: Highlight;
+  }
+
+  .spending-donut-slice {
+    forced-color-adjust: none;
+  }
+
+  .spending-donut-halo {
+    stroke: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .spending-donut-halo.is-focused {
+    stroke: Highlight;
+    stroke-width: 4;
+  }
+
+  .spending-donut-slice.is-interactive:focus-visible {
+    outline: none;
+  }
+
+  .spending-comp-seg:focus-visible,
+  .spending-comp-legend-btn:focus-visible,
+  .spending-heatmap-cell:focus-visible,
+  .spending-wrapped-exp-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .spending-heatmap-cell {
+    border-color: CanvasText;
+  }
+
+  .spending-heatmap-cell.is-tier-1 {
+    border-width: 1px;
+    border-style: dotted;
+  }
+
+  .spending-heatmap-cell.is-tier-2 {
+    border-width: 1.5px;
+    border-style: dashed;
+  }
+
+  .spending-heatmap-cell.is-tier-3 {
+    border-width: 2px;
+    border-style: solid;
+  }
+
+  .spending-heatmap-cell.is-tier-4 {
+    border-width: 3px;
+    border-style: solid;
+  }
+
+  .spending-heatmap-cell.is-today {
+    border-style: double;
+    border-width: 3px;
+    border-color: CanvasText;
+  }
+
+  .spending-heatmap-dot {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .spending-heatmap-swatch {
+    border-color: CanvasText;
+  }
+
+  .spending-trend-bar-stacked {
+    border-color: CanvasText;
+  }
+}
+

@@ -1,0 +1,532 @@
+/* Multi-currency & FX rate UI */
+.badge-fx {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.detail-fx-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+
+@media (max-width: 640px) {
+  .detail-fx-meta {
+    justify-content: flex-start;
+  }
+}
+
+.form-row-currency {
+  display: grid;
+  grid-template-columns: minmax(7rem, 8.25rem) minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: end;
+}
+
+@media (max-width: 400px) {
+  .form-row-currency {
+    grid-template-columns: 1fr;
+  }
+}
+
+.fx-panel {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  font-size: 0.8125rem;
+  min-inline-size: 0;
+}
+
+.fx-live-region {
+  display: grid;
+  gap: 0.625rem;
+  min-inline-size: 0;
+}
+
+.fx-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.fx-rate-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.fx-rate-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.35rem;
+}
+
+.fx-converted-preview {
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: var(--color-text);
+}
+
+@media (max-width: 480px) {
+  .fx-converted-preview {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.fx-prior-day-note {
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-warn-border);
+  background-color: var(--color-warn-bg);
+  color: var(--color-warn-fg);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.fx-error-inline {
+  margin: 0;
+  color: var(--color-danger-fg);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.fx-inline-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--color-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.fx-inline-btn:hover:not(:disabled) {
+  color: var(--color-accent-hover);
+}
+
+.fx-inline-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.fx-inline-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.fx-manual-row {
+  display: grid;
+  gap: 0.25rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.fx-manual-row label {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--color-text);
+}
+
+.fx-manual-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fx-manual-controls input {
+  flex: 1 1 9rem;
+  min-inline-size: 0;
+}
+
+.fx-clear-btn {
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .card,
+  .ledger-card,
+  .ledger-card.ledger-card-non-participant,
+  .ledger-card.ledger-card-personal,
+  .ledger-card.ledger-card-refund-pending,
+  .refund-detail-card,
+  .refund-detail-pending,
+  .refund-detail-confirmed,
+  .top-header,
+  .app-menu-trigger,
+  .app-menu-panel,
+  .badge-category,
+  .badge-fx,
+  .fx-panel,
+  .fx-prior-day-note,
+  .settings-category-chip,
+  .settlement-pill-btn,
+  .settlement-payment-row,
+  .metadata-editor,
+  .metadata-pill,
+  .metadata-error,
+  .suggestion-chip,
+  .avatar-settings-card,
+  .avatar-emoji-btn,
+  .emoji-field-trigger,
+  .emoji-picker-popover,
+  .avatar-color-swatch,
+  .user-avatar,
+  .receipt-optin-card,
+  .receipt-stored-items,
+  .activity-batch-item,
+  .activity-agent-badge,
+  .activity-source-track,
+  .spending-match-tag,
+  dialog {
+    border-color: CanvasText;
+  }
+  .ledger-card.ledger-card-non-participant:is(:hover, :has(:focus-visible)),
+  .ledger-card.ledger-card-personal:is(:hover, :has(:focus-visible)),
+  .ledger-card.ledger-card-refund-pending:is(:hover, :has(:focus-visible)),
+  .refund-detail-pending:is(:hover, :has(:focus-visible)) {
+    border-color: Highlight;
+  }
+  .activity-batch-item-btn:hover {
+    border-color: ButtonText;
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
+  .activity-batch-item-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .btn-primary,
+  .chip[aria-pressed='true'],
+  .app-menu-trigger[aria-expanded='true'],
+  .app-menu-item[aria-current='true'],
+  .app-menu-item[aria-pressed='true'],
+  .avatar-emoji-btn[aria-pressed='true'],
+  .emoji-picker-quick-btn[aria-pressed='true'],
+  .emoji-picker-cell[data-pressed='true'],
+  .spending-bar-btn.is-selected,
+  .spending-bar-fill {
+    background-color: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .avatar-color-swatch[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    border-color: Highlight;
+  }
+  .spending-bar-btn.is-selected .spending-bar-fill {
+    background-color: HighlightText;
+  }
+  .spending-bar-btn.is-selected .spending-tag-name-untagged {
+    color: HighlightText;
+  }
+  .spending-bar-btn.is-selected .spending-bar-track {
+    border-color: HighlightText;
+  }
+  .spending-trend-pos-zone {
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-pos {
+    background-color: CanvasText;
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-neg {
+    background-color: Canvas;
+    border-color: CanvasText;
+  }
+  .spending-trend-bar-zero {
+    background-color: GrayText;
+  }
+  .spending-trend-col.is-selected {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
+  .spending-trend-col:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .spending-trend-col.is-selected .spending-trend-bar-pos,
+  .spending-trend-col.is-selected .spending-trend-bar-neg {
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+  .spending-trend-col.is-selected .spending-trend-month {
+    text-decoration-color: Highlight;
+  }
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .date-badge,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-title-row > span:first-child,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-title-row .card-meta,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-left > .card-meta,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-ledger-verb,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-payment-arrow,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .refund-card-footer .card-meta,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .badge,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .user-avatar,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-amount,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .reaction-pill,
+  .ledger-card.ledger-card-refund-pending .date-badge,
+  .ledger-card.ledger-card-refund-pending .card-title-row > span:first-child,
+  .ledger-card.ledger-card-refund-pending .card-left > .card-meta,
+  .ledger-card.ledger-card-refund-pending .card-ledger-verb,
+  .ledger-card.ledger-card-refund-pending .refund-card-footer .card-meta,
+  .ledger-card.ledger-card-refund-pending .badge,
+  .ledger-card.ledger-card-refund-pending .badge-warn,
+  .ledger-card.ledger-card-refund-pending .user-avatar,
+  .ledger-card.ledger-card-refund-pending .card-amount,
+  .refund-detail-pending .card-title-row > span:first-child,
+  .refund-detail-pending .card-left > .card-meta,
+  .refund-detail-pending .card-net,
+  .refund-detail-pending .badge,
+  .refund-detail-pending .badge-warn,
+  .refund-detail-pending .card-amount,
+  .ledger-card.ledger-card-recurring .date-badge,
+  .ledger-card.ledger-card-recurring .card-title-row > span:first-child,
+  .ledger-card.ledger-card-recurring .card-title-row .card-meta,
+  .ledger-card.ledger-card-recurring .card-left > .card-meta,
+  .ledger-card.ledger-card-recurring .card-ledger-verb,
+  .ledger-card.ledger-card-recurring .card-ledger-status,
+  .ledger-card.ledger-card-recurring .badge,
+  .ledger-card.ledger-card-recurring .user-avatar,
+  .ledger-card.ledger-card-recurring .card-amount {
+    opacity: 1;
+    filter: none;
+  }
+}
+
+/* Maintenance Mode */
+.maintenance-splash-card {
+  gap: 1rem;
+  inline-size: min(100%, 32rem);
+}
+
+.maintenance-badge-row {
+  display: flex;
+}
+
+.maintenance-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background-color: var(--color-warn-bg);
+  color: var(--color-warn-fg);
+  border: 1px solid var(--color-warn-border);
+}
+
+.maintenance-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.maintenance-note {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.maintenance-meta-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding: 0.875rem;
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.maintenance-meta-item {
+  display: grid;
+  gap: 0.15rem;
+  min-inline-size: 0;
+}
+
+.maintenance-meta-item.maintenance-meta-wide {
+  grid-column: 1 / -1;
+}
+
+.maintenance-meta-item dt {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+}
+
+.maintenance-meta-item dd {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.maintenance-eta-status {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.maintenance-eta-status.is-past-due {
+  color: var(--color-warn-fg);
+  font-weight: 600;
+}
+
+.maintenance-feedback {
+  margin: 0;
+}
+
+.maintenance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.maintenance-signout-btn {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.maintenance-admin-signin {
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--color-border);
+  display: grid;
+  gap: 0.75rem;
+}
+
+.maintenance-admin-banner {
+  position: sticky;
+  inset-block-start: 0.5rem;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 0.875rem 1rem;
+  background-color: var(--color-warn-bg);
+  color: var(--color-warn-fg);
+  border: 2px solid var(--color-warn-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.maintenance-banner-body {
+  display: grid;
+  gap: 0.25rem;
+  min-inline-size: 0;
+  flex: 1 1 18rem;
+}
+
+.maintenance-banner-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9375rem;
+}
+
+.maintenance-banner-dot {
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-warn-border);
+  flex-shrink: 0;
+}
+
+.maintenance-banner-sub {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+.maintenance-banner-note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.maintenance-banner-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.875rem;
+  font-size: 0.8125rem;
+  color: var(--color-text);
+}
+
+.maintenance-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.maintenance-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-bottom: 0.25rem;
+}
+
+@media (max-width: 640px), (max-height: 700px) {
+  .maintenance-admin-banner {
+    position: static;
+  }
+}
+
+.maintenance-admin-banner.is-static {
+  position: static;
+}
+
+@media (max-width: 520px) {
+  .maintenance-meta-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (forced-colors: active) {
+  .maintenance-admin-banner,
+  .maintenance-badge {
+    border-color: CanvasText;
+  }
+}
+
