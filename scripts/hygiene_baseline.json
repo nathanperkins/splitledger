@@ -56,7 +56,7 @@
     "internal/db/db_test.go": 4110,
     "internal/ledger/settlement.go": 1007,
     "internal/seed/seed.go": 1964,
-    "internal/statement/pdf.go": 1003,
+    "internal/statement/pdf.go": 836,
     "internal/statement/splitwise_fx_test.go": 1625,
     "internal/statement/splitwise_json.go": 1883,
     "web/src/App.tsx": 5108,
