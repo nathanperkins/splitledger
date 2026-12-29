@@ -693,9 +693,9 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 				isSettlementInt  int64
 				settlementToNull sql.NullString
 				settlementMethod string
-				splitMode        string = "default"
-				splitCfgJSON     string = "{}"
-				rowCategory      string = ledger.DefaultFallbackCategory
+				splitMode        = "default"
+				splitCfgJSON     = "{}"
+				rowCategory      = ledger.DefaultFallbackCategory
 				normTags         []string
 				dupExpID         sql.NullString
 				dupReason        string

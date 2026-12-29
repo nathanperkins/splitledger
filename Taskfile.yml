@@ -138,6 +138,14 @@ tasks:
     cmds:
       - go vet ./...
 
+  lint:go:
+    desc: Run golangci-lint across all Go packages
+    preconditions:
+      - sh: command -v golangci-lint >/dev/null 2>&1
+        msg: "golangci-lint is not installed. Install the official prebuilt v2.16.0 binary from https://github.com/golangci/golangci-lint/releases/tag/v2.16.0 (do not use go install)"
+    cmds:
+      - golangci-lint run ./...
+
   typecheck:
     desc: Run TypeScript typechecking for the frontend
     cmds:

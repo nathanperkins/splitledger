@@ -366,7 +366,7 @@ func TestRecurringAttachDetachLinkableAndBackupExport(t *testing.T) {
 	}
 
 	// Create a second expense and soft-delete it.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"payee":           "Deleted Bill",
 		"description":     "Mistake",
 		"expense_date":    "2026-11-01",
@@ -520,7 +520,7 @@ func TestRecurringAttachDetachLinkableAndBackupExport(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("idempotent re-attach: %d %s", resp.StatusCode, string(body))
 	}
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
 	var act1 struct {
 		Activities []ActivityLogDTO `json:"activities"`
 	}
@@ -536,7 +536,7 @@ func TestRecurringAttachDetachLinkableAndBackupExport(t *testing.T) {
 	}
 
 	// Linkable list for rule2 shows exp1 with current_recurring_rule_id == rule1.ID.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/recurring/"+rule2.ID+"/linkable-expenses", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/recurring/"+rule2.ID+"/linkable-expenses", nil)
 	_ = json.Unmarshal(body, &linkable)
 	foundWithPrev := false
 	for _, item := range linkable.Expenses {
@@ -603,7 +603,7 @@ func TestRecurringAttachDetachLinkableAndBackupExport(t *testing.T) {
 	}
 
 	// Confirm recurring_unlinked activity log exists.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
 	_ = json.Unmarshal(body, &act1)
 	foundUnlinked := false
 	for _, a := range act1.Activities {
@@ -899,7 +899,7 @@ func TestRecurringBulkLinkExpenses(t *testing.T) {
 	if bulkRes.LinkedCount != 1 || bulkRes.Rule.InstanceCount != 4 {
 		t.Fatalf("unexpected single-item bulkRes: %+v", bulkRes)
 	}
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
 	_ = json.Unmarshal(body, &act)
 	foundSingleExpLog := false
 	for _, a := range act.Activities {
@@ -1169,7 +1169,7 @@ func TestRecurringBulkUnlinkExpenses(t *testing.T) {
 	if bulkRes.UnlinkedCount != 0 || len(bulkRes.UnlinkedIDs) != 0 || bulkRes.Rule.InstanceCount != 1 {
 		t.Fatalf("expected no-op idempotent re-submit (0 unlinked/ids, instance_count=1), got %+v", bulkRes)
 	}
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
 	_ = json.Unmarshal(body, &act)
 	if len(act.Activities) != actCountBefore {
 		t.Fatalf("expected activity count unchanged (%d) after idempotent re-submit, got %d", actCountBefore, len(act.Activities))
@@ -1186,7 +1186,7 @@ func TestRecurringBulkUnlinkExpenses(t *testing.T) {
 	if bulkRes.UnlinkedCount != 1 || bulkRes.Rule.InstanceCount != 0 {
 		t.Fatalf("unexpected single-item bulkRes: %+v", bulkRes)
 	}
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/activity", nil)
 	_ = json.Unmarshal(body, &act)
 	foundSingleExpLog := false
 	for _, a := range act.Activities {

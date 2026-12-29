@@ -415,9 +415,7 @@ type scenarioContext struct {
 	lastReceiptTaxMinor   int64
 	lastTrends            *api.SpendingTrendsDTO
 	lastReconciliation    *api.ReconciliationStatusDTO
-	lastBatchItems        *api.ImportBatchItemPageDTO
 	lastBulkRuleIDs       []string
-	lastRecurringID       string
 	lastPushFlushCount    int
 
 	// FX suite state

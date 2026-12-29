@@ -1915,19 +1915,6 @@ func eventSortPriority(event string) int {
 	}
 }
 
-func (s *server) loadExpenseDetail(ctx context.Context, groupID, expenseID, callerID string) (ExpenseDetailDTO, error) {
-	var detail ExpenseDetailDTO
-	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		d, err := s.loadExpenseDetailTx(ctx, q, groupID, expenseID, callerID)
-		if err != nil {
-			return err
-		}
-		detail = d
-		return nil
-	})
-	return detail, err
-}
-
 func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, groupID, expenseID, callerID string) (ExpenseDetailDTO, error) {
 	exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
 		ID:      expenseID,

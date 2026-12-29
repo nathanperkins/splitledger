@@ -103,7 +103,7 @@ func ResolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays string, oaut
 	}
 
 	if isProd && !oauthCfg.Configured() {
-		return MCPConfig{}, fmt.Errorf("Google OAuth (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL) must be configured in production when MCP_ENABLED=true")
+		return MCPConfig{}, fmt.Errorf("production MCP requires Google OAuth (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL) when MCP_ENABLED=true")
 	}
 
 	cfg.PublicURL = pub

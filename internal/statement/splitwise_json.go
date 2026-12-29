@@ -558,11 +558,6 @@ func collectExpenseUserIDs(exp swExpense) []int64 {
 	return out
 }
 
-// parseSWExactMinor strictly parses decimal USD strings using exact big.Int arithmetic.
-func parseSWExactMinor(raw string) (int64, bool, bool, error) {
-	return parseSWExactMinorForCurrency(raw, ledger.DefaultCurrency)
-}
-
 // parseSWExactMinorForCurrency strictly parses decimal currency strings in the given
 // supported currency's minor units (USD → cents, JPY → whole yen).
 func parseSWExactMinorForCurrency(raw, currency string) (int64, bool, bool, error) {

@@ -736,7 +736,7 @@ func TestSplitwiseImport_SourceTimestampReplayAndCheckpoints(t *testing.T) {
 	}
 
 	// Confirm Starbucks's source created_at sorts strictly above C1's settlement created_at on the same day.
-	if !(starbucksItem.CreatedAt > c1.Settlement.CreatedAt) {
+	if starbucksItem.CreatedAt <= c1.Settlement.CreatedAt {
 		t.Fatalf("expected Starbucks created_at (%q) > C1 settlement created_at (%q)", starbucksItem.CreatedAt, c1.Settlement.CreatedAt)
 	}
 }

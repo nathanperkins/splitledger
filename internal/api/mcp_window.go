@@ -401,25 +401,6 @@ func mcpRecurringRuleURL(publicURL, groupID, ruleID string) string {
 	return publicURL + "/groups/" + url.PathEscape(groupID) + "/recurring/" + url.PathEscape(ruleID)
 }
 
-// mcpMoneyDTO pairs an integer minor-unit amount with its currency and formatted display string.
-type mcpMoneyDTO struct {
-	AmountMinor int64  `json:"amount_minor"`
-	Currency    string `json:"currency"`
-	Formatted   string `json:"formatted"`
-}
-
-func makeMCPMoney(minor int64, currency string) mcpMoneyDTO {
-	curr := strings.ToUpper(strings.TrimSpace(currency))
-	if curr == "" {
-		curr = ledger.DefaultCurrency
-	}
-	return mcpMoneyDTO{
-		AmountMinor: minor,
-		Currency:    curr,
-		Formatted:   ledger.FormatMinorCurrencyGrouped(minor, curr),
-	}
-}
-
 func formatMCPMoney(minor int64, currency string) string {
 	curr := strings.ToUpper(strings.TrimSpace(currency))
 	if curr == "" {
@@ -661,7 +642,7 @@ func mcpInsufficientScopeResult(requiredScope string) (*mcp.CallToolResult, any,
 func mcpHumaErrorCodeAndMessage(err error) (string, string) {
 	var statusErr huma.StatusError
 	if errors.As(err, &statusErr) {
-		code := "error"
+		var code string
 		switch statusErr.GetStatus() {
 		case http.StatusUnauthorized:
 			code = "unauthorized"

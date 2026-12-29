@@ -1983,10 +1983,8 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 	}
 
 	out := &createSettlementOutput{}
-	out.Body.Settlement = res.Settlement
-	out.Body.NewCheckpoints = res.NewCheckpoints
-	out.Body.Balances = res.Balances
-	out.Body.SimplifiedTransfers = res.SimplifiedTransfers
+	out.Body.Settlement, out.Body.NewCheckpoints = res.Settlement, res.NewCheckpoints
+	out.Body.Balances, out.Body.SimplifiedTransfers = res.Balances, res.SimplifiedTransfers
 	return out, nil
 }
 
@@ -1996,9 +1994,10 @@ func computePairwiseOwed(callerID, toUserID string, exps []ledger.Expense, refun
 		if exp.Deleted {
 			continue
 		}
-		if exp.PaidByUserID == toUserID {
+		switch exp.PaidByUserID {
+		case toUserID:
 			net += exp.OwedByUser[callerID]
-		} else if exp.PaidByUserID == callerID {
+		case callerID:
 			net -= exp.OwedByUser[toUserID]
 		}
 	}
@@ -2006,9 +2005,10 @@ func computePairwiseOwed(callerID, toUserID string, exps []ledger.Expense, refun
 		if r.Deleted || r.Status == ledger.RefundPending {
 			continue
 		}
-		if r.ReceivedByUserID == toUserID {
+		switch r.ReceivedByUserID {
+		case toUserID:
 			net -= r.CreditedByUser[callerID]
-		} else if r.ReceivedByUserID == callerID {
+		case callerID:
 			net += r.CreditedByUser[toUserID]
 		}
 	}

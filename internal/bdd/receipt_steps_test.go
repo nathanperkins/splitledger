@@ -770,13 +770,12 @@ func (sc *scenarioContext) whenSavePersonalReceiptWithItems(actorName, totalStr,
 			return err
 		}
 		qty := 1
-		fmt.Sscanf(strings.TrimSpace(row.Cells[2].Value), "%d", &qty)
-		items = append(items, map[string]any{
-			"name":              strings.TrimSpace(row.Cells[0].Value),
-			"amount_minor":      price,
-			"quantity":          qty,
-			"assigned_user_ids": []string{},
-		})
+		if rawQty := strings.TrimSpace(row.Cells[2].Value); rawQty != "" {
+			if _, err := fmt.Sscanf(rawQty, "%d", &qty); err != nil {
+				return fmt.Errorf("parse quantity %q: %w", rawQty, err)
+			}
+		}
+		items = append(items, map[string]any{"name": strings.TrimSpace(row.Cells[0].Value), "amount_minor": price, "quantity": qty, "assigned_user_ids": []string{}})
 	}
 	var detail api.ExpenseDetailDTO
 	code, body, err := sc.doJSON(http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", sc.activeGroup), map[string]any{
@@ -902,9 +901,10 @@ func (sc *scenarioContext) whenSaveScannedProportionalReceipt(actorName string) 
 	items := make([]map[string]any, 0, len(sc.lastScan.Items))
 	for _, it := range sc.lastScan.Items {
 		assigned := []string{}
-		if it.Name == "Jacket" {
+		switch it.Name {
+		case "Jacket":
 			assigned = []string{actor.ID}
-		} else if it.Name == "Boots" {
+		case "Boots":
 			assigned = []string{sam.ID}
 		}
 		m := map[string]any{

@@ -82,7 +82,7 @@ func (sc *scenarioContext) whenCreateItemizedAllocationExpense(actorName, desc, 
 		return err
 	}
 	items := make([]map[string]any, 0, len(tbl.Rows)-1)
-	var total int64 = tax + tip
+	total := tax + tip
 	for _, row := range tbl.Rows[1:] {
 		name := strings.TrimSpace(row.Cells[0].Value)
 		amt, err := sc.parseOptionalSignedMinor(row.Cells[1].Value)
@@ -362,27 +362,6 @@ func (sc *scenarioContext) thenExpenseSplitModeFullOwedBy(desc, mode, payerName 
 	}
 	if len(detail.Splits) != 1 || detail.Splits[0].UserID != payer.ID || detail.Splits[0].OwedMinor != detail.AmountMinor {
 		return fmt.Errorf("expected 100%% (%d) owed by %s, got %+v", detail.AmountMinor, payerName, detail.Splits)
-	}
-	return nil
-}
-
-func (sc *scenarioContext) thenNamedGroupBalancesAllZero(groupName, wantStr string) error {
-	gid, ok := sc.groupsByName[groupName]
-	if !ok {
-		gid = sc.activeGroup
-	}
-	want, err := parseDollarMinor(wantStr)
-	if err != nil {
-		return err
-	}
-	ledgerResp, err := sc.getLedger(gid, sc.activeUserID, false, "", "")
-	if err != nil {
-		return err
-	}
-	for _, mb := range ledgerResp.Balances {
-		if mb.BalanceMinor != want {
-			return fmt.Errorf("expected member %s net %d, got %d", mb.Name, want, mb.BalanceMinor)
-		}
 	}
 	return nil
 }

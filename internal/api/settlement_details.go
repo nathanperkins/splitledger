@@ -168,10 +168,11 @@ func (s *server) handleGetSettlementCheckpointDetail(ctx context.Context, in *ge
 		cpByID := make(map[string]sqlc.UserCheckpoint, len(userCPs))
 		for _, other := range userCPs {
 			cpByID[other.ID] = other
-			if other.Seq == cp.Seq-1 {
+			switch other.Seq {
+			case cp.Seq - 1:
 				prevCPID = other.ID
 				prevSettledDate = other.SettledDate
-			} else if other.Seq == cp.Seq+1 {
+			case cp.Seq + 1:
 				nextCPID = other.ID
 			}
 		}

@@ -302,14 +302,11 @@ func (s *server) handleSuggestTags(ctx context.Context, in *tagSuggestInput) (*t
 	payee := strings.TrimSpace(in.Payee)
 	desc := strings.TrimSpace(in.Description)
 	history := buildMerchantHistory(exps)
-	tags, icon := ledger.SuggestTags(expenseMatchKey(payee, desc), history)
+	tags, _ := ledger.SuggestTags(expenseMatchKey(payee, desc), history)
 	if len(tags) == 0 && payee != "" && desc != "" {
-		descTags, descIcon := ledger.SuggestTags(desc, history)
+		descTags, _ := ledger.SuggestTags(desc, history)
 		if len(descTags) > 0 {
 			tags = descTags
-		}
-		if icon == "" || icon == "🧾" {
-			icon = descIcon
 		}
 	}
 	if tags == nil {
@@ -319,6 +316,7 @@ func (s *server) handleSuggestTags(ctx context.Context, in *tagSuggestInput) (*t
 	groupCategoryIcons := parseGroupCategoryIconsJSON(group.CategoryIconsJson, groupCats)
 	category, catIcon := ledger.SuggestCategoryFromFields(payee, desc, tags, buildCategoryHistory(exps), groupCats)
 	tags = ledger.FilterCategoryDuplicateTags(tags, category)
+	var icon string
 	if catIcon != "" && catIcon != "🧾" && catIcon != ledger.DefaultCategoryIcon(category) {
 		icon = catIcon
 	} else {

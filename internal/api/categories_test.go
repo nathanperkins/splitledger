@@ -739,7 +739,11 @@ func TestRecurringAndImportDraftCategories(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse request failed: %v", err)
 	}
-	defer parseResp.Body.Close()
+	defer func() {
+		if err := parseResp.Body.Close(); err != nil {
+			t.Errorf("close parse response body: %v", err)
+		}
+	}()
 	if parseResp.StatusCode != http.StatusCreated {
 		t.Fatalf("parse CSV status = %d, want 201", parseResp.StatusCode)
 	}

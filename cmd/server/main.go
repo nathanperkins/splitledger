@@ -496,8 +496,6 @@ func writeOpenAPI(targetPath string, spec any) error {
 
 type mcpConfig = api.MCPConfig
 
-const defaultMCPHistoryDays = api.DefaultMCPHistoryDays
-
 func resolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays string, oauthCfg auth.OAuthConfig) (mcpConfig, error) {
 	return api.ResolveMCPConfig(env, rawEnabled, rawPublicURL, rawHistoryDays, oauthCfg)
 }

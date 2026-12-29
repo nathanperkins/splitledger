@@ -1607,14 +1607,13 @@ func TestImports_BatchActivityLogGroupingAndPerItemHistory(t *testing.T) {
 	}
 	var wantExpenseTotal int64
 	for i := 0; i < 54; i++ {
-		date := "2024-05-10"
-		amt := int64(2500)
-		desc := fmt.Sprintf("Coffee Run %02d", i)
-		if i == 0 {
+		date, amt, desc := "2024-05-10", int64(2500), fmt.Sprintf("Coffee Run %02d", i)
+		switch i {
+		case 0:
 			date = "2023-06-15"
 			amt = 123456 // $1,234.56 to verify comma grouping in synthesized history
 			desc = "Big Grocery Haul"
-		} else if i == 53 {
+		case 53:
 			date = "2026-12-01"
 		}
 		wantExpenseTotal += amt

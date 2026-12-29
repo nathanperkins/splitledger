@@ -897,24 +897,6 @@ func (sc *scenarioContext) thenExpenseCanonicalCurrencyAndMinor(wantCurr string,
 	return nil
 }
 
-func (sc *scenarioContext) thenExpenseSplitsTotalExact(amtRaw string) error {
-	if sc.lastExpense == nil {
-		return fmt.Errorf("no expense recorded")
-	}
-	_, want, err := parseCurrencyMinor(amtRaw)
-	if err != nil {
-		return err
-	}
-	var sum int64
-	for _, sp := range sc.lastExpense.Splits {
-		sum += sp.OwedMinor
-	}
-	if sum != want {
-		return fmt.Errorf("splits sum = %d, want %d", sum, want)
-	}
-	return nil
-}
-
 func (sc *scenarioContext) thenFXGroupNetBalancesSumTo(groupName, amtRaw string) error {
 	gid, ok := sc.groupsByName[groupName]
 	if !ok {

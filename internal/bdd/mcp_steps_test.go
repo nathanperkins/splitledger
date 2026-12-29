@@ -80,9 +80,6 @@ type mcpScenarioState struct {
 	lastRefreshToken      string
 	priorAccessToken      string
 	priorRefreshToken     string
-	lastPendingAuthID     string
-	lastCSRFToken         string
-	lastCSRFCookie        *http.Cookie
 	lastSessionCookie     *http.Cookie
 	lastTool              mcpToolCallResult
 	lastTools             []mcpToolListEntry
@@ -91,7 +88,6 @@ type mcpScenarioState struct {
 	lastAuthSrvMeta       map[string]any
 	lastExpenseID         string
 	lastExpenseURL        string
-	lastRecurringID       string
 	lastItemIDs           map[string]string
 	lastExpenseMonth      string
 	lastExpenseTitle      string
@@ -101,7 +97,6 @@ type mcpScenarioState struct {
 	agentExpenseName      string
 	agentClientName       string
 	agentGrantID          string
-	secondExpenseID       string
 	pendingSettlementDays int
 	lastTargetGroupID     string
 }
@@ -2059,7 +2054,7 @@ func (sc *scenarioContext) givenOpenAndPreSettlementExpenses(groupName, openDesc
 	if settleDays <= 0 {
 		return fmt.Errorf("expected pendingSettlementDays > 0 before seeding pre-settlement/open-cycle expenses")
 	}
-	if !(oldDays > settleDays && settleDays > openDays) {
+	if oldDays <= settleDays || settleDays <= openDays {
 		return fmt.Errorf("expected oldDays (%d) > settleDays (%d) > openDays (%d)", oldDays, settleDays, openDays)
 	}
 	if _, err := sc.seedDatedExpense(gid, alex.ID, oldDesc, daysAgoISO(oldDays), 2500, nil, ""); err != nil {
