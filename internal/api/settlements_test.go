@@ -436,9 +436,10 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	}
 	var alexC1ID, samC1ID string
 	for _, cp := range c1Resp.NewCheckpoints {
-		if cp.UserID == h.alex.ID {
+		switch cp.UserID {
+		case h.alex.ID:
 			alexC1ID = cp.ID
-		} else if cp.UserID == h.sam.ID {
+		case h.sam.ID:
 			samC1ID = cp.ID
 		}
 	}
@@ -447,9 +448,7 @@ func TestGetSettlementCheckpointDetail(t *testing.T) {
 	}
 
 	// Post-C1 edit to Bistro Dinner ($100 -> $120 -> +$10 adjustment for Alex, -$10 for Sam).
-	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, dinner.ID), map[string]any{
-		"amount_minor": 12000,
-	}, alexCookie)
+	rec = h.doJSON(t, http.MethodPatch, fmt.Sprintf("/api/groups/%s/expenses/%s", g.ID, dinner.ID), map[string]any{"amount_minor": 12000}, alexCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("patch dinner = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}

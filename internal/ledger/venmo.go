@@ -30,7 +30,7 @@ func BuildVenmoLinks(recipientHandle string, amountMinor int64, note string) (Ve
 		return VenmoLinks{}, fmt.Errorf("invalid Venmo handle %q: must match ^[A-Za-z0-9_-]+$", recipientHandle)
 	}
 	if amountMinor <= 0 {
-		return VenmoLinks{}, fmt.Errorf("Venmo amount must be positive, got %d", amountMinor)
+		return VenmoLinks{}, fmt.Errorf("invalid Venmo amount: must be positive, got %d", amountMinor)
 	}
 
 	resolvedNote := strings.TrimSpace(note)

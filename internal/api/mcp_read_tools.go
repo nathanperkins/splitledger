@@ -808,7 +808,8 @@ func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr, filterCategory 
 			matchedMinor = item.AmountMinor
 		}
 
-		if item.ItemType == "expense" {
+		switch item.ItemType {
+		case "expense":
 			expenseCount++
 			grossMinor += matchedMinor
 			for _, sl := range itemSlices {
@@ -816,11 +817,10 @@ func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr, filterCategory 
 				ce.count++
 				ce.totalMinor += sl.AmountMinor
 			}
-
 			pe := ensurePayer(item.PaidByUserID, item.PaidByName)
 			pe.count++
 			pe.totalMinor += matchedMinor
-		} else if item.ItemType == "refund" {
+		case "refund":
 			refundCount++
 			if item.Status == string(ledger.RefundPending) {
 				pendingRefundsMinor += matchedMinor

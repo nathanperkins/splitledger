@@ -94,25 +94,23 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
 			t.Fatalf("write tool %q expected openWorldHint=false", tool.Name)
 		}
-		if tool.Name == "restore_expenses" {
+		switch tool.Name {
+		case "restore_expenses":
 			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
 				t.Fatalf("restore_expenses expected destructiveHint=false")
 			}
 			if !tool.Annotations.IdempotentHint {
 				t.Fatalf("restore_expenses expected idempotentHint=true")
 			}
-		} else if tool.Name == "update_group_categories" ||
-			tool.Name == "merge_tags" ||
-			tool.Name == "update_recurring_bills" ||
-			tool.Name == "link_expenses_to_recurring_bill" ||
-			tool.Name == "unlink_expenses_from_recurring_bill" {
+		case "update_group_categories", "merge_tags", "update_recurring_bills",
+			"link_expenses_to_recurring_bill", "unlink_expenses_from_recurring_bill":
 			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
 				t.Fatalf("%s expected destructiveHint=true", tool.Name)
 			}
 			if !tool.Annotations.IdempotentHint {
 				t.Fatalf("%s expected idempotentHint=true", tool.Name)
 			}
-		} else {
+		default:
 			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
 				t.Fatalf("write tool %q expected destructiveHint=true", tool.Name)
 			}

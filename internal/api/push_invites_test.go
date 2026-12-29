@@ -753,7 +753,7 @@ func TestGroupInvitesSecurityConcurrencyAndRateLimit(t *testing.T) {
 	}
 
 	// Reopening used invite shows status="used" and replay returns 409.
-	resp, body = env.do(t, http.MethodGet, "/api/invites/"+created.Token, nil, env.jordan.ID)
+	_, body = env.do(t, http.MethodGet, "/api/invites/"+created.Token, nil, env.jordan.ID)
 	_ = json.Unmarshal(body, &preview)
 	if preview.Status != "used" {
 		t.Fatalf("expected used status after accept, got %+v", preview)
@@ -764,14 +764,14 @@ func TestGroupInvitesSecurityConcurrencyAndRateLimit(t *testing.T) {
 	}
 
 	// Expired invite returns status="expired" and accept returns 410.
-	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/invites", env.group.ID), nil, env.alex.ID)
+	_, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/invites", env.group.ID), nil, env.alex.ID)
 	var expInv api.GroupInviteCreatedDTO
 	_ = json.Unmarshal(body, &expInv)
 	past := time.Now().UTC().Add(-time.Hour).Format(db.FixedWidthRFC3339Layout)
 	if _, err := env.sqlDB.ExecContext(ctx, `UPDATE group_invites SET expires_at = ? WHERE id = ?`, past, expInv.ID); err != nil {
 		t.Fatalf("backdate invite: %v", err)
 	}
-	resp, body = env.do(t, http.MethodGet, "/api/invites/"+expInv.Token, nil, env.jordan.ID)
+	_, body = env.do(t, http.MethodGet, "/api/invites/"+expInv.Token, nil, env.jordan.ID)
 	_ = json.Unmarshal(body, &preview)
 	if preview.Status != "expired" {
 		t.Fatalf("expected expired status, got %+v", preview)
@@ -782,7 +782,7 @@ func TestGroupInvitesSecurityConcurrencyAndRateLimit(t *testing.T) {
 	}
 
 	// Revoked invite returns status="revoked" and accept returns 410.
-	resp, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/invites", env.group.ID), nil, env.alex.ID)
+	_, body = env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/invites", env.group.ID), nil, env.alex.ID)
 	var revInv api.GroupInviteCreatedDTO
 	_ = json.Unmarshal(body, &revInv)
 	if _, err := env.q.RevokeGroupInvite(ctx, sqlc.RevokeGroupInviteParams{
@@ -792,7 +792,7 @@ func TestGroupInvitesSecurityConcurrencyAndRateLimit(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("revoke invite: %v", err)
 	}
-	resp, body = env.do(t, http.MethodGet, "/api/invites/"+revInv.Token, nil, env.jordan.ID)
+	_, body = env.do(t, http.MethodGet, "/api/invites/"+revInv.Token, nil, env.jordan.ID)
 	_ = json.Unmarshal(body, &preview)
 	if preview.Status != "revoked" {
 		t.Fatalf("expected revoked status, got %+v", preview)

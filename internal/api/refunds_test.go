@@ -465,7 +465,7 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 	kettleID := decExp.Items[0].ID
 
 	// Soft-deleted expense refund rejected with 409.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description": "Deleted", "expense_date": "2026-12-03", "amount_minor": 500, "paid_by_user_id": alex.ID,
 	})
 	var delExp ExpenseDetailDTO
@@ -504,7 +504,7 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 	}
 
 	// Verify Nov spending counts multi-tag Costco Bulk once in headline gross/net ($100), and under both tags.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-11", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-11", nil)
 	var novSpend SpendingSummaryDTO
 	_ = json.Unmarshal(body, &novSpend)
 	if novSpend.GrossSpendMinor != 10000 || novSpend.NetSpendMinor != 10000 || len(novSpend.ByTag) != 2 {
@@ -512,7 +512,7 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 	}
 
 	// Verify Dec spending: gross $50, confirmed refund $20, net $30, pending $50.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-12", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/spending?month=2026-12", nil)
 	var decSpend SpendingSummaryDTO
 	_ = json.Unmarshal(body, &decSpend)
 	if decSpend.GrossSpendMinor != 5000 || decSpend.ConfirmedRefundsMinor != 2000 || decSpend.NetSpendMinor != 3000 || decSpend.PendingRefundsMinor != 5000 {
@@ -534,23 +534,22 @@ func TestRefundAPI_SpendingRollupsAndQuantityConflicts(t *testing.T) {
 	// Concurrent create of 2 refunds for the single remaining kettle: strictly 1 succeeds, 1 fails 422!
 	var wg sync.WaitGroup
 	codes := make([]int, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
+	for i := range 2 {
+		wg.Go(func() {
 			r, _ := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+decExp.ID+"/refunds", map[string]any{
 				"refund_date": "2026-12-07", "mode": "items", "status": "confirmed",
 				"items": []map[string]any{{"expense_item_id": kettleID, "quantity": 1}},
 			})
-			codes[idx] = r.StatusCode
-		}(i)
+			codes[i] = r.StatusCode
+		})
 	}
 	wg.Wait()
 	created, rejected := 0, 0
 	for _, c := range codes {
-		if c == http.StatusCreated {
+		switch c {
+		case http.StatusCreated:
 			created++
-		} else if c == http.StatusUnprocessableEntity {
+		case http.StatusUnprocessableEntity:
 			rejected++
 		}
 	}
@@ -664,7 +663,7 @@ func TestRefundAPI_FullAndCrossModeGuards(t *testing.T) {
 	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
 
 	// Expense A: full refund blocks duplicate full and subsequent items refunds, sets remaining_quantity = 0.
-	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+	_, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "Full First",
 		"expense_date":    "2026-12-05",
 		"paid_by_user_id": alex.ID,
@@ -678,7 +677,7 @@ func TestRefundAPI_FullAndCrossModeGuards(t *testing.T) {
 	_ = json.Unmarshal(body, &expA)
 	toasterID := expA.Items[0].ID
 
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+expA.ID+"/refunds", map[string]any{
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+expA.ID+"/refunds", map[string]any{
 		"refund_date": "2026-12-06", "mode": "full", "status": "confirmed",
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -696,7 +695,7 @@ func TestRefundAPI_FullAndCrossModeGuards(t *testing.T) {
 	}
 
 	// refundable_items must show remaining_quantity == 0.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+expA.ID, nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gA+"/expenses/"+expA.ID, nil)
 	var expADetail ExpenseDetailDTO
 	_ = json.Unmarshal(body, &expADetail)
 	if expADetail.RefundableItems[0].RemainingQuantity != 0 {
@@ -758,7 +757,7 @@ func TestRefundAPI_FullAndCrossModeGuards(t *testing.T) {
 func TestRefundAPI_DeletedParentGuards(t *testing.T) {
 	ts, sessions, _, alex, sam, _, gA, _ := setupRefundAPITest(t)
 
-	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
+	_, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses", map[string]any{
 		"description":     "Order",
 		"expense_date":    "2026-12-05",
 		"amount_minor":    5000,
@@ -769,7 +768,7 @@ func TestRefundAPI_DeletedParentGuards(t *testing.T) {
 	var exp ExpenseDetailDTO
 	_ = json.Unmarshal(body, &exp)
 
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
+	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/expenses/"+exp.ID+"/refunds", map[string]any{
 		"refund_date": "2026-12-06", "mode": "proportional", "status": "pending", "amount_minor": 1000,
 	})
 	if resp.StatusCode != http.StatusCreated {
@@ -2579,13 +2578,13 @@ func TestSpendingUntaggedBucketAndFilter(t *testing.T) {
 	}
 
 	// 7. Tagged-only month has has_untagged=false and empty untagged filter result.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-10", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-10", nil)
 	var octSum SpendingSummaryDTO
 	_ = json.Unmarshal(body, &octSum)
 	if octSum.HasUntagged || len(octSum.ByTag) != 1 || octSum.ByTag[0].Untagged {
 		t.Fatalf("expected no untagged in Oct: %+v", octSum)
 	}
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-10&untagged=true", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-10&untagged=true", nil)
 	var octUnt SpendingSummaryDTO
 	_ = json.Unmarshal(body, &octUnt)
 	if octUnt.NetSpendMinor != 0 || len(octUnt.ByTag) != 0 || octUnt.HasUntagged {
@@ -2593,7 +2592,7 @@ func TestSpendingUntaggedBucketAndFilter(t *testing.T) {
 	}
 
 	// 8. involved_only=true scopes has_untagged to caller involvement.
-	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-09&involved_only=true", nil)
+	_, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-09&involved_only=true", nil)
 	var sepInv SpendingSummaryDTO
 	_ = json.Unmarshal(body, &sepInv)
 	if sepInv.HasUntagged || len(sepInv.ByTag) != 1 || sepInv.ByTag[0].Tag != "sep-tag" {

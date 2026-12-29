@@ -378,22 +378,14 @@ func (s *server) mcpListActivityEvents(ctx context.Context, _ *mcp.CallToolReque
 				return isActivityTimestampInWindow(l.CreatedAt, win)
 
 			case "recurring":
-				if act == "recurring_linked" || act == "recurring_unlinked" {
-					ids, ok := extractExpenseIDsFromActivityJSON(l.AfterJson.String)
+				ids, ok := extractExpenseIDsFromActivityJSON(l.AfterJson.String)
+				if act == "recurring_linked" || act == "recurring_unlinked" || (act == "recurring_created" && ok) {
 					if !ok {
 						return false
 					}
 					for _, eid := range ids {
 						if !expVisibleByID[eid] {
 							return false
-						}
-					}
-				} else if act == "recurring_created" {
-					if ids, ok := extractExpenseIDsFromActivityJSON(l.AfterJson.String); ok {
-						for _, eid := range ids {
-							if !expVisibleByID[eid] {
-								return false
-							}
 						}
 					}
 				}
