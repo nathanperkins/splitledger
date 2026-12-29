@@ -39,8 +39,11 @@ const sampleUser: UserDTO = {
   email: 'alex@example.com',
   venmo_handle: 'alex',
   avatar_url: '',
+  avatar_color: '',
+  avatar_emoji: '',
+  avatar_photo_url: '',
   is_admin: false,
-  is_placeholder: false,
+  is_stub: false,
   created_at: '2026-01-01T00:00:00Z',
 };
 

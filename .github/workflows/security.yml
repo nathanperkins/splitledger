@@ -53,7 +53,10 @@ jobs:
             go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-vuln-
 
       - name: Run govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck ./...
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          govulncheck ./...
 
       - name: Save Go module cache (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'

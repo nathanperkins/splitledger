@@ -64,6 +64,14 @@ type Attachment struct {
 	CreatedAt   string `json:"created_at"`
 }
 
+type BudgetAlertEvent struct {
+	GroupID      string `json:"group_id"`
+	Month        string `json:"month"`
+	ScopeKey     string `json:"scope_key"`
+	ThresholdPct int64  `json:"threshold_pct"`
+	SentAt       string `json:"sent_at"`
+}
+
 type Expense struct {
 	ID                  string         `json:"id"`
 	GroupID             string         `json:"group_id"`
@@ -92,6 +100,13 @@ type Expense struct {
 	FxRate              sql.NullString `json:"fx_rate"`
 	FxRateDate          sql.NullString `json:"fx_rate_date"`
 	FxSource            string         `json:"fx_source"`
+}
+
+type ExpenseAttachment struct {
+	ExpenseID     string `json:"expense_id"`
+	AttachmentUri string `json:"attachment_uri"`
+	Position      int64  `json:"position"`
+	CreatedAt     string `json:"created_at"`
 }
 
 type ExpenseComment struct {
@@ -162,6 +177,16 @@ type Group struct {
 	CategoryIconsJson      string `json:"category_icons_json"`
 }
 
+type GroupBudget struct {
+	GroupID         string `json:"group_id"`
+	ScopeKey        string `json:"scope_key"`
+	Category        string `json:"category"`
+	TargetMinor     int64  `json:"target_minor"`
+	AlertsEnabled   int64  `json:"alerts_enabled"`
+	UpdatedByUserID string `json:"updated_by_user_id"`
+	UpdatedAt       string `json:"updated_at"`
+}
+
 type GroupInvite struct {
 	ID         string         `json:"id"`
 	GroupID    string         `json:"group_id"`
@@ -179,6 +204,15 @@ type GroupMember struct {
 	UserID   string `json:"user_id"`
 	Role     string `json:"role"`
 	JoinedAt string `json:"joined_at"`
+}
+
+type IdempotencyKey struct {
+	UserID     string `json:"user_id"`
+	GroupID    string `json:"group_id"`
+	Scope      string `json:"scope"`
+	Key        string `json:"key"`
+	ResourceID string `json:"resource_id"`
+	CreatedAt  string `json:"created_at"`
 }
 
 type ImportDraft struct {
@@ -319,6 +353,30 @@ type Reaction struct {
 	UserID     string `json:"user_id"`
 	Emoji      string `json:"emoji"`
 	CreatedAt  string `json:"created_at"`
+}
+
+type ReconciliationFinding struct {
+	Fingerprint     string         `json:"fingerprint"`
+	CheckName       string         `json:"check_name"`
+	Severity        string         `json:"severity"`
+	GroupID         sql.NullString `json:"group_id"`
+	EntityID        sql.NullString `json:"entity_id"`
+	Summary         string         `json:"summary"`
+	ExpectedMinor   sql.NullInt64  `json:"expected_minor"`
+	ActualMinor     sql.NullInt64  `json:"actual_minor"`
+	FirstSeenAt     string         `json:"first_seen_at"`
+	LastSeenAt      string         `json:"last_seen_at"`
+	AlertedSeverity sql.NullString `json:"alerted_severity"`
+}
+
+type ReconciliationState struct {
+	ID            int64          `json:"id"`
+	LastRunAt     sql.NullString `json:"last_run_at"`
+	DurationMs    int64          `json:"duration_ms"`
+	Status        string         `json:"status"`
+	ChecksJson    string         `json:"checks_json"`
+	TotalFindings int64          `json:"total_findings"`
+	LastAlertAt   sql.NullString `json:"last_alert_at"`
 }
 
 type RecurringRule struct {

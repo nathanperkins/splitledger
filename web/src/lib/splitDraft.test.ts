@@ -16,10 +16,26 @@ import {
   type GroupDefaultSplitSpec,
 } from './splitDraft.ts';
 
+function makeMember(id: string, name: string, email: string): GroupMemberDTO {
+  return {
+    id,
+    name,
+    email,
+    role: 'member',
+    is_stub: false,
+    joined_at: '2026-01-01T00:00:00Z',
+    avatar_url: '',
+    avatar_color: '',
+    avatar_emoji: '',
+    avatar_photo_url: '',
+    venmo_handle: '',
+  };
+}
+
 const MEMBERS: GroupMemberDTO[] = [
-  { id: 'u1', name: 'Alex', email: 'alex@example.com' },
-  { id: 'u2', name: 'Jordan', email: 'jordan@example.com' },
-  { id: 'u3', name: 'Sam', email: 'sam@example.com' },
+  makeMember('u1', 'Alex', 'alex@example.com'),
+  makeMember('u2', 'Jordan', 'jordan@example.com'),
+  makeMember('u3', 'Sam', 'sam@example.com'),
 ];
 
 describe('group default split helpers (#321)', () => {

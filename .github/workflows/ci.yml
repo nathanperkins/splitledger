@@ -88,6 +88,17 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+      - name: Check sqlc generated code freshness
+        run: |
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          sqlc diff
+
+      - name: Check OpenAPI spec freshness
+        run: |
+          go run ./cmd/server --export-openapi api/openapi.json
+          git diff --exit-code api/openapi.json
+
       - name: Build Go packages
         run: go build ./...
 
@@ -192,6 +203,12 @@ jobs:
       - name: Install frontend dependencies
         working-directory: web
         run: pnpm install --frozen-lockfile
+
+      - name: Check generated API types freshness
+        working-directory: web
+        run: |
+          pnpm run codegen
+          git diff --exit-code src/api/schema.d.ts
 
       - name: Typecheck TypeScript
         working-directory: web
