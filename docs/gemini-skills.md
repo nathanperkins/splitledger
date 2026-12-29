@@ -140,7 +140,7 @@ Canonical file: [`docs/gemini-skills/splitledger-household-hygiene/SKILL.md`](./
 ```markdown
 Run a household hygiene triage across @SplitLedger:
 
-1. Call `list_groups` to get group IDs, currencies, categories, members, and web URLs, then call `get_group_summary` for net balances, `open_adjustments`, pending refunds in `recent_items` (`item_type: "refund"`, `status: "pending"`, factual `age_days`; capped by `limit`), and `mcp_window`. Optionally call `list_settlements` if reviewing recent settlements before undoing one.
+1. Call `list_groups` to get group IDs, currencies, categories, members, and web URLs, then call `get_group_summary` for net balances, `open_adjustments`, pending refunds in `recent_items` (`item_type: "refund"`, `status: "pending"`, factual `age_days`; capped by `limit`), and `mcp_window`. Optionally call `list_settlements` if reviewing recent settlements before undoing one (`delete_settlement`).
 2. Run focused `search_expenses` sweeps inside `mcp_window`:
    - `refund_status: "pending"` (highlight stale pending refunds by `age_days`; do not combine with `include_refunds: false` or `has_receipt`)
    - `untagged: true` (mutually exclusive with `tag`)
@@ -149,7 +149,7 @@ Run a household hygiene triage across @SplitLedger:
    - `recurring: false` (spot repeated charges that may need a recurring bill rule)
 3. Call `list_recurring_bills` for due/overdue bills (`is_due: true` or `status: "due"`) and the 30/60/90-day `upcoming_schedule` (flag `upcoming_schedule.has_truncated_rules` / `upcoming_schedule.truncated_rule_ids` if present), plus `list_linkable_recurring_expenses` (`group_id`, required `rule_id`, optional `query`/`limit`) per active rule for unlinked past charges.
 4. Call `list_suggestions` (`group_id`) to spot near-duplicate or inconsistent tags (`tags` includes in-window expenses plus active recurring rules) suitable for `merge_tags`.
-5. Group findings into **Needs attention**, **Quick cleanups**, and **Nice to have**, explaining why each matters. Propose concrete batch actions (`update_expenses`, `update_refunds`, `link_expenses_to_recurring_bill`, `create_recurring_bills`, `confirm_recurring_bill` requiring `expected_run_date`, `merge_tags`) and wait for explicit confirmation before calling any write tool — clearly warning that `merge_tags` runs **group-wide** (not just inside `mcp_window`) and returns aggregate counts only (`updated_expenses`, `updated_recurring_rules`, `scope: "group_wide"`). Always check `isError`, top-level `status`, and (for batch tools) `summary` after writes; for read-only connections, output a copy-ready checklist with SplitLedger `url`s.
+5. Group findings into **Needs attention**, **Quick cleanups**, and **Nice to have**, explaining why each matters. Propose concrete batch actions (`update_expenses`, `update_refunds`, `link_expenses_to_recurring_bill`, `create_recurring_bills`, `confirm_recurring_bill` requiring `expected_run_date`, `skip_recurring_bill`, `merge_tags`) and wait for explicit confirmation before calling any write tool — clearly warning that `merge_tags` runs **group-wide** (not just inside `mcp_window`) and returns aggregate counts only (`updated_expenses`, `updated_recurring_rules`, `scope: "group_wide"`). Always check `isError`, top-level `status`, and (for batch tools) `summary` after writes; for read-only connections, output a copy-ready checklist with SplitLedger `url`s.
 ```
 
 ### 4.6 Monthly Closeout & Subscription Review

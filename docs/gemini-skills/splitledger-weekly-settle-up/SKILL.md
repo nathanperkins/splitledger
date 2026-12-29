@@ -25,7 +25,7 @@ Run a concise weekly settle-up review using `@SplitLedger` MCP tools.
 
 4. **Check for due / unconfirmed recurring bills**
    - Highlight any rule in `list_recurring_bills` where `is_due` is `true` or `status == "due"`, showing `payee`, `amount_formatted`, `next_run_date`, `paid_by_name`, and the rule `url`.
-   - If `ledger:write` tools (`confirm_recurring_bill` / `record_settlement`) are available, ask for explicit confirmation before calling them; for read-only connections, share the rule/group URL so the user can confirm or settle in the SplitLedger web app.
+   - If `ledger:write` tools (`confirm_recurring_bill` / `skip_recurring_bill` / `record_settlement`) are available, ask for explicit confirmation before calling them; for read-only connections, share the rule/group URL so the user can confirm, skip, or settle in the SplitLedger web app.
 
 ## Response Format
 

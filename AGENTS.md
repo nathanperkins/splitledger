@@ -59,7 +59,7 @@ Prefer fast targeted checks while iterating, then run full gates before wrapping
 ## 5. Living Specs & `scripts/check_specs.py`
 
 - Behavior changes start as diffs to `docs/specs/*.md` and `specs/*.feature` alongside implementation.
-- `python3 scripts/check_specs.py` validates every `specs/*.feature` file (Gherkin headers, step prefixes, uniform table columns) and checks `README.md`, `docs/**/*.md`, and `specs/**/*.md` for broken relative links and forbidden local filesystem paths (`file://`, `/home/`, `/Users/`, Windows drive paths) outside inline backticks.
+- `python3 scripts/check_specs.py` validates every `specs/*.feature` file (Gherkin headers, step prefixes, uniform table columns, and tag inheritance), verifies `docs/gemini-skills/*/SKILL.md` vs `docs/gemini-skills.md` parity, and checks root `*.md`, `docs/**/*.md`, `specs/**/*.md`, and `deploy/**/*.md` for broken relative links, `#section` fragment anchors, and forbidden local filesystem paths (`file://`, `/home/`, `/Users/`, Windows drive paths) outside inline backticks.
 - Keep living spec counts and descriptions aligned with code (e.g., `/mcp` currently exposes **35 curated tools: 16 read + 19 write**).
 
 ## 6. Refactoring & Modularity Awareness
