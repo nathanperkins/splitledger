@@ -3,46 +3,11 @@
 
 from __future__ import annotations
 
-import argparse
-import os
 import pathlib
-import socket
-import subprocess
-import tempfile
-import time
-import urllib.request
 
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-BINARY = ROOT / "bin" / "splitledger"
-
-
-def find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-def wait_for_health(base_url: str, timeout_s: float = 15.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    last_err: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(f"{base_url}/api/health", timeout=2) as resp:
-                if resp.status == 200:
-                    return
-        except Exception as err:  # noqa: BLE001
-            last_err = err
-            time.sleep(0.15)
-    raise RuntimeError(f"Server did not become healthy at {base_url}: {last_err}")
-
-
-def maybe_shot(page: Page, shot_dir: pathlib.Path | None, filename: str) -> None:
-    if shot_dir is None:
-        return
-    shot_dir.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(shot_dir / filename), full_page=False)
+from harness import maybe_shot, parse_screenshots_arg, run_server
 
 
 def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
@@ -216,40 +181,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--screenshots-dir", type=pathlib.Path, default=None)
-    args = parser.parse_args()
-
-    if not BINARY.exists():
-        raise SystemExit(f"Missing binary at {BINARY}; run go build -o bin/splitledger ./cmd/server")
-
-    with tempfile.TemporaryDirectory(prefix="splitledger-e2e-offline-") as tmp:
-        tmp_path = pathlib.Path(tmp)
-        port = find_free_port()
-        base_url = f"http://127.0.0.1:{port}"
-        env = os.environ.copy()
-        env.update(
-            {
-                "PORT": str(port),
-                "ENV": "test",
-                "DEV_AUTH": "true",
-                "DATABASE_PATH": str(tmp_path / "test.db"),
-                "ATTACHMENTS_DIR": str(tmp_path / "attachments"),
-                "SESSION_SECRET": "e2e-test-session-secret-0123456789abcdef",
-                "GEMINI_API_KEY": "",
-                "PUBLIC_URL": base_url,
-            }
-        )
-        proc = subprocess.Popen([str(BINARY)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        try:
-            wait_for_health(base_url)
-            run_tests(base_url, args.screenshots_dir)
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+    shot_dir = parse_screenshots_arg()
+    with run_server(
+        temp_prefix="splitledger-e2e-offline-",
+        db_name="test.db",
+        env_mode="test",
+        extra_env=lambda base_url: {"PUBLIC_URL": base_url},
+    ) as srv:
+        run_tests(srv.base_url, shot_dir)
 
 
 if __name__ == "__main__":

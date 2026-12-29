@@ -1,6 +1,14 @@
 {
+  "schema_version": 1,
+  "metrics": {
+    "e2e_wait_for_timeout_calls": 12,
+    "internal_api_prod_files": 42,
+    "internal_api_prod_lines": 50522,
+    "internal_api_raw_sql_calls": 187,
+    "internal_api_status_err_blocks": 77,
+    "web_components_flat_files": 48
+  },
   "file_line_ceilings": {
-    "e2e/test_phase2_recurring_export.py": 675,
     "internal/api/auth_groups_test.go": 1525,
     "internal/api/convert_refund.go": 1828,
     "internal/api/convert_refund_test.go": 1272,
@@ -71,14 +79,5 @@
     },
     "web/src/lib/splitDraft.ts": 1005,
     "web/src/styles/app.css": 10004
-  },
-  "metrics": {
-    "e2e_wait_for_timeout_calls": 12,
-    "internal_api_prod_files": 42,
-    "internal_api_prod_lines": 50522,
-    "internal_api_raw_sql_calls": 187,
-    "internal_api_status_err_blocks": 77,
-    "web_components_flat_files": 48
-  },
-  "schema_version": 1
+  }
 }

@@ -3,46 +3,11 @@
 
 from __future__ import annotations
 
-import argparse
-import os
 import pathlib
-import socket
-import subprocess
-import tempfile
-import time
-import urllib.request
 
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-BINARY = ROOT / "bin" / "splitledger"
-
-
-def find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-def wait_for_health(base_url: str, timeout_s: float = 15.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    last_err: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(f"{base_url}/api/health", timeout=2) as resp:
-                if resp.status == 200:
-                    return
-        except Exception as err:  # noqa: BLE001
-            last_err = err
-            time.sleep(0.15)
-    raise RuntimeError(f"Server did not become healthy at {base_url}: {last_err}")
-
-
-def maybe_shot(page: Page, shot_dir: pathlib.Path | None, filename: str) -> None:
-    if shot_dir is None:
-        return
-    shot_dir.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(shot_dir / filename), full_page=False)
+from harness import ROOT, maybe_shot, parse_screenshots_arg, run_server
 
 
 def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
@@ -183,39 +148,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--screenshots-dir", type=pathlib.Path, default=None)
-    args = parser.parse_args()
-
-    if not BINARY.exists():
-        raise SystemExit(f"Missing binary {BINARY}; run go build -o bin/splitledger ./cmd/server first.")
-
-    port = find_free_port()
-    base_url = f"http://127.0.0.1:{port}"
-    with tempfile.TemporaryDirectory() as tmpdir:
-        db_path = os.path.join(tmpdir, "test.db")
-        env = os.environ.copy()
-        env.update(
-            {
-                "PORT": str(port),
-                "DATABASE_PATH": db_path,
-                "DEV_AUTH": "true",
-                "SESSION_SECRET": "test-secret-key-32-bytes-minimum!",
-                "STATIC_DIR": str(ROOT / "web" / "dist"),
-            }
-        )
-        proc = subprocess.Popen([str(BINARY)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        try:
-            wait_for_health(base_url)
-            run_tests(base_url, args.screenshots_dir)
-            print("PASS: test_monthly_budgets_ui.py")
-            return 0
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+    shot_dir = parse_screenshots_arg()
+    with run_server(
+        db_name="test.db",
+        extra_env={"STATIC_DIR": str(ROOT / "web" / "dist")},
+    ) as srv:
+        run_tests(srv.base_url, shot_dir)
+        print("PASS: test_monthly_budgets_ui.py")
+        return 0
 
 
 if __name__ == "__main__":
