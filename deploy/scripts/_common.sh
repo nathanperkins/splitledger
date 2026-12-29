@@ -4,6 +4,7 @@
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TF_DIR="${TF_DIR:-${REPO_ROOT}/deploy/terraform}"
 REMOTE_DIR="/opt/splitledger"
+# shellcheck disable=SC2034 # Sourced by verify.sh and vm.sh
 REMOTE_COMPOSE="sudo docker compose -f ${REMOTE_DIR}/docker-compose.yml --env-file ${REMOTE_DIR}/splitledger.env"
 
 require_cmd() {

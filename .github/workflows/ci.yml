@@ -34,16 +34,35 @@ jobs:
       - name: Run hygiene linter unit tests
         run: python3 -B -m unittest scripts/test_check_hygiene.py
 
-      - name: Check workflow YAML syntax
+      - name: Check workflow and Taskfile YAML syntax
         run: |
           ruby -ryaml -e '
             files = Dir.glob(".github/workflows/*.{yml,yaml}").sort
             files << ".github/dependabot.yml" if File.exist?(".github/dependabot.yml")
+            files << "Taskfile.yml" if File.exist?("Taskfile.yml")
             files.each do |f|
               YAML.safe_load(File.read(f), aliases: true)
               puts "OK: #{f}"
             end
           '
+
+      - name: Run ShellCheck on deploy scripts
+        run: shellcheck -x -P deploy/scripts deploy/entrypoint.sh deploy/scripts/*.sh deploy/terraform/bootstrap.sh
+
+      - name: Run Ruff on Python scripts and E2E tests
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+        with:
+          version: '0.17.5'
+          args: check --isolated --select E4,E7,E9,F,B
+          src: scripts e2e
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive -diff deploy/terraform
 
   backend-go:
     name: Backend (Go)
@@ -74,7 +93,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.GOCACHE }}
-          key: go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-std-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-std-${{ hashFiles('go.mod', 'go.sum') }}-${{ hashFiles('internal/**/*.go', 'cmd/**/*.go', 'internal/db/migrations/*.sql', 'internal/api/mcp_ui/*.html') }}
           restore-keys: |
             go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-std-${{ hashFiles('go.mod', 'go.sum') }}-
             go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-std-
@@ -107,8 +126,23 @@ jobs:
 
       - name: Run Go tests (unit, property, and Godog BDD)
         run: |
-          go test -count=1 ./...
-          go test -race -count=1 ./internal/auth ./internal/ledger ./internal/push ./internal/receipt ./internal/statement ./internal/storage
+          raced_pkgs=(
+            ./internal/auth
+            ./internal/ledger
+            ./internal/push
+            ./internal/receipt
+            ./internal/statement
+            ./internal/storage
+            ./internal/api
+          )
+          mod_path="$(go list -m)"
+          raced_full="$(printf '%s\n' "${raced_pkgs[@]}" | sed "s|^\.|${mod_path}|")"
+          all_pkgs="$(go list ./...)"
+          mapfile -t other_pkgs < <(printf '%s\n' "$all_pkgs" | grep -vxF "$raced_full" || true)
+          go test -race -count=1 "${raced_pkgs[@]}"
+          if [ "${#other_pkgs[@]}" -gt 0 ]; then
+            go test -count=1 "${other_pkgs[@]}"
+          fi
 
       - name: Save Go module cache (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
@@ -154,7 +188,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.GOCACHE }}
-          key: go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-race-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-race-${{ hashFiles('go.mod', 'go.sum') }}-${{ hashFiles('internal/**/*.go', 'cmd/**/*.go', 'internal/db/migrations/*.sql', 'internal/api/mcp_ui/*.html') }}
           restore-keys: |
             go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-race-${{ hashFiles('go.mod', 'go.sum') }}-
             go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-race-

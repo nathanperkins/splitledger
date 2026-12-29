@@ -19,7 +19,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
-const testSessionSecret = "0123456789abcdef0123456789abcdef"
+const testSessionSecret = "0123456789abcdef0123456789abcdef" //gitleaks:allow
 
 type testHarness struct {
 	router   *chi.Mux

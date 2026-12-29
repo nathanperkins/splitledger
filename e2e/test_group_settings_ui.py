@@ -51,19 +51,6 @@ def assert_single_row_tab_bar(page: Page, label: str) -> None:
     assert len(tops) == 1, f"{label}: tabs wrapped onto multiple rows: {info['rects']}"
 
 
-def maybe_shot(
-    page: Page,
-    shot_dir: pathlib.Path | None,
-    filename: str,
-    *,
-    full_page: bool = False,
-) -> None:
-    if shot_dir is None:
-        return
-    shot_dir.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(shot_dir / filename), full_page=full_page)
-
-
 def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
     console_errors: list[str] = []
     page_errors: list[str] = []
