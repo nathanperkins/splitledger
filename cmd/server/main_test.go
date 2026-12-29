@@ -246,6 +246,7 @@ func TestRunServerGracefulShutdown(t *testing.T) {
 
 		started := make(chan struct{})
 		release := make(chan struct{})
+		shutdownStarted := make(chan struct{})
 		srv := &http.Server{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				close(started)
@@ -254,6 +255,9 @@ func TestRunServerGracefulShutdown(t *testing.T) {
 				_, _ = w.Write([]byte("drained"))
 			}),
 		}
+		srv.RegisterOnShutdown(func() {
+			close(shutdownStarted)
+		})
 
 		ctx, cancel := context.WithCancel(context.Background())
 		serveErrCh := make(chan error, 1)
@@ -278,18 +282,30 @@ func TestRunServerGracefulShutdown(t *testing.T) {
 
 		<-started
 		cancel()
-		time.Sleep(50 * time.Millisecond)
+		startTimer := time.NewTimer(5 * time.Second)
+		defer startTimer.Stop()
+		select {
+		case <-shutdownStarted:
+		case err := <-serveErrCh:
+			close(release)
+			t.Fatalf("server exited before graceful shutdown began: %v", err)
+		case <-startTimer.C:
+			close(release)
+			t.Fatal("timed out waiting for graceful shutdown to begin")
+		}
 		close(release)
 
 		if err := <-respErrCh; err != nil {
 			t.Fatalf("in-flight request failed: %v", err)
 		}
+		drainTimer := time.NewTimer(5 * time.Second)
+		defer drainTimer.Stop()
 		select {
 		case err := <-serveErrCh:
 			if err != nil {
 				t.Fatalf("runServerWithListener returned error: %v", err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-drainTimer.C:
 			t.Fatal("timed out waiting for graceful shutdown")
 		}
 	})

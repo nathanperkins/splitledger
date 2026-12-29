@@ -696,13 +696,23 @@ func TestReconciliationWorkerLifecycle(t *testing.T) {
 		Guard:        h.guard,
 	})
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	pollCtx, pollCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer pollCancel()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
 		var count int
-		if err := h.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM reconciliation_state WHERE id = 1`).Scan(&count); err == nil && count == 1 {
+		if err := h.db.QueryRowContext(pollCtx, `SELECT COUNT(*) FROM reconciliation_state WHERE id = 1`).Scan(&count); err == nil && count == 1 {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-pollCtx.Done():
+			cancel()
+			wait()
+			t.Fatalf("worker did not persist reconciliation_state in time: %v", pollCtx.Err())
+		case <-ticker.C:
+		}
 	}
 
 	var status string

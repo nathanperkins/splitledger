@@ -212,8 +212,10 @@ func TestNotifyGroupBoundedConcurrencyAndPruning(t *testing.T) {
 		})
 	}
 	var inFlight, maxSeen atomic.Int32
+	reachedLimit := make(chan struct{})
+	var openOnce sync.Once
 	concSender := &stubSender{
-		fn: func(_ context.Context, _ Subscription, _ Message) error {
+		fn: func(ctx context.Context, _ Subscription, _ Message) error {
 			cur := inFlight.Add(1)
 			defer inFlight.Add(-1)
 			for {
@@ -222,7 +224,16 @@ func TestNotifyGroupBoundedConcurrencyAndPruning(t *testing.T) {
 					break
 				}
 			}
-			time.Sleep(25 * time.Millisecond)
+			if cur >= maxConcurrentFanOut {
+				openOnce.Do(func() { close(reachedLimit) })
+			}
+			timer := time.NewTimer(time.Second)
+			defer timer.Stop()
+			select {
+			case <-reachedLimit:
+			case <-ctx.Done():
+			case <-timer.C:
+			}
 			return nil
 		},
 	}

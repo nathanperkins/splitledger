@@ -182,14 +182,28 @@ func TestGetRateConcurrentDeduplication(t *testing.T) {
 			rates[idx], errs[idx] = svc.GetRate(ctx, "JPY", "USD", "2026-12-20")
 		}(i)
 	}
+	startTimer := time.NewTimer(5 * time.Second)
+	defer startTimer.Stop()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-startTimer.C:
 		closeGate()
 		wg.Wait()
 		t.Fatal("timed out waiting for first FX HTTP request to start")
 	}
-	time.Sleep(50 * time.Millisecond)
+	pollCtx, pollCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer pollCancel()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for fx.InflightWaiters(svc, "JPY", "USD", "2026-12-20") < n {
+		select {
+		case <-pollCtx.Done():
+			closeGate()
+			wg.Wait()
+			t.Fatalf("timed out waiting for %d coalesced waiters (got %d)", n, fx.InflightWaiters(svc, "JPY", "USD", "2026-12-20"))
+		case <-ticker.C:
+		}
+	}
 	closeGate()
 	wg.Wait()
 
