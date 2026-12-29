@@ -498,5 +498,9 @@ def main() -> None:
         print("OK: Splitwise JSON import Playwright E2E passed (desktop light/dark + mobile + settings badge).")
 
 
+def test_splitwise_json_import_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

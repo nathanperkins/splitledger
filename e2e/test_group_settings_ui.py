@@ -275,5 +275,9 @@ def main() -> None:
         print("OK: Group Settings, decluttered BalanceCard & Invite E2E passed.")
 
 
+def test_group_settings_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

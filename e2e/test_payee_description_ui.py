@@ -228,5 +228,9 @@ def run() -> None:
     print("PASS: test_payee_description_ui.py")
 
 
+def test_payee_description_ui() -> None:
+    run()
+
+
 if __name__ == "__main__":
     run()

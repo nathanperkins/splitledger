@@ -492,5 +492,9 @@ def main() -> None:
         print("OK: Phase 4 statement import Playwright E2E passed (desktop + mobile + dark mode).")
 
 
+def test_phase4_import_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

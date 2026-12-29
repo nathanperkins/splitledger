@@ -274,5 +274,9 @@ def run() -> None:
             browser.close()
 
 
+def test_spending_tags_mode_ui() -> None:
+    run()
+
+
 if __name__ == "__main__":
     run()

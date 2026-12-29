@@ -287,5 +287,9 @@ def main() -> None:
         print("OK: Phase 3 receipt scanning Playwright E2E passed (desktop + mobile).")
 
 
+def test_phase3_receipt_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

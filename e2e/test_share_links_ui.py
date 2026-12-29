@@ -251,5 +251,9 @@ def main() -> None:
         run_tests(srv.base_url, shot_dir)
 
 
+def test_share_links_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

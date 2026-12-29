@@ -250,5 +250,9 @@ def run() -> None:
             browser.close()
 
 
+def test_spending_slices_ui() -> None:
+    run()
+
+
 if __name__ == "__main__":
     run()

@@ -425,5 +425,9 @@ def main() -> None:
         print("PASS: test_duplicate_expense_ui.py")
 
 
+def test_duplicate_expense_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

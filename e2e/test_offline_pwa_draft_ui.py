@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import pathlib
 
 from playwright.sync_api import expect, sync_playwright
@@ -193,8 +194,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
     print("PASS: test_offline_pwa_draft_ui.py")
 
 
-def main() -> None:
-    shot_dir = parse_screenshots_arg()
+def main(argv: Sequence[str] | None = None) -> None:
+    shot_dir = parse_screenshots_arg(argv)
     with run_server(
         temp_prefix="splitledger-e2e-offline-",
         db_name="test.db",
@@ -202,6 +203,10 @@ def main() -> None:
         extra_env=lambda base_url: {"PUBLIC_URL": base_url},
     ) as srv:
         run_tests(srv.base_url, shot_dir)
+
+
+def test_offline_pwa_draft_ui() -> None:
+    main([])
 
 
 if __name__ == "__main__":

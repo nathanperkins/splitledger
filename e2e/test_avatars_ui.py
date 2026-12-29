@@ -190,5 +190,9 @@ def main() -> None:
         print("PASS: e2e/test_avatars_ui.py")
 
 
+def test_avatars_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

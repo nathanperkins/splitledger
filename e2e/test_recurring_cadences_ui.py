@@ -224,5 +224,9 @@ def main() -> None:
         print("PASS: e2e/test_recurring_cadences_ui.py")
 
 
+def test_recurring_cadences_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

@@ -360,5 +360,9 @@ def main() -> None:
         print("OK: Exclusive Categories & Spending Filter E2E passed.")
 
 
+def test_categories_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

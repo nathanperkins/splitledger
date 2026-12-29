@@ -209,5 +209,9 @@ def main() -> int:
         return 0
 
 
+def test_backdated_divider_ui() -> None:
+    assert main() == 0
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

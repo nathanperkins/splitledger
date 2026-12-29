@@ -253,5 +253,9 @@ def main() -> None:
         print("PASS: test_metadata_autocomplete_ui.py")
 
 
+def test_metadata_autocomplete_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

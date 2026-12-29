@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import io
 import pathlib
 
@@ -198,8 +199,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
     print("PASS: test_share_receipt_intake_ui.py")
 
 
-def main() -> None:
-    shot_dir = parse_screenshots_arg()
+def main(argv: Sequence[str] | None = None) -> None:
+    shot_dir = parse_screenshots_arg(argv)
     with run_server(
         temp_prefix="splitledger-e2e-intake-",
         db_name="test.db",
@@ -207,6 +208,10 @@ def main() -> None:
         extra_env=lambda base_url: {"PUBLIC_URL": base_url},
     ) as srv:
         run_tests(srv.base_url, shot_dir)
+
+
+def test_share_receipt_intake_ui() -> None:
+    main([])
 
 
 if __name__ == "__main__":

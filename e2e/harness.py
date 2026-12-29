@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -68,11 +68,11 @@ def get_shot_dir(
     return default
 
 
-def parse_screenshots_arg() -> pathlib.Path | None:
+def parse_screenshots_arg(argv: Sequence[str] | None = None) -> pathlib.Path | None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots-dir", type=pathlib.Path, default=None)
-    args = parser.parse_args()
-    return args.screenshots_dir
+    args = parser.parse_args(argv)
+    return args.screenshots_dir if args.screenshots_dir is not None else get_shot_dir()
 
 
 def maybe_shot(
