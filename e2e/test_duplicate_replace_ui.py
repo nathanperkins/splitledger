@@ -4,64 +4,18 @@
 from __future__ import annotations
 
 import datetime
-import os
 import pathlib
-import socket
-import subprocess
-import tempfile
-import time
-import urllib.request
 
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
+from harness import (
+    assert_no_horizontal_overflow,
+    attach_error_listeners,
+    get_shot_dir,
+    maybe_shot,
+    run_server,
+)
 from nav_helpers import switch_demo_user
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-BINARY = ROOT / "bin" / "splitledger"
-
-
-def find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-def wait_for_health(base_url: str, timeout_s: float = 15.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    last_err: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(f"{base_url}/api/health", timeout=2) as resp:
-                if resp.status == 200:
-                    return
-        except Exception as err:  # noqa: BLE001
-            last_err = err
-            time.sleep(0.15)
-    raise RuntimeError(f"Server did not become healthy at {base_url}: {last_err}")
-
-
-def attach_error_listeners(page: Page, console_errors: list[str], page_errors: list[str]) -> None:
-    page.on(
-        "console",
-        lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
-    )
-    page.on("pageerror", lambda err: page_errors.append(str(err)))
-
-
-def assert_no_horizontal_overflow(page: Page, label: str) -> None:
-    overflow = page.evaluate(
-        "() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })"
-    )
-    assert overflow["scrollWidth"] <= overflow["innerWidth"], (
-        f"{label}: horizontal overflow detected: {overflow}"
-    )
-
-
-def maybe_shot(page: Page, shot_dir: pathlib.Path | None, filename: str, *, full_page: bool = False) -> None:
-    if shot_dir is None:
-        return
-    shot_dir.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(shot_dir / filename), full_page=full_page)
 
 
 def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Path) -> None:
@@ -270,47 +224,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
 
 def main() -> None:
-    if not BINARY.exists():
-        raise RuntimeError(f"Binary not found at {BINARY}. Run `task build` first.")
-
-    shot_env = os.environ.get("SPLITLEDGER_SCREENSHOT_DIR", "").strip()
-    shot_dir = pathlib.Path(shot_env) if shot_env else None
-
-    with tempfile.TemporaryDirectory(prefix="splitledger-dup-replace-e2e-") as td:
-        tmp_path = pathlib.Path(td)
-        port = find_free_port()
-        base_url = f"http://127.0.0.1:{port}"
-        env = os.environ.copy()
-        env.update(
-            {
-                "PORT": str(port),
-                "ENV": "development",
-                "DEV_AUTH": "true",
-                "SEED_DEMO": "true",
-                "DATABASE_PATH": str(tmp_path / "splitledger.db"),
-                "ATTACHMENTS_DIR": str(tmp_path / "attachments"),
-                "GEMINI_API_KEY": "",
-            }
-        )
-        proc = subprocess.Popen(
-            [str(BINARY)],
-            cwd=str(ROOT),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_for_health(base_url)
-            run_tests(base_url, shot_dir, tmp_path)
-            print("PASS: test_duplicate_replace_ui.py")
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+    shot_dir = get_shot_dir()
+    with run_server(temp_prefix="splitledger-dup-replace-e2e-") as srv:
+        run_tests(srv.base_url, shot_dir, srv.tmp_path)
+        print("PASS: test_duplicate_replace_ui.py")
 
 
 if __name__ == "__main__":

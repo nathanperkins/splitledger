@@ -3,88 +3,25 @@
 
 from __future__ import annotations
 
-import os
 import pathlib
 import re
-import socket
-import subprocess
-import tempfile
-import time
 import urllib.parse
-import urllib.request
 
-from playwright.sync_api import Page, Response, expect, sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
+from harness import (
+    assert_no_horizontal_overflow,
+    attach_error_listeners,
+    get_shot_dir,
+    maybe_shot,
+    run_server,
+)
 from nav_helpers import close_app_menu, open_app_menu, open_profile, select_group, switch_demo_user
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-BINARY = ROOT / "bin" / "splitledger"
-
-
-def find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-def wait_for_health(base_url: str, timeout_s: float = 15.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    last_err: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(f"{base_url}/api/health", timeout=2) as resp:
-                if resp.status == 200:
-                    return
-        except Exception as err:  # noqa: BLE001
-            last_err = err
-            time.sleep(0.15)
-    raise RuntimeError(f"Server did not become healthy at {base_url}: {last_err}")
-
-
-def attach_listeners(
-    page: Page,
-    console_errors: list[str],
-    page_errors: list[str],
-    bad_responses: list[str],
-) -> None:
-    page.on(
-        "console",
-        lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
-    )
-    page.on("pageerror", lambda err: page_errors.append(str(err)))
-
-    def on_response(resp: Response) -> None:
-        if resp.status in (403, 404):
-            bad_responses.append(f"{resp.status} {resp.url}")
-
-    page.on("response", on_response)
-
-
-def assert_no_horizontal_overflow(page: Page, label: str) -> None:
-    overflow = page.evaluate(
-        "() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })"
-    )
-    assert overflow["scrollWidth"] <= overflow["innerWidth"], (
-        f"{label}: horizontal overflow detected: {overflow}"
-    )
 
 
 def url_path_and_query(url: str) -> tuple[str, str]:
     parsed = urllib.parse.urlparse(url)
     return parsed.path, parsed.query
-
-
-def maybe_shot(
-    page: Page,
-    shot_dir: pathlib.Path | None,
-    filename: str,
-    *,
-    full_page: bool = False,
-) -> None:
-    if shot_dir is None:
-        return
-    shot_dir.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(shot_dir / filename), full_page=full_page)
 
 
 def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
@@ -98,7 +35,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # --- 1. Desktop light: tab URLs, titles, Spending replaceState, group switch, expense Back/Forward, reload ---
             ctx = browser.new_context(viewport={"width": 1280, "height": 860}, color_scheme="light")
             page = ctx.new_page()
-            attach_listeners(page, console_errors, page_errors, bad_responses)
+            attach_error_listeners(
+                page,
+                console_errors,
+                page_errors,
+                bad_responses=bad_responses,
+                fail_on_http_statuses=(403, 404),
+            )
 
             page.goto(base_url, wait_until="networkidle")
             assert page.title() == "SplitLedger", f"Unexpected signed-out title: {page.title()!r}"
@@ -440,7 +383,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # --- 2. Direct deep link in a fresh tab (depth=0) + dark mode screenshot + in-app Back ---
             dark_ctx = browser.new_context(viewport={"width": 1280, "height": 860}, color_scheme="dark")
             dark_page = dark_ctx.new_page()
-            attach_listeners(dark_page, console_errors, page_errors, bad_responses)
+            attach_error_listeners(
+                dark_page,
+                console_errors,
+                page_errors,
+                bad_responses=bad_responses,
+                fail_on_http_statuses=(403, 404),
+            )
 
             dark_page.goto(
                 f"{base_url}/groups/{household_id}/expenses/{first_expense_id}",
@@ -465,7 +414,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # --- 3. Mobile viewport (390x844): navigation and zero horizontal overflow ---
             mobile_ctx = browser.new_context(viewport={"width": 390, "height": 844}, color_scheme="light")
             mobile_page = mobile_ctx.new_page()
-            attach_listeners(mobile_page, console_errors, page_errors, bad_responses)
+            attach_error_listeners(
+                mobile_page,
+                console_errors,
+                page_errors,
+                bad_responses=bad_responses,
+                fail_on_http_statuses=(403, 404),
+            )
 
             mobile_page.goto(base_url, wait_until="networkidle")
             mobile_page.get_by_role("button", name="Sam").click()
@@ -492,49 +447,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
 
 def main() -> None:
-    if not BINARY.exists():
-        raise SystemExit(f"Missing binary {BINARY}; run `task build` first.")
-
-    shot_env = os.environ.get("SPLITLEDGER_SCREENSHOT_DIR", "").strip()
-    shot_dir = pathlib.Path(shot_env) if shot_env else None
-    port = find_free_port()
-    base_url = f"http://127.0.0.1:{port}"
-
-    with tempfile.TemporaryDirectory(prefix="splitledger-e2e-nav-") as tmp:
-        env = os.environ.copy()
-        env.update(
-            {
-                "PORT": str(port),
-                "ENV": "development",
-                "DEV_AUTH": "true",
-                "SEED_DEMO": "true",
-                "DATABASE_PATH": str(pathlib.Path(tmp) / "splitledger.db"),
-                "ATTACHMENTS_DIR": str(pathlib.Path(tmp) / "attachments"),
-                "SESSION_SECRET": "e2e-test-session-secret-32-bytes!",
-                "VAPID_PUBLIC_KEY": "",
-                "VAPID_PRIVATE_KEY": "",
-                "GEMINI_API_KEY": "",
-            }
-        )
-        proc = subprocess.Popen(
-            [str(BINARY)],
-            cwd=str(ROOT),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_for_health(base_url)
-            run_tests(base_url, shot_dir)
-            print("OK: Client-side URL navigation & History API E2E passed.")
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+    shot_dir = get_shot_dir()
+    with run_server(temp_prefix="splitledger-e2e-nav-") as srv:
+        run_tests(srv.base_url, shot_dir)
+        print("OK: Client-side URL navigation & History API E2E passed.")
 
 
 if __name__ == "__main__":

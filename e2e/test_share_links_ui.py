@@ -3,56 +3,19 @@
 
 from __future__ import annotations
 
-import json
-import os
 import pathlib
 import re
-import socket
-import subprocess
-import tempfile
-import time
-import urllib.request
 
 from playwright.sync_api import Page, expect, sync_playwright
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-BINARY = ROOT / "bin" / "splitledger"
-
-
-def find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-def wait_for_health(base_url: str, timeout_s: float = 15.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    last_err: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(f"{base_url}/api/health", timeout=2) as resp:
-                if resp.status == 200:
-                    return
-        except Exception as err:  # noqa: BLE001
-            last_err = err
-            time.sleep(0.15)
-    raise RuntimeError(f"Server did not become healthy at {base_url}: {last_err}")
-
-
-def assert_no_horizontal_overflow(page: Page, label: str) -> None:
-    overflow = page.evaluate(
-        "() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })"
-    )
-    assert overflow["scrollWidth"] <= overflow["innerWidth"], (
-        f"{label}: horizontal overflow detected: {overflow}"
-    )
-
-
-def maybe_shot(page: Page, shot_dir: pathlib.Path | None, filename: str, *, full_page: bool = False) -> None:
-    if shot_dir is None:
-        return
-    shot_dir.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(shot_dir / filename), full_page=full_page)
+from harness import (
+    ROOT,
+    assert_no_horizontal_overflow,
+    attach_error_listeners,
+    get_shot_dir,
+    maybe_shot,
+    run_server,
+)
 
 
 def seed_demo_entities(page: Page, base_url: str) -> dict[str, str]:
@@ -184,8 +147,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                 permissions=["clipboard-read", "clipboard-write"],
             )
             page = ctx.new_page()
-            page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
-            page.on("pageerror", lambda err: page_errors.append(str(err)))
+            attach_error_listeners(page, console_errors, page_errors)
 
             ids = seed_demo_entities(page, base_url)
             gid = ids["groupId"]
@@ -281,40 +243,12 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
 
 def main() -> None:
-    shot_dir_env = os.environ.get("SHOT_DIR", "").strip()
-    shot_dir = pathlib.Path(shot_dir_env) if shot_dir_env else None
-    port = find_free_port()
-    base_url = f"http://127.0.0.1:{port}"
-    with tempfile.TemporaryDirectory() as tmp:
-        env = os.environ.copy()
-        env.update(
-            {
-                "ENV": "development",
-                "DEV_AUTH": "true",
-                "PORT": str(port),
-                "DB_PATH": str(pathlib.Path(tmp) / "test.db"),
-                "ATTACHMENTS_DIR": str(pathlib.Path(tmp) / "attachments"),
-                "SESSION_SECRET": "e2e-share-links-secret-key-32-bytes!",
-                "WEB_DIST_DIR": str(ROOT / "web" / "dist"),
-            }
-        )
-        proc = subprocess.Popen(
-            [str(BINARY)],
-            cwd=str(ROOT),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_for_health(base_url)
-            run_tests(base_url, shot_dir)
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+    shot_dir = get_shot_dir()
+    with run_server(
+        db_name="test.db",
+        extra_env={"WEB_DIST_DIR": str(ROOT / "web" / "dist")},
+    ) as srv:
+        run_tests(srv.base_url, shot_dir)
 
 
 if __name__ == "__main__":
