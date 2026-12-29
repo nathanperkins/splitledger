@@ -400,9 +400,6 @@ type scenarioContext struct {
 	lastCommitResp        *api.CommitImportDraftResponse
 	configuredGeminiModel string
 	lastScan              *api.ScanReceiptResponse
-	lastIntakeToken       string
-	lastIntakeID          string
-	lastIntakeOpenURL     string
 	receiptDraftItems     []receiptItemDraft
 	receiptDraftActive    bool
 	receiptDraftTax       int64

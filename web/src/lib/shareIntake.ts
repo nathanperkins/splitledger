@@ -3,7 +3,6 @@ const SHARE_STORE_NAME = 'shares';
 const SHARE_MAX_AGE_MS = 15 * 60 * 1000;
 
 export const PENDING_SHARE_ID_KEY = 'splitledger:pending_share_id';
-export const PENDING_INTAKE_ID_KEY = 'splitledger:pending_intake_id';
 
 interface StoredShareRecord {
   id: string;
@@ -133,33 +132,4 @@ export function clearPendingShareId(): void {
   } catch {
     // Ignore.
   }
-}
-
-export function setPendingIntakeId(intakeId: string): void {
-  try {
-    sessionStorage.setItem(PENDING_INTAKE_ID_KEY, intakeId);
-  } catch {
-    // Ignore.
-  }
-}
-
-export function getPendingIntakeId(): string | null {
-  try {
-    return sessionStorage.getItem(PENDING_INTAKE_ID_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function clearPendingIntakeId(): void {
-  try {
-    sessionStorage.removeItem(PENDING_INTAKE_ID_KEY);
-  } catch {
-    // Ignore.
-  }
-}
-
-export function clearAllPendingIntakes(): void {
-  clearPendingShareId();
-  clearPendingIntakeId();
 }

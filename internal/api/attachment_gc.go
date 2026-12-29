@@ -7,7 +7,6 @@ import (
 	"log"
 	"time"
 
-	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
@@ -145,61 +144,6 @@ func RunAttachmentGC(ctx context.Context, sqlDB *sql.DB, store storage.Adapter, 
 		minAge = DefaultAttachmentGCMinAge
 	}
 	cutoff := now.UTC().Add(-minAge)
-
-	// Sweep expired or already-consumed staged receipt intakes before loading protected URIs
-	// so their unreferenced blobs can be reclaimed cleanly (including files older than minAge).
-	nowRFC := now.UTC().Format(db.FixedWidthRFC3339Layout)
-	expiredRows, expErr := sqlDB.QueryContext(ctx, `SELECT f.storage_uri FROM staged_receipt_intake_files f JOIN staged_receipt_intakes i ON i.id = f.intake_id WHERE i.expires_at <= ? OR i.consumed_at IS NOT NULL`, nowRFC)
-	if expErr != nil {
-		res.Errors++
-		log.Printf("attachment gc: expired staged intake query failed: %s", truncateForLog(expErr.Error()))
-	} else {
-		var expiredURIs []string
-		scanFailed := false
-		for expiredRows.Next() {
-			var u string
-			if scanErr := expiredRows.Scan(&u); scanErr != nil {
-				scanFailed = true
-				res.Errors++
-				log.Printf("attachment gc: expired staged intake scan failed: %s", truncateForLog(scanErr.Error()))
-				break
-			}
-			expiredURIs = append(expiredURIs, u)
-		}
-		if rowsErr := expiredRows.Err(); rowsErr != nil {
-			scanFailed = true
-			res.Errors++
-			log.Printf("attachment gc: expired staged intake rows failed: %s", truncateForLog(rowsErr.Error()))
-		}
-		_ = expiredRows.Close()
-		if !scanFailed {
-			if _, delDBErr := sqlDB.ExecContext(ctx, `DELETE FROM staged_receipt_intakes WHERE expires_at <= ? OR consumed_at IS NOT NULL`, nowRFC); delDBErr != nil {
-				res.Errors++
-				log.Printf("attachment gc: delete expired staged intakes failed: %s", truncateForLog(delDBErr.Error()))
-			} else {
-				for _, u := range expiredURIs {
-					deleted, delErr := gcs.DeleteIfRegular(ctx, u)
-					if delErr != nil {
-						if errors.Is(delErr, storage.ErrNotFound) {
-							continue
-						}
-						if errors.Is(delErr, storage.ErrInvalidID) || errors.Is(delErr, storage.ErrInvalidURI) {
-							res.SkippedUnsafe++
-							continue
-						}
-						res.Errors++
-						log.Printf("attachment gc: staged intake file delete failed: %s", truncateForLog(delErr.Error()))
-						continue
-					}
-					if deleted {
-						res.DeletedFiles++
-					} else {
-						res.SkippedUnsafe++
-					}
-				}
-			}
-		}
-	}
 
 	protectedURIs, err := loadProtectedStorageURIs(ctx, sqlDB)
 	if err != nil {
@@ -376,23 +320,6 @@ func loadProtectedStorageURIs(ctx context.Context, sqlDB *sql.DB) (map[string]st
 		return nil, err
 	}
 
-	// Protect ALL active (unconsumed, unexpired) staged_receipt_intake_files storage URIs.
-	intakeRows, err := sqlDB.QueryContext(ctx, `SELECT f.storage_uri FROM staged_receipt_intake_files f JOIN staged_receipt_intakes i ON i.id = f.intake_id WHERE i.consumed_at IS NULL AND f.storage_uri <> ''`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = intakeRows.Close() }()
-	for intakeRows.Next() {
-		var uri string
-		if err := intakeRows.Scan(&uri); err != nil {
-			return nil, err
-		}
-		protected[uri] = struct{}{}
-	}
-	if err := intakeRows.Err(); err != nil {
-		return nil, err
-	}
-
 	return protected, nil
 }
 
@@ -446,9 +373,8 @@ func claimAndDeleteUnreferencedAttachment(
 		`SELECT
 			(SELECT COUNT(*) FROM expenses WHERE receipt_uri = ?) +
 			(SELECT COUNT(*) FROM expense_attachments WHERE attachment_uri = ?) +
-			(SELECT COUNT(*) FROM users WHERE avatar_uri = ?) +
-			(SELECT COUNT(*) FROM staged_receipt_intake_files f JOIN staged_receipt_intakes i ON i.id = f.intake_id WHERE i.consumed_at IS NULL AND f.storage_uri = ?)`,
-		uri, uri, uri, uri,
+			(SELECT COUNT(*) FROM users WHERE avatar_uri = ?)`,
+		uri, uri, uri,
 	).Scan(&refCount); err != nil {
 		return false, false, err
 	}
@@ -463,9 +389,8 @@ func claimAndDeleteUnreferencedAttachment(
 			 WHERE uri = ? AND created_at = ?
 			   AND NOT EXISTS (SELECT 1 FROM expenses WHERE receipt_uri = ?)
 			   AND NOT EXISTS (SELECT 1 FROM expense_attachments WHERE attachment_uri = ?)
-			   AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_uri = ?)
-			   AND NOT EXISTS (SELECT 1 FROM staged_receipt_intake_files f JOIN staged_receipt_intakes i ON i.id = f.intake_id WHERE i.consumed_at IS NULL AND f.storage_uri = ?)`,
-			uri, expectedCreatedAt, uri, uri, uri, uri,
+			   AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_uri = ?)`,
+			uri, expectedCreatedAt, uri, uri, uri,
 		)
 		if err != nil {
 			return false, false, err

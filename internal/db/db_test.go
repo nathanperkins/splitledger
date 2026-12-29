@@ -4011,3 +4011,100 @@ func TestMigration030ProportionalNegativeItemsUpgrade(t *testing.T) {
 	}
 	_ = fkRows.Close()
 }
+
+func TestMigration034DropsReceiptIntakeTables(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade034.db")
+	preDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open pre-034 db: %v", err)
+	}
+	preDB.SetMaxOpenConns(1)
+	if _, err := preDB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		_ = preDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		_ = preDB.Close()
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var preVersions []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && strings.HasSuffix(name, ".sql") && name < "034_" {
+			preVersions = append(preVersions, name)
+		}
+	}
+	slices.Sort(preVersions)
+	if len(preVersions) == 0 || !slices.Contains(preVersions, "032_receipt_intake.sql") {
+		_ = preDB.Close()
+		t.Fatalf("expected pre-034 migrations to include 032_receipt_intake.sql, got %v", preVersions)
+	}
+	now := "2026-12-28T00:00:00Z"
+	for _, v := range preVersions {
+		sqlBytes, err := os.ReadFile(filepath.Join("migrations", v))
+		if err != nil {
+			_ = preDB.Close()
+			t.Fatalf("read migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("exec migration %s: %v", v, err)
+		}
+		if _, err := preDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("record migration %s: %v", v, err)
+		}
+	}
+
+	// Seed rows into all three intake tables to verify FK-ordered drops succeed cleanly.
+	for _, stmt := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u_alex', 'alex@example.com', 'Alex', '` + now + `')`,
+		`INSERT INTO receipt_intake_tokens (id, user_id, token_hash, token_prefix, created_at) VALUES ('tok_1', 'u_alex', 'hash_1', 'sl_intake_ab', '` + now + `')`,
+		`INSERT INTO staged_receipt_intakes (id, user_id, expires_at, created_at) VALUES ('in_1', 'u_alex', '2026-12-29T00:00:00Z', '` + now + `')`,
+		`INSERT INTO staged_receipt_intake_files (id, intake_id, sort_order, filename, content_type, size_bytes, storage_uri) VALUES ('f_1', 'in_1', 0, 'r.jpg', 'image/jpeg', 123, 'local://r.jpg')`,
+	} {
+		if _, err := preDB.ExecContext(ctx, stmt); err != nil {
+			_ = preDB.Close()
+			t.Fatalf("seed pre-034 db (%s): %v", stmt, err)
+		}
+	}
+	if err := preDB.Close(); err != nil {
+		t.Fatalf("close pre-034 db: %v", err)
+	}
+
+	upgraded, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("upgrade db through 034: %v", err)
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	assertMigrationApplied(t, ctx, upgraded, "034_drop_receipt_intake.sql")
+
+	for _, tbl := range []string{"receipt_intake_tokens", "staged_receipt_intakes", "staged_receipt_intake_files"} {
+		var count int
+		if err := upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, tbl).Scan(&count); err != nil {
+			t.Fatalf("check table %s: %v", tbl, err)
+		}
+		if count != 0 {
+			t.Fatalf("expected table %s to be dropped by 034, still exists", tbl)
+		}
+	}
+
+	fkRows, err := upgraded.QueryContext(ctx, `PRAGMA foreign_key_check;`)
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_key_check: %v", err)
+	}
+	if fkRows.Next() {
+		_ = fkRows.Close()
+		t.Fatal("expected 0 foreign_key_check violations after upgrading to 034")
+	}
+	_ = fkRows.Close()
+}

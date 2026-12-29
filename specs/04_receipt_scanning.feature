@@ -86,15 +86,3 @@ Feature: Receipt Photo Attachment & Automatic AI Extraction
     Then the scan returns 2 attachments in order
     When "Alex" saves the multi-page receipt as an expense paid by "Alex"
     Then the expense detail lists 2 receipt_attachments in order
-
-  Scenario: Write-only receipt intake token stages receipts for scanning without granting ledger access
-    Given "GEMINI_API_KEY" is not configured
-    When "Alex" generates a receipt intake token
-    Then the intake token cannot access "/api/groups"
-    When "Alex" stages receipt photo "shared-receipt.jpg" with the intake token
-    Then the staged intake returns an open_url containing "intake_id="
-    When "Alex" scans the staged intake into group "Household"
-    Then the parsed result includes parser mode "mock" and 1 attachment in attachments
-    And fetching the consumed staged intake returns HTTP 410
-
-
