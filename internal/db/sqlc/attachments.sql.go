@@ -62,6 +62,16 @@ func (q *Queries) DeleteAttachmentByURI(ctx context.Context, uri string) error {
 	return err
 }
 
+const deleteExpenseAttachmentsByExpense = `-- name: DeleteExpenseAttachmentsByExpense :exec
+DELETE FROM expense_attachments
+WHERE expense_id = ?
+`
+
+func (q *Queries) DeleteExpenseAttachmentsByExpense(ctx context.Context, expenseID string) error {
+	_, err := q.db.ExecContext(ctx, deleteExpenseAttachmentsByExpense, expenseID)
+	return err
+}
+
 const getAttachmentByURI = `-- name: GetAttachmentByURI :one
 SELECT id, group_id, uri, content_type, size_bytes, uploaded_by, created_at
 FROM attachments
@@ -83,36 +93,6 @@ func (q *Queries) GetAttachmentByURI(ctx context.Context, uri string) (Attachmen
 	return i, err
 }
 
-const getExpenseByReceiptURI = `-- name: GetExpenseByReceiptURI :one
-SELECT id, group_id, deleted_at
-FROM expenses
-WHERE receipt_uri = ?
-LIMIT 1
-`
-
-type GetExpenseByReceiptURIRow struct {
-	ID        string         `json:"id"`
-	GroupID   string         `json:"group_id"`
-	DeletedAt sql.NullString `json:"deleted_at"`
-}
-
-func (q *Queries) GetExpenseByReceiptURI(ctx context.Context, receiptUri sql.NullString) (GetExpenseByReceiptURIRow, error) {
-	row := q.db.QueryRowContext(ctx, getExpenseByReceiptURI, receiptUri)
-	var i GetExpenseByReceiptURIRow
-	err := row.Scan(&i.ID, &i.GroupID, &i.DeletedAt)
-	return i, err
-}
-
-const deleteExpenseAttachmentsByExpense = `-- name: DeleteExpenseAttachmentsByExpense :exec
-DELETE FROM expense_attachments
-WHERE expense_id = ?
-`
-
-func (q *Queries) DeleteExpenseAttachmentsByExpense(ctx context.Context, expenseID string) error {
-	_, err := q.db.ExecContext(ctx, deleteExpenseAttachmentsByExpense, expenseID)
-	return err
-}
-
 const getExpenseByAttachmentURI = `-- name: GetExpenseByAttachmentURI :one
 SELECT e.id, e.group_id, e.deleted_at
 FROM expense_attachments ea
@@ -130,6 +110,26 @@ type GetExpenseByAttachmentURIRow struct {
 func (q *Queries) GetExpenseByAttachmentURI(ctx context.Context, attachmentUri string) (GetExpenseByAttachmentURIRow, error) {
 	row := q.db.QueryRowContext(ctx, getExpenseByAttachmentURI, attachmentUri)
 	var i GetExpenseByAttachmentURIRow
+	err := row.Scan(&i.ID, &i.GroupID, &i.DeletedAt)
+	return i, err
+}
+
+const getExpenseByReceiptURI = `-- name: GetExpenseByReceiptURI :one
+SELECT id, group_id, deleted_at
+FROM expenses
+WHERE receipt_uri = ?
+LIMIT 1
+`
+
+type GetExpenseByReceiptURIRow struct {
+	ID        string         `json:"id"`
+	GroupID   string         `json:"group_id"`
+	DeletedAt sql.NullString `json:"deleted_at"`
+}
+
+func (q *Queries) GetExpenseByReceiptURI(ctx context.Context, receiptUri sql.NullString) (GetExpenseByReceiptURIRow, error) {
+	row := q.db.QueryRowContext(ctx, getExpenseByReceiptURI, receiptUri)
+	var i GetExpenseByReceiptURIRow
 	err := row.Scan(&i.ID, &i.GroupID, &i.DeletedAt)
 	return i, err
 }
@@ -205,6 +205,9 @@ func (q *Queries) ListExpenseAttachments(ctx context.Context, expenseID string) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

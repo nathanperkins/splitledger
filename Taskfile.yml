@@ -38,14 +38,14 @@ tasks:
         if command -v sqlc >/dev/null 2>&1; then
           echo "  [ok] sqlc ($(command -v sqlc))"
         else
-          echo "  [optional] sqlc not found (install: go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest)"
+          echo "  [optional] sqlc not found (install: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0)"
         fi
 
   sqlc:
     desc: Generate Go database queries from SQL using sqlc
     preconditions:
       - sh: command -v sqlc >/dev/null 2>&1
-        msg: "sqlc is not installed. Install with: go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest"
+        msg: "sqlc is not installed. Install with: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0"
     cmds:
       - sqlc generate
 
@@ -138,6 +138,11 @@ tasks:
     cmds:
       - pnpm --dir web run typecheck
 
+  lint:web:
+    desc: Run frontend linter (oxlint)
+    cmds:
+      - pnpm --dir web run lint
+
   check:specs:
     desc: Validate Gherkin BDD feature files and Markdown documentation links
     cmds:
@@ -149,18 +154,25 @@ tasks:
       - python3 scripts/check_hygiene.py
 
   lint:
-    desc: Run all static checks (fmt:check, vet, typecheck, check:specs, check:hygiene)
+    desc: Run all static checks (fmt:check, vet, typecheck, lint:web, check:specs, check:hygiene)
     cmds:
       - task: fmt:check
       - task: vet
       - task: typecheck
+      - task: lint:web
       - task: check:specs
       - task: check:hygiene
 
+  test:web:
+    desc: Run frontend unit tests
+    cmds:
+      - pnpm --dir web run test
+
   test:
-    desc: Run Go unit, property, and Godog BDD tests with race detector
+    desc: Run Go unit, property, and Godog BDD tests with race detector, plus frontend unit tests
     cmds:
       - go test -race -count=1 ./...
+      - task: test:web
 
   test:e2e:
     desc: "Run Playwright E2E scripts (filter with TEST=e2e/file.py or `-- e2e/file.py`)"
@@ -180,7 +192,7 @@ tasks:
         done
 
   check:
-    desc: Run full lint suite and Go tests
+    desc: Run full lint suite and all unit/BDD tests
     cmds:
       - task: lint
       - task: test
