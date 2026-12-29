@@ -68,21 +68,12 @@ func newImportTestEnv(t *testing.T, enablePush bool) *importTestEnv {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	sessions, err := auth.NewSessionManager([]byte("import-test-secret-32-bytes-ok!!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
+	sessions := newTestSessionManager(t, false)
 
 	q := sqlc.New(sqlDB)
 	now := db.NowRFC3339()
-	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
+	alex := seedTestUser(t, q, "u_alex", "alex@example.com", "Alex", now)
+	sam := seedTestUser(t, q, "u_sam", "sam@example.com", "Sam", now)
 	group, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
 		ID:                     "g_home",
 		Name:                   "Household",
@@ -174,11 +165,7 @@ func newImportTestEnv(t *testing.T, enablePush bool) *importTestEnv {
 
 func (e *importTestEnv) cookie(t *testing.T, userID string) *http.Cookie {
 	t.Helper()
-	tok, err := e.sessions.Sign(userID)
-	if err != nil {
-		t.Fatalf("sign token: %v", err)
-	}
-	return e.sessions.BuildCookie(tok)
+	return signTestSessionCookie(t, e.sessions, userID)
 }
 
 func (e *importTestEnv) assertNoStoredFiles(t *testing.T) {
@@ -271,34 +258,7 @@ func (e *importTestEnv) uploadStatement(t *testing.T, userID, filename string, d
 
 func (e *importTestEnv) doJSON(t *testing.T, method, path, userID string, body any) (*http.Response, []byte) {
 	t.Helper()
-	var r io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal body: %v", err)
-		}
-		r = bytes.NewReader(b)
-	}
-	req, err := http.NewRequest(method, e.server.URL+path, r)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if userID != "" {
-		req.AddCookie(e.cookie(t, userID))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("do request: %v", err)
-	}
-	data, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	return resp, data
+	return doServerJSON(t, e.server.URL, e.sessions, method, path, body, userID, nil)
 }
 
 func (e *importTestEnv) seedExpense(t *testing.T, desc, date string, amountMinor int64, tags []string) api.ExpenseDetailDTO {

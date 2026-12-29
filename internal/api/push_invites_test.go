@@ -1,14 +1,12 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,10 +80,7 @@ func newPushInviteEnv(t *testing.T, enablePush bool) *pushInviteEnv {
 	sqlDB := api.OpenTestDB(t)
 
 	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("test-secret-key-32-bytes-minimum!"), false)
-	if err != nil {
-		t.Fatalf("sessions: %v", err)
-	}
+	sessions := newTestSessionManager(t, false)
 
 	now := db.NowRFC3339()
 	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", VenmoHandle: "alex-demo", CreatedAt: now})
@@ -154,47 +149,12 @@ func newPushInviteEnv(t *testing.T, enablePush bool) *pushInviteEnv {
 }
 
 func (e *pushInviteEnv) doWithHeaders(method, path string, body any, userID string, headers map[string]string) (*http.Response, []byte, error) {
-	var rdr io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, nil, err
-		}
-		rdr = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequest(method, e.server.URL+path, rdr)
-	if err != nil {
-		return nil, nil, err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	if userID != "" {
-		tok, err := e.sessions.Sign(userID)
-		if err != nil {
-			return nil, nil, err
-		}
-		req.AddCookie(e.sessions.BuildCookie(tok))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(resp.Body)
-	return resp, data, err
+	return doServerJSONRaw(e.server.URL, e.sessions, method, path, body, userID, headers)
 }
 
 func (e *pushInviteEnv) do(t *testing.T, method, path string, body any, userID string) (*http.Response, []byte) {
 	t.Helper()
-	resp, data, err := e.doWithHeaders(method, path, body, userID, nil)
-	if err != nil {
-		t.Fatalf("%s %s failed: %v", method, path, err)
-	}
-	return resp, data
+	return doServerJSON(t, e.server.URL, e.sessions, method, path, body, userID, nil)
 }
 
 func assertPrivateNoStoreAndVaryCookie(t *testing.T, resp *http.Response, label string) {

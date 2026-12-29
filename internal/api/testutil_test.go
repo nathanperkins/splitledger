@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -166,6 +167,65 @@ func doTestJSON(
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
+}
+
+func doServerJSONRaw(
+	baseURL string,
+	sessions *auth.SessionManager,
+	method, path string,
+	body any,
+	userID string,
+	headers map[string]string,
+) (*http.Response, []byte, error) {
+	var rdr io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		rdr = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, baseURL+path, rdr)
+	if err != nil {
+		return nil, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	if userID != "" {
+		tok, err := sessions.Sign(userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		req.AddCookie(sessions.BuildCookie(tok))
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(resp.Body)
+	return resp, data, err
+}
+
+func doServerJSON(
+	t *testing.T,
+	baseURL string,
+	sessions *auth.SessionManager,
+	method, path string,
+	body any,
+	userID string,
+	headers map[string]string,
+) (*http.Response, []byte) {
+	t.Helper()
+	resp, data, err := doServerJSONRaw(baseURL, sessions, method, path, body, userID, headers)
+	if err != nil {
+		t.Fatalf("%s %s failed: %v", method, path, err)
+	}
+	return resp, data
 }
 
 func (h *testHarness) sessionCookie(t *testing.T, userID string) *http.Cookie {

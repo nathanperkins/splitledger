@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -134,24 +133,12 @@ func newLiveRefreshTestEnv(t *testing.T) *liveRefreshTestEnv {
 	ctx := context.Background()
 	sqlDB := api.OpenTestDB(t)
 	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("live-refresh-unit-test-key-32b!!"), false)
-	if err != nil {
-		t.Fatalf("sessions: %v", err)
-	}
+	sessions := newTestSessionManager(t, false)
 	now := db.NowRFC3339()
 
-	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: db.NewID(), Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: db.NewID(), Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
-	outsider, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: db.NewID(), Email: "pat@example.com", Name: "Pat", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create outsider: %v", err)
-	}
+	alex := seedTestUser(t, q, db.NewID(), "alex@example.com", "Alex", now)
+	sam := seedTestUser(t, q, db.NewID(), "sam@example.com", "Sam", now)
+	outsider := seedTestUser(t, q, db.NewID(), "pat@example.com", "Pat", now)
 	group, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
 		ID:                     db.NewID(),
 		Name:                   "Household",
@@ -209,41 +196,12 @@ func newLiveRefreshTestEnv(t *testing.T) *liveRefreshTestEnv {
 
 func (e *liveRefreshTestEnv) cookieFor(t *testing.T, userID string) *http.Cookie {
 	t.Helper()
-	tok, err := e.sessions.Sign(userID)
-	if err != nil {
-		t.Fatalf("sign session cookie: %v", err)
-	}
-	return e.sessions.BuildCookie(tok)
+	return signTestSessionCookie(t, e.sessions, userID)
 }
 
 func (e *liveRefreshTestEnv) doJSON(t *testing.T, method, path string, body any, userID string) (*http.Response, []byte) {
 	t.Helper()
-	var buf bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&buf).Encode(body); err != nil {
-			t.Fatalf("encode body: %v", err)
-		}
-	}
-	req, err := http.NewRequest(method, e.server.URL+path, &buf)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if userID != "" {
-		req.AddCookie(e.cookieFor(t, userID))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("do request %s %s: %v", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	return resp, raw
+	return doServerJSON(t, e.server.URL, e.sessions, method, path, body, userID, nil)
 }
 
 func (e *liveRefreshTestEnv) openSSE(t *testing.T, ctx context.Context, path, userID, lastEventID string) *http.Response {

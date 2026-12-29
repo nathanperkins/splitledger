@@ -17,7 +17,6 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
-	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 func TestGoogleOAuthCallbackSetsSecureCookieAndLinksVerifiedUser(t *testing.T) {
@@ -125,16 +124,8 @@ func TestGoogleOAuthAllowedEmails(t *testing.T) {
 		t.Helper()
 		sqlDB := api.OpenTestDB(t)
 
-		store, err := storage.NewLocalStorage(t.TempDir())
-		if err != nil {
-			t.Fatalf("open storage: %v", err)
-		}
-		t.Cleanup(func() { _ = store.Close() })
-
-		sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
-		if err != nil {
-			t.Fatalf("new session manager: %v", err)
-		}
+		store := newTestLocalStorage(t)
+		sessions := newTestSessionManager(t, false)
 		queries := sqlc.New(sqlDB)
 		oauthCfg := auth.OAuthConfig{
 			ClientID:     "client-id",
